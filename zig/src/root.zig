@@ -31,6 +31,8 @@ const std = @import("std");
 /// The slim layer underneath, for anything fastmzp does not wrap.
 pub const mcp = @import("mcp");
 pub const schema_gen = @import("schema_gen.zig");
+/// An Agent Skill as a value (see `skill.zig`).
+pub const Skill = @import("skill.zig").Skill;
 
 const schema = mcp.schema;
 const json = std.json;
@@ -121,6 +123,20 @@ pub const PromptOptions = struct {
     description: ?[]const u8 = null,
 };
 
+/// How `.skills` and `.skill_dirs` are served.
+pub const SkillOptions = struct {
+    /// Answer `resources/directory/read` and advertise `directoryRead`.
+    directory_read: bool = true,
+};
+
+/// A method a custom extension adds, served by a method of the app.
+pub const ExtensionMethod = struct {
+    /// The app's `pub` method.
+    method: []const u8,
+    /// The params field HTTP requests mirror in `Mcp-Name`, if any.
+    name_param: ?[]const u8 = null,
+};
+
 /// Transport settings for `Server.run`. Everything else comes from argv and
 /// the environment:
 ///
@@ -154,11 +170,22 @@ pub const RunOptions = struct {
 ///   fields must be strings (optional ones are optional arguments). Returns
 ///   a string (one user message), `[]const schema.PromptMessage` or
 ///   `schema.GetPromptResult`.
-/// - `.skills`: skill path → (file path → bytes), served through the Skills
-///   extension (SEP-2640) as `skill://` resources, typically
-///   `.{ .lore = .{ .@"SKILL.md" = @embedFile("skills/lore/SKILL.md") } }`.
-///   Each skill needs a `SKILL.md` whose frontmatter `name` is the last
-///   segment of its path; `init` refuses one that breaks the rules.
+/// - `.skills`: `Skill` values (`&.{ Skill.fromFiles(...), Skill.define(...) }`),
+///   served through the Skills extension (SEP-2640) as `skill://` resources
+///   beside the app's. `init` refuses a skill whose frontmatter breaks the
+///   rules or whose `name` is not the last segment of its path.
+/// - `.skill_dirs`: folders (relative to the working directory) whose every
+///   subdirectory holding a `SKILL.md` is a skill at its relative path, read
+///   once by `init`.
+/// - `.skill_options`: `SkillOptions`.
+/// - `.extensions`: extension id → `.{ .settings = <comptime value>,
+///   .methods = .{ .@"vendor/method" = ExtensionMethod or "appMethod" } }`.
+///   Each is advertised in `server/discover`; each method is served by an
+///   app method taking (like a tool) the app, the context and an argument
+///   struct decoded from the params, and returning a struct (the result
+///   object), `schema.Json` or `void`. Bad params are `-32602`; `ctx.fail`
+///   and other errors are JSON-RPC errors, as for resources. `.{}` only
+///   advertises.
 /// - `.cache_ttl_ms`, `.cache_scope`: caching hints on the lists, which
 ///   never change at run time (default: `0`, `.public`).
 pub fn Server(comptime App: type, comptime spec: anytype) type {
@@ -166,7 +193,6 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
     const tools = if (@hasField(Spec, "tools")) spec.tools else .{};
     const resources = if (@hasField(Spec, "resources")) spec.resources else .{};
     const prompts = if (@hasField(Spec, "prompts")) spec.prompts else .{};
-    const skills = if (@hasField(Spec, "skills")) spec.skills else .{};
     const tool_names = @typeInfo(@TypeOf(tools)).@"struct".field_names;
     const resource_names = @typeInfo(@TypeOf(resources)).@"struct".field_names;
     const prompt_names = @typeInfo(@TypeOf(prompts)).@"struct".field_names;
@@ -192,21 +218,47 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         break :blk final;
     };
 
-    const skill_sources = comptime blk: {
-        const paths = @typeInfo(@TypeOf(skills)).@"struct".field_names;
-        var list: [paths.len]mcp.skills.Source = undefined;
-        for (paths, &list) |path, *source| {
-            const files = @field(skills, path);
-            const file_paths = @typeInfo(@TypeOf(files)).@"struct".field_names;
-            var file_list: [file_paths.len]mcp.skills.File = undefined;
-            for (file_paths, &file_list) |file_path, *file| file.* = .{ .path = file_path, .content = @field(files, file_path) };
-            const final_files = file_list;
-            source.* = .{ .path = path, .files = &final_files };
+    const skill_list: []const Skill = if (@hasField(Spec, "skills")) skillsOf(spec.skills) else &.{};
+    const skill_dirs: []const []const u8 = if (@hasField(Spec, "skill_dirs")) spec.skill_dirs else &.{};
+    const skill_options = coerce(SkillOptions, if (@hasField(Spec, "skill_options")) spec.skill_options else .{});
+    const has_skills = skill_list.len > 0 or skill_dirs.len > 0;
+
+    const extension_spec = if (@hasField(Spec, "extensions")) spec.extensions else .{};
+    const extension_ids = @typeInfo(@TypeOf(extension_spec)).@"struct".field_names;
+    const CustomExtension = struct { id: []const u8, settings: []const u8, methods: []const mcp.Extension.Method, app_methods: []const []const u8 };
+    const custom_extensions = comptime blk: {
+        var list: [extension_ids.len]CustomExtension = undefined;
+        for (extension_ids, &list) |id, *ext| {
+            if (!schema.validExtensionIdentifier(id)) @compileError("extension id \"" ++ id ++ "\" is not a vendor-prefix/name identifier");
+            if (has_skills and std.mem.eql(u8, id, mcp.skills.extension_id)) @compileError(id ++ " is served from .skills; leave it out of .extensions");
+            const entry = @field(extension_spec, id);
+            const E = @TypeOf(entry);
+            for (@typeInfo(E).@"struct".field_names) |f| if (!std.mem.eql(u8, f, "settings") and !std.mem.eql(u8, f, "methods"))
+                @compileError("extension " ++ id ++ ": unknown field " ++ f);
+            const methods = if (@hasField(E, "methods")) entry.methods else .{};
+            const wire_names = @typeInfo(@TypeOf(methods)).@"struct".field_names;
+            var wire: [wire_names.len]mcp.Extension.Method = undefined;
+            var app_methods: [wire_names.len][]const u8 = undefined;
+            for (wire_names, &wire, &app_methods) |name, *w, *a| {
+                const m = @field(methods, name);
+                const binding: ExtensionMethod = if (@TypeOf(m) == ExtensionMethod) m else if (@typeInfo(@TypeOf(m)) == .pointer) .{ .method = m } else coerce(ExtensionMethod, m);
+                w.* = .{ .name = name, .name_param = binding.name_param };
+                a.* = binding.method;
+                _ = Signature(App, binding.method);
+            }
+            const final_wire = wire;
+            const final_app = app_methods;
+            ext.* = .{
+                .id = id,
+                .settings = schema_gen.jsonOf(if (@hasField(E, "settings")) entry.settings else .{}),
+                .methods = &final_wire,
+                .app_methods = &final_app,
+            };
         }
         const final = list;
         break :blk final;
     };
-    const has_skills = skill_sources.len > 0;
+    const extension_count = custom_extensions.len + @intFromBool(has_skills);
 
     const ResourceKind = enum { fixed, template };
     const resource_kinds = comptime blk: {
@@ -279,6 +331,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         pub const Mcp = mcp.Server(Handler);
 
         handler: Handler,
+        /// The Skills extension (when the spec has skills), then `.extensions`.
+        extensions: [extension_count]mcp.Extension,
         mcp: Mcp,
 
         pub const info: schema.Implementation = .{
@@ -287,27 +341,38 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             .title = if (@hasField(Spec, "title")) spec.title else null,
         };
 
+        /// The `mcp.Options` this server is built with, without the
+        /// extensions (`init` points those at `self.extensions`).
         pub fn mcpOptions() mcp.Options {
             return .{
                 .info = info,
                 .instructions = if (@hasField(Spec, "instructions")) spec.instructions else null,
-                // The registry answers directory reads too (its default).
-                .extensions = if (has_skills) &.{mcp.skills.extension_with_directory_read} else &.{},
             };
         }
 
-        pub const InitError = Mcp.InitError || mcp.skills.AddError;
+        pub const InitError = Mcp.InitError || mcp.skills.Registry.AddDirError;
 
-        /// Initializes in place: the server points at `self.handler`, so
-        /// `self` must not move afterwards. `app` is borrowed.
+        /// Initializes in place: the server points at `self.handler` and
+        /// `self.extensions`, so `self` must not move afterwards. `app` is
+        /// borrowed. Reads `.skill_dirs`.
         pub fn init(self: *Self, io: Io, gpa: Allocator, app: *App) InitError!void {
-            if (has_skills) {
-                self.handler = .{ .core = .{ .app = app }, .skills = .init(gpa, .{ .ttl_ms = cache_ttl_ms, .cache_scope = cache_scope }) };
-                errdefer self.handler.skills.deinit();
-                for (skill_sources) |source| try self.handler.skills.add(source);
-            } else self.handler = .{ .app = app };
+            self.handler = .{ .app = app, .skills = if (has_skills) .init(gpa, .{
+                .ttl_ms = cache_ttl_ms,
+                .cache_scope = cache_scope,
+                .directory_read = skill_options.directory_read,
+            }) else {} };
             errdefer self.deinit();
-            self.mcp = try .init(io, gpa, &self.handler, mcpOptions());
+            if (has_skills) {
+                for (skill_list) |skill| try self.handler.skills.add(skill.source());
+                for (skill_dirs) |dir| _ = try self.handler.skills.addRoot(io, Io.Dir.cwd(), dir);
+                self.extensions[0] = self.handler.skills.extension();
+            }
+            inline for (custom_extensions, 0..) |ext, i| {
+                self.extensions[@intFromBool(has_skills) + i] = .bind(ext.id, .{ .raw = ext.settings }, ext.methods, &self.handler, Handler.ExtensionServe(i).serve);
+            }
+            var options = mcpOptions();
+            options.extensions = &self.extensions;
+            self.mcp = try .init(io, gpa, &self.handler, options);
         }
 
         /// Frees what `init` took for skills; nothing otherwise.
@@ -374,46 +439,38 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             });
         }
 
-        pub const Handler = if (has_skills) SkillsHandler else Core;
+        pub const Handler = Core;
 
-        /// `Core` plus the skills registry: its resources are listed beside
-        /// the app's, read first, and the extension's methods go to it.
-        pub const SkillsHandler = struct {
-            core: Core,
-            skills: mcp.skills.Registry,
-
-            pub fn listTools(h: *SkillsHandler, req: *mcp.Request, p: schema.ListParams) !schema.ListToolsResult {
-                return h.core.listTools(req, p);
-            }
-            pub fn callTool(h: *SkillsHandler, req: *mcp.Request, p: schema.CallToolParams) !schema.Outcome(schema.CallToolResult) {
-                return h.core.callTool(req, p);
-            }
-            pub fn listResources(h: *SkillsHandler, req: *mcp.Request, p: schema.ListParams) !schema.ListResourcesResult {
-                var result = try h.core.listResources(req, p);
-                result.resources = try std.mem.concat(req.arena, schema.Resource, &.{ result.resources, try h.skills.resources(req.arena) });
-                return result;
-            }
-            pub fn listResourceTemplates(h: *SkillsHandler, req: *mcp.Request, p: schema.ListParams) !schema.ListResourceTemplatesResult {
-                return h.core.listResourceTemplates(req, p);
-            }
-            pub fn readResource(h: *SkillsHandler, req: *mcp.Request, p: schema.ReadResourceParams) !schema.ReadResourceResult {
-                return (try h.skills.readResource(req, p.uri)) orelse h.core.readResource(req, p);
-            }
-            pub fn listPrompts(h: *SkillsHandler, req: *mcp.Request, p: schema.ListParams) !schema.ListPromptsResult {
-                return h.core.listPrompts(req, p);
-            }
-            pub fn getPrompt(h: *SkillsHandler, req: *mcp.Request, p: schema.GetPromptParams) !schema.GetPromptResult {
-                return h.core.getPrompt(req, p);
-            }
-            /// `skills/list`, `skills/get`, `resources/directory/read`.
-            pub fn customRequest(h: *SkillsHandler, req: *mcp.Request) !?schema.Json {
-                return h.skills.customRequest(req);
-            }
-        };
-
-        /// The app's tools, resources and prompts.
+        /// The app's tools, resources and prompts, its skills beside its
+        /// resources, and its extensions' methods.
         pub const Core = struct {
             app: *App,
+            skills: if (has_skills) mcp.skills.Registry else void,
+
+            fn ExtensionServe(comptime index: usize) type {
+                const ext = custom_extensions[index];
+                return struct {
+                    fn serve(h: *Core, req: *mcp.Request) !schema.Json {
+                        inline for (ext.methods, ext.app_methods) |wire, method| {
+                            if (eql(u8, req.method, wire.name)) return h.runMethod(method, req);
+                        }
+                        return req.reject(.method_not_found, "Method not found");
+                    }
+                };
+            }
+
+            fn runMethod(h: *Core, comptime method: []const u8, req: *mcp.Request) !schema.Json {
+                const sig = Signature(App, method);
+                var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
+                const params: json.Value = .{ .object = req.params orelse .empty };
+                const args = try decodeArgs(sig.Args, req, params, "Invalid params");
+                const value = h.invoke(method, &ctx, args) catch |err| return protocolFailure(req, &ctx, err);
+                const R = sig.Result;
+                if (R == schema.Json) return value;
+                if (R == void) return .{ .raw = "{}" };
+                if (comptime !schema_gen.isObject(R)) @compileError("extension method " ++ method ++ " must return a struct, schema.Json or void");
+                return .{ .raw = try mcp.json_text.valueAlloc(req.arena, value, .{}) };
+            }
 
             pub fn listTools(_: *Core, _: *mcp.Request, _: schema.ListParams) !schema.ListToolsResult {
                 return .{ .tools = &tool_list, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
@@ -452,8 +509,12 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return toolResult(sig.Result, req.arena, value);
             }
 
-            pub fn listResources(_: *Core, _: *mcp.Request, _: schema.ListParams) !schema.ListResourcesResult {
-                return .{ .resources = resource_lists.fixed, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
+            pub fn listResources(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListResourcesResult {
+                const all = if (has_skills)
+                    try std.mem.concat(req.arena, schema.Resource, &.{ resource_lists.fixed, try h.skills.resources(req.arena) })
+                else
+                    resource_lists.fixed;
+                return .{ .resources = all, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
             pub fn listResourceTemplates(_: *Core, _: *mcp.Request, _: schema.ListParams) !schema.ListResourceTemplatesResult {
@@ -461,6 +522,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             pub fn readResource(h: *Core, req: *mcp.Request, params: schema.ReadResourceParams) !schema.ReadResourceResult {
+                if (has_skills) if (try h.skills.readResource(req, params.uri)) |file| return file;
                 // Fixed URIs first, so a template never shadows one.
                 inline for (resource_names, resource_kinds) |method, kind| {
                     if (kind == .fixed and eql(u8, params.uri, coerce(ResourceOptions, @field(resources, method)).uri))
@@ -549,6 +611,23 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
         };
     };
+}
+
+/// `.skills` as a slice of `Skill`: `&.{...}` or a tuple of them.
+fn skillsOf(comptime value: anytype) []const Skill {
+    comptime {
+        const T = @TypeOf(value);
+        if (@typeInfo(T) == .@"struct") {
+            const s = @typeInfo(T).@"struct";
+            if (!s.is_tuple and s.field_names.len > 0)
+                @compileError(".skills takes fastmzp.Skill values, e.g. &.{fastmzp.Skill.fromFiles(\"" ++ s.field_names[0] ++ "\", .{ .@\"SKILL.md\" = ... })}");
+            var list: [s.field_names.len]Skill = undefined;
+            for (s.field_names, &list) |name, *skill| skill.* = @field(value, name);
+            const final = list;
+            return &final;
+        }
+        return value;
+    }
 }
 
 /// A resource or prompt that failed: a JSON-RPC error, since there is no
@@ -725,5 +804,6 @@ pub const testing = @import("testing.zig");
 
 test {
     _ = schema_gen;
+    _ = @import("skill.zig");
     _ = @import("tests.zig");
 }

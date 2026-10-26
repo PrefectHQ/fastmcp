@@ -246,7 +246,16 @@ const GuideServer = fastmzp.Server(Guide, .{
     .name = "guide",
     .version = "0.1.0",
     .resources = .{ .readme = .{ .uri = "guide://readme" } },
-    .skills = .{ .tour = .{ .@"SKILL.md" = guide_skill, .@"references/stops.md" = "1. readme\n" } },
+    .skills = &.{
+        fastmzp.Skill.fromFiles("tour", .{ .@"SKILL.md" = guide_skill, .@"references/stops.md" = "1. readme\n" }),
+        fastmzp.Skill.define(.{
+            .name = "release-notes",
+            .description = "Write release notes from merged pull requests.",
+            .instructions = "# Release notes\n\nFollow template.md.\n",
+            .frontmatter = .{ .license = "MIT" },
+            .files = .{ .@"template.md" = "## Highlights\n" },
+        }).at("team/release-notes").unlisted(),
+    },
 });
 
 test "skills are listed, loaded and verified beside the app's resources" {
@@ -266,6 +275,14 @@ test "skills are listed, loaded and verified beside the app's resources" {
     const loaded = (try mcp.skills.load(&h.client, a, listing[0])).loaded;
     try testing.expectEqualStrings(guide_skill, loaded.content);
 
+    // The unlisted skill is served by URI, and its SKILL.md was written
+    // from the definition.
+    const hidden = (try mcp.skills.get(&h.client, a, "skill://team/release-notes/SKILL.md")).skill;
+    try testing.expectEqualStrings("release-notes", hidden.name);
+    const written = (try mcp.skills.load(&h.client, a, hidden)).loaded;
+    try testing.expect(std.mem.endsWith(u8, written.content, "---\n# Release notes\n\nFollow template.md.\n"));
+    try testing.expectEqualStrings("MIT", hidden.frontmatter.get("license").?.string);
+
     const resources = (try h.client.listResources(a, null)).result.get("resources").?.array.items;
     var uris: [3][]const u8 = undefined;
     try testing.expectEqual(@as(usize, 3), resources.len);
@@ -280,13 +297,119 @@ test "skills are listed, loaded and verified beside the app's resources" {
 const BadSkill = fastmzp.Server(Guide, .{
     .name = "bad",
     .version = "0.1.0",
-    .skills = .{ .tour = .{ .@"SKILL.md" = "---\nname: other\ndescription: d\n---\n" } },
+    .skills = &.{fastmzp.Skill.fromFiles("tour", .{ .@"SKILL.md" = "---\nname: other\ndescription: d\n---\n" })},
 });
 
 test "a skill whose name is not its path is refused at init" {
     var app: Guide = .{};
     var s: BadSkill = undefined;
     try testing.expectError(error.NameMismatch, s.init(testing.io, testing.allocator, &app));
+}
+
+const Catalog = struct {
+    searches: u32 = 0,
+
+    pub fn search(app: *Catalog, ctx: *fastmzp.Context, args: struct { q: []const u8, limit: u8 = 2 }) !struct { hits: []const []const u8, searches: u32 } {
+        if (args.q.len == 0) return ctx.fail("nothing to search for", .{});
+        app.searches += 1;
+        var hits: std.ArrayList([]const u8) = .empty;
+        for (0..args.limit) |i| try hits.append(ctx.arena, try ctx.print("{s}-{d}", .{ args.q, i }));
+        return .{ .hits = hits.items, .searches = app.searches };
+    }
+
+    pub fn ping() void {}
+};
+
+const CatalogServer = fastmzp.Server(Catalog, .{
+    .name = "catalog",
+    .version = "0.1.0",
+    .skill_options = .{ .directory_read = false },
+    .skills = &.{fastmzp.Skill.define(.{ .name = "find", .description = "Find things.", .instructions = "Use catalog/search.\n" })},
+    .extensions = .{
+        .@"io.modelcontextprotocol/ui" = .{},
+        .@"com.example/catalog" = .{
+            .settings = .{ .version = 2, .modes = .{"prefix"} },
+            .methods = .{
+                .@"catalog/search" = .{ .method = "search", .name_param = "q" },
+                .@"catalog/ping" = "ping",
+            },
+        },
+    },
+});
+
+test "custom extensions are advertised and their methods served by app methods" {
+    var app: Catalog = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(CatalogServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const discovered = (try h.client.connect(a)).result;
+    const extensions = discovered.get("capabilities").?.object.get("extensions").?.object;
+    // Skills first, without directoryRead since it is turned off.
+    try testing.expectEqualStrings(mcp.skills.extension_id, extensions.keys()[0]);
+    try testing.expectEqual(@as(usize, 0), extensions.values()[0].object.count());
+    try testing.expect(extensions.contains("io.modelcontextprotocol/ui"));
+    const settings = extensions.get("com.example/catalog").?.object;
+    try testing.expectEqual(@as(i64, 2), settings.get("version").?.integer);
+    try testing.expectEqualStrings("prefix", settings.get("modes").?.array.items[0].string);
+
+    var params: json.ObjectMap = .empty;
+    try params.put(a, "q", .{ .string = "zig" });
+    const found = (try h.client.request(a, "catalog/search", params)).result;
+    try testing.expectEqual(@as(usize, 2), found.get("hits").?.array.items.len);
+    try testing.expectEqualStrings("zig-1", found.get("hits").?.array.items[1].string);
+    try testing.expectEqual(@as(i64, 1), found.get("searches").?.integer);
+    try testing.expect((try h.client.request(a, "catalog/ping", null)) == .result);
+
+    // Params that do not fit are -32602; a failure is a JSON-RPC error.
+    var wrong: json.ObjectMap = .empty;
+    try wrong.put(a, "q", .{ .integer = 1 });
+    try testing.expectEqual(@as(i64, -32602), (try h.client.request(a, "catalog/search", wrong)).failure.code);
+    var empty: json.ObjectMap = .empty;
+    try empty.put(a, "q", .{ .string = "" });
+    const failed = (try h.client.request(a, "catalog/search", empty)).failure;
+    try testing.expectEqualStrings("nothing to search for", failed.message);
+    try testing.expectEqual(@as(u32, 1), app.searches);
+
+    // Directory reads are off, so nobody serves them.
+    var dir: json.ObjectMap = .empty;
+    try dir.put(a, "uri", .{ .string = "skill://find" });
+    try testing.expectEqual(@as(i64, -32601), (try h.client.request(a, "resources/directory/read", dir)).failure.code);
+}
+
+const Shelf = struct {};
+
+const ShelfServer = fastmzp.Server(Shelf, .{
+    .name = "shelf",
+    .version = "0.1.0",
+    .skill_dirs = &.{".zig-cache/fastmzp-test-shelf"},
+});
+
+test "skill_dirs are read at init" {
+    const io = testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const root = ".zig-cache/fastmzp-test-shelf";
+    cwd.deleteTree(io, root) catch {};
+    defer cwd.deleteTree(io, root) catch {};
+    try cwd.createDirPath(io, root ++ "/deploy");
+    try cwd.createDirPath(io, root ++ "/acme/refunds");
+    try cwd.writeFile(io, .{ .sub_path = root ++ "/deploy/SKILL.md", .data = "---\nname: deploy\ndescription: Ship it.\n---\n" });
+    try cwd.writeFile(io, .{ .sub_path = root ++ "/acme/refunds/SKILL.md", .data = "---\nname: refunds\ndescription: Refund it.\n---\n" });
+
+    var app: Shelf = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(ShelfServer) = undefined;
+    try h.start(io, testing.allocator, &app);
+    defer h.stop();
+    const listing = (try mcp.skills.list(&h.client, a)).skills;
+    try testing.expectEqual(@as(usize, 2), listing.len);
+    try testing.expectEqualStrings("skill://acme/refunds/SKILL.md", listing[0].uri);
+    try testing.expectEqualStrings("skill://deploy/SKILL.md", listing[1].uri);
 }
 
 const Search = struct {

@@ -136,6 +136,44 @@ pub fn quote(comptime s: []const u8) []const u8 {
     }
 }
 
+/// `value` (a comptime literal: strings, bools, numbers, enums, null,
+/// structs as objects, tuples and arrays) as JSON text.
+pub fn jsonOf(comptime value: anytype) []const u8 {
+    comptime {
+        const T = @TypeOf(value);
+        if (T == []const u8) return quote(value);
+        switch (@typeInfo(T)) {
+            .bool => return if (value) "true" else "false",
+            .int, .comptime_int, .float, .comptime_float => return std.fmt.comptimePrint("{d}", .{value}),
+            .null => return "null",
+            .optional => return if (value) |v| jsonOf(v) else "null",
+            .@"enum", .enum_literal => return quote(@tagName(value)),
+            .pointer => |p| {
+                if (p.size == .one and @typeInfo(p.child) == .array) {
+                    if (@typeInfo(p.child).array.child == u8) return quote(value);
+                    return jsonOf(value.*);
+                }
+                if (p.size == .slice) return items(value);
+            },
+            .array => return items(value),
+            .@"struct" => |s| {
+                if (s.is_tuple and s.field_names.len > 0) return items(value);
+                var out: []const u8 = "{";
+                for (s.field_names, 0..) |name, i| out = out ++ (if (i > 0) "," else "") ++ quote(name) ++ ":" ++ jsonOf(@field(value, name));
+                return out ++ "}";
+            },
+            else => {},
+        }
+        @compileError("cannot write " ++ @typeName(T) ++ " as JSON");
+    }
+}
+
+fn items(comptime value: anytype) []const u8 {
+    var out: []const u8 = "[";
+    for (value, 0..) |item, i| out = out ++ (if (i > 0) "," else "") ++ jsonOf(item);
+    return out ++ "]";
+}
+
 const testing = std.testing;
 
 test "argument structs" {
@@ -179,4 +217,11 @@ test "the schemas parse as JSON" {
     const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, of(Nested), .{});
     defer parsed.deinit();
     try testing.expectEqualStrings("object", parsed.value.object.get("type").?.string);
+}
+
+test "jsonOf" {
+    try testing.expectEqualStrings(
+        \\{"version":2,"tags":["a","b"],"on":true,"mode":"fast","none":null}
+    , comptime jsonOf(.{ .version = 2, .tags = .{ "a", "b" }, .on = true, .mode = .fast, .none = null }));
+    try testing.expectEqualStrings("{}", comptime jsonOf(.{}));
 }

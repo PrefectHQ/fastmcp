@@ -62,11 +62,18 @@ pub fn main(init: std.process.Init) !void {
   a URI with `{var}` is a template whose variables fill the argument struct.
 - **prompts.** argument fields are strings (`?[]const u8` for optional);
   return a string (one user message) or `[]const schema.PromptMessage`.
-- **skills.** `.skills = .{ .lore = .{ .@"SKILL.md" = @embedFile("skills/lore/SKILL.md") } }`
-  serves agent skills over the Skills extension (SEP-2640): `skills/list`,
-  `skills/get`, `skill://` resources with digests, directory reads. embedded,
-  so the binary is the whole deployment. `init` refuses a skill whose
-  frontmatter `name` isn't its path.
+- **skills.** a `fastmzp.Skill` is a skill's exact bytes plus where it is
+  served; loaders build it. `Skill.fromFiles("lore", .{ .@"SKILL.md" = @embedFile(...) })`
+  for bytes you have, `Skill.define(.{ .name, .description, .instructions })`
+  to write one in code (a bad name is a compile error), `.at("team/x")` and
+  `.unlisted()` to place it, and `.skill_dirs = &.{"skills"}` for a folder
+  of them read at startup. served over the Skills extension (SEP-2640):
+  `skills/list`, `skills/get`, `skill://` resources with digests, directory
+  reads (`.skill_options = .{ .directory_read = false }` to turn those off).
+- **extensions.** `.extensions = .{ .@"com.example/catalog" = .{ .settings = .{ .version = 2 }, .methods = .{ .@"catalog/search" = "search" } } }`
+  advertises an extension and serves each method it adds with an app
+  method, typed like a tool: params decode into its argument struct, the
+  returned struct is the result. `.{}` only advertises.
 - **the context.** `ctx.arena` (lives for the request), `ctx.header(name)`
   (HTTP request headers, e.g. an identity a gateway injects), `ctx.auth()`,
   `ctx.progress(...)`, `ctx.cancelled()`, `ctx.print(...)`.
