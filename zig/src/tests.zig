@@ -1,0 +1,228 @@
+//! Servers declared with `fastmzp.Server`, driven through the real protocol
+//! in memory.
+
+const std = @import("std");
+const mcp = @import("mcp");
+const fastmzp = @import("root.zig");
+const testing_mod = @import("testing.zig");
+
+const testing = std.testing;
+const schema = mcp.schema;
+const json = std.json;
+
+const Notes = struct {
+    calls: usize = 0,
+    notes: std.ArrayList([]const u8) = .empty,
+    gpa: std.mem.Allocator,
+
+    pub fn add(app: *Notes, args: struct { a: i64, b: i64 }) i64 {
+        app.calls += 1;
+        return args.a + args.b;
+    }
+
+    pub fn greet(ctx: *fastmzp.Context, args: struct {
+        name: []const u8,
+        shout: bool = false,
+
+        pub const docs = .{ .name = "who to greet" };
+    }) ![]const u8 {
+        const text = try ctx.print("hello, {s}", .{args.name});
+        if (args.shout) for (text) |*c| {
+            c.* = std.ascii.toUpper(c.*);
+        };
+        return text;
+    }
+
+    pub fn remember(app: *Notes, ctx: *fastmzp.Context, args: struct { text: []const u8 }) !struct { count: usize } {
+        if (args.text.len == 0) return ctx.fail("nothing to remember", .{});
+        try app.notes.append(app.gpa, try app.gpa.dupe(u8, args.text));
+        return .{ .count = app.notes.items.len };
+    }
+
+    pub fn whoami(ctx: *fastmzp.Context) []const u8 {
+        return ctx.header("x-actor") orelse "nobody";
+    }
+
+    pub fn explode() !void {
+        return error.DiskOnFire;
+    }
+
+    pub fn readme() []const u8 {
+        return "notes, kept in memory";
+    }
+
+    pub fn note(app: *Notes, ctx: *fastmzp.Context, args: struct { index: []const u8 }) ![]const u8 {
+        const i = std.fmt.parseInt(usize, args.index, 10) catch return ctx.fail("not an index: {s}", .{args.index});
+        if (i >= app.notes.items.len) return ctx.fail("no note {d}", .{i});
+        return app.notes.items[i];
+    }
+
+    pub fn summarize(args: struct { topic: []const u8, tone: ?[]const u8 = null }) []const schema.PromptMessage {
+        _ = args;
+        return &summary;
+    }
+
+    const summary = [_]schema.PromptMessage{.{ .role = .user, .content = .{ .text = .{ .text = "summarize my notes" } } }};
+
+    fn deinit(app: *Notes) void {
+        for (app.notes.items) |n| app.gpa.free(n);
+        app.notes.deinit(app.gpa);
+    }
+};
+
+const NotesServer = fastmzp.Server(Notes, .{
+    .name = "notes",
+    .version = "0.1.0",
+    .instructions = "Keeps notes.",
+    .tools = .{
+        .add = .{ .description = "Add two integers.", .annotations = .{ .readOnlyHint = true } },
+        .greet = .{ .description = "Say hello." },
+        .remember = .{ .description = "Keep a note." },
+        .whoami = .{},
+        .explode = .{},
+    },
+    .resources = .{
+        .readme = .{ .uri = "notes://readme", .description = "What this is." },
+        .note = .{ .uri = "notes://note/{index}" },
+    },
+    .prompts = .{
+        .summarize = .{ .description = "Summarize the notes." },
+    },
+});
+
+const Fixture = struct {
+    app: Notes,
+    harness: testing_mod.Harness(NotesServer),
+    arena: std.heap.ArenaAllocator,
+
+    fn start(f: *Fixture) !void {
+        f.app = .{ .gpa = testing.allocator };
+        f.arena = .init(testing.allocator);
+        try f.harness.start(testing.io, testing.allocator, &f.app);
+    }
+
+    fn stop(f: *Fixture) void {
+        f.harness.stop();
+        f.arena.deinit();
+        f.app.deinit();
+    }
+};
+
+fn object(value: json.Value) json.ObjectMap {
+    return value.object;
+}
+
+test "tools list carries derived schemas" {
+    var f: Fixture = undefined;
+    try f.start();
+    defer f.stop();
+    const a = f.arena.allocator();
+    const listed = (try f.harness.client.listTools(a, null)).result;
+    const tools = listed.get("tools").?.array.items;
+    try testing.expectEqual(@as(usize, 5), tools.len);
+
+    const add = tools[0].object;
+    try testing.expectEqualStrings("add", add.get("name").?.string);
+    const add_input = add.get("inputSchema").?.object;
+    try testing.expectEqual(@as(usize, 2), add_input.get("required").?.array.items.len);
+    const add_output = add.get("outputSchema").?.object;
+    try testing.expect(add_output.get("x-fastmcp-wrap-result").?.bool);
+    try testing.expect(add.get("annotations").?.object.get("readOnlyHint").?.bool);
+
+    const greet = tools[1].object;
+    try testing.expect(greet.get("outputSchema") == null);
+    const name = greet.get("inputSchema").?.object.get("properties").?.object.get("name").?.object;
+    try testing.expectEqualStrings("who to greet", name.get("description").?.string);
+}
+
+test "calling tools" {
+    var f: Fixture = undefined;
+    try f.start();
+    defer f.stop();
+    const a = f.arena.allocator();
+
+    const added = (try f.harness.call(a, "add", .{ .a = 2, .b = 40 })).result;
+    try testing.expectEqual(@as(i64, 42), added.get("structuredContent").?.object.get("result").?.integer);
+    try testing.expectEqual(@as(usize, 1), f.app.calls);
+
+    try testing.expectEqualStrings("HELLO, NATE", try f.harness.callText(a, "greet", .{ .name = "nate", .shout = true }));
+    try testing.expectEqualStrings("hello, kai", try f.harness.callText(a, "greet", .{ .name = "kai" }));
+
+    const kept = (try f.harness.call(a, "remember", .{ .text = "bufo" })).result;
+    try testing.expectEqual(@as(i64, 1), kept.get("structuredContent").?.object.get("count").?.integer);
+
+    // stdio-like transport: no headers.
+    try testing.expectEqualStrings("nobody", try f.harness.callText(a, "whoami", .{}));
+}
+
+test "failures: ctx.fail and stray errors are isError, schema violations are protocol errors" {
+    var f: Fixture = undefined;
+    try f.start();
+    defer f.stop();
+    const a = f.arena.allocator();
+
+    const failed = (try f.harness.call(a, "remember", .{ .text = "" })).result;
+    try testing.expect(failed.get("isError").?.bool);
+    try testing.expectEqualStrings("nothing to remember", testing_mod.firstText(failed).?);
+
+    const exploded = (try f.harness.call(a, "explode", .{})).result;
+    try testing.expect(exploded.get("isError").?.bool);
+    try testing.expectEqualStrings("explode failed: DiskOnFire", testing_mod.firstText(exploded).?);
+
+    switch (try f.harness.call(a, "add", .{ .a = "two", .b = 2 })) {
+        .result => |r| try testing.expect(r.get("isError").?.bool), // the server's input validation
+        .failure => {},
+    }
+
+    switch (try f.harness.call(a, "nope", .{})) {
+        .failure => |e| try testing.expectEqual(@as(i64, -32602), e.code),
+        .result => return error.TestUnexpectedResult,
+    }
+}
+
+test "resources and templates" {
+    var f: Fixture = undefined;
+    try f.start();
+    defer f.stop();
+    const a = f.arena.allocator();
+
+    const listed = (try f.harness.client.listResources(a, null)).result;
+    try testing.expectEqual(@as(usize, 1), listed.get("resources").?.array.items.len);
+
+    const readme = (try f.harness.client.readResource(a, "notes://readme")).result;
+    const contents = readme.get("contents").?.array.items[0].object;
+    try testing.expectEqualStrings("notes, kept in memory", contents.get("text").?.string);
+    try testing.expectEqualStrings("text/plain", contents.get("mimeType").?.string);
+
+    _ = try f.harness.call(a, "remember", .{ .text = "first" });
+    const first = (try f.harness.client.readResource(a, "notes://note/0")).result;
+    try testing.expectEqualStrings("first", first.get("contents").?.array.items[0].object.get("text").?.string);
+
+    switch (try f.harness.client.readResource(a, "notes://note/9")) {
+        .failure => |e| try testing.expectEqualStrings("no note 9", e.message),
+        .result => return error.TestUnexpectedResult,
+    }
+    switch (try f.harness.client.readResource(a, "notes://elsewhere")) {
+        .failure => |e| try testing.expectEqual(@as(i64, -32602), e.code),
+        .result => return error.TestUnexpectedResult,
+    }
+}
+
+test "prompts" {
+    var f: Fixture = undefined;
+    try f.start();
+    defer f.stop();
+    const a = f.arena.allocator();
+
+    const listed = (try f.harness.client.listPrompts(a, null)).result;
+    const prompt = listed.get("prompts").?.array.items[0].object;
+    const args = prompt.get("arguments").?.array.items;
+    try testing.expectEqual(@as(usize, 2), args.len);
+    try testing.expect(args[0].object.get("required").?.bool);
+    try testing.expect(!args[1].object.get("required").?.bool);
+
+    var arguments: json.ObjectMap = .empty;
+    try arguments.put(a, "topic", .{ .string = "frogs" });
+    const got = (try f.harness.client.getPrompt(a, "summarize", arguments)).result;
+    try testing.expectEqual(@as(usize, 1), got.get("messages").?.array.items.len);
+}
