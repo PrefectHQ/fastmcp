@@ -1,0 +1,170 @@
+//! JSON Schema derived from Zig types at compile time: the input schema of a
+//! tool from its argument struct, the output schema from its return type.
+//!
+//! | Zig                     | JSON Schema                                   |
+//! | ----------------------- | --------------------------------------------- |
+//! | `[]const u8`            | `{"type":"string"}`                           |
+//! | `bool`                  | `{"type":"boolean"}`                          |
+//! | integers                | `{"type":"integer"}` (+ `minimum` if unsigned) |
+//! | floats                  | `{"type":"number"}`                           |
+//! | enums                   | `{"type":"string","enum":[...]}`              |
+//! | `[]const T`, `[n]T`     | `{"type":"array","items":...}`                |
+//! | structs                 | `{"type":"object","properties":...}`          |
+//! | `?T`                    | `T` or `null`, not required                   |
+//! | `std.json.Value`        | `{}` (anything)                               |
+//!
+//! A struct field is required unless it is optional or has a default. A
+//! struct can describe its fields with a `pub const docs` literal mapping
+//! field names to strings, which become each property's `description`.
+
+const std = @import("std");
+
+/// The schema of `T`, as minified JSON.
+pub fn of(comptime T: type) []const u8 {
+    return comptime schemaOf(T);
+}
+
+/// Whether `T` serializes as a JSON object, so it can be `structuredContent`
+/// as it is.
+pub fn isObject(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .@"struct" => |s| !s.is_tuple and T != std.json.Value,
+        else => false,
+    };
+}
+
+fn schemaOf(comptime T: type) []const u8 {
+    if (T == []const u8 or T == []u8 or T == [:0]const u8) return "{\"type\":\"string\"}";
+    if (T == std.json.Value) return "{}";
+    return switch (@typeInfo(T)) {
+        .bool => "{\"type\":\"boolean\"}",
+        .int => |i| if (i.signedness == .unsigned) "{\"type\":\"integer\",\"minimum\":0}" else "{\"type\":\"integer\"}",
+        .comptime_int => "{\"type\":\"integer\"}",
+        .float, .comptime_float => "{\"type\":\"number\"}",
+        .@"enum" => |e| blk: {
+            var out: []const u8 = "{\"type\":\"string\",\"enum\":[";
+            for (e.field_names, 0..) |name, i| {
+                if (i > 0) out = out ++ ",";
+                out = out ++ quote(name);
+            }
+            break :blk out ++ "]}";
+        },
+        .optional => |o| "{\"anyOf\":[" ++ schemaOf(o.child) ++ ",{\"type\":\"null\"}]}",
+        .pointer => |p| switch (p.size) {
+            .slice => "{\"type\":\"array\",\"items\":" ++ schemaOf(p.child) ++ "}",
+            .one => switch (@typeInfo(p.child)) {
+                // `*const [n]u8`, a string literal's type.
+                .array => |a| if (a.child == u8) "{\"type\":\"string\"}" else schemaOf(p.child),
+                else => schemaOf(p.child),
+            },
+            else => @compileError("no JSON schema for " ++ @typeName(T)),
+        },
+        .array => |a| std.fmt.comptimePrint(
+            "{{\"type\":\"array\",\"items\":{s},\"minItems\":{d},\"maxItems\":{d}}}",
+            .{ schemaOf(a.child), a.len, a.len },
+        ),
+        .@"struct" => objectSchema(T),
+        else => @compileError("no JSON schema for " ++ @typeName(T)),
+    };
+}
+
+fn objectSchema(comptime T: type) []const u8 {
+    const s = @typeInfo(T).@"struct";
+    if (s.is_tuple) @compileError("no JSON schema for tuple " ++ @typeName(T));
+    var props: []const u8 = "";
+    var required: []const u8 = "";
+    for (s.field_names, s.field_types, s.field_attrs, 0..) |name, F, attrs, i| {
+        if (i > 0) props = props ++ ",";
+        var field = schemaOf(F);
+        if (describe(T, name)) |text| field = withMember(field, "description", quote(text));
+        if (attrs.default_value_ptr != null) {
+            if (literal(F, attrs.defaultValue(F).?)) |default| field = withMember(field, "default", default);
+        }
+        props = props ++ quote(name) ++ ":" ++ field;
+        const optional = @typeInfo(F) == .optional or attrs.default_value_ptr != null;
+        if (!optional) required = required ++ (if (required.len > 0) "," else "") ++ quote(name);
+    }
+    var out: []const u8 = "{\"type\":\"object\",\"properties\":{" ++ props ++ "}";
+    if (required.len > 0) out = out ++ ",\"required\":[" ++ required ++ "]";
+    return out ++ ",\"additionalProperties\":false}";
+}
+
+/// The `docs` entry for field `name` of `T`, if any.
+fn describe(comptime T: type, comptime name: []const u8) ?[]const u8 {
+    if (!@hasDecl(T, "docs")) return null;
+    if (!@hasField(@TypeOf(T.docs), name)) return null;
+    return @field(T.docs, name);
+}
+
+/// `schema` (an object) with one more member at the end.
+fn withMember(comptime schema: []const u8, comptime key: []const u8, comptime value: []const u8) []const u8 {
+    const body = schema[0 .. schema.len - 1];
+    const sep = if (body.len > 1) "," else "";
+    return body ++ sep ++ quote(key) ++ ":" ++ value ++ "}";
+}
+
+/// A default value as JSON, for the simple types a schema can show; `null`
+/// for anything else (the default still applies, it is just not advertised).
+fn literal(comptime F: type, comptime value: F) ?[]const u8 {
+    if (F == []const u8) return quote(value);
+    return switch (@typeInfo(F)) {
+        .bool => if (value) "true" else "false",
+        .int, .float => std.fmt.comptimePrint("{d}", .{value}),
+        .@"enum" => quote(@tagName(value)),
+        .optional => if (value) |v| literal(@typeInfo(F).optional.child, v) else "null",
+        else => null,
+    };
+}
+
+/// `s` as a JSON string literal.
+pub fn quote(comptime s: []const u8) []const u8 {
+    comptime {
+        var out: []const u8 = "\"";
+        for (s) |c| out = out ++ switch (c) {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            0...8, 11, 12, 14...0x1f => std.fmt.comptimePrint("\\u{x:0>4}", .{c}),
+            else => &[_]u8{c},
+        };
+        return out ++ "\"";
+    }
+}
+
+const testing = std.testing;
+
+test "argument structs" {
+    const Args = struct {
+        project: []const u8,
+        limit: u32 = 20,
+        mine: ?bool = null,
+        order: enum { newest, oldest } = .newest,
+        tags: []const []const u8 = &.{},
+
+        pub const docs = .{ .project = "the project's \"key\"" };
+    };
+    try testing.expectEqualStrings(
+        \\{"type":"object","properties":{"project":{"type":"string","description":"the project's \"key\""},"limit":{"type":"integer","minimum":0,"default":20},"mine":{"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null},"order":{"type":"string","enum":["newest","oldest"],"default":"newest"},"tags":{"type":"array","items":{"type":"string"}}},"required":["project"],"additionalProperties":false}
+    , of(Args));
+}
+
+test "empty struct and scalars" {
+    try testing.expectEqualStrings(
+        \\{"type":"object","properties":{},"additionalProperties":false}
+    , of(struct {}));
+    try testing.expectEqualStrings(
+        \\{"type":"number"}
+    , of(f64));
+    try testing.expect(isObject(struct { a: u8 }));
+    try testing.expect(!isObject([]const u8));
+    try testing.expect(!isObject(std.json.Value));
+}
+
+test "the schemas parse as JSON" {
+    const Nested = struct { inner: struct { xs: [2]i64 }, s: ?[]const u8 };
+    const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, of(Nested), .{});
+    defer parsed.deinit();
+    try testing.expectEqualStrings("object", parsed.value.object.get("type").?.string);
+}

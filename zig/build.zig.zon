@@ -1,0 +1,13 @@
+.{
+    .name = .fastmzp,
+    .version = "0.0.1",
+    .fingerprint = 0x29576fb9a98f8e75,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        // A sibling checkout of zzstoatzz.io/mcp. Switch to
+        // `zig fetch --save git+https://tangled.org/zzstoatzz.io/mcp` once
+        // it is pushed.
+        .mcp = .{ .path = "../mcp" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "README.md" },
+}
