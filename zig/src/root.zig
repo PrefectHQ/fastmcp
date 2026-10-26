@@ -153,6 +153,11 @@ pub const RunOptions = struct {
 ///   fields must be strings (optional ones are optional arguments). Returns
 ///   a string (one user message), `[]const schema.PromptMessage` or
 ///   `schema.GetPromptResult`.
+/// - `.skills`: skill path → (file path → bytes), served through the Skills
+///   extension (SEP-2640) as `skill://` resources, typically
+///   `.{ .lore = .{ .@"SKILL.md" = @embedFile("skills/lore/SKILL.md") } }`.
+///   Each skill needs a `SKILL.md` whose frontmatter `name` is the last
+///   segment of its path; `init` refuses one that breaks the rules.
 /// - `.cache_ttl_ms`, `.cache_scope`: caching hints on the lists, which
 ///   never change at run time (default: `0`, `.public`).
 pub fn Server(comptime App: type, comptime spec: anytype) type {
@@ -160,6 +165,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
     const tools = if (@hasField(Spec, "tools")) spec.tools else .{};
     const resources = if (@hasField(Spec, "resources")) spec.resources else .{};
     const prompts = if (@hasField(Spec, "prompts")) spec.prompts else .{};
+    const skills = if (@hasField(Spec, "skills")) spec.skills else .{};
     const tool_names = @typeInfo(@TypeOf(tools)).@"struct".field_names;
     const resource_names = @typeInfo(@TypeOf(resources)).@"struct".field_names;
     const prompt_names = @typeInfo(@TypeOf(prompts)).@"struct".field_names;
@@ -184,6 +190,22 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         const final = list;
         break :blk final;
     };
+
+    const skill_sources = comptime blk: {
+        const paths = @typeInfo(@TypeOf(skills)).@"struct".field_names;
+        var list: [paths.len]mcp.skills.Source = undefined;
+        for (paths, &list) |path, *source| {
+            const files = @field(skills, path);
+            const file_paths = @typeInfo(@TypeOf(files)).@"struct".field_names;
+            var file_list: [file_paths.len]mcp.skills.File = undefined;
+            for (file_paths, &file_list) |file_path, *file| file.* = .{ .path = file_path, .content = @field(files, file_path) };
+            const final_files = file_list;
+            source.* = .{ .path = path, .files = &final_files };
+        }
+        const final = list;
+        break :blk final;
+    };
+    const has_skills = skill_sources.len > 0;
 
     const ResourceKind = enum { fixed, template };
     const resource_kinds = comptime blk: {
@@ -268,14 +290,28 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             return .{
                 .info = info,
                 .instructions = if (@hasField(Spec, "instructions")) spec.instructions else null,
+                // The registry answers directory reads too (its default).
+                .extensions = if (has_skills) &.{mcp.skills.extension_with_directory_read} else &.{},
             };
         }
 
+        pub const InitError = Mcp.InitError || mcp.skills.AddError;
+
         /// Initializes in place: the server points at `self.handler`, so
         /// `self` must not move afterwards. `app` is borrowed.
-        pub fn init(self: *Self, io: Io, gpa: Allocator, app: *App) Mcp.InitError!void {
-            self.handler = .{ .app = app };
+        pub fn init(self: *Self, io: Io, gpa: Allocator, app: *App) InitError!void {
+            if (has_skills) {
+                self.handler = .{ .core = .{ .app = app }, .skills = .init(gpa, .{ .ttl_ms = cache_ttl_ms, .cache_scope = cache_scope }) };
+                errdefer self.handler.skills.deinit();
+                for (skill_sources) |source| try self.handler.skills.add(source);
+            } else self.handler = .{ .app = app };
+            errdefer self.deinit();
             self.mcp = try .init(io, gpa, &self.handler, mcpOptions());
+        }
+
+        /// Frees what `init` took for skills; nothing otherwise.
+        pub fn deinit(self: *Self) void {
+            if (has_skills) self.handler.skills.deinit();
         }
 
         /// Serves `app` until the process is stopped, on stdio or HTTP as
@@ -286,6 +322,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             const env = init_.environ_map;
             var self: Self = undefined;
             try self.init(io, gpa, app);
+            defer self.deinit();
 
             var stdio = false;
             var port: ?[]const u8 = null;
@@ -336,14 +373,52 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             });
         }
 
-        pub const Handler = struct {
+        pub const Handler = if (has_skills) SkillsHandler else Core;
+
+        /// `Core` plus the skills registry: its resources are listed beside
+        /// the app's, read first, and the extension's methods go to it.
+        pub const SkillsHandler = struct {
+            core: Core,
+            skills: mcp.skills.Registry,
+
+            pub fn listTools(h: *SkillsHandler, req: *mcp.Request, p: schema.ListParams) !schema.ListToolsResult {
+                return h.core.listTools(req, p);
+            }
+            pub fn callTool(h: *SkillsHandler, req: *mcp.Request, p: schema.CallToolParams) !schema.Outcome(schema.CallToolResult) {
+                return h.core.callTool(req, p);
+            }
+            pub fn listResources(h: *SkillsHandler, req: *mcp.Request, p: schema.ListParams) !schema.ListResourcesResult {
+                var result = try h.core.listResources(req, p);
+                result.resources = try std.mem.concat(req.arena, schema.Resource, &.{ result.resources, try h.skills.resources(req.arena) });
+                return result;
+            }
+            pub fn listResourceTemplates(h: *SkillsHandler, req: *mcp.Request, p: schema.ListParams) !schema.ListResourceTemplatesResult {
+                return h.core.listResourceTemplates(req, p);
+            }
+            pub fn readResource(h: *SkillsHandler, req: *mcp.Request, p: schema.ReadResourceParams) !schema.ReadResourceResult {
+                return (try h.skills.readResource(req, p.uri)) orelse h.core.readResource(req, p);
+            }
+            pub fn listPrompts(h: *SkillsHandler, req: *mcp.Request, p: schema.ListParams) !schema.ListPromptsResult {
+                return h.core.listPrompts(req, p);
+            }
+            pub fn getPrompt(h: *SkillsHandler, req: *mcp.Request, p: schema.GetPromptParams) !schema.GetPromptResult {
+                return h.core.getPrompt(req, p);
+            }
+            /// `skills/list`, `skills/get`, `resources/directory/read`.
+            pub fn customRequest(h: *SkillsHandler, req: *mcp.Request) !?schema.Json {
+                return h.skills.customRequest(req);
+            }
+        };
+
+        /// The app's tools, resources and prompts.
+        pub const Core = struct {
             app: *App,
 
-            pub fn listTools(_: *Handler, _: *mcp.Request, _: schema.ListParams) !schema.ListToolsResult {
+            pub fn listTools(_: *Core, _: *mcp.Request, _: schema.ListParams) !schema.ListToolsResult {
                 return .{ .tools = &tool_list, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
-            pub fn callTool(h: *Handler, req: *mcp.Request, params: schema.CallToolParams) !schema.Outcome(schema.CallToolResult) {
+            pub fn callTool(h: *Core, req: *mcp.Request, params: schema.CallToolParams) !schema.Outcome(schema.CallToolResult) {
                 inline for (tool_names, tool_list) |method, tool| {
                     if (eql(u8, params.name, tool.name)) return h.runTool(method, tool.name, req, params);
                 }
@@ -351,7 +426,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             fn runTool(
-                h: *Handler,
+                h: *Core,
                 comptime method: []const u8,
                 comptime name: []const u8,
                 req: *mcp.Request,
@@ -376,15 +451,15 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return toolResult(sig.Result, req.arena, value);
             }
 
-            pub fn listResources(_: *Handler, _: *mcp.Request, _: schema.ListParams) !schema.ListResourcesResult {
+            pub fn listResources(_: *Core, _: *mcp.Request, _: schema.ListParams) !schema.ListResourcesResult {
                 return .{ .resources = resource_lists.fixed, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
-            pub fn listResourceTemplates(_: *Handler, _: *mcp.Request, _: schema.ListParams) !schema.ListResourceTemplatesResult {
+            pub fn listResourceTemplates(_: *Core, _: *mcp.Request, _: schema.ListParams) !schema.ListResourceTemplatesResult {
                 return .{ .resourceTemplates = resource_lists.templates, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
-            pub fn readResource(h: *Handler, req: *mcp.Request, params: schema.ReadResourceParams) !schema.ReadResourceResult {
+            pub fn readResource(h: *Core, req: *mcp.Request, params: schema.ReadResourceParams) !schema.ReadResourceResult {
                 // Fixed URIs first, so a template never shadows one.
                 inline for (resource_names, resource_kinds) |method, kind| {
                     if (kind == .fixed and eql(u8, params.uri, coerce(ResourceOptions, @field(resources, method)).uri))
@@ -407,7 +482,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return req.resourceNotFound(params.uri);
             }
 
-            fn runResource(h: *Handler, comptime method: []const u8, req: *mcp.Request, uri: []const u8, matched: anytype) !schema.ReadResourceResult {
+            fn runResource(h: *Core, comptime method: []const u8, req: *mcp.Request, uri: []const u8, matched: anytype) !schema.ReadResourceResult {
                 const sig = Signature(App, method);
                 const options = coerce(ResourceOptions, @field(resources, method));
                 var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
@@ -432,11 +507,11 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 } }}) };
             }
 
-            pub fn listPrompts(_: *Handler, _: *mcp.Request, _: schema.ListParams) !schema.ListPromptsResult {
+            pub fn listPrompts(_: *Core, _: *mcp.Request, _: schema.ListParams) !schema.ListPromptsResult {
                 return .{ .prompts = &prompt_list, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
-            pub fn getPrompt(h: *Handler, req: *mcp.Request, params: schema.GetPromptParams) !schema.GetPromptResult {
+            pub fn getPrompt(h: *Core, req: *mcp.Request, params: schema.GetPromptParams) !schema.GetPromptResult {
                 inline for (prompt_names, prompt_list) |method, prompt| {
                     if (eql(u8, params.name, prompt.name)) {
                         const sig = Signature(App, method);
@@ -458,7 +533,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
             /// Calls method `method` of the app with whichever of the app,
             /// the context and the arguments it takes.
-            fn invoke(h: *Handler, comptime method: []const u8, ctx: *Context, args: Signature(App, method).Args) anyerror!Signature(App, method).Result {
+            fn invoke(h: *Core, comptime method: []const u8, ctx: *Context, args: Signature(App, method).Args) anyerror!Signature(App, method).Result {
                 const f = @field(App, method);
                 const F = @TypeOf(f);
                 var call: std.meta.ArgsTuple(F) = undefined;
