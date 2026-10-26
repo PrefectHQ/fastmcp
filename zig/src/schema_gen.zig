@@ -69,6 +69,7 @@ fn schemaOf(comptime T: type) []const u8 {
 }
 
 fn objectSchema(comptime T: type) []const u8 {
+    @setEvalBranchQuota(100_000);
     const s = @typeInfo(T).@"struct";
     if (s.is_tuple) @compileError("no JSON schema for tuple " ++ @typeName(T));
     var props: []const u8 = "";
@@ -119,6 +120,7 @@ fn literal(comptime F: type, comptime value: F) ?[]const u8 {
 /// `s` as a JSON string literal.
 pub fn quote(comptime s: []const u8) []const u8 {
     comptime {
+        @setEvalBranchQuota(1000 + s.len * 10);
         var out: []const u8 = "\"";
         for (s) |c| out = out ++ switch (c) {
             '"' => "\\\"",
@@ -148,6 +150,15 @@ test "argument structs" {
     try testing.expectEqualStrings(
         \\{"type":"object","properties":{"project":{"type":"string","description":"the project's \"key\""},"limit":{"type":"integer","minimum":0,"default":20},"mine":{"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null},"order":{"type":"string","enum":["newest","oldest"],"default":"newest"},"tags":{"type":"array","items":{"type":"string"}}},"required":["project"],"additionalProperties":false}
     , of(Args));
+}
+
+test "long descriptions" {
+    const long: []const u8 = &@as([2000]u8, @splat('x'));
+    const Args = struct {
+        text: []const u8,
+        pub const docs = .{ .text = long };
+    };
+    try testing.expect(std.mem.indexOf(u8, of(Args), long) != null);
 }
 
 test "empty struct and scalars" {
