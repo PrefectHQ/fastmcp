@@ -288,3 +288,61 @@ test "a skill whose name is not its path is refused at init" {
     var s: BadSkill = undefined;
     try testing.expectError(error.NameMismatch, s.init(testing.io, testing.allocator, &app));
 }
+
+const Search = struct {
+    pub fn find(ctx: *fastmzp.Context, args: struct {
+        q: []const u8,
+        limit: ?u32,
+        filter: ?struct { tag: ?[]const u8 } = null,
+        pairs: []const struct { k: ?i64 } = &.{},
+    }) ![]const u8 {
+        const tag = if (args.filter) |f| f.tag orelse "none" else "nofilter";
+        var keys: usize = 0;
+        for (args.pairs) |p| keys += @intFromBool(p.k != null);
+        return ctx.print("{s} limit={?d} tag={s} pairs={d}/{d}", .{ args.q, args.limit, tag, keys, args.pairs.len });
+    }
+
+    pub fn ask(args: struct { topic: []const u8, tone: ?[]const u8 }) []const schema.PromptMessage {
+        return if (args.tone == null) &plain else &toned;
+    }
+
+    const plain = [_]schema.PromptMessage{.{ .role = .user, .content = .{ .text = .{ .text = "plain" } } }};
+    const toned = [_]schema.PromptMessage{.{ .role = .user, .content = .{ .text = .{ .text = "toned" } } }};
+};
+
+const SearchServer = fastmzp.Server(Search, .{
+    .name = "search",
+    .version = "0.1.0",
+    .tools = .{ .find = .{} },
+    .prompts = .{ .ask = .{} },
+});
+
+test "a ?T field without a default may be left out, at any depth" {
+    var app: Search = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(SearchServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    // The schema says only `q` is required...
+    const tools = (try h.client.listTools(a, null)).result.get("tools").?.array.items;
+    const required = tools[0].object.get("inputSchema").?.object.get("required").?.array.items;
+    try testing.expectEqual(@as(usize, 1), required.len);
+    try testing.expectEqualStrings("q", required[0].string);
+
+    // ...so the decoder must take input without the others.
+    try testing.expectEqualStrings("x limit=null tag=nofilter pairs=0/0", try h.callText(a, "find", .{ .q = "x" }));
+    const nested = try json.parseFromSliceLeaky(json.Value, a,
+        \\{"q":"x","limit":3,"filter":{},"pairs":[{},{"k":1}]}
+    , .{});
+    try testing.expectEqualStrings("x limit=3 tag=none pairs=1/2", try h.callText(a, "find", nested));
+    try testing.expectEqualStrings("x limit=null tag=t pairs=0/0", try h.callText(a, "find", .{ .q = "x", .limit = null, .filter = .{ .tag = "t" } }));
+
+    var arguments: json.ObjectMap = .empty;
+    try arguments.put(a, "topic", .{ .string = "frogs" });
+    const got = (try h.client.getPrompt(a, "ask", arguments)).result;
+    const text = got.get("messages").?.array.items[0].object.get("content").?.object.get("text").?.string;
+    try testing.expectEqualStrings("plain", text);
+}
