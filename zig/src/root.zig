@@ -500,7 +500,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 const R = sig.Result;
                 if (R == schema.ReadResourceResult) return value;
                 const mime = options.mime_type orelse defaultMime(R);
-                const text = if (comptime isString(R)) value else try json.Stringify.valueAlloc(req.arena, value, .{});
+                const text = if (comptime isString(R)) value else try mcp.json_text.valueAlloc(req.arena, value, .{});
                 return .{ .contents = try req.arena.dupe(schema.ResourceContents, &.{.{ .text = .{
                     .uri = uri,
                     .mimeType = mime,
@@ -712,9 +712,9 @@ fn toolResult(comptime R: type, arena: Allocator, value: R) !schema.Outcome(sche
     if (R == []const schema.Content) return .{ .complete = .{ .content = value } };
     if (comptime isString(R)) return .{ .complete = .{ .content = try arena.dupe(schema.Content, &.{.fromText(value)}) } };
     const text = if (comptime schema_gen.isObject(R))
-        try json.Stringify.valueAlloc(arena, value, .{})
+        try mcp.json_text.valueAlloc(arena, value, .{})
     else
-        try json.Stringify.valueAlloc(arena, .{ .result = value }, .{});
+        try mcp.json_text.valueAlloc(arena, .{ .result = value }, .{});
     return .{ .complete = .{
         .content = try arena.dupe(schema.Content, &.{.fromText(text)}),
         .structuredContent = .{ .raw = text },

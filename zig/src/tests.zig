@@ -381,3 +381,41 @@ test "an integer's schema carries its type's range" {
     const ok = (try h.call(a, "scale", .{ .n = 255, .k = -128 })).result;
     try testing.expectEqual(@as(i64, -32640), ok.get("structuredContent").?.object.get("result").?.integer);
 }
+
+const Cut = struct {
+    /// The first `n` bytes of `s`, which can end inside a character.
+    pub fn head(args: struct { s: []const u8, n: usize }) struct { head: []const u8 } {
+        return .{ .head = args.s[0..@min(args.n, args.s.len)] };
+    }
+
+    pub fn blob() struct { bytes: []const u8 } {
+        return .{ .bytes = "\xff\xfe" };
+    }
+};
+
+const CutServer = fastmzp.Server(Cut, .{
+    .name = "cut",
+    .version = "0.1.0",
+    .tools = .{ .head = .{} },
+    .resources = .{ .blob = .{ .uri = "cut://blob" } },
+});
+
+test "a result string that is not UTF-8 is still a JSON string" {
+    var app: Cut = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(CutServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    // std.json writes such bytes as an array of numbers, which breaks the
+    // tool's own output schema.
+    const result = (try h.call(a, "head", .{ .s = "\u{1f438}!", .n = 1 })).result;
+    try testing.expect(result.get("isError") == null);
+    try testing.expectEqualStrings("\u{fffd}", result.get("structuredContent").?.object.get("head").?.string);
+
+    const read = (try h.client.readResource(a, "cut://blob")).result;
+    const text = read.get("contents").?.array.items[0].object.get("text").?.string;
+    try testing.expectEqualStrings("{\"bytes\":\"\u{fffd}\u{fffd}\"}", text);
+}
