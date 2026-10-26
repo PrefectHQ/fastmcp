@@ -28,7 +28,8 @@
 //! arguments. See `Server` for what each may return.
 
 const std = @import("std");
-const mcp = @import("mcp");
+/// The slim layer underneath, for anything fastmzp does not wrap.
+pub const mcp = @import("mcp");
 pub const schema_gen = @import("schema_gen.zig");
 
 const schema = mcp.schema;
