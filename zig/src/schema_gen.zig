@@ -5,7 +5,7 @@
 //! | ----------------------- | --------------------------------------------- |
 //! | `[]const u8`            | `{"type":"string"}`                           |
 //! | `bool`                  | `{"type":"boolean"}`                          |
-//! | integers                | `{"type":"integer"}` (+ `minimum` if unsigned) |
+//! | integers                | `{"type":"integer"}` + the type's range        |
 //! | floats                  | `{"type":"number"}`                           |
 //! | enums                   | `{"type":"string","enum":[...]}`              |
 //! | `[]const T`, `[n]T`     | `{"type":"array","items":...}`                |
@@ -38,7 +38,8 @@ fn schemaOf(comptime T: type) []const u8 {
     if (T == std.json.Value) return "{}";
     return switch (@typeInfo(T)) {
         .bool => "{\"type\":\"boolean\"}",
-        .int => |i| if (i.signedness == .unsigned) "{\"type\":\"integer\",\"minimum\":0}" else "{\"type\":\"integer\"}",
+        // the type is the bound: the decoder refuses anything outside it.
+        .int => std.fmt.comptimePrint("{{\"type\":\"integer\",\"minimum\":{d},\"maximum\":{d}}}", .{ std.math.minInt(T), std.math.maxInt(T) }),
         .comptime_int => "{\"type\":\"integer\"}",
         .float, .comptime_float => "{\"type\":\"number\"}",
         .@"enum" => |e| blk: {
@@ -148,7 +149,7 @@ test "argument structs" {
         pub const docs = .{ .project = "the project's \"key\"" };
     };
     try testing.expectEqualStrings(
-        \\{"type":"object","properties":{"project":{"type":"string","description":"the project's \"key\""},"limit":{"type":"integer","minimum":0,"default":20},"mine":{"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null},"order":{"type":"string","enum":["newest","oldest"],"default":"newest"},"tags":{"type":"array","items":{"type":"string"}}},"required":["project"],"additionalProperties":false}
+        \\{"type":"object","properties":{"project":{"type":"string","description":"the project's \"key\""},"limit":{"type":"integer","minimum":0,"maximum":4294967295,"default":20},"mine":{"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null},"order":{"type":"string","enum":["newest","oldest"],"default":"newest"},"tags":{"type":"array","items":{"type":"string"}}},"required":["project"],"additionalProperties":false}
     , of(Args));
 }
 

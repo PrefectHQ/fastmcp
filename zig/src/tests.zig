@@ -346,3 +346,38 @@ test "a ?T field without a default may be left out, at any depth" {
     const text = got.get("messages").?.array.items[0].object.get("content").?.object.get("text").?.string;
     try testing.expectEqualStrings("plain", text);
 }
+
+const Bytes = struct {
+    pub fn scale(args: struct { n: u8, k: i8 }) i64 {
+        return @as(i64, args.n) * args.k;
+    }
+};
+
+const BytesServer = fastmzp.Server(Bytes, .{
+    .name = "bytes",
+    .version = "0.1.0",
+    .tools = .{ .scale = .{} },
+});
+
+test "an integer's schema carries its type's range" {
+    var app: Bytes = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(BytesServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const tools = (try h.client.listTools(a, null)).result.get("tools").?.array.items;
+    const props = tools[0].object.get("inputSchema").?.object.get("properties").?.object;
+    try testing.expectEqual(@as(i64, 255), props.get("n").?.object.get("maximum").?.integer);
+    try testing.expectEqual(@as(i64, -128), props.get("k").?.object.get("minimum").?.integer);
+
+    // Out of range is the schema's refusal (isError, naming the field), not
+    // a decoder failure claiming the arguments break a schema they satisfy.
+    const result = (try h.call(a, "scale", .{ .n = 256, .k = 1 })).result;
+    try testing.expect(result.get("isError").?.bool);
+    try testing.expect(std.mem.indexOf(u8, testing_mod.firstText(result).?, "/n") != null);
+    const ok = (try h.call(a, "scale", .{ .n = 255, .k = -128 })).result;
+    try testing.expectEqual(@as(i64, -32640), ok.get("structuredContent").?.object.get("result").?.integer);
+}
