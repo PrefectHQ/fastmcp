@@ -226,3 +226,65 @@ test "prompts" {
     const got = (try f.harness.client.getPrompt(a, "summarize", arguments)).result;
     try testing.expectEqual(@as(usize, 1), got.get("messages").?.array.items.len);
 }
+
+const Guide = struct {
+    pub fn readme() []const u8 {
+        return "a guide";
+    }
+};
+
+const guide_skill =
+    \\---
+    \\name: tour
+    \\description: How to take the tour.
+    \\---
+    \\Start at the readme, then read references/stops.md.
+    \\
+;
+
+const GuideServer = fastmzp.Server(Guide, .{
+    .name = "guide",
+    .version = "0.1.0",
+    .resources = .{ .readme = .{ .uri = "guide://readme" } },
+    .skills = .{ .tour = .{ .@"SKILL.md" = guide_skill, .@"references/stops.md" = "1. readme\n" } },
+});
+
+test "skills are listed, loaded and verified beside the app's resources" {
+    var app: Guide = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(GuideServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const listing = (try mcp.skills.list(&h.client, a)).skills;
+    try testing.expectEqual(@as(usize, 1), listing.len);
+    try testing.expectEqualStrings("tour", listing[0].name);
+    try testing.expectEqualStrings("skill://tour/SKILL.md", listing[0].uri);
+
+    const loaded = (try mcp.skills.load(&h.client, a, listing[0])).loaded;
+    try testing.expectEqualStrings(guide_skill, loaded.content);
+
+    const resources = (try h.client.listResources(a, null)).result.get("resources").?.array.items;
+    var uris: [3][]const u8 = undefined;
+    try testing.expectEqual(@as(usize, 3), resources.len);
+    for (resources, &uris) |r, *u| u.* = r.object.get("uri").?.string;
+    try testing.expectEqualStrings("guide://readme", uris[0]);
+    for (uris[1..]) |u| try testing.expect(std.mem.startsWith(u8, u, "skill://tour/"));
+
+    const readme = (try h.client.readResource(a, "guide://readme")).result;
+    try testing.expectEqualStrings("a guide", readme.get("contents").?.array.items[0].object.get("text").?.string);
+}
+
+const BadSkill = fastmzp.Server(Guide, .{
+    .name = "bad",
+    .version = "0.1.0",
+    .skills = .{ .tour = .{ .@"SKILL.md" = "---\nname: other\ndescription: d\n---\n" } },
+});
+
+test "a skill whose name is not its path is refused at init" {
+    var app: Guide = .{};
+    var s: BadSkill = undefined;
+    try testing.expectError(error.NameMismatch, s.init(testing.io, testing.allocator, &app));
+}

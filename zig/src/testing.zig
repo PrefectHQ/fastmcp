@@ -29,6 +29,7 @@ pub fn Harness(comptime S: type) type {
         /// borrowed.
         pub fn start(self: *Self, io: Io, gpa: Allocator, app: anytype) !void {
             try self.server.init(io, gpa, app);
+            errdefer self.server.deinit();
             try self.link.start(&self.server.mcp, io, gpa);
             errdefer self.link.close();
             self.no_input = .{};
@@ -40,6 +41,7 @@ pub fn Harness(comptime S: type) type {
         pub fn stop(self: *Self) void {
             self.client.deinit();
             self.link.close();
+            self.server.deinit();
         }
 
         /// `tools/call` with `arguments` given as any serializable value.

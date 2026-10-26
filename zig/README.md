@@ -62,6 +62,11 @@ pub fn main(init: std.process.Init) !void {
   a URI with `{var}` is a template whose variables fill the argument struct.
 - **prompts.** argument fields are strings (`?[]const u8` for optional);
   return a string (one user message) or `[]const schema.PromptMessage`.
+- **skills.** `.skills = .{ .lore = .{ .@"SKILL.md" = @embedFile("skills/lore/SKILL.md") } }`
+  serves agent skills over the Skills extension (SEP-2640): `skills/list`,
+  `skills/get`, `skill://` resources with digests, directory reads. embedded,
+  so the binary is the whole deployment. `init` refuses a skill whose
+  frontmatter `name` isn't its path.
 - **the context.** `ctx.arena` (lives for the request), `ctx.header(name)`
   (HTTP request headers, e.g. an identity a gateway injects), `ctx.auth()`,
   `ctx.progress(...)`, `ctx.cancelled()`, `ctx.print(...)`.
@@ -74,7 +79,7 @@ pub fn main(init: std.process.Init) !void {
   real client to the server in memory.
 
 everything the slim layer can do is still there: `Server.Mcp` is the
-`mcp.Server` type, `Server.init` builds one in place for your own transport.
+`mcp.Server` type, `Server.init` builds one in place for your own transport (`deinit` after).
 
 ## development
 
