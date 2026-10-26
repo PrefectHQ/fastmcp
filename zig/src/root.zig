@@ -567,10 +567,59 @@ fn protocolFailure(req: *mcp.Request, ctx: *Context, err: anyerror) error{ Rejec
 /// against the schema by the server for tools.
 fn decodeArgs(comptime Args: type, req: *mcp.Request, value: ?json.Value, comptime mismatch: []const u8) !Args {
     if (@typeInfo(Args).@"struct".field_names.len == 0) return .{};
-    const v = value orelse json.Value{ .object = .empty };
+    const v = try withNulls(Args, req.arena, value orelse json.Value{ .object = .empty });
     return json.parseFromValueLeaky(Args, req.arena, v, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => return req.reject(.invalid_params, mismatch),
+    };
+}
+
+/// `value` with an explicit `null` for every `?T` field without a default
+/// that it leaves out, at any depth. The schema does not require those
+/// fields, but `std.json` only fills in absent fields that have a default.
+/// Objects and arrays on the way to such a field are copied into `arena`;
+/// `value` itself is not changed.
+fn withNulls(comptime T: type, arena: Allocator, value: json.Value) Allocator.Error!json.Value {
+    if (comptime !hasBareOptional(T)) return value;
+    switch (@typeInfo(T)) {
+        .optional => |o| return if (value == .null) value else withNulls(o.child, arena, value),
+        .pointer => |p| return items(p.child, arena, value),
+        .array => |a| return items(a.child, arena, value),
+        .@"struct" => |s| {
+            if (value != .object) return value;
+            var object = try value.object.clone(arena);
+            inline for (s.field_names, s.field_types, s.field_attrs) |name, F, attrs| {
+                if (object.getPtr(name)) |member| {
+                    member.* = try withNulls(F, arena, member.*);
+                } else if (@typeInfo(F) == .optional and attrs.default_value_ptr == null) {
+                    try object.put(arena, name, .null);
+                }
+            }
+            return .{ .object = object };
+        },
+        else => comptime unreachable,
+    }
+}
+
+fn items(comptime T: type, arena: Allocator, value: json.Value) Allocator.Error!json.Value {
+    if (value != .array) return value;
+    var array: json.Array = try .initCapacity(arena, value.array.items.len);
+    for (value.array.items) |item| array.appendAssumeCapacity(try withNulls(T, arena, item));
+    return .{ .array = array };
+}
+
+/// Whether `T` has, at any depth, a `?T` struct field with no default.
+fn hasBareOptional(comptime T: type) bool {
+    if (T == json.Value or isString(T)) return false;
+    return switch (@typeInfo(T)) {
+        .optional => |o| hasBareOptional(o.child),
+        .pointer => |p| p.size == .slice and hasBareOptional(p.child),
+        .array => |a| hasBareOptional(a.child),
+        .@"struct" => |s| for (s.field_types, s.field_attrs) |F, attrs| {
+            if (@typeInfo(F) == .optional and attrs.default_value_ptr == null) break true;
+            if (hasBareOptional(F)) break true;
+        } else false,
+        else => false,
     };
 }
 
