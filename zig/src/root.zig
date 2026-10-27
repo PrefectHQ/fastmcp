@@ -125,8 +125,9 @@ pub const PromptOptions = struct {
 
 /// How `.skills` and `.skill_dirs` are served.
 pub const SkillOptions = struct {
-    /// Answer `resources/directory/read` and advertise `directoryRead`.
-    directory_read: bool = true,
+    /// Answer `resources/directory/read` and advertise `directoryRead`
+    /// (optional in SEP-2640, and opt-in, as in python FastMCP).
+    directory_read: bool = false,
 };
 
 /// A method a custom extension adds, served by a method of the app.
@@ -177,6 +178,13 @@ pub const RunOptions = struct {
 /// - `.skill_dirs`: folders (relative to the working directory) whose every
 ///   subdirectory holding a `SKILL.md` is a skill at its relative path, read
 ///   once by `init`.
+/// - `.load_skills`: the name of an app method
+///   `fn (*App, *fastmzp.Context, *mcp.skills.Registry) !void` that adds the
+///   skills of one request (from a database, or for its caller) to a copy of
+///   the fixed ones, like python FastMCP's `load_skills()`. It runs once per
+///   request that touches skills or resources, allocating from `ctx.arena`;
+///   a skill it adds is checked like any other (`Registry.add`), and its
+///   errors are JSON-RPC errors.
 /// - `.skill_options`: `SkillOptions`.
 /// - `.extensions`: extension id → `.{ .settings = <comptime value>,
 ///   .methods = .{ .@"vendor/method" = ExtensionMethod or "appMethod" } }`.
@@ -221,7 +229,9 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
     const skill_list: []const Skill = if (@hasField(Spec, "skills")) skillsOf(spec.skills) else &.{};
     const skill_dirs: []const []const u8 = if (@hasField(Spec, "skill_dirs")) spec.skill_dirs else &.{};
     const skill_options = coerce(SkillOptions, if (@hasField(Spec, "skill_options")) spec.skill_options else .{});
-    const has_skills = skill_list.len > 0 or skill_dirs.len > 0;
+    const load_skills: ?[]const u8 = if (@hasField(Spec, "load_skills")) spec.load_skills else null;
+    if (load_skills) |name| comptime checkLoader(App, name);
+    const has_skills = skill_list.len > 0 or skill_dirs.len > 0 or load_skills != null;
 
     const extension_spec = if (@hasField(Spec, "extensions")) spec.extensions else .{};
     const extension_ids = @typeInfo(@TypeOf(extension_spec)).@"struct".field_names;
@@ -365,7 +375,12 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             if (has_skills) {
                 for (skill_list) |skill| try self.handler.skills.add(skill.source());
                 for (skill_dirs) |dir| _ = try self.handler.skills.addRoot(io, Io.Dir.cwd(), dir);
-                self.extensions[0] = self.handler.skills.extension();
+                self.extensions[0] = if (load_skills == null)
+                    self.handler.skills.extension()
+                else if (skill_options.directory_read)
+                    .bind(mcp.skills.extension_id, .{ .raw = "{\"directoryRead\":true}" }, &mcp.skills.methods_with_directory_read, &self.handler, Core.serveSkills)
+                else
+                    .bind(mcp.skills.extension_id, .{ .raw = "{}" }, &mcp.skills.methods, &self.handler, Core.serveSkills);
             }
             inline for (custom_extensions, 0..) |ext, i| {
                 self.extensions[@intFromBool(has_skills) + i] = .bind(ext.id, .{ .raw = ext.settings }, ext.methods, &self.handler, Handler.ExtensionServe(i).serve);
@@ -447,6 +462,21 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             app: *App,
             skills: if (has_skills) mcp.skills.Registry else void,
 
+            /// The skills this request sees: the fixed ones, plus what
+            /// `.load_skills` adds for it.
+            fn catalog(h: *Core, req: *mcp.Request) !*const mcp.skills.Registry {
+                const name = load_skills orelse return &h.skills;
+                const per_request = try req.arena.create(mcp.skills.Registry);
+                per_request.* = try h.skills.copy(req.arena);
+                var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
+                @field(App, name)(h.app, &ctx, per_request) catch |err| return protocolFailure(req, &ctx, err);
+                return per_request;
+            }
+
+            fn serveSkills(h: *Core, req: *mcp.Request) !schema.Json {
+                return (try h.catalog(req)).serve(req);
+            }
+
             fn ExtensionServe(comptime index: usize) type {
                 const ext = custom_extensions[index];
                 return struct {
@@ -511,7 +541,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
             pub fn listResources(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListResourcesResult {
                 const all = if (has_skills)
-                    try std.mem.concat(req.arena, schema.Resource, &.{ resource_lists.fixed, try h.skills.resources(req.arena) })
+                    try std.mem.concat(req.arena, schema.Resource, &.{ resource_lists.fixed, try (try h.catalog(req)).resources(req.arena) })
                 else
                     resource_lists.fixed;
                 return .{ .resources = all, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
@@ -522,7 +552,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             pub fn readResource(h: *Core, req: *mcp.Request, params: schema.ReadResourceParams) !schema.ReadResourceResult {
-                if (has_skills) if (try h.skills.readResource(req, params.uri)) |file| return file;
+                if (has_skills) if (try (try h.catalog(req)).readResource(req, params.uri)) |file| return file;
                 // Fixed URIs first, so a template never shadows one.
                 inline for (resource_names, resource_kinds) |method, kind| {
                     if (kind == .fixed and eql(u8, params.uri, coerce(ResourceOptions, @field(resources, method)).uri))
@@ -611,6 +641,16 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
         };
     };
+}
+
+fn checkLoader(comptime App: type, comptime name: []const u8) void {
+    if (!@hasDecl(App, name)) @compileError(@typeName(App) ++ " has no pub method " ++ name ++ " for .load_skills");
+    const info = @typeInfo(@TypeOf(@field(App, name))).@"fn";
+    const want = [_]type{ *App, *Context, *mcp.skills.Registry };
+    const ok = info.param_types.len == 3 and for (info.param_types, want) |P, W| {
+        if (P != W) break false;
+    } else true;
+    if (!ok) @compileError(".load_skills " ++ name ++ " must be fn (*App, *fastmzp.Context, *mcp.skills.Registry) !void");
 }
 
 /// `.skills` as a slice of `Skill`: `&.{...}` or a tuple of them.

@@ -323,7 +323,6 @@ const Catalog = struct {
 const CatalogServer = fastmzp.Server(Catalog, .{
     .name = "catalog",
     .version = "0.1.0",
-    .skill_options = .{ .directory_read = false },
     .skills = &.{fastmzp.Skill.define(.{ .name = "find", .description = "Find things.", .instructions = "Use catalog/search.\n" })},
     .extensions = .{
         .@"io.modelcontextprotocol/ui" = .{},
@@ -348,7 +347,7 @@ test "custom extensions are advertised and their methods served by app methods" 
 
     const discovered = (try h.client.connect(a)).result;
     const extensions = discovered.get("capabilities").?.object.get("extensions").?.object;
-    // Skills first, without directoryRead since it is turned off.
+    // Skills first, without directoryRead: directory reads are opt-in.
     try testing.expectEqualStrings(mcp.skills.extension_id, extensions.keys()[0]);
     try testing.expectEqual(@as(usize, 0), extensions.values()[0].object.count());
     try testing.expect(extensions.contains("io.modelcontextprotocol/ui"));
@@ -374,10 +373,69 @@ test "custom extensions are advertised and their methods served by app methods" 
     try testing.expectEqualStrings("nothing to search for", failed.message);
     try testing.expectEqual(@as(u32, 1), app.searches);
 
-    // Directory reads are off, so nobody serves them.
+    // Directory reads are off by default, so nobody serves them.
     var dir: json.ObjectMap = .empty;
     try dir.put(a, "uri", .{ .string = "skill://find" });
     try testing.expectEqual(@as(i64, -32601), (try h.client.request(a, "resources/directory/read", dir)).failure.code);
+}
+
+/// Skills per request: the fixed `guide` and one for the current team (as
+/// a store would hand it over).
+const Teams = struct {
+    loads: u32 = 0,
+    team: []const u8 = "solo",
+    store_down: bool = false,
+
+    pub fn loadSkills(app: *Teams, ctx: *fastmzp.Context, registry: *mcp.skills.Registry) !void {
+        app.loads += 1;
+        if (app.store_down) return ctx.fail("the skill store is down", .{});
+        const team = app.team;
+        const md = try ctx.print("---\nname: {s}\ndescription: The {s} team's runbook.\n---\nAsk {s}.\n", .{ team, team, team });
+        try registry.add(.{ .path = team, .files = &.{.{ .path = "SKILL.md", .content = md }} });
+    }
+};
+
+const TeamsServer = fastmzp.Server(Teams, .{
+    .name = "teams",
+    .version = "0.1.0",
+    .skills = &.{fastmzp.Skill.define(.{ .name = "guide", .description = "How to use this server.", .instructions = "Read it.\n" })},
+    .load_skills = "loadSkills",
+    .skill_options = .{ .directory_read = true },
+});
+
+test "load_skills adds the skills of each request to the fixed ones" {
+    var app: Teams = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(TeamsServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const discovered = (try h.client.connect(a)).result;
+    const settings = discovered.get("capabilities").?.object.get("extensions").?.object.get(mcp.skills.extension_id).?.object;
+    try testing.expect(settings.get("directoryRead").?.bool);
+
+    const before = app.loads;
+    const listing = (try mcp.skills.list(&h.client, a)).skills;
+    try testing.expectEqual(before + 1, app.loads); // once per request
+    try testing.expectEqual(@as(usize, 2), listing.len);
+    try testing.expectEqualStrings("skill://guide/SKILL.md", listing[0].uri);
+    try testing.expectEqualStrings("skill://solo/SKILL.md", listing[1].uri);
+    // The request's skill is a resource too, read and verified.
+    const loaded = (try mcp.skills.load(&h.client, a, listing[1])).loaded;
+    try testing.expect(std.mem.endsWith(u8, loaded.content, "Ask solo.\n"));
+    var dir: json.ObjectMap = .empty;
+    try dir.put(a, "uri", .{ .string = "skill://solo" });
+    try testing.expect((try h.client.request(a, "resources/directory/read", dir)) == .result);
+
+    // The next request sees the store as it is then; a failing load is a
+    // JSON-RPC error, not a silently shorter catalog.
+    app.team = "ops";
+    try testing.expectEqualStrings("skill://ops/SKILL.md", (try mcp.skills.list(&h.client, a)).skills[1].uri);
+    app.store_down = true;
+    const failed = (try h.client.request(a, "skills/list", null)).failure;
+    try testing.expectEqualStrings("the skill store is down", failed.message);
 }
 
 const Shelf = struct {};
