@@ -67,9 +67,11 @@ pub fn main(init: std.process.Init) !void {
   for bytes you have, `Skill.define(.{ .name, .description, .instructions })`
   to write one in code (a bad name is a compile error), `.at("team/x")` and
   `.unlisted()` to place it, and `.skill_dirs = &.{"skills"}` for a folder
-  of them read at startup. served over the Skills extension (SEP-2640):
-  `skills/list`, `skills/get`, `skill://` resources with digests, directory
-  reads (`.skill_options = .{ .directory_read = false }` to turn those off).
+  of them read at startup. `.load_skills = "loadSkills"` names an app
+  method that adds each request's skills (a database, the caller's own) to
+  a copy of the fixed ones. served over the Skills extension (SEP-2640):
+  `skills/list`, `skills/get`, `skill://` resources with digests; directory
+  reads are opt-in (`.skill_options = .{ .directory_read = true }`).
 - **extensions.** `.extensions = .{ .@"com.example/catalog" = .{ .settings = .{ .version = 2 }, .methods = .{ .@"catalog/search" = "search" } } }`
   advertises an extension and serves each method it adds with an app
   method, typed like a tool: params decode into its argument struct, the
