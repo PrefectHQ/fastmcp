@@ -10,6 +10,7 @@ from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 import httpx2
+from jsonschema import Draft202012Validator
 from mcp_types import (
     AudioContent,
     BlobResourceContents,
@@ -283,16 +284,44 @@ class OpenAPITool(Tool):
         # The director drops arguments outside its parameter map unless the
         # JSON body accepts extra fields; strict servers reject them instead,
         # using the same key set.
-        if _strict_input_validation() and not _json_body_accepts_extra_properties(
-            self._route
-        ):
-            accepted = {*self.parameters.get("properties", {}), *parameter_map}
-            if unknown := sorted(arguments.keys() - accepted):
-                raise ValidationError(
-                    f"Unknown arguments: {', '.join(unknown)}. "
-                    f"Accepted: {', '.join(sorted(accepted)) or 'none'}",
-                    log_level=logging.WARNING,
+        if _strict_input_validation():
+            if not _json_body_accepts_extra_properties(self._route):
+                accepted = {*self.parameters.get("properties", {}), *parameter_map}
+                if unknown := sorted(arguments.keys() - accepted):
+                    raise ValidationError(
+                        f"Unknown arguments: {', '.join(unknown)}. "
+                        f"Accepted: {', '.join(sorted(accepted)) or 'none'}",
+                        log_level=logging.WARNING,
+                    )
+            # The director dispatches body values verbatim, and the top-level
+            # key check above cannot see nested schema constraints, so invalid
+            # nested values (wrong type, extra key under
+            # ``additionalProperties: false``, missing required property)
+            # would otherwise reach the HTTP transport. Validate each body
+            # argument against its advertised property schema instead. Refs
+            # inside a property schema resolve against the tool schema's
+            # ``$defs`` because the validator keeps the full document as its
+            # resolution root — the same pattern the director uses for its
+            # null-representation check.
+            properties = self.parameters.get("properties", {})
+            root_validator = Draft202012Validator(self.parameters)
+            for name in sorted(arguments.keys() & parameter_map.keys()):
+                if parameter_map[name].get("location") != "body":
+                    continue
+                schema = properties.get(name)
+                if schema is None:
+                    continue
+                errors = list(
+                    root_validator.evolve(schema=schema).iter_errors(arguments[name])
                 )
+                if errors:
+                    details = "; ".join(
+                        f"{error.json_path}: {error.message}" for error in errors[:3]
+                    )
+                    raise ValidationError(
+                        f"Argument '{name}' does not match its schema: {details}",
+                        log_level=logging.WARNING,
+                    )
         # Without a path value there is no URL to send. That is the caller's
         # mistake, so report it the way a function tool reports a missing
         # required argument.
