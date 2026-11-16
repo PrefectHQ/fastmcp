@@ -82,7 +82,7 @@ from fastmcp.resources.security import (
     InheritSecurity,
     ResourceSecurity,
 )
-from fastmcp.resources.template import ResourceTemplate
+from fastmcp.resources.template import ResourceTemplate, forward_uri
 from fastmcp.server.auth import AuthCheck, AuthContext, AuthProvider, run_auth_checks
 from fastmcp.server.caching import build_cache_hints
 from fastmcp.server.completions import CompletionHandler
@@ -1338,6 +1338,44 @@ class FastMCP(
         )
         return resource, True
 
+    async def _concrete_uri_behind_template(
+        self,
+        uri: str,
+        template: ResourceTemplate,
+        params: dict[str, Any],
+        version: VersionSpec | None = None,
+    ) -> str | None:
+        """Return the concrete resource URI a template read of `uri` reaches.
+
+        A template matches some spellings of a concrete resource's URI, such as
+        `%73` for `s`, a `#fragment`, or an empty `?`, and a mount or proxy
+        forwards the decoded form. Returns that URI when it differs from `uri`
+        and a concrete resource exists there, hidden or not; otherwise `None`.
+        """
+        concrete = forward_uri(template.uri_template, params, uri)
+        if concrete == uri:
+            return None
+        _, exists = await self._lookup_resource(concrete, version=version)
+        return concrete if exists else None
+
+    async def _canonical_resource_uri(
+        self, uri: str, version: VersionSpec | None = None
+    ) -> str:
+        """Return the URI that identifies what a read of `uri` resolves to."""
+        _, exists = await self._lookup_resource(uri, version=version)
+        if exists:
+            return uri
+        template = await self.get_resource_template(uri, version=version)
+        if template is None:
+            return uri
+        params = template.matches(uri)
+        if params is None:
+            return uri
+        concrete = await self._concrete_uri_behind_template(
+            uri, template, params, version
+        )
+        return concrete or uri
+
     async def list_resource_templates(
         self, *, run_middleware: bool = True
     ) -> Sequence[ResourceTemplate]:
@@ -1786,6 +1824,7 @@ class FastMCP(
         self, uri: str, version: VersionSpec | None = None
     ) -> None:
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
+            uri = await self._canonical_resource_uri(uri, version)
             context = MiddlewareContext(
                 message=mcp_types.ReadResourceRequestParams(
                     uri=uri, _meta=_version_request_meta(version)
@@ -1823,6 +1862,10 @@ class FastMCP(
         """
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
             if run_middleware:
+                # Middleware authorizes by URI, so give it the URI the read
+                # will reach rather than another spelling of it.
+                if self.middleware:
+                    uri = await self._canonical_resource_uri(str(uri), version)
                 mw_context = MiddlewareContext(
                     message=mcp_types.ReadResourceRequestParams(
                         uri=str(uri),
@@ -1913,9 +1956,20 @@ class FastMCP(
                     raise NotFoundError(
                         f"Unknown resource: {uri!r} version {version!r}"
                     )
-                span.set_attributes(template.get_span_attributes())
                 params = template.matches(uri)
                 assert params is not None
+
+                # The template may forward this spelling to a concrete
+                # resource; read that resource instead so its visibility
+                # and auth apply.
+                concrete = await self._concrete_uri_behind_template(
+                    uri, template, params, version
+                )
+                if concrete is not None:
+                    return await self.read_resource(
+                        concrete, version=version, run_middleware=False
+                    )
+                span.set_attributes(template.get_span_attributes())
 
                 # Path-security screening: reject traversal / absolute-path /
                 # null-byte payloads in extracted parameter values BEFORE the
