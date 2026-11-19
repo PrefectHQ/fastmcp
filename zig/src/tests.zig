@@ -386,12 +386,12 @@ const Teams = struct {
     team: []const u8 = "solo",
     store_down: bool = false,
 
-    pub fn loadSkills(app: *Teams, ctx: *fastmzp.Context, registry: *mcp.skills.Registry) !void {
+    pub fn loadSkills(app: *Teams, ctx: *fastmzp.Context, catalog: *fastmzp.skills.Catalog) !void {
         app.loads += 1;
         if (app.store_down) return ctx.fail("the skill store is down", .{});
         const team = app.team;
         const md = try ctx.print("---\nname: {s}\ndescription: The {s} team's runbook.\n---\nAsk {s}.\n", .{ team, team, team });
-        try registry.add(.{ .path = team, .files = &.{.{ .path = "SKILL.md", .content = md }} });
+        try catalog.add(.{ .path = team, .files = &.{.{ .path = "SKILL.md", .content = md }} });
     }
 };
 

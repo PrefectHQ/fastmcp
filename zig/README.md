@@ -71,7 +71,10 @@ pub fn main(init: std.process.Init) !void {
   method that adds each request's skills (a database, the caller's own) to
   a copy of the fixed ones. served over the Skills extension (SEP-2640):
   `skills/list`, `skills/get`, `skill://` resources with digests; directory
-  reads are opt-in (`.skill_options = .{ .directory_read = true }`).
+  reads are opt-in (`.skill_options = .{ .directory_read = true }`). the
+  storage behind it, `fastmzp.skills.Catalog` (validation, manifests,
+  folders on disk, per-request copies), works on a bare `mcp.Server` too;
+  `mcp` itself only binds a catalog's handlers, like the python SDK.
 - **extensions.** `.extensions = .{ .@"com.example/catalog" = .{ .settings = .{ .version = 2 }, .methods = .{ .@"catalog/search" = "search" } } }`
   advertises an extension and serves each method it adds with an app
   method, typed like a tool: params decode into its argument struct, the

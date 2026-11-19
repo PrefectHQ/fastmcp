@@ -33,6 +33,8 @@ pub const mcp = @import("mcp");
 pub const schema_gen = @import("schema_gen.zig");
 /// An Agent Skill as a value (see `skill.zig`).
 pub const Skill = @import("skill.zig").Skill;
+/// The skill catalog behind `.skills`, `.skill_dirs` and `.load_skills`.
+pub const skills = @import("catalog.zig");
 
 const schema = mcp.schema;
 const json = std.json;
@@ -179,11 +181,11 @@ pub const RunOptions = struct {
 ///   subdirectory holding a `SKILL.md` is a skill at its relative path, read
 ///   once by `init`.
 /// - `.load_skills`: the name of an app method
-///   `fn (*App, *fastmzp.Context, *mcp.skills.Registry) !void` that adds the
+///   `fn (*App, *fastmzp.Context, *fastmzp.skills.Catalog) !void` that adds the
 ///   skills of one request (from a database, or for its caller) to a copy of
 ///   the fixed ones, like python FastMCP's `load_skills()`. It runs once per
 ///   request that touches skills or resources, allocating from `ctx.arena`;
-///   a skill it adds is checked like any other (`Registry.add`), and its
+///   a skill it adds is checked like any other (`Catalog.add`), and its
 ///   errors are JSON-RPC errors.
 /// - `.skill_options`: `SkillOptions`.
 /// - `.extensions`: extension id → `.{ .settings = <comptime value>,
@@ -360,7 +362,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             };
         }
 
-        pub const InitError = Mcp.InitError || mcp.skills.Registry.AddDirError;
+        pub const InitError = Mcp.InitError || skills.Catalog.AddDirError;
 
         /// Initializes in place: the server points at `self.handler` and
         /// `self.extensions`, so `self` must not move afterwards. `app` is
@@ -375,12 +377,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             if (has_skills) {
                 for (skill_list) |skill| try self.handler.skills.add(skill.source());
                 for (skill_dirs) |dir| _ = try self.handler.skills.addRoot(io, Io.Dir.cwd(), dir);
-                self.extensions[0] = if (load_skills == null)
-                    self.handler.skills.extension()
-                else if (skill_options.directory_read)
-                    .bind(mcp.skills.extension_id, .{ .raw = "{\"directoryRead\":true}" }, &mcp.skills.methods_with_directory_read, &self.handler, Core.serveSkills)
-                else
-                    .bind(mcp.skills.extension_id, .{ .raw = "{}" }, &mcp.skills.methods, &self.handler, Core.serveSkills);
+                self.extensions[0] = mcp.skills.extension(&self.handler, .{ .directory_read = skill_options.directory_read });
             }
             inline for (custom_extensions, 0..) |ext, i| {
                 self.extensions[@intFromBool(has_skills) + i] = .bind(ext.id, .{ .raw = ext.settings }, ext.methods, &self.handler, Handler.ExtensionServe(i).serve);
@@ -460,21 +457,31 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         /// resources, and its extensions' methods.
         pub const Core = struct {
             app: *App,
-            skills: if (has_skills) mcp.skills.Registry else void,
+            skills: if (has_skills) skills.Catalog else void,
 
             /// The skills this request sees: the fixed ones, plus what
             /// `.load_skills` adds for it.
-            fn catalog(h: *Core, req: *mcp.Request) !*const mcp.skills.Registry {
+            fn catalog(h: *Core, req: *mcp.Request) !*const skills.Catalog {
                 const name = load_skills orelse return &h.skills;
-                const per_request = try req.arena.create(mcp.skills.Registry);
+                const per_request = try req.arena.create(skills.Catalog);
                 per_request.* = try h.skills.copy(req.arena);
                 var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
                 @field(App, name)(h.app, &ctx, per_request) catch |err| return protocolFailure(req, &ctx, err);
                 return per_request;
             }
 
-            fn serveSkills(h: *Core, req: *mcp.Request) !schema.Json {
-                return (try h.catalog(req)).serve(req);
+            // The Skills extension's methods (`mcp.skills.extension`), from
+            // this request's catalog.
+            pub fn listSkills(h: *Core, req: *mcp.Request, params: schema.ListParams) !mcp.skills.ListSkillsResult {
+                return (try h.catalog(req)).listSkills(req, params);
+            }
+
+            pub fn getSkill(h: *Core, req: *mcp.Request, params: mcp.skills.GetSkillParams) !mcp.skills.GetSkillResult {
+                return (try h.catalog(req)).getSkill(req, params);
+            }
+
+            pub fn readDirectory(h: *Core, req: *mcp.Request, params: mcp.skills.ReadDirectoryParams) !mcp.skills.ReadDirectoryResult {
+                return (try h.catalog(req)).readDirectory(req, params);
             }
 
             fn ExtensionServe(comptime index: usize) type {
@@ -646,11 +653,11 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 fn checkLoader(comptime App: type, comptime name: []const u8) void {
     if (!@hasDecl(App, name)) @compileError(@typeName(App) ++ " has no pub method " ++ name ++ " for .load_skills");
     const info = @typeInfo(@TypeOf(@field(App, name))).@"fn";
-    const want = [_]type{ *App, *Context, *mcp.skills.Registry };
+    const want = [_]type{ *App, *Context, *skills.Catalog };
     const ok = info.param_types.len == 3 and for (info.param_types, want) |P, W| {
         if (P != W) break false;
     } else true;
-    if (!ok) @compileError(".load_skills " ++ name ++ " must be fn (*App, *fastmzp.Context, *mcp.skills.Registry) !void");
+    if (!ok) @compileError(".load_skills " ++ name ++ " must be fn (*App, *fastmzp.Context, *fastmzp.skills.Catalog) !void");
 }
 
 /// `.skills` as a slice of `Skill`: `&.{...}` or a tuple of them.
@@ -846,4 +853,5 @@ test {
     _ = schema_gen;
     _ = @import("skill.zig");
     _ = @import("tests.zig");
+    _ = @import("catalog_tests.zig");
 }
