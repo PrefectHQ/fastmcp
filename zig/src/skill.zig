@@ -23,13 +23,14 @@
 
 const std = @import("std");
 const mcp = @import("mcp");
+const catalog = @import("catalog.zig");
 const quote = @import("schema_gen.zig").quote;
 
 pub const Skill = struct {
     /// `/`-separated; its last segment is the skill's `name`.
     path: []const u8,
     /// Every file, `SKILL.md` first, with paths relative to the skill root.
-    files: []const mcp.skills.File,
+    files: []const catalog.File,
     /// Whether `skills/list` and `resources/list` enumerate it. An unlisted
     /// skill is still served by URI and by `skills/get`.
     listed: bool = true,
@@ -39,7 +40,7 @@ pub const Skill = struct {
     pub fn fromFiles(comptime path: []const u8, comptime files: anytype) Skill {
         comptime {
             const names = @typeInfo(@TypeOf(files)).@"struct".field_names;
-            var list: [names.len]mcp.skills.File = undefined;
+            var list: [names.len]catalog.File = undefined;
             var has_skill_md = false;
             for (names, &list) |name, *file| {
                 if (std.mem.eql(u8, name, mcp.skills.skill_file)) has_skill_md = true;
@@ -86,7 +87,7 @@ pub const Skill = struct {
             md = md ++ "---\n" ++ d.instructions;
             const extra = if (@hasField(D, "files")) definition.files else .{};
             const names = @typeInfo(@TypeOf(extra)).@"struct".field_names;
-            var list: [names.len + 1]mcp.skills.File = undefined;
+            var list: [names.len + 1]catalog.File = undefined;
             list[0] = .{ .path = mcp.skills.skill_file, .content = md };
             for (names, list[1..]) |name, *file| {
                 if (std.mem.eql(u8, name, mcp.skills.skill_file)) @compileError("skill " ++ d.name ++ ": SKILL.md is written from .instructions");
@@ -118,8 +119,8 @@ pub const Skill = struct {
         return hidden;
     }
 
-    /// What `mcp.skills.Registry.add` takes.
-    pub fn source(skill: Skill) mcp.skills.Source {
+    /// What `skills.Catalog.add` takes.
+    pub fn source(skill: Skill) catalog.Source {
         return .{ .path = skill.path, .files = skill.files, .listed = skill.listed };
     }
 };
