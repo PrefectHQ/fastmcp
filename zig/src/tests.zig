@@ -155,7 +155,7 @@ test "calling tools" {
     try testing.expectEqualStrings("nobody", try f.harness.callText(a, "whoami", .{}));
 }
 
-test "failures: ctx.fail and stray errors are isError, schema violations are protocol errors" {
+test "failures: ctx.fail, stray errors and invalid arguments are isError; unknown tools are protocol errors" {
     var f: Fixture = undefined;
     try f.start();
     defer f.stop();
@@ -169,10 +169,11 @@ test "failures: ctx.fail and stray errors are isError, schema violations are pro
     try testing.expect(exploded.get("isError").?.bool);
     try testing.expectEqualStrings("explode failed: DiskOnFire", testing_mod.firstText(exploded).?);
 
-    switch (try f.harness.call(a, "add", .{ .a = "two", .b = 2 })) {
-        .result => |r| try testing.expect(r.get("isError").?.bool), // the server's input validation
-        .failure => {},
-    }
+    // Invalid arguments are a tool execution error the model can read, not a
+    // protocol error.
+    const invalid = (try f.harness.call(a, "add", .{ .a = "two", .b = 2 })).result;
+    try testing.expect(invalid.get("isError").?.bool);
+    try testing.expect(std.mem.indexOf(u8, testing_mod.firstText(invalid).?, "Invalid arguments for tool add") != null);
 
     switch (try f.harness.call(a, "nope", .{})) {
         .failure => |e| try testing.expectEqual(@as(i64, -32602), e.code),
