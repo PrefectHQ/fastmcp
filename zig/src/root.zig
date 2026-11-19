@@ -54,6 +54,12 @@ pub const Context = struct {
     io: Io,
     /// Set by `fail`; the message the client sees.
     failure: ?[]const u8 = null,
+    /// Every elicitation answered so far in this call, across rounds:
+    /// read lazily from the sealed request state and this round's
+    /// `inputResponses`.
+    answers: ?json.ObjectMap = null,
+    /// What `elicit` asked for this round.
+    pending: ?schema.NamedInputRequest = null,
 
     /// The value of HTTP request header `name` (case-insensitive), or null
     /// on stdio and when absent. Borrowed for the request.
@@ -95,7 +101,116 @@ pub const Context = struct {
     pub fn cancelled(ctx: *const Context) bool {
         return ctx.request.cancelled();
     }
+
+    /// The user's answer to an elicitation: the form's values, or that
+    /// they declined or cancelled (an ordinary answer, not an error).
+    pub fn Elicited(comptime T: type) type {
+        return union(enum) {
+            accept: T,
+            decline,
+            cancel,
+        };
+    }
+
+    /// Asks the user to fill in `T` (a flat struct of strings, numbers,
+    /// booleans and enums, optional or defaulted fields not required), as
+    /// multi round-trip elicitation (2026-07-28): when `key` has no answer
+    /// yet, the tool stops with `error.InputRequired`, the client gets an
+    /// `input_required` result with `T`'s schema, and the tool runs again
+    /// from the top once the user answers. Earlier answers are carried
+    /// across rounds in sealed request state, so a tool asks one thing
+    /// after another as straight-line code:
+    ///
+    /// ```zig
+    /// const where = switch (try ctx.elicit("where", struct { city: []const u8 }, "Where to?")) {
+    ///     .accept => |a| a.city,
+    ///     .decline, .cancel => return "cancelled",
+    /// };
+    /// const when = switch (try ctx.elicit("when", struct { date: []const u8 }, "When?")) { ... };
+    /// ```
+    ///
+    /// Tools only; `key` must be unique within the tool. Answers borrow
+    /// the request arena.
+    pub fn elicit(ctx: *Context, comptime key: []const u8, comptime T: type, message: []const u8) !Elicited(T) {
+        comptime checkElicitSchema(T);
+        const answers = try ctx.gathered();
+        const raw = answers.get(key) orelse {
+            ctx.pending = .{ .key = key, .request = .{ .form = .{
+                .message = message,
+                .requestedSchema = .{ .raw = comptime schema_gen.of(T) },
+            } } };
+            return error.InputRequired;
+        };
+        const answer = switch (raw) {
+            .object => |o| schema.ElicitResult.fromObject(o),
+            else => null,
+        } orelse return ctx.reject(.invalid_params, "Invalid input response");
+        return switch (answer.action) {
+            .decline => .decline,
+            .cancel => .cancel,
+            .accept => .{ .accept = try decodeArgs(T, ctx.request, .{ .object = answer.content orelse .empty }, "input response does not match the requested schema") },
+        };
+    }
+
+    /// `answers`, read on first use.
+    fn gathered(ctx: *Context) !*json.ObjectMap {
+        if (ctx.answers == null) {
+            var map: json.ObjectMap = .empty;
+            if (ctx.request.request_state) |state| if (answersOf(ctx.arena, state)) |carried| {
+                var it = carried.iterator();
+                while (it.next()) |e| try map.put(ctx.arena, e.key_ptr.*, e.value_ptr.*);
+            };
+            if (ctx.request.input_responses) |fresh| {
+                var it = fresh.iterator();
+                while (it.next()) |e| try map.put(ctx.arena, e.key_ptr.*, e.value_ptr.*);
+            }
+            ctx.answers = map;
+        }
+        return &ctx.answers.?;
+    }
+
+    /// The field of the request state fastmzp writes; state a tool minted
+    /// itself (a hand-built `schema.Outcome`) does not have it.
+    const answers_field = "fastmzp/answers";
+
+    fn answersOf(arena: Allocator, state: []const u8) ?json.ObjectMap {
+        const value = json.parseFromSliceLeaky(json.Value, arena, state, .{}) catch return null;
+        if (value != .object) return null;
+        const carried = value.object.get(answers_field) orelse return null;
+        return if (carried == .object) carried.object else null;
+    }
+
+    /// The `input_required` result for what `elicit` asked, carrying every
+    /// answer so far.
+    fn inputRequired(ctx: *Context) !?schema.InputRequiredResult {
+        const pending = ctx.pending orelse return null;
+        const answers = try ctx.gathered();
+        var state: json.ObjectMap = .empty;
+        try state.put(ctx.arena, answers_field, .{ .object = answers.* });
+        return .{
+            .inputRequests = try schema.inputRequests(ctx.arena, &.{pending}),
+            .requestState = try json.Stringify.valueAlloc(ctx.arena, json.Value{ .object = state }, .{}),
+        };
+    }
 };
+
+/// Elicitation forms are flat: every field a string, number, boolean or
+/// enum (optionally optional).
+fn checkElicitSchema(comptime T: type) void {
+    if (@typeInfo(T) != .@"struct") @compileError("elicit takes a struct, got " ++ @typeName(T));
+    const info = @typeInfo(T).@"struct";
+    for (info.field_names, info.field_types) |name, FieldType| {
+        const F = switch (@typeInfo(FieldType)) {
+            .optional => |o| o.child,
+            else => FieldType,
+        };
+        const ok = F == []const u8 or F == bool or switch (@typeInfo(F)) {
+            .int, .float, .@"enum" => true,
+            else => false,
+        };
+        if (!ok) @compileError("elicit form field " ++ name ++ " of " ++ @typeName(T) ++ " must be a string, number, boolean or enum, not " ++ @typeName(FieldType));
+    }
+}
 
 pub const ToolOptions = struct {
     /// Defaults to the method name.
@@ -534,6 +649,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     const e: anyerror = err;
                     if (e == error.OutOfMemory) return error.OutOfMemory;
                     if (e == error.Rejected) return error.Rejected;
+                    if (e == error.InputRequired) if (try ctx.inputRequired()) |asked| return .{ .input_required = asked };
                     const message = if (e == error.ToolFailed)
                         ctx.failure orelse "tool failed"
                     else
@@ -682,6 +798,10 @@ fn skillsOf(comptime value: anytype) []const Skill {
 fn protocolFailure(req: *mcp.Request, ctx: *Context, err: anyerror) error{ Rejected, OutOfMemory } {
     if (err == error.OutOfMemory) return error.OutOfMemory;
     if (err == error.Rejected) return error.Rejected;
+    if (err == error.InputRequired) {
+        log.warn("{s}: ctx.elicit is for tools", .{req.method});
+        return req.reject(.internal_error, "elicitation is only supported in tools");
+    }
     const message = if (err == error.ToolFailed)
         ctx.failure orelse "failed"
     else

@@ -15,26 +15,39 @@ const json = std.json;
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
+/// A harness whose client answers no input requests.
 pub fn Harness(comptime S: type) type {
+    return HarnessWith(S, struct {});
+}
+
+/// A harness whose client answers input requests with `Input`, an
+/// `mcp.Client` handler: with `pub fn elicit(*Input, Allocator, ?json.ObjectMap) !json.Value`
+/// the client declares form elicitation and `call` drives multi round-trip
+/// tools to their final result.
+pub fn HarnessWith(comptime S: type, comptime Input: type) type {
     return struct {
         const Self = @This();
-        const NoInput = struct {};
 
         server: S,
         link: mcp.memory.Link,
-        no_input: NoInput,
-        client: mcp.Client(NoInput),
+        input: Input,
+        client: mcp.Client(Input),
 
         /// Initializes in place; `self` must not move until `stop`. `app` is
-        /// borrowed.
+        /// borrowed; `input` is copied into the harness.
         pub fn start(self: *Self, io: Io, gpa: Allocator, app: anytype) !void {
+            return self.startWith(io, gpa, app, .{});
+        }
+
+        pub fn startWith(self: *Self, io: Io, gpa: Allocator, app: anytype, input: Input) !void {
             try self.server.init(io, gpa, app);
             errdefer self.server.deinit();
             try self.link.start(&self.server.mcp, io, gpa);
             errdefer self.link.close();
-            self.no_input = .{};
-            try self.client.initStream(gpa, io, &self.no_input, self.link.clientReader(), self.link.clientWriter(), .{
+            self.input = input;
+            try self.client.initStream(gpa, io, &self.input, self.link.clientReader(), self.link.clientWriter(), .{
                 .info = .{ .name = "fastmzp-test", .version = "0" },
+                .capabilities = if (@hasDecl(Input, "elicit")) "{\"elicitation\":{\"form\":{}}}" else "{}",
             });
         }
 
