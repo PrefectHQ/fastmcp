@@ -600,3 +600,99 @@ test "a result string that is not UTF-8 is still a JSON string" {
     const text = read.get("contents").?.array.items[0].object.get("text").?.string;
     try testing.expectEqualStrings("{\"bytes\":\"\u{fffd}\u{fffd}\"}", text);
 }
+
+const Booking = struct {
+    /// How many times the tool ran, across rounds.
+    runs: usize = 0,
+
+    pub fn book(app: *Booking, ctx: *fastmzp.Context, args: struct { passengers: u8 = 1 }) ![]const u8 {
+        app.runs += 1;
+        const city = switch (try ctx.elicit("where", struct { city: []const u8 }, "Where would you like to fly?")) {
+            .accept => |a| a.city,
+            .decline, .cancel => return "no booking",
+        };
+        const when = switch (try ctx.elicit("when", struct { date: []const u8, flexible: ?bool = null }, try ctx.print("When would you like to fly to {s}?", .{city}))) {
+            .accept => |a| a,
+            .decline, .cancel => return "no booking",
+        };
+        return ctx.print("{d} to {s} on {s}{s}", .{ args.passengers, city, when.date, if (when.flexible orelse false) " (flexible)" else "" });
+    }
+};
+
+const BookingServer = fastmzp.Server(Booking, .{
+    .name = "booking",
+    .version = "0.1.0",
+    .tools = .{ .book = .{ .description = "Book a flight, asking where and when." } },
+});
+
+/// Answers each form by the first property it asks for.
+const Traveller = struct {
+    asked: usize = 0,
+    decline_date: bool = false,
+
+    pub fn elicit(t: *Traveller, arena: std.mem.Allocator, params: ?json.ObjectMap) !json.Value {
+        t.asked += 1;
+        const props = params.?.get("requestedSchema").?.object.get("properties").?.object;
+        const answer = if (props.contains("city"))
+            \\{"action":"accept","content":{"city":"Lisbon"}}
+        else if (t.decline_date)
+            \\{"action":"decline"}
+        else
+            \\{"action":"accept","content":{"date":"2027-03-30","flexible":true}}
+        ;
+        return json.parseFromSliceLeaky(json.Value, arena, answer, .{});
+    }
+};
+
+test "elicit: straight-line questions across rounds, earlier answers carried in sealed state" {
+    var app: Booking = .{};
+    var h: testing_mod.HarnessWith(BookingServer, Traveller) = undefined;
+    try h.startWith(testing.io, testing.allocator, &app, .{});
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // The client drives the rounds: city, then date, then the result.
+    try testing.expectEqualStrings("2 to Lisbon on 2027-03-30 (flexible)", try h.callText(a, "book", .{ .passengers = 2 }));
+    try testing.expectEqual(@as(usize, 2), h.input.asked);
+    try testing.expectEqual(@as(usize, 3), app.runs);
+
+    // A decline is an answer the tool handles, not an error.
+    h.input = .{ .decline_date = true };
+    try testing.expectEqualStrings("no booking", try h.callText(a, "book", .{}));
+}
+
+test "elicit: the first round is input_required with the form derived from the type" {
+    var app: Booking = .{};
+    var h: testing_mod.HarnessWith(BookingServer, Traveller) = undefined;
+    try h.startWith(testing.io, testing.allocator, &app, .{});
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var params: json.ObjectMap = .empty;
+    try params.put(a, "name", .{ .string = "book" });
+    try params.put(a, "arguments", .{ .object = .empty });
+    const first = (try h.client.request(a, "tools/call", params)).result;
+    try testing.expectEqualStrings("input_required", first.get("resultType").?.string);
+    const form = first.get("inputRequests").?.object.get("where").?.object;
+    try testing.expectEqualStrings("elicitation/create", form.get("method").?.string);
+    const requested = form.get("params").?.object.get("requestedSchema").?.object;
+    try testing.expectEqualStrings("string", requested.get("properties").?.object.get("city").?.object.get("type").?.string);
+    // Sealed: the client cannot read (or forge) what the server carries.
+    const state = first.get("requestState").?.string;
+    try testing.expect(std.mem.indexOf(u8, state, "fastmzp/answers") == null);
+
+    // A forged state is refused before the tool runs.
+    testing.log_level = .err;
+    defer testing.log_level = .warn;
+    var answers: json.ObjectMap = .empty;
+    try answers.put(a, "where", try json.parseFromSliceLeaky(json.Value, a, "{\"action\":\"accept\",\"content\":{\"city\":\"Oslo\"}}", .{}));
+    try params.put(a, "inputResponses", .{ .object = answers });
+    try params.put(a, "requestState", .{ .string = "{\"fastmzp/answers\":{\"when\":{\"action\":\"accept\",\"content\":{\"date\":\"x\"}}}}" });
+    const runs = app.runs;
+    try testing.expect((try h.client.request(a, "tools/call", params)) == .failure);
+    try testing.expectEqual(runs, app.runs);
+}

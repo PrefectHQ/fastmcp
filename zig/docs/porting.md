@@ -15,25 +15,24 @@ feature: if it takes handlers, `mcp` takes handlers.
 - skills: `Skill` values, `.skill_dirs`, `.load_skills`, and the
   `skills.Catalog` behind them (on `mcp.skills.extension`)
 - custom extensions whose methods are typed app methods
+- multi round-trip elicitation: `ctx.elicit(key, T, message)`, the form
+  derived from `T`, answers carried across rounds in sealed state
 - caching hints on the lists, `run()` (stdio or HTTP by argv/env),
   `testing.Harness`
 
 ## next, best first (reference: fastmcp 4.2.x, `docs/servers/`)
 
-1. multi-round-trip elicitation on `Context`: `ctx.elicit(T, message)` with
-   the requested schema derived from `T`, the guard pattern over
-   `input_responses`, and sealed `ctx.state(T)` for request state
-   (`elicitation.mdx`, `context.mdx`)
-2. events: typed event types (`payload`/`args` structs → schemas) over
+1. events: typed event types (`payload`/`args` structs → schemas) over
    `mcp.events.Registry`, plus an in-process ring that implements cursors,
    `maxAgeMs`/`truncated` and `hasMore` (python twin: fastmcp #6489)
-3. background tasks: `.task = .optional | .required` on a tool, on
+2. background tasks: `.task = .optional | .required` on a tool, on
    `mcp.tasks.Manager` (`tasks.mdx`)
-4. visibility and tags: per-request filtering of listings and calls, the
+3. visibility and tags: per-request filtering of listings and calls, the
    basis for auth-scoped catalogs (`visibility.mdx`)
-5. mounting: comptime composition of servers with namespacing
+4. mounting: comptime composition of servers with namespacing
    (`composition.mdx`, `transforms/namespace.mdx`)
-6. small: completions, icons, list pagination, tool timeouts, list-changed
+5. small: elicitation in resources and prompts, a typed `ctx.state(T)`,
+   completions, icons, list pagination, tool timeouts, list-changed
    notifications
 
 not planned: code mode and tool search (LLM-side catalog tricks), the

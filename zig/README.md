@@ -79,6 +79,12 @@ pub fn main(init: std.process.Init) !void {
   advertises an extension and serves each method it adds with an app
   method, typed like a tool: params decode into its argument struct, the
   returned struct is the result. `.{}` only advertises.
+- **asking the user.** `ctx.elicit("when", struct { date: []const u8 }, "When?")`
+  returns `.accept`/`.decline`/`.cancel`; with no answer yet the tool stops,
+  the client gets an `input_required` result whose form is `T`'s schema, and
+  the tool runs again from the top once the user answers (multi round-trip,
+  2026-07-28). earlier answers ride along in sealed request state, so a tool
+  asks one thing after another as straight-line code. tools only.
 - **the context.** `ctx.arena` (lives for the request), `ctx.header(name)`
   (HTTP request headers, e.g. an identity a gateway injects), `ctx.auth()`,
   `ctx.progress(...)`, `ctx.cancelled()`, `ctx.print(...)`.
