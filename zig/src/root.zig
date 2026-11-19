@@ -644,7 +644,19 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             ) !schema.Outcome(schema.CallToolResult) {
                 const sig = Signature(App, method);
                 var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
-                const args = try decodeArgs(sig.Args, req, params.arguments, "arguments do not match the tool's input schema");
+                // Arguments the server's schema check let through but that do
+                // not decode are a tool execution error, as the spec has it
+                // for invalid arguments: the model can read and retry.
+                const args = decodeArgs(sig.Args, req, params.arguments, "") catch |err| switch (err) {
+                    error.OutOfMemory => |e| return e,
+                    error.Rejected => {
+                        req.rejection = null;
+                        return .{ .complete = .{
+                            .content = try req.arena.dupe(schema.Content, &.{.fromText("Invalid arguments for tool " ++ name ++ ": arguments do not match the tool's input schema")}),
+                            .isError = true,
+                        } };
+                    },
+                };
                 const value = h.invoke(method, &ctx, args) catch |err| {
                     const e: anyerror = err;
                     if (e == error.OutOfMemory) return error.OutOfMemory;
