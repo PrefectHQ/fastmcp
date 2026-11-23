@@ -13,6 +13,7 @@ from mcp_types import (
     SamplingMessage,
     TextContent,
     TextResourceContents,
+    ToolChoice,
     ToolResultContent,
     ToolUseContent,
 )
@@ -407,6 +408,21 @@ def test_chat_completion_to_create_message_result_maps_stop_reason(
     )
 
     assert result.stop_reason == expected
+
+
+@pytest.mark.parametrize(
+    ("tool_choice", "expected"),
+    [
+        (ToolChoice(mode="auto"), "auto"),
+        (ToolChoice(mode="required"), "required"),
+        (ToolChoice(mode="none"), "none"),
+        # `mode` is optional in the MCP schema; leaving it out means auto.
+        (ToolChoice(), "auto"),
+    ],
+    ids=["auto", "required", "none", "omitted"],
+)
+def test_convert_tool_choice_to_openai(tool_choice: ToolChoice, expected: str):
+    assert OpenAISamplingHandler._convert_tool_choice_to_openai(tool_choice) == expected
 
 
 def test_convert_messages_raises_on_unsupported_content_type():
