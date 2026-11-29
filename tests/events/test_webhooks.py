@@ -135,6 +135,7 @@ class TestSigning:
             {"body": b'{"eventId":"e2"}'},
             {"webhook-id": "msg_2"},
             {"webhook-timestamp": str(int(time.time()) - 600)},
+            {"webhook-timestamp": "9" * 400},
         ],
     )
     def test_rejects_tampered_or_stale(self, change):

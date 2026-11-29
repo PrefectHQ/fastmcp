@@ -101,7 +101,8 @@ def verify_webhook(
         sent = int(timestamp)
     except ValueError:
         raise WebhookVerificationError("Invalid webhook-timestamp") from None
-    if abs(time.time() - sent) > tolerance:
+    # Integer arithmetic: a huge header value must not overflow a float.
+    if abs(int(time.time()) - sent) > tolerance:
         raise WebhookVerificationError("Delivery timestamp is outside the tolerance")
     # Compared as bytes: `compare_digest` raises on a non-ASCII str, and the
     # header is whatever the sender put there.
