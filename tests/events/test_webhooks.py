@@ -882,3 +882,32 @@ async def test_unsubscribe_stops_a_multi_event_batch(receiver):
         delivery._post = post_then_cancel
         await events.deliver_webhooks()
     assert [e["eventId"] for e in receiver.events] == ["a"]
+
+
+async def test_a_failed_gap_is_retried_before_later_events(receiver):
+    server = FastMCP("alerts", auth=tokens())
+    events = EventsExtension(
+        emit_buffer=1, webhooks=MockedDelivery(receiver, interval=0)
+    )
+    server.add_extension(events)
+    events.event("alert.fired")(AlertFired)
+    async with connect(server) as client:
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+        await events.emit(AlertFired(key="b", severity="P1"), event_id="b")
+        receiver.statuses = [503]  # the gap fails; "b" would go through
+        await events.deliver_webhooks()
+        await events.deliver_webhooks()
+        refreshed = await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    sent = [
+        (r.headers["webhook-id"], m.get("type", m.get("eventId")))
+        for r, m in receiver.messages[1:]
+    ]
+    (first_id, _), (second_id, _), _ = sent
+    assert [kind for _, kind in sent] == ["gap", "gap", "b"]
+    assert first_id == second_id
+    assert refreshed.truncated

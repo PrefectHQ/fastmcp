@@ -100,6 +100,8 @@ class _Progress(BaseModel):
     # The event that `failed_since` and `attempts` count, so replaying an
     # earlier event of its batch does not restart its retry window.
     failing: str | None = None
+    # A gap was met since the last refresh, which reports it as `truncated`.
+    truncated: bool = False
 
     def clear_failure(self) -> None:
         self.failing = None
@@ -132,6 +134,11 @@ def _digest(*parts: Any) -> str:
 
 def _client_index(principal: str) -> str:
     return "client-" + _digest(principal)[:32]
+
+
+def _control_id(kind: str, sub: _Subscription, at: str | None) -> str:
+    """A control envelope's webhook-id: the same for every resend at one position."""
+    return f"msg_{kind}_" + _digest(sub.id, at or "")[:24]
 
 
 @contextmanager
@@ -254,19 +261,25 @@ class WebhookDelivery:
         # Progress that outlives its subscription is never read.
         await self._put(f"progress-{sub.id}", progress, self.max_ttl.total_seconds())
 
-    async def _keep_progress(self, subscription_id: str) -> None:
+    async def _keep_progress(self, subscription_id: str) -> bool:
         """Make a refreshed subscription's progress last as long as its lease.
 
         The sender owns the progress and may have moved it on since a refresh
-        read it, so the record is read again and written back as it is. A
+        read it, so the record is read again and written back as it is, except
+        that a gap it recorded is taken, to report to the client once. A
         sender save between those two steps can be undone, and the event it
         recorded is sent again with the same webhook-id. A record that is gone
         is not recreated: the subscription was removed meanwhile.
         """
         key = f"progress-{subscription_id}"
         record = await self._get(key)
-        if record is not None:
-            await self._put(key, record, self.max_ttl.total_seconds())
+        if record is None:
+            return False
+        truncated = bool(record.get("truncated"))
+        await self._put(
+            key, {**record, "truncated": False}, self.max_ttl.total_seconds()
+        )
+        return truncated
 
     async def _index(self, key: str) -> dict[str, float]:
         """Live subscription IDs, with when each lapses.
@@ -384,7 +397,7 @@ class WebhookDelivery:
         if created:
             await self._save_progress(sub, progress)
         else:
-            await self._keep_progress(subscription_id)
+            truncated = await self._keep_progress(subscription_id)
         async with anyio.create_task_group() as tg:
             tg.start_soon(self._add_to_index, f"index-{registration.name}", sub)
             tg.start_soon(self._add_to_index, client_key, sub)
@@ -775,13 +788,26 @@ class WebhookDelivery:
                 return
             start = progress.cursor
             if batch.truncated:
-                await self._send_control(
-                    client,
-                    sub,
-                    "gap",
-                    {"cursor": start if batch.events else batch.cursor},
-                    at=start,
-                )
+                progress.truncated = True
+                # Sent and retried like an event, ahead of the events after it.
+                gap = {"type": "gap", "cursor": start if batch.events else batch.cursor}
+                try:
+                    await self._post(
+                        client,
+                        sub.url,
+                        sub.secret,
+                        _control_id("gap", sub, start),
+                        sub.id,
+                        gap,
+                    )
+                except _Failure as failure:
+                    if self._failed(progress, f"gap-{start}", failure):
+                        await self._save_progress(sub, progress)
+                        return
+                else:
+                    if progress.failing == f"gap-{start}":
+                        progress.last_error = None
+                        progress.clear_failure()
             previous = start
             for position, event in enumerate(batch.events):
                 last = position == len(batch.events) - 1
@@ -816,13 +842,9 @@ class WebhookDelivery:
                         client, sub.url, sub.secret, message_id, sub.id, payload
                     )
                 except _Failure as failure:
-                    if progress.failing != identity:
-                        progress.clear_failure()
-                        progress.failing = identity
-                    if self._keep_retrying(progress, failure):
+                    if self._failed(progress, identity, failure):
                         await self._save_progress(sub, progress)
                         return
-                    progress.clear_failure()
                 else:
                     progress.last_delivery_at = _now()
                     # An earlier event of a batch resent ahead of the failing
@@ -850,6 +872,16 @@ class WebhookDelivery:
             return None
         return sub
 
+    def _failed(self, progress: _Progress, identity: str, failure: _Failure) -> bool:
+        """Record a failed POST of `identity`; whether to stop and retry it later."""
+        if progress.failing != identity:
+            progress.clear_failure()
+            progress.failing = identity
+        if self._keep_retrying(progress, failure):
+            return True
+        progress.clear_failure()
+        return False
+
     def _keep_retrying(self, progress: _Progress, failure: _Failure) -> bool:
         """Record a failed attempt; whether the event is retried rather than given up."""
         now = _now()
@@ -873,19 +905,13 @@ class WebhookDelivery:
         fields: Mapping[str, Any],
         at: str | None = None,
     ) -> None:
-        """POST a `gap` or `terminated` envelope, once.
-
-        Its ID comes from the subscription and the position it was sent at,
-        so a gap resent on a later pass (its first event failed and is being
-        retried) reaches the receiver with the same ID.
-        """
-        message_id = f"msg_{kind}_" + _digest(sub.id, at or "")[:24]
+        """POST a `terminated` envelope, once."""
         try:
             await self._post(
                 client,
                 sub.url,
                 sub.secret,
-                message_id,
+                _control_id(kind, sub, at),
                 sub.id,
                 {"type": kind, **fields},
             )
