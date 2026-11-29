@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-11-29T23:05:03+00:00",
- "source_commit": "8e296e5572a02a80a291f2c5522fbdbfc1b14e35",
+ "generated_at": "2026-11-29T23:39:37+00:00",
+ "source_commit": "86d02e1a6b69fd8bede00ad5e72312775dc8898a",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -16,9 +16,10 @@
    "tests/pbt/test_openapi_params.py",
    "tests/pbt/test_resource_read.py",
    "tests/pbt/test_tool_transform.py",
-   "tests/pbt/test_uri_template.py"
+   "tests/pbt/test_uri_template.py",
+   "tests/pbt/test_webhook_signing.py"
   ],
-  "tests_reaching_fastmcp": 29
+  "tests_reaching_fastmcp": 36
  },
  "modules": [
   {
@@ -4127,7 +4128,7 @@
    "functions": 4,
    "functions_hit": 2,
    "symbols": [],
-   "tests": 29,
+   "tests": 36,
    "test_ids": [
     "tests/pbt/test_auth_url_guards.py::test_a_match_lands_on_the_patterns_host",
     "tests/pbt/test_auth_url_guards.py::test_an_exact_pattern_matches_only_itself",
@@ -5157,7 +5158,7 @@
      "hit": 0
     }
    ],
-   "tests": 29,
+   "tests": 36,
    "test_ids": [
     "tests/pbt/test_auth_url_guards.py::test_a_match_lands_on_the_patterns_host",
     "tests/pbt/test_auth_url_guards.py::test_an_exact_pattern_matches_only_itself",
