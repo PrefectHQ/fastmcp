@@ -254,6 +254,20 @@ class WebhookDelivery:
         # Progress that outlives its subscription is never read.
         await self._put(f"progress-{sub.id}", progress, self.max_ttl.total_seconds())
 
+    async def _keep_progress(self, subscription_id: str) -> None:
+        """Make a refreshed subscription's progress last as long as its lease.
+
+        The sender owns the progress and may have moved it on since a refresh
+        read it, so the record is read again and written back as it is. A
+        sender save between those two steps can be undone, and the event it
+        recorded is sent again with the same webhook-id. A record that is gone
+        is not recreated: the subscription was removed meanwhile.
+        """
+        key = f"progress-{subscription_id}"
+        record = await self._get(key)
+        if record is not None:
+            await self._put(key, record, self.max_ttl.total_seconds())
+
     async def _index(self, key: str) -> dict[str, float]:
         """Live subscription IDs, with when each lapses.
 
@@ -368,9 +382,9 @@ class WebhookDelivery:
         )
         await self._put(f"sub-{subscription_id}", sub, grant.total_seconds())
         if created:
-            # A refresh leaves progress to the sender, which may have moved it
-            # on since it was read above.
             await self._save_progress(sub, progress)
+        else:
+            await self._keep_progress(subscription_id)
         async with anyio.create_task_group() as tg:
             tg.start_soon(self._add_to_index, f"index-{registration.name}", sub)
             tg.start_soon(self._add_to_index, client_key, sub)

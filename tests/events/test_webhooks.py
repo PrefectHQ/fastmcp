@@ -809,3 +809,25 @@ async def test_a_refresh_does_not_rewind_the_senders_progress(receiver):
         )
         await events.deliver_webhooks()
     assert [e["eventId"] for e in receiver.events] == ["a"]
+
+
+async def test_a_refresh_keeps_progress_for_its_lease(receiver):
+    delivery = MockedDelivery(
+        receiver,
+        max_ttl=timedelta(milliseconds=300),
+        min_ttl=timedelta(milliseconds=300),
+    )
+    server, events = make_server(delivery)
+    async with connect(server) as client:
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+        await anyio.sleep(0.2)
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    # Past the first lease, within the refreshed one; no sender ran yet.
+    await anyio.sleep(0.2)
+    await events.deliver_webhooks()
+    assert [e["eventId"] for e in receiver.events] == ["a"]
