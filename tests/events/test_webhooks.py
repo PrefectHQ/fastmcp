@@ -936,3 +936,56 @@ async def test_replay_age_limit_holds_until_the_backlog_is_drained(receiver):
         )
         await events.deliver_webhooks()
     assert [e["eventId"] for e in receiver.events] == ["new"]
+
+
+async def test_concurrent_subscribes_respect_the_per_client_limit(receiver):
+    from key_value.aio.stores.memory import MemoryStore
+
+    class SlowIndexStore(MemoryStore):
+        async def get(self, key, *, collection=None):
+            value = await super().get(key, collection=collection)
+            if key.startswith("client-"):
+                await anyio.sleep(0.001)  # let the subscribes interleave
+            return value
+
+    delivery = MockedDelivery(
+        receiver, store=SlowIndexStore(), max_subscriptions_per_client=1
+    )
+    server, _ = make_server(delivery)
+    results: list[str] = []
+
+    async def subscribe(client, severity: str) -> None:
+        try:
+            await subscribe_webhook(
+                client,
+                "alert.fired",
+                {"severity": severity},
+                url=HOOK,
+                secret=receiver.secrets[0],
+            )
+            results.append("ok")
+        except MCPError as error:
+            assert error.error.code == RESOURCE_EXHAUSTED
+            results.append("refused")
+
+    async with connect(server) as client:
+        async with anyio.create_task_group() as tg:
+            for severity in ("P1", "P2", "P3"):
+                tg.start_soon(subscribe, client, severity)
+    assert results.count("ok") <= 1
+
+
+async def test_a_failed_verification_frees_its_place(receiver):
+    delivery = MockedDelivery(receiver, max_subscriptions_per_client=1)
+    server, _ = make_server(delivery)
+    async with connect(server) as client:
+        receiver.echo = False
+        with pytest.raises(MCPError) as caught:
+            await subscribe_webhook(
+                client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+            )
+        assert caught.value.error.code == CALLBACK_ENDPOINT_ERROR
+        receiver.echo = True
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )

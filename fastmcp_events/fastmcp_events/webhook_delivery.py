@@ -294,23 +294,46 @@ class WebhookDelivery:
     async def _set_index(self, key: str, entries: dict[str, float]) -> None:
         await self._put(key, entries, self.max_ttl.total_seconds())
 
-    async def _add_to_index(self, key: str, sub: _Subscription) -> None:
+    async def _add_to_index(self, key: str, subscription_id: str, until: float) -> None:
         # The store has no compare-and-swap, so a subscribe or unsubscribe
         # racing this one can write the index back without our entry, and the
         # subscription would go unsent until its next refresh, by which time
         # its events may have left retention. Check again after waiting longer
         # than the racing write takes, and add the entry back if it is gone.
-        until = sub.refresh_before.timestamp()
         for _ in range(_INDEX_ATTEMPTS):
             started = anyio.current_time()
             index = await self._index(key)
-            index[sub.id] = until
+            index[subscription_id] = until
             await self._set_index(key, index)
             took = anyio.current_time() - started
             await anyio.sleep(2 * took + random.uniform(0, _INDEX_JITTER))
-            if sub.id in await self._index(key):
+            if subscription_id in await self._index(key):
                 return
-        logger.warning("Could not add subscription %s to %s", sub.id, key)
+        logger.warning("Could not add subscription %s to %s", subscription_id, key)
+
+    async def _remove_from_index(self, key: str, subscription_id: str) -> None:
+        index = await self._index(key)
+        if index.pop(subscription_id, None) is not None:
+            await self._set_index(key, index)
+
+    async def _reserve(self, client_key: str, subscription_id: str) -> None:
+        """Take a place among the client's subscriptions before anything slow.
+
+        Written first and counted after, so that concurrent subscribes see
+        each other: when they overflow the limit together, each may refuse,
+        which errs on the side of the limit.
+        """
+        limit = self.max_subscriptions_per_client
+        assert limit is not None
+        until = (_now() + self.max_ttl).timestamp()
+        await self._add_to_index(client_key, subscription_id, until)
+        if len(await self._index(client_key)) > limit:
+            await self._remove_from_index(client_key, subscription_id)
+            raise MCPError(
+                RESOURCE_EXHAUSTED,
+                "Too many webhook subscriptions for this client",
+                data={"limit": "subscriptions", "max": limit},
+            )
 
     # Requests --------------------------------------------------------------
 
@@ -350,18 +373,30 @@ class WebhookDelivery:
         )
         existing = await self._load(_Subscription, f"sub-{subscription_id}")
         client_key = _client_index(principal)
-        if existing is None and self.max_subscriptions_per_client is not None:
-            held = await self._index(client_key)
-            held.pop(subscription_id, None)
-            if len(held) >= self.max_subscriptions_per_client:
-                raise MCPError(
-                    RESOURCE_EXHAUSTED,
-                    "Too many webhook subscriptions for this client",
-                    data={
-                        "limit": "subscriptions",
-                        "max": self.max_subscriptions_per_client,
-                    },
-                )
+        reserved = existing is None and self.max_subscriptions_per_client is not None
+        if reserved:
+            await self._reserve(client_key, subscription_id)
+        try:
+            return await self._subscribe(
+                registration, params, principal, subscription_id, existing
+            )
+        except BaseException:
+            if reserved:
+                with anyio.CancelScope(shield=True):
+                    await self._remove_from_index(client_key, subscription_id)
+            raise
+
+    async def _subscribe(
+        self,
+        registration: EventRegistration,
+        params: SubscribeEventsParams,
+        principal: str,
+        subscription_id: str,
+        existing: _Subscription | None,
+    ) -> SubscribeEventsResult:
+        target = params.delivery
+        arguments = params.arguments or {}
+        client_key = _client_index(principal)
         progress = (
             await self._load(_Progress, f"progress-{subscription_id}")
             if existing
@@ -399,8 +434,11 @@ class WebhookDelivery:
         else:
             truncated = await self._keep_progress(subscription_id)
         async with anyio.create_task_group() as tg:
-            tg.start_soon(self._add_to_index, f"index-{registration.name}", sub)
-            tg.start_soon(self._add_to_index, client_key, sub)
+            until = sub.refresh_before.timestamp()
+            tg.start_soon(
+                self._add_to_index, f"index-{registration.name}", sub.id, until
+            )
+            tg.start_soon(self._add_to_index, client_key, sub.id, until)
         status = None
         if existing is not None:
             status = DeliveryStatus(
