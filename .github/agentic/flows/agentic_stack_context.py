@@ -172,18 +172,15 @@ def contributions(prs: list[dict], evidence: dict) -> list[dict]:
         ),
         reverse=True,
     )
-    if linked[MAX_CONTRIBUTIONS:]:
-        evidence["other_linked_prs"] = sorted(
-            (
-                {
-                    "number": pr["number"],
-                    "state": pr.get("state"),
-                    "merged": bool(pr.get("merged")),
-                }
-                for pr in linked[MAX_CONTRIBUTIONS:]
-            ),
-            key=lambda pr: pr["number"],
-        )
+    if others := sorted(linked[MAX_CONTRIBUTIONS:], key=lambda pr: pr["number"]):
+        evidence["other_linked_prs"] = [
+            {
+                "number": pr["number"],
+                "state": pr.get("state"),
+                "merged": bool(pr.get("merged")),
+            }
+            for pr in others
+        ]
     linked = linked[:MAX_CONTRIBUTIONS]
     matches = sorted(
         (pr for pr in prs if pr.get("discussion_collected") is False),
