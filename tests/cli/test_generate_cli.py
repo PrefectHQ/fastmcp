@@ -84,6 +84,16 @@ class TestSchemaToPythonType:
         assert py_type == "str | None"
         assert needs_json is False
 
+    def test_array_with_boolean_items_schema(self):
+        py_type, needs_json = _schema_to_python_type({"type": "array", "items": True})
+        assert py_type == "str"
+        assert needs_json is True
+
+    def test_array_with_false_items_schema(self):
+        py_type, needs_json = _schema_to_python_type({"type": "array", "items": False})
+        assert py_type == "str"
+        assert needs_json is True
+
 
 # ---------------------------------------------------------------------------
 # _to_python_identifier
@@ -339,6 +349,23 @@ class TestToolFunctionSource:
         assert "batches: Annotated[str" in source
         assert "JSON Schema:" in source
         assert "_arguments['batches'] = json.loads(_arguments['batches'])" in source
+        compile(source, "<test>", "exec")
+
+    def test_array_parameter_with_boolean_items_schema(self):
+        tool = mcp_types.Tool(
+            name="echo",
+            description="Echo values.",
+            input_schema={
+                "properties": {
+                    "values": {"type": "array", "items": True},
+                },
+                "required": ["values"],
+            },
+        )
+        source = _tool_function_source(tool)
+        assert "values: Annotated[str" in source
+        assert "JSON Schema:" in source
+        assert "_arguments['values'] = json.loads(_arguments['values'])" in source
         compile(source, "<test>", "exec")
 
     def test_complex_type_with_default(self):
@@ -798,6 +825,9 @@ class TestSchemaTypeLabel:
             _schema_type_label({"type": "array", "items": {"type": "string"}})
             == "array[string]"
         )
+
+    def test_array_with_boolean_items_schema(self):
+        assert _schema_type_label({"type": "array", "items": True}) == "array"
 
     def test_union_types(self):
         result = _schema_type_label({"type": ["string", "null"]})
