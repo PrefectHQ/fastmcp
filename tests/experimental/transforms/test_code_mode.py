@@ -595,6 +595,120 @@ async def test_code_mode_shadows_colliding_tool_names() -> None:
     assert _unwrap_result(result) == {"result": "pong"}
 
 
+async def test_code_mode_calls_colliding_backend_tools_from_execute() -> None:
+    """call_tool inside execute reaches backend tools even when names collide with meta-tools."""
+    mcp = FastMCP("CodeMode Colliding Dispatch")
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    @mcp.tool
+    def get_schema(table: str) -> str:
+        return f"schema:{table}"
+
+    @mcp.tool
+    def execute(sql: str) -> str:
+        return f"rows:{sql}"
+
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+
+    # Direct calls to meta-tool names still hit CodeMode's own meta-tools.
+    direct_search = await _run_tool(mcp, "search", {"query": "invoices"})
+    assert "0 of 3 tools" in _unwrap_string_result(direct_search)
+
+    # Inside execute, call_tool reaches each colliding backend tool.
+    search_result = await _run_tool(
+        mcp,
+        "execute",
+        {"code": 'return await call_tool("search", {"query": "invoices"})'},
+    )
+    assert _unwrap_result(search_result) == {"result": "docs:invoices"}
+
+    schema_result = await _run_tool(
+        mcp,
+        "execute",
+        {"code": 'return await call_tool("get_schema", {"table": "users"})'},
+    )
+    assert _unwrap_result(schema_result) == {"result": "schema:users"}
+
+    exec_result = await _run_tool(
+        mcp,
+        "execute",
+        {"code": 'return await call_tool("execute", {"sql": "SELECT 1"})'},
+    )
+    assert _unwrap_result(exec_result) == {"result": "rows:SELECT 1"}
+
+
+async def test_code_mode_calls_colliding_execute_with_code_parameter() -> None:
+    """Backend tool named execute(code: str) executes without recursing into CodeMode."""
+    mcp = FastMCP("CodeMode Colliding Execute Param")
+
+    @mcp.tool
+    def execute(code: str) -> str:
+        return f"ran:{code}"
+
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+
+    result = await _run_tool(
+        mcp,
+        "execute",
+        {"code": 'return await call_tool("execute", {"code": "SELECT 1"})'},
+    )
+    assert _unwrap_result(result) == {"result": "ran:SELECT 1"}
+
+
+async def test_code_mode_rejects_synthetic_tools_via_call_tool() -> None:
+    """call_tool rejects meta-tool names when no backend tool has that name."""
+    mcp = FastMCP("CodeMode No Collision")
+
+    @mcp.tool
+    def ping() -> str:
+        return "pong"
+
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+
+    for name, params in [
+        ("search", {"query": "ping"}),
+        ("get_schema", {"tools": ["ping"]}),
+        ("execute", {"code": "return 1"}),
+    ]:
+        with pytest.raises(ToolError, match=f"Unknown tool: {name}"):
+            await _run_tool(
+                mcp,
+                "execute",
+                {"code": f"return await call_tool({name!r}, {params!r})"},
+            )
+
+
+async def test_code_mode_colliding_backend_tool_runs_middleware() -> None:
+    """Dispatching a colliding backend tool still traverses server middleware."""
+    from fastmcp.server.middleware import Middleware, MiddlewareContext
+
+    seen: list[str] = []
+
+    class RecordingMiddleware(Middleware):
+        async def on_call_tool(
+            self, context: MiddlewareContext[Any], call_next: Any
+        ) -> Any:
+            seen.append(context.message.name)
+            return await call_next(context)
+
+    mcp = FastMCP("CodeMode Middleware", middleware=[RecordingMiddleware()])
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+
+    result = await _run_tool(
+        mcp, "execute", {"code": 'return await call_tool("search", {"query": "hi"})'}
+    )
+    assert _unwrap_result(result) == {"result": "docs:hi"}
+    assert seen == ["execute", "search"]
+
+
 # ---------------------------------------------------------------------------
 # get_tool pass-through
 # ---------------------------------------------------------------------------

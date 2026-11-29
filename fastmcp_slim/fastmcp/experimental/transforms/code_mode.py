@@ -3,6 +3,7 @@ import importlib
 import json
 import sys
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
 
 if TYPE_CHECKING:
@@ -665,6 +666,9 @@ class CodeMode(CatalogTransform):
         wall_clock_timeout_secs: float | None = None,
     ) -> None:
         super().__init__()
+        self._get_tool_bypass: ContextVar[bool] = ContextVar(
+            f"_code_mode_get_tool_bypass_{self._instance_id}", default=False
+        )
         self.execute_tool_name = execute_tool_name
         self.execute_description = execute_description
         self.max_tool_calls = max_tool_calls
@@ -698,6 +702,8 @@ class CodeMode(CatalogTransform):
         *,
         version: VersionSpec | None = None,
     ) -> Tool | None:
+        if self._get_tool_bypass.get():
+            return await call_next(name, version=version)
         for tool in self._build_discovery_tools():
             if tool.name == name:
                 return tool
@@ -750,10 +756,13 @@ class CodeMode(CatalogTransform):
                 if tool is None:
                     raise NotFoundError(f"Unknown tool: {tool_name}")
 
+                token = transform._get_tool_bypass.set(True)
                 try:
                     result = await ctx.fastmcp.call_tool(tool.name, params)
                 except (ToolError, ValidationError) as exc:
                     raise ToolError(_legible_call_error(tool_name, tool, exc)) from exc
+                finally:
+                    transform._get_tool_bypass.reset(token)
                 if result.is_error:
                     raise ToolError(
                         _legible_call_error(tool_name, tool, _error_detail(result))
