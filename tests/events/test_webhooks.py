@@ -832,3 +832,53 @@ async def test_a_refresh_keeps_progress_for_its_lease(receiver):
     await anyio.sleep(0.2)
     await events.deliver_webhooks()
     assert [e["eventId"] for e in receiver.events] == ["a"]
+
+
+async def test_same_subject_from_two_auth_sources_is_two_principals(receiver):
+    from fastmcp.server.auth import MultiAuth
+
+    def source(token: str) -> StaticTokenVerifier:
+        claims = {"client_id": "app", "scopes": [], "sub": "same"}
+        return StaticTokenVerifier(tokens={token: claims})
+
+    auth = MultiAuth(verifiers={"a": source("t"), "b": source("u")})
+    server = FastMCP("alerts", auth=auth)
+    events = EventsExtension(webhooks=MockedDelivery(receiver))
+    server.add_extension(events)
+    events.event("alert.fired")(AlertFired)
+    async with connect(server, "t") as a, connect(server, "u") as b:
+        await subscribe_webhook(a, "alert.fired", url=HOOK, secret=receiver.secrets[0])
+        with pytest.raises(MCPError) as caught:
+            await unsubscribe_webhook(b, "alert.fired", url=HOOK)
+    assert caught.value.error.code == NOT_FOUND
+
+
+async def test_unsubscribe_stops_a_multi_event_batch(receiver):
+    delivery = MockedDelivery(receiver)
+    server = FastMCP("alerts", auth=tokens())
+    events = EventsExtension(webhooks=delivery)
+    server.add_extension(events)
+    events.event("alert.fired")(AlertFired)
+    log: list[dict] = []
+
+    @events.reader(AlertFired)
+    def read(poll: EventPoll) -> EventBatch:
+        start = int(poll.cursor or len(log))
+        fired = [Event(data=e, event_id=e["key"]) for e in log[start:]]
+        return EventBatch(events=fired, cursor=str(len(log)))
+
+    async with connect(server) as client:
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        log.extend({"key": key, "severity": "P1"} for key in "abc")
+        post = delivery._post
+
+        async def post_then_cancel(*args, **kwargs):
+            await post(*args, **kwargs)
+            delivery._post = post
+            await unsubscribe_webhook(client, "alert.fired", url=HOOK)
+
+        delivery._post = post_then_cancel
+        await events.deliver_webhooks()
+    assert [e["eventId"] for e in receiver.events] == ["a"]

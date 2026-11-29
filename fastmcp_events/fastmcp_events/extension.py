@@ -31,8 +31,9 @@ from pydantic import BaseModel
 from fastmcp import _install_hints
 
 try:
-    from fastmcp.server.dependencies import get_access_token, get_http_headers
+    from fastmcp.server.dependencies import get_http_headers
     from fastmcp.server.extensions import MethodBinding, ServerExtension
+    from fastmcp.server.sessions import current_principal
 except ImportError as exc:  # pragma: no cover - exercised by wheel installs
     raise ImportError(_install_hints.SERVER_SUPPORT) from exc
 from fastmcp.utilities.logging import get_logger
@@ -427,7 +428,7 @@ class EventsExtension(ServerExtension):
         assert self._webhooks is not None
         registration, arguments = self._subscription(params.name, params.arguments)
         params = params.model_copy(update={"arguments": arguments})
-        return await self._webhooks.subscribe(registration, params, _principal())
+        return await self._webhooks.subscribe(registration, params, current_principal())
 
     async def _handle_unsubscribe(
         self,
@@ -437,7 +438,7 @@ class EventsExtension(ServerExtension):
         assert self._webhooks is not None
         registration, arguments = self._subscription(params.name, params.arguments)
         await self._webhooks.unsubscribe(
-            registration, params.delivery.url, arguments, _principal()
+            registration, params.delivery.url, arguments, current_principal()
         )
         return UnsubscribeEventsResult()
 
@@ -608,12 +609,3 @@ class EventsExtension(ServerExtension):
                     truncated=True,
                     heartbeat_ms=heartbeat_ms,
                 )
-
-
-def _principal() -> str | None:
-    """Who is asking, as webhook subscriptions are keyed: the token's subject."""
-    token = get_access_token()
-    if token is None:
-        return None
-    subject = token.claims.get("sub")
-    return str(subject) if subject else token.client_id

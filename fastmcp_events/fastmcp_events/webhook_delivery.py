@@ -745,9 +745,7 @@ class WebhookDelivery:
         sent = 0
         while sent < _EVENTS_PER_PASS:
             if sent:
-                await self._hold(subscription_id)
-                # Cancelled or lapsed mid-backlog: stop now, not next pass.
-                current = await self._load(_Subscription, f"sub-{subscription_id}")
+                current = await self._still_live(subscription_id)
                 if current is None:
                     return
                 sub = current
@@ -795,6 +793,11 @@ class WebhookDelivery:
                     previous, _iso(event.timestamp), event.data
                 )
                 previous = identity
+                if position:
+                    current = await self._still_live(subscription_id)
+                    if current is None:
+                        return
+                    sub = current
                 occurrence = EventOccurrence(
                     event_id=event.event_id or identity,
                     name=sub.name,
@@ -834,6 +837,18 @@ class WebhookDelivery:
             await self._save_progress(sub, progress)
             if not batch.events and not batch.has_more:
                 return
+
+    async def _still_live(self, subscription_id: str) -> _Subscription | None:
+        """Keep the sending turn and reload the subscription before another POST.
+
+        `None` once it was unsubscribed or its lease ran out, so a backlog or
+        a multi-event batch stops now, not on the next pass.
+        """
+        await self._hold(subscription_id)
+        sub = await self._load(_Subscription, f"sub-{subscription_id}")
+        if sub is None or sub.refresh_before <= _now():
+            return None
+        return sub
 
     def _keep_retrying(self, progress: _Progress, failure: _Failure) -> bool:
         """Record a failed attempt; whether the event is retried rather than given up."""
