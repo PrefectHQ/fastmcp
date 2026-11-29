@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
-from urllib.parse import urlsplit
 
 import mcp_types
 from mcp.client.caching import CacheMode
@@ -15,6 +14,7 @@ if TYPE_CHECKING:
 from fastmcp.client.telemetry import client_span
 from fastmcp.telemetry import inject_trace_context
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.uri import resource_uri_str
 
 logger = get_logger(__name__)
 
@@ -230,20 +230,9 @@ class ClientResourcesMixin:
             RuntimeError: If called while the client is not connected.
             MCPError: If the request results in a TimeoutError | JSONRPCError
         """
-        if isinstance(uri, str):
-            normalized_uri = AnyUrl(uri)
-            uri_str = str(normalized_uri)
-            # AnyUrl collapses a leading empty file path segment. Namespace
-            # routing needs that segment to recover the child's original URI.
-            # Keep existing normalization for other inputs (authority aliases,
-            # percent-encoding, etc.), including reads through proxy providers.
-            # Empty-authority file URIs still need their normal alias handling.
-            if normalized_uri.scheme == "file":
-                parsed_uri = urlsplit(uri)
-                if parsed_uri.netloc and parsed_uri.path.startswith("//"):
-                    uri_str = uri
-        else:
-            uri_str = str(uri)
+        # Validate and normalize, but keep file://{name} and namespaced
+        # file://host//path strings as written.
+        uri_str = resource_uri_str(uri)
         with client_span(
             "resources/read",
             "resources/read",

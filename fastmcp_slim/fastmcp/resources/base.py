@@ -22,7 +22,6 @@ from pydantic import (
     AnyUrl,
     ConfigDict,
     Field,
-    UrlConstraints,
     field_validator,
     model_validator,
 )
@@ -31,6 +30,7 @@ from pydantic.json_schema import SkipJsonSchema
 from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.components import FastMCPComponent, public_result_meta
 from fastmcp.utilities.types import CacheScope
+from fastmcp.utilities.uri import resource_uri_str
 
 
 class ResourceContent(pydantic.BaseModel):
@@ -348,9 +348,7 @@ class Resource(FastMCPComponent):
 
     model_config = ConfigDict(validate_default=True)
 
-    uri: Annotated[AnyUrl, UrlConstraints(host_required=False)] = Field(
-        default=..., description="URI of the resource"
-    )
+    uri: str = Field(default=..., description="URI of the resource")
     name: str = Field(default="", description="Name of the resource")
     mime_type: str = Field(
         default="text/plain",
@@ -400,6 +398,14 @@ class Resource(FastMCPComponent):
             meta=meta,
             auth=auth,
         )
+
+    @field_validator("uri", mode="before")
+    @classmethod
+    def normalize_uri(cls, uri: Any) -> str:
+        """Validate the URI while preserving file://{name} strings."""
+        if uri is None:
+            return uri
+        return resource_uri_str(uri)
 
     @field_validator("mime_type", mode="before")
     @classmethod

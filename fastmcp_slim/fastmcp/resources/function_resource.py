@@ -153,8 +153,6 @@ class FunctionResource(Resource):
                 auth=auth,
             )
 
-        uri_obj = AnyUrl(metadata.uri)
-
         # Get function name - use class name for callable objects
         func_name = (
             metadata.name or getattr(fn, "__name__", None) or fn.__class__.__name__
@@ -183,7 +181,7 @@ class FunctionResource(Resource):
 
         return cls(
             fn=wrapped_fn,
-            uri=uri_obj,
+            uri=metadata.uri,
             name=func_name,
             version=str(metadata.version) if metadata.version is not None else None,
             title=metadata.title,
