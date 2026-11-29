@@ -69,6 +69,9 @@ def skip_reason(pr: dict) -> str | None:
         return "draft"
     if HOLD.search(text):
         return "held"
+    if pr["base"].get("ref") != "main":
+        # Maintenance and stacked bases may predate the reviewer's skills.
+        return "not based on main"
     if pr["user"].get("type") != "User":
         return "bot author"
     if pr.get("author_association") not in MAINTAINER_ASSOCIATIONS:

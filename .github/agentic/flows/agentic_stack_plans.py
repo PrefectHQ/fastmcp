@@ -189,7 +189,7 @@ class PrReview(BaseModel):
     outcome: Literal["no_findings", "findings", "inconclusive"]
     attacked: str = Field(min_length=1, max_length=500)
     result: str = Field(min_length=1, max_length=500)
-    requested_change: str = Field(max_length=350)
+    requested_change: str = Field(max_length=600)
     checks: str = Field(min_length=1, max_length=250)
     reason: str = Field(min_length=1, max_length=6000)
 
@@ -202,8 +202,8 @@ class PrReview(BaseModel):
         text = "\n".join(
             [self.attacked, self.result, self.requested_change, self.checks]
         )
-        if len(text.split()) > 150:
-            raise ValueError("Public review exceeds 150 words")
+        if len(text.split()) > 180:
+            raise ValueError("Public review exceeds 180 words")
         if INTERNAL_TEXT.search(text):
             raise ValueError("Public review contains internal execution material")
         return self
@@ -413,9 +413,12 @@ Return:
 - checks: the commands or probes you ran, briefly
 - reason: your private detail, which is never published
 - outcome: no_findings, findings (consequential and reachable only), or inconclusive
-attacked, result, requested_change and checks are posted on the PR: at most 150 words
-together, no command transcripts, full SHAs, run ids, HTML or code fences. Short inline
-code is fine. Record a monotonic start time, bound shell commands, and return before the
+attacked, result, requested_change and checks are posted on the PR, so a validator rejects
+the whole review if they break these rules: at most 180 words together; no "uv run ",
+"Want:" or "Next action:"; no 40-character SHAs or run UUIDs; no "<" followed later by ">"
+(so no HTML, and write comparisons in words); no code fences. Describe commands by what
+they checked ("the lifespan tests on head and main"), not as command lines. Short inline
+code for names is fine. Record a monotonic start time, bound shell commands, and return before the
 node's time limit; an incomplete review is inconclusive, not no_findings.""",
     "audit": """You look for mistakes the fastmcp triage automation made on GitHub, and report them.
 You change nothing: a maintainer reads your report and decides.
@@ -512,9 +515,19 @@ def memory_tools(role: str, models: dict) -> dict:
     }
 
 
+PR_MEMORY_NOTE = """
+
+You have two read-only tools over fastmcp's past issues, PRs and human comments:
+triage_memory search and triage_memory read. Search for the changed module, option and
+behavior to find past regressions, reverts and maintainer decisions in the same area. A hit
+is a lead, not a finding: read it before you rely on it."""
+
+
 def memory_note(role: str, models: dict) -> str:
     if not memory_tools(role, models):
         return ""
+    if role == "pr_review":
+        return PR_MEMORY_NOTE
     return DIGEST_MEMORY_NOTE if role in STANDALONE_ROLES else MEMORY_NOTE
 
 

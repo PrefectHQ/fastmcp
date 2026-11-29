@@ -26,7 +26,7 @@ def pr(**changes) -> dict:
         "user": {"login": "zzstoatzz", "type": "User"},
         "author_association": "MEMBER",
         "head": {"sha": HEAD},
-        "base": {"sha": BASE},
+        "base": {"sha": BASE, "ref": "main"},
     }
     return {**value, **changes}
 
@@ -79,6 +79,7 @@ def test_config_reads_plan_and_app():
         ({"draft": True}, "draft"),
         ({"title": "[DNM] Fix teardown"}, "held"),
         ({"user": {"login": "renovate[bot]", "type": "Bot"}}, "bot author"),
+        ({"base": {"sha": BASE, "ref": "release/3.x"}}, "not based on main"),
         (
             {"author_association": "CONTRIBUTOR"},
             "contributor PR, reviewed with its issue",
@@ -124,7 +125,7 @@ def test_review_text_carries_marker_tier_and_change():
         {"outcome": "findings", "requested_change": ""},
         {"checks": "ran uv run pytest"},
         {"result": "head " + HEAD},
-        {"attacked": "word " * 151},
+        {"attacked": "word " * 181},
     ],
 )
 def test_public_text_rules(changes):
