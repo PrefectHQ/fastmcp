@@ -174,7 +174,7 @@ class OpenAPIParser(
 
                 # The fragment is a percent-encoded JSON Pointer (RFC 6901).
                 # A trailing "/" is tolerated, as it was before decoding.
-                parts = unquote(ref_str[2:].rstrip("/")).split("/")
+                parts = unquote(ref_str[2:]).rstrip("/").split("/")
                 target = self.openapi
 
                 for part in (p.replace("~1", "/").replace("~0", "~") for p in parts):

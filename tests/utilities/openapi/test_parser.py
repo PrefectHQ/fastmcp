@@ -501,6 +501,7 @@ class TestEncodedReferencePointers:
             "#/paths/~1pets~1{petId}/put/requestBody/content/application~1json/schema",
             "#/paths/~1pets~1%7BpetId%7D/put/requestBody/content/application~1json/schema",
             "#/paths/~1pets~1%7BpetId%7D/put/requestBody/content/application~1json/schema/",
+            "#/paths/~1pets~1%7BpetId%7D/put/requestBody/content/application~1json/schema%2F",
         ],
     )
     def test_ref_into_paths(self, openapi_version: str, ref: str):
