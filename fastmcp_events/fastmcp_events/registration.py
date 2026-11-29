@@ -194,7 +194,13 @@ class EventRegistration:
                         events=events, cursor=before, has_more=True, truncated=truncated
                     )
                 before = after
-                if floor is not None and event.timestamp and event.timestamp < floor:
+                # A naive timestamp is read as local time, as datetime.now() makes
+                # it, so it can be compared with the aware floor.
+                if (
+                    floor is not None
+                    and event.timestamp
+                    and _aware(event.timestamp) < floor
+                ):
                     truncated = True
                     continue
                 delivered = self.deliver(event, arguments, validate=False)
@@ -222,6 +228,11 @@ class EventRegistration:
             self.deliver(event, arguments, validate=True) for event in batch.events
         ]
         return replace(batch, events=[e for e in delivered if e is not None])
+
+
+def _aware(timestamp: datetime) -> datetime:
+    """`timestamp` as an aware value; a naive one is local time."""
+    return timestamp if timestamp.tzinfo else timestamp.astimezone(UTC)
 
 
 def _without_self(

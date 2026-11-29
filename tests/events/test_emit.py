@@ -229,6 +229,20 @@ async def test_max_age_skips_older_events_as_a_gap():
     assert [e.event_id for e in result.events] == ["new"]
 
 
+async def test_a_naive_timestamp_does_not_break_max_age_polls():
+    server, events = make_server()
+    emitted = datetime.now()
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "alert.fired")
+        await events.emit(AlertFired(project="api"), event_id="naive", timestamp=emitted)
+        result = await poll_events_mcp(
+            c, "alert.fired", cursor=start.cursor, max_age_ms=300_000
+        )
+    assert [e.event_id for e in result.events] == ["naive"]
+    # The timestamp comes back as it was emitted, naive, as it does without maxAgeMs.
+    assert result.events[0].timestamp == emitted.isoformat()
+
+
 async def test_arguments_that_do_not_fit_for_subscription_are_rejected():
     server, _ = make_server()
     async with client(server) as c:
