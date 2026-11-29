@@ -70,7 +70,7 @@ Repository skills live in `.agents/skills/`. [The development guide](docs/develo
 | Decide whether to assign an external contributor | `review-issue` |
 | Fix a chosen bug through to a PR | `fix-issue` |
 | Review a PR or local change, including compatibility, tests, CI, and bot feedback | `review-pr` |
-| Challenge a triage outcome before anyone acts on it publicly | `adversarial-review` |
+| Challenge a triage outcome or a PR head before anyone acts on it | `adversarial-review` |
 | Write regression tests | `python-tests` |
 | Write or revise a docs page | `docs` |
 | Evaluate a vulnerability report | `review-security-report` |
@@ -151,6 +151,8 @@ Load the `release` skill to cut one; it holds the procedure. The policy it imple
 - **Do:** Be opinionated about why change matters, show before/after scenarios
 - Minor fixes: keep body short and concise
 - No "test plan" sections or testing summaries
+- Maintainer and agent PRs drop the template's Contribution type and Checklist; those sections are for external contributors
+- Don't claim review in the body. The triage reviewer's review on the head is the record, and it updates when the head moves
 
 ### Code Review Guidelines
 

@@ -13,7 +13,7 @@ For review-only tasks, assess and report; repair, push, and monitoring steps app
 
 0. **Size the review to the risk.** Pick a tier from the diff and the compatibility table in step 4, not from the title or labels, and record it in the verdict. Raise the tier whenever later steps find something that belongs higher; never lower it after starting.
 
-   - **Light:** docs, tests, `.github/`, `scripts/`, `.agents/`, or a library fix where the only changed outcomes are inputs that used to raise or return a wrong value, with no public signature, default, wire, or auth change. Read the diff and the linked issue, run the regression on base and head, confirm CI on the head, and write a three-line verdict. Skip the all-states PR search beyond the linked issue and skip the adversarial pass.
+   - **Light:** docs, tests, `.github/`, `scripts/`, `.agents/`, or a library fix where the only changed outcomes are inputs that used to raise or return a wrong value, with no public signature, default, wire, or auth change. Read the diff and the linked issue, run the regression on base and head, confirm CI on the head, and write a three-line verdict. Skip the all-states PR search beyond the linked issue. The triage reviewer's pass on the head is the only adversarial pass a light PR needs.
    - **Standard:** any other library behavior change. Steps 1 to 7 as written.
    - **Heavy:** any input that used to succeed now fails or changes result (tightening), anything previously rejected now accepted (loosening), a new or changed default, wire or capability change, `server/auth/` or another security boundary, new or changed public API on `FastMCP`, `Client`, `Context` or components, any experimental or draft-spec feature, or shared dispatch (providers, mounting, proxy). Steps 1 to 7 plus: the released-wheel probe in step 4, the adversarial pass in step 5 at every substantive revision, and the property suite in [python-tests](../python-tests/SKILL.md).
 
@@ -47,6 +47,8 @@ gh api --paginate repos/PrefectHQ/fastmcp/pulls/<number>/comments
 ```
 
 Read review threads and author replies, not just summary verdicts. Codex can update a summary issue comment without creating a formal review; match its reported revision and completion status. Zero formal reviews does not prove it has not run. Drafts may not trigger reviews. Do not mark ready or request reviews solely to satisfy a polling loop. A generic request for human review is not a concrete defect, and green CI does not establish review completion or settle a compatibility decision.
+
+Every ready PR against `main`, a maintainer's or an agent's included, gets an adversarial review from the triage reviewer at its current head: maintainer PRs from the PR review lane, contributor PRs with their issue. The review carries a `fastmcp-triage-review` marker naming the head and base it judged. The authoring session's own self-review is not that review. Before an authorized merge of such a PR, confirm the latest marker names the PR's current head; if it names an older head or is missing, the merge waits for the reviewer. The reviewer doesn't cover PRs against maintenance branches or from bots yet; review those with this procedure, including the adversarial pass.
 
 Preserve draft status unless the user authorizes changing it. Approval, publication, and merging remain subject to AGENTS.md and existing authorization. Immediately before an authorized merge, recheck the title, body, labels, head, checks, and branch protections; obey all draft and DNM stops.
 
