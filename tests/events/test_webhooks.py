@@ -391,6 +391,39 @@ async def test_two_replicas_send_each_event_once(receiver):
     assert [e["eventId"] for e in receiver.events] == [f"e{i}" for i in range(10)]
 
 
+async def test_concurrent_subscribes_both_stay_in_the_index(receiver):
+    from key_value.aio.stores.memory import MemoryStore
+
+    class SlowIndexStore(MemoryStore):
+        async def get(self, key, *, collection=None):
+            value = await super().get(key, collection=collection)
+            if key.startswith("index-"):
+                await anyio.sleep(0.001)  # let the two subscribes interleave
+            return value
+
+    server = FastMCP("alerts", auth=tokens())
+    events = EventsExtension(
+        emit_buffer=1, webhooks=MockedDelivery(receiver, store=SlowIndexStore())
+    )
+    server.add_extension(events)
+    events.event("alert.fired")(AlertFired)
+
+    async def subscribe(token: str) -> None:
+        async with connect(server, token) as client:
+            await subscribe_webhook(
+                client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+            )
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(subscribe, "alice")
+        tg.start_soon(subscribe, "bob")
+    await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+    # Retention moves past "a" before either subscription refreshes.
+    await events.emit(AlertFired(key="b", severity="P1"), event_id="b")
+    await events.deliver_webhooks()
+    assert sorted(e["eventId"] for e in receiver.events) == ["b", "b"]
+
+
 async def test_an_evicted_event_does_not_lend_its_id_to_the_next(receiver):
     server = FastMCP("alerts", auth=tokens())
     delivery = MockedDelivery(receiver, interval=0)

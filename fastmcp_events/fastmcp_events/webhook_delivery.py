@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import random
 import secrets
 import socket
 import ssl
@@ -56,6 +57,8 @@ logger = get_logger(__name__)
 
 _COLLECTION = "fastmcp-events-webhooks"
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
+_INDEX_ATTEMPTS = 5
+_INDEX_JITTER = 0.01
 _TERMINAL_CODES = frozenset({NOT_FOUND, FORBIDDEN, UNSUPPORTED})
 # One pass delivers at most this many events per subscription, so one busy
 # subscription cannot hold a pass open forever.
@@ -212,11 +215,7 @@ class WebhookDelivery:
         """Live subscription IDs, with when each lapses.
 
         The store has no way to list keys, so each event type and each client
-        keeps an index. Two replicas adding to one at once can lose an entry;
-        every refresh adds its subscription back, so a lost entry returns
-        within a lease, and its saved progress means the events it missed are
-        sent then. A lost client entry can briefly let a client exceed its
-        limit.
+        keeps an index.
         """
         record = await self._get(key) or {}
         now = _now().timestamp()
@@ -226,9 +225,22 @@ class WebhookDelivery:
         await self._put(key, entries, self.max_ttl.total_seconds())
 
     async def _add_to_index(self, key: str, sub: _Subscription) -> None:
-        index = await self._index(key)
-        index[sub.id] = sub.refresh_before.timestamp()
-        await self._set_index(key, index)
+        # The store has no compare-and-swap, so a subscribe or unsubscribe
+        # racing this one can write the index back without our entry, and the
+        # subscription would go unsent until its next refresh, by which time
+        # its events may have left retention. Check again after waiting longer
+        # than the racing write takes, and add the entry back if it is gone.
+        until = sub.refresh_before.timestamp()
+        for _ in range(_INDEX_ATTEMPTS):
+            started = anyio.current_time()
+            index = await self._index(key)
+            index[sub.id] = until
+            await self._set_index(key, index)
+            took = anyio.current_time() - started
+            await anyio.sleep(2 * took + random.uniform(0, _INDEX_JITTER))
+            if sub.id in await self._index(key):
+                return
+        logger.warning("Could not add subscription %s to %s", sub.id, key)
 
     # Requests --------------------------------------------------------------
 
@@ -305,8 +317,9 @@ class WebhookDelivery:
         )
         await self._put(f"sub-{subscription_id}", sub, grant.total_seconds())
         await self._save_progress(sub, progress)
-        await self._add_to_index(f"index-{registration.name}", sub)
-        await self._add_to_index(client_key, sub)
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(self._add_to_index, f"index-{registration.name}", sub)
+            tg.start_soon(self._add_to_index, client_key, sub)
         status = None
         if existing is not None:
             status = DeliveryStatus(
