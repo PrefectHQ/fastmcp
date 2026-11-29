@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-11-29T05:45:12+00:00",
- "source_commit": "ca840ed3a5247b067e02fa0a1b3cb3738bc32598",
+ "generated_at": "2026-11-29T12:31:06+00:00",
+ "source_commit": "fafcb73d3e0aaffafa197a443af96b01f08dd0ea",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -4757,7 +4757,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 637,
-   "hit": 444,
+   "hit": 441,
    "functions": 59,
    "functions_hit": 47,
    "symbols": [],
