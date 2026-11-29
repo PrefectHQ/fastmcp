@@ -193,7 +193,8 @@ class WebhookDelivery:
             network.
         ssl_context: TLS settings for deliveries, for example to trust a
             private certificate authority.
-        timeout: Seconds to wait for a receiver to answer one POST.
+        timeout: Seconds one POST may take in all, from resolving the host to
+            reading the whole answer.
         max_subscriptions_per_client: How many live subscriptions one client
             may hold. Refreshing a subscription does not count again, and
             unsubscribing or letting one lapse frees its place. `None` for
@@ -656,7 +657,29 @@ class WebhookDelivery:
         subscription_id: str,
         payload: Mapping[str, Any],
     ) -> httpx2.Response:
-        """POST one signed body to the address `url` resolves to now."""
+        """POST one signed body to the address `url` resolves to now.
+
+        The whole attempt, from resolving the host to reading the last byte
+        of the answer, gets `timeout` seconds: the HTTP client's timeout only
+        bounds each wait, so a receiver trickling its answer would otherwise
+        hold the sender pass, and every other subscription, indefinitely.
+        """
+        with anyio.move_on_after(self.timeout) as deadline:
+            return await self._post_once(
+                client, url, secret, message_id, subscription_id, payload
+            )
+        assert deadline.cancelled_caught
+        raise _Failure("timeout")
+
+    async def _post_once(
+        self,
+        client: httpx2.AsyncClient,
+        url: str,
+        secret: str,
+        message_id: str,
+        subscription_id: str,
+        payload: Mapping[str, Any],
+    ) -> httpx2.Response:
         parts = urlsplit(url)
         host = parts.hostname
         assert host is not None

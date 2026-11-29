@@ -989,3 +989,38 @@ async def test_a_failed_verification_frees_its_place(receiver):
         await subscribe_webhook(
             client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
         )
+
+
+class Trickle(Receiver):
+    """Answers events with a body it never finishes, one byte at a time."""
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        response = super().__call__(request)
+        if "type" in self.messages[-1][1]:
+            return response
+
+        async def body():
+            while True:
+                yield b" "
+                await anyio.sleep(0.05)
+
+        return httpx2.Response(200, content=body())
+
+
+async def test_a_trickling_receiver_cannot_hold_the_sender():
+    receiver = Trickle()
+    receiver.secrets.append(new_webhook_secret())
+    delivery = MockedDelivery(receiver, timeout=0.3)
+    server, events = make_server(delivery)
+    async with connect(server) as client:
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+        with anyio.fail_after(3):
+            await events.deliver_webhooks()
+        refreshed = await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    assert refreshed.delivery_status is not None
+    assert refreshed.delivery_status.last_error == "timeout"
