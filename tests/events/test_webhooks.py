@@ -1024,3 +1024,31 @@ async def test_a_trickling_receiver_cannot_hold_the_sender():
         )
     assert refreshed.delivery_status is not None
     assert refreshed.delivery_status.last_error == "timeout"
+
+
+async def test_unsubscribe_during_a_read_sends_nothing(receiver):
+    delivery = MockedDelivery(receiver)
+    server = FastMCP("alerts", auth=tokens())
+    events = EventsExtension(webhooks=delivery)
+    server.add_extension(events)
+    events.event("alert.fired")(AlertFired)
+    log: list[dict] = []
+    unsubscribe_on_read = False
+
+    async with connect(server) as client:
+
+        @events.reader(AlertFired)
+        async def read(poll: EventPoll) -> EventBatch:
+            if unsubscribe_on_read:
+                await unsubscribe_webhook(client, "alert.fired", url=HOOK)
+            start = int(poll.cursor or len(log))
+            fired = [Event(data=e, event_id=e["key"]) for e in log[start:]]
+            return EventBatch(events=fired, cursor=str(len(log)))
+
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        log.append({"key": "a", "severity": "P1"})
+        unsubscribe_on_read = True
+        await events.deliver_webhooks()
+    assert receiver.events == []

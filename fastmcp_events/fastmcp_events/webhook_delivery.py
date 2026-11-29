@@ -849,6 +849,12 @@ class WebhookDelivery:
                 return
             start = progress.cursor
             if batch.truncated:
+                # Reading can take a while: an unsubscribe or an expired lease
+                # meanwhile stops the pass before anything is sent.
+                current = await self._still_live(subscription_id)
+                if current is None:
+                    return
+                sub = current
                 progress.truncated = True
                 # Sent and retried like an event, ahead of the events after it.
                 gap = {"type": "gap", "cursor": start if batch.events else batch.cursor}
@@ -880,11 +886,12 @@ class WebhookDelivery:
                     previous, _iso(event.timestamp), event.data
                 )
                 previous = identity
-                if position:
-                    current = await self._still_live(subscription_id)
-                    if current is None:
-                        return
-                    sub = current
+                # Checked before every POST, the first included: the read or
+                # the gap before it may have outlasted the subscription.
+                current = await self._still_live(subscription_id)
+                if current is None:
+                    return
+                sub = current
                 occurrence = EventOccurrence(
                     event_id=event.event_id or identity,
                     name=sub.name,
