@@ -158,14 +158,21 @@ MAX_CONTRIBUTIONS = 6
 def contributions(prs: list[dict], evidence: dict) -> list[dict]:
     """The PRs the assessment reviews in full, at most `MAX_CONTRIBUTIONS`.
 
-    Linked PRs come first: open ones, then merged, then the most recently updated.
+    Linked PRs come first: ones a maintainer named canonical, then ones whose body
+    says they fix the issue, then open, merged, and the most recently updated.
     Newest title-search matches fill any room left. A popular issue collects many
     closed attempts and PRs that only mention it; past the bound, the rest are listed
     by number and state instead of failing triage of the issue.
     """
+    issue = (evidence.get("issue") or {}).get("number")
+    fixes = re.compile(
+        rf"(?i)\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+#{issue}(?![0-9])"
+    )
     linked = sorted(
         (pr for pr in prs if pr.get("discussion_collected") is not False),
         key=lambda pr: (
+            bool(pr.get("canonical_references")),
+            issue is not None and bool(fixes.search(pr.get("body") or "")),
             pr.get("state") == "open",
             bool(pr.get("merged")),
             pr.get("updated_at") or "",

@@ -68,7 +68,7 @@ while IFS= read -r query; do
   mv "$scratch/next.json" "$scratch/searches.json"
   jq -s --arg number "$issue" --argjson by_number "$([[ $query == *" is:pr $issue in:body" ]] && echo true || echo false)" '
     .[0] + [.[1].items[] | select(($by_number | not) or ((.body // "") | test("(#|/issues/|/pull/)" + $number + "(?![0-9])")))]
-    | unique_by(.number)' "$scratch/matches.json" "$scratch/search.json" > "$scratch/next.json"
+    | reduce .[] as $pr ([]; if any(.[]; .number == $pr.number) then . else . + [$pr] end)' "$scratch/matches.json" "$scratch/search.json" > "$scratch/next.json"
   mv "$scratch/next.json" "$scratch/matches.json"
   if [[ $search_mode == route ]] && jq -e --arg number "$issue" 'any(.items[]; (.body // "") | test("(?i)(fix(es|ed)?|close[sd]?|resolve[sd]?)\\s+#"+$number+"(?![0-9])"))' "$scratch/search.json" >/dev/null; then
     break
@@ -83,8 +83,9 @@ if (($(wc -l < "$scratch/linked") > 30)); then
   echo 'More than 30 linked PRs; bounded matching requires narrower investigation' >&2
   exit 1
 fi
-# Title-keyword matches are leads, not links: keep the best-ranked ones that fit
-# the 30 PR bound and say how many were left out, instead of failing the issue.
+# Title-keyword matches are leads, not links: keep the best-ranked ones (search
+# order) that fit the 30 PR bound and say how many were left out, instead of
+# failing the issue. Up to three canonical references are collected beyond it.
 jq -r '.[].number' "$scratch/matches.json" | grep -vxFf "$scratch/linked" | awk '!seen[$0]++' > "$scratch/leads" || true
 room=$((30 - $(wc -l < "$scratch/linked")))
 head -n "$room" "$scratch/leads" > "$scratch/kept-leads"
@@ -124,11 +125,6 @@ jq -nr --slurpfile refs "$scratch/canonical-references.json" --slurpfile prs "$s
 ' > "$scratch/canonical-candidates"
 if (($(wc -l < "$scratch/canonical-candidates") > 3)); then
   echo 'More than three canonical PR references; narrow the maintainer discussion before collection' >&2
-  exit 1
-fi
-cat "$scratch/unique-numbers" "$scratch/canonical-candidates" | sort -nu > "$scratch/canonical-total"
-if (($(wc -l < "$scratch/canonical-total") > 30)); then
-  echo 'Canonical references exceed the 30 PR candidate bound' >&2
   exit 1
 fi
 printf '' > "$scratch/canonical-numbers"

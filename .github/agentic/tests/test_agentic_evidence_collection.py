@@ -173,7 +173,8 @@ def test_too_many_keyword_matches_are_bounded_instead_of_failing(tmp_path):
         'search:repo:PrefectHQ/fastmcp is:pr "server" "call" "list" "name"': {
             "total_count": len(leads),
             "incomplete_results": False,
-            "items": [{"number": n, "body": "unrelated"} for n in leads],
+            # Search ranks newer PRs first; the bound must keep that order.
+            "items": [{"number": n, "body": "unrelated"} for n in reversed(leads)],
         },
         f"{repo}/pulls/9001": pr(9001, "Related to #2026"),
         f"{repo}/issues/9001/comments": [],
@@ -207,5 +208,5 @@ def test_too_many_keyword_matches_are_bounded_instead_of_failing(tmp_path):
     evidence = json.loads(result.stdout)
     numbers = [p["number"] for p in evidence["prs"]]
     assert 9001 in numbers and len(numbers) == 30
-    assert numbers[:29] == leads[:29]
+    assert set(numbers) - {9001} == set(leads[-29:])
     assert evidence["unlisted_search_matches"] == len(leads) - 29
