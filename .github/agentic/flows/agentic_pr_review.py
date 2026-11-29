@@ -18,8 +18,10 @@ The agent plan and App come from `fastmcp_triage_config.pr_review`
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from prefect import flow, get_run_logger
 from prefect.context import FlowRunContext
@@ -31,7 +33,13 @@ from flows.agentic_intake import HOLD
 from flows.agentic_labels import CONFIG_VARIABLE
 from flows.agentic_review_app import ReviewApp, review_client
 from flows.agentic_review_publication import EvidenceChanged, format_review, post_review
-from flows.agentic_stack_runtime import AgentPlan, judge, secret_sync, skills
+from flows.agentic_stack_runtime import (
+    AgentPlan,
+    intake_tools,
+    judge,
+    secret_sync,
+    skills,
+)
 
 MAX_FILES = 300
 # Contributor PRs get their review from the issue lane, which reviews them with
@@ -45,9 +53,9 @@ class PrReviewConfig(BaseModel):
     app: ReviewApp
 
 
-def review_config(config: dict) -> PrReviewConfig | None:
-    raw = config.get("pr_review")
-    return PrReviewConfig.model_validate(raw) if raw else None
+def review_config(config: object) -> PrReviewConfig | None:
+    raw = config.get("pr_review") if isinstance(config, dict) else None
+    return PrReviewConfig.model_validate(raw) if isinstance(raw, dict) else None
 
 
 def skip_reason(pr: dict) -> str | None:
@@ -122,40 +130,45 @@ def pr_review(number: int) -> dict:
     assert context is not None and context.flow_run is not None
     owner = context.flow_run.id
     reviewer = config.app.slug + "[bot]"
-    with review_client(config.app, secret_sync(config.app.private_key_block)) as github:
-        pr = github.request(f"repos/{REPOSITORY}/pulls/{number}")
-        assert isinstance(pr, dict)
-        if why := skip_reason(pr):
-            return {"reviewed": False, "why": why}
-        head, base = pr["head"]["sha"], pr["base"]["sha"]
-        if reviewed_at(github, number, reviewer) == head:
-            return {"reviewed": False, "why": "head already reviewed"}
-        state = pr_context(github, pr)
-        deadline = datetime.now(UTC) + timedelta(minutes=18)
-        result, run_id = judge(
-            "pr_review",
-            config.plan,
-            skills(base)["pr_review_instructions"],
-            state,
-            owner,
-            deadline,
-            f"pr-{number}-{head[:12]}",
-        )
-        logger.info(
-            "PR review agent (%s): %s %s", run_id, result["tier"], result["outcome"]
-        )
-        guard: Callable[[], None] = lambda: None  # noqa: E731
-        try:
-            receipt = post_review(
-                github,
-                number,
-                head,
-                base,
-                reviewer,
-                review_text(number, head, base, result),
-                guard,
+    # The skills loader shells out to git and jq, which the managed image lacks.
+    with tempfile.TemporaryDirectory(prefix="fastmcp-pr-review-") as temporary:
+        intake_tools(Path(temporary))
+        with review_client(
+            config.app, secret_sync(config.app.private_key_block)
+        ) as github:
+            pr = github.request(f"repos/{REPOSITORY}/pulls/{number}")
+            assert isinstance(pr, dict)
+            if why := skip_reason(pr):
+                return {"reviewed": False, "why": why}
+            head, base = pr["head"]["sha"], pr["base"]["sha"]
+            if reviewed_at(github, number, reviewer) == head:
+                return {"reviewed": False, "why": "head already reviewed"}
+            state = pr_context(github, pr)
+            deadline = datetime.now(UTC) + timedelta(minutes=18)
+            result, run_id = judge(
+                "pr_review",
+                config.plan,
+                skills(base)["pr_review_instructions"],
+                state,
+                owner,
+                deadline,
+                f"pr-{number}-{head[:12]}",
             )
-        except EvidenceChanged as error:
-            # A new head gets its own run from its synchronize event.
-            return {"reviewed": False, "why": str(error)}
+            logger.info(
+                "PR review agent (%s): %s %s", run_id, result["tier"], result["outcome"]
+            )
+            guard: Callable[[], None] = lambda: None  # noqa: E731
+            try:
+                receipt = post_review(
+                    github,
+                    number,
+                    head,
+                    base,
+                    reviewer,
+                    review_text(number, head, base, result),
+                    guard,
+                )
+            except EvidenceChanged as error:
+                # A new head gets its own run from its synchronize event.
+                return {"reviewed": False, "why": str(error)}
     return {"reviewed": True, "head": head, "outcome": result["outcome"], **receipt}

@@ -211,6 +211,26 @@ case "${1:-}" in
           done
     fi
     ;;
+  pr-review-events)
+    # Starts cloud-pr-review on each new head of a ready PR opened by a person.
+    # The flow itself skips contributor PRs, which the issue lane reviews.
+    deployment=${2:?managed cloud-pr-review deployment UUID required}
+    [[ $deployment =~ ^[0-9a-f-]{36}$ ]] || exit 2
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    jq -n --arg deployment "$deployment" '
+      {name:"fastmcp-pr-review-on-github-pr",
+       description:"Adversarially review each new head of a ready maintainer PR",
+       enabled:true,
+       trigger:{type:"event",posture:"Reactive",threshold:1,within:60,
+         expect:["fastmcp.github.pull_request.opened","fastmcp.github.pull_request.reopened","fastmcp.github.pull_request.synchronize","fastmcp.github.pull_request.ready_for_review"],
+         match:{"github.repository":"PrefectHQ/fastmcp","github.kind":"pr","github.sender.type":"User","github.draft":"false"},
+         match_related:{},after:[],for_each:["prefect.resource.id"]},
+       actions:[{type:"run-deployment",source:"selected",deployment_id:$deployment,job_variables:null,schedule_after:60,
+         parameters:{number:{"__prefect_kind":"json",value:{"__prefect_kind":"jinja",template:"{{ event.resource[\"github.number\"]|int }}"}}}}],
+       actions_on_trigger:[],actions_on_resolve:[]}' > "$scratch/automation-pr-review.json"
+    echo "automation pr-review $(upsert automations "$scratch/automation-pr-review.json")"
+    ;;
   alerts)
     runtime=${2:?pinned runtime JSON file required}
     notify=${3:?notification block document UUID required}
