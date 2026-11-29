@@ -181,6 +181,22 @@ deployments:
           - PyJWT[crypto]==2.15.1
         compute_profile: small
         timeout: 1200
+  - name: cloud-pr-review
+    version: "{{ $FASTMCP_AGENTIC_REF }}"
+    entrypoint: flows/agentic_pr_review.py:pr_review
+    schedules: []
+    concurrency_limit: 4
+    parameters: {}
+    work_pool:
+      name: managed
+      job_variables:
+        image: prefecthq/prefect:3-python3.12
+        pip_packages:
+          - prefect==3.8.2
+          - fastapi==0.141.1
+          - PyJWT[crypto]==2.15.1
+        compute_profile: small
+        timeout: 1500
   - name: contributor-vouch
     version: "{{ $FASTMCP_AGENTIC_REF }}"
     entrypoint: flows/agentic_contributors.py:contributor_vouch

@@ -17,7 +17,7 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize cloud-triage-sweep cloud-triage-memory-sync cloud-triage-digest cloud-triage-follow-through cloud-triage-audit contributor-vouch)
+DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize cloud-triage-sweep cloud-triage-memory-sync cloud-triage-digest cloud-triage-follow-through cloud-triage-audit contributor-vouch cloud-pr-review)
 # Runs that must finish before a deploy. The sweep, memory sync, digest and audit are short and
 # always have a scheduled run queued, so they are registered but never waited on.
 DRAIN=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize)
@@ -27,7 +27,7 @@ json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 validate() {
   local scratch role
   scratch=$(mktemp -d)
-  for role in assess reproduce triage_review; do
+  for role in assess reproduce triage_review pr_review; do
     jq '{plan: .}' "workflows/fastmcp-stack-$role.plan.json" > "$scratch/$role.json"
     api POST /execution-plans/validate --data "@$scratch/$role.json" | jq -e '.valid == true'
   done

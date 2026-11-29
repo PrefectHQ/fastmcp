@@ -46,6 +46,13 @@ last day, every automated write a person undid since, and every open item whose 
 running, and the `audit` agent judges each against the issue itself. Its report goes to Slack;
 it writes nothing to GitHub. The plan comes from `fastmcp_triage_config.audit`.
 
+`cloud-pr-review` (`flows/agentic_pr_review.py`) adversarially reviews each ready maintainer PR
+at its current head, which intake skips, and posts a comment-only review from the reviewer App
+whose marker names the head and base it judged. Contributor PRs keep their review from the issue
+lane. The reviewer's skills load from the PR's base, so a PR can't change what judges it. The
+`fastmcp-pr-review-on-github-pr` automation starts it; the plan and App come from
+`fastmcp_triage_config.pr_review`.
+
 `cloud-triage-memory-sync` (`flows/agentic_memory_sync.py`, no model) keeps a turbopuffer index of
 every issue, PR and human comment current, every 30 minutes. While `memory.mode` is "on", each
 assessment gets the closest past issues and PRs as `related` evidence: leads for duplicates, prior

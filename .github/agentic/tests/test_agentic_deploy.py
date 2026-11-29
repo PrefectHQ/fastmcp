@@ -164,12 +164,14 @@ def test_deploy_registers_and_repins_both_automations(stack):
         ]
     )
     # Scheduled flows always have a run queued, so deploys don't wait on them;
-    # contributor-vouch is a one-record manual run.
+    # contributor-vouch is a one-record manual run; a PR review clones its own
+    # pinned revision, so a deploy doesn't need to wait for one either.
     assert set(names) == drained | {
         "cloud-triage-sweep",
         "cloud-triage-memory-sync",
         "cloud-triage-digest",
         "cloud-triage-follow-through",
+        "cloud-pr-review",
         "cloud-triage-audit",
         "contributor-vouch",
     }
