@@ -6,6 +6,44 @@ rss: true
 tag: NEW
 ---
 
+<Update label="v4.2.7a2" description="2026-11-29">
+
+**[v4.2.7a2: We'll Call You](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a2)**
+
+An MCP server can now call you. `fastmcp-events` adds webhook delivery: a client hands the server an `https` URL and a secret, and the server POSTs signed events to it, retried with the same `webhook-id` until they land, so clients that can't hold a connection open still get events. Webhooks are opt-in with `EventsExtension(webhooks=WebhookDelivery(...))`; the receiver must answer a verification challenge first, and each client's subscriptions and each host's challenges are capped, so a server can't be used to flood someone else's endpoint.
+
+This prerelease also closes refresh-token revocation races in `OAuthProxy`, hides credentials in `TaskContextSnapshot`'s repr, and fixes a shutdown crash for lifespans that hold a task group.
+
+Thanks to our 8 contributors, including 3 first-time contributors.
+
+### Enhancements ✨
+* Require the triage reviewer on every PR head by [@zzstoatzz](https://github.com/zzstoatzz) in [#6897](https://github.com/PrefectHQ/fastmcp/pull/6897)
+* Add webhook delivery to fastmcp-events by [@zzstoatzz](https://github.com/zzstoatzz) in [#6846](https://github.com/PrefectHQ/fastmcp/pull/6846)
+### Fixes 🐞
+* Skip legacy backends and omit invalid entries in proxied skills/list by [@parkedwards](https://github.com/parkedwards) in [#6828](https://github.com/PrefectHQ/fastmcp/pull/6828)
+* Accept percent-encoded slashes in skill path prefixes by [@parkedwards](https://github.com/parkedwards) in [#6827](https://github.com/PrefectHQ/fastmcp/pull/6827)
+* fix(skills): sanitize proxy validation warnings by [@jlowin](https://github.com/jlowin) in [#6830](https://github.com/PrefectHQ/fastmcp/pull/6830)
+* Refuse subscription arguments for event types without for_subscription by [@zzstoatzz](https://github.com/zzstoatzz) in [#6847](https://github.com/PrefectHQ/fastmcp/pull/6847)
+* Close refresh token revocation races in OAuthProxy by [@zzstoatzz](https://github.com/zzstoatzz), [@Pipe5linger](https://github.com/Pipe5linger), and [@Mirabis](https://github.com/Mirabis) in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* Hide credentials in TaskContextSnapshot repr by [@zzstoatzz](https://github.com/zzstoatzz), [@abhishekrajv7-cmd](https://github.com/abhishekrajv7-cmd), and [@soarkit](https://github.com/soarkit) in [#6851](https://github.com/PrefectHQ/fastmcp/pull/6851)
+* Fix lifespan shutdown crash when a lifespan holds a task group by [@zzstoatzz](https://github.com/zzstoatzz) in [#6864](https://github.com/PrefectHQ/fastmcp/pull/6864)
+* Fix generate-cli type labels for optional and union parameters by [@andreivince](https://github.com/andreivince) in [#6403](https://github.com/PrefectHQ/fastmcp/pull/6403)
+### Docs 📚
+* Say what changed for events since 4.2.5 in the v4.2.6 notes by [@zzstoatzz](https://github.com/zzstoatzz) in [#6811](https://github.com/PrefectHQ/fastmcp/pull/6811)
+* docs: explain dynamic skills over MCP by [@jlowin](https://github.com/jlowin) in [#6829](https://github.com/PrefectHQ/fastmcp/pull/6829)
+* docs: add v4.2.7a1 changelog entries by [@jlowin](https://github.com/jlowin) in [#6831](https://github.com/PrefectHQ/fastmcp/pull/6831)
+* Explain the automatic PR review in plain words by [@zzstoatzz](https://github.com/zzstoatzz) in [#6901](https://github.com/PrefectHQ/fastmcp/pull/6901)
+* Release skill: send a direct link to every approval by [@zzstoatzz](https://github.com/zzstoatzz) in [#6919](https://github.com/PrefectHQ/fastmcp/pull/6919)
+
+## New Contributors
+* @Pipe5linger made their first contribution in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* @Mirabis made their first contribution in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* @abhishekrajv7-cmd made their first contribution in [#6851](https://github.com/PrefectHQ/fastmcp/pull/6851)
+
+**Full Changelog**: [v4.2.6...v4.2.7a2](https://github.com/PrefectHQ/fastmcp/compare/v4.2.6...v4.2.7a2)
+
+</Update>
+
 <Update label="v4.2.7a1" description="2026-11-25">
 
 **[v4.2.7a1: Slashdance](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a1)**

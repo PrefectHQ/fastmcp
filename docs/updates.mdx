@@ -6,6 +6,18 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.7a2" description="November 29, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.7a2: We'll Call You"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a2"
+cta="Read the release notes"
+>
+An MCP server can now call you. `fastmcp-events` adds webhook delivery: a client hands the server an `https` URL and a secret, and the server POSTs signed events to it, retried with the same `webhook-id` until they land, so clients that can't hold a connection open still get events. Webhooks are opt-in with `EventsExtension(webhooks=WebhookDelivery(...))`; the receiver must answer a verification challenge first, and each client's subscriptions and each host's challenges are capped, so a server can't be used to flood someone else's endpoint.
+
+Thanks to our 8 contributors, including 3 first-time contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.7a1" description="November 25, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.7a1: Slashdance"
