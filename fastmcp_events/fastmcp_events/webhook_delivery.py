@@ -658,8 +658,15 @@ class WebhookDelivery:
                 )
             for position, event in enumerate(batch.events):
                 last = position == len(batch.events) - 1
+                # Which event this is: its own ID, else its place counted back
+                # from the batch's end cursor. Counting from the requested
+                # cursor would give a later event an earlier one's identity
+                # when the log drops events between attempts.
+                identity = event.event_id or _digest(
+                    batch.cursor, len(batch.events) - 1 - position
+                )
                 occurrence = EventOccurrence(
-                    event_id=event.event_id or _digest(sub.id, start, position),
+                    event_id=event.event_id or identity,
                     name=sub.name,
                     timestamp=_iso(event.timestamp or _now()) or "",
                     data=event.data,
@@ -668,10 +675,9 @@ class WebhookDelivery:
                 payload = occurrence.model_dump(by_alias=True, exclude_none=True)
                 payload["cursor"] = batch.cursor if last else start
                 # The same message gets the same ID from every replica and
-                # every retry, so receivers can drop repeats. It comes from
-                # the subscription and the log position, never the eventId,
-                # which the upstream chose and every subscription shares.
-                message_id = "msg_" + _digest(sub.id, start, position)[:32]
+                # every retry, so receivers can drop repeats. Scoped to the
+                # subscription, since every subscription sees the same event.
+                message_id = "msg_" + _digest(sub.id, identity)[:32]
                 try:
                     await self._post(
                         client, sub.url, sub.secret, message_id, sub.id, payload

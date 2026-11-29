@@ -391,6 +391,26 @@ async def test_two_replicas_send_each_event_once(receiver):
     assert [e["eventId"] for e in receiver.events] == [f"e{i}" for i in range(10)]
 
 
+async def test_an_evicted_event_does_not_lend_its_id_to_the_next(receiver):
+    server = FastMCP("alerts", auth=tokens())
+    delivery = MockedDelivery(receiver, interval=0)
+    events = EventsExtension(emit_buffer=1, webhooks=delivery)
+    server.add_extension(events)
+    events.event("alert.fired")(AlertFired)
+    async with connect(server) as client:
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        await events.emit(AlertFired(key="a", severity="P1"))
+        receiver.statuses = [503]
+        await events.deliver_webhooks()
+        # "a" falls out of the log before its retry.
+        await events.emit(AlertFired(key="b", severity="P1"))
+        await events.deliver_webhooks()
+    first, second = (r for r, m in receiver.messages if "type" not in m)
+    assert first.headers["webhook-id"] != second.headers["webhook-id"]
+
+
 async def test_gone_gives_the_event_up_and_moves_on(receiver):
     server, events = make_server(MockedDelivery(receiver))
     async with connect(server) as client:
