@@ -752,3 +752,60 @@ async def test_replaying_a_delivered_event_keeps_the_next_ones_retry_budget():
         await events.deliver_webhooks()
         await anyio.sleep(0.03)
     assert [e["eventId"] for e in receiver.events][-1] == "c"
+
+
+async def test_an_appended_event_keeps_the_retry_identity(receiver):
+    delivery = MockedDelivery(receiver, interval=0)
+    server = FastMCP("alerts", auth=tokens())
+    events = EventsExtension(webhooks=delivery)
+    server.add_extension(events)
+    events.event("alert.fired")(AlertFired)
+    log: list[dict] = []
+
+    @events.reader(AlertFired)
+    def read(poll: EventPoll) -> EventBatch:
+        # Every event after the cursor, none with an ID of its own.
+        start = int(poll.cursor or len(log))
+        return EventBatch(
+            events=[Event(data=e) for e in log[start:]], cursor=str(len(log))
+        )
+
+    async with connect(server) as client:
+        sub = await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    log.append({"key": "a", "severity": "P1"})
+    receiver.statuses = [503, 503]
+    await events.deliver_webhooks()
+    first = await delivery._load(_Progress, f"progress-{sub.id}")
+    log.append({"key": "b", "severity": "P1"})
+    await events.deliver_webhooks()
+    second = await delivery._load(_Progress, f"progress-{sub.id}")
+    assert first is not None and second is not None
+    assert second.failed_since == first.failed_since
+    assert second.attempts == 2
+    tried, retried = (r for r, m in receiver.messages if "type" not in m)
+    assert tried.headers["webhook-id"] == retried.headers["webhook-id"]
+
+
+async def test_a_refresh_does_not_rewind_the_senders_progress(receiver):
+    delivery = MockedDelivery(receiver)
+    server, events = make_server(delivery)
+    async with connect(server) as client:
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+        verify = delivery._verify_endpoint
+
+        async def send_then_verify(*args, **kwargs):
+            # The sender delivers "a" while the refresh is in flight.
+            await events.deliver_webhooks()
+            await verify(*args, **kwargs)
+
+        delivery._verify_endpoint = send_then_verify
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        await events.deliver_webhooks()
+    assert [e["eventId"] for e in receiver.events] == ["a"]

@@ -341,6 +341,7 @@ class WebhookDelivery:
             else None
         )
         truncated = False
+        created = progress is None
         if progress is None:
             # New, or lost to a restart of a memory store: start where the
             # client says, which is how a lapsed subscription recovers.
@@ -366,7 +367,10 @@ class WebhookDelivery:
             refresh_before=now + grant,
         )
         await self._put(f"sub-{subscription_id}", sub, grant.total_seconds())
-        await self._save_progress(sub, progress)
+        if created:
+            # A refresh leaves progress to the sender, which may have moved it
+            # on since it was read above.
+            await self._save_progress(sub, progress)
         async with anyio.create_task_group() as tg:
             tg.start_soon(self._add_to_index, f"index-{registration.name}", sub)
             tg.start_soon(self._add_to_index, client_key, sub)
@@ -766,15 +770,17 @@ class WebhookDelivery:
                     {"cursor": start if batch.events else batch.cursor},
                     at=start,
                 )
+            previous = start
             for position, event in enumerate(batch.events):
                 last = position == len(batch.events) - 1
-                # Which event this is: its own ID, else its place counted back
-                # from the batch's end cursor. Counting from the requested
-                # cursor would give a later event an earlier one's identity
-                # when the log drops events between attempts.
+                # Which event this is: its own ID, else a digest of where it
+                # was read from and what it says. Events appended after it do
+                # not change it, and an event that replaces an evicted one at
+                # the same position does not borrow its identity.
                 identity = event.event_id or _digest(
-                    batch.cursor, len(batch.events) - 1 - position
+                    previous, _iso(event.timestamp), event.data
                 )
+                previous = identity
                 occurrence = EventOccurrence(
                     event_id=event.event_id or identity,
                     name=sub.name,
