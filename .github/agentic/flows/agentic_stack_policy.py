@@ -65,7 +65,7 @@ def publication_revision(evidence: dict) -> str:
     for key in (
         "collected_at",
         "searches",
-        "omitted_search_matches",
+        "unlisted_search_matches",
         "repository_labels",
     ):
         value.pop(key, None)

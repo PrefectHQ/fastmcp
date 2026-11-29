@@ -156,16 +156,35 @@ MAX_CONTRIBUTIONS = 6
 
 
 def contributions(prs: list[dict], evidence: dict) -> list[dict]:
-    """Keep every linked PR, then fill the bound with the newest title-search matches.
+    """The PRs the assessment reviews in full, at most `MAX_CONTRIBUTIONS`.
 
-    Generic issue titles match dozens of unrelated PRs by keyword; those matches
-    should not stop triage of an issue that has few or no linked PRs.
+    Linked PRs come first: open ones, then merged, then the most recently updated.
+    Newest title-search matches fill any room left. A popular issue collects many
+    closed attempts and PRs that only mention it; past the bound, the rest are listed
+    by number and state instead of failing triage of the issue.
     """
-    linked = [pr for pr in prs if pr.get("discussion_collected") is not False]
-    if len(linked) > MAX_CONTRIBUTIONS:
-        raise ValueError(
-            f"{len(linked)} PRs link this issue; review handles at most {MAX_CONTRIBUTIONS}"
+    linked = sorted(
+        (pr for pr in prs if pr.get("discussion_collected") is not False),
+        key=lambda pr: (
+            pr.get("state") == "open",
+            bool(pr.get("merged")),
+            pr.get("updated_at") or "",
+        ),
+        reverse=True,
+    )
+    if linked[MAX_CONTRIBUTIONS:]:
+        evidence["other_linked_prs"] = sorted(
+            (
+                {
+                    "number": pr["number"],
+                    "state": pr.get("state"),
+                    "merged": bool(pr.get("merged")),
+                }
+                for pr in linked[MAX_CONTRIBUTIONS:]
+            ),
+            key=lambda pr: pr["number"],
         )
+    linked = linked[:MAX_CONTRIBUTIONS]
     matches = sorted(
         (pr for pr in prs if pr.get("discussion_collected") is False),
         key=lambda pr: pr.get("updated_at") or "",

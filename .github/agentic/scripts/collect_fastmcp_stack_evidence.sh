@@ -169,7 +169,7 @@ jq -n --slurpfile issue "$scratch/issue.json" --slurpfile comments "$scratch/com
   --argjson omitted_leads "$omitted_leads" \
   '{schema_version:2,collected_at:(now|todateiso8601),complete:true,base_sha:$base_sha,
     repository_labels:$labels[0],issue:$issue[0],comments:$comments[0],timeline:$timeline[0],
-    reactions:$reactions[0],searches:$searches[0],omitted_search_matches:$omitted_leads,prs:$prs[0],
+    reactions:$reactions[0],searches:$searches[0],unlisted_search_matches:$omitted_leads,prs:$prs[0],
     stacks:[$stacks[0][]|select(any(.pull_requests[]; .number as $n|any($prs[0][];.number==$n)))]}' > "$scratch/evidence.json"
 if (($(wc -c < "$scratch/evidence.json") > 250000)); then
   echo 'Evidence exceeds the 250 KB intake bound' >&2

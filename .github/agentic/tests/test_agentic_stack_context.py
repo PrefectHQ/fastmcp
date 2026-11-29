@@ -193,8 +193,33 @@ def test_title_search_matches_do_not_block_an_issue_with_few_linked_prs():
     assert [row["number"] for row in kept] == [3, 13, 14, 15, 16, 17]
     assert evidence["omitted_search_matches"] == [11, 12]
 
-    with pytest.raises(ValueError, match="7 PRs link this issue"):
-        contributions([pr(n, True, 1) for n in range(7)], {})
+
+def test_many_linked_prs_are_bounded_instead_of_failing():
+    def pr(number, state, updated, merged=False):
+        return {
+            "number": number,
+            "state": state,
+            "merged": merged,
+            "updated_at": f"2026-11-0{updated}T00:00:00Z",
+        }
+
+    prs = [
+        pr(1, "closed", 1),
+        pr(2, "closed", 2),
+        pr(3, "closed", 3),
+        pr(4, "open", 1),
+        pr(5, "closed", 1, merged=True),
+        pr(6, "closed", 4),
+        pr(7, "closed", 5),
+        pr(8, "closed", 6),
+    ]
+    evidence = {}
+    kept = contributions(prs, evidence)
+    assert [row["number"] for row in kept] == [3, 4, 5, 6, 7, 8]
+    assert evidence["other_linked_prs"] == [
+        {"number": 1, "state": "closed", "merged": False},
+        {"number": 2, "state": "closed", "merged": False},
+    ]
 
 
 def test_contribution_moving_during_collection_is_a_requeued_change():

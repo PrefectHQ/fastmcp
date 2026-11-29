@@ -208,4 +208,4 @@ def test_too_many_keyword_matches_are_bounded_instead_of_failing(tmp_path):
     numbers = [p["number"] for p in evidence["prs"]]
     assert 9001 in numbers and len(numbers) == 30
     assert numbers[:29] == leads[:29]
-    assert evidence["omitted_search_matches"] == len(leads) - 29
+    assert evidence["unlisted_search_matches"] == len(leads) - 29
