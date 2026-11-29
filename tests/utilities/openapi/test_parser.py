@@ -485,6 +485,77 @@ class TestErrorHandling:
         assert isinstance(routes, list)
 
 
+class TestEncodedReferencePointers:
+    """A $ref fragment is a percent-encoded JSON Pointer (RFC 6901)."""
+
+    PET_SCHEMA = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+    }
+
+    @pytest.mark.parametrize("openapi_version", ["3.0.3", "3.1.0"])
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            "#/paths/~1pets~1{petId}/put/requestBody/content/application~1json/schema",
+            "#/paths/~1pets~1%7BpetId%7D/put/requestBody/content/application~1json/schema",
+            "#/paths/~1pets~1%7BpetId%7D/put/requestBody/content/application~1json/schema/",
+        ],
+    )
+    def test_ref_into_paths(self, openapi_version: str, ref: str):
+        path_param = {
+            "name": "petId",
+            "in": "path",
+            "required": True,
+            "schema": {"type": "string"},
+        }
+        spec = {
+            "openapi": openapi_version,
+            "info": {"title": "Pets", "version": "1"},
+            "paths": {
+                "/pets/{petId}": {
+                    "put": {
+                        "operationId": "replacePet",
+                        "parameters": [path_param],
+                        "requestBody": {
+                            "content": {"application/json": {"schema": self.PET_SCHEMA}}
+                        },
+                        "responses": {"204": {"description": "Replaced"}},
+                    },
+                    "get": {
+                        "operationId": "getPet",
+                        "parameters": [path_param],
+                        "responses": {
+                            "200": {
+                                "description": "A pet",
+                                "content": {
+                                    "application/json": {"schema": {"$ref": ref}}
+                                },
+                            }
+                        },
+                    },
+                    "patch": {
+                        "operationId": "updatePet",
+                        "parameters": [path_param],
+                        "requestBody": {
+                            "content": {"application/json": {"schema": {"$ref": ref}}}
+                        },
+                        "responses": {"204": {"description": "Updated"}},
+                    },
+                }
+            },
+        }
+
+        routes = {r.operation_id: r for r in parse_openapi_to_http_routes(spec)}
+
+        patch_body = routes["updatePet"].request_body
+        assert patch_body is not None
+        assert patch_body.content_schema["application/json"] == self.PET_SCHEMA
+        get_response = routes["getPet"].responses["200"]
+        assert get_response.content_schema["application/json"] == self.PET_SCHEMA
+
+
 class TestParameterExamples:
     """Test singular parameter-level example propagation."""
 

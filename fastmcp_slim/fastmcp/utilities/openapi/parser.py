@@ -1,6 +1,7 @@
 """OpenAPI parsing logic for converting OpenAPI specs to HTTPRoute objects."""
 
 from typing import Any, Generic, TypeVar
+from urllib.parse import unquote
 
 from openapi_pydantic import (
     OpenAPI,
@@ -171,16 +172,27 @@ class OpenAPIParser(
                         f"External or non-local reference not supported: {ref_str}"
                     )
 
-                parts = ref_str.strip("#/").split("/")
+                # The fragment is a percent-encoded JSON Pointer (RFC 6901).
+                # A trailing "/" is tolerated, as it was before decoding.
+                parts = unquote(ref_str[2:].rstrip("/")).split("/")
                 target = self.openapi
 
-                for part in parts:
+                for part in (p.replace("~1", "/").replace("~0", "~") for p in parts):
                     if part.isdigit() and isinstance(target, list):
                         target = target[int(part)]
                     elif isinstance(target, BaseModel):
-                        # Check class fields first, then model_extra
-                        if part in target.__class__.model_fields:
-                            target = getattr(target, part, None)
+                        # Check class fields (by name or by alias, such as
+                        # "schema" or "$ref"), then model_extra
+                        field_name = next(
+                            (
+                                name
+                                for name, info in target.__class__.model_fields.items()
+                                if part in (name, info.alias)
+                            ),
+                            None,
+                        )
+                        if field_name is not None:
+                            target = getattr(target, field_name, None)
                         elif target.model_extra and part in target.model_extra:
                             target = target.model_extra[part]
                         else:
