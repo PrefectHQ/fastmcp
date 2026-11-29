@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import anyio
 import httpx2
@@ -911,3 +911,28 @@ async def test_a_failed_gap_is_retried_before_later_events(receiver):
     assert [kind for _, kind in sent] == ["gap", "gap", "b"]
     assert first_id == second_id
     assert refreshed.truncated
+
+
+async def test_replay_age_limit_holds_until_the_backlog_is_drained(receiver):
+    delivery = MockedDelivery(receiver, min_ttl=timedelta(milliseconds=200))
+    server, events = make_server(delivery)
+    async with connect(server) as client:
+        sub = await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0], ttl_ms=1
+        )
+        await anyio.sleep(0.3)
+        await events.emit(AlertFired(key="new", severity="P1"), event_id="new")
+        day_old = datetime.now(UTC) - timedelta(days=1)
+        await events.emit(
+            AlertFired(key="old", severity="P1"), event_id="old", timestamp=day_old
+        )
+        await subscribe_webhook(
+            client,
+            "alert.fired",
+            url=HOOK,
+            secret=receiver.secrets[0],
+            cursor=sub.cursor,
+            max_age_ms=300_000,
+        )
+        await events.deliver_webhooks()
+    assert [e["eventId"] for e in receiver.events] == ["new"]

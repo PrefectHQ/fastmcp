@@ -855,7 +855,9 @@ class WebhookDelivery:
                 sent += 1
             progress.cursor = batch.cursor
             progress.clear_failure()
-            progress.max_age_ms = None
+            if not batch.has_more:
+                # The replay the subscriber asked to age-limit is drained.
+                progress.max_age_ms = None
             await self._save_progress(sub, progress)
             if not batch.events and not batch.has_more:
                 return
