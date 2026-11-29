@@ -10,6 +10,7 @@ from fastmcp_events._constants import (
     CALLBACK_ENDPOINT_ERROR,
     FORBIDDEN,
     NOT_FOUND,
+    RESOURCE_EXHAUSTED,
     UNSUPPORTED,
 )
 from fastmcp_events.webhook_delivery import _Progress, _Subscription
@@ -217,6 +218,52 @@ async def test_endpoint_must_echo_the_challenge(receiver):
                 client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
             )
     assert caught.value.error.data == {"reason": "challenge_failed"}
+
+
+async def test_subscriptions_per_client_are_limited(receiver):
+    delivery = MockedDelivery(
+        receiver, max_subscriptions_per_client=2, min_ttl=timedelta(milliseconds=200)
+    )
+    server, _ = make_server(delivery)
+
+    async def subscribe(client, severity: str, **kwargs):
+        return await subscribe_webhook(
+            client,
+            "alert.fired",
+            {"severity": severity},
+            url=HOOK,
+            secret=receiver.secrets[0],
+            **kwargs,
+        )
+
+    async with connect(server) as alice, connect(server, "bob") as bob:
+        await subscribe(alice, "P1")
+        await subscribe(alice, "P2")
+        await subscribe(alice, "P1")  # a refresh takes no new place
+        with pytest.raises(MCPError) as caught:
+            await subscribe(alice, "P3")
+        assert caught.value.error.code == RESOURCE_EXHAUSTED
+        assert caught.value.error.data == {"limit": "subscriptions", "max": 2}
+        await subscribe(bob, "P3")  # the limit is per client
+
+        await unsubscribe_webhook(alice, "alert.fired", {"severity": "P1"}, url=HOOK)
+        await subscribe(alice, "P3", ttl_ms=1)
+        await anyio.sleep(0.3)  # P3's short lease lapses and frees its place
+        await subscribe(alice, "P4")
+
+
+async def test_verification_challenges_per_host_are_limited(receiver):
+    receiver.echo = False
+    server, _ = make_server(MockedDelivery(receiver, max_verifications_per_host=2))
+    async with connect(server) as alice, connect(server, "bob") as bob:
+        for client, url in [(alice, HOOK), (bob, HOOK), (alice, HOOK + "/b")]:
+            with pytest.raises(MCPError) as caught:
+                await subscribe_webhook(
+                    client, "alert.fired", url=url, secret=receiver.secrets[0]
+                )
+    assert caught.value.error.code == RESOURCE_EXHAUSTED
+    assert caught.value.error.data == {"limit": "verifications", "max": 2}
+    assert len(receiver.messages) == 2
 
 
 async def test_delivers_signed_events_to_the_pinned_address(receiver):
@@ -498,3 +545,10 @@ async def test_a_non_ascii_echo_fails_verification():
                 client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
             )
     assert caught.value.error.code == CALLBACK_ENDPOINT_ERROR
+
+
+async def test_server_with_a_sender_starts_and_stops():
+    server, _ = make_server(WebhookDelivery(interval=0.01))
+    async with connect(server) as client:
+        await list_events(client)
+        await anyio.sleep(0.05)

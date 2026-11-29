@@ -35,6 +35,7 @@ from fastmcp_events._constants import (
     CALLBACK_ENDPOINT_ERROR,
     FORBIDDEN,
     NOT_FOUND,
+    RESOURCE_EXHAUSTED,
     UNSUPPORTED,
 )
 from fastmcp_events.extension import EventPoll
@@ -108,6 +109,10 @@ def _digest(*parts: Any) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _client_index(principal: str) -> str:
+    return "client-" + _digest(principal)[:32]
+
+
 class WebhookDelivery:
     """Offer webhook delivery: `events/subscribe` and signed POSTs.
 
@@ -136,6 +141,14 @@ class WebhookDelivery:
         ssl_context: TLS settings for deliveries, for example to trust a
             private certificate authority.
         timeout: Seconds to wait for a receiver to answer one POST.
+        max_subscriptions_per_client: How many live subscriptions one client
+            may hold. Refreshing a subscription does not count again, and
+            unsubscribing or letting one lapse frees its place. `None` for
+            no limit.
+        max_verifications_per_host: How many verification challenges the
+            server sends to one host per minute, so that subscribing again
+            and again cannot make it flood a URL that never agreed. `None`
+            for no limit.
     """
 
     def __init__(
@@ -150,6 +163,8 @@ class WebhookDelivery:
         allow_private_addresses: bool = False,
         ssl_context: ssl.SSLContext | None = None,
         timeout: float = 5.0,
+        max_subscriptions_per_client: int | None = 100,
+        max_verifications_per_host: int | None = 30,
     ) -> None:
         if min_ttl > max_ttl:
             raise ValueError("min_ttl must not exceed max_ttl")
@@ -166,6 +181,8 @@ class WebhookDelivery:
         self.allow_private_addresses = allow_private_addresses
         self.ssl_context = ssl_context
         self.timeout = timeout
+        self.max_subscriptions_per_client = max_subscriptions_per_client
+        self.max_verifications_per_host = max_verifications_per_host
         self._wake = anyio.Event()
         self._sender_id = secrets.token_hex(8)
 
@@ -191,20 +208,27 @@ class WebhookDelivery:
         # Progress that outlives its subscription is never read.
         await self._put(f"progress-{sub.id}", progress, self.max_ttl.total_seconds())
 
-    async def _index(self, name: str) -> dict[str, float]:
-        """The live subscription IDs for an event type, with when each lapses.
+    async def _index(self, key: str) -> dict[str, float]:
+        """Live subscription IDs, with when each lapses.
 
-        The store has no way to list keys, so each event type keeps an index.
-        Two replicas adding to it at once can lose an entry; every refresh
-        adds its subscription back, so a lost entry returns within a lease,
-        and its saved progress means the events it missed are sent then.
+        The store has no way to list keys, so each event type and each client
+        keeps an index. Two replicas adding to one at once can lose an entry;
+        every refresh adds its subscription back, so a lost entry returns
+        within a lease, and its saved progress means the events it missed are
+        sent then. A lost client entry can briefly let a client exceed its
+        limit.
         """
-        record = await self._get(f"index-{name}") or {}
+        record = await self._get(key) or {}
         now = _now().timestamp()
-        return {key: until for key, until in record.items() if until > now}
+        return {sub: until for sub, until in record.items() if until > now}
 
-    async def _set_index(self, name: str, entries: dict[str, float]) -> None:
-        await self._put(f"index-{name}", entries, self.max_ttl.total_seconds())
+    async def _set_index(self, key: str, entries: dict[str, float]) -> None:
+        await self._put(key, entries, self.max_ttl.total_seconds())
+
+    async def _add_to_index(self, key: str, sub: _Subscription) -> None:
+        index = await self._index(key)
+        index[sub.id] = sub.refresh_before.timestamp()
+        await self._set_index(key, index)
 
     # Requests --------------------------------------------------------------
 
@@ -243,6 +267,19 @@ class WebhookDelivery:
             "sub_" + _digest(principal, target.url, registration.name, arguments)[:24]
         )
         existing = await self._load(_Subscription, f"sub-{subscription_id}")
+        client_key = _client_index(principal)
+        if existing is None and self.max_subscriptions_per_client is not None:
+            held = await self._index(client_key)
+            held.pop(subscription_id, None)
+            if len(held) >= self.max_subscriptions_per_client:
+                raise MCPError(
+                    RESOURCE_EXHAUSTED,
+                    "Too many webhook subscriptions for this client",
+                    data={
+                        "limit": "subscriptions",
+                        "max": self.max_subscriptions_per_client,
+                    },
+                )
         progress = (
             await self._load(_Progress, f"progress-{subscription_id}")
             if existing
@@ -268,9 +305,8 @@ class WebhookDelivery:
         )
         await self._put(f"sub-{subscription_id}", sub, grant.total_seconds())
         await self._save_progress(sub, progress)
-        index = await self._index(registration.name)
-        index[subscription_id] = sub.refresh_before.timestamp()
-        await self._set_index(registration.name, index)
+        await self._add_to_index(f"index-{registration.name}", sub)
+        await self._add_to_index(client_key, sub)
         status = None
         if existing is not None:
             status = DeliveryStatus(
@@ -337,14 +373,20 @@ class WebhookDelivery:
             raise MCPError(
                 NOT_FOUND, "No such subscription", data={"kind": "subscription"}
             )
-        await self._forget(registration.name, subscription_id)
+        await self._forget(registration.name, subscription_id, principal)
 
-    async def _forget(self, name: str, subscription_id: str) -> None:
+    async def _forget(
+        self, name: str, subscription_id: str, principal: str | None = None
+    ) -> None:
         await self._delete(f"sub-{subscription_id}")
         await self._delete(f"progress-{subscription_id}")
-        index = await self._index(name)
-        if index.pop(subscription_id, None) is not None:
-            await self._set_index(name, index)
+        keys = [f"index-{name}"]
+        if principal is not None:
+            keys.append(_client_index(principal))
+        for key in keys:
+            index = await self._index(key)
+            if index.pop(subscription_id, None) is not None:
+                await self._set_index(key, index)
 
     async def _verify_endpoint(
         self, principal: str, subscription_id: str, target: Any
@@ -361,6 +403,7 @@ class WebhookDelivery:
         if await self._get(key) is not None:
             await self._put(key, {"verified": True}, ttl)
             return
+        await self._count_verification(urlsplit(target.url).hostname or "")
         challenge = secrets.token_urlsafe(24)
         body = {"type": "verification", "challenge": challenge}
         message_id = f"msg_verification_{secrets.token_hex(12)}"
@@ -392,6 +435,29 @@ class WebhookDelivery:
                 data={"reason": "challenge_failed"},
             )
         await self._put(key, {"verified": True}, ttl)
+
+    async def _count_verification(self, host: str) -> None:
+        """Refuse a challenge POST once `host` has had its share this minute.
+
+        A fixed window counted in the store; concurrent subscribes can each
+        miss the other's count, so the limit is approximate.
+        """
+        limit = self.max_verifications_per_host
+        if limit is None:
+            return
+        key = "verifying-" + _digest(host)[:32]
+        now = _now().timestamp()
+        window = await self._get(key)
+        if window is None or window["until"] <= now:
+            window = {"count": 0, "until": now + 60}
+        if window["count"] >= limit:
+            raise MCPError(
+                RESOURCE_EXHAUSTED,
+                "Too many verification requests to this host; try again later",
+                data={"limit": "verifications", "max": limit},
+            )
+        window["count"] += 1
+        await self._put(key, window, window["until"] - now)
 
     # Sending ---------------------------------------------------------------
 
@@ -490,7 +556,7 @@ class WebhookDelivery:
         limiter = anyio.CapacityLimiter(16)
         async with self._client() as client, anyio.create_task_group() as tg:
             for name, registration in registrations.items():
-                for subscription_id in await self._index(name):
+                for subscription_id in await self._index(f"index-{name}"):
 
                     async def one(
                         registration: EventRegistration = registration,
@@ -678,4 +744,4 @@ class WebhookDelivery:
             "terminated",
             {"error": error.error.model_dump(exclude_none=True)},
         )
-        await self._forget(sub.name, sub.id)
+        await self._forget(sub.name, sub.id, sub.principal)

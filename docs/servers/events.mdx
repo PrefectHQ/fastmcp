@@ -353,6 +353,10 @@ The server refuses private and loopback addresses (`allow_private_addresses=True
 | `interval` | 5 seconds | Time between sender passes (an emit in the same process wakes it at once) |
 | `sender` | `True` | Whether this process sends deliveries |
 | `store` | memory | Where subscriptions are kept |
+| `max_subscriptions_per_client` | 100 | Live subscriptions one client may hold. Refreshing one doesn't count again, and unsubscribing or letting one lapse frees its place |
+| `max_verifications_per_host` | 30 | Verification challenges sent to one host per minute |
+
+A client that reaches either limit gets a `ResourceExhausted` error (`-32025`) whose `data.limit` is `"subscriptions"` or `"verifications"`. The second limit stops a client from making your server flood a URL by subscribing it over and over: a URL that never answers the challenge gets at most that many POSTs a minute. Set either to `None` to turn it off.
 
 ### Running more than one replica
 
