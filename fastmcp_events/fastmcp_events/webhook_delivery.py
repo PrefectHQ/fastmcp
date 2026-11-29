@@ -97,6 +97,15 @@ class _Progress(BaseModel):
     failed_since: datetime | None = None
     attempts: int = 0
     next_attempt_at: datetime | None = None
+    # The event that `failed_since` and `attempts` count, so replaying an
+    # earlier event of its batch does not restart its retry window.
+    failing: str | None = None
+
+    def clear_failure(self) -> None:
+        self.failing = None
+        self.failed_since = None
+        self.attempts = 0
+        self.next_attempt_at = None
 
 
 class _Failure(Exception):
@@ -635,25 +644,42 @@ class WebhookDelivery:
     async def deliver(self, registrations: Mapping[str, EventRegistration]) -> None:
         """One pass over every live subscription, sending what each is owed."""
         limiter = anyio.CapacityLimiter(16)
-        async with self._client() as client, anyio.create_task_group() as tg:
-            for name, registration in registrations.items():
-                for subscription_id in await self._index(f"index-{name}"):
+        clients: dict[tuple[str, int], httpx2.AsyncClient] = {}
 
-                    async def one(
-                        registration: EventRegistration = registration,
-                        subscription_id: str = subscription_id,
-                    ) -> None:
-                        async with limiter:
-                            if not await self._claim(subscription_id):
-                                return
-                            try:
-                                await self._deliver_one(
-                                    client, registration, subscription_id
-                                )
-                            finally:
-                                await self._release(subscription_id)
+        def client_for(url: str) -> httpx2.AsyncClient:
+            # Requests go to a pinned address, which is what a client pools
+            # connections by, so hosts that share an address would share a
+            # TLS connection made for one of them. One client per callback
+            # origin keeps them apart.
+            parts = urlsplit(url)
+            origin = (parts.hostname or "", parts.port or 443)
+            if origin not in clients:
+                clients[origin] = self._client()
+            return clients[origin]
 
-                    tg.start_soon(one)
+        try:
+            async with anyio.create_task_group() as tg:
+                for name, registration in registrations.items():
+                    for subscription_id in await self._index(f"index-{name}"):
+
+                        async def one(
+                            registration: EventRegistration = registration,
+                            subscription_id: str = subscription_id,
+                        ) -> None:
+                            async with limiter:
+                                if not await self._claim(subscription_id):
+                                    return
+                                try:
+                                    await self._deliver_one(
+                                        client_for, registration, subscription_id
+                                    )
+                                finally:
+                                    await self._release(subscription_id)
+
+                        tg.start_soon(one)
+        finally:
+            for client in clients.values():
+                await client.aclose()
 
     async def _claim(self, subscription_id: str) -> bool:
         """Take this subscription's sending turn unless another sender holds it.
@@ -683,7 +709,7 @@ class WebhookDelivery:
 
     async def _deliver_one(
         self,
-        client: httpx2.AsyncClient,
+        client_for: Callable[[str], httpx2.AsyncClient],
         registration: EventRegistration,
         subscription_id: str,
     ) -> None:
@@ -691,6 +717,8 @@ class WebhookDelivery:
         if sub is None:
             await self._forget(registration.name, subscription_id)
             return
+        # The URL is part of the subscription's ID, so it never changes.
+        client = client_for(sub.url)
         progress = (
             await self._load(_Progress, f"progress-{subscription_id}") or _Progress()
         )
@@ -765,17 +793,23 @@ class WebhookDelivery:
                         client, sub.url, sub.secret, message_id, sub.id, payload
                     )
                 except _Failure as failure:
+                    if progress.failing != identity:
+                        progress.clear_failure()
+                        progress.failing = identity
                     if self._keep_retrying(progress, failure):
                         await self._save_progress(sub, progress)
                         return
+                    progress.clear_failure()
                 else:
                     progress.last_delivery_at = _now()
-                    progress.last_error = None
-                progress.failed_since = None
-                progress.attempts = 0
-                progress.next_attempt_at = None
+                    # An earlier event of a batch resent ahead of the failing
+                    # one leaves that one's error and retry window as they are.
+                    if progress.failing in (None, identity):
+                        progress.last_error = None
+                        progress.clear_failure()
                 sent += 1
             progress.cursor = batch.cursor
+            progress.clear_failure()
             progress.max_age_ms = None
             await self._save_progress(sub, progress)
             if not batch.events and not batch.has_more:

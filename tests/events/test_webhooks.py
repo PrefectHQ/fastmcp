@@ -672,3 +672,83 @@ async def test_server_with_a_sender_starts_and_stops():
     async with connect(server) as client:
         await list_events(client)
         await anyio.sleep(0.05)
+
+
+class PoolTracking(MockedDelivery):
+    """Records the Host of every request each HTTP client sends."""
+
+    def __init__(self, receiver: Receiver, **kwargs) -> None:
+        super().__init__(receiver, **kwargs)
+        self.pools: list[set[str]] = []
+
+    def _client(self) -> httpx2.AsyncClient:
+        hosts: set[str] = set()
+        self.pools.append(hosts)
+
+        def handle(request: httpx2.Request) -> httpx2.Response:
+            hosts.add(request.headers["host"])
+            return self.receiver(request)
+
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(handle))
+
+    async def _pinned_address(self, host: str, port: int) -> str:
+        return "127.0.0.1"  # every callback host shares one address
+
+
+async def test_hosts_sharing_an_address_do_not_share_connections(receiver):
+    delivery = PoolTracking(receiver)
+    server, events = make_server(delivery)
+    async with connect(server) as client:
+        for host in ("a.example", "b.example"):
+            await subscribe_webhook(
+                client,
+                "alert.fired",
+                url=f"https://{host}/hooks",
+                secret=receiver.secrets[0],
+            )
+        await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+        await events.deliver_webhooks()
+    assert len(receiver.events) == 2
+    assert all(len(hosts) <= 1 for hosts in delivery.pools)
+
+
+class FailsEventB(Receiver):
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        response = super().__call__(request)
+        if self.messages[-1][1].get("eventId") == "b":
+            return httpx2.Response(503)
+        return response
+
+
+async def test_replaying_a_delivered_event_keeps_the_next_ones_retry_budget():
+    receiver = FailsEventB()
+    receiver.secrets.append(new_webhook_secret())
+    server = FastMCP("alerts", auth=tokens())
+    delivery = MockedDelivery(
+        receiver, interval=0, retry_window=timedelta(milliseconds=50)
+    )
+    events = EventsExtension(webhooks=delivery)
+    server.add_extension(events)
+    events.event("alert.fired")(AlertFired)
+    log: list[dict] = []
+
+    @events.reader(AlertFired)
+    def read(poll: EventPoll) -> EventBatch:
+        start = int(poll.cursor or len(log))
+        fired = [Event(data=e, event_id=e["key"]) for e in log[start : start + 2]]
+        return EventBatch(
+            events=fired,
+            cursor=str(start + len(fired)),
+            has_more=start + len(fired) < len(log),
+        )
+
+    async with connect(server) as client:
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    log.extend({"key": key, "severity": "P1"} for key in "abc")
+    for _ in range(3):
+        # "a" is accepted and "b" fails, in one batch, on every pass.
+        await events.deliver_webhooks()
+        await anyio.sleep(0.03)
+    assert [e["eventId"] for e in receiver.events][-1] == "c"
