@@ -344,6 +344,8 @@ app = Starlette(routes=[Route("/alerts", alerts, methods=["POST"])])
 
 Make the secret once with `new_webhook_secret()` and give the same value to the subscriber and the receiver. The first POST to a new URL is a `verification` challenge, which the receiver echoes; after that, each POST is one event. The server needs an auth provider, because a subscription belongs to whoever made it.
 
+A reader that checks `get_access_token()` works with webhooks too. While delivering, it sees the subscriber's identity as of their latest subscribe: client ID, scopes and claims, with an empty `token`, because the server doesn't store bearer tokens. Every subscribe, refreshes included, runs the reader once as the caller, so a refresh after access is revoked fails with the reader's error and the subscription ends.
+
 The server refuses private and loopback addresses (`allow_private_addresses=True` for local development), and never follows redirects.
 
 | Setting | Default | What it does |

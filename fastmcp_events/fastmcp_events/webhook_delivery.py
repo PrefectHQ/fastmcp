@@ -20,17 +20,23 @@ import random
 import secrets
 import socket
 import ssl
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
 import anyio
 import httpx2
+from mcp.server.auth.middleware.auth_context import auth_context_var
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
 from pydantic import BaseModel
 
+from fastmcp.server.auth import AccessToken
+from fastmcp.server.dependencies import fastmcp_request_ctx, get_access_token
+from fastmcp.server.http import _current_http_request
 from fastmcp.utilities.logging import get_logger
 from fastmcp_events._constants import (
     CALLBACK_ENDPOINT_ERROR,
@@ -71,6 +77,9 @@ class _Subscription(BaseModel):
 
     id: str
     principal: str
+    # The subscriber's access token as of its latest subscribe, without the
+    # bearer token itself: readers see it during delivery.
+    identity: dict[str, Any]
     url: str
     name: str
     arguments: dict[str, Any]
@@ -116,6 +125,26 @@ def _client_index(principal: str) -> str:
     return "client-" + _digest(principal)[:32]
 
 
+@contextmanager
+def _as_subscriber(sub: _Subscription) -> Generator[None]:
+    """Run a reader as the subscriber: `get_access_token()` returns its identity.
+
+    The token string is empty, since bearer tokens are not kept at rest. Any
+    request this runs inside is hidden, so its caller's identity never stands
+    in for the subscriber's.
+    """
+    token = AccessToken.model_validate({**sub.identity, "token": ""})
+    user = auth_context_var.set(AuthenticatedUser(token))
+    request = _current_http_request.set(None)
+    context = fastmcp_request_ctx.set(None)
+    try:
+        yield
+    finally:
+        fastmcp_request_ctx.reset(context)
+        _current_http_request.reset(request)
+        auth_context_var.reset(user)
+
+
 class WebhookDelivery:
     """Offer webhook delivery: `events/subscribe` and signed POSTs.
 
@@ -123,7 +152,12 @@ class WebhookDelivery:
     period.
 
     Pass one to `EventsExtension(webhooks=...)`. Subscriptions require an
-    authenticated client, since a subscription is keyed by who asked.
+    authenticated client, since a subscription is keyed by who asked. Every
+    subscribe, refreshes included, reads the event type once as the caller,
+    so a reader that refuses them refuses the subscribe. During delivery, a
+    reader's `get_access_token()` returns the identity from the latest
+    subscribe: its client ID, scopes, claims and expiry, but an empty `token`,
+    since the server does not keep bearer tokens.
 
     Replicas of one server share a `store`. Where no process lives long
     enough to run the sender, set `sender=False` and call
@@ -302,13 +336,20 @@ class WebhookDelivery:
             # New, or lost to a restart of a memory store: start where the
             # client says, which is how a lapsed subscription recovers.
             progress, truncated = await self._start(registration, arguments, params)
+        else:
+            await self._recheck(
+                registration, arguments, progress, subscription_id, principal
+            )
         await self._verify_endpoint(principal, subscription_id, target)
+        token = get_access_token()
+        assert token is not None
 
         now = _now()
         grant = self._grant(params.ttl_ms)
         sub = _Subscription(
             id=subscription_id,
             principal=principal,
+            identity=token.model_dump(mode="json", exclude={"token"}),
             url=target.url,
             name=registration.name,
             arguments=arguments,
@@ -366,6 +407,33 @@ class WebhookDelivery:
         # Events are waiting after the cursor: the sender replays them.
         progress = _Progress(cursor=params.cursor, max_age_ms=params.max_age_ms)
         return progress, batch.truncated
+
+    async def _recheck(
+        self,
+        registration: EventRegistration,
+        arguments: dict[str, Any],
+        progress: _Progress,
+        subscription_id: str,
+        principal: str,
+    ) -> None:
+        """Read once as the caller, so a refresh after access is revoked fails.
+
+        Nothing is sent and the progress is left as it is. A refusal ends the
+        subscription, as it would on the sender's next read.
+        """
+        try:
+            await registration.poll(
+                EventPoll(
+                    arguments=arguments,
+                    cursor=progress.cursor,
+                    max_age_ms=progress.max_age_ms,
+                    max_events=1,
+                )
+            )
+        except MCPError as error:
+            if error.error.code in _TERMINAL_CODES:
+                await self._forget(registration.name, subscription_id, principal)
+            raise
 
     async def unsubscribe(
         self,
@@ -638,14 +706,15 @@ class WebhookDelivery:
                     return
                 sub = current
             try:
-                batch = await registration.poll(
-                    EventPoll(
-                        arguments=sub.arguments,
-                        cursor=progress.cursor,
-                        max_age_ms=progress.max_age_ms,
-                        max_events=1,
+                with _as_subscriber(sub):
+                    batch = await registration.poll(
+                        EventPoll(
+                            arguments=sub.arguments,
+                            cursor=progress.cursor,
+                            max_age_ms=progress.max_age_ms,
+                            max_events=1,
+                        )
                     )
-                )
             except MCPError as error:
                 if error.error.code in _TERMINAL_CODES:
                     await self._terminate(client, sub, error)

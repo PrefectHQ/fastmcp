@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from fastmcp import Client, FastMCP
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+from fastmcp.server.dependencies import get_access_token
 from fastmcp.utilities.tests import asgi_client
 from fastmcp_events import (
     Event,
@@ -518,6 +519,72 @@ async def test_reader_that_forbids_terminates_the_subscription(receiver):
             (r, m) for r, m in receiver.messages if m.get("type") == "terminated"
         ]
         assert terminated["error"]["code"] == FORBIDDEN
+        with pytest.raises(MCPError) as caught:
+            await unsubscribe_webhook(client, "alert.fired", url=HOOK)
+    assert caught.value.error.code == NOT_FOUND
+
+
+def server_with_authorizing_reader(
+    receiver: Receiver, allowed: set[str], log: list[dict]
+) -> tuple[FastMCP, EventsExtension, list[str]]:
+    """A server whose reader serves `log` only to the subjects in `allowed`."""
+    server = FastMCP("alerts", auth=tokens())
+    events = EventsExtension(webhooks=MockedDelivery(receiver))
+    server.add_extension(events)
+    events.event("alert.fired")(AlertFired)
+    seen: list[str] = []
+
+    @events.reader(AlertFired)
+    def read(poll: EventPoll) -> EventBatch:
+        token = get_access_token()
+        if token is None or token.claims.get("sub") not in allowed:
+            raise MCPError(FORBIDDEN, "Not allowed")
+        seen.append(token.token)
+        start = int(poll.cursor or len(log))
+        fired = [Event(data=e, event_id=e["key"]) for e in log[start:]]
+        return EventBatch(events=fired, cursor=str(start + len(fired)))
+
+    return server, events, seen
+
+
+async def test_reader_sees_the_subscriber_during_delivery(receiver):
+    log: list[dict] = []
+    server, events, seen = server_with_authorizing_reader(receiver, {"alice"}, log)
+
+    @server.tool
+    async def send() -> None:
+        await events.deliver_webhooks()
+
+    async with connect(server) as alice, connect(server, "bob") as bob:
+        await subscribe_webhook(
+            alice, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        log.append({"key": "a", "severity": "P1"})
+        # Sent from bob's request, the reader still sees alice.
+        await bob.call_tool("send")
+    assert [e["eventId"] for e in receiver.events] == ["a"]
+    # The bearer token itself is not kept for delivery.
+    assert seen[-1] == ""
+
+
+async def test_refresh_after_access_is_revoked_is_refused(receiver):
+    log: list[dict] = []
+    allowed = {"alice"}
+    server, events, _ = server_with_authorizing_reader(receiver, allowed, log)
+    async with connect(server) as client:
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        allowed.clear()
+        with pytest.raises(MCPError) as caught:
+            await subscribe_webhook(
+                client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+            )
+        assert caught.value.error.code == FORBIDDEN
+        log.append({"key": "a", "severity": "P1"})
+        allowed.add("alice")  # nothing is delivered even if access returns
+        await events.deliver_webhooks()
+        assert receiver.events == []
         with pytest.raises(MCPError) as caught:
             await unsubscribe_webhook(client, "alert.fired", url=HOOK)
     assert caught.value.error.code == NOT_FOUND
