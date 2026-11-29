@@ -212,7 +212,9 @@ case "${1:-}" in
     fi
     ;;
   pr-review-events)
-    # Starts cloud-pr-review on each new head of a ready PR opened by a person.
+    # Starts cloud-pr-review on each new head of a ready PR opened by a person,
+    # and when an edit or removed label may have lifted a hold. A head already
+    # reviewed returns without running the agent.
     # The flow itself skips contributor PRs, which the issue lane reviews.
     deployment=${2:?managed cloud-pr-review deployment UUID required}
     [[ $deployment =~ ^[0-9a-f-]{36}$ ]] || exit 2
@@ -223,7 +225,7 @@ case "${1:-}" in
        description:"Adversarially review each new head of a ready maintainer PR",
        enabled:true,
        trigger:{type:"event",posture:"Reactive",threshold:1,within:60,
-         expect:["fastmcp.github.pull_request.opened","fastmcp.github.pull_request.reopened","fastmcp.github.pull_request.synchronize","fastmcp.github.pull_request.ready_for_review"],
+         expect:["fastmcp.github.pull_request.opened","fastmcp.github.pull_request.reopened","fastmcp.github.pull_request.synchronize","fastmcp.github.pull_request.ready_for_review","fastmcp.github.pull_request.edited","fastmcp.github.pull_request.unlabeled"],
          match:{"github.repository":"PrefectHQ/fastmcp","github.kind":"pr","github.sender.type":"User","github.draft":"false"},
          match_related:{},after:[],for_each:["prefect.resource.id"]},
        actions:[{type:"run-deployment",source:"selected",deployment_id:$deployment,job_variables:null,schedule_after:60,

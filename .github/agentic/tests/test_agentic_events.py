@@ -292,7 +292,10 @@ def test_outcome_notification_posts_the_emitted_text_verbatim(automations):
         ({"body": "Refactor skill snapshots"}, True),
         ({"action": "synchronize"}, True),
         ({"action": "ready_for_review"}, True),
-        ({"action": "edited", "changes": {"body": {"from": "old"}}}, False),
+        # An edit or a removed label can lift a hold; a reviewed head is a no-op.
+        ({"action": "edited", "changes": {"title": {"from": "[DNM] old"}}}, True),
+        ({"action": "unlabeled"}, True),
+        ({"action": "labeled"}, False),
         ({"draft": True}, False),
         ({"sender": "Bot"}, False),
         ({"kind": "issue"}, False),

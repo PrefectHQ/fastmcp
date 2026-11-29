@@ -49,7 +49,7 @@ it writes nothing to GitHub. The plan comes from `fastmcp_triage_config.audit`.
 `cloud-pr-review` (`flows/agentic_pr_review.py`) adversarially reviews each ready maintainer PR
 at its current head, which intake skips, and posts a comment-only review from the reviewer App
 whose marker names the head and base it judged. Contributor PRs keep their review from the issue
-lane. The reviewer's skills load from the PR's base, so a PR can't change what judges it. The
+lane. The reviewer's skills load from the PR's base, so a PR can't change what judges it. A do-not-merge marker in the title or labels holds the review; the reviewer says so once on the PR and reviews after the marker comes off. The
 `fastmcp-pr-review-on-github-pr` automation starts it; the plan and App come from
 `fastmcp_triage_config.pr_review`.
 
