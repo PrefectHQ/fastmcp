@@ -7,7 +7,6 @@ import inspect
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
 from types import MethodType
 from typing import (
     Annotated,
@@ -25,7 +24,7 @@ import anyio
 import mcp_types
 from mcp.shared.exceptions import MCPError
 from mcp_types import Icon, ToolAnnotations
-from pydantic import Field, TypeAdapter
+from pydantic import Field, PrivateAttr, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import to_json
@@ -81,14 +80,13 @@ def _materialize_sync_generator(result: Any) -> Any:
     return result
 
 
-@lru_cache(maxsize=5000)
 def _wrap_body_errors(
     fn: Callable[..., Any], *, materialize_generators: bool = False
 ) -> Callable[..., Any]:
     """Wrap ``fn`` so a ``pydantic.ValidationError`` raised by its body is
     re-raised as ``_ToolBodyError``.
 
-    The wrapper preserves ``fn``'s signature and annotations so the cached
+    The wrapper preserves ``fn``'s signature and annotations so the tool's
     ``TypeAdapter`` validates arguments identically — only body execution is
     affected. When requested, sync generators are consumed during this same
     invocation so dispatch and dependency lifetimes cover their bodies too.
@@ -252,6 +250,30 @@ def _resolve_param_hints(fn: Callable[..., Any]) -> dict[str, Any]:
     }
 
 
+def _call_shape_probe(fn: Callable[..., Any]) -> Callable[..., dict[str, Any]]:
+    """Mirror ``fn``'s signature on a function that only returns its arguments.
+
+    ``TypeAdapter`` validates a callable by calling it, so validating against
+    the tool function itself would run the tool. The probe has the same
+    parameters, defaults, and resolved annotations, so Pydantic builds the same
+    call schema and calling it returns the validated arguments.
+    """
+
+    def probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return inspect.signature(probe).bind(*args, **kwargs).arguments
+
+    hints = _resolve_param_hints(fn)
+    sig = inspect.signature(fn)
+    annotations = {
+        name: hints.get(name, param.annotation)
+        for name, param in sig.parameters.items()
+        if name in hints or param.annotation is not inspect.Parameter.empty
+    }
+    probe.__signature__ = sig  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    probe.__annotations__ = annotations
+    return probe
+
+
 class FunctionTool(Tool):
     fn: SkipJsonSchema[Callable[..., Any]]
     run_in_thread: Annotated[
@@ -269,6 +291,58 @@ class FunctionTool(Tool):
             )
         ),
     ] = True
+
+    # Built once per tool. A process-wide cache keyed on ``fn`` would keep the
+    # function, and any server its closure holds, alive for the process lifetime.
+    _prepared_call: tuple[TypeAdapter[Any], bool] | None = PrivateAttr(default=None)
+    _argument_adapter: TypeAdapter[Any] | None = PrivateAttr(default=None)
+
+    def _prepare_call(self) -> tuple[TypeAdapter[Any], bool]:
+        """Return the call wrapper's adapter and whether the wrapper is async.
+
+        A sync generator's body runs during iteration, not creation, so it is
+        consumed inside the original invocation, before dispatch and dependency
+        teardown. Body ``ValidationError``s are tagged so they stay distinct
+        from argument-validation errors (see #4128).
+        """
+        prepared = self._prepared_call
+        if prepared is not None:
+            return prepared
+
+        from fastmcp.server.dependencies import without_injected_parameters
+
+        body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
+        wrapper_fn = without_injected_parameters(
+            body_fn, run_in_thread=self.run_in_thread
+        )
+        # Tag pydantic errors raised by the body so they can be distinguished
+        # from argument-validation errors, which pydantic raises first.
+        exec_fn = _wrap_body_errors(wrapper_fn)
+        prepared = (
+            get_cached_typeadapter(exec_fn),
+            is_coroutine_function(wrapper_fn),
+        )
+        self._prepared_call = prepared
+        return prepared
+
+    def argument_adapter(self) -> TypeAdapter[Any]:
+        """Validate a call into bound arguments without running the tool.
+
+        Task submission uses this so a bad call fails before any task state
+        exists. The adapter stays on the tool.
+        """
+        adapter = self._argument_adapter
+        if adapter is not None:
+            return adapter
+
+        from fastmcp.server.dependencies import without_injected_parameters
+
+        wrapper_fn = without_injected_parameters(
+            self.fn, run_in_thread=self.run_in_thread
+        )
+        adapter = get_cached_typeadapter(_call_shape_probe(wrapper_fn))
+        self._argument_adapter = adapter
+        return adapter
 
     @classmethod
     def from_function(
@@ -431,19 +505,7 @@ class FunctionTool(Tool):
         serialized as content; the ask flows through the middleware chain as an
         ordinary result and the wire handler returns it to the client unmodified.
         """
-        from fastmcp.server.dependencies import without_injected_parameters
-
-        # A sync generator's body runs during iteration, not creation. Consume
-        # it inside the original invocation, before dispatch/DI can finish.
-        body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
-        wrapper_fn = without_injected_parameters(
-            body_fn, run_in_thread=self.run_in_thread
-        )
-        # Tag pydantic errors raised by the body so they can be distinguished
-        # from argument-validation errors (which pydantic raises first). See #4128.
-        exec_fn = _wrap_body_errors(wrapper_fn)
-        type_adapter = get_cached_typeadapter(exec_fn)
-        exec_is_async = is_coroutine_function(wrapper_fn)
+        type_adapter, exec_is_async = self._prepare_call()
         strict = _strict_input_validation()
 
         result = await self._run_body(
