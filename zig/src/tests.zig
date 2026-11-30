@@ -697,3 +697,61 @@ test "elicit: the first round is input_required with the form derived from the t
     try testing.expect((try h.client.request(a, "tools/call", params)) == .failure);
     try testing.expectEqual(runs, app.runs);
 }
+
+/// An extension method and a form, whose input no tool schema checks.
+const Counter = struct {
+    pub fn set(args: struct { n: i64 }) struct { n: i64 } {
+        return .{ .n = args.n };
+    }
+
+    const Form = struct { n: i64, color: ?enum { red, green } = null };
+
+    pub fn apply(args: struct { op: union(enum) { to: i64, clear } }) struct { n: i64 } {
+        return .{ .n = if (args.op == .to) args.op.to else 0 };
+    }
+
+    pub fn ask(ctx: *fastmzp.Context) !Form {
+        return switch (try ctx.elicit("form", Form, "?")) {
+            .accept => |form| form,
+            .decline, .cancel => ctx.fail("no", .{}),
+        };
+    }
+};
+
+const CounterServer = fastmzp.Server(Counter, .{
+    .name = "counter",
+    .version = "0.1.0",
+    .tools = .{ .ask = .{} },
+    .extensions = .{ .@"com.example/counter" = .{ .methods = .{ .@"counter/set" = "set", .@"counter/apply" = "apply" } } },
+});
+
+/// `text` with its numbers sent as they are spelled; a parsed float would
+/// be sent as an integer.
+fn exactly(a: std.mem.Allocator, text: []const u8) !json.ObjectMap {
+    return (try json.parseFromSliceLeaky(json.Value, a, text, .{ .parse_numbers = false })).object;
+}
+
+/// Calls `ask` with `content` as the form's answer.
+fn answerForm(h: *testing_mod.Harness(CounterServer), a: std.mem.Allocator, comptime content: []const u8) !mcp.client.Response {
+    return h.client.request(a, "tools/call", try exactly(a,
+        \\{"name":"ask","inputResponses":{"form":{"action":"accept","content":
+    ++ content ++ "}}}"));
+}
+
+test "a number one past an integer's range is invalid params, not a crash" {
+    var app: Counter = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(CounterServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const past = try exactly(a, "{\"n\":9223372036854775808.0}");
+    try testing.expectEqual(@as(i64, -32602), (try h.client.request(a, "counter/set", past)).failure.code);
+    try testing.expectEqual(@as(i64, -32602), (try answerForm(&h, a, "{\"n\":9223372036854775808.0}")).failure.code);
+    const op = try exactly(a, "{\"op\":{\"to\":9223372036854775808.0}}");
+    try testing.expectEqual(@as(i64, -32602), (try h.client.request(a, "counter/apply", op)).failure.code);
+    const lowest = try exactly(a, "{\"n\":-9223372036854775808.0}");
+    try testing.expectEqual(@as(i64, std.math.minInt(i64)), (try h.client.request(a, "counter/set", lowest)).result.get("n").?.integer);
+}
