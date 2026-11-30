@@ -24,6 +24,36 @@ pub fn of(comptime T: type) []const u8 {
     return comptime schemaOf(T);
 }
 
+/// The schema of `T` as an elicitation form, as minified JSON. The spec
+/// restricts forms to an object of strings, numbers, booleans and enums, so
+/// an optional field has its value's own schema and is only left out of
+/// `required`: a client may refuse a form with `anyOf` in it.
+pub fn formOf(comptime T: type) []const u8 {
+    return comptime blk: {
+        @setEvalBranchQuota(100_000);
+        const s = @typeInfo(T).@"struct";
+        var props: []const u8 = "";
+        var required: []const u8 = "";
+        for (s.field_names, s.field_types, s.field_attrs, 0..) |name, F, attrs, i| {
+            const optional = @typeInfo(F) == .optional;
+            var field = schemaOf(if (optional) @typeInfo(F).optional.child else F);
+            if (describe(T, name)) |text| field = withMember(field, "description", quote(text));
+            if (attrs.default_value_ptr != null) {
+                if (literal(F, attrs.defaultValue(F).?)) |default| {
+                    if (!std.mem.eql(u8, default, "null")) field = withMember(field, "default", default);
+                }
+            }
+            if (i > 0) props = props ++ ",";
+            props = props ++ quote(name) ++ ":" ++ field;
+            if (!optional and attrs.default_value_ptr == null)
+                required = required ++ (if (required.len > 0) "," else "") ++ quote(name);
+        }
+        var out: []const u8 = "{\"type\":\"object\",\"properties\":{" ++ props ++ "}";
+        if (required.len > 0) out = out ++ ",\"required\":[" ++ required ++ "]";
+        break :blk out ++ "}";
+    };
+}
+
 /// Whether `T` serializes as a JSON object, so it can be `structuredContent`
 /// as it is.
 pub fn isObject(comptime T: type) bool {
@@ -189,6 +219,19 @@ test "argument structs" {
     try testing.expectEqualStrings(
         \\{"type":"object","properties":{"project":{"type":"string","description":"the project's \"key\""},"limit":{"type":"integer","minimum":0,"maximum":4294967295,"default":20},"mine":{"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null},"order":{"type":"string","enum":["newest","oldest"],"default":"newest"},"tags":{"type":"array","items":{"type":"string"}}},"required":["project"],"additionalProperties":false}
     , of(Args));
+}
+
+test "forms use only what the spec allows" {
+    const Form = struct {
+        city: []const u8,
+        nights: u8 = 2,
+        flexible: ?bool = null,
+        class: ?enum { economy, first },
+        pub const docs = .{ .city = "where to" };
+    };
+    try testing.expectEqualStrings(
+        \\{"type":"object","properties":{"city":{"type":"string","description":"where to"},"nights":{"type":"integer","minimum":0,"maximum":255,"default":2},"flexible":{"type":"boolean"},"class":{"type":"string","enum":["economy","first"]}},"required":["city"]}
+    , formOf(Form));
 }
 
 test "long descriptions" {

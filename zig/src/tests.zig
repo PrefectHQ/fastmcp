@@ -766,11 +766,38 @@ test "elicit: an answer outside the form is invalid params" {
     try h.start(testing.io, testing.allocator, &app);
     defer h.stop();
 
-    inline for (.{ "{\"n\":\"5\"}", "{\"n\":5,\"color\":0}", "{\"n\":5,\"other\":1}", "{}" }) |content|
+    inline for (.{ "{\"n\":\"5\"}", "{\"n\":5,\"color\":0}", "{\"n\":null}", "{}" }) |content|
         try testing.expectEqual(@as(i64, -32602), (try answerForm(&h, a, content)).failure.code);
     const ok = (try answerForm(&h, a, "{\"n\":5.0,\"color\":\"green\"}")).result.get("structuredContent").?.object;
     try testing.expectEqual(@as(i64, 5), ok.get("n").?.integer);
     try testing.expectEqualStrings("green", ok.get("color").?.string);
+    // The form allows members it does not name, and null is no answer.
+    _ = (try answerForm(&h, a, "{\"n\":5,\"other\":1,\"color\":null}")).result.get("structuredContent").?;
+}
+
+test "elicit: every field of a form has a type the spec allows" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var app: Counter = .{};
+    var h: testing_mod.HarnessWith(CounterServer, Traveller) = undefined;
+    try h.startWith(testing.io, testing.allocator, &app, .{});
+    defer h.stop();
+    // What go-sdk's client checks before it shows a form.
+    const asked = (try h.client.request(a, "tools/call", try exactly(a, "{\"name\":\"ask\"}"))).result;
+    const request = asked.get("inputRequests").?.object.get("form").?.object;
+    const form = request.get("params").?.object.get("requestedSchema").?;
+    for (form.object.get("properties").?.object.values()) |field| {
+        const kind = field.object.get("type").?.string;
+        for ([_][]const u8{ "string", "number", "integer", "boolean", "array" }) |allowed| {
+            if (std.mem.eql(u8, kind, allowed)) break;
+        } else return error.TestUnexpectedResult;
+    }
+    for (form.object.keys()) |key| {
+        for ([_][]const u8{ "type", "properties", "required" }) |allowed| {
+            if (std.mem.eql(u8, key, allowed)) break;
+        } else return error.TestUnexpectedResult;
+    }
 }
 
 /// Results holding floats JSON cannot represent.

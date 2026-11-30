@@ -137,7 +137,7 @@ pub const Context = struct {
         const raw = answers.get(key) orelse {
             ctx.pending = .{ .key = key, .request = .{ .form = .{
                 .message = message,
-                .requestedSchema = .{ .raw = comptime schema_gen.of(T) },
+                .requestedSchema = .{ .raw = comptime schema_gen.formOf(T) },
             } } };
             return error.InputRequired;
         };
@@ -153,7 +153,7 @@ pub const Context = struct {
                 const content: json.Value = .{ .object = answer.content orelse .empty };
                 // The decoder takes more than the schema does: a number for
                 // an enum, a string for a number.
-                if (!try fits(ctx.arena, comptime schema_gen.of(T), content))
+                if (!try fits(ctx.arena, comptime schema_gen.formOf(T), try withoutNulls(T, ctx.arena, content)))
                     return ctx.reject(.invalid_params, mismatch);
                 return .{ .accept = try decodeArgs(T, ctx.request, content, mismatch) };
             },
@@ -830,6 +830,20 @@ fn protocolFailure(req: *mcp.Request, ctx: *Context, err: anyerror) error{ Rejec
     else
         try std.fmt.allocPrint(req.arena, "failed: {s}", .{@errorName(err)});
     return req.reject(.internal_error, message);
+}
+
+/// A form's `content` without the optional fields sent as `null`. A form
+/// cannot say that a value may be null, but it means the same as leaving
+/// the field out.
+fn withoutNulls(comptime T: type, arena: Allocator, content: json.Value) Allocator.Error!json.Value {
+    var object = try content.object.clone(arena);
+    const s = @typeInfo(T).@"struct";
+    inline for (s.field_names, s.field_types) |name, F| if (@typeInfo(F) == .optional) {
+        if (object.get(name)) |member| if (member == .null) {
+            _ = object.orderedRemove(name);
+        };
+    };
+    return .{ .object = object };
 }
 
 /// Whether `content` is valid against `form`, a schema from `schema_gen`.
