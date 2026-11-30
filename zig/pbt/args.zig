@@ -116,11 +116,16 @@ fn drawAny(case: *TestCase, arena: Allocator) !json.Value {
     return switch (try case.index(6)) {
         0 => .null,
         1 => .{ .bool = try case.boolean() },
-        2 => .{ .number_string = numbers[try case.index(numbers.len)].text },
+        2 => .{ .number_string = numbers[try case.index(numbers.len - 1)].text },
         3 => .{ .string = strings[try case.index(strings.len)] },
         4 => .{ .array = .init(arena) },
         else => .{ .object = .empty },
     };
+}
+
+comptime {
+    // `float-overflow` covers it: a number no `f64` holds.
+    std.debug.assert(std.mem.eql(u8, numbers[numbers.len - 1].text, "1e400"));
 }
 
 /// Mostly a value of `T`'s JSON type (numbers may still be out of range),
@@ -130,7 +135,8 @@ fn draw(comptime T: type, case: *TestCase, arena: Allocator) anyerror!json.Value
     if (T == []const u8) return .{ .string = strings[try case.index(strings.len)] };
     switch (@typeInfo(T)) {
         .bool => return .{ .bool = try case.boolean() },
-        .int, .float => {
+        .float => return .{ .number_string = numbers[try case.index(numbers.len - 1)].text },
+        .int => {
             if (try case.boolean()) return .{ .number_string = numbers[try case.index(4)].text };
             return .{ .number_string = numbers[try case.index(numbers.len)].text };
         },
@@ -459,4 +465,32 @@ fn elicitAnswers(_: void, case: *TestCase) anyerror!void {
 
 pub fn elicitation() error{PropertyFailed}!void {
     return hegel.run(.{ .key = "elicit-answers" }, {}, elicitAnswers);
+}
+
+/// A number no `f64` holds either fails like any bad argument, before the
+/// tool runs, or reaches the tool; it is never an internal error.
+fn floatOverflow(_: void, case: *TestCase) anyerror!void {
+    var state: std.heap.ArenaAllocator = .init(gpa);
+    defer state.deinit();
+    const arena = state.allocator();
+    var app: App = .{};
+    var h: fastmzp.testing.Harness(Server) = undefined;
+    try h.start(std.testing.io, gpa, &app);
+    defer h.stop();
+    const text = if (try case.boolean()) "1e400" else "-1e400";
+    case.note("f={s}", .{text});
+    case.event("a number no f64 holds");
+    var sent: json.ObjectMap = .empty;
+    try sent.put(arena, "i", .{ .integer = 0 });
+    try sent.put(arena, "u", .{ .integer = 0 });
+    try sent.put(arena, "f", .{ .number_string = text });
+    try sent.put(arena, "s", .{ .string = "" });
+    try sent.put(arena, "b", .{ .bool = false });
+    const response = try h.client.callTool(arena, "scalars", .{ .object = sent });
+    case.note("the tool ran {d} times", .{app.calls});
+    if (response == .failure) return case.fail("a number no f64 holds was an internal error");
+}
+
+pub fn floatOverflows() error{PropertyFailed}!void {
+    return hegel.run(.{ .key = "float-overflow" }, {}, floatOverflow);
 }
