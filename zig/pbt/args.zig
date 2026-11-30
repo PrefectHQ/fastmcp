@@ -246,6 +246,18 @@ fn sameItems(comptime T: type, sent: json.Value, got: json.Value) bool {
     return true;
 }
 
+/// The verdict of the schema a client is actually given. Refusals alone
+/// cannot show it is wrong: the decoder behind it refuses too.
+fn published(name: []const u8, h: *fastmzp.testing.Harness(Server), arena: Allocator, sent: json.Value) !bool {
+    const listed = (try h.client.listTools(arena, null)).result;
+    const schema = for (listed.get("tools").?.array.items) |tool| {
+        if (std.mem.eql(u8, tool.object.get("name").?.string, name)) break tool.object.get("inputSchema").?;
+    } else unreachable;
+    // Through text, as the bytes a server would receive.
+    const instance = try json.parseFromSliceLeaky(json.Value, arena, try json.Stringify.valueAlloc(arena, sent, .{}), .{});
+    return try mcp.json_schema.validate(arena, schema, instance, .{}) == null;
+}
+
 const Outcome = enum { admitted, refused };
 var tool_tally: hegel.Tally(Outcome) = .{};
 
@@ -254,6 +266,7 @@ fn checkTool(comptime T: type, comptime name: []const u8, case: *TestCase, h: *f
     if (sent != .object) return error.Reject;
     case.note("{s}({s})", .{ name, try json.Stringify.valueAlloc(arena, sent, .{}) });
     const admitted = admits(T, sent);
+    if (admitted != try published(name, h, arena, sent)) return case.fail("the published schema disagrees with the documented one");
     tool_tally.step(if (admitted) .admitted else .refused);
     const before = app.calls;
     const response = h.client.callTool(arena, name, sent) catch |err| {
