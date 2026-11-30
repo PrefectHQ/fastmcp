@@ -153,9 +153,10 @@ pub const Context = struct {
                 const content: json.Value = .{ .object = answer.content orelse .empty };
                 // The decoder takes more than the schema does: a number for
                 // an enum, a string for a number.
-                if (!try fits(ctx.arena, comptime schema_gen.formOf(T), try withoutNulls(T, ctx.arena, content)))
+                const given = try withoutNulls(T, ctx.arena, content);
+                if (!try fits(ctx.arena, comptime schema_gen.formOf(T), given))
                     return ctx.reject(.invalid_params, mismatch);
-                return .{ .accept = try decodeArgs(T, ctx.request, content, mismatch) };
+                return .{ .accept = try decodeArgs(T, ctx.request, given, mismatch) };
             },
         };
     }
@@ -197,7 +198,9 @@ pub const Context = struct {
         try state.put(ctx.arena, answers_field, .{ .object = answers.* });
         return .{
             .inputRequests = try schema.inputRequests(ctx.arena, &.{pending}),
-            .requestState = try json.Stringify.valueAlloc(ctx.arena, json.Value{ .object = state }, .{}),
+            // `json_text` keeps large floats, which must decode the same
+            // in every round.
+            .requestState = try mcp.json_text.valueAlloc(ctx.arena, json.Value{ .object = state }, .{}),
         };
     }
 };
@@ -1039,7 +1042,8 @@ const NonFinite = struct {
 };
 
 /// The first float in `value` that JSON cannot represent. A type with its
-/// own `jsonStringify` decides for itself how to write its floats.
+/// own `jsonStringify` decides for itself how to write its floats, except
+/// `std.json.ArrayHashMap` and `schema.Json`, which only hold others.
 fn nonFinite(arena: Allocator, value: anytype) Allocator.Error!?NonFinite {
     const T = @TypeOf(value);
     if (T == json.Value) {
@@ -1053,8 +1057,20 @@ fn nonFinite(arena: Allocator, value: anytype) Allocator.Error!?NonFinite {
         }
         return null;
     }
+    if (T == schema.Json) return switch (value) {
+        .value => |v| nonFinite(arena, v),
+        .raw => null,
+    };
+    if (comptime isJsonMap(T)) {
+        var it = value.map.iterator();
+        while (it.next()) |entry| {
+            if (try nonFinite(arena, entry.value_ptr.*)) |found| return try found.under(arena, ".{s}", .{entry.key_ptr.*});
+        }
+        return null;
+    }
     if (comptime isString(T)) return null;
     switch (@typeInfo(T)) {
+        .vector => |v| return nonFinite(arena, @as([v.len]v.child, value)),
         .float => if (!std.math.isFinite(value)) return .{ .value = @floatCast(value) },
         .optional => if (value) |payload| return nonFinite(arena, payload),
         .pointer => |p| switch (p.size) {
@@ -1082,6 +1098,14 @@ fn nonFinite(arena: Allocator, value: anytype) Allocator.Error!?NonFinite {
         else => {},
     }
     return null;
+}
+
+/// Whether `T` is `std.json.ArrayHashMap(V)` for some `V`.
+fn isJsonMap(comptime T: type) bool {
+    if (@typeInfo(T) != .@"struct" or !@hasField(T, "map")) return false;
+    const Map = @FieldType(T, "map");
+    if (@typeInfo(Map) != .@"struct" or !@hasDecl(Map, "KV")) return false;
+    return @hasField(Map.KV, "value") and T == json.ArrayHashMap(@FieldType(Map.KV, "value"));
 }
 
 pub const testing = @import("testing.zig");

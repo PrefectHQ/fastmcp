@@ -822,13 +822,32 @@ const Floats = struct {
     pub fn reading() Reading {
         return .{ .label = "a", .values = &.{std.math.inf(f32)} };
     }
+
+    pub fn map(ctx: *fastmzp.Context) !struct { m: json.ArrayHashMap(f64) } {
+        var out: json.ArrayHashMap(f64) = .{};
+        try out.map.put(ctx.arena, "a", std.math.nan(f64));
+        return .{ .m = out };
+    }
+
+    pub fn vector() struct { v: @Vector(2, f32) } {
+        return .{ .v = .{ 1, std.math.inf(f32) } };
+    }
+
+    pub fn dynamic() struct { j: schema.Json } {
+        return .{ .j = .{ .value = .{ .float = std.math.nan(f64) } } };
+    }
 };
 
 const FloatsServer = fastmzp.Server(Floats, .{
     .name = "floats",
     .version = "0.1.0",
     .tools = .{ .scalar = .{}, .nested = .{} },
-    .resources = .{ .reading = .{ .uri = "floats://reading" } },
+    .resources = .{
+        .reading = .{ .uri = "floats://reading" },
+        .map = .{ .uri = "floats://map" },
+        .vector = .{ .uri = "floats://vector" },
+        .dynamic = .{ .uri = "floats://dynamic" },
+    },
     .extensions = .{ .@"com.example/floats" = .{ .methods = .{ .@"floats/read" = "reading" } } },
 });
 
@@ -856,7 +875,80 @@ test "a NaN or infinity in a result is an error that says where" {
 
     const resource = (try h.client.readResource(a, "floats://reading")).failure;
     try testing.expectEqualStrings("Resource contains a non-finite float (inf) at $.values[0]" ++ suffix, resource.message);
+    inline for (.{
+        .{ "floats://map", "(nan) at $.m.a" },
+        .{ "floats://vector", "(inf) at $.v[1]" },
+        .{ "floats://dynamic", "(nan) at $.j" },
+    }) |case| try testing.expectEqualStrings(
+        "Resource contains a non-finite float " ++ case[1] ++ suffix,
+        (try h.client.readResource(a, case[0])).failure.message,
+    );
     const extension = (try h.client.request(a, "floats/read", null)).failure;
     try testing.expectEqual(@as(i64, -32603), extension.code);
     try testing.expectEqualStrings("Result contains a non-finite float (inf) at $.values[0]" ++ suffix, extension.message);
+}
+
+/// Forms whose answers and defaults are easy to get wrong.
+const Forms = struct {
+    pub fn limits(ctx: *fastmzp.Context) !struct { max: f64, count: ?i64 } {
+        return switch (try ctx.elicit("limits", struct { max: f64 = std.math.inf(f64), count: ?i64 = 3 }, "?")) {
+            .accept => |a| .{ .max = if (std.math.isInf(a.max)) -1 else a.max, .count = a.count },
+            .decline, .cancel => ctx.fail("no", .{}),
+        };
+    }
+
+    /// Asks twice, so the first answer is carried in the request state.
+    pub fn twice(ctx: *fastmzp.Context) !struct { n: i64 } {
+        const first = switch (try ctx.elicit("first", struct { n: i64 }, "?")) {
+            .accept => |a| a.n,
+            .decline, .cancel => return ctx.fail("no", .{}),
+        };
+        _ = try ctx.elicit("second", struct { ok: bool }, "?");
+        return .{ .n = first };
+    }
+};
+
+const FormsServer = fastmzp.Server(Forms, .{
+    .name = "forms",
+    .version = "0.1.0",
+    .tools = .{ .limits = .{}, .twice = .{} },
+});
+
+test "elicit: a default JSON cannot hold, and null for a default" {
+    var app: Forms = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(FormsServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    // The client was not sent this form, and may answer it anyway.
+    inline for (.{ "{\"max\":1}", "{\"max\":1,\"count\":null}" }) |content| {
+        const result = (try h.client.request(a, "tools/call", try exactly(a,
+            \\{"name":"limits","inputResponses":{"limits":{"action":"accept","content":
+        ++ content ++ "}}}"))).result.get("structuredContent").?.object;
+        try testing.expectEqual(@as(i64, 3), result.get("count").?.integer);
+    }
+}
+
+test "elicit: a large float answer is the same in every round" {
+    var app: Forms = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.HarnessWith(FormsServer, Traveller) = undefined;
+    try h.startWith(testing.io, testing.allocator, &app, .{});
+    defer h.stop();
+    inline for (.{ "-9223372036854775808.0", "9223372036854774784.0" }, .{ std.math.minInt(i64), 9223372036854774784 }) |text, want| {
+        const asked = (try h.client.request(a, "tools/call", try exactly(a,
+            \\{"name":"twice","inputResponses":{"first":{"action":"accept","content":{"n":
+        ++ text ++ "}}}}"))).result;
+        try testing.expectEqualStrings("input_required", asked.get("resultType").?.string);
+        var again = try exactly(a,
+            \\{"name":"twice","inputResponses":{"second":{"action":"accept","content":{"ok":true}}}}
+        );
+        try again.put(a, "requestState", asked.get("requestState").?);
+        const result = (try h.client.request(a, "tools/call", again)).result;
+        try testing.expectEqual(@as(i64, want), result.get("structuredContent").?.object.get("n").?.integer);
+    }
 }
