@@ -186,6 +186,34 @@ async def test_worker_keeps_running_after_cancel_before_task_starts(
         assert final.status == "completed"
 
 
+async def test_worker_keeps_running_after_task_with_unhashable_default():
+    """A task tool with a list or dict default must run without stopping the worker."""
+    mcp = FastMCP("unhashable-default-test")
+    mcp.add_extension(TasksExtension())
+
+    @mcp.tool(task=True)
+    async def list_default(items: list[str] = ["a", "b"]) -> str:  # noqa: B006
+        return ",".join(items)
+
+    @mcp.tool(task=True)
+    async def dict_default(counts: dict[str, int] = {"a": 1, "b": 2}) -> int:  # noqa: B006
+        return sum(counts.values())
+
+    @mcp.tool(task=True)
+    async def quick_tool(value: int) -> int:
+        return value * 2
+
+    async with running_task_server(mcp):
+        with_list = await run_task(mcp, "list_default", {}, timeout=2)
+        assert with_list.status == "completed"
+
+        with_dict = await run_task(mcp, "dict_default", {}, timeout=2)
+        assert with_dict.status == "completed"
+
+        final = await run_task(mcp, "quick_tool", {"value": 21}, timeout=2)
+        assert final.status == "completed"
+
+
 async def test_tasks_update_acks_empty():
     """`tasks/update` returns an empty ack."""
     mcp = FastMCP("update-test")
