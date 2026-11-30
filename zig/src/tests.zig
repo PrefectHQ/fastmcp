@@ -772,3 +772,64 @@ test "elicit: an answer outside the form is invalid params" {
     try testing.expectEqual(@as(i64, 5), ok.get("n").?.integer);
     try testing.expectEqualStrings("green", ok.get("color").?.string);
 }
+
+/// Results holding floats JSON cannot represent.
+const Floats = struct {
+    const Reading = struct { label: []const u8, values: []const f32, extra: ?json.Value = null };
+
+    pub fn scalar(args: struct { kind: enum { nan, inf, fine } }) f64 {
+        return switch (args.kind) {
+            .nan => std.math.nan(f64),
+            .inf => -std.math.inf(f64),
+            .fine => 1.5,
+        };
+    }
+
+    pub fn nested(args: struct { dynamic: bool }) Reading {
+        return if (args.dynamic)
+            .{ .label = "a", .values = &.{1}, .extra = .{ .float = std.math.inf(f64) } }
+        else
+            .{ .label = "a", .values = &.{ 1, std.math.nan(f32) } };
+    }
+
+    pub fn reading() Reading {
+        return .{ .label = "a", .values = &.{std.math.inf(f32)} };
+    }
+};
+
+const FloatsServer = fastmzp.Server(Floats, .{
+    .name = "floats",
+    .version = "0.1.0",
+    .tools = .{ .scalar = .{}, .nested = .{} },
+    .resources = .{ .reading = .{ .uri = "floats://reading" } },
+    .extensions = .{ .@"com.example/floats" = .{ .methods = .{ .@"floats/read" = "reading" } } },
+});
+
+test "a NaN or infinity in a result is an error that says where" {
+    var app: Floats = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(FloatsServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const suffix = "; JSON cannot represent NaN or Infinity";
+    inline for (.{
+        .{ "scalar", .{ .kind = "nan" }, "(nan) at $" },
+        .{ "scalar", .{ .kind = "inf" }, "(-inf) at $" },
+        .{ "nested", .{ .dynamic = false }, "(nan) at $.values[1]" },
+        .{ "nested", .{ .dynamic = true }, "(inf) at $.extra" },
+    }) |case| {
+        const result = (try h.call(a, case[0], case[1])).result;
+        try testing.expect(result.get("isError").?.bool);
+        try testing.expectEqualStrings("Tool result contains a non-finite float " ++ case[2] ++ suffix, testing_mod.firstText(result).?);
+    }
+    try testing.expectEqualStrings("{\"result\":1.5}", try h.callText(a, "scalar", .{ .kind = "fine" }));
+
+    const resource = (try h.client.readResource(a, "floats://reading")).failure;
+    try testing.expectEqualStrings("Resource contains a non-finite float (inf) at $.values[0]" ++ suffix, resource.message);
+    const extension = (try h.client.request(a, "floats/read", null)).failure;
+    try testing.expectEqual(@as(i64, -32603), extension.code);
+    try testing.expectEqualStrings("Result contains a non-finite float (inf) at $.values[0]" ++ suffix, extension.message);
+}
