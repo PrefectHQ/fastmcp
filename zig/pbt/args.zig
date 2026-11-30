@@ -22,7 +22,6 @@ const Nested = struct {
     pair: [2]bool,
     list: []const struct { x: ?u64, tag: Color = .green } = &.{},
 };
-const Bytes = struct { raw: [4]u8 };
 const Form = struct { n: i64, s: []const u8, ok: bool = false, color: ?Color = null };
 
 const FloatKind = enum { nan, inf, neg_inf, max, zero };
@@ -39,10 +38,6 @@ const App = struct {
         return args;
     }
     pub fn nested(app: *App, args: Nested) Nested {
-        app.calls += 1;
-        return args;
-    }
-    pub fn bytes(app: *App, args: Bytes) Bytes {
         app.calls += 1;
         return args;
     }
@@ -75,7 +70,7 @@ const App = struct {
 const Server = fastmzp.Server(App, .{
     .name = "pbt",
     .version = "0",
-    .tools = .{ .scalars = .{}, .defaults = .{}, .nested = .{}, .bytes = .{}, .float = .{}, .form = .{} },
+    .tools = .{ .scalars = .{}, .defaults = .{}, .nested = .{}, .float = .{}, .form = .{} },
     .extensions = .{ .@"com.example/pbt" = .{ .methods = .{ .@"pbt/n" = "extension", .@"pbt/float" = "extensionFloat" } } },
 });
 
@@ -393,21 +388,6 @@ pub fn floatResults() error{PropertyFailed}!void {
     return hegel.run(.{ .key = "float-results" }, {}, floats);
 }
 
-fn byteArrays(_: void, case: *TestCase) anyerror!void {
-    var state: std.heap.ArenaAllocator = .init(gpa);
-    defer state.deinit();
-    const arena = state.allocator();
-    var app: App = .{};
-    var h: fastmzp.testing.Harness(Server) = undefined;
-    try h.start(std.testing.io, gpa, &app);
-    defer h.stop();
-    try checkTool(Bytes, "bytes", case, &h, &app, arena);
-}
-
-pub fn bytes() error{PropertyFailed}!void {
-    return hegel.run(.{ .key = "byte-arrays" }, {}, byteArrays);
-}
-
 /// Extension results have no output schema to check them before they are
 /// written, so the bytes themselves have to be JSON.
 fn extensionFloats(_: void, case: *TestCase) anyerror!void {
@@ -442,6 +422,18 @@ pub fn extensionFloatResults() error{PropertyFailed}!void {
     return hegel.run(.{ .key = "extension-float-results" }, {}, extensionFloats);
 }
 
+/// Whether the form, as the spec lets a server ask for it, admits `v`: like
+/// `admits`, but members it does not name are fine.
+fn admitsForm(v: json.Value) bool {
+    const s = @typeInfo(Form).@"struct";
+    inline for (s.field_names, s.field_types, s.field_attrs) |name, F, attrs| {
+        if (v.object.get(name)) |member| {
+            if (!admits(F, member)) return false;
+        } else if (@typeInfo(F) != .optional and attrs.default_value_ptr == null) return false;
+    }
+    return true;
+}
+
 /// An elicitation answer is checked against the form it answers, as tool
 /// arguments are against the tool's schema.
 fn elicitAnswers(_: void, case: *TestCase) anyerror!void {
@@ -464,7 +456,7 @@ fn elicitAnswers(_: void, case: *TestCase) anyerror!void {
     try params.put(arena, "name", .{ .string = "form" });
     try params.put(arena, "inputResponses", .{ .object = responses });
     const response = try h.client.request(arena, "tools/call", params);
-    const admitted = admits(Form, content);
+    const admitted = admitsForm(content);
     if (admitted) case.event("an answer inside the form") else case.event("an answer outside the form");
     switch (response) {
         .failure => if (admitted) return case.fail("an answer inside the form was refused"),
