@@ -112,7 +112,7 @@ jobs:
 
     steps:
       - name: Create or update failure issue
-        uses: jayqi/failed-build-issue-action@940568ce50eeef3f31a920614cefcc6102d2f930 # v1
+        uses: jayqi/failed-build-issue-action@20c082d7b8ad9e32464211b83fe07b1175164335 # v1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           label: "build failed"
