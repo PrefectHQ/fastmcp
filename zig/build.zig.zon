@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .mcp = .{
-            .url = "https://tangled.org/zzstoatzz.io/mcp/archive/450d308d4d9f21b7a1c1d1c3cf68169aa9709651.tar.gz",
-            .hash = "mcp-0.0.1-skQ_hAAnFwCUhgL-AEmFWMmDZsf3foUM7jvgGvTT314j",
+            .url = "https://tangled.org/zzstoatzz.io/mcp/archive/ec495daa33604eb7a36fcc51ad74c308c7daba0f.tar.gz",
+            .hash = "mcp-0.0.1-skQ_hN0rFwDLvllQ118YXxBsFH339j1MSV4Bn6G6qYqe",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "README.md" },
