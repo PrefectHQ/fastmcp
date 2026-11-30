@@ -25,3 +25,7 @@ test "extension-float-results" {
 test "elicit-answers" {
     try args.elicitation();
 }
+
+test "float-overflow" {
+    try args.floatOverflows();
+}
