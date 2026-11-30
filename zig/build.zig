@@ -29,4 +29,24 @@ pub fn build(b: *std.Build) void {
     const run = b.addRunArtifact(example);
     run.addPassthruArgs();
     b.step("example", "Run the example server (pass -- --stdio for stdio)").dependOn(&run.step);
+
+    // Property campaigns. Neither consumers nor a plain `zig build` fetch hegel.
+    if (!b.isRoot()) return;
+    if (!(b.option(bool, "hegel", "build the property tests") orelse false)) return;
+    const hegel = b.lazyDependency("hegel", .{ .target = target, .optimize = optimize }) orelse return;
+    const pbt = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("pbt/properties.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "fastmzp", .module = mod },
+            .{ .name = "mcp", .module = mcp },
+            .{ .name = "hegel", .module = hegel.module("hegel") },
+        },
+    }) });
+    const run_pbt = b.addRunArtifact(pbt);
+    run_pbt.has_side_effects = true;
+    b.step("pbt", "run the property tests").dependOn(&run_pbt.step);
+    b.step("install-pbt", "build the property tests").dependOn(&b.addInstallArtifact(pbt, .{ .dest_sub_path = "pbt" }).step);
+    b.step("install-campaign", "build the pinned campaign runner").dependOn(&b.addInstallArtifact(hegel.artifact("hegel-campaign"), .{}).step);
 }

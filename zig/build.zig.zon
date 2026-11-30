@@ -8,6 +8,11 @@
             .url = "https://tangled.org/zzstoatzz.io/mcp/archive/ec495daa33604eb7a36fcc51ad74c308c7daba0f.tar.gz",
             .hash = "mcp-0.0.1-skQ_hN0rFwDLvllQ118YXxBsFH339j1MSV4Bn6G6qYqe",
         },
+        .hegel = .{
+            .url = "https://tangled.org/zzstoatzz.io/hegel-zig/archive/68403020be7d52166d1e1d206514a73f4bec24ec.tar.gz",
+            .hash = "hegel-0.0.0-1OMgSV7DmwDZMplDpzzqACc932DHTj2JbmvaCzA2jP3F",
+            .lazy = true,
+        },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "src", "README.md" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "pbt", "README.md" },
 }
