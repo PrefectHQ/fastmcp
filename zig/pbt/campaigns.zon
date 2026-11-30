@@ -1,0 +1,34 @@
+.{
+    .version = 1,
+    .campaigns = .{
+        .{
+            .name = "smoke",
+            .build = .{ "zig", "build", "install-pbt", "-Dhegel" },
+            .command = .{"zig-out/bin/pbt"},
+            .seeds = .{ 1, 2 },
+            .cases = 200,
+            .timeout_seconds = 900,
+            .reach = .{
+                .{ .key = "tool-arguments", .event = "arguments outside the schema" },
+                .{ .key = "tool-arguments", .event = "arguments inside the schema" },
+                .{ .key = "extension-params", .event = "one past maxInt(i64)" },
+                .{ .key = "elicit-answers", .event = "an answer outside the form" },
+                .{ .key = "elicit-answers", .event = "an answer inside the form" },
+                .{ .key = "extension-float-results", .event = "a non-finite extension result" },
+            },
+        },
+        .{
+            .name = "calibration",
+            .build = .{ "zig", "build", "install-pbt", "-Dhegel" },
+            .command = .{"zig-out/bin/pbt"},
+            .seeds = .{ 1, 2, 3, 4, 5 },
+            .cases = 300,
+            .timeout_seconds = 900,
+            .mutants = "pbt/mutants.zon",
+            .reach = .{
+                .{ .key = "tool-arguments", .event = "arguments outside the schema" },
+                .{ .key = "elicit-answers", .event = "an answer outside the form" },
+            },
+        },
+    },
+}

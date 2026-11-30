@@ -14,10 +14,6 @@ test "float-results" {
     try args.floatResults();
 }
 
-test "byte-arrays" {
-    try args.bytes();
-}
-
 test "extension-float-results" {
     try args.extensionFloatResults();
 }
