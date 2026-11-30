@@ -444,7 +444,15 @@ fn elicitAnswers(_: void, case: *TestCase) anyerror!void {
     var h: fastmzp.testing.Harness(Server) = undefined;
     try h.start(std.testing.io, gpa, &app);
     defer h.stop();
-    const content = try draw(Form, case, arena);
+    var content: json.Value = .{ .object = .empty };
+    if (try case.int(u8, 0, 3) == 3) {
+        // What std.json would decode, and the form does not allow.
+        case.event("an answer only the form refuses");
+        const loose = try case.boolean();
+        try content.object.put(arena, "n", if (loose) .{ .string = "0" } else .{ .number_string = "0" });
+        try content.object.put(arena, "s", .{ .string = strings[try case.index(strings.len)] });
+        if (!loose) try content.object.put(arena, "color", .{ .number_string = if (try case.boolean()) "0" else "1" });
+    } else content = try draw(Form, case, arena);
     if (content != .object) return error.Reject;
     case.note("form answer {s}", .{try json.Stringify.valueAlloc(arena, content, .{})});
     var answer: json.ObjectMap = .empty;

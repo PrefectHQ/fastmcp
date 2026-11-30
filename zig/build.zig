@@ -33,7 +33,9 @@ pub fn build(b: *std.Build) void {
     // Property campaigns. Neither consumers nor a plain `zig build` fetch hegel.
     if (!b.isRoot()) return;
     if (!(b.option(bool, "hegel", "build the property tests") orelse false)) return;
-    const hegel = b.lazyDependency("hegel", .{ .target = target, .optimize = optimize }) orelse return;
+    // Most of a run is the engine, so it is built optimized. The library
+    // under test keeps `optimize`, and so its safety checks.
+    const hegel = b.lazyDependency("hegel", .{ .target = target, .optimize = .safe }) orelse return;
     const pbt = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("pbt/properties.zig"),
         .target = target,

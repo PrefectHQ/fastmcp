@@ -13,6 +13,7 @@
                 .{ .key = "tool-arguments", .event = "arguments inside the schema" },
                 .{ .key = "extension-params", .event = "one past maxInt(i64)" },
                 .{ .key = "elicit-answers", .event = "an answer outside the form" },
+                .{ .key = "elicit-answers", .event = "an answer only the form refuses" },
                 .{ .key = "elicit-answers", .event = "an answer inside the form" },
                 .{ .key = "extension-float-results", .event = "a non-finite extension result" },
             },
@@ -28,6 +29,7 @@
             .reach = .{
                 .{ .key = "tool-arguments", .event = "arguments outside the schema" },
                 .{ .key = "elicit-answers", .event = "an answer outside the form" },
+                .{ .key = "elicit-answers", .event = "an answer only the form refuses" },
             },
         },
     },
