@@ -14,3 +14,6 @@ derives everything it can from zig types and gets out of the way.
 - every feature lands with a test through `fastmzp.testing.Harness`, i.e. the
   real protocol.
 - `zig build test --summary all`, `zig fmt --check $(git ls-files '*.zig' '*.zon')`
+- `scripts/campaign run smoke --out <new dir>` runs the property campaigns in
+  `pbt`, and `scripts/campaign calibrate calibration --out <new dir>` plants
+  each bug in `pbt/mutants.zon`. A new one is caught before it lands.
