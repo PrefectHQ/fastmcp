@@ -141,7 +141,9 @@ fn literal(comptime F: type, comptime value: F) ?[]const u8 {
     if (F == []const u8) return quote(value);
     return switch (@typeInfo(F)) {
         .bool => if (value) "true" else "false",
-        .int, .float => std.fmt.comptimePrint("{d}", .{value}),
+        .int => std.fmt.comptimePrint("{d}", .{value}),
+        // JSON has no infinity or NaN; such a default is not shown.
+        .float => if (std.math.isFinite(value)) std.fmt.comptimePrint("{d}", .{value}) else null,
         .@"enum" => quote(@tagName(value)),
         .optional => if (value) |v| literal(@typeInfo(F).optional.child, v) else "null",
         else => null,
@@ -151,7 +153,8 @@ fn literal(comptime F: type, comptime value: F) ?[]const u8 {
 /// `s` as a JSON string literal.
 pub fn quote(comptime s: []const u8) []const u8 {
     comptime {
-        @setEvalBranchQuota(1000 + s.len * 10);
+        @setEvalBranchQuota(1000 + s.len * 40);
+        if (!std.unicode.utf8ValidateSlice(s)) @compileError("a name, description or default in a schema is not valid UTF-8");
         var out: []const u8 = "\"";
         for (s) |c| out = out ++ switch (c) {
             '"' => "\\\"",
@@ -232,6 +235,17 @@ test "forms use only what the spec allows" {
     try testing.expectEqualStrings(
         \\{"type":"object","properties":{"city":{"type":"string","description":"where to"},"nights":{"type":"integer","minimum":0,"maximum":255,"default":2},"flexible":{"type":"boolean"},"class":{"type":"string","enum":["economy","first"]}},"required":["city"]}
     , formOf(Form));
+}
+
+test "a default JSON cannot hold is left out" {
+    const Args = struct { max: f64 = std.math.inf(f64), min: f32 = -std.math.inf(f32), mid: ?f64 = std.math.nan(f64), step: f64 = 0.5 };
+    inline for (.{ of(Args), formOf(Args) }) |text| {
+        const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, text, .{});
+        defer parsed.deinit();
+        const props = parsed.value.object.get("properties").?.object;
+        for ([_][]const u8{ "max", "min", "mid" }) |name| try testing.expect(!props.get(name).?.object.contains("default"));
+        try testing.expectEqual(0.5, props.get("step").?.object.get("default").?.float);
+    }
 }
 
 test "long descriptions" {
