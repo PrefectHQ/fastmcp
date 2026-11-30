@@ -629,6 +629,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 if (R == schema.Json) return value;
                 if (R == void) return .{ .raw = "{}" };
                 if (comptime !schema_gen.isObject(R)) @compileError("extension method " ++ method ++ " must return a struct, schema.Json or void");
+                if (try nonFinite(req.arena, value)) |found| return req.reject(.internal_error, try found.message(req.arena, "Result"));
                 return .{ .raw = try mcp.json_text.valueAlloc(req.arena, value, .{}) };
             }
 
@@ -735,6 +736,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 const R = sig.Result;
                 if (R == schema.ReadResourceResult) return value;
                 const mime = options.mime_type orelse defaultMime(R);
+                if (comptime !isString(R)) if (try nonFinite(req.arena, value)) |found|
+                    return req.reject(.internal_error, try found.message(req.arena, "Resource"));
                 const text = if (comptime isString(R)) value else try mcp.json_text.valueAlloc(req.arena, value, .{});
                 return .{ .contents = try req.arena.dupe(schema.ResourceContents, &.{.{ .text = .{
                     .uri = uri,
@@ -993,6 +996,10 @@ fn toolResult(comptime R: type, arena: Allocator, value: R) !schema.Outcome(sche
     if (R == void) return .{ .complete = .{ .content = &.{} } };
     if (R == []const schema.Content) return .{ .complete = .{ .content = value } };
     if (comptime isString(R)) return .{ .complete = .{ .content = try arena.dupe(schema.Content, &.{.fromText(value)}) } };
+    if (try nonFinite(arena, value)) |found| return .{ .complete = .{
+        .content = try arena.dupe(schema.Content, &.{.fromText(try found.message(arena, "Tool result"))}),
+        .isError = true,
+    } };
     const text = if (comptime schema_gen.isObject(R))
         try mcp.json_text.valueAlloc(arena, value, .{})
     else
@@ -1001,6 +1008,66 @@ fn toolResult(comptime R: type, arena: Allocator, value: R) !schema.Outcome(sche
         .content = try arena.dupe(schema.Content, &.{.fromText(text)}),
         .structuredContent = .{ .raw = text },
     } };
+}
+
+/// A NaN or infinity in a result, and where it is (`.a[0]`, below `$`).
+const NonFinite = struct {
+    value: f64,
+    path: []const u8 = "",
+
+    fn message(found: NonFinite, arena: Allocator, what: []const u8) Allocator.Error![]const u8 {
+        return std.fmt.allocPrint(arena, "{s} contains a non-finite float ({d}) at ${s}; JSON cannot represent NaN or Infinity", .{ what, found.value, found.path });
+    }
+
+    fn under(found: NonFinite, arena: Allocator, comptime fmt: []const u8, args: anytype) Allocator.Error!NonFinite {
+        return .{ .value = found.value, .path = try std.mem.concat(arena, u8, &.{ try std.fmt.allocPrint(arena, fmt, args), found.path }) };
+    }
+};
+
+/// The first float in `value` that JSON cannot represent. A type with its
+/// own `jsonStringify` decides for itself how to write its floats.
+fn nonFinite(arena: Allocator, value: anytype) Allocator.Error!?NonFinite {
+    const T = @TypeOf(value);
+    if (T == json.Value) {
+        switch (value) {
+            .float => |f| return nonFinite(arena, f),
+            .array => |a| return nonFinite(arena, @as([]const json.Value, a.items)),
+            .object => |o| for (o.keys(), o.values()) |key, member| {
+                if (try nonFinite(arena, member)) |found| return try found.under(arena, ".{s}", .{key});
+            },
+            else => {},
+        }
+        return null;
+    }
+    if (comptime isString(T)) return null;
+    switch (@typeInfo(T)) {
+        .float => if (!std.math.isFinite(value)) return .{ .value = @floatCast(value) },
+        .optional => if (value) |payload| return nonFinite(arena, payload),
+        .pointer => |p| switch (p.size) {
+            .one => return nonFinite(arena, value.*),
+            .slice => if (p.child != u8) for (value, 0..) |item, i| {
+                if (try nonFinite(arena, item)) |found| return try found.under(arena, "[{d}]", .{i});
+            },
+            else => {},
+        },
+        .array => |a| if (a.child != u8) for (value, 0..) |item, i| {
+            if (try nonFinite(arena, item)) |found| return try found.under(arena, "[{d}]", .{i});
+        },
+        .@"struct" => |s| if (comptime !std.meta.hasFn(T, "jsonStringify")) {
+            inline for (s.field_names, s.field_types, 0..) |name, F, i| {
+                if (F == void) continue;
+                if (try nonFinite(arena, @field(value, name))) |found|
+                    return try if (s.is_tuple) found.under(arena, "[{d}]", .{i}) else found.under(arena, ".{s}", .{name});
+            }
+        },
+        .@"union" => |u| if (u.tag_type != null and comptime !std.meta.hasFn(T, "jsonStringify")) switch (value) {
+            inline else => |payload, tag| if (@TypeOf(payload) != void) {
+                if (try nonFinite(arena, payload)) |found| return try found.under(arena, ".{s}", .{@tagName(tag)});
+            },
+        },
+        else => {},
+    }
+    return null;
 }
 
 pub const testing = @import("testing.zig");
