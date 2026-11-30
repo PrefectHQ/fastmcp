@@ -826,7 +826,7 @@ fn protocolFailure(req: *mcp.Request, ctx: *Context, err: anyerror) error{ Rejec
 fn decodeArgs(comptime Args: type, req: *mcp.Request, value: ?json.Value, comptime mismatch: []const u8) !Args {
     if (@typeInfo(Args).@"struct".field_names.len == 0) return .{};
     const v = try withNulls(Args, req.arena, value orelse json.Value{ .object = .empty });
-    return json.parseFromValueLeaky(Args, req.arena, v, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+    return mcp.json_decode.fromValue(Args, req.arena, v, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => return req.reject(.invalid_params, mismatch),
     };
