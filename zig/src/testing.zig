@@ -52,6 +52,11 @@ pub fn HarnessWith(comptime S: type, comptime Input: type) type {
         }
 
         pub fn stop(self: *Self) void {
+            // End the client's reader with its stream, not only by canceling
+            // it. A cancel is delivered once, and on macOS std 0.17's debug
+            // allocator can use it up: capturing a stack trace takes a
+            // cancelable lock and drops the error.
+            self.link.to_client.close();
             self.client.deinit();
             self.link.close();
             self.server.deinit();
