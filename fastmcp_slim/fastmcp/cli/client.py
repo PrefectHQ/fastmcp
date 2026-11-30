@@ -33,6 +33,7 @@ from fastmcp.client.transports.sse import SSETransport
 from fastmcp.client.transports.stdio import NodeStdioTransport, StdioTransport
 from fastmcp.skills.client import SkillsClientExtension
 from fastmcp.skills.models import MCPSkill
+from fastmcp.utilities.json_schema import resolve_root_ref
 from fastmcp.utilities.logging import get_logger
 
 logger = get_logger("cli.client")
@@ -403,8 +404,14 @@ def _schema_may_be_string(schema: dict[str, Any]) -> bool:
     return schema_type == "string"
 
 
-def coerce_value(raw: str, schema: dict[str, Any]) -> Any:
-    """Coerce a string CLI value according to a JSON-Schema type hint."""
+def coerce_value(
+    raw: str, schema: dict[str, Any], root_schema: dict[str, Any] | None = None
+) -> Any:
+    """Coerce a string CLI value according to a JSON-Schema type hint.
+
+    *root_schema* is the tool's input schema, which local ``$ref``s in
+    *schema* (such as ``#/$defs/Node``) are resolved against.
+    """
 
     # ``null`` means None for nullable schemas, unless the value could also be
     # the literal string "null" (e.g. ``str | None``); use --input-json there.
@@ -416,6 +423,17 @@ def coerce_value(raw: str, schema: dict[str, Any]) -> Any:
         return None
 
     unwrapped = _unwrap_nullable(schema)
+
+    # A local ``$ref`` (a model parameter, kept as a reference for recursive
+    # models) has no ``type`` of its own; resolve it to its definition so an
+    # object or array is decoded instead of being sent as a string.
+    if root_schema is not None and "type" not in unwrapped and "$ref" in unwrapped:
+        definitions = {
+            key: root_schema[key]
+            for key in ("$defs", "definitions")
+            if key in root_schema
+        }
+        unwrapped = resolve_root_ref({**definitions, **unwrapped})
 
     # Unions with several non-null branches (``int | list[int]``, a
     # discriminated ``Cat | Dog``) have no top-level type. When no branch can
@@ -503,7 +521,7 @@ def parse_tool_arguments(
         key, value = arg.split("=", 1)
         prop_schema = properties.get(key, {})
         try:
-            result[key] = coerce_value(value, prop_schema)
+            result[key] = coerce_value(value, prop_schema, input_schema)
         except ValueError as exc:
             console.print(
                 f"[bold red]Error:[/bold red] Argument [cyan]{key}[/cyan]: {exc}"
