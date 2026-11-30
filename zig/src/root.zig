@@ -148,7 +148,15 @@ pub const Context = struct {
         return switch (answer.action) {
             .decline => .decline,
             .cancel => .cancel,
-            .accept => .{ .accept = try decodeArgs(T, ctx.request, .{ .object = answer.content orelse .empty }, "input response does not match the requested schema") },
+            .accept => {
+                const mismatch = "input response does not match the requested schema";
+                const content: json.Value = .{ .object = answer.content orelse .empty };
+                // The decoder takes more than the schema does: a number for
+                // an enum, a string for a number.
+                if (!try fits(ctx.arena, comptime schema_gen.of(T), content))
+                    return ctx.reject(.invalid_params, mismatch);
+                return .{ .accept = try decodeArgs(T, ctx.request, content, mismatch) };
+            },
         };
     }
 
@@ -819,6 +827,22 @@ fn protocolFailure(req: *mcp.Request, ctx: *Context, err: anyerror) error{ Rejec
     else
         try std.fmt.allocPrint(req.arena, "failed: {s}", .{@errorName(err)});
     return req.reject(.internal_error, message);
+}
+
+/// Whether `content` is valid against `form`, a schema from `schema_gen`.
+/// Only running out of memory is an error, so that callers with explicit
+/// error sets do not inherit the validator's.
+fn fits(arena: Allocator, form: []const u8, content: json.Value) Allocator.Error!bool {
+    const parsed = json.parseFromSliceLeaky(json.Value, arena, form, .{}) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        else => unreachable, // generated from a type
+    };
+    const failure = mcp.json_schema.validate(arena, parsed, content, .{}) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        // Nested too deeply, or a form this validator cannot apply.
+        else => return false,
+    };
+    return failure == null;
 }
 
 /// Decodes `value` (a JSON object, or absent) into `Args`, already checked

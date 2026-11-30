@@ -710,7 +710,8 @@ const Counter = struct {
         return .{ .n = if (args.op == .to) args.op.to else 0 };
     }
 
-    pub fn ask(ctx: *fastmzp.Context) !Form {
+    /// The error set is explicit: `elicit` may add nothing to it.
+    pub fn ask(ctx: *fastmzp.Context) error{ OutOfMemory, InputRequired, Rejected, ToolFailed }!Form {
         return switch (try ctx.elicit("form", Form, "?")) {
             .accept => |form| form,
             .decline, .cancel => ctx.fail("no", .{}),
@@ -754,4 +755,20 @@ test "a number one past an integer's range is invalid params, not a crash" {
     try testing.expectEqual(@as(i64, -32602), (try h.client.request(a, "counter/apply", op)).failure.code);
     const lowest = try exactly(a, "{\"n\":-9223372036854775808.0}");
     try testing.expectEqual(@as(i64, std.math.minInt(i64)), (try h.client.request(a, "counter/set", lowest)).result.get("n").?.integer);
+}
+
+test "elicit: an answer outside the form is invalid params" {
+    var app: Counter = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(CounterServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    inline for (.{ "{\"n\":\"5\"}", "{\"n\":5,\"color\":0}", "{\"n\":5,\"other\":1}", "{}" }) |content|
+        try testing.expectEqual(@as(i64, -32602), (try answerForm(&h, a, content)).failure.code);
+    const ok = (try answerForm(&h, a, "{\"n\":5.0,\"color\":\"green\"}")).result.get("structuredContent").?.object;
+    try testing.expectEqual(@as(i64, 5), ok.get("n").?.integer);
+    try testing.expectEqualStrings("green", ok.get("color").?.string);
 }
