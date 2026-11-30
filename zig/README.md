@@ -106,5 +106,5 @@ zig build test --summary all
 zig build example -- --stdio
 ```
 
-zig `0.17.0`. depends on a sibling checkout of `mcp` (`../mcp`) until it is
-published.
+zig `0.17.1`. `mcp` is pinned by URL and hash in `build.zig.zon`; to work on
+both at once, build with `zig build --fork=../mcp`.
