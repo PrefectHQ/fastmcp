@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Build the pinned hegel-campaign runner and run it against this repo's manifest.
+#   scripts/campaign list
+#   scripts/campaign run smoke --out /tmp/smoke
+#   scripts/campaign calibrate calibration --out /tmp/calibration
+#   scripts/campaign replay /tmp/calibration/replay-0.json --out /tmp/replay
+set -euo pipefail
+cd "$(dirname "$0")/.."
+manifest=pbt/campaigns.zon
+zig build install-campaign -Dhegel
+case "${1:---help}" in
+    list|run|calibrate)
+        action="$1"
+        shift
+        exec zig-out/bin/hegel-campaign "$action" "$manifest" "$@"
+        ;;
+    *) exec zig-out/bin/hegel-campaign "$@" ;;
+esac
