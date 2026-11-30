@@ -433,10 +433,8 @@ fn elicitAnswers(_: void, case: *TestCase) anyerror!void {
     var h: fastmzp.testing.Harness(Server) = undefined;
     try h.start(std.testing.io, gpa, &app);
     defer h.stop();
-    var content = try draw(Form, case, arena);
+    const content = try draw(Form, case, arena);
     if (content != .object) return error.Reject;
-    // Members the form does not have are ignored, by `decodeArgs`' choice.
-    _ = content.object.swapRemove("unknown");
     case.note("form answer {s}", .{try json.Stringify.valueAlloc(arena, content, .{})});
     var answer: json.ObjectMap = .empty;
     try answer.put(arena, "action", .{ .string = "accept" });
