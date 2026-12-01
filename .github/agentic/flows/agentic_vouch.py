@@ -232,7 +232,7 @@ class Graph:
             ),
             key=lambda row: TIERS.index(row["tier"]),
         )
-        ends = [current[by].get("expiresAt") for by in vouched]
+        ends = [str(current[by].get("expiresAt") or "") for by in vouched]
         return {
             "login": person.login,
             "standing": standing,
