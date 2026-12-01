@@ -119,9 +119,9 @@ def load_secrets() -> None:
         )
         if response.status_code >= 400:
             if name in OPTIONAL:
-                log.warning("%s not set yet", SECRETS[name])
+                log.warning("sign-in isn't set up yet; open /setup")
                 continue
-            raise RuntimeError(f"can't read secret {SECRETS[name]}")
+            raise RuntimeError(f"can't read the secret for {name}")
         data = response.json()["payload"]["data"]
         os.environ[name] = base64.b64decode(data).decode().strip()
 
