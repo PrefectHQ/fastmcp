@@ -536,6 +536,8 @@ If a backend depended on Python list strings for non-empty string arrays, adapt 
 
 ### JSON Request Bodies
 
+When an object body declares named properties and explicitly allows extra ones with `additionalProperties`, pass both as top-level tool arguments. For example, if `PUT /settings` declares `name` and accepts string-valued extras, calling the tool with `{"name": "build", "team": "infra", "region": "east"}` sends that entire JSON object to the API. Declared path, query, header, and cookie parameters go to their respective HTTP locations. FastMCP checks extension names and values against the request body schema, including the selected `oneOf` branch. If an extension fails validation, the tool returns an error before sending an HTTP request.
+
 Dictionary bodies without named properties use one tool argument containing the entire dictionary. For a dictionary schema titled `Labels`, calling the tool with `{"labels": {"team": "infra"}}` sends `{"team": "infra"}` to the API. Schemas without a title use the argument name `body`.
 
 When a whole-body JSON schema accepts `null`, passing `{"body": null}` sends the JSON document `null` with the declared JSON Content-Type. Omitting an optional whole-body argument sends no request body.

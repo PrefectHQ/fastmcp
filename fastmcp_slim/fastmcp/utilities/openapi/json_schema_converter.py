@@ -34,6 +34,8 @@ _EXCLUSIVE_BOUNDS = {
 # Fields that should be recursively processed
 RECURSIVE_FIELDS = {
     "properties": dict,
+    "patternProperties": dict,
+    "propertyNames": dict,
     "$defs": dict,
     "$definitions": dict,
     "items": dict,
@@ -134,7 +136,12 @@ def convert_openapi_schema_to_json_schema(
     for field_name, field_type in RECURSIVE_FIELDS.items():
         if field_name in result:
             if field_type is dict and isinstance(result[field_name], dict):
-                if field_name in ("properties", "$defs", "$definitions"):
+                if field_name in (
+                    "properties",
+                    "patternProperties",
+                    "$defs",
+                    "$definitions",
+                ):
                     # Handle maps of schemas (properties, $defs, $definitions)
                     result[field_name] = {
                         name: convert_openapi_schema_to_json_schema(
@@ -267,7 +274,12 @@ def _needs_recursive_processing(
     for field_name, field_type in RECURSIVE_FIELDS.items():
         if field_name in schema:
             if field_type is dict and isinstance(schema[field_name], dict):
-                if field_name in ("properties", "$defs", "$definitions"):
+                if field_name in (
+                    "properties",
+                    "patternProperties",
+                    "$defs",
+                    "$definitions",
+                ):
                     # Check if any schema in the map needs conversion
                     for sub_schema in schema[field_name].values():
                         if isinstance(sub_schema, dict):
