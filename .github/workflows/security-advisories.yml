@@ -1,0 +1,98 @@
+name: Security advisories
+
+# Ties advisory publishing to releases, so a fix can't ship while its advisory
+# stays unpublished. See scripts/security_advisories.py for how an advisory is
+# matched to a release.
+#
+# - A draft release is created: privately list the advisories that ship with it.
+# - The release reaches PyPI: publish those advisories (patched version, CVE
+#   request when above low). Only when the repository variable
+#   PUBLISH_ADVISORIES_ON_RELEASE is "true"; otherwise report what would happen.
+# - Daily: report advisories whose fix already shipped, and reports left in
+#   triage.
+#
+# Logs on this repository are public, so the script logs only counts; details
+# go to SECURITY_SLACK_WEBHOOK. Both secrets live in the `security-advisories`
+# environment: FASTMCP_ADVISORY_TOKEN (repository security advisories: read and
+# write) and SECURITY_SLACK_WEBHOOK.
+
+on:
+  release:
+    types: [created]
+  workflow_run:
+    workflows: ["Publish fastmcp to PyPI"]
+    types: [completed]
+  schedule:
+    - cron: "17 13 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: security-advisories
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.event_name == 'release' && github.event.release.draft
+    runs-on: ubuntu-latest
+    environment: security-advisories
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: List advisories that ship with this release
+        env:
+          GH_TOKEN: ${{ secrets.FASTMCP_ADVISORY_TOKEN }}
+          SECURITY_SLACK_WEBHOOK: ${{ secrets.SECURITY_SLACK_WEBHOOK }}
+          TARGET: ${{ github.event.release.target_commitish }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          git fetch --tags origin
+          REF=$(git rev-parse --verify "$TARGET^{commit}" 2>/dev/null || git rev-parse "origin/$TARGET")
+          python3 scripts/security_advisories.py preview "$REF" "$TAG"
+
+  publish:
+    if: >-
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'release'
+    runs-on: ubuntu-latest
+    environment: security-advisories
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Publish advisories fixed in this release
+        env:
+          GH_TOKEN: ${{ secrets.FASTMCP_ADVISORY_TOKEN }}
+          SECURITY_SLACK_WEBHOOK: ${{ secrets.SECURITY_SLACK_WEBHOOK }}
+          APPLY: ${{ vars.PUBLISH_ADVISORIES_ON_RELEASE == 'true' && '--apply' || '' }}
+        run: |
+          git fetch --tags origin
+          TAG=$(git describe --tags --exact-match HEAD)
+          python3 scripts/security_advisories.py publish "$TAG" $APPLY
+
+  audit:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: security-advisories
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Report overdue advisories and stale reports
+        env:
+          GH_TOKEN: ${{ secrets.FASTMCP_ADVISORY_TOKEN }}
+          SECURITY_SLACK_WEBHOOK: ${{ secrets.SECURITY_SLACK_WEBHOOK }}
+        run: |
+          git fetch --tags origin
+          python3 scripts/security_advisories.py audit

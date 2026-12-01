@@ -178,6 +178,18 @@ item is waiting, along with one line on what approving it does.
    Confirm each package with `curl -fsS https://pypi.org/pypi/<pkg>/<new>/json | jq .info.version`;
    the unversioned endpoint lags a few minutes.
 
+   **Security advisories ship with the release.** When the draft release is created,
+   the `Security advisories` workflow privately sends the maintainer the list of
+   unpublished advisories whose fix is in it: an advisory counts when its description
+   links the fix PR and that PR's merge commit is in the release, or when its `fastmcp`
+   patched version is this version. After `fastmcp` reaches PyPI, the same workflow
+   fills in the patched version, requests a CVE for anything above low, and publishes
+   each of those advisories (or only reports them, while the repository variable
+   `PUBLISH_ADVISORIES_ON_RELEASE` is not `true`). If the private list names an
+   advisory that should wait, remove the fix PR link from its description before
+   publishing the release. Never put an unpublished advisory's id or details in the
+   release notes, a PR, or a log.
+
 8. **Publish docs** (eligible stable releases from the default-branch lineage only;
    maintenance releases leave gofastmcp.com/docs on the current major). After a
    successful eligible `fastmcp` run, its last job has opened
@@ -280,6 +292,9 @@ connections instead of raising.
   edit the maintenance branch's own `docs/changelog.mdx`.
 
 ## Check before finishing
+
+The `Security advisories` run for this release succeeded, and every advisory on its
+private list is published (or was deliberately held back).
 
 Each of these prints a count above zero:
 `curl -fsS https://pypi.org/pypi/fastmcp/<new>/json | grep -c '"version"'`,

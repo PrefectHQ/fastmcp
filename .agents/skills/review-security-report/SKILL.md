@@ -93,3 +93,12 @@ realistic impact, and one disposition:
 Separately recommend any documentation or warning clarification warranted by the investigation.
 
 When rejecting a report, acknowledge any valid reproduction and explain the decisive precondition.
+
+## Keep the advisory as the record
+
+Every accepted report needs a draft GitHub security advisory before fix work starts, even
+when the fix goes in as an ordinary public PR. A report that arrived another way (Slack,
+email, an audit) gets an advisory filed by a maintainer. Once the fix PR exists, add its full
+URL (`https://github.com/PrefectHQ/fastmcp/pull/N`) to the advisory description: that link is
+how the release workflow knows to publish the advisory when the fix ships. Keep the public PR
+title and body plain, with no advisory id and no description of the vulnerability.
