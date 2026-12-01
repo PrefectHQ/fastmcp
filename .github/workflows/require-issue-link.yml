@@ -10,14 +10,14 @@
 # Adapted from langchain-ai/langchain's require_issue_link.yml. Differences:
 #   - Self-contained: it does NOT depend on a separate labeler workflow
 #     applying an "external" label first, so it can run on `opened`.
-#   - "External" is determined authoritatively, in-script, by asking the
-#     API whether the PR author is a repository collaborator. That covers
-#     maintainers, PrefectHQ org members (who get access through the org's
-#     base permission or a team) and invited outside collaborators, whether
-#     or not their org membership is public. Two other signals look usable
-#     but are not: the payload's author_association reports NONE for a
-#     private org member, and the permission-level endpoint reports "read"
-#     for everyone because the repository is public.
+#   - "External" is determined authoritatively, in-script: an author is
+#     exempt if they are a repository collaborator or a PrefectHQ org
+#     member. Org membership is read with a token from the triage GitHub
+#     App, which has read-only org Members permission, because no signal
+#     visible to GITHUB_TOKEN covers private members: author_association
+#     reports NONE for them, the permission-level endpoint reports "read"
+#     for everyone on a public repository, and the collaborator check
+#     answers 404 for them.
 #   - The enforcement path is a single github-script step (the upstream
 #     version is split across four, forcing the label/comment/reopen helpers
 #     to be duplicated per scope).
@@ -87,9 +87,26 @@ jobs:
       issues: write
       pull-requests: write
 
+    env:
+      HAS_ORG_APP: ${{ secrets.FASTMCP_TRIAGE_APP_ID != '' }}
+
     steps:
+      # A token that can see private org members. It only reads membership;
+      # nothing in this job checks out or runs PR code.
+      - name: Mint org membership token
+        id: org-token
+        if: env.HAS_ORG_APP == 'true'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        with:
+          app-id: ${{ secrets.FASTMCP_TRIAGE_APP_ID }}
+          private-key: ${{ secrets.FASTMCP_TRIAGE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-members: read
+
       - name: Enforce issue link
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ORG_MEMBERS_TOKEN: ${{ steps.org-token.outputs.token }}
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -141,14 +158,11 @@ jobs:
               }
             }
 
-            // PR authors with any access to this repository are exempt:
-            // maintainers, PrefectHQ org members and invited collaborators.
-            // checkCollaborator answers 204 for all of them, including org
-            // members whose membership is private, and 404 for everyone
-            // else. Neither author_association (NONE for a private member)
-            // nor the permission level ("read" for everyone on a public
-            // repository) can tell an org member from an outside author.
-            // Errors other than 404 throw, as in hasWriteAccess.
+            // PR authors who are repository collaborators or PrefectHQ org
+            // members are exempt. The collaborator check covers maintainers
+            // and invited collaborators; it answers 404 for private org
+            // members, so isOrgMember asks the org with the triage app's
+            // token. Errors other than 404 throw, as in hasWriteAccess.
             async function isCollaborator(username) {
               if (!username) throw new Error('No username — cannot check collaborator status');
               try {
@@ -162,6 +176,35 @@ jobs:
                 }
                 throw new Error(
                   `Collaborator check failed for ${username} (HTTP ${e.status ?? 'unknown'}): ${e.message}`,
+                );
+              }
+            }
+
+            async function isOrgMember(username) {
+              const token = process.env.ORG_MEMBERS_TOKEN;
+              if (!token) {
+                console.log('No org membership token — skipping the org member check');
+                return false;
+              }
+              try {
+                // The mint step asks for members: read, so the app sees
+                // private members and answers 204 or 404 directly.
+                const response = await getOctokit(token).request(
+                  'GET /orgs/{org}/members/{username}',
+                  { org: owner, username },
+                );
+                if (response.status !== 204) {
+                  throw Object.assign(new Error(`unexpected ${response.status}`), { status: response.status });
+                }
+                console.log(`${username} is a ${owner} org member`);
+                return true;
+              } catch (e) {
+                if (e.status === 404) {
+                  console.log(`${username} is not a ${owner} org member`);
+                  return false;
+                }
+                throw new Error(
+                  `Org membership check failed for ${username} (HTTP ${e.status ?? 'unknown'}): ${e.message}`,
                 );
               }
             }
@@ -258,9 +301,9 @@ jobs:
               });
             }
 
-            // ── PRs by repository collaborators are exempt entirely ────────
-            if (await isCollaborator(pr.user.login)) {
-              console.log(`PR author ${pr.user.login} is a collaborator — exempt`);
+            // ── PRs by collaborators and org members are exempt entirely ───
+            if ((await isCollaborator(pr.user.login)) || (await isOrgMember(pr.user.login))) {
+              console.log(`PR author ${pr.user.login} is a collaborator or org member — exempt`);
               await clearEnforcement();
               return;
             }

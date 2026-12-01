@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 import yaml
 workflow = yaml.safe_load(Path('.github/workflows/require-issue-link.yml').read_text())
-print(json.dumps({name: job['steps'][0]['with']['script'] for name, job in workflow['jobs'].items()}))
+print(json.dumps({name: next(step['with']['script'] for step in job['steps'] if 'script' in step.get('with', {})) for name, job in workflow['jobs'].items()}))
 `,
     ],
     { cwd: repoRoot, encoding: "utf8" },
@@ -65,7 +65,7 @@ async function run(job, options = {}) {
               status: options.collaboratorError,
             });
           }
-          if (options.maintainer || options.member) return { status: 204 };
+          if (options.maintainer || options.collaborator) return { status: 204 };
           throw Object.assign(new Error("Not Found"), { status: 404 });
         },
       },
@@ -116,12 +116,30 @@ async function run(job, options = {}) {
     warning: () => {},
   };
   process.env.ENFORCE_ISSUE_LINK = options.dryRun ? "false" : "true";
-  await new AsyncFunction("github", "context", "core", "console", scripts[job])(
-    github,
-    context,
-    core,
-    { log() {} },
-  );
+  if (options.noOrgToken) delete process.env.ORG_MEMBERS_TOKEN;
+  else process.env.ORG_MEMBERS_TOKEN = "org-token";
+  // The org membership check: 204 for a member (public or private), 404
+  // for anyone else.
+  const getOctokit = () => ({
+    request: async () => {
+      if (options.orgStatus) {
+        if (options.orgStatus >= 400) {
+          throw Object.assign(new Error("boom"), { status: options.orgStatus });
+        }
+        return { status: options.orgStatus };
+      }
+      if (options.member) return { status: 204 };
+      throw Object.assign(new Error("Not Found"), { status: 404 });
+    },
+  });
+  await new AsyncFunction(
+    "github",
+    "context",
+    "core",
+    "console",
+    "getOctokit",
+    scripts[job],
+  )(github, context, core, { log() {} }, getOctokit);
   return { calls, failures };
 }
 const check = "check-issue-link";
@@ -153,6 +171,7 @@ for (const options of [
   { assigned: true },
   { welcome: true },
   { maintainer: true },
+  { collaborator: true },
   { member: true },
 ]) {
   test(`eligible PR clears enforcement: ${JSON.stringify(options)}`, async () => {
@@ -177,6 +196,17 @@ test("an org member's gate-closed PR reopens on its next event", async () => {
     "open",
   );
 });
+
+test("without the org token an org member is gated like anyone else", async () => {
+  const result = await run(check, { member: true, noOrgToken: true });
+  assert.equal(result.failures.length, 1);
+});
+
+for (const orgStatus of [302, 502]) {
+  test(`org check answering ${orgStatus} leaves the PR untouched`, async () => {
+    await assert.rejects(run(check, { orgStatus }), new RegExp(`HTTP ${orgStatus}`));
+  });
+}
 
 test("a failed collaborator check leaves the PR untouched", async () => {
   await assert.rejects(run(check, { collaboratorError: 502 }), /HTTP 502/);
