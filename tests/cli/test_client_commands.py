@@ -280,6 +280,32 @@ class TestParseToolArguments:
             "label": '{"x": 1}',
         }
 
+    def test_local_refs_resolve_against_the_whole_input_schema(self):
+        """Refs are resolved before nullability and union checks, through union
+        branches, and for pointers outside ``$defs``."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "count": {"anyOf": [{"$ref": "#/$defs/Count"}, {"type": "null"}]},
+                "pet": {"$ref": "#/$defs/Pet"},
+                "template": {"type": "object"},
+                "copy": {"$ref": "#/properties/template"},
+            },
+            "$defs": {
+                "Count": {"type": "integer"},
+                "Pet": {"oneOf": [{"$ref": "#/$defs/Cat"}, {"$ref": "#/$defs/Dog"}]},
+                "Cat": {"type": "object", "properties": {"lives": {"type": "integer"}}},
+                "Dog": {"type": "object", "properties": {"good": {"type": "boolean"}}},
+            },
+        }
+
+        result = parse_tool_arguments(
+            ("count=null", 'pet={"good": true}', 'copy={"a": 1}'), None, schema
+        )
+
+        assert result == {"count": None, "pet": {"good": True}, "copy": {"a": 1}}
+        assert parse_tool_arguments(("count=3",), None, schema) == {"count": 3}
+
     def test_value_containing_equals(self):
         result = parse_tool_arguments(("query=a=b=c",), None, self.SCHEMA)
         assert result == {"query": "a=b=c"}
