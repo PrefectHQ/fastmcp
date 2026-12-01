@@ -4,7 +4,9 @@ import re
 from collections import Counter
 from typing import Any
 
-from fastmcp.utilities.json_schema import ref_target_name
+import jsonschema_rs
+
+from fastmcp.utilities.json_schema import compress_schema, ref_target_name
 from fastmcp.utilities.logging import get_logger
 
 from .json_schema_converter import (
@@ -586,9 +588,114 @@ def _flatten_discriminator_definitions(
     return flattened
 
 
+_BODY_RULE_KEYS = (
+    "additionalProperties",
+    "patternProperties",
+    "propertyNames",
+    "allOf",
+    "oneOf",
+    "anyOf",
+)
+
+
+def _flat_body_rules(
+    members: list[JsonSchema],
+    parameter_map: dict[str, dict[str, str]],
+    definitions: dict[str, Any],
+    *,
+    required: bool,
+) -> JsonSchema:
+    """Project object-level rules onto the flattened tool arguments.
+
+    Each alternative evaluates the same body, including the fields that select
+    its variant. HTTP parameters are never additional properties of that body.
+    """
+    http_properties = {
+        name: {}
+        for name, mapping in parameter_map.items()
+        if mapping["location"] != "body"
+    }
+    explicit = False
+
+    def project(member: JsonSchema, active: frozenset[int]) -> JsonSchema:
+        nonlocal explicit
+        explicit |= "additionalProperties" in member
+        rule = member.copy()
+        if http_properties:
+            rule["properties"] = {
+                **http_properties,
+                **rule.get("properties", {}),
+            }
+            if "propertyNames" in rule:
+                rule["propertyNames"] = {
+                    "anyOf": [{"enum": list(http_properties)}, rule["propertyNames"]]
+                }
+            if patterns := rule.get("patternProperties"):
+                projected = {}
+                for pattern, value in patterns.items():
+                    matcher = jsonschema_rs.Draft202012Validator(
+                        {"pattern": pattern}, offline=True
+                    )
+                    excluded = [
+                        re.sub(r"([\\.^$|?*+()\[\]{}])", r"\\\1", name)
+                        for name in http_properties
+                        if matcher.is_valid(name)
+                    ]
+                    if excluded:
+                        pattern = rf"^(?!(?:{'|'.join(excluded)})(?![\s\S]))[\s\S]*?(?:{pattern})"
+                    projected[pattern] = value
+                rule["patternProperties"] = projected
+        for key in ("oneOf", "anyOf"):
+            if key in member:
+                variants = []
+                for variant in member[key]:
+                    if not isinstance(variant, dict):
+                        variants.append(variant)
+                        continue
+                    parts = [
+                        project(part, active | {id(part)})
+                        if id(part) not in active
+                        else part
+                        for part in _allof_members(variant, definitions)
+                    ]
+                    variants.append(parts[0] if len(parts) == 1 else {"allOf": parts})
+                rule[key] = variants
+        return rule
+
+    rules = []
+    for member in members:
+        if any(key in member for key in _BODY_RULE_KEYS):
+            rule = project(member, frozenset({id(member)}))
+            rules.append(
+                {
+                    key: rule[key]
+                    for key in ("properties", "required", *_BODY_RULE_KEYS)
+                    if key in rule
+                }
+            )
+    if not explicit:
+        return {}
+    result = rules[0] if len(members) == 1 else {"allOf": rules}
+    if not required and (
+        result.get("required") or result.keys() & {"allOf", "oneOf", "anyOf"}
+    ):
+        # A query-only call omits the optional body. A supplied body must
+        # still satisfy the constraints (including required variant tags).
+        empty = {
+            "properties": http_properties,
+            "additionalProperties": False,
+        }
+        result = {"anyOf": [empty, result]}
+    result.pop("properties", None)  # Already declared on the flat tool.
+    result.pop("required", None)
+    return {"additionalProperties": True, **result}
+
+
 def _combine_schemas_and_map_params(
     route: HTTPRoute,
     convert_refs: bool = True,
+    *,
+    prepare_body: bool = False,
 ) -> tuple[dict[str, Any], dict[str, dict[str, str]]]:
     """
     Combines parameter and request body schemas into a single schema.
@@ -597,6 +704,8 @@ def _combine_schemas_and_map_params(
 
     Args:
         route: HTTPRoute object
+        prepare_body: Store the normalized body on a manually prepared route
+            so the director can distinguish flattened and whole-body arguments.
 
     Returns:
         Tuple of (combined schema dictionary, parameter mapping)
@@ -616,6 +725,7 @@ def _combine_schemas_and_map_params(
     body_schema: dict[str, Any] = {}
     body_props: dict[str, Any] = {}
     body_defs: dict[str, Any] = {}
+    body_members: list[JsonSchema] = []
 
     for param in route.parameters:
         param_names_by_location[param.location].add(param.name)
@@ -630,6 +740,9 @@ def _combine_schemas_and_map_params(
             )
         else:
             body_schema = route.request_body.content_schema[content_type]
+        if prepare_body:
+            route.request_body.content_schema[content_type] = body_schema
+        body_members = [body_schema]
         # The body schema's own $defs resolve its #/$defs/... references
         # alongside the component schemas, so refs inside them are rewritten
         # to #/$defs/... as well.
@@ -657,7 +770,8 @@ def _combine_schemas_and_map_params(
             merged_props = {}
             merged_required = []
 
-            for sub_schema in _allof_members(body_schema, route.request_schemas):
+            body_members = _allof_members(body_schema, route.request_schemas)
+            for sub_schema in body_members:
                 # Merge properties
                 for prop_name, prop_schema in sub_schema.get("properties", {}).items():
                     if (
@@ -821,11 +935,19 @@ def _combine_schemas_and_map_params(
                 "openapi_name": body_param_name,
             }
 
-    result = {
+    result: dict[str, Any] = {
         "type": "object",
         "properties": properties,
         "required": required,
     }
+    if body_props:
+        rules = _flat_body_rules(
+            body_members,
+            parameter_map,
+            {**route.request_schemas, **body_defs},
+            required=bool(route.request_body and route.request_body.required),
+        )
+        result.update(_replace_ref_with_defs(rules) if convert_refs else rules)
     # Add schema definitions if available
     schema_defs = _flatten_discriminator_definitions(
         {**route.request_schemas, **body_defs}
@@ -857,8 +979,8 @@ def _combine_schemas_and_map_params(
                     for item in value:
                         find_refs_in_value(item)
 
-            # Find refs in properties
-            find_refs_in_value(properties)
+            # Additional properties can be the only reference to a definition.
+            find_refs_in_value(result)
 
             # Collect transitive dependencies
             if used_refs:
@@ -922,7 +1044,7 @@ def _convert_input_schema(
         if name not in body_property_names or name in body["properties"]
     }
     result: dict[str, Any] = {
-        "type": "object",
+        **schema,
         "properties": converted,
         "required": [
             name
@@ -930,8 +1052,34 @@ def _convert_input_schema(
             if name not in body_property_names or name in body.get("required", [])
         ],
     }
+    rules = {key: schema[key] for key in _BODY_RULE_KEYS if key in schema}
+    if rules:
+        rules = convert_openapi_schema_to_json_schema(
+            rules,
+            openapi_version,
+            remove_read_only=True,
+            convert_one_of_to_any_of=False,
+            definitions=definitions,
+        )
+        result.update(rules)
     if definitions is not None:
-        result["$defs"] = {name: convert(d) for name, d in definitions.items()}
+        # Only definitions reached by the extra-field rules need exact oneOf
+        # semantics. Other tool inputs retain their usual union conversion.
+        exact_defs = (
+            compress_schema({"$defs": definitions, **rules}).get("$defs", {})
+            if rules
+            else {}
+        )
+        result["$defs"] = {
+            name: convert_openapi_schema_to_json_schema(
+                definition,
+                openapi_version,
+                remove_read_only=True,
+                convert_one_of_to_any_of=name not in exact_defs,
+                definitions=definitions,
+            )
+            for name, definition in definitions.items()
+        }
     return result
 
 

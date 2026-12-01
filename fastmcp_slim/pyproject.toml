@@ -103,6 +103,7 @@ server = [
     "jsonref>=1.1.0",
     "jsonschema>=4.20.0",
     "jsonschema-path>=0.3.4",
+    "jsonschema-rs>=0.63.1",
     "joserfc>=1.7.6",
     "openapi-pydantic>=0.6.0",
     "packaging>=24.0",

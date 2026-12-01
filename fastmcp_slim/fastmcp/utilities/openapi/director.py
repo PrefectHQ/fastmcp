@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 from urllib.parse import quote, unquote
 
 import httpx2
+import jsonschema_rs
 from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
 from jsonschema_path import SchemaPath
@@ -208,6 +209,16 @@ def _build_form_urlencoded_data(
         content_type = encoding.get(name, {}).get("contentType")
         if content_type is not None:
             json_encode = _is_json_media_type(content_type)
+        elif name not in properties and (
+            isinstance(value, dict)
+            or (
+                isinstance(value, list)
+                and any(isinstance(item, dict) for item in value)
+            )
+        ):
+            # An additional field can be defined only by a matching variant
+            # or pattern. Its structured value still defaults to JSON.
+            json_encode = True
         else:
             prop_schema = properties.get(name, additional_properties or {})
             json_encode = (
@@ -250,10 +261,8 @@ def _required_json_object_without_properties(route: HTTPRoute) -> bool:
     )
 
 
-def _prepare_parameter_map(
-    route: HTTPRoute,
-) -> tuple[HTTPRoute, dict[str, dict[str, str]]]:
-    """Return the route's parameter map, building it if the route lacks one.
+def _prepare_route(route: HTTPRoute) -> HTTPRoute:
+    """Return the route with its parameter map and normalized body input schema.
 
     Routes from the OpenAPI parser carry a precomputed map. Routes constructed
     directly may declare parameters or a request body without one; those get
@@ -263,25 +272,48 @@ def _prepare_parameter_map(
     empty map for a route with no parameters and no request body is already
     complete.
     """
-    if route.parameter_map or not (route.parameters or route.request_body):
-        return route, route.parameter_map
+    if not (route.parameters or route.request_body) or (
+        route.parameter_map and (route.flat_param_schema or not route.request_body)
+    ):
+        return route
 
     request_body = (
         route.request_body.model_copy(deep=True) if route.request_body else None
     )
     prepared = route.model_copy(update={"request_body": request_body})
-    _, parameter_map = _combine_schemas_and_map_params(prepared, convert_refs=False)
-    for param in route.parameters:
-        parameter_map.setdefault(
-            f"{param.name}__{param.location}",
-            {"location": param.location, "openapi_name": param.name},
+    prepared.flat_param_schema, parameter_map = _combine_schemas_and_map_params(
+        prepared, prepare_body=True
+    )
+    if not route.parameter_map:
+        for param in route.parameters:
+            parameter_map.setdefault(
+                f"{param.name}__{param.location}",
+                {"location": param.location, "openapi_name": param.name},
+            )
+        prepared.parameter_map = parameter_map
+    return prepared
+
+
+def _allows_additional_property(route: HTTPRoute, name: str) -> bool:
+    """Whether the flattened body explicitly permits this name."""
+    schema = route.flat_param_schema
+    if not route.request_body or "additionalProperties" not in schema:
+        return False
+    return all(
+        rule.get("additionalProperties") is not False
+        or any(
+            jsonschema_rs.Draft202012Validator(
+                {"pattern": pattern}, offline=True
+            ).is_valid(name)
+            for pattern in rule.get("patternProperties", {})
         )
-    return prepared, parameter_map
+        for rule in (schema, *schema.get("allOf", ()))
+        if isinstance(rule, dict)
+    )
 
 
 def _missing_path_arguments(
     route: HTTPRoute,
-    parameter_map: dict[str, dict[str, str]],
     arguments: dict[str, Any],
 ) -> list[str]:
     """Name the arguments for declared path parameters that have no value.
@@ -294,7 +326,7 @@ def _missing_path_arguments(
     """
     template_names = set(_PATH_TEMPLATE_PARAM.findall(route.path))
     aliases: dict[str, list[str]] = {}
-    for arg_name, mapping in parameter_map.items():
+    for arg_name, mapping in route.parameter_map.items():
         if mapping["location"] == "path":
             aliases.setdefault(mapping["openapi_name"], []).append(arg_name)
     missing = []
@@ -529,9 +561,8 @@ class RequestDirector:
         """
         Maps flat arguments back to their OpenAPI locations using the parameter map.
 
-        The parameter map is the only source of argument locations. Arguments
-        that are not in the map are dropped, so a route that declares no
-        parameters and no request body sends none.
+        Mapped parameters go to their declared locations. A flattened object
+        body can also explicitly accept additional properties.
 
         Args:
             route: HTTPRoute with parameter_map containing location mappings
@@ -546,20 +577,25 @@ class RequestDirector:
         cookie_params = {}
         body_props = {}
 
-        route, parameter_map = _prepare_parameter_map(route)
+        route = _prepare_route(route)
+        schema = route.flat_param_schema
+        extra_values: dict[str, Any] = {}
         null_validator: Validator | None = None
-        null_properties: dict[str, Any] = {}
 
         for arg_name, value in flat_args.items():
-            if arg_name not in parameter_map:
+            mapping = route.parameter_map.get(arg_name)
+            if mapping is not None:
+                location = mapping["location"]
+                openapi_name = mapping["openapi_name"]
+            elif _allows_additional_property(route, arg_name):
+                location = "body"
+                openapi_name = arg_name
+                extra_values[arg_name] = value
+            else:
                 logger.warning(
                     f"Argument '{arg_name}' not found in parameter map for {route.operation_id}"
                 )
                 continue
-
-            mapping = parameter_map[arg_name]
-            location = mapping["location"]
-            openapi_name = mapping["openapi_name"]
 
             if value is None:
                 # Only JSON body properties have a null representation. Consult
@@ -573,15 +609,12 @@ class RequestDirector:
                     "+json"
                 ):
                     continue
-                if null_validator is None:
-                    schema = route.flat_param_schema
-                    if not schema:
-                        schema, _ = _combine_schemas_and_map_params(route)
-                    null_validator = Draft202012Validator(schema)
-                    null_properties = schema.get("properties", {})
-                property_schema = null_properties.get(arg_name, False)
-                if not null_validator.evolve(schema=property_schema).is_valid(None):
-                    continue
+                if mapping is not None:
+                    if null_validator is None:
+                        null_validator = Draft202012Validator(schema)
+                    property_schema = schema.get("properties", {}).get(arg_name, False)
+                    if not null_validator.evolve(schema=property_schema).is_valid(None):
+                        continue
 
             if location == "path":
                 path_params[openapi_name] = value
@@ -601,32 +634,47 @@ class RequestDirector:
         # Handle body construction
         body = None
         if body_props:
-            # If we have body properties, construct the body object
+            body = body_props
             if (
-                route.request_body
+                not extra_values
+                and len(body_props) == 1
+                and route.request_body
                 and route.request_body.content_schema
-                and len(route.request_body.content_schema) > 0
             ):
-                content_type = next(iter(route.request_body.content_schema))
-                body_schema = route.request_body.content_schema[content_type]
-
-                # Only named properties are flattened into individual arguments.
-                if (
-                    isinstance(body_schema, dict)
-                    and body_schema.get("properties")
+                body_schema = next(iter(route.request_body.content_schema.values()))
+                if not (
+                    body_schema.get("properties")
                     and _ref_is_mergeable_object(body_schema, route.request_schemas)
                 ):
-                    body = body_props
-                elif len(body_props) == 1:
                     # Free-form objects, arrays, and primitives use a single
                     # argument containing the entire body.
                     body = next(iter(body_props.values()))
-                else:
-                    body = body_props
-            else:
-                body = body_props
         elif _required_json_object_without_properties(route):
             body = {}
+
+        if extra_values or (
+            (body is not None or (route.request_body and route.request_body.required))
+            and schema.keys()
+            & {"allOf", "oneOf", "anyOf", "propertyNames", "patternProperties"}
+        ):
+            # Validate the reconstructed body with its discriminator fields.
+            # Query and other HTTP parameters cannot be required on that object.
+            http_names = {
+                name
+                for name, mapping in route.parameter_map.items()
+                if mapping["location"] != "body"
+            }
+            rules = {
+                **schema,
+                "required": [
+                    name
+                    for name in schema.get("required", ())
+                    if name not in http_names
+                ],
+            }
+            jsonschema_rs.Draft202012Validator(rules, offline=True).validate(
+                {**body_props, **extra_values}
+            )
 
         return path_params, query_params, header_params, cookie_params, body
 

@@ -9,6 +9,7 @@ from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 import httpx2
+import jsonschema_rs
 from mcp_types import ToolAnnotations
 from pydantic.networks import AnyUrl
 
@@ -28,8 +29,9 @@ from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.openapi import HTTPRoute
 from fastmcp.utilities.openapi.director import (
     RequestDirector,
+    _allows_additional_property,
     _missing_path_arguments,
-    _prepare_parameter_map,
+    _prepare_route,
 )
 from fastmcp.utilities.tasks import TaskConfig
 
@@ -268,21 +270,28 @@ class OpenAPITool(Tool):
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         """Execute the HTTP request using RequestDirector."""
-        _, parameter_map = _prepare_parameter_map(self._route)
-        # The director drops arguments outside its parameter map; strict
-        # servers reject them instead, using the same key set.
+        route = _prepare_route(self._route)
+        validate_custom_input = False
         if _strict_input_validation():
-            accepted = {*self.parameters.get("properties", {}), *parameter_map}
-            if unknown := sorted(arguments.keys() - accepted):
+            accepted = {*self.parameters.get("properties", {}), *route.parameter_map}
+            body_extras = {
+                name
+                for name in arguments.keys() - route.parameter_map.keys()
+                if _allows_additional_property(route, name)
+            }
+            if unknown := sorted(arguments.keys() - accepted - body_extras):
                 raise ValidationError(
                     f"Unknown arguments: {', '.join(unknown)}. "
                     f"Accepted: {', '.join(sorted(accepted)) or 'none'}",
                     log_level=logging.WARNING,
                 )
+            validate_custom_input = (
+                bool(body_extras) and self.parameters != route.flat_param_schema
+            )
         # Without a path value there is no URL to send. That is the caller's
         # mistake, so report it the way a function tool reports a missing
         # required argument.
-        if missing := _missing_path_arguments(self._route, parameter_map, arguments):
+        if missing := _missing_path_arguments(route, arguments):
             raise ValidationError(
                 f"Missing required arguments: {', '.join(missing)}",
                 log_level=logging.WARNING,
@@ -290,8 +299,12 @@ class OpenAPITool(Tool):
         # Build the request — errors here are programming/schema issues,
         # not HTTP failures, so we catch them separately.
         try:
+            if validate_custom_input:
+                jsonschema_rs.Draft202012Validator(
+                    self.parameters, offline=True
+                ).validate(arguments)
             base_url = str(self._client.base_url) or "http://localhost"
-            directed_request = self._director.build(self._route, arguments, base_url)
+            directed_request = self._director.build(route, arguments, base_url)
 
             # Rebuild through the configured client so its default headers are
             # merged with the directed headers taking priority.
@@ -307,6 +320,12 @@ class OpenAPITool(Tool):
             )
 
             _forward_client_headers(request, self._forward_client_headers)
+        except jsonschema_rs.ValidationError as e:
+            path = ".".join(str(part) for part in e.instance_path) or "(request body)"
+            raise ValidationError(
+                f"Invalid argument {path}: {e.message}",
+                log_level=logging.WARNING,
+            ) from e
         except Exception as e:
             raise ValueError(
                 f"Error building request for {self._route.method.upper()} "
