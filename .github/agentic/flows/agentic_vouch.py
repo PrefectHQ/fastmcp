@@ -9,7 +9,8 @@ Two record kinds, both append-only with TID keys, so every reversal stays:
 
 - `io.prefect.fastmcp.contributors.vouch`: subject (GitHub id and login), kind
   (vouch, denounce, or retract to withdraw an earlier edge), by (a maintainer's
-  login, or "triage"), reason, evidence, createdAt. The newest record per
+  login, or "triage"), reason, evidence, createdAt, and an optional expiresAt
+  after which a maintainer's vouch no longer counts. The newest record per
   (by, subject) is that edge's current state. Same fields as tangled's record
   plus `by`, so the vouch half can be published later as a plain copy.
 - `io.prefect.fastmcp.contributors.affiliation`: subject, org, source (a public
@@ -100,6 +101,7 @@ def vouch_record(
     reason: str = "",
     evidence: Iterable[int] = (),
     merged: Iterable[int] | None = None,
+    expires: datetime | None = None,
 ) -> dict:
     numbers = sorted(set(evidence))
     record = {
@@ -112,6 +114,10 @@ def vouch_record(
     }
     if reason:
         record["reason"] = reason[:MAX_REASON]
+    if expires is not None:
+        if expires <= now:
+            raise ValueError("a vouch can't expire before it is made")
+        record["expiresAt"] = stamp(expires)
     if merged is not None:
         # Every merged PR counted so far, so a late or out-of-order merge is
         # still told apart from one already counted. Private; dropped on export.
@@ -193,21 +199,24 @@ class Graph:
             return None
         return max(_parse(r["observedAt"]) for r in person.affiliations.values())
 
-    def standing(self, login: str, orgs: Mapping[str, str] | None = None) -> dict:
+    def standing(
+        self,
+        login: str,
+        orgs: Mapping[str, str] | None = None,
+        now: datetime | None = None,
+    ) -> dict:
         """What the graph says about `login`, for an agent or a maintainer.
 
         denounced: a maintainer's current edge is a denounce; it outweighs any
         vouch. vouched: some current edge is a vouch. unknown: nothing current.
+        A vouch past its expiresAt is not current. `until` is when the last
+        current vouch runs out, or None when one of them never does.
         Write access is not stored here; callers check it live.
         """
         person = self.find(login)
         if person is None:
             return {"login": login, "standing": "unknown", "vouched_by": [], "orgs": []}
-        current = {
-            by: edge
-            for by, edge in person.edges.items()
-            if edge["kind"] not in ("retract", "hold")
-        }
+        current = current_edges(person, now or datetime.now(UTC))
         denounced = [by for by, e in current.items() if e["kind"] == "denounce"]
         vouched = [by for by, e in current.items() if e["kind"] == "vouch"]
         standing = "denounced" if denounced else "vouched" if vouched else "unknown"
@@ -223,9 +232,11 @@ class Graph:
             ),
             key=lambda row: TIERS.index(row["tier"]),
         )
+        ends = [current[by].get("expiresAt") for by in vouched]
         return {
             "login": person.login,
             "standing": standing,
+            "until": max(ends) if ends and all(ends) else None,
             "vouched_by": sorted(vouched),
             "denounced_by": sorted(denounced),
             "merged_prs": len(merged.get("merged", merged.get("evidence", [])))
@@ -241,6 +252,21 @@ class Graph:
             if person.edges.get(TRIAGE, {}).get("kind") == "hold"
             else None,
         }
+
+
+def lapsed(edge: dict, now: datetime) -> bool:
+    """Whether a vouch has run past its expiresAt."""
+    ends = edge.get("expiresAt")
+    return bool(ends) and _parse(ends) <= now
+
+
+def current_edges(person: Person, now: datetime) -> dict[str, dict]:
+    """The edges that count right now: no retracts, holds or lapsed vouches."""
+    return {
+        by: edge
+        for by, edge in person.edges.items()
+        if edge["kind"] not in ("retract", "hold") and not lapsed(edge, now)
+    }
 
 
 def _reversals(history: list[dict]) -> int:

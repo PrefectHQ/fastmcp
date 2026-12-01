@@ -26,6 +26,8 @@
 #
 # Maintainer override: reopen the PR, or remove the "missing-issue-link"
 # label — either applies a sticky "bypass-issue-check" label and reopens.
+# Maintainers can also vouch for a person, for good or for a while, on the
+# contributor graph page; their PRs are then exempt like a collaborator's.
 
 name: Require Issue Link
 
@@ -90,6 +92,11 @@ jobs:
     steps:
       - name: Enforce issue link
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          # The private contributor graph (.github/agentic/contributor_graph),
+          # where maintainers vouch for people, some only for a while.
+          CONTRIBUTOR_GRAPH_URL: ${{ vars.CONTRIBUTOR_GRAPH_URL }}
+          CONTRIBUTOR_GRAPH_TOKEN: ${{ secrets.CONTRIBUTOR_GRAPH_TOKEN }}
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -261,6 +268,38 @@ jobs:
             // ── PRs by repository collaborators are exempt entirely ────────
             if (await isCollaborator(pr.user.login)) {
               console.log(`PR author ${pr.user.login} is a collaborator — exempt`);
+              await clearEnforcement();
+              return;
+            }
+
+            // ── PRs by people a maintainer vouches for are exempt too ──────
+            // The contributor graph answers whether someone is vouched for
+            // right now; a vouch with an end date stops counting after it.
+            // Any failure counts as "not vouched", so the gate behaves as it
+            // did before the graph existed.
+            async function isVouched(username) {
+              const url = process.env.CONTRIBUTOR_GRAPH_URL;
+              const token = process.env.CONTRIBUTOR_GRAPH_TOKEN;
+              if (!url || !token || !username) return false;
+              try {
+                const response = await fetch(
+                  `${url.replace(/\/$/, '')}/api/standing?login=${encodeURIComponent(username)}`,
+                  { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) },
+                );
+                if (!response.ok) {
+                  console.log(`Contributor graph answered HTTP ${response.status} — treating ${username} as not vouched`);
+                  return false;
+                }
+                const { standing, until } = await response.json();
+                console.log(`Contributor graph: ${username} is ${standing}${until ? ` until ${until}` : ''}`);
+                return standing === 'vouched';
+              } catch (e) {
+                console.log(`Contributor graph unreachable (${e.message}) — treating ${username} as not vouched`);
+                return false;
+              }
+            }
+            if (await isVouched(pr.user.login)) {
+              console.log(`PR author ${pr.user.login} is vouched for — exempt`);
               await clearEnforcement();
               return;
             }
