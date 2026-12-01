@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 from mcp.server.streamable_http import EventMessage
-from mcp_types import JSONRPCRequest
+from mcp_types import JSONRPCNotification, JSONRPCRequest
 
 from fastmcp.server.event_store import (
     _LOCK_STRIPES,
@@ -122,6 +122,28 @@ class TestEventStore:
 
         # Only the real event should be replayed
         assert len(replayed_events) == 1
+
+    async def test_replayed_notification_omits_unset_params(self, event_store):
+        """Replay must not add fields the original message left unset (e.g. params: null)."""
+        priming_id = await event_store.store_event("stream-1", None)
+        await event_store.store_event(
+            "stream-1",
+            JSONRPCNotification(
+                jsonrpc="2.0", method="notifications/tools/list_changed"
+            ),
+        )
+
+        replayed_events: list[EventMessage] = []
+
+        async def callback(event: EventMessage):
+            replayed_events.append(event)
+
+        await event_store.replay_events_after(priming_id, callback)
+
+        assert len(replayed_events) == 1
+        replayed = replayed_events[0].message
+        dumped = replayed.model_dump(by_alias=True, exclude_unset=True)
+        assert "params" not in dumped, dumped
 
     async def test_replay_events_after_unknown_event_id(self, event_store):
         replayed_events: list[EventMessage] = []
