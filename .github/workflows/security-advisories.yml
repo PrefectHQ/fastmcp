@@ -17,10 +17,10 @@ name: Security advisories
 # write) and SECURITY_SLACK_WEBHOOK.
 
 on:
-  release:
-    types: [created]
+  # Drafts are created by `Draft release` with the Actions token, which does
+  # not fire `release` events, so follow that workflow instead.
   workflow_run:
-    workflows: ["Publish fastmcp to PyPI"]
+    workflows: ["Draft release", "Publish fastmcp to PyPI"]
     types: [completed]
   schedule:
     - cron: "17 13 * * *"
@@ -35,29 +35,38 @@ permissions:
 
 jobs:
   preview:
-    if: github.event_name == 'release' && github.event.release.draft
+    if: >-
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.name == 'Draft release'
+      && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     environment: security-advisories
     timeout-minutes: 10
+    permissions:
+      contents: write # listing draft releases needs write access
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: List advisories that ship with this release
+      - name: List advisories that ship with each draft release
         env:
+          RELEASES_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ secrets.FASTMCP_ADVISORY_TOKEN }}
           SECURITY_SLACK_WEBHOOK: ${{ secrets.SECURITY_SLACK_WEBHOOK }}
-          TARGET: ${{ github.event.release.target_commitish }}
-          TAG: ${{ github.event.release.tag_name }}
         run: |
           git fetch --tags origin
-          REF=$(git rev-parse --verify "$TARGET^{commit}" 2>/dev/null || git rev-parse "origin/$TARGET")
-          python3 scripts/security_advisories.py preview "$REF" "$TAG"
+          GH_TOKEN="$RELEASES_TOKEN" gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" \
+            --jq '.[] | select(.draft) | "\(.tag_name) \(.target_commitish)"' > drafts.txt
+          while read -r TAG TARGET; do
+            REF=$(git rev-parse --verify "$TARGET^{commit}" 2>/dev/null || git rev-parse "origin/$TARGET")
+            python3 scripts/security_advisories.py preview "$REF" "$TAG"
+          done < drafts.txt
 
   publish:
     if: >-
       github.event_name == 'workflow_run'
+      && github.event.workflow_run.name == 'Publish fastmcp to PyPI'
       && github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.event == 'release'
     runs-on: ubuntu-latest
