@@ -825,7 +825,7 @@ dev = [
     { name = "dirty-equals" },
     { name = "fastapi" },
     { name = "fastmcp", extra = ["anthropic", "apps", "azure", "code-mode", "events", "gemini", "jev", "openai", "tasks"] },
-    { name = "fastmcp-events", extra = ["docket"] },
+    { name = "fastmcp-events", extra = ["redis"] },
     { name = "fastmcp-remote" },
     { name = "httpx" },
     { name = "hypothesis" },
@@ -874,7 +874,7 @@ dev = [
     { name = "dirty-equals", specifier = ">=0.9.0" },
     { name = "fastapi", specifier = ">=0.115.12" },
     { name = "fastmcp", extras = ["anthropic", "apps", "azure", "code-mode", "events", "gemini", "jev", "openai", "tasks"], editable = "." },
-    { name = "fastmcp-events", extras = ["docket"], editable = "fastmcp_events" },
+    { name = "fastmcp-events", extras = ["redis"], editable = "fastmcp_events" },
     { name = "fastmcp-remote", editable = "fastmcp_remote" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "hypothesis", specifier = ">=6.170.15" },
@@ -911,7 +911,7 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-docket = [
+redis = [
     { name = "pydocket" },
     { name = "redis" },
 ]
@@ -919,10 +919,10 @@ docket = [
 [package.metadata]
 requires-dist = [
     { name = "fastmcp-slim", extras = ["mcp"], editable = "fastmcp_slim" },
-    { name = "pydocket", marker = "extra == 'docket'", specifier = ">=0.29.1" },
-    { name = "redis", marker = "extra == 'docket'", specifier = "!=8.1.0" },
+    { name = "pydocket", marker = "extra == 'redis'", specifier = ">=0.29.1" },
+    { name = "redis", marker = "extra == 'redis'", specifier = "!=8.1.0" },
 ]
-provides-extras = ["docket"]
+provides-extras = ["redis"]
 
 [[package]]
 name = "fastmcp-remote"

@@ -1,4 +1,4 @@
-"""Emitted events kept in Docket's Redis, shared by every server on the same log."""
+"""Emitted events kept in Redis, shared by every server on the same log."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from fastmcp_events import (
 
 pytest.importorskip("docket")
 
-from fastmcp_events.docket_log import DocketEventLog  # noqa: E402
+from fastmcp_events.redis_log import RedisEventLog  # noqa: E402
 
 
 class AlertFired(BaseModel):
@@ -38,7 +38,7 @@ def url() -> str:
 
 def make_server(url: str, **extension_kwargs) -> tuple[FastMCP, EventsExtension]:
     server = FastMCP("alerts")
-    events = EventsExtension(log=DocketEventLog(url), **extension_kwargs)
+    events = EventsExtension(log=RedisEventLog(url), **extension_kwargs)
     server.add_extension(events)
     events.event("alert.fired")(AlertFired)
     return server, events
@@ -128,4 +128,27 @@ async def test_push_wakes_on_an_emit_from_another_server(url: str):
 
 def test_a_log_needs_a_url_or_a_docket():
     with pytest.raises(ValueError, match="exactly one"):
-        DocketEventLog()
+        RedisEventLog()
+
+
+async def test_a_source_position_outlives_the_server(url: str):
+    server, events = make_server(url)
+    async with client(server):
+        assert await events._log.source_position("firehose") is None
+        await events._log.save_source_position("firehose", "1764700000000000")
+    server, events = make_server(url)
+    async with client(server):
+        assert await events._log.source_position("firehose") == "1764700000000000"
+
+
+async def test_one_replica_at_a_time_holds_a_source(url: str):
+    first, first_events = make_server(url)
+    second, second_events = make_server(url)
+    async with client(first), client(second):
+        first_log, second_log = first_events._log, second_events._log
+        assert await first_log.hold_source("firehose", "a", ttl=60)
+        assert not await second_log.hold_source("firehose", "b", ttl=60)
+        assert await first_log.hold_source("firehose", "a", ttl=0.05)
+        await anyio.sleep(0.1)
+        assert await second_log.hold_source("firehose", "b", ttl=60)
+        assert not await first_log.hold_source("firehose", "a", ttl=60)
