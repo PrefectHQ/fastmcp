@@ -565,10 +565,9 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
 
 def _print_schema(label: str, schema: dict[str, Any]) -> None:
     """Print a JSON schema with a label."""
-    properties = schema.get("properties", {})
-    if not properties:
-        return
-    console.print(f"    [dim]{label}: {json.dumps(schema)}[/dim]")
+    console.print(
+        f"    {label}: {json.dumps(schema)}", style="dim", markup=False, emoji=False
+    )
 
 
 def _sanitize_untrusted_text(value: str) -> str:
@@ -925,7 +924,7 @@ async def list_command(
                         )
                     if input_schema:
                         _print_schema("Input", tool.input_schema)
-                    if output_schema and tool.output_schema:
+                    if output_schema and tool.output_schema is not None:
                         _print_schema("Output", tool.output_schema)
                     console.print()
 
