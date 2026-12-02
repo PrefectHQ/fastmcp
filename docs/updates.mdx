@@ -226,6 +226,16 @@ Component authorization now applies after transforms, denied resources cannot fa
 </Card>
 </Update>
 
+<Update label="FastMCP 3.4.12" description="December 2, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.12: Old Faithful"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.12"
+cta="Read the release notes"
+>
+This release backports three fixes to the 3.x line. Tool names and descriptions are now quoted safely in generated SKILL.md files, provider `required_scopes` are kept when you pass a custom token verifier, and `OAuth` clients with a pre-registered `client_id` can pass `issuer` so their credentials are only sent to that authorization server; set `issuer` to get this protection, since upgrading alone does not turn it on. All 3.x users are encouraged to upgrade. Thanks to our 1 contributor, with no first-time contributors in this release.
+</Card>
+</Update>
+
 <Update label="FastMCP 3.4.11" description="October 20, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v3.4.11: Trust Issues"
