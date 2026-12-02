@@ -7,6 +7,7 @@ import os
 import time
 import weakref
 from pathlib import Path
+from typing import Any
 
 import anyio
 import psutil
@@ -26,6 +27,14 @@ from fastmcp.exceptions import FastMCPError
 # because these tests spawn several subprocesses each. See its docstring for
 # what it does and does not implement.
 MINIMAL_STDIO_SERVER = Path(__file__).parent / "minimal_stdio_server.py"
+
+
+async def _sampling_handler(*args: Any) -> str:
+    return "response"
+
+
+async def _elicitation_handler(*args: Any) -> dict[str, Any]:
+    return {}
 
 
 def running_under_debugger():
@@ -396,6 +405,39 @@ class TestKeepAlive:
 
         # This test may fail/hang while debugging because the debugger holds a reference to the underlying transport
 
+        await wait_for_process_exit(pid)
+
+    @pytest.mark.parametrize(
+        "client_kwargs",
+        [
+            pytest.param(
+                {"sampling_handler": _sampling_handler}, id="sampling-handler"
+            ),
+            pytest.param(
+                {"elicitation_handler": _elicitation_handler},
+                id="elicitation-handler",
+            ),
+            pytest.param({"roots": ["file:///tmp"]}, id="roots"),
+        ],
+    )
+    async def test_keep_alive_true_exit_scope_kills_client_with_callback(
+        self, stdio_script, client_kwargs
+    ):
+        """Configured request callbacks must not keep a dropped client alive."""
+        pid: int | None = None
+
+        async def test_server():
+            transport = PythonStdioTransport(script_path=stdio_script, keep_alive=True)
+            client = Client(transport=transport, **client_kwargs)
+
+            async with client:
+                result = await client.call_tool("pid")
+                nonlocal pid
+                pid = result.data
+
+        await test_server()
+
+        gc_collect_harder()
         await wait_for_process_exit(pid)
 
     async def test_keep_alive_false_exit_scope_kills_server(self, stdio_script):
