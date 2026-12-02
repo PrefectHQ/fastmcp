@@ -1,4 +1,4 @@
-"""Emitted events kept in Docket's Redis, shared by every server on the same log."""
+"""Emitted events kept in Redis, shared by every server on the same log."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from fastmcp_events import (
 
 pytest.importorskip("docket")
 
-from fastmcp_events.docket_log import DocketEventLog  # noqa: E402
+from fastmcp_events.redis_log import RedisEventLog  # noqa: E402
 
 
 class AlertFired(BaseModel):
@@ -38,7 +38,7 @@ def url() -> str:
 
 def make_server(url: str, **extension_kwargs) -> tuple[FastMCP, EventsExtension]:
     server = FastMCP("alerts")
-    events = EventsExtension(log=DocketEventLog(url), **extension_kwargs)
+    events = EventsExtension(log=RedisEventLog(url), **extension_kwargs)
     server.add_extension(events)
     events.event("alert.fired")(AlertFired)
     return server, events
@@ -128,7 +128,7 @@ async def test_push_wakes_on_an_emit_from_another_server(url: str):
 
 def test_a_log_needs_a_url_or_a_docket():
     with pytest.raises(ValueError, match="exactly one"):
-        DocketEventLog()
+        RedisEventLog()
 
 
 async def test_a_source_position_outlives_the_server(url: str):

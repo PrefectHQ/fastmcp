@@ -1,8 +1,10 @@
-"""An event log kept in Docket's Redis, shared across replicas and restarts.
+"""An event log kept in Redis, shared across replicas and restarts.
 
 Experimental: this API may change in any release without a deprecation period.
 
-Requires `pydocket`, which the `docket` extra provides: `pip install "fastmcp[events]" "fastmcp-events[docket]"`.
+Each event type's log is a Redis stream, and each source's position and lease
+are plain keys beside it. Docket supplies the connection. Requires the
+`redis` extra: `pip install "fastmcp[events]" "fastmcp-events[redis]"`.
 """
 
 from __future__ import annotations
@@ -33,23 +35,26 @@ def _order(stream_id: str) -> tuple[int, int]:
     return int(milliseconds), int(sequence)
 
 
-class DocketEventLog(EventLog):
+class RedisEventLog(EventLog):
     """Keeps about the last `max_events` emitted events per type in a Redis stream.
 
     Every server pointed at the same `url` and `name` reads and writes the
     same log, so an event emitted on one replica reaches subscribers polling
     any of them, and a client's cursor stays valid across restarts. A cursor
-    is the Redis stream ID of the last event the client has seen.
+    is the Redis stream ID of the last event the client has seen. Sources
+    keep their positions and leases here too, so replicas take turns running
+    each one.
 
-    Pass `docket` to reuse a Docket the application already opened, such as
-    the one the tasks extension runs on; otherwise this log opens its own
-    connection to `url` for the server's lifespan.
+    `url` is any URL Docket accepts: `redis://`, `rediss://`, cluster and
+    sentinel URLs, or `memory://` for tests. Pass `docket` instead to reuse a
+    Docket the application already opened, such as the one the tasks
+    extension runs on.
 
     ```python
     from fastmcp_events import EventsExtension
-    from fastmcp_events.docket_log import DocketEventLog
+    from fastmcp_events.redis_log import RedisEventLog
 
-    events = EventsExtension(log=DocketEventLog("redis://localhost:6379/0"))
+    events = EventsExtension(log=RedisEventLog("redis://localhost:6379/0"))
     ```
     """
 
@@ -69,7 +74,7 @@ class DocketEventLog(EventLog):
             import docket as _docket  # noqa: F401
         except ImportError as error:
             raise ImportError(
-                'DocketEventLog requires pydocket: pip install "fastmcp-events[docket]"'
+                'RedisEventLog requires the redis extra: pip install "fastmcp-events[redis]"'
             ) from error
         self.url = url
         self.name = name
@@ -97,7 +102,7 @@ class DocketEventLog(EventLog):
     def docket(self) -> Docket:
         if self._docket is None:
             raise RuntimeError(
-                "DocketEventLog is not open; it opens with the server's lifespan"
+                "RedisEventLog is not open; it opens with the server's lifespan"
             )
         return self._docket
 

@@ -197,7 +197,7 @@ class EventsExtension(ServerExtension):
             emit_buffer: How many emitted events per type the default
                 in-memory log keeps. Ignored when `log` is given.
             log: Where emitted events are kept. Defaults to an
-                `InMemoryEventLog`; pass a `DocketEventLog` to keep them in
+                `InMemoryEventLog`; pass a `RedisEventLog` to keep them in
                 Redis, shared across replicas and restarts.
             webhooks: Offer webhook delivery (`events/subscribe`), keeping
                 subscriptions in the delivery's store.
