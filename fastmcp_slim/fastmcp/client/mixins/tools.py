@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
@@ -160,7 +161,8 @@ class ClientToolsMixin:
         Args:
             name (str): The name of the tool to call.
             arguments (dict[str, Any]): Arguments to pass to the tool.
-            timeout (datetime.timedelta | float | int | None, optional): The timeout for the tool call. Defaults to None.
+            timeout (datetime.timedelta | float | int | None, optional): The timeout for the tool call.
+                None uses the client default; zero disables this call's timeout.
             progress_handler (ProgressHandler | None, optional): The progress handler to use for the tool call. Defaults to None.
             meta (dict[str, Any] | None, optional): Additional metadata to include with the request.
                 This is useful for passing contextual information (like user IDs, trace IDs, or preferences)
@@ -194,6 +196,9 @@ class ClientToolsMixin:
             )
 
             read_timeout_seconds = normalize_timeout_to_seconds(timeout)
+            # SDK None inherits the session default; zero disables this call.
+            if timeout is not None and read_timeout_seconds is None:
+                read_timeout_seconds = math.inf
             progress_callback = progress_handler or self._progress_handler
 
             # Only opt into claimed results (SEP-2133) when this client registered
@@ -324,7 +329,8 @@ class ClientToolsMixin:
             name (str): The name of the tool to call.
             arguments (dict[str, Any] | None, optional): Arguments to pass to the tool. Defaults to None.
             version (str | None, optional): Specific tool version to call. If None, calls highest version.
-            timeout (datetime.timedelta | float | int | None, optional): The timeout for the tool call. Defaults to None.
+            timeout (datetime.timedelta | float | int | None, optional): The timeout for the tool call.
+                None uses the client default; zero disables this call's timeout.
             progress_handler (ProgressHandler | None, optional): The progress handler to use for the tool call. Defaults to None.
             raise_on_error (bool, optional): Whether to raise an exception if the tool call results in an error. Defaults to True.
             meta (dict[str, Any] | None, optional): Additional metadata to include with the request.

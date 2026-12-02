@@ -24,6 +24,7 @@ capability ad, the server never tasks, and this extension is inert.
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, cast
 
@@ -564,6 +565,9 @@ async def call_tool_task(
     than the highest. It is carried in the request metadata FastMCP reads.
     """
     read_timeout_seconds = normalize_timeout_to_seconds(timeout)
+    # SDK None inherits the session default; zero disables this request.
+    if timeout is not None and read_timeout_seconds is None:
+        read_timeout_seconds = math.inf
     combined_meta: dict[str, Any] = dict(meta) if meta else {}
     if version is not None:
         fastmcp_meta = dict(combined_meta.get("fastmcp") or {})
