@@ -182,3 +182,25 @@ def test_the_space_signs_in_again_when_its_token_runs_out():
     )
     assert store.records() == []
     assert calls["session"] == 2
+
+
+def test_losing_write_access_ends_the_session(running, monkeypatch):
+    app, _, base = running
+    sid = app.sessions.create("nate", "token")
+    app.sessions.items[sid]["checked"] = 0
+    monkeypatch.setattr(server, "can_write", lambda token, login: False)
+    assert (
+        httpx.get(f"{base}/api/graph", cookies={server.COOKIE: sid}).status_code == 401
+    )
+    assert app.sessions.get(sid) is None
+
+
+def test_keeping_write_access_keeps_the_session(running, monkeypatch):
+    app, _, base = running
+    sid = app.sessions.create("nate", "token")
+    app.sessions.items[sid]["checked"] = 0
+    monkeypatch.setattr(server, "can_write", lambda token, login: True)
+    assert (
+        httpx.get(f"{base}/api/graph", cookies={server.COOKIE: sid}).status_code == 200
+    )
+    assert app.sessions.get(sid)["checked"] > 0

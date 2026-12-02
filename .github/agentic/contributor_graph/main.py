@@ -70,6 +70,7 @@ GITHUB = "https://api.github.com"
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 DAYS = {1, 7, 30, 90}
 SESSION_DAYS = 14
+RECHECK = 15 * 60  # seconds between write-access checks within a session
 COOKIE = "cg_session"
 GRAPH_TTL = 60  # seconds between reads of the space
 MAX_BODY = 16 * 1024
@@ -252,6 +253,7 @@ class Sessions:
             self.items[sid] = {
                 "login": login,
                 "expires": time.time() + lifetime,
+                "checked": time.time(),
                 **_token_fields(grant),
             }
         return sid
@@ -544,6 +546,41 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             lifetime = int(app.sessions.items[sid]["expires"] - time.time())
             self._redirect("/", self._cookie(sid, lifetime))
 
+        def _maintainer(self) -> dict | None:
+            """The signed-in maintainer's session, or None after replying 401/403.
+
+            Write access is checked again every RECHECK seconds, so someone
+            who loses it is signed out within minutes, not at session end.
+            """
+            session = self._session()
+            if session is None:
+                self._json(
+                    401,
+                    {
+                        "error": "sign in first",
+                        "signed_in": False,
+                        "sign_in_ready": True,
+                    },
+                )
+                return None
+            if time.time() - session.get("checked", 0) > RECHECK:
+                try:
+                    allowed = can_write(github_token(session), session["login"])
+                except SignedOut:
+                    allowed = False
+                if not allowed:
+                    app.sessions.drop(self._sid())
+                    self._json(
+                        401,
+                        {
+                            "error": "Sign in again to keep using the graph.",
+                            "signed_in": False,
+                        },
+                    )
+                    return None
+                session["checked"] = time.time()
+            return session
+
         def _me(self, query: dict) -> None:
             session = self._session()
             if session is None:
@@ -555,8 +592,7 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             self._json(200, {"signed_in": True, "login": session["login"]})
 
         def _graph(self, query: dict) -> None:
-            if self._session() is None:
-                self._json(401, {"error": "sign in first"})
+            if self._maintainer() is None:
                 return
             self._json(200, graph_view(app.cache.graph(), now()))
 
@@ -581,9 +617,8 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             )
 
         def _vouch(self, body: dict) -> None:
-            session = self._session()
+            session = self._maintainer()
             if session is None:
-                self._json(401, {"error": "sign in first"})
                 return
             login = str(body.get("login", "")).strip().lstrip("@")
             kind = body.get("kind")

@@ -373,6 +373,7 @@ function route() {
 async function start() {
   try {
     me = (await api("/api/me")).login;
+    data = await api("/api/graph");
   } catch (e) {
     const ready = e.body && e.body.sign_in_ready;
     $("gatecard").innerHTML = ready
@@ -381,7 +382,6 @@ async function start() {
     $("gate").hidden = false;
     return;
   }
-  data = await api("/api/graph");
   for (const id of ["top", "legend", "add"]) $(id).hidden = false;
   $("add").onclick = () => location.hash = "#/add";
   stats(); draw(); route();
