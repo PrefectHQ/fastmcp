@@ -164,21 +164,22 @@ def _scan_claude_desktop() -> list[DiscoveredServer]:
 
 
 def _scan_claude_code(start_dir: Path) -> list[DiscoveredServer]:
-    """Scan ``~/.claude.json`` for global and project-scoped MCP servers."""
+    """Scan Claude Code's user, shared project, and local MCP server scopes."""
+    shared_results = _parse_mcp_config(start_dir.resolve() / ".mcp.json", "claude-code")
     path = Path.home() / ".claude.json"
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
-        return []
+        return shared_results
 
     try:
         data: dict[str, Any] = json.loads(text)
     except json.JSONDecodeError as exc:
         logger.warning("Invalid JSON in %s: %s", path, exc)
-        return []
+        return shared_results
 
     if not isinstance(data, dict):
-        return []
+        return shared_results
 
     global_results: list[DiscoveredServer] = []
     project_results: list[DiscoveredServer] = []
@@ -223,13 +224,15 @@ def _scan_claude_code(start_dir: Path) -> list[DiscoveredServer]:
                         )
                     )
 
-    # Claude Code's project-local entries override same-name user entries.
-    # Returning both under the same qualified name makes the CLI ambiguous and
-    # would otherwise select the lower-priority user definition.
+    # Local entries override shared project entries, which override user entries.
     project_names = {server.name for server in project_results}
-    return [
-        server for server in global_results if server.name not in project_names
-    ] + project_results
+    shared_names = {server.name for server in shared_results}
+    overridden_names = project_names | shared_names
+    return (
+        [server for server in global_results if server.name not in overridden_names]
+        + [server for server in shared_results if server.name not in project_names]
+        + project_results
+    )
 
 
 def _is_same_project_dir(stored: str, resolved_start: Path) -> bool:
