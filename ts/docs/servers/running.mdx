@@ -17,6 +17,21 @@ const server = new FastMCP({ name: 'my-server' })
 await server.run()
 ```
 
+## Server instructions
+
+Tool and resource descriptions explain each component on its own. They do not explain how the components fit together: which tool to call first, which order a workflow runs in, or which resource holds the context a model should read before acting. The `instructions` option carries that server-wide guidance. You set it once on the constructor, and FastMCP hands it to every client when the client connects. A legacy (2025-era) client receives it on the `initialize` result, and a modern (2026-07-28) client receives it on the `server/discover` result. Clients may add it to the model's context, so write it for the model rather than for a human operator.
+
+```typescript server.ts
+import { FastMCP } from '@prefecthq/fastmcp-ts/server'
+
+const server = new FastMCP({
+  name: 'issue-tracker',
+  instructions: 'Call search_issues before create_issue to avoid filing duplicates.',
+})
+```
+
+Instructions are optional. When you leave the option unset, FastMCP omits the field from the handshake entirely rather than sending an empty string. The value is also readable on the server as `server.instructions`, and a FastMCP [client](/clients/client) reads it back with `client.getInstructions()` after it connects. The option matches the `instructions` parameter in Python FastMCP.
+
 ## Transports
 
 A transport is the channel a client uses to reach the server, and FastMCP supports two. They suit different deployments, and the choice is usually made by where the server runs rather than by anything in your handler code.
