@@ -432,14 +432,22 @@ class TestScanClaudeCode:
 
 
 class TestScanCursorWorkspace:
-    def test_finds_config_in_cwd(self, tmp_path: Path):
+    def test_finds_config_in_cwd(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(
+            "fastmcp.cli.discovery.Path.home", lambda: tmp_path / "home"
+        )
         cursor_path = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_path, _STDIO_CONFIG)
         servers = _scan_cursor_workspace(tmp_path)
         assert len(servers) == 2
         assert all(s.source == "cursor" for s in servers)
 
-    def test_finds_config_in_parent(self, tmp_path: Path):
+    def test_finds_config_in_parent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(
+            "fastmcp.cli.discovery.Path.home", lambda: tmp_path / "home"
+        )
         cursor_path = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_path, _STDIO_CONFIG)
         child = tmp_path / "src" / "deep"

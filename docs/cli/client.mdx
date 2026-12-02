@@ -159,7 +159,7 @@ When the watch ends, on Ctrl-C or after `--count` events, it prints the cursor i
 
 - **Claude Desktop** (`claude-desktop`) — `claude_desktop_config.json`
 - **Claude Code** (`claude-code`) — `~/.claude.json`
-- **Cursor** (`cursor`) — `.cursor/mcp.json` (walks up from current directory)
+- **Cursor** (`cursor`) — `~/.cursor/mcp.json` merged with the nearest workspace `.cursor/mcp.json` (walks up from the current directory); workspace entries override same-name global entries
 - **Gemini CLI** (`gemini`) — `~/.gemini/settings.json` and `.gemini/settings.json` in the current directory
 - **Goose** (`goose`) — `~/.config/goose/config.yaml`
 - **Project** (`project`) — `./mcp.json` in the current directory

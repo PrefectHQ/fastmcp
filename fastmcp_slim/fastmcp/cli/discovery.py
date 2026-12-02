@@ -241,14 +241,24 @@ def _is_same_project_dir(stored: str, resolved_start: Path) -> bool:
 
 
 def _scan_cursor_workspace(start_dir: Path) -> list[DiscoveredServer]:
-    """Walk up from *start_dir* looking for ``.cursor/mcp.json``."""
+    """Merge global Cursor servers with the nearest workspace configuration."""
     current = start_dir.resolve()
     home = Path.home().resolve()
+    global_path = home / ".cursor" / "mcp.json"
+    global_results = _parse_mcp_config(global_path, "cursor")
 
     while True:
         candidate = current / ".cursor" / "mcp.json"
         if candidate.is_file():
-            return _parse_mcp_config(candidate, "cursor")
+            if candidate == global_path:
+                return global_results
+            workspace_results = _parse_mcp_config(candidate, "cursor")
+            workspace_names = {server.name for server in workspace_results}
+            return [
+                server
+                for server in global_results
+                if server.name not in workspace_names
+            ] + workspace_results
 
         parent = current.parent
         # Stop at filesystem root or home directory
@@ -256,7 +266,7 @@ def _scan_cursor_workspace(start_dir: Path) -> list[DiscoveredServer]:
             break
         current = parent
 
-    return []
+    return global_results
 
 
 def _scan_project_mcp_json(start_dir: Path) -> list[DiscoveredServer]:
