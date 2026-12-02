@@ -6,6 +6,18 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.7a3" description="December 2, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.7a3: Consider the Source"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a3"
+cta="Read the release notes"
+>
+Events can now come from streams outside the server. `@events.source` registers a long-lived listener, such as a websocket to a firehose, that emits events as they arrive. The server runs one copy of it however many clients subscribe, restarts it from the position it last saved when it fails, and, when replicas share an event log, runs it on one replica at a time. On hosts that can't keep work running between requests, pass `EventsExtension(sources=False)` and run the sources in a worker with `events.run_sources()`.
+
+Thanks to our 16 contributors, including 8 first-time contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.7a2" description="November 29, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.7a2: We'll Call You"
