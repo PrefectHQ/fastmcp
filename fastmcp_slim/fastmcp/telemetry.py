@@ -184,14 +184,19 @@ def error_span_attributes(exception: BaseException) -> dict[str, str]:
     """Map an exception to the `error.type` attributes for a failed MCP span.
 
     Per the MCP semantic conventions, a JSON-RPC error reports its code as
-    both `error.type` and `rpc.response.status_code`; a tool error reports
-    `tool_error`; anything else reports its class name.
+    both `error.type` and `rpc.status_code`; `rpc.response.status_code` is
+    retained as a legacy alias. A tool error reports `tool_error`; anything
+    else reports its class name.
     """
     from fastmcp.exceptions import MCPError, ToolError
 
     if isinstance(exception, MCPError):
         code = str(exception.error.code)
-        return {"error.type": code, "rpc.response.status_code": code}
+        return {
+            "error.type": code,
+            "rpc.status_code": code,
+            "rpc.response.status_code": code,
+        }
     if isinstance(exception, ToolError):
         return {"error.type": "tool_error"}
     return {"error.type": type(exception).__qualname__}

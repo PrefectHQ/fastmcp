@@ -502,7 +502,7 @@ def risky_operation() -> str:
     raise ValueError("Something went wrong")
 ```
 
-The `tools/call risky_operation` server span gets status `ERROR` with the error message as its description, an exception event carrying the stack trace, and an `error.type` attribute. FastMCP wraps exceptions raised by a tool in a `ToolError`, so tool failures report `error.type` as `tool_error`. A request rejected with a JSON-RPC error, such as a read of an unknown resource, reports the error code (for example `-32602`) as both `error.type` and `rpc.response.status_code`. Other failures report the exception class name.
+The `tools/call risky_operation` server span gets status `ERROR` with the error message as its description, an exception event carrying the stack trace, and an `error.type` attribute. FastMCP wraps exceptions raised by a tool in a `ToolError`, so tool failures report `error.type` as `tool_error`. A request rejected with a JSON-RPC error, such as a read of an unknown resource, reports the error code (for example `-32602`) as both `error.type` and `rpc.status_code`, with `rpc.response.status_code` retained as a legacy alias. Other failures report the exception class name.
 
 ## Attributes Reference
 
@@ -527,7 +527,8 @@ FastMCP implements the [OpenTelemetry MCP semantic conventions](https://opentele
 | `gen_ai.operation.name` | `execute_tool` (on `tools/call` spans) |
 | `gen_ai.prompt.name` | Prompt name (on `prompts/get` spans) |
 | `error.type` | Error classification (the JSON-RPC error code for protocol errors, `tool_error` for ToolError, otherwise exception class name) |
-| `rpc.response.status_code` | JSON-RPC error code (on spans that failed with a protocol error) |
+| `rpc.status_code` | JSON-RPC error code (on spans that failed with a protocol error) |
+| `rpc.response.status_code` | Legacy alias for `rpc.status_code`, retained for existing dashboards |
 
 ### Auth Attributes
 
