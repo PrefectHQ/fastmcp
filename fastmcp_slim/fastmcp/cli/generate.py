@@ -203,6 +203,11 @@ def serialize_transport(
             parts.append(
                 f"sse_read_timeout={resolved.sse_read_timeout.total_seconds()!r}"
             )
+        if (
+            isinstance(resolved, StreamableHttpTransport)
+            and resolved.max_sse_event_size != 1024 * 1024
+        ):
+            parts.append(f"max_sse_event_size={resolved.max_sse_event_size!r}")
         expr = f"{cls_name}({', '.join(parts)})"
         imports = {f"from fastmcp.client.transports import {cls_name}"}
         return expr, imports

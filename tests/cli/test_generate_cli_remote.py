@@ -75,6 +75,14 @@ class TestSerializeRemoteTransport:
         rebuilt = _rebuild_transport(code, imports)
         assert rebuilt.sse_read_timeout == datetime.timedelta(seconds=90)
 
+    @pytest.mark.parametrize("limit", [None, 256 * 1024, 2 * 1024 * 1024])
+    def test_http_sse_event_size(self, limit: int | None):
+        transport = StreamableHttpTransport(
+            "https://weather.example.com/mcp", max_sse_event_size=limit
+        )
+        code, imports = serialize_transport(transport)
+        assert _rebuild_transport(code, imports).max_sse_event_size == limit
+
     @pytest.mark.parametrize("transport_cls", REMOTE_TRANSPORTS)
     def test_oauth(self, transport_cls: type):
         transport = transport_cls("https://weather.example.com/mcp", auth="oauth")
@@ -130,6 +138,16 @@ class TestGenerateCliForNamedRemoteServer:
         namespace: dict[str, Any] = {"__name__": "generated_cli"}
         exec(compile(script, str(output), "exec"), namespace)
         return namespace["CLIENT_SPEC"]
+
+    async def test_script_preserves_disabled_sse_event_limit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        spec = await self._generate(
+            tmp_path,
+            monkeypatch,
+            {"url": "https://weather.example.com/mcp", "max_sse_event_size": None},
+        )
+        assert spec.max_sse_event_size is None
 
     @pytest.mark.parametrize(
         "entry, transport_cls",
