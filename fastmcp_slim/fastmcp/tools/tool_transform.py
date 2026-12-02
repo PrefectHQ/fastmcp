@@ -647,8 +647,12 @@ class TransformedTool(Tool):
                     return_type = _strip_input_required(
                         cast(ParsedFunction, parsed_fn).return_type
                     )
-                    if return_type in (None, type(None)) or issubclass_safe(
-                        return_type, ToolResult
+                    # Raw CallToolResult returns own their protocol-level shape,
+                    # so they must not inherit the parent's structured schema.
+                    if (
+                        return_type in (None, type(None))
+                        or issubclass_safe(return_type, ToolResult)
+                        or issubclass_safe(return_type, mcp_types.CallToolResult)
                     ):
                         final_output_schema = None
                     else:

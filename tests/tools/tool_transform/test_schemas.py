@@ -728,3 +728,48 @@ class TestInputSchema:
                 "additionalProperties": False,
             }
         )
+
+
+async def test_raw_call_tool_result_transform_does_not_inherit_output_schema():
+    """A transform returning a raw CallToolResult must not inherit the parent's output schema."""
+    import mcp_types
+
+    def original(value: int) -> int:
+        return value
+
+    def raw(value: int) -> mcp_types.CallToolResult:
+        return mcp_types.CallToolResult(
+            content=[mcp_types.TextContent(type="text", text=str(value))]
+        )
+
+    server = FastMCP("demo")
+    server.add_tool(Tool.from_function(raw, name="direct"))
+    server.add_tool(Tool.from_tool(original, name="copy", transform_fn=raw))
+
+    async with Client(server) as client:
+        direct = await client.call_tool("direct", {"value": 3})
+        copy = await client.call_tool("copy", {"value": 3})
+
+    assert copy.content == direct.content
+
+
+async def test_raw_call_tool_result_transform_keeps_structured_content():
+    """A raw CallToolResult transform that returns structuredContent still delivers it."""
+    import mcp_types
+
+    def original(value: int) -> int:
+        return value
+
+    def raw(value: int) -> mcp_types.CallToolResult:
+        return mcp_types.CallToolResult(
+            content=[mcp_types.TextContent(type="text", text=str(value))],
+            structuredContent={"value": value},
+        )
+
+    server = FastMCP("demo")
+    server.add_tool(Tool.from_tool(original, name="copy", transform_fn=raw))
+
+    async with Client(server) as client:
+        result = await client.call_tool("copy", {"value": 3})
+
+    assert result.structured_content == {"value": 3}
