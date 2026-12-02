@@ -16,44 +16,80 @@ Tools answer when a client asks. Events cover the other direction: an alert fire
 
 In poll delivery the client asks "what happened since this cursor?" on an interval. In push delivery the client opens one long-lived request per subscription and your server writes events to it as they happen. In webhook delivery the client gives your server a URL and goes away, and your server POSTs each event to it, signed. The client chooses the mode; you declare the event once and FastMCP serves all of them. Webhook delivery is off until you configure it.
 
-Every event type is declared as a model of its payload, and its events come from one of two places. When your own code knows the moment something happens, in a tool or a webhook handler, emit them. When they already live in an upstream you can read from a position, such as a database table, a history API or an event log, give the model a reader.
+Every event type is declared as a model of its payload, and its events come from one of three places:
 
-## Emitting events
+- **A source.** Most events start outside your server: a firehose, a message queue, a change stream, an upstream's websocket. A source is a long-lived function the server runs that reads that stream and feeds it in, once for every subscriber.
+- **A reader.** When the events already live in an upstream you can read from a position, such as a database table or a history API, a reader answers each poll from there and the server keeps no state.
+- **`emit()`.** When something inside your server hears about an event, such as a route that receives an upstream's webhooks, it emits it.
 
-Decorate a Pydantic model to declare an event type, then call `emit()` with an instance whenever the event happens. The model's fields become the event's payload schema and its docstring the description.
+## Piping in an outside stream
+
+Declare the event type as a Pydantic model, then register a source: an async function that connects upstream and calls `feed.emit()` for each event it sees. The model's fields become the event's payload schema and its docstring the description. This server pipes atproto commits from [Jetstream](https://github.com/bluesky-social/jetstream) to its clients:
 
 ```python
+import json
+from datetime import UTC, datetime
+from urllib.parse import urlencode
+
+import websockets
 from pydantic import BaseModel
 
 from fastmcp import FastMCP
-from fastmcp_events import EventsExtension
+from fastmcp_events import EventFeed, EventsExtension
 
-mcp = FastMCP("Builds")
+JETSTREAM = "wss://jetstream2.us-east.bsky.network/subscribe"
+
+mcp = FastMCP("Tangled")
 events = EventsExtension()
 mcp.add_extension(events)
 
 
-@events.event("build.finished")
-class BuildFinished(BaseModel):
-    """A build finished."""
+@events.event("tangled.commit", filters=["collection"])
+class TangledCommit(BaseModel):
+    """A Tangled record was created, updated or deleted."""
 
-    build_id: str
-    status: str
+    did: str
+    collection: str
+    operation: str
 
 
-@mcp.tool
-async def finish_build(build_id: str, status: str) -> str:
-    await events.emit(BuildFinished(build_id=build_id, status=status), event_id=build_id)
-    return "recorded"
+@events.source
+async def jetstream(feed: EventFeed) -> None:
+    params = {"wantedCollections": "sh.tangled.*"}
+    if feed.position is not None:
+        params["cursor"] = feed.position
+    async with websockets.connect(f"{JETSTREAM}?{urlencode(params)}") as socket:
+        async for raw in socket:
+            message = json.loads(raw)
+            if message["kind"] != "commit":
+                continue
+            commit = message["commit"]
+            event = TangledCommit(
+                did=message["did"],
+                collection=commit["collection"],
+                operation=commit["operation"],
+            )
+            await feed.emit(
+                event,
+                event_id=f"{message['did']}/{commit['rev']}",
+                timestamp=datetime.fromtimestamp(message["time_us"] / 1e6, UTC),
+                position=str(message["time_us"]),
+            )
 ```
 
-Pass the upstream's stable identifier as `event_id` when there is one. Clients drop an event whose ID they have already seen, which is what makes a retried emit or a reconnect harmless. Without one, FastMCP assigns an ID when you emit.
+The server starts the source with its lifespan and runs it once, however many clients subscribe and in whichever delivery mode. Every subscriber reads what it emits from the event log, a client polling with `{"collection": "sh.tangled.repo.pull"}` gets only pull requests, and an open push stream receives each event as soon as the source emits it.
 
-You can emit from anywhere in the server's process: in the middle of a tool, at the end of one, from a background task, or from a route that receives an upstream's webhook. An open push stream for the event type receives the event at once, and a polling client sees it on its next poll.
+When the source raises, or returns because the upstream closed the connection, the server logs it and starts it again after a backoff that grows from one second to a minute. `feed.position` is the last `position` the source saved, so it resumes upstream where it left off instead of from now. Save the upstream's own position, such as a sequence number, offset or timestamp, and pass the upstream's stable identifier as `event_id`, so the events a restart repeats are dropped by clients. During a quiet stretch, `await feed.save_position(...)` saves a position with no event, so a restart does not resume from a position the upstream no longer keeps. With the default in-memory log, positions last as long as the process; [a shared log](#sharing-events-across-replicas-with-docket) keeps them across restarts.
 
-### Shaping what each subscription receives
+One source can feed several event types: `feed.emit()` takes an instance of any registered model. A single connection to a firehose can produce commits, mentions and follows, each its own event type.
 
-A `for_subscription` method on the model decides what one subscription receives of each event. Its keyword parameters are the subscription arguments, and FastMCP builds the event type's input schema from them the way it builds a tool's from its parameters, so a parameter without a default is required and a subscription with an unknown or invalid argument is rejected before anything is read. Return the event to deliver it, a changed copy to deliver that instead, or `None` to skip it.
+## Choosing what each subscription receives
+
+Name payload fields in `filters`, and each becomes an optional subscription argument: a subscription that sets it receives only the events whose field equals it. Above, `filters=["collection"]` lets a client subscribe to one collection's commits. A filter takes the field's type, so `{"collection": 3}` is rejected before anything is read.
+
+Filters are configuration, not code. FastMCP lists them in the event type's `_meta` under `fastmcp.filters`, mapping each argument to the payload key it matches, so a delivery tier that cannot run your Python, such as a gateway in front of serverless replicas, can apply them too. Reach for filters first.
+
+When equality on a field is not enough, a `for_subscription` method on the model decides what one subscription receives of each event. Its keyword parameters are further subscription arguments, and FastMCP builds the input schema from them the way it builds a tool's from its parameters, so a parameter without a default is required and a subscription with an unknown or invalid argument is rejected before anything is read. It runs after the filters. Return the event to deliver it, a changed copy to deliver that instead, or `None` to skip it.
 
 ```python
 from __future__ import annotations
@@ -70,7 +106,7 @@ events = EventsExtension()
 mcp.add_extension(events)
 
 
-@events.event("alert.fired")
+@events.event("alert.fired", filters=["project", "severity"])
 class AlertFired(BaseModel):
     """An alert fired."""
 
@@ -78,32 +114,58 @@ class AlertFired(BaseModel):
     severity: Literal["low", "high"]
     message: str | None
 
-    def for_subscription(
-        self,
-        project: str | None = None,
-        severity: Literal["low", "high"] | None = None,
-        include_message: bool = True,
-    ) -> AlertFired | None:
-        if project is not None and self.project != project:
-            return None
-        if severity is not None and self.severity != severity:
-            return None
+    def for_subscription(self, include_message: bool = True) -> AlertFired:
         if not include_message:
             return self.model_copy(update={"message": None})
         return self
 ```
 
-A client that subscribes with `{"project": "api"}` receives only that project's alerts, and one that adds `"include_message": false` receives them without the message, while another subscription still gets it in full. Every call gets its own instance of the event as it was emitted, so a change you make reaches only that subscription, and changing an instance after you emit it changes nothing that was logged. FastMCP calls `for_subscription` for each event and each subscription as it delivers, so a subscription keeps no state on the server, and an event it skips still moves its cursor forward. Keep the method fast and free of I/O; it must be a plain method, not `async`. A model without `for_subscription` takes no arguments, and every subscriber receives every event unchanged.
+A client that subscribes with `{"project": "api"}` receives only that project's alerts, and one that adds `"include_message": false` receives them without the message, while another subscription still gets it in full. Every call gets its own instance of the event as it was logged, so a change you make reaches only that subscription. FastMCP applies filters and calls `for_subscription` for each event and each subscription as it delivers, so a subscription keeps no state on the server, and an event it skips still moves its cursor forward. Keep the method fast and free of I/O; it must be a plain method, not `async`. A model with neither filters nor `for_subscription` takes no arguments, and every subscriber receives every event unchanged.
+
+## Emitting events
+
+When code already running in your server hears about an event, call `events.emit()` with an instance of the model. A route that receives an upstream's webhooks is the usual place:
+
+```python
+from pydantic import BaseModel
+from starlette.requests import Request
+from starlette.responses import Response
+
+from fastmcp import FastMCP
+from fastmcp_events import EventsExtension
+
+mcp = FastMCP("Incidents")
+events = EventsExtension()
+mcp.add_extension(events)
+
+
+@events.event("incident.opened", filters=["service"])
+class IncidentOpened(BaseModel):
+    """An incident was opened."""
+
+    incident_id: str
+    service: str
+
+
+@mcp.custom_route("/hooks/incidents", methods=["POST"])
+async def incident_hook(request: Request) -> Response:
+    payload = await request.json()
+    incident = IncidentOpened(incident_id=payload["id"], service=payload["service"])
+    await events.emit(incident, event_id=payload["id"])
+    return Response(status_code=204)
+```
+
+Pass the upstream's stable identifier as `event_id` when there is one. Clients drop an event whose ID they have already seen, which is what makes a retried emit or a reconnect harmless. Without one, FastMCP assigns an ID when you emit. An open push stream for the event type receives the event at once, and a polling client sees it on its next poll.
 
 ### How long events are kept
 
-Emitted events are held in memory, in a buffer of the last 1,000 per event type. Set `EventsExtension(emit_buffer=...)` to change it. A client that polls from a cursor older than the buffer gets what the buffer still holds, with `truncated=True` so it knows it missed some.
+Events from sources and `emit()` are held in memory, in a buffer of the last 1,000 per event type. Set `EventsExtension(emit_buffer=...)` to change it. A client that polls from a cursor older than the buffer gets what the buffer still holds, with `truncated=True` so it knows it missed some.
 
 The buffer belongs to one process. A restart empties it, and a cursor from before the restart is answered from the new buffer with `truncated=True`. Events emitted while the server was down are not recovered. Behind a load balancer, each replica has its own buffer, so an event emitted on one replica reaches only the clients connected to it.
 
 ### Sharing events across replicas with Docket
 
-When emitted events have to survive a restart or reach every replica, keep them in Redis with `DocketEventLog`. It stores each event type's log as a Redis stream through [Docket](https://github.com/chrisguidry/docket), the same backend that runs [background tasks](/servers/tasks), so it needs the package's `docket` extra alongside the server:
+When logged events have to survive a restart or reach every replica, keep them in Redis with `DocketEventLog`. It stores each event type's log as a Redis stream through [Docket](https://github.com/chrisguidry/docket), the same backend that runs [background tasks](/servers/tasks), so it needs the package's `docket` extra alongside the server:
 
 ```bash
 pip install "fastmcp[events]" "fastmcp-events[docket]"
@@ -123,7 +185,7 @@ mcp = FastMCP("ci")
 mcp.add_extension(events)
 ```
 
-Every server pointed at the same Redis URL and log `name` (default `"fastmcp-events"`) reads and writes the same log. An event emitted on one replica reaches clients polling or streaming from any of them, and open push streams on every replica wake when it lands. A client's cursor is a Redis stream ID, so it stays valid across restarts, and a client that comes back after a deploy gets the events it missed instead of a gap. The log keeps at least the last `max_events` per event type; Redis trims streams in whole blocks, so it may hold somewhat more. A cursor older than what the log still holds is answered with `truncated=True`, as with the in-memory buffer.
+Every server pointed at the same Redis URL and log `name` (default `"fastmcp-events"`) reads and writes the same log, and sources keep their positions there too. An event emitted on one replica reaches clients polling or streaming from any of them, and open push streams on every replica wake when it lands. A client's cursor is a Redis stream ID, so it stays valid across restarts, and a client that comes back after a deploy gets the events it missed instead of a gap. The log keeps at least the last `max_events` per event type; Redis trims streams in whole blocks, so it may hold somewhat more. A cursor older than what the log still holds is answered with `truncated=True`, as with the in-memory buffer.
 
 If your application already opened a Docket, pass it as `DocketEventLog(docket=...)` instead of a URL, and the log uses that connection rather than opening its own.
 
@@ -176,7 +238,7 @@ def read_inbox(poll: EventPoll) -> EventBatch:
     return EventBatch(events=received, cursor=str(len(INBOX)))
 ```
 
-The reader only reads. FastMCP validates the subscription arguments against `for_subscription` and applies it to every event the reader returns, exactly as it does for emitted events, so filtering and redaction live in one place whichever way the events arrive. Each event's `data` is validated against the model on the way out, so what clients receive always matches the payload schema: keys the model does not declare are dropped, and data that does not fit fails the poll. A push stream calls the reader on the poll interval. A type with a reader is not emitted into, since its history is the upstream's.
+The reader only reads. FastMCP validates the subscription arguments and applies the filters and `for_subscription` to every event the reader returns, exactly as it does for logged events, so filtering and redaction live in one place whichever way the events arrive. Each event's `data` is validated against the model on the way out, so what clients receive always matches the payload schema: keys the model does not declare are dropped, and data that does not fit fails the poll. A push stream calls the reader on the poll interval. A type with a reader is not emitted into, since its history is the upstream's.
 
 The reader receives the validated arguments, defaults filled in, as `poll.arguments`, and may use them to narrow an expensive upstream query. When the upstream does all the filtering, `for_subscription` only declares the arguments and returns the event unchanged:
 
@@ -238,11 +300,11 @@ class IncidentOpened(BaseModel):
 
 Every poll result tells the client how long to wait before the next one. The default is 30 seconds; set `EventsExtension(poll_interval_ms=...)` to change it for every event type, or have a reader return `EventBatch(next_poll_ms=...)` to change it for one response.
 
-FastMCP pages and dates emitted events for you. A reader handles both itself. A client may cap a poll with `poll.max_events`. When more events remain than the reader returns, set `has_more=True` and return the cursor after the last event you included, and the client polls again without waiting. When you had to start later than the cursor asked for, because it fell out of your retention window or `poll.max_age_ms` excluded older events, set `truncated=True` so the client knows it missed events.
+FastMCP pages and dates logged events for you. A reader handles both itself. A client may cap a poll with `poll.max_events`. When more events remain than the reader returns, set `has_more=True` and return the cursor after the last event you included, and the client polls again without waiting. When you had to start later than the cursor asked for, because it fell out of your retention window or `poll.max_age_ms` excluded older events, set `truncated=True` so the client knows it missed events.
 
 ## Push delivery and hosting
 
-FastMCP serves push from the same declaration. For an emitted event type, an open `events/stream` request receives each event as it is emitted. For a reader, the server runs it on the poll interval while the client holds the stream open. Either way it writes a heartbeat when nothing else has been sent, you write nothing extra, and every event type lists both `poll` and `push`.
+FastMCP serves push from the same declaration. For a logged event type, an open `events/stream` request receives each event as soon as a source or `emit()` logs it. For a reader, the server runs it on the poll interval while the client holds the stream open. Either way it writes a heartbeat when nothing else has been sent, you write nothing extra, and every event type lists both `poll` and `push`.
 
 Push needs a server that can keep a response stream open. Stateless and serverless hosts that buffer responses or end them after a time limit cannot carry it, and neither can a host that runs no work between requests. An HTTP app created with `json_response=True` cannot either: FastMCP refuses the stream there and the client falls back to polling. On hosts like those, turn push off so clients are told to poll from the start:
 
@@ -257,6 +319,35 @@ mcp.add_extension(EventsExtension(push=False))
 Poll works everywhere, because each poll is an ordinary request.
 
 The extension serves the event types of the server it is added to. A server mounted into another does not expose its event types through the parent, and a proxy does not forward them, so add the extension to the server that clients connect to.
+
+### Running sources on serverless hosts
+
+A source needs a process that stays up, which a serverless host does not give you. Split the work: the replicas that answer clients share a log and run with `sources=False`, and one long-lived worker runs the sources against the same log with `run_sources()`.
+
+<CodeGroup>
+```python server.py
+from fastmcp import FastMCP
+from fastmcp_events import EventsExtension
+from fastmcp_events.docket_log import DocketEventLog
+
+log = DocketEventLog("redis://events.internal:6379/0")
+events = EventsExtension(log=log, sources=False, push=False)
+
+mcp = FastMCP("Tangled")
+mcp.add_extension(events)
+# ...the same event types and sources as before
+```
+
+```python worker.py
+import anyio
+
+from server import events
+
+anyio.run(events.run_sources)
+```
+</CodeGroup>
+
+The same split applies to any deployment with more than one replica: each replica that runs a source opens its own upstream connection and logs every event again. Clients drop the repeats by `event_id`, but the log holds each event more than once.
 
 ## Webhook delivery
 

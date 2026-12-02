@@ -2,8 +2,9 @@
 
 Experimental: this API may change in any release without a deprecation period.
 
-An `EventLog` is an ordered, bounded log per event type. `emit()` appends to
-it, and poll and push read from a cursor in it. The default `InMemoryEventLog`
+An `EventLog` is an ordered, bounded log per event type. Sources and `emit()`
+append to it, and poll and push read from a cursor in it. It also keeps each
+source's upstream position, so a source resumes where it left off. The default `InMemoryEventLog`
 lives in one process; a shared store can keep the log instead, so cursors survive a restart and
 every replica serves the same events.
 """
@@ -69,6 +70,14 @@ class EventLog:
         """
         raise NotImplementedError
 
+    async def source_position(self, source: str) -> str | None:
+        """The upstream position `source` last saved, if any."""
+        raise NotImplementedError
+
+    async def save_source_position(self, source: str, position: str) -> None:
+        """Remember `source`'s upstream position."""
+        raise NotImplementedError
+
 
 @dataclass
 class _Buffer:
@@ -91,6 +100,7 @@ class InMemoryEventLog(EventLog):
             raise ValueError("max_events must be at least 1")
         self.max_events = max_events
         self._buffers: dict[str, _Buffer] = {}
+        self._positions: dict[str, str] = {}
 
     def _buffer(self, name: str) -> _Buffer:
         buffer = self._buffers.get(name)
@@ -150,3 +160,9 @@ class InMemoryEventLog(EventLog):
         with anyio.move_on_after(timeout):
             await changed.wait()
         return changed.is_set()
+
+    async def source_position(self, source: str) -> str | None:
+        return self._positions.get(source)
+
+    async def save_source_position(self, source: str, position: str) -> None:
+        self._positions[source] = position

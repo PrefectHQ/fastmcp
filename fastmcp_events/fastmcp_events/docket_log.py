@@ -175,6 +175,15 @@ class DocketEventLog(EventLog):
         skipped = trimmed and bool(first) and position < _order(_text(first[0]))
         return cursor, skipped
 
+    async def source_position(self, source: str) -> str | None:
+        async with self.docket.redis() as redis:
+            value = await redis.get(self.docket.key(f"events-source:{source}"))
+        return None if value is None else _text(value)
+
+    async def save_source_position(self, source: str, position: str) -> None:
+        async with self.docket.redis() as redis:
+            await redis.set(self.docket.key(f"events-source:{source}"), position)
+
     async def wait(self, name: str, cursor: str | None, timeout: float) -> bool:
         milliseconds = max(int(timeout * 1000), 1)
         async with self.docket.redis() as redis:

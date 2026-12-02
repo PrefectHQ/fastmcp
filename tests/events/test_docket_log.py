@@ -129,3 +129,13 @@ async def test_push_wakes_on_an_emit_from_another_server(url: str):
 def test_a_log_needs_a_url_or_a_docket():
     with pytest.raises(ValueError, match="exactly one"):
         DocketEventLog()
+
+
+async def test_a_source_position_outlives_the_server(url: str):
+    server, events = make_server(url)
+    async with client(server):
+        assert await events._log.source_position("firehose") is None
+        await events._log.save_source_position("firehose", "1764700000000000")
+    server, events = make_server(url)
+    async with client(server):
+        assert await events._log.source_position("firehose") == "1764700000000000"
