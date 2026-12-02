@@ -116,10 +116,12 @@ async def test_cached_metadata_does_not_vouch_for_a_new_authorization_server():
         issuer=LEGIT_ISSUER,
     )
     # Metadata left over from an earlier, legitimate flow.
-    oauth.context.oauth_metadata = OAuthMetadata(
-        issuer=LEGIT_ISSUER,
-        authorization_endpoint=f"{LEGIT_ISSUER}/authorize",
-        token_endpoint=f"{LEGIT_ISSUER}/token",
+    oauth.context.oauth_metadata = OAuthMetadata.model_validate(
+        {
+            "issuer": LEGIT_ISSUER,
+            "authorization_endpoint": f"{LEGIT_ISSUER}/authorize",
+            "token_endpoint": f"{LEGIT_ISSUER}/token",
+        }
     )
     with pytest.raises(OAuthFlowError, match="evil.example"):
         await drive_until_metadata(oauth, "https://evil.example")
