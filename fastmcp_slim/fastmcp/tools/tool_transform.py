@@ -49,6 +49,12 @@ logger = get_logger(__name__)
 _PROPERTY_PRESERVE_KEYS = _METADATA_KEYS | frozenset({"default", "examples", "example"})
 
 
+def _property_schema_dict(schema: dict[str, Any] | bool) -> dict[str, Any]:
+    if isinstance(schema, bool):
+        return {} if schema else {"not": {}}
+    return schema.copy()
+
+
 def _is_preserved_property_key(key: str) -> bool:
     # `x-` extension keys are annotations (UI and vendor hints), not validation.
     return key in _PROPERTY_PRESERVE_KEYS or key.startswith("x-")
@@ -446,7 +452,11 @@ class TransformedTool(Tool):
         properties = self.parameters.get("properties", {})
 
         for param_name, param_schema in properties.items():
-            if param_name not in arguments and "default" in param_schema:
+            if (
+                param_name not in arguments
+                and isinstance(param_schema, dict)
+                and "default" in param_schema
+            ):
                 # Check if this parameter has a default_factory from transform_args
                 # We need to call the factory for each run, not use the cached schema value
                 has_factory_default = False
@@ -932,10 +942,10 @@ class TransformedTool(Tool):
     @staticmethod
     def _apply_single_transform(
         old_name: str,
-        old_schema: dict[str, Any],
+        old_schema: dict[str, Any] | bool,
         transform: ArgTransform,
         is_required: bool,
-    ) -> tuple[str, dict[str, Any], bool, dict[str, Any]] | None:
+    ) -> tuple[str, dict[str, Any] | bool, bool, dict[str, Any]] | None:
         """Apply transformation to a single parameter.
 
         This method handles the transformation of a single argument according to
@@ -966,7 +976,7 @@ class TransformedTool(Tool):
         if not isinstance(new_name, str):
             new_name = old_name
 
-        new_schema = old_schema.copy()
+        new_schema = _property_schema_dict(old_schema)
 
         # Handle description transformation
         if transform.description is not NotSet:
@@ -1004,6 +1014,10 @@ class TransformedTool(Tool):
         if transform.examples is not NotSet:
             new_schema["examples"] = transform.examples
 
+        if isinstance(old_schema, bool) and new_schema == _property_schema_dict(
+            old_schema
+        ):
+            return new_name, old_schema, is_required, extracted_defs
         return new_name, new_schema, is_required, extracted_defs
 
     @staticmethod
@@ -1069,8 +1083,9 @@ class TransformedTool(Tool):
 
         # Override properties
         for param_name, param_schema in override_props.items():
+            param_schema = _property_schema_dict(param_schema)
             if param_name in merged_props:
-                base_param = merged_props[param_name].copy()
+                base_param = _property_schema_dict(merged_props[param_name])
                 if param_name in structural_override_properties:
                     structural = {
                         key: value
