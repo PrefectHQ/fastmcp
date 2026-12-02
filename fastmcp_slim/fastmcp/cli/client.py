@@ -879,7 +879,12 @@ async def list_command(
     try:
         client = _build_client(resolved, timeout=timeout, auth=auth, skills=skills)
         async with client:
-            tools = await client.list_tools()
+            capabilities = client.server_capabilities
+            tools = (
+                await client.list_tools()
+                if capabilities and capabilities.tools is not None
+                else []
+            )
             skill_entries: list[MCPSkill] = []
             skills_unavailable: str | None = None
             if skills:
@@ -891,7 +896,11 @@ async def list_command(
             if json_output:
                 data: dict[str, Any] = {"tools": _tools_to_json(tools)}
                 if resources:
-                    res = await client.list_resources()
+                    res = (
+                        await client.list_resources()
+                        if capabilities and capabilities.resources is not None
+                        else []
+                    )
                     data["resources"] = [
                         {
                             "uri": str(r.uri),
@@ -902,7 +911,11 @@ async def list_command(
                         for r in res
                     ]
                 if prompts:
-                    prm = await client.list_prompts()
+                    prm = (
+                        await client.list_prompts()
+                        if capabilities and capabilities.prompts is not None
+                        else []
+                    )
                     data["prompts"] = [
                         {
                             "name": p.name,
@@ -939,7 +952,11 @@ async def list_command(
                     console.print()
 
             if resources:
-                res = await client.list_resources()
+                res = (
+                    await client.list_resources()
+                    if capabilities and capabilities.resources is not None
+                    else []
+                )
                 console.print(f"[bold]Resources ({len(res)})[/bold]")
                 console.print()
                 if not res:
@@ -955,7 +972,11 @@ async def list_command(
                 console.print()
 
             if prompts:
-                prm = await client.list_prompts()
+                prm = (
+                    await client.list_prompts()
+                    if capabilities and capabilities.prompts is not None
+                    else []
+                )
                 console.print(f"[bold]Prompts ({len(prm)})[/bold]")
                 console.print()
                 if not prm:
