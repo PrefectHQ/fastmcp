@@ -51,6 +51,7 @@ class ClientPromptsMixin:
             "prompts/list",
             "",
             session_id=self.transport.get_session_id(),
+            protocol_version=self.protocol_version,
         ):
             logger.debug(f"[{self.name}] called list_prompts")
 
@@ -143,6 +144,7 @@ class ClientPromptsMixin:
             "prompts/get",
             name,
             session_id=self.transport.get_session_id(),
+            protocol_version=self.protocol_version,
             prompt_name=name,
         ):
             logger.debug(f"[{self.name}] called get_prompt: {name}")

@@ -52,6 +52,7 @@ class ClientResourcesMixin:
             "resources/list",
             "",
             session_id=self.transport.get_session_id(),
+            protocol_version=self.protocol_version,
         ):
             logger.debug(f"[{self.name}] called list_resources")
 
@@ -143,6 +144,7 @@ class ClientResourcesMixin:
             "resources/templates/list",
             "",
             session_id=self.transport.get_session_id(),
+            protocol_version=self.protocol_version,
         ):
             logger.debug(f"[{self.name}] called list_resource_templates")
 
@@ -249,6 +251,7 @@ class ClientResourcesMixin:
             "resources/read",
             uri_str,
             session_id=self.transport.get_session_id(),
+            protocol_version=self.protocol_version,
             resource_uri=uri_str,
         ):
             logger.debug(f"[{self.name}] called read_resource: {uri}")

@@ -21,10 +21,13 @@ def client_span(
     resource_uri: str | None = None,
     tool_name: str | None = None,
     prompt_name: str | None = None,
+    protocol_version: str | None = None,
 ) -> Generator[Span, None, None]:
     """Create a CLIENT span with standard MCP attributes.
 
     Automatically records any exception on the span and sets error status.
+    Includes the negotiated protocol version when known. MCP attribute names
+    follow OpenTelemetry semantic conventions under development and may change.
     """
     attrs: dict[str, str] = {
         # MCP semantic conventions
@@ -32,6 +35,8 @@ def client_span(
         # FastMCP-specific attributes
         "fastmcp.component.key": component_key,
     }
+    if protocol_version is not None:
+        attrs["mcp.protocol.version"] = protocol_version
     if session_id is not None:
         attrs["mcp.session.id"] = session_id
     if resource_uri:
