@@ -6,7 +6,7 @@ import json
 import mimetypes
 import os
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
@@ -101,6 +101,8 @@ class SkillManifestProvider(Provider):
                     for path, manifest in manifests.items()
                 }
             )
+            for path, manifest in manifests.items():
+                _validate_published_files(path, manifest.files)
             return manifests
 
         return await _once_per_request(self, "manifests", load)
@@ -336,7 +338,7 @@ class SkillsDirectoryProvider(SkillCatalogProvider):
                 f"{len(invalid)} skill folder(s) are not valid Agent Skills "
                 "(https://agentskills.io/specification):\n" + "\n".join(invalid)
             )
-        return skills
+        return _normalize(skills)
 
     def __repr__(self) -> str:
         return (
@@ -451,8 +453,17 @@ def _normalize(skills: SkillCatalog) -> dict[str, Skill]:
     for path, skill in catalog.items():
         if not _is_authored_skill(skill):
             raise TypeError(f"Expected a Skill at {path!r}, got {type(skill).__name__}")
+        _validate_published_files(path, skill.files)
     _validate_skill_paths({path: skill.name for path, skill in catalog.items()})
     return catalog
+
+
+def _validate_published_files(path: str, files: Collection[str]) -> None:
+    if "_manifest" in files:
+        raise ValueError(
+            f"Skill {path!r}: '_manifest' is reserved for skill metadata; "
+            "rename the supporting file"
+        )
 
 
 def _validate_skill_paths(names: Mapping[str, str]) -> None:

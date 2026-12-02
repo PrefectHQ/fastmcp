@@ -97,6 +97,8 @@ When constructing a skill, pass additional fields such as `frontmatter={"license
 
 A **skill provider** determines which skills a FastMCP server publishes and where each file can be read. Providers register the Skills extension automatically. Clients use the same discovery and read operations whether the provider serves a directory, builds a catalog for the current user, or retrieves files from object storage.
 
+FastMCP's skill providers reserve the root filename `_manifest` for skill metadata. Rename that supporting file before publishing a skill. Nested paths such as `references/_manifest` are allowed.
+
 ### Skill providers
 
 Use `SkillCatalogProvider` when your application supplies the `Skill` objects. Pass a collection at startup for a fixed catalog, or override its loader for a [dynamic catalog](#dynamic-skills). To serve a skill maintained on disk, pass the result of `Skill.from_directory("skills/issue-triage")` in the catalog just as you would a skill constructed in Python.

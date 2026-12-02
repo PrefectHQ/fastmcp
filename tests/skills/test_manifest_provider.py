@@ -5,7 +5,11 @@ from mcp_types import TextResourceContents
 
 from fastmcp import Client, FastMCP
 from fastmcp.skills import Skill, SkillManifest, SkillsClientExtension
-from fastmcp.skills.provider import SkillFileResource, SkillManifestProvider
+from fastmcp.skills.provider import (
+    SkillCatalogProvider,
+    SkillFileResource,
+    SkillManifestProvider,
+)
 
 REVIEW = Skill(
     name="review",
@@ -75,3 +79,31 @@ def test_manifest_requires_skill_md():
 
     with pytest.raises(ValueError, match="must contain SKILL.md"):
         SkillManifest(frontmatter=REVIEW.manifest.frontmatter, files=files)
+
+
+def test_catalog_rejects_reserved_manifest_file():
+    skill = Skill.from_files({**REVIEW.files, "_manifest": "notes"})
+
+    with pytest.raises(ValueError, match="_manifest.*reserved"):
+        SkillCatalogProvider([skill])
+
+
+async def test_manifest_provider_rejects_reserved_manifest_file():
+    skill = Skill.from_files({**REVIEW.files, "_manifest": "notes"})
+    store = StoredSkills(skill)
+
+    with pytest.raises(ValueError, match="_manifest.*reserved"):
+        await store.list_resources()
+
+
+async def test_nested_manifest_paths_remain_readable():
+    skill = Skill(
+        name="review",
+        description="Review changes",
+        instructions="Read the supporting files.",
+        files={"refs/_manifest": "notes", "_manifest/data.json": "{}"},
+    )
+
+    async with skills_client(StoredSkills(skill)) as client:
+        assert await client.list_skills() == [skill.to_mcp_skill()]
+        assert await client.read_skill("skill://review/SKILL.md") == skill

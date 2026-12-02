@@ -230,3 +230,27 @@ async def test_reload_keeps_the_last_valid_skills_when_a_folder_breaks(tmp_path:
 
     assert uris == ["skill://review/SKILL.md"]
     assert skill.name == "review"
+
+
+def test_reserved_manifest_file_stops_startup(tmp_path: Path):
+    folder = write_skill(tmp_path / "review")
+    (folder / "_manifest").write_text("notes")
+
+    with pytest.raises(ValueError, match="_manifest.*reserved"):
+        SkillsDirectoryProvider(tmp_path)
+
+
+async def test_reload_keeps_last_valid_skill_after_reserved_file_is_added(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    folder = write_skill(tmp_path / "review")
+    provider = SkillsDirectoryProvider(tmp_path, reload=True)
+    async with skills_client(FastMCP("Skills", providers=[provider])) as client:
+        original = await client.read_skill("skill://review/SKILL.md")
+        (folder / "_manifest").write_text("notes")
+        assert await client.read_skill("skill://review/SKILL.md") == original
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://review/SKILL.md"
+        ]
+
+    assert "_manifest' is reserved" in caplog.text
