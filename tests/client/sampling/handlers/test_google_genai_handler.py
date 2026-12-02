@@ -1,5 +1,5 @@
 import base64
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -24,10 +24,12 @@ try:
         ModelPreferences,
         SamplingMessage,
         TextContent,
+        Tool,
         ToolChoice,
         ToolResultContent,
         ToolUseContent,
     )
+    from mcp_types import CreateMessageRequestParams as SamplingParams
 
     from fastmcp.client.sampling.handlers import google_genai as handler_module
     from fastmcp.client.sampling.handlers.google_genai import (
@@ -289,6 +291,58 @@ def test_sampling_content_to_google_genai_part_tool_result_empty():
     assert part.function_response is not None
     assert part.function_response.name == "my_tool"
     assert part.function_response.response == {"result": ""}
+
+
+@pytest.mark.parametrize("is_error", [None, False, True])
+@pytest.mark.parametrize("as_list", [False, True])
+@pytest.mark.parametrize("text", ["not found", ""])
+async def test_handler_preserves_tool_result_error_status(is_error, as_list, text):
+    mock_client = MagicMock(spec=GoogleGenaiClient)
+    mock_client.aio.models.generate_content = AsyncMock(
+        return_value=GenerateContentResponse(
+            candidates=[
+                Candidate(
+                    content=ModelContent(parts=[Part(text="done")]),
+                    finish_reason=FinishReason.STOP,
+                )
+            ]
+        )
+    )
+    handler = GoogleGenaiSamplingHandler("gemini-2.5-flash", client=mock_client)
+    tool_result = ToolResultContent(
+        type="tool_result",
+        tool_use_id="opaque-id",
+        is_error=is_error,
+        content=[TextContent(type="text", text=text)] if text else [],
+    )
+
+    await handler(
+        [
+            SamplingMessage(
+                role="assistant",
+                content=ToolUseContent(
+                    type="tool_use", id="opaque-id", name="lookup", input={}
+                ),
+            ),
+            SamplingMessage(
+                role="user", content=[tool_result] if as_list else tool_result
+            ),
+        ],
+        SamplingParams(
+            messages=[],
+            max_tokens=100,
+            tools=[Tool(name="lookup", input_schema={"type": "object"})],
+        ),
+        MagicMock(),
+    )
+
+    mock_client.aio.models.generate_content.assert_awaited_once()
+    request = mock_client.aio.models.generate_content.await_args
+    assert request is not None
+    contents = request.kwargs["contents"]
+    response = contents[1].parts[0].function_response
+    assert response.name == "lookup"
+    assert response.response == {"error" if is_error else "result": text}
 
 
 def test_sampling_content_to_google_genai_part_tool_result_uses_paired_name():
