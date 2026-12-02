@@ -696,8 +696,9 @@ class TestScanGoose:
 # ---------------------------------------------------------------------------
 
 
-def _suppress_user_scanners(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Suppress all scanners that read real user config files."""
+def _suppress_user_scanners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Suppress user scanners and confine the Cursor home read to the test tree."""
+    monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
     monkeypatch.setattr("fastmcp.cli.discovery._scan_claude_desktop", lambda: [])
     monkeypatch.setattr("fastmcp.cli.discovery._scan_claude_code", lambda start_dir: [])
     monkeypatch.setattr("fastmcp.cli.discovery._scan_gemini", lambda start_dir: [])
@@ -736,7 +737,7 @@ class TestDiscoverServers:
         cursor_config = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_config, _REMOTE_CONFIG)
 
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
 
         servers = discover_servers(start_dir=tmp_path)
         sources = {s.source for s in servers}
@@ -754,7 +755,7 @@ class TestDiscoverServers:
         cursor_config = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_config, _STDIO_CONFIG)
 
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
 
         servers = discover_servers(start_dir=tmp_path)
         weather_servers = [s for s in servers if s.name == "weather"]
@@ -771,7 +772,7 @@ class TestResolveName:
     @pytest.fixture(autouse=True)
     def _isolate_scanners(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         """Suppress scanners that read real user configs and confine walks to tmp_path."""
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
         monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
 
     def test_unique_match(self, tmp_path: Path):
@@ -836,7 +837,7 @@ class TestResolveServerSpecNameFallback:
     def test_bare_name_resolves(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         config_path = tmp_path / "mcp.json"
         _write_config(config_path, _STDIO_CONFIG)
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
         monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
 
         # Monkeypatch resolve_name in client module to use our tmp_path
