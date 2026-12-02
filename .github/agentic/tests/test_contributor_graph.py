@@ -223,3 +223,34 @@ def test_the_gate_asks_by_account_id_not_login(running):
         == "vouched"
     )
     assert httpx.get(f"{base}/api/standing?login=bob", headers=gate).status_code == 400
+
+
+def test_a_retract_by_id_reaches_the_account_shown_after_login_reuse(
+    running, monkeypatch
+):
+    app, store, base = running
+    # bob (id 2) renamed to bobby; a new account (id 99) took the login "bob"
+    store.append(VOUCH, vouch_record({"id": 99, "login": "bob"}, "hold", "triage", NOW))
+    real_get = httpx.get
+
+    def fake_get(url, **kwargs):
+        if url.endswith("/user/2"):
+            return httpx.Response(
+                200, json={"id": 2, "login": "bobby"}, request=httpx.Request("GET", url)
+            )
+        return real_get(url, **kwargs)
+
+    monkeypatch.setattr(server.httpx, "get", fake_get)
+    sid = app.sessions.create("nate", "token")
+    view = httpx.get(f"{base}/api/graph", cookies={server.COOKIE: sid}).json()
+    assert {p["id"] for p in view["people"]} == {1, 2, 99}
+    out = httpx.post(
+        f"{base}/api/vouch",
+        json={"login": "bob", "id": 2, "kind": "retract"},
+        headers={"X-Graph": "1"},
+        cookies={server.COOKIE: sid},
+    )
+    assert out.status_code == 200, out.text
+    assert out.json()["person"]["id"] == 2
+    graph = Graph(store.records())
+    assert graph.standing("", now=NOW, person_id=2)["standing"] == "unknown"

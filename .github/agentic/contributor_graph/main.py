@@ -163,12 +163,12 @@ class GraphCache:
     def __init__(self, store: SpaceStore) -> None:
         self.store = store
         self.rows: list[tuple[str, dict]] = []
-        self.read_at = 0.0
+        self.read_at: float | None = None  # monotonic time; None until first read
         self.lock = threading.Lock()
 
     def graph(self) -> Graph:
         with self.lock:
-            if time.monotonic() - self.read_at > GRAPH_TTL:
+            if self.read_at is None or time.monotonic() - self.read_at > GRAPH_TTL:
                 self.rows = self.store.records()
                 self.read_at = time.monotonic()
             return Graph(self.rows)
@@ -197,7 +197,9 @@ def graph_view(graph: Graph, at: datetime) -> dict:
     """Everyone the graph has an edge for, with each edge's state right now."""
     people = []
     for person in graph.people.values():
-        if not person.edges or graph.find(person.login) is not person:
+        # Every account with an edge, even one whose old login someone else
+        # holds now: the page tells them apart by account id.
+        if not person.edges:
             continue
         found = graph.standing(person.login, now=at)
         people.append(
@@ -648,8 +650,19 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                     {"error": "Your GitHub sign-in ran out. Reload to sign in again."},
                 )
                 return
+            # A person already on the page comes with their account id, so the
+            # record goes to that account even if its login moved to someone else.
+            person_id = body.get("id")
+            if person_id is not None and (
+                not isinstance(person_id, int)
+                or isinstance(person_id, bool)
+                or person_id < 1
+            ):
+                raise ValueError("id must be a GitHub account id")
             response = httpx.get(
-                f"{GITHUB}/users/{login}",
+                f"{GITHUB}/user/{person_id}"
+                if person_id
+                else f"{GITHUB}/users/{login}",
                 headers={"Authorization": f"Bearer {token}"},
                 timeout=10,
             )
@@ -672,11 +685,7 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             graph = app.cache.graph()
             view = graph_view(graph, now())
             person = next(
-                (
-                    p
-                    for p in view["people"]
-                    if p["login"].lower() == user["login"].lower()
-                ),
+                (p for p in view["people"] if p["id"] == int(user["id"])),
                 None,
             )
             self._json(200, {"person": person, "graph": view})

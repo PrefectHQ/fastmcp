@@ -170,7 +170,7 @@ function draw() {
   const nodes = [], links = [];
   const byLogin = new Map();
   for (const p of people) {
-    const node = { id: "p:" + p.login.toLowerCase(), person: p, r: 9 };
+    const node = { id: "p:" + p.id, person: p, r: 9 };
     nodes.push(node); byLogin.set(p.login.toLowerCase(), node);
   }
   for (const p of people) {
@@ -183,7 +183,7 @@ function draw() {
       hub.isHub = true; hub.hubName = e.by;
       if (!hub.r || hub.r < 15) hub.r = 15;
       hubs.set(key, hub);
-      links.push({ source: hub.id, target: "p:" + p.login.toLowerCase(), state: e.state, temp: !!e.expiresAt });
+      links.push({ source: hub.id, target: "p:" + p.id, state: e.state, temp: !!e.expiresAt });
     }
   }
   const g = svg.append("g");
@@ -192,7 +192,7 @@ function draw() {
     .attr("stroke-width", (l) => l.state === "denounce" ? 2.5 : 1.5)
     .attr("stroke-dasharray", (l) => l.state === "lapsed" ? "4 4" : l.temp ? "7 4" : null);
   const node = g.append("g").selectAll("g").data(nodes).join("g").style("cursor", "pointer")
-    .on("click", (ev, d) => { const login = d.person ? d.person.login : d.hubName; if (login !== "triage") location.hash = "#/p/" + encodeURIComponent(login); });
+    .on("click", (ev, d) => { if (d.person) location.hash = "#/id/" + d.person.id; else if (d.hubName !== "triage") location.hash = "#/p/" + encodeURIComponent(d.hubName); });
   node.each(function (d) {
     const s = d3.select(this);
     if (d.isHub) {
@@ -242,7 +242,9 @@ function draw() {
 
 // ---------- panels (each has its own URL; Back closes it) ----------
 
+// A login can be renamed and reused, so known people are found by GitHub account id.
 function find(login) { return data.people.find((p) => p.login.toLowerCase() === login.toLowerCase()); }
+function findId(id) { return data.people.find((p) => String(p.id) === String(id)); }
 
 function sentence(p) {
   if (!p) return "Nobody has vouched for them yet.";
@@ -280,14 +282,14 @@ function vouchForm(login, fixed) {
     <button class="go" id="do-vouch">Vouch</button>`;
 }
 
-function wireVouch(getLogin) {
+function wireVouch(getLogin, id) {
   document.querySelectorAll("#dur .chip").forEach((b) => b.onclick = () => {
     document.querySelectorAll("#dur .chip").forEach((x) => x.setAttribute("aria-pressed", "false"));
     b.setAttribute("aria-pressed", "true");
   });
   $("do-vouch").onclick = async () => {
     const chosen = document.querySelector('#dur .chip[aria-pressed="true"]').dataset.d;
-    await act({ login: getLogin(), kind: "vouch", days: chosen ? Number(chosen) : null, reason: $("why").value });
+    await act({ login: getLogin(), id, kind: "vouch", days: chosen ? Number(chosen) : null, reason: $("why").value });
   };
 }
 
@@ -297,7 +299,7 @@ async function act(body) {
   try {
     const out = await api("/api/vouch", body);
     data = out.graph; stats(); draw();
-    location.hash = "#/p/" + encodeURIComponent(out.person ? out.person.login : body.login);
+    location.hash = out.person ? "#/id/" + out.person.id : "#/p/" + encodeURIComponent(body.login);
     route();
   } catch (e) {
     $("err").textContent = e.message;
@@ -306,8 +308,7 @@ async function act(body) {
   }
 }
 
-function personPanel(login) {
-  const p = find(login);
+function personPanel(login, p) {
   const name = p ? p.login : login;
   const mine = p && p.edges.find((e) => e.by.toLowerCase() === me.toLowerCase());
   const myVouch = mine && mine.state === "vouch";
@@ -333,9 +334,10 @@ function personPanel(login) {
       <input type="text" id="why-d" maxlength="256" placeholder="why">
       <button class="go warn" id="do-denounce">Denounce</button></details>`}
     ${p ? `<div style="margin-top:18px" class="label">History</div>${p.edges.map(edgeRow).join("")}` : ""}`;
-  if ($("do-vouch")) wireVouch(() => name);
-  if ($("do-retract")) $("do-retract").onclick = () => act({ login: name, kind: "retract" });
-  if ($("do-denounce")) $("do-denounce").onclick = () => act({ login: name, kind: "denounce", reason: $("why-d").value });
+  const id = p ? p.id : undefined;
+  if ($("do-vouch")) wireVouch(() => name, id);
+  if ($("do-retract")) $("do-retract").onclick = () => act({ login: name, id, kind: "retract" });
+  if ($("do-denounce")) $("do-denounce").onclick = () => act({ login: name, id, kind: "denounce", reason: $("why-d").value });
 }
 
 function addPanel() {
@@ -352,15 +354,16 @@ function heldPanel() {
   $("panel").innerHTML = `<button class="close" onclick="history.back()">Back</button>
     <h2>Held by triage</h2>
     <p class="muted">Triage looked at these ${held.length} people after a merged PR and didn't vouch, for the reasons shown. Tap someone to vouch for them yourself.</p>
-    <ul class="held">${held.map((p) => `<li><button data-l="${esc(p.login)}">${esc(p.login)}</button>
+    <ul class="held">${held.map((p) => `<li><button data-l="${p.id}">${esc(p.login)}</button>
       <span class="muted">${esc((p.edges.find((e) => e.state === "hold") || {}).reason || "").replace(/^held: /, "")}</span></li>`).join("")}</ul>`;
-  $("panel").querySelectorAll("button[data-l]").forEach((b) => b.onclick = () => location.hash = "#/p/" + encodeURIComponent(b.dataset.l));
+  $("panel").querySelectorAll("button[data-l]").forEach((b) => b.onclick = () => location.hash = "#/id/" + b.dataset.l);
 }
 
 function route() {
   const h = location.hash;
   if (!data) return;
-  if (h.startsWith("#/p/")) personPanel(decodeURIComponent(h.slice(4)));
+  if (h.startsWith("#/id/")) { const p = findId(h.slice(5)); if (!p) { $("panel").hidden = true; return; } personPanel(p.login, p); }
+  else if (h.startsWith("#/p/")) { const login = decodeURIComponent(h.slice(4)); personPanel(login, find(login)); }
   else if (h === "#/add") addPanel();
   else if (h === "#/held") heldPanel();
   else { $("panel").hidden = true; return; }
