@@ -304,14 +304,27 @@ class Skill(metaclass=_SkillMeta):
         if not root.is_dir():
             raise ValueError(f"Skill package path is not a directory: {package}:{path}")
         contents: dict[str, bytes] = {}
+        total_bytes = 0
 
         def visit(directory: Any, prefix: str) -> None:
+            nonlocal total_bytes
             for entry in directory.iterdir():
                 relative = f"{prefix}{entry.name}"
                 if entry.is_dir():
                     visit(entry, f"{relative}/")
                 elif entry.is_file():
-                    contents[relative] = entry.read_bytes()
+                    _validate_limits(len(contents) + 1, total_bytes)
+                    data = bytearray()
+                    with entry.open("rb") as stream:
+                        while chunk := stream.read(
+                            min(
+                                64 * 1024, MAX_SKILL_BYTES - total_bytes - len(data) + 1
+                            )
+                        ):
+                            data.extend(chunk)
+                            _validate_limits(len(contents) + 1, total_bytes + len(data))
+                    contents[relative] = bytes(data)
+                    total_bytes += len(data)
 
         visit(root, "")
         skill = cls.from_files(contents)
