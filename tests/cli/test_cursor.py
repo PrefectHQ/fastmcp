@@ -463,3 +463,53 @@ class TestCursorCommand:
 
         assert isinstance(exc_info.value, SystemExit)
         assert exc_info.value.code == 1
+
+
+@pytest.mark.parametrize(
+    ("env_vars", "expected"),
+    [
+        (None, {"EXISTING": "kept", "CHANGE": "old"}),
+        ({}, {"EXISTING": "kept", "CHANGE": "old"}),
+        ({"ADDED": "new"}, {"EXISTING": "kept", "CHANGE": "old", "ADDED": "new"}),
+        ({"CHANGE": "new"}, {"EXISTING": "kept", "CHANGE": "new"}),
+    ],
+)
+def test_workspace_reinstall_preserves_environment(
+    tmp_path: Path, env_vars: dict[str, str] | None, expected: dict[str, str]
+) -> None:
+    cursor_dir = tmp_path / ".cursor"
+    cursor_dir.mkdir()
+    config_file = cursor_dir / "mcp.json"
+    original = {
+        "mcpServers": {
+            "demo": {
+                "command": "old",
+                "env": {"EXISTING": "kept", "CHANGE": "old"},
+                "description": "Preserved description",
+                "custom": {"setting": True},
+            },
+            "other": {
+                "command": "node",
+                "args": ["other.js"],
+                "env": {"OTHER": "unchanged"},
+            },
+        },
+        "custom_top_level": {"setting": True},
+    }
+    config_file.write_text(json.dumps(original), encoding="utf-8")
+    server_file = tmp_path / "server.py"
+
+    assert install_cursor_workspace(
+        server_file, None, "demo", tmp_path, env_vars=env_vars
+    )
+
+    updated = json.loads(config_file.read_text(encoding="utf-8"))
+    demo = updated["mcpServers"]["demo"]
+    assert demo["env"] == expected
+    assert demo["command"] == "uv"
+    assert str(server_file.resolve()) in demo["args"]
+    assert demo["description"] == "Preserved description"
+    assert demo["custom"] == {"setting": True}
+    assert updated["custom_top_level"] == original["custom_top_level"]
+    for field, value in original["mcpServers"]["other"].items():
+        assert updated["mcpServers"]["other"][field] == value

@@ -9,7 +9,7 @@ from urllib.parse import quote
 import cyclopts
 from rich import print
 
-from fastmcp.mcp_config import StdioMCPServer, update_config_file
+from fastmcp.mcp_config import MCPConfig, StdioMCPServer, update_config_file
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
@@ -125,6 +125,15 @@ def install_cursor_workspace(
     )
 
     try:
+        if config_file.exists() and (
+            content := config_file.read_text(encoding="utf-8").strip()
+        ):
+            existing_server = MCPConfig.model_validate_json(content).mcpServers.get(
+                name
+            )
+            if isinstance(existing_server, StdioMCPServer):
+                server_config.env = existing_server.env | server_config.env
+
         # Create the config file if it doesn't exist
         if not config_file.exists():
             config_file.write_text('{"mcpServers": {}}')
