@@ -28,11 +28,12 @@ Example:
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Generator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import partial
+from inspect import Parameter, signature
 from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, cast
 
 from fastmcp.server.providers.addressing import (
@@ -70,6 +71,28 @@ def _listed(before: Sequence[_C], after: Sequence[_C]) -> Sequence[_C]:
 def _keep_hidden(before: Sequence[_C], after: Sequence[_C]) -> Sequence[_C]:
     listed = {c.key for c in after}
     return [*after, *(c for c in before if c.key not in listed)]
+
+
+async def _lookup_hashed_tool(
+    lookup: Callable[..., Awaitable[Tool | None]],
+    tool_hash: str,
+    tool_name: str,
+    version: VersionSpec | None,
+) -> Tool | None:
+    """Forward version constraints without breaking legacy two-argument overrides."""
+    if version is None:
+        return await lookup(tool_hash, tool_name)
+    parameters = signature(lookup).parameters
+    accepts_version = (
+        "version" in parameters
+        and parameters["version"].kind is not Parameter.POSITIONAL_ONLY
+    ) or any(p.kind is Parameter.VAR_KEYWORD for p in parameters.values())
+    tool = (
+        await lookup(tool_hash, tool_name, version=version)
+        if accepts_version
+        else await lookup(tool_hash, tool_name)
+    )
+    return tool if tool is None or version.matches(tool.version) else None
 
 
 class Provider:
@@ -267,7 +290,9 @@ class Provider:
                 return tool
         return None
 
-    async def get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+    async def get_tool_by_hash(
+        self, tool_hash: str, tool_name: str, *, version: VersionSpec | None = None
+    ) -> Tool | None:
         """Get an app-visible tool by its identity hash, through `get_tool()`.
 
         The identity hash survives renaming, so `_get_tool_by_hash()` finds
@@ -290,6 +315,7 @@ class Provider:
         Args:
             tool_hash: The identity hash from a `__<hash>_<local_name>` name.
             tool_name: The local tool name from the same name.
+            version: Optional constraint on the exposed tool version.
 
         Returns:
             The tool if found and not hidden (may be marked disabled), else None.
@@ -297,8 +323,20 @@ class Provider:
         found = await self._get_tool_by_hash(tool_hash, tool_name)
         if found is None:
             return None
+        catalog = (
+            await self._list_tools() if self.transforms or version is not None else ()
+        )
+        if version is not None:
+            matching = [
+                tool
+                for tool in catalog
+                if is_app_tool_with_identity(tool, tool_hash)
+                and version.matches(tool.version)
+            ]
+            if matching:
+                found = max(matching, key=version_sort_key)
         name = (
-            await _listed_name(self.transforms, found, await self._list_tools())
+            await _listed_name(self.transforms, found, catalog)
             if self.transforms
             else found.name
         )
@@ -308,12 +346,20 @@ class Provider:
         state = _HashedLookup(provider=self, tool=found)
         token = _hashed_lookup.set(state)
         try:
-            tool = await self.get_tool(name)
+            tool = (
+                await self.get_tool(name)
+                if version is None
+                else await self.get_tool(name, version=version)
+            )
         finally:
             state.active = False
             _hashed_lookup.reset(token)
 
-        if tool is None or tool_identity(tool) != tool_hash:
+        if (
+            tool is None
+            or tool_identity(tool) != tool_hash
+            or (version is not None and not is_app_tool_with_identity(tool, tool_hash))
+        ):
             return None
         return tool
 

@@ -105,7 +105,7 @@ from fastmcp.server.providers.addressing import (
     tool_identity,
 )
 from fastmcp.server.providers.aggregate import AggregateProvider
-from fastmcp.server.providers.base import hashed_lookup_target
+from fastmcp.server.providers.base import _lookup_hashed_tool, hashed_lookup_target
 from fastmcp.server.telemetry import server_span
 from fastmcp.server.transforms import (
     ToolTransform,
@@ -1708,7 +1708,9 @@ class FastMCP(
                     hashed = parse_hashed_backend_name(name)
                     if hashed is not None:
                         digest, local_name = hashed
-                        tool = await self.get_tool_by_hash(digest, local_name)
+                        tool = await _lookup_hashed_tool(
+                            self.get_tool_by_hash, digest, local_name, version
+                        )
 
                 if tool is None:
                     raise NotFoundError(f"Unknown tool: {name!r}")
