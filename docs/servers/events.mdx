@@ -114,6 +114,7 @@ async def jetstream(feed: EventFeed) -> None:
             if message["kind"] != "commit":
                 continue
             commit = message["commit"]
+            record = f"at://{message['did']}/{commit['collection']}/{commit['rkey']}"
             event = TangledCommit(
                 did=message["did"],
                 collection=commit["collection"],
@@ -121,7 +122,7 @@ async def jetstream(feed: EventFeed) -> None:
             )
             await events.emit(
                 event,
-                event_id=f"{message['did']}/{commit['rev']}",
+                event_id=f"{record}#{commit['rev']}",
                 timestamp=datetime.fromtimestamp(message["time_us"] / 1e6, UTC),
             )
             await feed.save_position(str(message["time_us"]))
@@ -131,7 +132,7 @@ The server starts each source when it starts and runs one copy of it, however ma
 
 When a source raises an exception, or returns because the upstream closed the connection, the server logs it and starts the source again. The wait before each restart grows from one second up to a minute, and goes back to one second once a run has stayed up for a minute.
 
-`feed.position` is the last position the source saved with `feed.save_position()`, or `None` the first time it runs, so a restarted source picks up where it left off upstream instead of starting from now. Save a position only after you have emitted the events before it. A restart can then emit a few events twice, but never skips one. To let clients drop those repeats, pass the upstream's own stable identifier as `event_id`; when you leave it out, FastMCP makes up a new ID for each emit.
+`feed.position` is the last position the source saved with `feed.save_position()`, or `None` the first time it runs, so a restarted source picks up where it left off upstream instead of starting from now. Save a position only after you have emitted the events before it. A restart can then emit a few events twice, but never skips one. To let clients drop those repeats, pass the upstream's own stable identifier as `event_id`, one that names this event alone; when you leave it out, FastMCP makes up a new ID for each emit. Clients drop any event whose ID they have already seen, so two events that share an ID reach them as one. That is why the example names the record as well as the revision: one atproto revision can write several records.
 
 ### Emitting from a webhook route
 
