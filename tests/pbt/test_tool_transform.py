@@ -113,7 +113,7 @@ def arg_transforms(draw: st.DrawFn, names: list[str], kinds: dict[str, str]):
     for name in sorted(chosen):
         opts: dict[str, Any] = {}
         if draw(st.booleans()):
-            opts["name"] = draw(st.sampled_from(NEW_NAMES))
+            opts["name"] = draw(st.sampled_from([*NEW_NAMES, None]))
         if draw(st.integers(0, 3)) == 0:
             opts["hide"] = True
         how = draw(st.sampled_from(["none", "default", "factory", "required"]))
@@ -163,6 +163,8 @@ def apply_layer(
             above.fixed[arg.origin] = default
             continue
         new = opts.get("name", name)
+        if new is None:
+            new = name
         if new in above.visible:
             return None, "two arguments mapped to one name"
         above.visible[new] = Visible(arg.origin, default, has_default)

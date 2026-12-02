@@ -284,7 +284,7 @@ class ArgTransform:
         ```
     """
 
-    name: str | NotSetT = NotSet
+    name: str | None | NotSetT = NotSet
     description: str | NotSetT = NotSet
     default: Any | NotSetT = NotSet
     default_factory: Callable[[], Any] | NotSetT = NotSet
@@ -723,7 +723,7 @@ class TransformedTool(Tool):
                 if transform.hide:
                     continue
 
-                if transform.name is not NotSet:
+                if transform.name is not NotSet and transform.name is not None:
                     new_names.append(transform.name)
                 else:
                     new_names.append(old_name)
