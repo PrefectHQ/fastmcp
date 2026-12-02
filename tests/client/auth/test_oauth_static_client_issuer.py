@@ -104,3 +104,22 @@ async def test_reloaded_refresh_token_is_not_sent_before_issuer_check():
     # No refresh request to the MCP origin's fallback /token endpoint.
     assert str(first.url) == MCP_URL
     assert b"S3CRET" not in first.content
+
+
+async def test_cached_metadata_does_not_vouch_for_a_new_authorization_server():
+    from mcp.shared.auth import OAuthMetadata
+
+    oauth = OAuth(
+        mcp_url=MCP_URL,
+        client_id="pre-registered",
+        client_secret="S3CRET",
+        issuer=LEGIT_ISSUER,
+    )
+    # Metadata left over from an earlier, legitimate flow.
+    oauth.context.oauth_metadata = OAuthMetadata(
+        issuer=LEGIT_ISSUER,
+        authorization_endpoint=f"{LEGIT_ISSUER}/authorize",
+        token_endpoint=f"{LEGIT_ISSUER}/token",
+    )
+    with pytest.raises(OAuthFlowError, match="evil.example"):
+        await drive_until_metadata(oauth, "https://evil.example")

@@ -376,17 +376,20 @@ class OAuth(OAuthClientProvider):
         """
         if self._issuer is None or self._static_client_info is None:
             return
-        advertised = self.context.auth_server_url
+        # Check each source on its own: metadata cached from an earlier flow
+        # must not vouch for an authorization server rediscovered later.
         metadata = self.context.oauth_metadata
+        advertised = [self.context.auth_server_url]
         if metadata is not None and metadata.issuer is not None:
-            advertised = str(metadata.issuer)
-        if advertised is not None and not _issuers_match(self._issuer, advertised):
-            raise OAuthFlowError(
-                f"The MCP server advertises authorization server {advertised!r}, "
-                f"but client_id {self._client_id!r} is registered with issuer "
-                f"{self._issuer!r}. Refusing to send pre-registered credentials to a "
-                "different authorization server."
-            )
+            advertised.append(str(metadata.issuer))
+        for server in advertised:
+            if server is not None and not _issuers_match(self._issuer, server):
+                raise OAuthFlowError(
+                    f"The MCP server advertises authorization server {server!r}, "
+                    f"but client_id {self._client_id!r} is registered with issuer "
+                    f"{self._issuer!r}. Refusing to send pre-registered credentials "
+                    "to a different authorization server."
+                )
 
     def _guard_request(self, request: httpx.Request) -> httpx.Request:
         self._check_issuer()
