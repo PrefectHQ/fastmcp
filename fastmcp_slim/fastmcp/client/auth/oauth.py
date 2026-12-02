@@ -399,6 +399,9 @@ class OAuth(OAuthClientProvider):
             and self.context.auth_server_url is None
             and self.context.oauth_metadata is None
             and request.method == "POST"
+            and request.headers.get("content-type", "").startswith(
+                "application/x-www-form-urlencoded"
+            )
             and b"grant_type=" in request.content
         ):
             raise OAuthFlowError(
