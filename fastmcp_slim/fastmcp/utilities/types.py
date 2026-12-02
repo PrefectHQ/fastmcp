@@ -474,7 +474,7 @@ class File:
         UriType = Annotated[AnyUrl, UrlConstraints(host_required=False)]
         uri = str(TypeAdapter(UriType).validate_python(uri_str))
 
-        if mime.startswith("text/"):
+        if mime.lower().startswith("text/"):
             try:
                 text = raw_data.decode("utf-8")
             except UnicodeDecodeError:

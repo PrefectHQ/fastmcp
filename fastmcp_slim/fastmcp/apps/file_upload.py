@@ -340,7 +340,7 @@ class FileUpload(FastMCPApp):
             "type": entry["type"],
             "uploaded_at": entry["uploaded_at"],
         }
-        is_text = entry["type"].startswith("text/") or any(
+        is_text = entry["type"].lower().startswith("text/") or any(
             entry["name"].endswith(ext) for ext in _TEXT_EXTENSIONS
         )
         if is_text:
