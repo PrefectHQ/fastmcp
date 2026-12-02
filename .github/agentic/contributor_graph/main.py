@@ -201,7 +201,7 @@ def graph_view(graph: Graph, at: datetime) -> dict:
         # holds now: the page tells them apart by account id.
         if not person.edges:
             continue
-        found = graph.standing(person.login, now=at)
+        found = graph.standing(person.login, now=at, person_id=person.id)
         people.append(
             {
                 "id": person.id,

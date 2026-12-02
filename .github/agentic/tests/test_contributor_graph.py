@@ -254,3 +254,22 @@ def test_a_retract_by_id_reaches_the_account_shown_after_login_reuse(
     assert out.json()["person"]["id"] == 2
     graph = Graph(store.records())
     assert graph.standing("", now=NOW, person_id=2)["standing"] == "unknown"
+
+
+def test_the_page_and_the_gate_agree_after_login_reuse(running):
+    app, store, base = running
+    # bob (id 2) is denounced; a newer account (id 99) took "bob" and is vouched
+    store.append(VOUCH, vouch_record(BOB, "denounce", "nate", NOW, reason="spam"))
+    store.append(
+        VOUCH, vouch_record({"id": 99, "login": "bob"}, "vouch", "jlowin", NOW)
+    )
+    sid = app.sessions.create("nate", "token")
+    view = httpx.get(f"{base}/api/graph", cookies={server.COOKIE: sid}).json()
+    gate = {"Authorization": "Bearer gate"}
+    for person in view["people"]:
+        asked = httpx.get(f"{base}/api/standing?id={person['id']}", headers=gate).json()
+        assert (person["standing"], person["until"]) == (
+            asked["standing"],
+            asked["until"],
+        )
+    assert {p["id"]: p["standing"] for p in view["people"]}[2] == "denounced"
