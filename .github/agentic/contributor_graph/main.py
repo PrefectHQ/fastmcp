@@ -7,8 +7,9 @@ or add to it. A vouch can carry an end date, so a maintainer can trust someone
 for one PR or one week without having to remember to take it back.
 
 The issue-link gate asks `/api/standing` whether a PR author is vouched for,
-with a bearer token it keeps as a repository secret. That answer is the only
-thing anyone gets without signing in.
+with a bearer token it keeps as a repository secret. It asks by GitHub
+account id, never by login, since logins can be renamed and reused. That
+answer is the only thing anyone gets without signing in.
 
 Sign-in uses a GitHub App that exists only for this: it has no permissions and
 is installed nowhere. `/setup?key=<setup token>` creates it from a manifest
@@ -603,15 +604,17 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             if not expected or not hmac.compare_digest(given, expected):
                 self._json(401, {"error": "bad token"})
                 return
-            login = query.get("login", "")
-            if not LOGIN.match(login):
-                self._json(400, {"error": "bad login"})
+            # Asked by GitHub account id: a login can be renamed and reused.
+            person_id = query.get("id", "")
+            if not re.fullmatch(r"[1-9][0-9]{0,15}", person_id):
+                self._json(400, {"error": "bad id"})
                 return
-            found = app.cache.graph().standing(login, now=now())
+            found = app.cache.graph().standing("", now=now(), person_id=int(person_id))
             self._json(
                 200,
                 {
-                    "login": login,
+                    "id": int(person_id),
+                    "login": found["login"],
                     "standing": found["standing"],
                     "until": found.get("until"),
                 },

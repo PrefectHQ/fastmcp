@@ -38,11 +38,12 @@ def running(monkeypatch):
 
 def test_the_gate_needs_its_token(running):
     _, _, base = running
-    assert httpx.get(f"{base}/api/standing?login=bob").status_code == 401
+    assert httpx.get(f"{base}/api/standing?id=2").status_code == 401
     found = httpx.get(
-        f"{base}/api/standing?login=bob", headers={"Authorization": "Bearer gate"}
+        f"{base}/api/standing?id=2", headers={"Authorization": "Bearer gate"}
     ).json()
     assert found == {
+        "id": 2,
         "login": "bob",
         "standing": "vouched",
         "until": "2026-12-02T00:00:00.000Z",
@@ -204,3 +205,21 @@ def test_keeping_write_access_keeps_the_session(running, monkeypatch):
         httpx.get(f"{base}/api/graph", cookies={server.COOKIE: sid}).status_code == 200
     )
     assert app.sessions.get(sid)["checked"] > 0
+
+
+def test_the_gate_asks_by_account_id_not_login(running):
+    _, store, base = running
+    # someone else now holds the login "bob"; bob's vouch must not follow it
+    store.append(
+        VOUCH, vouch_record({"id": 99, "login": "bob"}, "retract", "nate", NOW)
+    )
+    gate = {"Authorization": "Bearer gate"}
+    assert (
+        httpx.get(f"{base}/api/standing?id=99", headers=gate).json()["standing"]
+        == "unknown"
+    )
+    assert (
+        httpx.get(f"{base}/api/standing?id=2", headers=gate).json()["standing"]
+        == "vouched"
+    )
+    assert httpx.get(f"{base}/api/standing?login=bob", headers=gate).status_code == 400

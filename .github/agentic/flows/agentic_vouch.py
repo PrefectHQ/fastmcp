@@ -204,8 +204,13 @@ class Graph:
         login: str,
         orgs: Mapping[str, str] | None = None,
         now: datetime | None = None,
+        person_id: int | None = None,
     ) -> dict:
         """What the graph says about `login`, for an agent or a maintainer.
+
+        Given `person_id` (the GitHub account id), only that account counts,
+        whatever login it or anyone else has had; the issue-link gate asks
+        this way so a reused login never inherits someone else's vouch.
 
         denounced: a maintainer's current edge is a denounce; it outweighs any
         vouch. vouched: some current edge is a vouch. unknown: nothing current.
@@ -213,7 +218,7 @@ class Graph:
         current vouch runs out, or None when one of them never does.
         Write access is not stored here; callers check it live.
         """
-        person = self.find(login)
+        person = self.find(login) if person_id is None else self.people.get(person_id)
         if person is None:
             return {"login": login, "standing": "unknown", "vouched_by": [], "orgs": []}
         current = current_edges(person, now or datetime.now(UTC))

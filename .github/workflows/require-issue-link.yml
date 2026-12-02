@@ -277,13 +277,15 @@ jobs:
             // right now; a vouch with an end date stops counting after it.
             // Any failure counts as "not vouched", so the gate behaves as it
             // did before the graph existed.
-            async function isVouched(username) {
+            // It is asked by account id, which never changes or gets reused.
+            async function isVouched(user) {
               const url = process.env.CONTRIBUTOR_GRAPH_URL;
               const token = process.env.CONTRIBUTOR_GRAPH_TOKEN;
-              if (!url || !token || !username) return false;
+              const username = user?.login;
+              if (!url || !token || !user?.id) return false;
               try {
                 const response = await fetch(
-                  `${url.replace(/\/$/, '')}/api/standing?login=${encodeURIComponent(username)}`,
+                  `${url.replace(/\/$/, '')}/api/standing?id=${encodeURIComponent(user.id)}`,
                   { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) },
                 );
                 if (!response.ok) {
@@ -298,7 +300,7 @@ jobs:
                 return false;
               }
             }
-            if (await isVouched(pr.user.login)) {
+            if (await isVouched(pr.user)) {
               console.log(`PR author ${pr.user.login} is vouched for — exempt`);
               await clearEnforcement();
               return;
