@@ -185,19 +185,23 @@ class EventsExtension(ServerExtension):
             push: Whether to offer `events/stream`.
             emit_buffer: How many emitted events per type the default
                 in-memory log keeps. Ignored when `log` is given.
-            log: Where emitted events are kept. Defaults to an
-                `InMemoryEventLog`; pass a `DocketEventLog` to keep them in
-                Redis, shared across replicas and restarts.
+            log: Where emitted events are kept. Pass a `DocketEventLog` to
+                keep them in Redis, shared across replicas and restarts.
+                Defaults to the `RemoteEventLog` that `FASTMCP_EVENTS_LOG_URL`
+                names when it is set, and to an `InMemoryEventLog` otherwise.
             webhooks: Offer webhook delivery (`events/subscribe`), keeping
                 subscriptions in the delivery's store.
         """
         from fastmcp_events.log import InMemoryEventLog
+        from fastmcp_events.remote_log import RemoteEventLog
 
         if poll_interval_ms < 0:
             raise ValueError("poll_interval_ms must not be negative")
         self._poll_interval_ms = poll_interval_ms
         self._push = push
-        self._log = log if log is not None else InMemoryEventLog(emit_buffer)
+        if log is None:
+            log = RemoteEventLog.from_env() or InMemoryEventLog(emit_buffer)
+        self._log = log
         self._webhooks = webhooks
         self._registrations: dict[str, EventRegistration] = {}
         self._models: dict[type[BaseModel], EventRegistration] = {}

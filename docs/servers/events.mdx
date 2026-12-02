@@ -131,6 +131,26 @@ If your application already opened a Docket, pass it as `DocketEventLog(docket=.
 `memory://` URLs work too, which is useful in tests: servers in one process that share a `memory://` URL share the log.
 </Note>
 
+### Keeping the log on the host
+
+Some hosts start your server for a request and stop it afterwards, so its process cannot keep a log and has no Redis to reach. `RemoteEventLog` sends each emitted event over HTTP to a log that the host keeps. The host can then answer polls, hold push streams and send webhooks from that log while your server is not running.
+
+```python
+from fastmcp import FastMCP
+from fastmcp_events import EventsExtension
+from fastmcp_events.remote_log import RemoteEventLog
+
+log = RemoteEventLog("https://host.example/events", token_header="x-events-token")
+events = EventsExtension(log=log, push=False)
+
+mcp = FastMCP("ci")
+mcp.add_extension(events)
+```
+
+Each event type is one resource under the URL. `emit()` sends a `POST` to `{url}/{name}` with the event as JSON, and a read is a `GET` of the same resource with `cursor` and `count`. The host decides who may write, and the log sends a bearer token it gets in one of two ways. `token` is a credential that belongs to the deployment. `token_header` names a header on the request your server is handling, and the log sends that header's value, so a host can give each request a short-lived credential and your server holds none between requests. With `token_header`, `emit()` works only while the server handles a request that carries the header.
+
+A host can select this log without a change to your code. When `FASTMCP_EVENTS_LOG_URL` is set, `EventsExtension()` uses a `RemoteEventLog` for that URL instead of the in-memory buffer, with `FASTMCP_EVENTS_LOG_TOKEN` or `FASTMCP_EVENTS_LOG_TOKEN_HEADER` as its credential. A `log` you pass yourself always wins.
+
 ## Reading from an upstream
 
 When the events already live somewhere you can read from a position, such as a database table, a history API or an event log, declare the model as before and give it a reader instead of emitting. The reader receives an `EventPoll` and returns an `EventBatch`: the events after the poll's cursor, each with `data` shaped like the model, and the cursor that follows them. A cursor of `None` means the client is subscribing now, so return no events and the current position.
