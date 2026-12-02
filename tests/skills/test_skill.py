@@ -72,6 +72,18 @@ def test_from_files_requires_valid_frontmatter():
         Skill.from_files({"SKILL.md": "# no frontmatter\n"})
 
 
+def test_standalone_skill_preserves_manifest_filename():
+    skill = Skill(
+        name="review",
+        description="Review changes",
+        instructions="Read the notes.",
+        files={"_manifest": "notes"},
+    )
+
+    assert skill.files["_manifest"] == b"notes"
+    assert Skill.from_files(skill.files) == skill
+
+
 def test_from_files_accepts_structured_metadata_and_tool_lists(
     caplog: pytest.LogCaptureFixture,
 ):
