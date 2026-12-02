@@ -557,7 +557,7 @@ class TransformedTool(Tool):
                 Only specified arguments are transformed, others pass through unchanged.
                 Use ArgTransform for rename, description, default, or hide operations.
             description: New description. Defaults to parent's description.
-            tags: New tags. Defaults to parent's tags.
+            tags: New tags. None inherits parent's tags. An empty set clears them.
             annotations: New annotations. Defaults to parent's annotations.
             output_schema: Control output schema for structured outputs:
                 - None (default): Inherit from transform_fn if available, then parent tool
@@ -765,7 +765,7 @@ class TransformedTool(Tool):
             icons=tool.icons,
             parameters=final_schema,
             output_schema=final_output_schema,
-            tags=tags or tool.tags,
+            tags=tool.tags if tags is None else tags,
             annotations=final_annotations,
             meta=final_meta,
             transform_args=transform_args,
