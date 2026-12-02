@@ -142,3 +142,45 @@ def test_notify_fails_loudly_without_webhook(monkeypatch):
     sa.notify("title", {"empty": []})  # nothing to report: fine
     with pytest.raises(SystemExit):
         sa.notify("title", {"rows": ["- something"]})
+
+
+def multi_line_advisory(patched: list[str | None]):
+    return advisory(
+        vulnerabilities=[
+            {"package": {"name": "fastmcp"}, "patched_versions": p} for p in patched
+        ]
+        + [{"package": {"name": "fastmcp-slim"}, "patched_versions": patched[-1]}]
+    )
+
+
+def test_multi_line_advisory_waits_for_every_patched_release(monkeypatch):
+    monkeypatch.setattr(sa, "tag_exists", lambda tag: tag in {"v4.2.1"})
+    adv = multi_line_advisory(["3.4.12", "4.1.9", "4.2.1"])
+    assert sa.publish_blockers(adv) == ["waiting on v3.4.12", "waiting on v4.1.9"]
+
+    monkeypatch.setattr(sa, "tag_exists", lambda tag: True)
+    assert sa.publish_blockers(adv) == []
+
+
+def test_multi_line_advisory_with_unpatched_line_is_held(monkeypatch):
+    monkeypatch.setattr(sa, "tag_exists", lambda tag: True)
+    adv = multi_line_advisory([None, "4.2.1"])
+    assert sa.publish_blockers(adv) == ["a listed release line has no patched version"]
+
+
+def test_publish_holds_multi_line_advisory(monkeypatch):
+    held = multi_line_advisory(["3.4.12", "4.2.1"])
+    monkeypatch.setattr(sa, "unpublished_advisories", lambda: [held])
+    monkeypatch.setattr(sa, "merge_commit", lambda pr: "abc")
+    monkeypatch.setattr(sa, "is_ancestor", lambda sha, ref: True)
+    monkeypatch.setattr(sa, "stable_releases_containing", lambda sha: [])
+    monkeypatch.setattr(sa, "tag_exists", lambda tag: tag == "v4.2.1")
+    calls, sent = [], []
+    monkeypatch.setattr(sa, "publish_advisory", lambda *args: calls.append(args))
+    monkeypatch.setattr(sa, "notify", lambda title, sections: sent.append(sections))
+
+    sa.publish("4.2.1", apply=True)
+
+    assert calls == []
+    (row,) = sent[0]["Held until every release line has its fix"]
+    assert "waiting on v3.4.12" in row

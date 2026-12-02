@@ -185,7 +185,9 @@ item is waiting, along with one line on what approving it does.
    patched version is this version. After `fastmcp` reaches PyPI, the same workflow
    fills in the patched version, requests a CVE for anything above low, and publishes
    each of those advisories (or only reports them, while the repository variable
-   `PUBLISH_ADVISORIES_ON_RELEASE` is not `true`). If the private list names an
+   `PUBLISH_ADVISORIES_ON_RELEASE` is not `true`). An advisory that lists more than one
+   release line waits until every line's patched version is released, so backport the
+   fix to each supported line it lists before the first of those releases. If the private list names an
    advisory that should wait, remove the fix PR link from its description before
    publishing the release. Never put an unpublished advisory's id or details in the
    release notes, a PR, or a log.

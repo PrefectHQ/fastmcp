@@ -47,6 +47,7 @@ from datetime import UTC, datetime, timedelta
 
 REPO = "PrefectHQ/fastmcp"
 PACKAGE = "fastmcp"
+PACKAGES = ("fastmcp", "fastmcp-slim")
 UNPUBLISHED_STATES = ("triage", "draft")
 TRIAGE_DAYS = 7
 FIX_PR = re.compile(rf"https://github\.com/{re.escape(REPO)}/pull/(\d+)")
@@ -63,6 +64,8 @@ class Advisory:
     created_at: str
     html_url: str
     patched_versions: list[str] = field(default_factory=list)
+    # One entry per (package, release line) range; "" where none is set yet.
+    all_patched: list[str] = field(default_factory=list)
     fix_prs: list[int] = field(default_factory=list)
 
     @classmethod
@@ -71,6 +74,11 @@ class Advisory:
             (vuln.get("patched_versions") or "").strip()
             for vuln in data.get("vulnerabilities") or []
             if (vuln.get("package") or {}).get("name") == PACKAGE
+        ]
+        all_patched = [
+            (vuln.get("patched_versions") or "").strip()
+            for vuln in data.get("vulnerabilities") or []
+            if (vuln.get("package") or {}).get("name") in PACKAGES
         ]
         prs = sorted({int(n) for n in FIX_PR.findall(data.get("description") or "")})
         return cls(
@@ -82,6 +90,7 @@ class Advisory:
             created_at=data["created_at"],
             html_url=data["html_url"],
             patched_versions=[p for p in patched if p],
+            all_patched=all_patched,
             fix_prs=prs,
         )
 
@@ -161,6 +170,28 @@ def already_released(commits: list[str]) -> str | None:
     return min(found, key=lambda t: tuple(int(p) for p in STABLE_TAG.match(t).groups()))  # type: ignore[union-attr]
 
 
+def tag_exists(tag: str) -> bool:
+    return git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}").returncode == 0
+
+
+def publish_blockers(advisory: Advisory) -> list[str]:
+    """Why the advisory must wait, if it covers more than one release line.
+
+    An advisory publishes only once every release line it lists has its
+    patched version out; otherwise users on the unpatched line get an alert
+    with no fix in their line.
+    """
+    if len(advisory.all_patched) <= 1:
+        return []
+    blockers = []
+    if any(not patched for patched in advisory.all_patched):
+        blockers.append("a listed release line has no patched version")
+    for patched in sorted({p for p in advisory.all_patched if p}):
+        if not tag_exists(f"v{patched}"):
+            blockers.append(f"waiting on v{patched}")
+    return blockers
+
+
 def stale_in_triage(advisory: Advisory, now: datetime) -> bool:
     if advisory.state != "triage":
         return False
@@ -234,9 +265,14 @@ def publish(version: str, apply: bool) -> None:
         return
     published: list[str] = []
     planned: list[str] = []
+    held: list[str] = []
     for advisory in unpublished_advisories():
         commits = fix_commits(advisory)
         if not ships_in(advisory, tag, version, commits):
+            continue
+        blockers = publish_blockers(advisory)
+        if blockers:
+            held.append(line(advisory, "; ".join(blockers)))
             continue
         patched = already_released(commits) or tag
         patched_version = patched.lstrip("v")
@@ -259,6 +295,7 @@ def publish(version: str, apply: bool) -> None:
         {
             "Published": published,
             "Ready to publish (automatic publishing is off)": planned,
+            "Held until every release line has its fix": held,
         },
     )
 
