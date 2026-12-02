@@ -30,10 +30,23 @@ from pydantic.json_schema import SkipJsonSchema
 
 from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.components import FastMCPComponent, public_result_meta
-from fastmcp.utilities.types import CacheScope, _restore_serialized_content
+from fastmcp.utilities.types import CacheScope, _ResultModel
 
 
-class ResourceContent(pydantic.BaseModel):
+def _normalize_resource_content(
+    content: Any, mime_type: str | None
+) -> tuple[str | bytes, str]:
+    if isinstance(content, str):
+        return content, mime_type or "text/plain"
+    if isinstance(content, bytes):
+        return content, mime_type or "application/octet-stream"
+    return (
+        pydantic_core.to_json(content, fallback=str).decode(),
+        mime_type or "application/json",
+    )
+
+
+class ResourceContent(_ResultModel):
     """Wrapper for resource content with optional MIME type and metadata.
 
     Accepts any value for content - strings and bytes pass through directly,
@@ -59,6 +72,17 @@ class ResourceContent(pydantic.BaseModel):
     mime_type: str | None = None
     meta: dict[str, Any] | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_content_input(cls, value: Any) -> Any:
+        if not isinstance(value, dict) or "content" not in value:
+            return value
+        mime = value.get("mime_type")
+        if mime is not None and not isinstance(mime, str):
+            return value
+        content, mime = _normalize_resource_content(value["content"], mime)
+        return {**value, "content": content, "mime_type": mime}
+
     def __init__(
         self,
         content: Any,
@@ -75,17 +99,7 @@ class ResourceContent(pydantic.BaseModel):
                        other → "application/json"
             meta: Optional metadata dictionary.
         """
-        if isinstance(content, str):
-            normalized_content: str | bytes = content
-            mime_type = mime_type or "text/plain"
-        elif isinstance(content, bytes):
-            normalized_content = content
-            mime_type = mime_type or "application/octet-stream"
-        else:
-            # dict, list, BaseModel, etc → JSON
-            normalized_content = pydantic_core.to_json(content, fallback=str).decode()
-            mime_type = mime_type or "application/json"
-
+        normalized_content, mime_type = _normalize_resource_content(content, mime_type)
         super().__init__(content=normalized_content, mime_type=mime_type, meta=meta)
 
     def to_mcp_resource_contents(
@@ -115,7 +129,7 @@ class ResourceContent(pydantic.BaseModel):
             )
 
 
-class ResourceResult(pydantic.BaseModel):
+class ResourceResult(_ResultModel):
     """Canonical result type for resource reads.
 
     Provides explicit control over resource responses: multiple content items,
@@ -156,18 +170,21 @@ class ResourceResult(pydantic.BaseModel):
     ttl_ms: int | None = Field(default=None, ge=0)
     cache_scope: CacheScope | None = None
 
-    @model_validator(mode="wrap")
+    @model_validator(mode="before")
     @classmethod
-    def _restore_contents(
-        cls, value: Any, handler: pydantic.ModelWrapValidatorHandler[Self]
-    ) -> Self:
-        return handler(
-            _restore_serialized_content(
-                value,
-                field_name="contents",
-                field_type=cls.model_fields["contents"].annotation,
-            )
-        )
+    def _normalize_contents_input(cls, value: Any) -> Any:
+        if not isinstance(value, dict) or "contents" not in value:
+            return value
+        contents = value["contents"]
+        if isinstance(contents, str | bytes):
+            content, mime = _normalize_resource_content(contents, None)
+        elif (
+            isinstance(contents, dict | tuple | int | float | bool) or contents is None
+        ):
+            content, mime = json.dumps(contents), "application/json"
+        else:
+            return value
+        return {**value, "contents": [{"content": content, "mime_type": mime}]}
 
     def __init__(
         self,

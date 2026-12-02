@@ -28,10 +28,11 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    GetCoreSchemaHandler,
     TypeAdapter,
     UrlConstraints,
-    ValidationError,
 )
+from pydantic_core import CoreSchema
 from typing_extensions import TypeVar
 
 T = TypeVar("T", default=Any)
@@ -55,6 +56,35 @@ class FastMCPBaseModel(BaseModel):
     """Base model for FastMCP models."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class _ResultModel(BaseModel):
+    """Validate result fields without re-entering convenience constructors."""
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: Any, handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        schema = handler(source)
+        model_schema: Any = schema
+        while model_schema["type"] in {
+            "function-before",
+            "function-after",
+            "function-wrap",
+        }:
+            model_schema = model_schema["schema"]
+        if model_schema["type"] == "model":
+            # Keep per-call strict, extra and context settings in the original
+            # schema validation instead of losing them in a nested __init__.
+            model_schema["custom_init"] = False
+        return schema
+
+
+def _looks_like_content_block(value: Any) -> bool:
+    return isinstance(value, ContentBlock) or (
+        isinstance(value, dict)
+        and value.get("type") in ("text", "image", "audio", "resource", "resource_link")
+    )
 
 
 def get_function_type_hints(fn: Callable[..., Any]) -> dict[str, Any]:
@@ -139,23 +169,6 @@ def get_cached_typeadapter(cls: T) -> TypeAdapter[T]:
                     return TypeAdapter(new_func)  # ty:ignore[invalid-type-form]
 
     return TypeAdapter(cls)
-
-
-def _restore_serialized_content(value: Any, *, field_name: str, field_type: Any) -> Any:
-    """Restore content models before convenience constructors serialize raw data."""
-    if not isinstance(value, dict):
-        return value
-    content = value.get(field_name)
-    if not isinstance(content, dict) and not (
-        isinstance(content, list) and any(isinstance(item, dict) for item in content)
-    ):
-        return value
-    try:
-        restored = get_cached_typeadapter(field_type).validate_python(content)
-    except ValidationError:
-        # Arbitrary payloads still follow the constructor's normalization.
-        return value
-    return {**value, field_name: restored}
 
 
 def issubclass_safe(cls: type, base: type) -> bool:

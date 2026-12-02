@@ -3,7 +3,7 @@
 from __future__ import annotations as _annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import pydantic
 import pydantic_core
@@ -31,13 +31,14 @@ from fastmcp.utilities.components import FastMCPComponent, public_result_meta
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.types import (
     FastMCPBaseModel,
-    _restore_serialized_content,
+    _looks_like_content_block,
+    _ResultModel,
 )
 
 logger = get_logger(__name__)
 
 
-class Message(pydantic.BaseModel):
+class Message(_ResultModel):
     """Wrapper for prompt message with auto-serialization.
 
     Accepts any content - strings and MCP content blocks (TextContent,
@@ -63,18 +64,20 @@ class Message(pydantic.BaseModel):
     role: Literal["user", "assistant"]
     content: TextContent | ImageContent | AudioContent | ResourceLink | EmbeddedResource
 
-    @pydantic.model_validator(mode="wrap")
+    @pydantic.model_validator(mode="before")
     @classmethod
-    def _restore_content(
-        cls, value: Any, handler: pydantic.ModelWrapValidatorHandler[Self]
-    ) -> Self:
-        return handler(
-            _restore_serialized_content(
-                value,
-                field_name="content",
-                field_type=cls.model_fields["content"].annotation,
-            )
-        )
+    def _normalize_content(cls, value: Any) -> Any:
+        if not isinstance(value, dict) or "content" not in value:
+            return value
+        content = value["content"]
+        if not _looks_like_content_block(content):
+            content = {
+                "type": "text",
+                "text": content
+                if isinstance(content, str)
+                else pydantic_core.to_json(content, fallback=str).decode(),
+            }
+        return {"role": "user", **value, "content": content}
 
     def __init__(
         self,
@@ -131,7 +134,7 @@ class PromptArgument(FastMCPBaseModel):
     )
 
 
-class PromptResult(pydantic.BaseModel):
+class PromptResult(_ResultModel):
     """Canonical result type for prompt rendering.
 
     Provides explicit control over prompt responses: multiple messages,
@@ -167,18 +170,20 @@ class PromptResult(pydantic.BaseModel):
     description: str | None = None
     meta: dict[str, Any] | None = None
 
-    @pydantic.model_validator(mode="wrap")
+    @pydantic.model_validator(mode="before")
     @classmethod
-    def _restore_messages(
-        cls, value: Any, handler: pydantic.ModelWrapValidatorHandler[Self]
-    ) -> Self:
-        return handler(
-            _restore_serialized_content(
-                value,
-                field_name="messages",
-                field_type=cls.model_fields["messages"].annotation,
-            )
-        )
+    def _normalize_messages_input(cls, value: Any) -> Any:
+        if isinstance(value, dict) and isinstance(value.get("messages"), str):
+            return {
+                **value,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {"type": "text", "text": value["messages"]},
+                    }
+                ],
+            }
+        return value
 
     def __init__(
         self,
