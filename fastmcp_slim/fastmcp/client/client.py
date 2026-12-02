@@ -814,6 +814,7 @@ class Client(
         negotiated capabilities do not change until the next connection.
         """
         kwargs: SessionKwargs = {**self._session_kwargs}
+        # A kept-alive stdio session must not retain the client and its transport.
         client_ref = weakref.ref(self)
 
         if (sampling := kwargs.get("sampling_callback")) is not None:

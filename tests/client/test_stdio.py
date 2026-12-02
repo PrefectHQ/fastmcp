@@ -8,6 +8,7 @@ import time
 import weakref
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import anyio
 import psutil
@@ -282,6 +283,29 @@ class TestKeepAlive:
     @pytest.fixture
     def stdio_script(self):
         return MINIMAL_STDIO_SERVER
+
+    @pytest.mark.parametrize(
+        ("callback_name", "args"),
+        [
+            ("sampling_callback", (None, None)),
+            ("elicitation_callback", (None, None)),
+            ("list_roots_callback", (None,)),
+        ],
+    )
+    async def test_callback_survives_its_original_client(self, callback_name, args):
+        transport = StdioTransport(command="python", args=[])
+        client = Client(transport)
+        handler = AsyncMock(return_value=object())
+        client._session_kwargs[callback_name] = handler
+        callback = client._late_bound_session_kwargs()[callback_name]
+        client_ref = weakref.ref(client)
+
+        del client
+        gc.collect()
+
+        assert client_ref() is None
+        assert await callback(*args) is handler.return_value
+        handler.assert_awaited_once_with(*args)
 
     async def test_keep_alive_default_true(self):
         client = Client(transport=StdioTransport(command="python", args=[""]))
