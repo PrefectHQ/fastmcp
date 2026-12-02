@@ -38,7 +38,7 @@ from fastmcp.utilities.async_utils import (
     is_coroutine_function,
 )
 from fastmcp.utilities.authorization import AuthCheck
-from fastmcp.utilities.components import FastMCPComponent
+from fastmcp.utilities.components import FastMCPComponent, get_fastmcp_metadata
 from fastmcp.utilities.json_schema import compress_schema
 from fastmcp.utilities.mime import resolve_ui_mime_type
 from fastmcp.utilities.types import get_cached_typeadapter
@@ -609,11 +609,19 @@ class ResourceTemplate(FastMCPComponent):
         """Creates a FastMCP ResourceTemplate from a raw MCP ResourceTemplate object."""
         # Note: This creates a simple ResourceTemplate instance. For function-based templates,
         # the original function is lost, which is expected for remote templates.
+        mcp_template = mcp_template.model_copy(deep=True)
+        metadata = get_fastmcp_metadata(mcp_template.meta)
         return cls(
             uri_template=mcp_template.uri_template,
             name=mcp_template.name,
+            version=metadata.get("version"),
             description=mcp_template.description,
             mime_type=mcp_template.mime_type or "text/plain",
+            title=mcp_template.title,
+            icons=mcp_template.icons,
+            annotations=mcp_template.annotations,
+            meta=mcp_template.meta,
+            tags=metadata.get("tags", []),
             parameters={},  # Remote templates don't have local parameters
         )
 
