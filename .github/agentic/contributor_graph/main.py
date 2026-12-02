@@ -575,6 +575,7 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                         {
                             "error": "Sign in again to keep using the graph.",
                             "signed_in": False,
+                            "sign_in_ready": True,
                         },
                     )
                     return None
