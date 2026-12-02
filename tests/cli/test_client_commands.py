@@ -243,6 +243,19 @@ class TestParseToolArguments:
         result = parse_tool_arguments(("query=hello", "limit=10"), None, self.SCHEMA)
         assert result == {"query": "hello", "limit": 10}
 
+    def test_unconstrained_boolean_property(self):
+        schema = {"type": "object", "properties": {"value": True}}
+        assert parse_tool_arguments(("value=hello",), None, schema) == {
+            "value": "hello"
+        }
+
+    def test_union_with_false_branch_and_integer(self):
+        schema = {
+            "type": "object",
+            "properties": {"value": {"anyOf": [False, {"type": "integer"}]}},
+        }
+        assert parse_tool_arguments(("value=42",), None, schema) == {"value": 42}
+
     def test_input_json_only(self):
         result = parse_tool_arguments((), '{"query": "hello", "limit": 5}', self.SCHEMA)
         assert result == {"query": "hello", "limit": 5}
@@ -337,6 +350,16 @@ class TestFormatToolSignature:
             required=["query"],
         )
         assert format_tool_signature(tool) == "my_tool(query: str)"
+
+    def test_boolean_properties(self):
+        tool = self._make_tool(
+            properties={"value": True, "unused": False, "limit": {"type": "integer"}},
+            required=["value", "limit"],
+        )
+        assert (
+            format_tool_signature(tool)
+            == "my_tool(value: any, unused: Never = ..., limit: int)"
+        )
 
     def test_optional_param_with_default(self):
         tool = self._make_tool(
