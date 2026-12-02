@@ -1195,15 +1195,15 @@ async def discover_command(
 
     from rich.table import Table
 
-    # Group by source
-    by_source: dict[str, list[DiscoveredServer]] = {}
+    # Group by source and configuration file.
+    by_config: dict[tuple[str, Path], list[DiscoveredServer]] = {}
     for s in servers:
-        by_source.setdefault(s.source, []).append(s)
+        by_config.setdefault((s.source, s.config_path), []).append(s)
 
-    for source_name, group in by_source.items():
+    for (source_name, config_path), group in by_config.items():
         console.print()
         console.print(f"[bold]Source:[/bold]  {source_name}")
-        console.print(f"[bold]Config:[/bold]  [dim]{group[0].config_path}[/dim]")
+        console.print(f"[bold]Config:[/bold]  [dim]{config_path}[/dim]")
         console.print()
 
         table = Table(
