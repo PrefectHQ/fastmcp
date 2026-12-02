@@ -13,6 +13,12 @@
   --other: #838b97;
   --merged: #7357cd;
   --closed-unmerged: #ba657e;
+  --dl-4: #4879bb;
+  --dl-3: #cc8525;
+  --dl-older: #b9c0ca;
+  --dl-4-text: #2c5a96;
+  --dl-3-text: #9a5d0c;
+  --dl-older-text: #626b77;
   --pbt-0: #f4f6fa;
   --pbt-1: #d5efe8;
   --pbt-2: #8fd3c0;
@@ -39,6 +45,12 @@
   --other: #9da9bc;
   --merged: #b49af4;
   --closed-unmerged: #ed99b2;
+  --dl-4: #82afe8;
+  --dl-3: #e7b768;
+  --dl-older: #5b6577;
+  --dl-4-text: #a9c9f2;
+  --dl-3-text: #f1cf94;
+  --dl-older-text: #a2acbd;
   --pbt-0: #232a36;
   --pbt-1: #1f4a42;
   --pbt-2: #266a5a;
@@ -492,4 +504,47 @@ h2:hover .anchor,
 }
 section[id] {
   scroll-margin-top: 12px;
+}
+
+.chart .dl-area {
+  opacity: 0.85;
+}
+.chart .dl-total {
+  stroke: var(--text);
+  stroke-width: 1.2;
+  opacity: 0.55;
+}
+.chart .release-rule {
+  stroke-width: 1.2;
+  opacity: 0.75;
+}
+.chart .release-rule.pre {
+  stroke-dasharray: 2 3;
+  opacity: 0.3;
+}
+.chart .release-label {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.release-key {
+  width: 2px;
+  height: 13px;
+  border-radius: 0;
+  vertical-align: -2px;
+}
+@media (max-width: 560px) {
+  #downloads-totals {
+    gap: 2px 18px;
+  }
+  #downloads-totals .total strong {
+    font-size: 24px;
+  }
+}
+#downloads-readout .release-readout {
+  display: block;
+  color: var(--text);
+}
+#downloads-readout {
+  min-height: 48px;
 }

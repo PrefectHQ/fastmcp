@@ -10,6 +10,7 @@
     <title>FastMCP / backlog</title>
     <link rel="stylesheet" href="style.css" />
     <script src="app.js" defer></script>
+    <script src="downloads.js" defer></script>
     <script src="pbt.js" defer></script>
     <script src="anchors.js" defer></script>
   </head>
@@ -56,6 +57,40 @@
           history. Counts include draft PRs.
           <a href="#method">About the data</a>
         </p>
+      </section>
+      <section id="downloads" aria-labelledby="downloads-title">
+        <div class="section-heading">
+          <h2 id="downloads-heading">
+            <span id="downloads-title">Downloads from PyPI</span
+            ><a class="anchor" href="#downloads" aria-label="Link to this section">#</a>
+          </h2>
+          <div class="ranges" role="group" aria-label="Downloads time range">
+            <button data-dl-days="30">30d</button
+            ><button data-dl-days="90" aria-pressed="true">90d</button
+            ><button data-dl-days="365">1y</button
+            ><button data-dl-days="all">All</button
+            ><button id="downloads-prereleases" aria-pressed="false">Prereleases</button>
+          </div>
+        </div>
+        <div id="downloads-totals" class="totals"></div>
+        <div id="downloads-legend" class="legend"></div>
+        <div id="downloads-chart" class="chart-container"></div>
+        <div id="downloads-readout" class="readout" aria-live="polite"></div>
+        <p id="downloads-freshness" class="caption" role="status">
+          Reading download counts…
+        </p>
+        <p class="caption">
+          Downloads of the <code>fastmcp</code> package from PyPI each day,
+          split by the major version that was installed. Each vertical line is
+          a GitHub release. Counts include CI and automated installs, which
+          often pin older versions, so a jump can come from one busy pipeline
+          rather than new users.
+        </p>
+        <details>
+          <summary id="downloads-releases-title">Releases in this range</summary>
+          <div id="downloads-releases"></div>
+        </details>
+        <a id="downloads-data" href="downloads.json">Download downloads JSON</a>
       </section>
       <section id="yesterday-and-today" aria-labelledby="recent-title">
         <div class="section-heading">
