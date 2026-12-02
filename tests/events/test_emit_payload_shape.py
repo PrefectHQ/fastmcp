@@ -1,10 +1,16 @@
 from typing import Any
 
 import pytest
+from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, RootModel, model_serializer
 
 from fastmcp import Client, FastMCP
-from fastmcp_events import EventsClientExtension, EventsExtension, poll_events_mcp
+from fastmcp_events import (
+    EventPoll,
+    EventsClientExtension,
+    EventsExtension,
+    poll_events_mcp,
+)
 
 
 class ArrayPayload(RootModel[list[int]]):
@@ -42,6 +48,16 @@ class ConditionalSerializer(BaseModel):
     @model_serializer
     def serialize(self) -> dict[str, int] | list[int]:
         return {"value": self.value} if self.as_object else [self.value]
+
+
+class HookSerializer(ConditionalSerializer):
+    def for_subscription(self, as_object: bool = True) -> "HookSerializer":
+        return self.model_copy(update={"as_object": as_object})
+
+
+class ObjectRootHook(ObjectPayload):
+    def for_subscription(self, replace: bool = False) -> "ObjectRootHook":
+        return ObjectRootHook({"changed": 2}) if replace else self
 
 
 @pytest.mark.parametrize(
@@ -96,3 +112,63 @@ async def test_failed_conditional_serialization_does_not_poison_later_events():
     assert [(event.event_id, event.data) for event in result.events] == [
         ("valid", {"value": 2})
     ]
+
+
+async def test_poll_rejects_non_object_post_hook_serialization():
+    events = EventsExtension()
+    events.event("payload.ready")(HookSerializer)
+    server = FastMCP("Events")
+    server.add_extension(events)
+    async with Client(server, extensions=[EventsClientExtension()]) as client:
+        start = await poll_events_mcp(client, "payload.ready")
+        await events.emit(HookSerializer(value=1), event_id="stored")
+        registration = events._registration_for(HookSerializer)
+        with pytest.raises(ValueError, match="payload.ready.*JSON object"):
+            await registration.poll(
+                EventPoll(cursor=start.cursor, arguments={"as_object": False})
+            )
+        good = await poll_events_mcp(client, "payload.ready", cursor=start.cursor)
+
+    assert [(event.event_id, event.data) for event in good.events] == [
+        ("stored", {"value": 1})
+    ]
+
+
+async def test_client_can_replay_the_same_event_after_a_bad_hook_result():
+    events = EventsExtension()
+    events.event("payload.ready")(HookSerializer)
+    server = FastMCP("Events")
+    server.add_extension(events)
+    async with Client(server, extensions=[EventsClientExtension()]) as client:
+        start = await poll_events_mcp(client, "payload.ready")
+        await events.emit(HookSerializer(value=1), event_id="stored")
+        with pytest.raises(MCPError):
+            await poll_events_mcp(
+                client, "payload.ready", {"as_object": False}, cursor=start.cursor
+            )
+        good = await poll_events_mcp(client, "payload.ready", cursor=start.cursor)
+        after = await poll_events_mcp(
+            client, "payload.ready", {"as_object": False}, cursor=good.cursor
+        )
+
+    assert good.events[0].event_id == "stored"
+    assert good.events[0].data == {"value": 1}
+    assert good.cursor != start.cursor
+    assert after.events == []
+
+
+async def test_object_root_hook_results_remain_supported():
+    events = EventsExtension()
+    events.event("payload.ready")(ObjectRootHook)
+    server = FastMCP("Events")
+    server.add_extension(events)
+    async with Client(server, extensions=[EventsClientExtension()]) as client:
+        start = await poll_events_mcp(client, "payload.ready")
+        await events.emit(ObjectRootHook({"original": 1}))
+        changed = await poll_events_mcp(
+            client, "payload.ready", {"replace": True}, cursor=start.cursor
+        )
+        original = await poll_events_mcp(client, "payload.ready", cursor=start.cursor)
+
+    assert changed.events[0].data == {"changed": 2}
+    assert original.events[0].data == {"original": 1}
