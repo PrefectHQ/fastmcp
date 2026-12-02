@@ -60,6 +60,7 @@ class ClientToolsMixin:
             "tools/list",
             "",
             session_id=self.transport.get_session_id(),
+            protocol_version=self.protocol_version,
         ):
             logger.debug(f"[{self.name}] called list_tools")
 
@@ -180,6 +181,7 @@ class ClientToolsMixin:
             "tools/call",
             name,
             session_id=self.transport.get_session_id(),
+            protocol_version=self.protocol_version,
             tool_name=name,
         ) as span:
             logger.debug(f"[{self.name}] called call_tool: {name}")

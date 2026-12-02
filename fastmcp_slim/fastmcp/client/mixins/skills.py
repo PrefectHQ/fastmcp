@@ -100,6 +100,7 @@ class ClientSkillsMixin:
             "skills/list",
             "",
             session_id=self.transport.get_session_id(),
+            protocol_version=self.protocol_version,
         ):
 
             async def _send() -> ListSkillsResult:
@@ -189,6 +190,7 @@ class ClientSkillsMixin:
             "skills/get",
             uri,
             session_id=self.transport.get_session_id(),
+            protocol_version=self.protocol_version,
             resource_uri=uri,
         ):
 
