@@ -315,6 +315,87 @@ def _allows_additional_property(route: HTTPRoute, name: str) -> bool:
     )
 
 
+def _validate_openapi_arguments(
+    route: HTTPRoute, schema: dict[str, Any], arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate the logical multipart values, keeping wire values for httpx."""
+    validator = jsonschema_rs.Draft202012Validator(schema, offline=True)
+    content_type = (
+        next(iter(route.request_body.content_schema), "") if route.request_body else ""
+    )
+    if content_type.partition(";")[0].strip().lower() != "multipart/form-data":
+        validator.validate(arguments)
+        return arguments
+
+    values = arguments.copy()
+    wire = arguments
+    for name, part in arguments.items():
+        mapping = route.parameter_map.get(name)
+        if mapping and mapping["location"] != "body":
+            continue
+        payload = part[1] if isinstance(part, tuple) else part
+        stream_part = isinstance(payload, io.IOBase) or (
+            isinstance(part, tuple) and hasattr(payload, "read")
+        )
+        if isinstance(payload, bytes) or stream_part:
+            # Type, format and property-name checks need only a string. Read
+            # the payload only when an assertion can distinguish its contents.
+            if not _checks_string_contents(schema, name):
+                values[name] = ""
+                continue
+            if stream_part:
+                stream = payload
+                if hasattr(stream, "seekable") and stream.seekable():
+                    position = stream.tell()
+                    try:
+                        stream.seek(0)
+                        payload = stream.read()
+                    finally:
+                        stream.seek(position)
+                else:
+                    payload = stream.read()
+                    if wire is arguments:
+                        wire = arguments.copy()
+                    wire[name] = (
+                        (part[0], payload, *part[2:])
+                        if isinstance(part, tuple)
+                        else payload
+                    )
+            # Latin-1 maps each octet, including non-UTF-8 data, to one code point.
+            if isinstance(payload, bytes):
+                payload = payload.decode("latin-1")
+        values[name] = payload
+    validator.validate(values)
+    return wire
+
+
+def _checks_string_contents(schema: Any, field: str | None = None) -> bool:
+    """Can a string assertion observe the file, including through composition?"""
+    if isinstance(schema, list):
+        return any(_checks_string_contents(item, field) for item in schema)
+    if not isinstance(schema, dict):
+        return False
+    if schema.keys() & {"minLength", "maxLength", "pattern", "const", "enum"}:
+        return True
+    for key, value in schema.items():
+        if key in {"properties", "patternProperties", "$defs", "dependentSchemas"}:
+            if key == "properties" and field is not None:
+                children = [value.get(field)]
+            else:
+                children = value.values()
+            if any(_checks_string_contents(child) for child in children):
+                return True
+        elif key in {"allOf", "oneOf", "anyOf", "if", "then", "else", "not"}:
+            if _checks_string_contents(value, field):
+                return True
+        elif key in {"additionalProperties", "unevaluatedProperties"}:
+            if key == "additionalProperties" and field in schema.get("properties", {}):
+                continue
+            if _checks_string_contents(value):
+                return True
+    return False
+
+
 def _missing_path_arguments(
     route: HTTPRoute,
     arguments: dict[str, Any],
@@ -685,9 +766,10 @@ class RequestDirector:
                     if name not in http_names
                 ],
             }
-            jsonschema_rs.Draft202012Validator(rules, offline=True).validate(
-                {**body_props, **extra_values}
-            )
+            values = {**body_props, **extra_values}
+            wire = _validate_openapi_arguments(route, rules, values)
+            if wire is not values and isinstance(body, dict):
+                body = {name: wire[name] for name in body}
 
         return path_params, query_params, header_params, cookie_params, body
 

@@ -617,15 +617,19 @@ def _flat_body_rules(
     }
     explicit = False
 
-    def project(member: JsonSchema, active: frozenset[int]) -> JsonSchema:
+    # Only references at the body-object level need the HTTP parameter names.
+    # References inside properties still describe the original nested values.
+    projected_names: dict[str, str] = {}
+    pending: list[tuple[str, JsonSchema]] = []
+    projected_defs: dict[str, JsonSchema] = {}
+
+    def project(member: JsonSchema) -> JsonSchema:
         nonlocal explicit
         explicit |= "additionalProperties" in member
         rule = member.copy()
         if http_properties:
-            rule["properties"] = {
-                **http_properties,
-                **rule.get("properties", {}),
-            }
+            if "additionalProperties" in rule or "properties" in rule:
+                rule["properties"] = {**http_properties, **rule.get("properties", {})}
             if "propertyNames" in rule:
                 rule["propertyNames"] = {
                     "anyOf": [{"enum": list(http_properties)}, rule["propertyNames"]]
@@ -645,27 +649,33 @@ def _flat_body_rules(
                         pattern = rf"^(?!(?:{'|'.join(excluded)})(?![\s\S]))[\s\S]*?(?:{pattern})"
                     projected[pattern] = value
                 rule["patternProperties"] = projected
-        for key in ("oneOf", "anyOf"):
+        ref = member.get("$ref")
+        if isinstance(ref, str) and ref.startswith(
+            ("#/$defs/", "#/components/schemas/")
+        ):
+            pointer = ref.removeprefix("#/$defs/").removeprefix("#/components/schemas/")
+            if pointer not in projected_names:
+                target = resolve_definition_pointer(definitions, pointer)
+                if isinstance(target, dict):
+                    name = f"FastMCPBodyVariant{len(projected_names)}"
+                    while name in definitions:
+                        name += "_"
+                    projected_names[pointer] = name
+                    pending.append((name, target))
+            if pointer in projected_names:
+                rule["$ref"] = f"#/$defs/{projected_names[pointer]}"
+        for key in ("allOf", "oneOf", "anyOf"):
             if key in member:
-                variants = []
-                for variant in member[key]:
-                    if not isinstance(variant, dict):
-                        variants.append(variant)
-                        continue
-                    parts = [
-                        project(part, active | {id(part)})
-                        if id(part) not in active
-                        else part
-                        for part in _allof_members(variant, definitions)
-                    ]
-                    variants.append(parts[0] if len(parts) == 1 else {"allOf": parts})
-                rule[key] = variants
+                rule[key] = [
+                    project(part) if isinstance(part, dict) else part
+                    for part in member[key]
+                ]
         return rule
 
     rules = []
     for member in members:
         if any(key in member for key in _BODY_RULE_KEYS):
-            rule = project(member, frozenset({id(member)}))
+            rule = project(member)
             rules.append(
                 {
                     key: rule[key]
@@ -673,8 +683,12 @@ def _flat_body_rules(
                     if key in rule
                 }
             )
+    while pending:
+        name, target = pending.pop()
+        projected_defs[name] = project(target)
     if not explicit:
         return {}
+    definitions.update(projected_defs)
     result = rules[0] if len(members) == 1 else {"allOf": rules}
     if not required and (
         result.get("required") or result.keys() & {"allOf", "oneOf", "anyOf"}
@@ -940,18 +954,17 @@ def _combine_schemas_and_map_params(
         "properties": properties,
         "required": required,
     }
+    schema_defs = {**route.request_schemas, **body_defs}
     if body_props:
         rules = _flat_body_rules(
             body_members,
             parameter_map,
-            {**route.request_schemas, **body_defs},
+            schema_defs,
             required=bool(route.request_body and route.request_body.required),
         )
         result.update(_replace_ref_with_defs(rules) if convert_refs else rules)
     # Add schema definitions if available
-    schema_defs = _flatten_discriminator_definitions(
-        {**route.request_schemas, **body_defs}
-    )
+    schema_defs = _flatten_discriminator_definitions(schema_defs)
     if schema_defs:
         if convert_refs:
             # Need to convert refs and prune

@@ -32,6 +32,7 @@ from fastmcp.utilities.openapi.director import (
     _allows_additional_property,
     _missing_path_arguments,
     _prepare_route,
+    _validate_openapi_arguments,
 )
 from fastmcp.utilities.tasks import TaskConfig
 
@@ -300,9 +301,9 @@ class OpenAPITool(Tool):
         # not HTTP failures, so we catch them separately.
         try:
             if validate_custom_input:
-                jsonschema_rs.Draft202012Validator(
-                    self.parameters, offline=True
-                ).validate(arguments)
+                arguments = _validate_openapi_arguments(
+                    route, self.parameters, arguments
+                )
             base_url = str(self._client.base_url) or "http://localhost"
             directed_request = self._director.build(
                 route, arguments, base_url, client_cookies=self._client.cookies
