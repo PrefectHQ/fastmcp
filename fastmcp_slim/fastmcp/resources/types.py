@@ -96,7 +96,7 @@ class FileResource(Resource):
     def set_binary_from_mime_type(self) -> Self:
         """Set is_binary based on mime_type if not explicitly set."""
         if "is_binary" not in self.model_fields_set:
-            self.is_binary = not self.mime_type.startswith("text/")
+            self.is_binary = not self.mime_type.lower().startswith("text/")
         return self
 
     @override

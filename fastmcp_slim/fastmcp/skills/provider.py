@@ -194,7 +194,7 @@ class SkillFileResource(Resource):
     async def read(self) -> ResourceResult:
         content = await self.provider.read_file(self)
         value: str | bytes = content
-        if self.mime_type.startswith("text/"):
+        if self.mime_type.lower().startswith("text/"):
             with suppress(UnicodeDecodeError):
                 value = content.decode("utf-8")
         return ResourceResult([ResourceContent(value, mime_type=self.mime_type)])
