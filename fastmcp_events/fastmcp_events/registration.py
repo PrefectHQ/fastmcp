@@ -118,7 +118,7 @@ class EventRegistration:
             # Generated once here, so every poll and stream sees the same ID.
             event_id=event_id or uuid.uuid4().hex,
             timestamp=timestamp or datetime.now(UTC),
-            meta=meta,
+            meta=copy.deepcopy(meta),
         )
         await self.log.append(self.name, event)
 

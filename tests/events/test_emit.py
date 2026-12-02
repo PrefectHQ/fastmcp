@@ -127,6 +127,35 @@ async def test_for_subscription_sees_the_payload_as_emitted():
     assert to_search.events == []
 
 
+async def test_mutating_meta_after_emit_does_not_change_logged_events():
+    server, events = make_server()
+    metadata: dict[str, Any] = {"batch": {"number": 1}, "labels": ["first"]}
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "alert.fired")
+        await events.emit(AlertFired(project="api"), event_id="a1", meta=metadata)
+        metadata["batch"]["number"] = 2
+        metadata["labels"].append("second")
+        await events.emit(AlertFired(project="api"), event_id="a2", meta=metadata)
+        metadata["batch"]["number"] = 3
+        result = await poll_events_mcp(c, "alert.fired", cursor=start.cursor)
+
+    assert [event.meta for event in result.events] == [
+        {"batch": {"number": 1}, "labels": ["first"]},
+        {"batch": {"number": 2}, "labels": ["first", "second"]},
+    ]
+
+
+@pytest.mark.parametrize("metadata", [None, {}])
+async def test_emit_preserves_absent_and_empty_meta(metadata: dict[str, Any] | None):
+    server, events = make_server()
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "alert.fired")
+        await events.emit(AlertFired(project="api"), meta=metadata)
+        result = await poll_events_mcp(c, "alert.fired", cursor=start.cursor)
+
+    assert result.events[0].meta == metadata
+
+
 async def test_each_subscription_gets_its_own_copy():
     server, events = make_server()
     async with client(server) as c:
