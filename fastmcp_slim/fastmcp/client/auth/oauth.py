@@ -11,7 +11,7 @@ import httpx
 from key_value.aio.adapters.pydantic import PydanticAdapter
 from key_value.aio.protocols import AsyncKeyValue
 from key_value.aio.stores.memory import MemoryStore
-from mcp.client.auth import OAuthClientProvider, TokenStorage
+from mcp.client.auth import OAuthClientProvider, OAuthFlowError, TokenStorage
 from mcp.shared._httpx_utils import McpHttpClientFactory
 from mcp.shared.auth import (
     OAuthClientInformationFull,
@@ -32,6 +32,11 @@ from fastmcp.utilities.logging import get_logger
 __all__ = ["OAuth"]
 
 logger = get_logger(__name__)
+
+
+def _issuers_match(a: str, b: str) -> bool:
+    """Compare OAuth issuer identifiers, ignoring a trailing slash."""
+    return a.rstrip("/") == b.rstrip("/")
 
 
 def _normalize_callback_host_for_bind(host: str) -> str:
@@ -200,6 +205,7 @@ class OAuth(OAuthClientProvider):
         # --- OR clients provide full client information ---
         client_id: str | None = None,
         client_secret: str | None = None,
+        issuer: str | None = None,
     ):
         """
         Initialize OAuth client provider for an MCP server.
@@ -223,6 +229,11 @@ class OAuth(OAuthClientProvider):
             client_id: Pre-registered OAuth client ID. When provided, skips dynamic
                 client registration and uses these static credentials instead.
             client_secret: OAuth client secret (optional, used with client_id)
+            issuer: Issuer identifier of the authorization server that registered
+                `client_id`. When set, the pre-registered credentials are only
+                sent to that authorization server: if the MCP server advertises a
+                different one, the flow fails instead of sending the secret there.
+                Pass it whenever you pass a `client_secret`.
         """
         # Store config for deferred binding if mcp_url not yet known
         self._scopes = scopes
@@ -235,6 +246,7 @@ class OAuth(OAuthClientProvider):
         self._client_metadata_url = client_metadata_url
         self._client_id = client_id
         self._client_secret = client_secret
+        self._issuer = issuer
         self._static_client_info = None
         self.httpx_client_factory = httpx_client_factory or httpx.AsyncClient
         self._bound = False
@@ -332,12 +344,71 @@ class OAuth(OAuthClientProvider):
             self.context.client_info = self._static_client_info
             await self.token_storage_adapter.set_client_info(self._static_client_info)
 
+        # Authorization server metadata isn't persisted, so refreshing a
+        # reloaded token would fall back to the MCP server's own /token
+        # endpoint and send the issuer-bound secret there unchecked. Drop the
+        # refresh token so the next 401 rediscovers and checks the issuer.
+        tokens = self.context.current_tokens
+        if (
+            self._issuer is not None
+            and self._static_client_info is not None
+            and self.context.oauth_metadata is None
+            and tokens is not None
+            and tokens.refresh_token is not None
+        ):
+            self.context.current_tokens = tokens.model_copy(
+                update={"refresh_token": None}
+            )
+
         if self.context.current_tokens and self.context.current_tokens.expires_in:
             stored_expiry = await self.token_storage_adapter.get_token_expiry()
             if stored_expiry is not None:
                 self.context.token_expiry_time = stored_expiry
             else:
                 self.context.update_token_expiry(self.context.current_tokens)
+
+    def _check_issuer(self) -> None:
+        """Fail closed when the server points pre-registered credentials elsewhere.
+
+        Runs before each request the flow sends. Once discovery has named an
+        authorization server, it must be the one that registered `client_id`;
+        and nothing goes to a token endpoint before that has been checked.
+        """
+        if self._issuer is None or self._static_client_info is None:
+            return
+        # Check each source on its own: metadata cached from an earlier flow
+        # must not vouch for an authorization server rediscovered later.
+        metadata = self.context.oauth_metadata
+        advertised = [self.context.auth_server_url]
+        if metadata is not None and metadata.issuer is not None:
+            advertised.append(str(metadata.issuer))
+        for server in advertised:
+            if server is not None and not _issuers_match(self._issuer, server):
+                raise OAuthFlowError(
+                    f"The MCP server advertises authorization server {server!r}, "
+                    f"but client_id {self._client_id!r} is registered with issuer "
+                    f"{self._issuer!r}. Refusing to send pre-registered credentials "
+                    "to a different authorization server."
+                )
+
+    def _guard_request(self, request: httpx.Request) -> httpx.Request:
+        self._check_issuer()
+        if (
+            self._issuer is not None
+            and self._static_client_info is not None
+            and self.context.auth_server_url is None
+            and self.context.oauth_metadata is None
+            and request.method == "POST"
+            and request.headers.get("content-type", "").startswith(
+                "application/x-www-form-urlencoded"
+            )
+            and b"grant_type=" in request.content
+        ):
+            raise OAuthFlowError(
+                "Refusing to send pre-registered credentials before the MCP "
+                "server's authorization server has been checked against `issuer`."
+            )
+        return request
 
     async def redirect_handler(self, authorization_url: str) -> None:
         """Open browser for authorization, with pre-flight check for invalid client."""
@@ -420,7 +491,7 @@ class OAuth(OAuthClientProvider):
                     try:
                         # First iteration sends None, subsequent iterations send response
                         yielded_request = await gen.asend(response)  # ty: ignore[invalid-argument-type]
-                        response = yield yielded_request
+                        response = yield self._guard_request(yielded_request)
                     except StopAsyncIteration:
                         break
 
@@ -447,6 +518,6 @@ class OAuth(OAuthClientProvider):
                 while True:
                     try:
                         yielded_request = await gen.asend(response)  # ty: ignore[invalid-argument-type]
-                        response = yield yielded_request
+                        response = yield self._guard_request(yielded_request)
                     except StopAsyncIteration:
                         break
