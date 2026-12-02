@@ -669,6 +669,7 @@ class FunctionResourceTemplate(ResourceTemplate):
             fn=resource_read_fn,
             uri=uri,
             name=self.name,
+            version=self.version,
             description=self.description,
             mime_type=self.mime_type,
             tags=self.tags,
