@@ -384,7 +384,8 @@ class ClientSkillsMixin:
         self: Client, uri: str
     ) -> dict[str, SkillResource]:
         parsed = urlsplit(uri)
-        prefix = parsed.path[: -len("SKILL.md")]
+        directory, separator, _ = parsed.path.rpartition("/")
+        prefix = directory + separator
         manifest_uri = urlunsplit(parsed._replace(path=f"{prefix}_manifest"))
         try:
             text = (await self._read_skill_file(manifest_uri)).decode("utf-8")
