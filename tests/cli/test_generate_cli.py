@@ -196,8 +196,9 @@ class TestToolFunctionSource:
             },
         )
         source = _tool_function_source(tool)
-        assert "timeout: Annotated[int" in source
-        assert "= 30" in source
+        assert "timeout: Annotated[int | None" in source
+        assert "show_default='30'" in source
+        assert "= None" in source
 
     def test_no_params(self):
         tool = mcp_types.Tool(
@@ -342,7 +343,7 @@ class TestToolFunctionSource:
         compile(source, "<test>", "exec")
 
     def test_complex_type_with_default(self):
-        """Test that complex types with defaults are JSON-serialized."""
+        """Complex schema defaults appear as JSON in help, not as CLI inputs."""
         tool = mcp_types.Tool(
             name="configure",
             input_schema={
@@ -355,10 +356,8 @@ class TestToolFunctionSource:
             },
         )
         source = _tool_function_source(tool)
-        # Default should be JSON string, not Python dict
-        # pydantic_core.to_json produces compact JSON
-        assert '= \'{"timeout":30,"retry":true}\'' in source
-        # Should parse safely even with default
+        assert 'show_default=\'{"timeout":30,"retry":true}\'' in source
+        assert "= None" in source
         assert "isinstance(_arguments['options'], str)" in source
         compile(source, "<test>", "exec")
 
