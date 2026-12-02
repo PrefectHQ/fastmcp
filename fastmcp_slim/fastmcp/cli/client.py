@@ -6,6 +6,7 @@ import json
 import shlex
 import sys
 import warnings
+from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit, urlunsplit
@@ -111,6 +112,8 @@ def resolve_server_spec(
 
     # 2. File path (must be a file, not a directory)
     path = Path(spec)
+    with suppress(RuntimeError):
+        path = path.expanduser()
     is_file = path.is_file() or (
         not path.is_dir() and spec.endswith((".py", ".js", ".json"))
     )
