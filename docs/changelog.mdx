@@ -1816,6 +1816,22 @@ Component authorization now applies after transforms, denied resources cannot fa
 
 </Update>
 
+<Update label="v3.4.12" description="2026-12-02">
+
+**[v3.4.12: Old Faithful](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.12)**
+
+This release backports three fixes to the 3.x line. Tool names and descriptions are now quoted safely in generated SKILL.md files, provider `required_scopes` are kept when you pass a custom token verifier, and `OAuth` clients with a pre-registered `client_id` can pass `issuer` so their credentials are only sent to that authorization server; set `issuer` to get this protection, since upgrading alone does not turn it on. All 3.x users are encouraged to upgrade. Thanks to our 1 contributor, with no first-time contributors in this release.
+
+### Fixes 🐞
+* [3.x] Backport generate-cli quoting, provider required_scopes, and OAuth issuer binding by [@zzstoatzz](https://github.com/zzstoatzz) in [#6949](https://github.com/PrefectHQ/fastmcp/pull/6949)
+
+### Other Changes 🦾
+* [3.x] Gate PyPI publishing behind environments and drop manual dispatch by [@zzstoatzz](https://github.com/zzstoatzz) in [#6598](https://github.com/PrefectHQ/fastmcp/pull/6598)
+
+**Full Changelog**: [v3.4.11...v3.4.12](https://github.com/PrefectHQ/fastmcp/compare/v3.4.11...v3.4.12)
+
+</Update>
+
 <Update label="v3.4.11" description="2026-10-20">
 
 **[v3.4.11: Trust Issues](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.11)**
