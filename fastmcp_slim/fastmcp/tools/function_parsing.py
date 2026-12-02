@@ -32,7 +32,8 @@ from fastmcp.utilities.types import (
 
 
 def _contains_bytes_type(tp: Any) -> bool:
-    """Check if *tp* is or contains bytes, recursing through unions and Annotated."""
+    """Check if *tp* contains bytes through aliases, unions, or Annotated."""
+    tp = _unwrap_type_alias(tp)
     if tp is bytes:
         return True
     origin = get_origin(tp)
