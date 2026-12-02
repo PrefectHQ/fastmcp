@@ -193,7 +193,13 @@
     // where they fit; every release is still in the readout and the list.
     const index = new Map(view.map((r, i) => [r.day, i]));
     const rowEnds = Array(labelRows).fill(-Infinity);
-    for (const release of releases) {
+    // Over a year or more, patch releases would cover the chart; mark only
+    // the x.y.0 releases there. The readout and the list still name them all.
+    const marked =
+      days === "all" || days >= 365
+        ? releases.filter((r) => /^\d+\.\d+(\.0)?$/.test(r.version))
+        : releases;
+    for (const release of marked) {
       const at = x(index.get(release.day));
       graph.append(
         svg("line", {
