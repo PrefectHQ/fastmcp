@@ -642,13 +642,15 @@ class TransformedTool(Tool):
                 # parsed fn is not none here
                 final_output_schema = cast(ParsedFunction, parsed_fn).output_schema
                 if final_output_schema is None:
-                    # Explicit no-data returns must not inherit the parent schema.
+                    # None and result-object returns must not inherit the parent schema.
                     # Use resolved hints so postponed annotations behave the same way.
                     return_type = _strip_input_required(
                         cast(ParsedFunction, parsed_fn).return_type
                     )
-                    if return_type in (None, type(None)) or issubclass_safe(
-                        return_type, ToolResult
+                    if (
+                        return_type in (None, type(None))
+                        or issubclass_safe(return_type, ToolResult)
+                        or issubclass_safe(return_type, mcp_types.CallToolResult)
                     ):
                         final_output_schema = None
                     else:
