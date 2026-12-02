@@ -74,7 +74,7 @@ When the upstream keeps a history you can read from a position, such as a databa
 
 ### Listening to an outside stream
 
-A source is an async function that connects to an upstream, listens, and emits what it hears. Register it with `@events.source`. This one relays atproto commits from [Jetstream](https://github.com/bluesky-social/jetstream):
+A source is an async function that connects to an upstream, listens, and emits what it hears. Register it with `@events.source`. This one listens for [Tangled](https://tangled.org) records. Tangled is a code collaboration app built on [atproto](https://atproto.com), so its records live in its users' atproto repositories, and every change to them shows up on the network's [firehose](https://atproto.com/specs/sync): the stream of repository commits that a relay gathers from the network's data hosts. [Jetstream](https://github.com/bluesky-social/jetstream) is a service that reads a relay's firehose and serves it as JSON over a websocket, filtered to the record types you ask for:
 
 ```python
 import json

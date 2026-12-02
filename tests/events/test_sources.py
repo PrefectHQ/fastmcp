@@ -78,24 +78,24 @@ async def test_one_source_feeds_several_event_types_for_every_subscriber():
             await feed.save_position(message["id"])
 
     async with client(server) as c:
-        posts = await poll_events_mcp(c, "commit", {"collection": "app.bsky.feed.post"})
+        posts = await poll_events_mcp(c, "commit", {"collection": "sh.tangled.repo"})
         everything = await poll_events_mcp(c, "commit")
         mentions = await poll_events_mcp(c, "mention")
         await upstream_send.send(
-            {"id": "1", "did": "did:a", "collection": "app.bsky.feed.post"}
+            {"id": "1", "did": "did:a", "collection": "sh.tangled.repo"}
         )
         await upstream_send.send(
             {
                 "id": "2",
                 "did": "did:b",
-                "collection": "app.bsky.feed.like",
+                "collection": "sh.tangled.feed.star",
                 "mentions": "did:a",
             }
         )
         await wait_for(lambda: events._log._positions.get("firehose") == "2")  # ty: ignore[missing-attribute]
 
         posts = await poll_events_mcp(
-            c, "commit", {"collection": "app.bsky.feed.post"}, cursor=posts.cursor
+            c, "commit", {"collection": "sh.tangled.repo"}, cursor=posts.cursor
         )
         everything = await poll_events_mcp(c, "commit", cursor=everything.cursor)
         mentions = await poll_events_mcp(c, "mention", cursor=mentions.cursor)
