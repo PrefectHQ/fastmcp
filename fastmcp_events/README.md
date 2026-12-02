@@ -28,7 +28,7 @@ class AlertFired(BaseModel):
     project: str
 
 
-# later, in a tool or webhook handler:
+# from a source listening upstream, or a route receiving its webhooks:
 # await events.emit(AlertFired(project="api"))
 ```
 

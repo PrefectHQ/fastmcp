@@ -184,6 +184,22 @@ class DocketEventLog(EventLog):
         async with self.docket.redis() as redis:
             await redis.set(self.docket.key(f"events-source:{source}"), position)
 
+    async def hold_source(self, source: str, holder: str, ttl: float) -> bool:
+        key = self.docket.key(f"events-source-lease:{source}")
+        milliseconds = max(int(ttl * 1000), 1)
+        async with self.docket.redis() as redis:
+            if await redis.set(key, holder, nx=True, px=milliseconds):
+                return True
+            current = await redis.get(key)
+            if current is None or _text(current) != holder:
+                return False
+            # Renewing: the lease could lapse and be taken between the read
+            # and this write, so two replicas can briefly both run a source.
+            # The other one sees the lease is not its own on its next renewal
+            # and stops; clients drop the repeated events by `eventId`.
+            await redis.set(key, holder, px=milliseconds)
+        return True
+
     async def wait(self, name: str, cursor: str | None, timeout: float) -> bool:
         milliseconds = max(int(timeout * 1000), 1)
         async with self.docket.redis() as redis:

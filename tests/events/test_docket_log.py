@@ -139,3 +139,16 @@ async def test_a_source_position_outlives_the_server(url: str):
     server, events = make_server(url)
     async with client(server):
         assert await events._log.source_position("firehose") == "1764700000000000"
+
+
+async def test_one_replica_at_a_time_holds_a_source(url: str):
+    first, first_events = make_server(url)
+    second, second_events = make_server(url)
+    async with client(first), client(second):
+        first_log, second_log = first_events._log, second_events._log
+        assert await first_log.hold_source("firehose", "a", ttl=60)
+        assert not await second_log.hold_source("firehose", "b", ttl=60)
+        assert await first_log.hold_source("firehose", "a", ttl=0.05)
+        await anyio.sleep(0.1)
+        assert await second_log.hold_source("firehose", "b", ttl=60)
+        assert not await first_log.hold_source("firehose", "a", ttl=60)

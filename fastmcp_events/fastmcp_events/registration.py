@@ -3,14 +3,12 @@
 Experimental: this API may change in any release without a deprecation period.
 
 The model's fields are the payload schema and its docstring the description.
-Its `filters` name payload fields a subscription may match by equality, which
-any delivery tier can apply from configuration. Its optional
-`for_subscription` method takes further subscription arguments as keyword
-parameters and decides, per subscription and per event, what that
+Its optional `for_subscription` method takes the subscription arguments as
+keyword parameters and decides, per subscription and per event, what that
 subscription receives: the event as is, a changed copy, or nothing. Events
-are either appended to an `EventLog` (by a source the extension runs, or by
-`EventsExtension.emit`) that poll and push read from, or read by a reader
-registered with `EventsExtension.reader` from an upstream's own history.
+come from a reader registered with `EventsExtension.reader` that reads an
+upstream's own history from a cursor, or from an `EventLog` that poll and
+push read from, which sources and `EventsExtension.emit` append to.
 """
 
 from __future__ import annotations
@@ -18,17 +16,16 @@ from __future__ import annotations
 import copy
 import inspect
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, Literal, Optional, get_type_hints
+from typing import Any, Literal, get_type_hints
 
 import anyio
-import pydantic_core
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import find_invalid_x_mcp_header
 from mcp_types import INVALID_PARAMS
-from pydantic import BaseModel, Field, ValidationError, validate_call
+from pydantic import BaseModel, ValidationError, validate_call
 
 from fastmcp.tools.function_parsing import ParsedFunction
 from fastmcp.utilities.async_utils import (
@@ -60,7 +57,6 @@ class EventRegistration:
         *,
         description: str | None = None,
         meta: dict[str, Any] | None = None,
-        filters: Sequence[str] = (),
     ) -> None:
         if not (isinstance(model, type) and issubclass(model, BaseModel)):
             raise TypeError("events.event() decorates a Pydantic model")
@@ -74,33 +70,8 @@ class EventRegistration:
             model.model_json_schema(mode="serialization"), prune_titles=True
         )
         self.reader: EventReader | None = None
-        # Argument name -> the payload key it must equal, for each filter.
-        self.filters: dict[str, str] = {}
         self._hook: Callable[..., Any] | None = None
         self._arguments: Callable[..., dict[str, Any]]
-        parameters: list[inspect.Parameter] = []
-        for field_name in filters:
-            field = model.model_fields.get(field_name)
-            if field is None:
-                raise ValueError(
-                    f"Event {name!r} filters on {field_name!r}, "
-                    f"which is not a field of {model.__name__}"
-                )
-            if field_name in self.filters:
-                raise ValueError(f"Event {name!r} filters on {field_name!r} twice")
-            self.filters[field_name] = (
-                field.serialization_alias or field.alias or field_name
-            )
-            description = f"Only events whose {field_name} equals this"
-            optional: Any = Optional[field.annotation]  # noqa: UP045  # ty: ignore[invalid-type-form]
-            parameters.append(
-                inspect.Parameter(
-                    field_name,
-                    inspect.Parameter.KEYWORD_ONLY,
-                    default=None,
-                    annotation=Annotated[optional, Field(description=description)],
-                )
-            )
         hook = inspect.getattr_static(model, "for_subscription", None)
         if hook is not None:
             if not inspect.isfunction(hook):
@@ -109,23 +80,15 @@ class EventRegistration:
                 )
             if inspect.iscoroutinefunction(hook):
                 raise TypeError(f"{model.__name__}.for_subscription must not be async")
-            for parameter in _hook_parameters(hook, model):
-                if parameter.name in self.filters:
-                    raise ValueError(
-                        f"{model.__name__}.for_subscription takes {parameter.name!r}, "
-                        f"which event {name!r} already filters on"
-                    )
-                parameters.append(parameter)
-            self._hook = hook
-        if parameters:
-            signature_of = _parameters_only(parameters, hook)
-            self.input_schema = ParsedFunction.from_function(signature_of).input_schema
+            parameters = _without_self(hook, model)
+            self.input_schema = ParsedFunction.from_function(parameters).input_schema
             reason = find_invalid_x_mcp_header(self.input_schema)
             if reason is not None:
                 raise ValueError(
                     f"Event {name!r} has an invalid x-mcp-header: {reason}"
                 )
-            self._arguments = validate_call(signature_of)
+            self._arguments = validate_call(parameters)
+            self._hook = hook
 
     def descriptor(self, *, push: bool, webhook: bool) -> EventType:
         delivery: list[Literal["poll", "push", "webhook"]] = ["poll"]
@@ -139,18 +102,8 @@ class EventRegistration:
             delivery=delivery,
             input_schema=self.input_schema,
             payload_schema=self.payload_schema,
-            meta=self._descriptor_meta(),
+            meta=self.meta,
         )
-
-    def _descriptor_meta(self) -> dict[str, Any] | None:
-        """The listing's `_meta`, naming the filters for a tier that can't run code."""
-        if not self.filters:
-            return self.meta
-        meta = dict(self.meta or {})
-        fastmcp_meta = dict(meta.get("fastmcp") or {})
-        fastmcp_meta["filters"] = dict(self.filters)
-        meta["fastmcp"] = fastmcp_meta
-        return meta
 
     async def emit(
         self,
@@ -179,7 +132,7 @@ class EventRegistration:
 
     def arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """A subscription's arguments, validated and coerced for the hook."""
-        if self.input_schema is None:
+        if self._hook is None:
             if arguments:
                 raise MCPError(
                     code=INVALID_PARAMS,
@@ -206,25 +159,13 @@ class EventRegistration:
         An emitted event was dumped from the model, so it is only rebuilt when
         there is a hook to run; a reader's event is always checked against it.
         """
-        if self._hook is None and not validate and not self._filtering(arguments):
+        if self._hook is None and not validate:
             return event
-        # Filters compare the payload as emitted, so they run before the hook
-        # and see what any other delivery tier applying them would see.
-        for argument, key in self.filters.items():
-            wanted = arguments.get(argument)
-            if wanted is not None and event.data.get(key) != _json(wanted):
-                return None
         # A fresh instance from a copy of the data on every call: the hook
         # sees the event as it came, and a change it makes, even deep inside
         # a nested value, reaches only this subscription.
         instance = self.model.model_validate(copy.deepcopy(event.data))
-        if self._hook is None:
-            result = instance
-        else:
-            hook_arguments = {
-                k: v for k, v in arguments.items() if k not in self.filters
-            }
-            result = self._hook(instance, **hook_arguments)
+        result = instance if self._hook is None else self._hook(instance, **arguments)
         if result is None:
             return None
         if not isinstance(result, self.model):
@@ -233,9 +174,6 @@ class EventRegistration:
                 f"{self.model.__name__} or None, not {type(result).__name__}"
             )
         return replace(event, data=result.model_dump(mode="json", by_alias=True))
-
-    def _filtering(self, arguments: dict[str, Any]) -> bool:
-        return any(arguments.get(argument) is not None for argument in self.filters)
 
     async def poll(self, poll: EventPoll) -> EventBatch:
         # Checked on the first poll too, which reads nothing.
@@ -291,43 +229,28 @@ class EventRegistration:
         return replace(batch, events=[e for e in delivered if e is not None])
 
 
-def _json(value: Any) -> Any:
-    """An argument as it compares to a payload value dumped to JSON."""
-    return pydantic_core.to_jsonable_python(value)
-
-
-def _hook_parameters(
+def _without_self(
     method: Callable[..., Any], model: type[BaseModel]
-) -> list[inspect.Parameter]:
-    """`method`'s keyword parameters after `self`, annotations resolved."""
+) -> Callable[..., Any]:
+    """`method` as a function of its keyword parameters, for schema parsing."""
     # Resolve string annotations in the method's own module, since the
     # stand-in below lives in this one. The return annotation usually names
     # the model, which the decorator sees before its module does.
     hints = get_type_hints(method, localns={model.__name__: model}, include_extras=True)
     signature = inspect.signature(method)
-    return [
+    parameters = [
         parameter.replace(annotation=hints.get(parameter.name, parameter.annotation))
         for parameter in list(signature.parameters.values())[1:]
     ]
 
-
-def _parameters_only(
-    parameters: list[inspect.Parameter], hook: Callable[..., Any] | None
-) -> Callable[..., Any]:
-    """A function of `parameters` returning its arguments, for schema parsing."""
-
     def parameters_only(**kwargs: Any) -> dict[str, Any]:
         return kwargs
 
-    # Filters come first and are keyword-only with defaults; the hook's
-    # parameters may be positional-or-keyword, which may not follow them.
-    ordered = [
-        parameter.replace(kind=inspect.Parameter.KEYWORD_ONLY)
-        for parameter in parameters
-    ]
-    parameters_only.__signature__ = inspect.Signature(ordered)  # ty: ignore[missing-attribute]
-    parameters_only.__name__ = getattr(hook, "__name__", "for_subscription")
-    parameters_only.__doc__ = getattr(hook, "__doc__", None)
+    parameters_only.__signature__ = signature.replace(  # ty: ignore[missing-attribute]
+        parameters=parameters, return_annotation=inspect.Signature.empty
+    )
+    parameters_only.__name__ = getattr(method, "__name__", "for_subscription")
+    parameters_only.__doc__ = method.__doc__
     parameters_only.__annotations__ = {
         parameter.name: parameter.annotation for parameter in parameters
     }

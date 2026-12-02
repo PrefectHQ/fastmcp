@@ -3,102 +3,127 @@
 Experimental: this API may change in any release without a deprecation period.
 
 A source is an async function that connects to something outside the server
-(a firehose, a message queue, a change stream, an upstream's websocket) and
-emits what it sees through the `EventFeed` it is given. The extension runs
-each source once per process, not once per subscriber, restarts it when it
-fails or returns, and hands it back the last position it saved so it can
-resume upstream where it left off.
+that pushes events and keeps no history a reader could serve from a cursor
+(a firehose, a message queue, an upstream's websocket), and logs what it sees
+with `EventsExtension.emit()`, keeping its place in the `EventFeed` it is given. This is the listener the events
+specification has emit-only event types fed by. The extension runs each
+source once, not once per subscriber, restarts it when it fails or returns,
+and hands it back the last position it saved so it can resume upstream where
+it left off. Processes that share a log hold a lease on each source through
+it, so one of them at a time runs it.
 """
 
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import Awaitable, Callable
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 
 import anyio
-from pydantic import BaseModel
 
 from fastmcp.utilities.logging import get_logger
 
 if TYPE_CHECKING:
     from fastmcp_events.extension import EventsExtension
+    from fastmcp_events.log import EventLog
 
 logger = get_logger(__name__)
 
 # A source that ran this long before failing was healthy: start backing off
 # from the beginning again.
 _HEALTHY_S = 60.0
+# How long a lease on a source lasts without renewal. A replica that holds
+# one renews it three times per period; the others check for a lapse as often.
+_LEASE_S = 30.0
 _FIRST_BACKOFF_S = 1.0
 _MAX_BACKOFF_S = 60.0
 
 
 class EventFeed:
-    """What a source writes to.
+    """Where a source keeps its place upstream.
 
     `position` is the last position the source saved, `None` the first time
-    it runs. Pass it upstream to resume from there: a source that does is
-    at-least-once across restarts and deploys, and clients drop the events
-    it repeats by `event_id`.
+    it runs. Pass it upstream to resume from there, log each event with
+    `EventsExtension.emit()`, then `save_position()` the upstream's position
+    after it. A source that does is at-least-once across restarts and
+    deploys, and clients drop the events it repeats by `event_id`.
     """
 
-    def __init__(
-        self, extension: EventsExtension, name: str, position: str | None
-    ) -> None:
+    def __init__(self, log: EventLog, name: str, position: str | None) -> None:
         self.name = name
         self.position = position
-        self._extension = extension
-
-    async def emit(
-        self,
-        payload: BaseModel,
-        *,
-        event_id: str | None = None,
-        timestamp: datetime | None = None,
-        meta: dict[str, Any] | None = None,
-        position: str | None = None,
-    ) -> None:
-        """Log one event, then save `position` if given.
-
-        `payload` is an instance of any registered event model, so one
-        source can feed several event types. Pass the upstream's own ID as
-        `event_id`, and its position after this event as `position`.
-        """
-        await self._extension.emit(
-            payload, event_id=event_id, timestamp=timestamp, meta=meta
-        )
-        if position is not None:
-            await self.save_position(position)
+        self._log = log
 
     async def save_position(self, position: str) -> None:
-        """Remember where the source is upstream, with no event to log.
+        """Remember where the source is upstream.
 
-        Call it during quiet stretches, so a restart does not resume from a
-        position the upstream no longer keeps.
+        Save after the events before it are emitted. Save during quiet
+        stretches too, if the upstream gives a position without an event, so
+        a restart does not resume from one the upstream no longer keeps.
         """
         self.position = position
-        await self._extension._log.save_source_position(self.name, position)
+        await self._log.save_source_position(self.name, position)
 
 
 Source: TypeAlias = Callable[[EventFeed], Awaitable[None]]
 
 
 async def supervise(extension: EventsExtension, name: str, source: Source) -> None:
-    """Run `source` until cancelled, restarting it whenever it stops."""
+    """Run `source` while this process holds its lease, until cancelled."""
+    log = extension._log
+    holder = uuid.uuid4().hex
     backoff = _FIRST_BACKOFF_S
     while True:
-        started = time.monotonic()
         try:
-            # Inside the try: a log that cannot be reached is retried like a
-            # failing upstream, rather than taking the server down with it.
-            position = await extension._log.source_position(name)
-            await source(EventFeed(extension, name, position))
+            held = await log.hold_source(name, holder, _LEASE_S)
         except Exception:
-            logger.exception("Event source %r failed; restarting", name)
-        else:
-            logger.info("Event source %r returned; restarting", name)
+            logger.exception("Could not take the lease on event source %r", name)
+            held = False
+        if not held:
+            await anyio.sleep(_LEASE_S / 3)
+            continue
+        started = time.monotonic()
+        await _run(extension, name, source, holder)
         if time.monotonic() - started >= _HEALTHY_S:
             backoff = _FIRST_BACKOFF_S
         await anyio.sleep(backoff)
         backoff = min(backoff * 2, _MAX_BACKOFF_S)
+
+
+async def _run(
+    extension: EventsExtension, name: str, source: Source, holder: str
+) -> None:
+    """Run `source` once, renewing the lease, until it stops or the lease is lost."""
+    log = extension._log
+    async with anyio.create_task_group() as tg:
+
+        async def renew() -> None:
+            while True:
+                await anyio.sleep(_LEASE_S / 3)
+                try:
+                    held = await log.hold_source(name, holder, _LEASE_S)
+                except Exception:
+                    logger.exception(
+                        "Could not renew the lease on event source %r", name
+                    )
+                    held = False
+                if not held:
+                    logger.warning(
+                        "Lost the lease on event source %r; stopping it", name
+                    )
+                    tg.cancel_scope.cancel()
+                    return
+
+        async def run() -> None:
+            try:
+                position = await log.source_position(name)
+                await source(EventFeed(log, name, position))
+            except Exception:
+                logger.exception("Event source %r failed; restarting", name)
+            else:
+                logger.info("Event source %r returned; restarting", name)
+            tg.cancel_scope.cancel()
+
+        tg.start_soon(renew)
+        tg.start_soon(run)

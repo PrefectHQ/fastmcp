@@ -11,6 +11,7 @@ every replica serves the same events.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections import deque
 from collections.abc import Sequence
@@ -78,6 +79,14 @@ class EventLog:
         """Remember `source`'s upstream position."""
         raise NotImplementedError
 
+    async def hold_source(self, source: str, holder: str, ttl: float) -> bool:
+        """Take or renew the lease to run `source` for `ttl` seconds.
+
+        Returns whether `holder` has it, so that of the processes sharing
+        this log, one at a time runs each source.
+        """
+        raise NotImplementedError
+
 
 @dataclass
 class _Buffer:
@@ -101,6 +110,7 @@ class InMemoryEventLog(EventLog):
         self.max_events = max_events
         self._buffers: dict[str, _Buffer] = {}
         self._positions: dict[str, str] = {}
+        self._leases: dict[str, tuple[str, float]] = {}
 
     def _buffer(self, name: str) -> _Buffer:
         buffer = self._buffers.get(name)
@@ -166,3 +176,11 @@ class InMemoryEventLog(EventLog):
 
     async def save_source_position(self, source: str, position: str) -> None:
         self._positions[source] = position
+
+    async def hold_source(self, source: str, holder: str, ttl: float) -> bool:
+        now = time.monotonic()
+        current = self._leases.get(source)
+        if current is not None and current[0] != holder and current[1] > now:
+            return False
+        self._leases[source] = (holder, now + ttl)
+        return True

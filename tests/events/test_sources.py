@@ -1,21 +1,20 @@
-"""Outside streams piped in by sources, and filters declared as configuration."""
+"""Outside streams logged by sources the extension runs."""
 
 from __future__ import annotations
 
+from contextlib import AsyncExitStack
 from typing import Literal
 
 import anyio
 import pytest
-from mcp.shared.exceptions import MCPError
-from mcp_types import INVALID_PARAMS
-from pydantic import BaseModel, Field
+from fastmcp_events.log import InMemoryEventLog
+from pydantic import BaseModel
 
 from fastmcp import Client, FastMCP
 from fastmcp_events import (
     EventFeed,
     EventsClientExtension,
     EventsExtension,
-    list_events,
     poll_events_mcp,
     subscribe_events,
 )
@@ -28,6 +27,15 @@ class Commit(BaseModel):
     did: str
     collection: str
     operation: Literal["create", "delete"] = "create"
+
+    def for_subscription(
+        self, collection: str | None = None, did: str | None = None
+    ) -> Commit | None:
+        if collection is not None and self.collection != collection:
+            return None
+        if did is not None and self.did != did:
+            return None
+        return self
 
 
 class Mention(BaseModel):
@@ -43,6 +51,7 @@ def client(server: FastMCP) -> Client:
 @pytest.fixture(autouse=True)
 def fast_restarts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(source_module, "_FIRST_BACKOFF_S", 0.01)
+    monkeypatch.setattr(source_module, "_LEASE_S", 0.15)
 
 
 async def wait_for(condition) -> None:
@@ -55,20 +64,18 @@ async def test_one_source_feeds_several_event_types_for_every_subscriber():
     server = FastMCP("network")
     events = EventsExtension()
     server.add_extension(events)
-    events.event("commit", filters=["collection"])(Commit)
+    events.event("commit")(Commit)
     events.event("mention")(Mention)
     upstream_send, upstream = anyio.create_memory_object_stream[dict](10)
 
     @events.source
     async def firehose(feed: EventFeed) -> None:
         async for message in upstream:
-            await feed.emit(
-                Commit(did=message["did"], collection=message["collection"]),
-                event_id=message["id"],
-                position=message["id"],
-            )
+            commit = Commit(did=message["did"], collection=message["collection"])
+            await events.emit(commit, event_id=message["id"])
             if message.get("mentions"):
-                await feed.emit(Mention(subject=message["mentions"]))
+                await events.emit(Mention(subject=message["mentions"]))
+            await feed.save_position(message["id"])
 
     async with client(server) as c:
         posts = await poll_events_mcp(c, "commit", {"collection": "app.bsky.feed.post"})
@@ -108,7 +115,8 @@ async def test_a_source_restarts_from_the_position_it_saved():
     async def flaky(feed: EventFeed) -> None:
         started_from.append(feed.position)
         if len(started_from) == 1:
-            await feed.emit(Commit(did="did:a", collection="x"), position="10")
+            await events.emit(Commit(did="did:a", collection="x"))
+            await feed.save_position("10")
             raise ConnectionError("upstream hung up")
         await feed.save_position("11")
         await anyio.sleep_forever()
@@ -123,13 +131,13 @@ async def test_push_streams_receive_source_events_as_they_arrive():
     server = FastMCP("network")
     events = EventsExtension(poll_interval_ms=60_000)
     server.add_extension(events)
-    events.event("commit", filters=["did"])(Commit)
+    events.event("commit")(Commit)
     upstream_send, upstream = anyio.create_memory_object_stream[str](10)
 
     @events.source
     async def firehose(feed: EventFeed) -> None:
         async for did in upstream:
-            await feed.emit(Commit(did=did, collection="x"), event_id=did)
+            await events.emit(Commit(did=did, collection="x"), event_id=did)
 
     received: list[str] = []
     async with client(server) as c:
@@ -160,7 +168,7 @@ async def test_sources_false_leaves_sources_to_run_sources():
     async def firehose(feed: EventFeed) -> None:
         nonlocal runs
         runs += 1
-        await feed.emit(Commit(did="did:a", collection="x"), event_id="1")
+        await events.emit(Commit(did="did:a", collection="x"), event_id="1")
         await anyio.sleep_forever()
 
     async with client(server) as c:
@@ -182,79 +190,6 @@ def test_a_source_must_be_an_async_function():
 
     with pytest.raises(TypeError, match="async"):
         events.source(blocking)  # ty: ignore[invalid-argument-type]
-
-
-class Alert(BaseModel):
-    """An alert fired."""
-
-    service: str
-    severity: Literal["low", "high"] = Field(alias="level")
-    message: str | None = None
-
-    def for_subscription(self, include_message: bool = True) -> Alert:
-        return self if include_message else self.model_copy(update={"message": None})
-
-
-def alerts_server() -> tuple[FastMCP, EventsExtension]:
-    server = FastMCP("alerts")
-    events = EventsExtension()
-    server.add_extension(events)
-    events.event("alert", filters=["service", "severity"])(Alert)
-    return server, events
-
-
-async def test_filters_are_optional_arguments_listed_as_configuration():
-    server, _ = alerts_server()
-    async with client(server) as c:
-        [event_type] = await list_events(c)
-    assert event_type.input_schema is not None
-    assert set(event_type.input_schema["properties"]) == {
-        "service",
-        "severity",
-        "include_message",
-    }
-    assert not event_type.input_schema.get("required")
-    assert event_type.meta == {
-        "fastmcp": {"filters": {"service": "service", "severity": "level"}}
-    }
-
-
-async def test_filters_match_by_equality_before_for_subscription():
-    server, events = alerts_server()
-    async with client(server) as c:
-        args = {"service": "api", "severity": "high", "include_message": False}
-        start = await poll_events_mcp(c, "alert", args)
-        await events.emit(Alert(service="api", level="low", message="m"), event_id="1")
-        await events.emit(Alert(service="web", level="high", message="m"), event_id="2")
-        await events.emit(Alert(service="api", level="high", message="m"), event_id="3")
-        result = await poll_events_mcp(c, "alert", args, cursor=start.cursor)
-    assert [(e.event_id, e.data["message"]) for e in result.events] == [("3", None)]
-
-
-async def test_a_filter_argument_of_the_wrong_type_is_rejected():
-    server, _ = alerts_server()
-    async with client(server) as c:
-        with pytest.raises(MCPError) as caught:
-            await poll_events_mcp(c, "alert", {"severity": "urgent"})
-    assert caught.value.error.code == INVALID_PARAMS
-
-
-def test_a_filter_must_name_a_field():
-    events = EventsExtension()
-    with pytest.raises(ValueError, match="not a field"):
-        events.event("alert", filters=["region"])(Alert)
-
-
-def test_a_filter_may_not_share_a_name_with_for_subscription():
-    class Clash(BaseModel):
-        service: str
-
-        def for_subscription(self, service: str | None = None) -> Clash:
-            return self
-
-    events = EventsExtension()
-    with pytest.raises(ValueError, match="already filters"):
-        events.event("clash", filters=["service"])(Clash)
 
 
 async def test_a_log_that_fails_to_give_a_position_is_retried():
@@ -285,3 +220,80 @@ async def test_a_log_that_fails_to_give_a_position_is_retried():
         with anyio.fail_after(3):
             await started.wait()
     assert calls == 2
+
+
+async def test_replicas_sharing_a_log_run_each_source_once():
+    log = InMemoryEventLog()
+    runs: list[str] = []
+    servers = []
+    for replica in ("a", "b"):
+        server = FastMCP(replica)
+        events = EventsExtension(log=log)
+        server.add_extension(events)
+        events.event("commit")(Commit)
+
+        async def firehose(feed: EventFeed, replica: str = replica) -> None:
+            runs.append(replica)
+            await anyio.sleep_forever()
+
+        firehose.__name__ = "firehose"
+        events.source(firehose)
+        servers.append(server)
+
+    async with client(servers[0]), client(servers[1]):
+        await wait_for(lambda: len(runs) == 1)
+        await anyio.sleep(0.5)
+        assert len(runs) == 1
+
+
+async def test_another_replica_takes_over_when_the_holder_goes_away():
+    log = InMemoryEventLog()
+    runs: list[str] = []
+
+    def make(replica: str) -> FastMCP:
+        server = FastMCP(replica)
+        events = EventsExtension(log=log)
+        server.add_extension(events)
+        events.event("commit")(Commit)
+
+        async def firehose(feed: EventFeed) -> None:
+            runs.append(replica)
+            await anyio.sleep_forever()
+
+        events.source(firehose)
+        return server
+
+    first, second = make("a"), make("b")
+    async with AsyncExitStack() as stack:
+        first_client = await stack.enter_async_context(client(first))
+        await wait_for(lambda: runs == ["a"])
+        await stack.enter_async_context(client(second))
+        await anyio.sleep(0.3)
+        assert runs == ["a"]
+        await first_client.__aexit__(None, None, None)
+        await wait_for(lambda: runs == ["a", "b"])
+
+
+async def test_a_source_stops_when_its_lease_is_lost():
+    server = FastMCP("network")
+    log = InMemoryEventLog()
+    events = EventsExtension(log=log)
+    server.add_extension(events)
+    events.event("commit")(Commit)
+    stopped = anyio.Event()
+    running = anyio.Event()
+
+    @events.source
+    async def firehose(feed: EventFeed) -> None:
+        running.set()
+        try:
+            await anyio.sleep_forever()
+        finally:
+            stopped.set()
+
+    async with client(server):
+        with anyio.fail_after(3):
+            await running.wait()
+            # Another process takes the lease, say after a long pause here.
+            log._leases["firehose"] = ("someone-else", float("inf"))
+            await stopped.wait()

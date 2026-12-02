@@ -134,12 +134,11 @@ class EventsExtension(ServerExtension):
     period.
 
     Each event type is a Pydantic model: its fields are the payload, its
-    docstring the description, its `filters` the payload fields a
-    subscription can match, and the keyword parameters of its optional
-    `for_subscription` method any further subscription arguments. Its events
-    come from a source the extension runs (a long-lived reader of an outside
-    stream), from `emit()`, or from a reader that reads an upstream's history
-    from a cursor. Sources and `emit()` append to a log that poll, push and
+    docstring the description, and the keyword parameters of its optional
+    `for_subscription` method the subscription arguments. Its events come
+    from a reader that reads an upstream's history from a cursor, or are
+    logged by a source (a long-lived listener on an outside stream that the
+    extension runs) or by `emit()`. Sources and `emit()` append to a log that poll, push and
     webhook delivery read from. `events/poll` answers each request on its
     own, so the server keeps no subscription state; `events/stream` holds the
     request open and sends events as they arrive. Pass `push=False` on a host
@@ -158,22 +157,23 @@ class EventsExtension(ServerExtension):
     mcp.add_extension(events)
 
 
-    @events.event("build.finished", filters=["repo"])
+    @events.event("build.finished")
     class BuildFinished(BaseModel):
         "A CI build finished."
 
         repo: str
         status: str
 
+        def for_subscription(self, repo: str | None = None) -> "BuildFinished | None":
+            return self if repo is None or self.repo == repo else None
+
 
     @events.source
     async def builds(feed: EventFeed) -> None:
         async for build in ci_client.watch(after=feed.position):
-            await feed.emit(
-                BuildFinished(repo=build.repo, status=build.status),
-                event_id=build.id,
-                position=build.id,
-            )
+            finished = BuildFinished(repo=build.repo, status=build.status)
+            await events.emit(finished, event_id=build.id)
+            await feed.save_position(build.id)
     ```
     """
 
@@ -224,32 +224,24 @@ class EventsExtension(ServerExtension):
         *,
         description: str | None = None,
         meta: dict[str, Any] | None = None,
-        filters: Sequence[str] = (),
     ) -> Callable[[ModelT], ModelT]:
         """Declare an event type from a Pydantic model.
 
-        The model's fields are the payload schema and its docstring the
-        description. Each field named in `filters` becomes an optional
-        subscription argument: a subscription that sets it receives only the
-        events whose field equals it. Filters are plain configuration, listed
-        in the event type's `_meta`, so a delivery tier that cannot run your
-        code can apply them too.
+        The model's fields are the payload schema, its docstring the
+        description, and the keyword parameters of its optional
+        `for_subscription` method the subscription arguments, validated
+        before anything is read. `for_subscription` runs for each event and
+        subscription, and returns the event as is, a changed copy, or `None`
+        to skip it.
 
-        The keyword parameters of the model's optional `for_subscription`
-        method are further subscription arguments, validated before anything
-        is read. It runs for each event and subscription, after the filters,
-        and returns the event as is, a changed copy, or `None` to skip it.
-        Prefer `filters` where equality is enough.
-
-        Feed the type from a `source()`, from `emit()`, or register a
-        `reader()` to serve it from an upstream's history instead.
+        Register a `reader()` to serve the type from an upstream's history,
+        or log its events from a `source()` or with `emit()`.
 
         Args:
             name: Event type name clients subscribe to.
             description: What the event means and when it fires. Defaults to
                 the model's docstring.
             meta: Optional `_meta` for the listing.
-            filters: Payload fields a subscription may match by equality.
         """
         if name in self._registrations:
             raise ValueError(f"An event named {name!r} is already registered.")
@@ -265,12 +257,7 @@ class EventsExtension(ServerExtension):
                     f"{self._models[model].name!r}."
                 )
             registration = EventRegistration(
-                name,
-                model,
-                self._log,
-                description=description,
-                meta=meta,
-                filters=filters,
+                name, model, self._log, description=description, meta=meta
             )
             self._registrations[name] = self._models[model] = registration
             return model
@@ -304,19 +291,20 @@ class EventsExtension(ServerExtension):
         return register
 
     def source(self, source: SourceT) -> SourceT:
-        """Run an async function that pipes an outside stream into the log.
+        """Run an async function that listens to an outside stream and logs it.
 
-        The function receives an `EventFeed`. It connects upstream, resuming
-        from `feed.position` when it has one, and calls `feed.emit()` with an
-        instance of a registered model for each event it sees, so one source
-        can feed several event types. The extension runs it once per process
-        for the server's lifespan, not once per subscriber, and restarts it
-        with a backoff whenever it raises or returns. Every subscriber, in
-        every delivery mode, reads what it emits from the log.
+        For an upstream that pushes and keeps no history you can read from a
+        cursor (a firehose, a queue, a websocket); an upstream that does keeps
+        no server state with a `reader()` instead. The function receives an
+        `EventFeed`. It connects upstream, resuming from `feed.position` when
+        it has one, calls `emit()` with an instance of a registered model for
+        each event it sees, so one connection can feed several event types,
+        and saves its upstream position with `feed.save_position()`. Every subscriber, in every delivery mode, reads what it logs.
 
-        With more than one replica, run sources in one place: give the
-        replicas a shared log and `sources=False`, and call `run_sources()`
-        in a single long-lived process.
+        The extension runs each source once, not once per subscriber, for the
+        server's lifespan, and restarts it with a backoff whenever it raises
+        or returns. Replicas that share a log take turns through it: one runs
+        a source at a time, and another takes over if that one goes away.
         """
         name = getattr(source, "__name__", None)
         if not name or name == "<lambda>":
@@ -331,9 +319,10 @@ class EventsExtension(ServerExtension):
     async def run_sources(self) -> None:
         """Run every source until cancelled, outside the server's lifespan.
 
-        For a worker process that feeds a shared log while the replicas that
-        serve clients run with `sources=False`. Opens the log itself, so do
-        not call it from a process that is also serving with this extension.
+        For a worker process that feeds a shared log while replicas that run
+        no work between requests, such as serverless functions, serve clients
+        with `sources=False`. Opens the log itself, so do not call it from a
+        process that is also serving with this extension.
         """
         async with self._log.lifespan(), anyio.create_task_group() as tg:
             self._start_sources(tg)
@@ -354,9 +343,8 @@ class EventsExtension(ServerExtension):
     ) -> None:
         """Record that an event happened, for every subscription that wants it.
 
-        Use it where something in the server already hears about the event,
-        such as a route that receives an upstream's webhooks. To pipe in a
-        stream the server has to go and read, register a `source()`.
+        Call it from what hears about the event: a `source()` listening to
+        an outside stream, or a route that receives an upstream's webhooks.
 
         `payload` is an instance of a model registered with `event()`. Pass the
         upstream's stable identifier as `event_id` when there is one, so a
