@@ -113,8 +113,13 @@ class EventRegistration:
         timestamp: datetime | None,
         meta: dict[str, Any] | None,
     ) -> None:
+        data: Any = payload.model_dump(mode="json", by_alias=True)
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"Event {self.name!r} payload must serialize to a JSON object"
+            )
         event = Event(
-            data=payload.model_dump(mode="json", by_alias=True),
+            data=data,
             # Generated once here, so every poll and stream sees the same ID.
             event_id=event_id or uuid.uuid4().hex,
             timestamp=timestamp or datetime.now(UTC),
