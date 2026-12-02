@@ -361,3 +361,63 @@ def test_vouched_senders_skip_the_burst_guard():
     graph = Graph(store.records())
     assert vouched("alice", graph.standing)
     assert not vouched("bob", graph.standing)
+
+
+def test_a_vouch_with_an_end_counts_until_then():
+    store = store_with(
+        (
+            VOUCH,
+            vouch_record(ALICE, "vouch", "nate", NOW, expires=NOW + timedelta(days=1)),
+        )
+    )
+    graph = Graph(store.records())
+    found = graph.standing("alice", now=NOW + timedelta(hours=23))
+    assert found["standing"] == "vouched"
+    assert found["until"] == "2026-11-24T00:00:00.000Z"
+    assert graph.standing("alice", now=NOW + timedelta(days=1))["standing"] == "unknown"
+
+
+def test_a_lasting_vouch_outlives_a_temporary_one():
+    store = store_with(
+        (
+            VOUCH,
+            vouch_record(ALICE, "vouch", "nate", NOW, expires=NOW + timedelta(days=1)),
+        ),
+        (VOUCH, vouch_record(ALICE, "vouch", "jlowin", NOW)),
+    )
+    found = Graph(store.records()).standing("alice", now=NOW + timedelta(days=2))
+    assert found["standing"] == "vouched"
+    assert found["vouched_by"] == ["jlowin"]
+    assert found["until"] is None
+
+
+def test_a_new_vouch_replaces_the_same_maintainers_end():
+    store = store_with(
+        (
+            VOUCH,
+            vouch_record(ALICE, "vouch", "nate", NOW, expires=NOW + timedelta(days=1)),
+        ),
+        (VOUCH, vouch_record(ALICE, "vouch", "nate", NOW + timedelta(hours=1))),
+    )
+    found = Graph(store.records()).standing("alice", now=NOW + timedelta(days=5))
+    assert found["standing"] == "vouched"
+
+
+def test_a_vouch_cannot_end_before_it_starts():
+    with pytest.raises(ValueError):
+        vouch_record(ALICE, "vouch", "nate", NOW, expires=NOW)
+
+
+def test_maintainers_can_vouch_for_a_while():
+    record = maintainer_vouch(
+        MemoryStore(),
+        maintainer_read,
+        "alice",
+        "vouch",
+        "nate",
+        "one docs PR",
+        [],
+        NOW,
+        expires=NOW + timedelta(days=7),
+    )
+    assert record["expiresAt"] == "2026-11-30T00:00:00.000Z"
