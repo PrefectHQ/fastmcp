@@ -17,8 +17,8 @@
   const SECTION = "pbt-coverage";
   const moduleHash = (name) => `#${SECTION}/${name}`;
   const BINS = [
-    { min: 0, label: "Not reached", token: "--pbt-0" },
-    { min: 0.000001, label: "Under 10%", token: "--pbt-1" },
+    { min: 0, label: "not reached", token: "--pbt-0" },
+    { min: 0.000001, label: "under 10%", token: "--pbt-1" },
     { min: 0.1, label: "10–30%", token: "--pbt-2" },
     { min: 0.3, label: "30–60%", token: "--pbt-3" },
     { min: 0.6, label: "60% or more", token: "--pbt-4" },
@@ -143,16 +143,27 @@
     const touched = modules.filter((m) => m.hit > 0).length;
     const host = el("pbt-totals");
     host.replaceChildren();
-    const stat = (value, label) => {
+    const stat = (label, value, tip) => {
       const box = make("div", null, "total");
-      box.append(make("strong", value), make("small", label));
+      const name = make("span", label, "label");
+      name.title = tip;
+      box.append(name, make("strong", value));
       host.append(box);
     };
-    stat(pct(statements ? hit / statements : 0), "of function-body lines");
-    stat(`${touched}/${modules.length}`, "modules reached");
     stat(
+      "lines covered",
+      pct(statements ? hit / statements : 0),
+      "Share of lines inside function bodies that ran during a property-based test. Lines that run on import never count.",
+    );
+    stat(
+      "modules reached",
+      `${touched} of ${modules.length}`,
+      "Modules with at least one covered line.",
+    );
+    stat(
+      "property tests",
       report.suite.tests_reaching_fastmcp.toLocaleString(),
-      "property tests in the suite",
+      "Tests in files that import hypothesis and reach fastmcp code.",
     );
   }
 
@@ -218,7 +229,7 @@
     host.replaceChildren();
     if (!m) {
       host.textContent =
-        "Hover, tap, or use arrow keys to inspect a module. Each box is sized by its function-body lines.";
+        "Each box is a module, sized by its function-body lines. Tap one to see its functions.";
       return;
     }
     const head = make("div");
@@ -239,7 +250,7 @@
     head.append(
       link,
       anchor,
-      ` · ${pct(share(m))} of ${m.statements.toLocaleString()} lines · ${m.functions_hit}/${m.functions} functions · ${m.tests} tests${m.public ? "" : " · internal"}`,
+      ` · ${pct(share(m))} of ${m.statements.toLocaleString()} lines · ${m.functions_hit} of ${m.functions} functions · ${m.tests} tests${m.public ? "" : " · internal"}`,
     );
     host.append(head);
     if (m.symbols.length) {
@@ -411,11 +422,11 @@
     const t = make("table");
     const head = make("tr");
     for (const label of [
-      "Module",
-      "Lines reached",
-      "Functions",
-      "Tests",
-      "Scope",
+      "module",
+      "lines covered",
+      "functions",
+      "tests",
+      "scope",
     ])
       head.append(make("th", label));
     t.append(head);
@@ -448,16 +459,14 @@
       hour: "numeric",
       minute: "2-digit",
     });
-    status.replaceChildren(`Measured ${at} CT`);
+    status.replaceChildren(`measured ${at} CT`);
     if (report.source_commit) {
       const link = make("a", report.source_commit.slice(0, 9));
       link.href = COMMIT_URL + report.source_commit;
       status.append(" at ", link);
     }
     const files = report.suite.test_files.length;
-    status.append(
-      ` from ${files} property-based test file${files === 1 ? "" : "s"}.`,
-    );
+    status.append(` · ${files} test file${files === 1 ? "" : "s"}`);
     const notice = el("pbt-notice");
     const parts = [];
     if (report.suite.status === "no_suite")
@@ -501,13 +510,11 @@
     } catch {
       if (!report) {
         el("pbt-freshness").textContent =
-          "Property-based coverage data is unavailable.";
+          "Coverage data is unavailable.";
         return;
       }
       freshness();
-      el("pbt-freshness").append(
-        " Refresh failed; showing the last loaded data.",
-      );
+      el("pbt-freshness").append(" · refresh failed");
     }
   }
   function valid(next) {

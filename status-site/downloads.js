@@ -85,19 +85,35 @@
     );
     const host = $("downloads-totals");
     host.replaceChildren();
-    for (const [value, label, note] of [
+    for (const [label, value, note, trend, tip] of [
       [
+        "last 7 days",
         short(week),
-        "downloads in the last 7 days",
-        `${change >= 0 ? "+" : ""}${change}% on the 7 days before`,
+        `${change >= 0 ? "↑" : "↓"}${Math.abs(change)}% vs prior week`,
+        change >= 0 ? "up" : "down",
+        "Downloads of fastmcp from PyPI over the last seven full days.",
       ],
-      [short(data.daily.at(-1).total), `on ${dayLabel(data.daily.at(-1).day)}`, ""],
-      [`${share4}%`, "of last week's downloads were 4.x", ""],
+      [
+        "last full day",
+        short(data.daily.at(-1).total),
+        dayLabel(data.daily.at(-1).day),
+        "",
+        "PyPI counts days in UTC and publishes each one the next morning.",
+      ],
+      [
+        "4.x share",
+        `${share4}%`,
+        "of the last 7 days",
+        "",
+        "The rest are 3.x and older installs.",
+      ],
     ]) {
-      const item = node("div", null, "total");
-      item.append(node("strong", value), node("span", label));
-      if (note) item.append(node("small", note));
-      host.append(item);
+      const box = node("div", null, "total"),
+        name = node("span", label, "label");
+      name.title = tip;
+      box.append(name, node("strong", value));
+      if (note) box.append(node("small", note, trend));
+      host.append(box);
     }
   }
 
@@ -110,21 +126,19 @@
       chip.style.background = LINE_COLORS[line];
       item.append(
         chip,
-        node(
-          "span",
-          `${line} ${short(view.reduce((s, r) => s + r.lines[line], 0))}`,
-        ),
+        `${line} ${short(view.reduce((s, r) => s + r.lines[line], 0))}`,
       );
       host.append(item);
     }
+    const long = days === "all" || days >= 365;
     for (const [line, label] of [
-      ["4", "4.x release"],
-      ["3", "3.x release"],
+      ["4", `4.x ${long ? "minor " : ""}release`],
+      ["3", `3.x ${long ? "minor " : ""}release`],
     ]) {
       const item = node("span"),
-        chip = node("span", null, "key release-key");
+        chip = node("span", null, "key release");
       chip.style.background = `var(--dl-${line}-text)`;
-      item.append(chip, node("span", label));
+      item.append(chip, label);
       host.append(item);
     }
   }
@@ -212,7 +226,7 @@
         }),
       );
       const text = release.version,
-        textWidth = text.length * 6.4 + 6;
+        textWidth = text.length * 7 + 6;
       const row = rowEnds.findIndex((end) => at > end + 4);
       if (row === -1 || at + textWidth > right + 8) continue;
       rowEnds[row] = at + textWidth;
@@ -231,7 +245,7 @@
             x: at + 3,
             y: 16 + row * 16 + 4,
             class: "release-label",
-            fill: lineColor(release, true),
+            style: `fill: ${lineColor(release, true)}`,
           },
           text,
         ),
@@ -273,7 +287,7 @@
       readout.replaceChildren(
         node(
           "span",
-          `${dayLabel(row.day, { weekday: "short", year: "numeric" })}: ${number(row.total)} downloads · ${data.lines
+          `${dayLabel(row.day, { weekday: "short", year: "numeric" })} · ${number(row.total)} downloads · ${data.lines
             .map((line) => `${line} ${short(row.lines[line])}`)
             .join(" · ")}`,
         ),
@@ -282,7 +296,7 @@
         const line = node("span", null, "release-readout"),
           link = node("a", `v${r.version}`);
         link.href = r.url;
-        line.append("Released ", link, r.title ? `: ${r.title}` : "");
+        line.append("released ", link, r.title ? ` ${r.title}` : "");
         readout.append(line);
       }
     };
@@ -318,7 +332,7 @@
   function list(releases) {
     $("downloads-releases-title").textContent = `${releases.length} ${
       prereleases ? "releases" : "stable releases"
-    } in this range`;
+    } in range`;
     const host = $("downloads-releases");
     host.replaceChildren();
     for (const r of [...releases].reverse()) {
@@ -327,7 +341,7 @@
       link.href = r.url;
       row.append(
         link,
-        node("span", r.title || "—"),
+        node("p", r.title || ""),
         node(
           "span",
           `${dayLabel(r.day, { year: "numeric" })}${r.prerelease ? " · prerelease" : ""}`,
@@ -348,15 +362,11 @@
         throw new Error("Invalid downloads data");
       data = next;
       const latest = data.daily.at(-1).day;
-      $("downloads-freshness").textContent = `Daily counts through ${dayLabel(
-        latest,
-        { year: "numeric" },
-      )} (UTC). PyPI publishes each day's downloads the next morning.`;
+      $("downloads-freshness").textContent = `through ${dayLabel(latest)} UTC`;
       totals();
       chart();
     } catch {
-      $("downloads-freshness").textContent =
-        "Download counts are unavailable right now.";
+      $("downloads-freshness").textContent = "unavailable";
     }
   }
 
