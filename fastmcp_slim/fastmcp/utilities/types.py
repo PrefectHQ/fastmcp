@@ -23,7 +23,15 @@ from urllib.parse import quote
 
 import mcp_types
 from mcp_types import Annotations, ContentBlock, ModelPreferences, SamplingMessage
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, TypeAdapter, UrlConstraints
+from pydantic import (
+    AnyUrl,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    UrlConstraints,
+    ValidationError,
+)
 from typing_extensions import TypeVar
 
 T = TypeVar("T", default=Any)
@@ -131,6 +139,23 @@ def get_cached_typeadapter(cls: T) -> TypeAdapter[T]:
                     return TypeAdapter(new_func)  # ty:ignore[invalid-type-form]
 
     return TypeAdapter(cls)
+
+
+def _restore_serialized_content(value: Any, *, field_name: str, field_type: Any) -> Any:
+    """Restore content models before convenience constructors serialize raw data."""
+    if not isinstance(value, dict):
+        return value
+    content = value.get(field_name)
+    if not isinstance(content, dict) and not (
+        isinstance(content, list) and any(isinstance(item, dict) for item in content)
+    ):
+        return value
+    try:
+        restored = get_cached_typeadapter(field_type).validate_python(content)
+    except ValidationError:
+        # Arbitrary payloads still follow the constructor's normalization.
+        return value
+    return {**value, field_name: restored}
 
 
 def issubclass_safe(cls: type, base: type) -> bool:

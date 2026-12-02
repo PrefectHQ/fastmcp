@@ -30,7 +30,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.components import FastMCPComponent, public_result_meta
-from fastmcp.utilities.types import CacheScope
+from fastmcp.utilities.types import CacheScope, _restore_serialized_content
 
 
 class ResourceContent(pydantic.BaseModel):
@@ -155,6 +155,19 @@ class ResourceResult(pydantic.BaseModel):
     meta: dict[str, Any] | None = None
     ttl_ms: int | None = Field(default=None, ge=0)
     cache_scope: CacheScope | None = None
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _restore_contents(
+        cls, value: Any, handler: pydantic.ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        return handler(
+            _restore_serialized_content(
+                value,
+                field_name="contents",
+                field_type=cls.model_fields["contents"].annotation,
+            )
+        )
 
     def __init__(
         self,

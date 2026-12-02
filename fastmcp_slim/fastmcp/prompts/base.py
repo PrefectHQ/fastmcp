@@ -3,7 +3,7 @@
 from __future__ import annotations as _annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
 import pydantic
 import pydantic_core
@@ -31,6 +31,7 @@ from fastmcp.utilities.components import FastMCPComponent, public_result_meta
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.types import (
     FastMCPBaseModel,
+    _restore_serialized_content,
 )
 
 logger = get_logger(__name__)
@@ -61,6 +62,19 @@ class Message(pydantic.BaseModel):
 
     role: Literal["user", "assistant"]
     content: TextContent | ImageContent | AudioContent | ResourceLink | EmbeddedResource
+
+    @pydantic.model_validator(mode="wrap")
+    @classmethod
+    def _restore_content(
+        cls, value: Any, handler: pydantic.ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        return handler(
+            _restore_serialized_content(
+                value,
+                field_name="content",
+                field_type=cls.model_fields["content"].annotation,
+            )
+        )
 
     def __init__(
         self,
@@ -152,6 +166,19 @@ class PromptResult(pydantic.BaseModel):
     messages: list[Message]
     description: str | None = None
     meta: dict[str, Any] | None = None
+
+    @pydantic.model_validator(mode="wrap")
+    @classmethod
+    def _restore_messages(
+        cls, value: Any, handler: pydantic.ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        return handler(
+            _restore_serialized_content(
+                value,
+                field_name="messages",
+                field_type=cls.model_fields["messages"].annotation,
+            )
+        )
 
     def __init__(
         self,

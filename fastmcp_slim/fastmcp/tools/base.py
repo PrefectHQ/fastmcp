@@ -10,6 +10,7 @@ from typing import (
     Annotated,
     Any,
     ClassVar,
+    Self,
 )
 
 import mcp_types
@@ -27,6 +28,7 @@ from mcp_types import Tool as MCPTool
 from pydantic import (
     BaseModel,
     Field,
+    ModelWrapValidatorHandler,
     PrivateAttr,
     PydanticSchemaGenerationError,
     model_validator,
@@ -50,6 +52,7 @@ from fastmcp.utilities.types import (
     Image,
     NotSet,
     NotSetT,
+    _restore_serialized_content,
     get_cached_typeadapter,
 )
 
@@ -165,6 +168,19 @@ class ToolResult(BaseModel):
         "When True, it maps to CallToolResult.is_error so the error is returned "
         "to the client rather than raised.",
     )
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _restore_content(
+        cls, value: Any, handler: ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        return handler(
+            _restore_serialized_content(
+                value,
+                field_name="content",
+                field_type=cls.model_fields["content"].annotation,
+            )
+        )
 
     def __init__(
         self,
