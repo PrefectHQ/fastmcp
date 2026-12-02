@@ -75,45 +75,61 @@ async def supervise(extension: EventsExtension, name: str, source: Source) -> No
     holder = uuid.uuid4().hex
     backoff = _FIRST_BACKOFF_S
     while True:
-        try:
-            held = await log.hold_source(name, holder, _LEASE_S)
-        except Exception:
-            logger.exception("Could not take the lease on event source %r", name)
-            held = False
-        if not held:
+        asked = time.monotonic()
+        if not await _hold(log, name, holder, asked + _LEASE_S):
             await anyio.sleep(_LEASE_S / 3)
             continue
         started = time.monotonic()
-        await _run(extension, name, source, holder)
+        await _run(extension, name, source, holder, asked + _LEASE_S)
         if time.monotonic() - started >= _HEALTHY_S:
             backoff = _FIRST_BACKOFF_S
         await anyio.sleep(backoff)
         backoff = min(backoff * 2, _MAX_BACKOFF_S)
 
 
+async def _hold(log: EventLog, name: str, holder: str, deadline: float) -> bool:
+    """Take or renew the lease on `name`.
+
+    Counts it as not held when the log fails, or cannot answer before
+    `deadline`, when a lease held now would lapse anyway.
+    """
+    with anyio.move_on_after(max(deadline - time.monotonic(), 0)):
+        try:
+            return await log.hold_source(name, holder, _LEASE_S)
+        except Exception:
+            logger.exception("Could not hold the lease on event source %r", name)
+    return False
+
+
 async def _run(
-    extension: EventsExtension, name: str, source: Source, holder: str
+    extension: EventsExtension,
+    name: str,
+    source: Source,
+    holder: str,
+    expires: float,
 ) -> None:
-    """Run `source` once, renewing the lease, until it stops or the lease is lost."""
+    """Run `source` once, renewing its lease, until it stops or the lease is lost.
+
+    `expires` is when the lease lapses unless renewed, counted from just
+    before the request that took it. A renewal that cannot finish by then
+    stops the source, so it never runs past a lease another replica may
+    already have taken.
+    """
     log = extension._log
     async with anyio.create_task_group() as tg:
 
         async def renew() -> None:
+            nonlocal expires
             while True:
                 await anyio.sleep(_LEASE_S / 3)
-                try:
-                    held = await log.hold_source(name, holder, _LEASE_S)
-                except Exception:
-                    logger.exception(
-                        "Could not renew the lease on event source %r", name
-                    )
-                    held = False
-                if not held:
+                asked = time.monotonic()
+                if not await _hold(log, name, holder, expires):
                     logger.warning(
                         "Lost the lease on event source %r; stopping it", name
                     )
                     tg.cancel_scope.cancel()
                     return
+                expires = asked + _LEASE_S
 
         async def run() -> None:
             try:

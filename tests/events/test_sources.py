@@ -297,3 +297,40 @@ async def test_a_source_stops_when_its_lease_is_lost():
             # Another process takes the lease, say after a long pause here.
             log._leases["firehose"] = ("someone-else", float("inf"))
             await stopped.wait()
+
+
+async def test_a_source_stops_when_its_lease_renewal_hangs():
+    server = FastMCP("network")
+    log = InMemoryEventLog()
+    events = EventsExtension(log=log)
+    server.add_extension(events)
+    events.event("commit")(Commit)
+    real = log.hold_source
+    calls = 0
+
+    async def hangs_on_renewal(source: str, holder: str, ttl: float) -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            await anyio.sleep_forever()
+        return await real(source, holder, ttl)
+
+    log.hold_source = hangs_on_renewal
+    running = anyio.Event()
+    stopped = anyio.Event()
+
+    @events.source
+    async def firehose(feed: EventFeed) -> None:
+        running.set()
+        try:
+            await anyio.sleep_forever()
+        finally:
+            stopped.set()
+
+    async with client(server):
+        with anyio.fail_after(3):
+            await running.wait()
+            started = anyio.current_time()
+            await stopped.wait()
+        # Stopped by the lease's own expiry, not left running past it.
+        assert anyio.current_time() - started <= source_module._LEASE_S + 0.05
