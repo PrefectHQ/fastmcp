@@ -121,7 +121,10 @@ async def _run(
         async def renew() -> None:
             nonlocal expires
             while True:
-                await anyio.sleep(_LEASE_S / 3)
+                # Renew a third of the way into the lease, counted from when
+                # it was asked for, however long the answer took to arrive.
+                renew_at = expires - _LEASE_S * 2 / 3
+                await anyio.sleep(max(renew_at - time.monotonic(), 0))
                 asked = time.monotonic()
                 if not await _hold(log, name, holder, expires):
                     logger.warning(

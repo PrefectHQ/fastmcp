@@ -334,3 +334,44 @@ async def test_a_source_stops_when_its_lease_renewal_hangs():
             await stopped.wait()
         # Stopped by the lease's own expiry, not left running past it.
         assert anyio.current_time() - started <= source_module._LEASE_S + 0.05
+
+
+async def test_a_slow_lease_answer_does_not_let_two_replicas_run_a_source():
+    log = InMemoryEventLog()
+    real = log.hold_source
+    running: set[str] = set()
+    overlapped = False
+    slow = True
+
+    async def slow_first_answer(source: str, holder: str, ttl: float) -> bool:
+        nonlocal slow
+        held = await real(source, holder, ttl)
+        if held and slow:
+            # Granted, but the answer arrives with most of the lease used up.
+            slow = False
+            await anyio.sleep(ttl * 0.9)
+        return held
+
+    log.hold_source = slow_first_answer
+
+    def make(replica: str) -> FastMCP:
+        server = FastMCP(replica)
+        events = EventsExtension(log=log)
+        server.add_extension(events)
+        events.event("commit")(Commit)
+
+        async def firehose(feed: EventFeed) -> None:
+            nonlocal overlapped
+            overlapped = overlapped or bool(running)
+            running.add(replica)
+            try:
+                await anyio.sleep_forever()
+            finally:
+                running.discard(replica)
+
+        events.source(firehose)
+        return server
+
+    async with client(make("a")), client(make("b")):
+        await anyio.sleep(source_module._LEASE_S * 4)
+    assert not overlapped
