@@ -582,6 +582,7 @@ class TestClientErrorTracing:
         assert client_span.attributes is not None
         assert client_span.attributes["error.type"] == code
         assert client_span.attributes["rpc.response.status_code"] == code
+        assert client_span.attributes["rpc.status_code"] == code
 
 
 class TestSessionIdOnSpans:

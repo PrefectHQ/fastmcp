@@ -888,3 +888,4 @@ class TestProtocolVersionAttribute:
         assert server_span.attributes is not None
         assert server_span.attributes["error.type"] == code
         assert server_span.attributes["rpc.response.status_code"] == code
+        assert server_span.attributes["rpc.status_code"] == code
