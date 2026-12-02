@@ -7,7 +7,6 @@
     window.location.origin === "https://prefecthq.github.io"
       ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/downloads.json"
       : new URL("downloads.json", window.location.href).href;
-  const TZ = "America/Chicago";
   const LINE_COLORS = {
     "4.x": "var(--dl-4)",
     "3.x": "var(--dl-3)",
@@ -32,8 +31,8 @@
       day: "numeric",
       ...options,
     });
-  const chicagoDay = (at) =>
-    new Date(at).toLocaleDateString("en-CA", { timeZone: TZ });
+  // PyPI counts days in UTC, so a release lands on its UTC date too.
+  const utcDay = (at) => new Date(at).toISOString().slice(0, 10);
   function node(tag, text, className) {
     const el = document.createElement(tag);
     if (text != null) el.textContent = text;
@@ -65,7 +64,7 @@
       last = view.at(-1).day;
     return data.releases
       .filter((r) => prereleases || !r.prerelease)
-      .map((r) => ({ ...r, day: chicagoDay(r.published_at) }))
+      .map((r) => ({ ...r, day: utcDay(r.published_at) }))
       .filter((r) => r.day >= first && r.day <= last);
   }
   function weekSum(offset) {
