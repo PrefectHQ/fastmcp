@@ -550,23 +550,43 @@ class SpaceStore:
             self._token = response.json()["accessJwt"]
         return {"Authorization": f"Bearer {self._token}"}
 
+    def _call(
+        self,
+        verb: str,
+        method: str,
+        params: dict | None = None,
+        json: dict | None = None,
+    ) -> httpx.Response:
+        """One XRPC call as the owner, signing in again once if the token ran out.
+
+        Access tokens last minutes to hours; a long-lived process (the graph
+        page) outlives many of them.
+        """
+        for attempt in range(2):
+            response = self._client.request(
+                verb, self.base + method, headers=self._auth(), params=params, json=json
+            )
+            if attempt == 0 and _expired(response):
+                self._token = None
+                continue
+            return response
+        return response
+
     def ensure_space(self) -> None:
         """Create the space if it isn't there: private, members only."""
-        response = self._client.get(
-            self.base + "com.atproto.space.getSpace",
-            params={"space": self.space},
-            headers=self._auth(),
+        response = self._call(
+            "GET", "com.atproto.space.getSpace", params={"space": self.space}
         )
         if response.status_code == 200:
             return
-        response = self._client.post(
-            self.base + "com.atproto.space.createSpace",
+        response = self._call(
+            "POST",
+            "com.atproto.space.createSpace",
             json={
                 "spaceType": SPACE_TYPE,
                 "skey": "self",
                 "policy": {"$type": "com.atproto.memberspace.policy"},
             },
-            headers=self._auth(),
         )
         _check(response, "space.createSpace")
 
@@ -583,10 +603,8 @@ class SpaceStore:
                 }
                 if cursor:
                     params["cursor"] = cursor
-                response = self._client.get(
-                    self.base + "com.atproto.space.listRecords",
-                    params=params,
-                    headers=self._auth(),
+                response = self._call(
+                    "GET", "com.atproto.space.listRecords", params=params
                 )
                 _check(response, "space.listRecords")
                 body = response.json()
@@ -600,8 +618,9 @@ class SpaceStore:
 
     def append(self, collection: str, record: dict) -> str:
         rkey = tid()
-        response = self._client.post(
-            self.base + "com.atproto.space.createRecord",
+        response = self._call(
+            "POST",
+            "com.atproto.space.createRecord",
             json={
                 "space": self.space,
                 "repo": self.config.authority,
@@ -609,10 +628,20 @@ class SpaceStore:
                 "rkey": rkey,
                 "record": {**record, "$type": collection},
             },
-            headers=self._auth(),
         )
         _check(response, "space.createRecord")
         return rkey
+
+
+def _expired(response: httpx.Response) -> bool:
+    """Whether the PDS refused the call because the access token ran out."""
+    if response.status_code not in (400, 401):
+        return False
+    try:
+        error = response.json().get("error")
+    except ValueError:
+        return response.status_code == 401
+    return response.status_code == 401 or error in ("ExpiredToken", "InvalidToken")
 
 
 def _check(response: httpx.Response, method: str) -> None:

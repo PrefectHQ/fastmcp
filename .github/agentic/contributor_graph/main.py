@@ -237,13 +237,22 @@ class Sessions:
             made = self.states.pop(state, None)
         return made is not None and time.time() - made < 600
 
-    def create(self, login: str, token: str) -> str:
+    def create(self, login: str, grant: dict | str) -> str:
+        """A session for `login`, holding GitHub's token grant.
+
+        Tokens from a GitHub App expire after hours and come with a refresh
+        token; the session lasts no longer than that refresh token does.
+        """
+        grant = {"access_token": grant} if isinstance(grant, str) else grant
+        lifetime = SESSION_DAYS * 86400
+        if grant.get("refresh_token_expires_in"):
+            lifetime = min(lifetime, int(grant["refresh_token_expires_in"]))
         sid = secrets.token_urlsafe(32)
         with self.lock:
             self.items[sid] = {
                 "login": login,
-                "token": token,
-                "expires": time.time() + SESSION_DAYS * 86400,
+                "expires": time.time() + lifetime,
+                **_token_fields(grant),
             }
         return sid
 
@@ -260,6 +269,45 @@ class Sessions:
     def drop(self, sid: str | None) -> None:
         with self.lock:
             self.items.pop(sid or "", None)
+
+
+def _token_fields(grant: dict) -> dict:
+    expires_in = grant.get("expires_in")
+    return {
+        "token": grant["access_token"],
+        "token_expires": None if expires_in is None else time.time() + int(expires_in),
+        "refresh": grant.get("refresh_token"),
+    }
+
+
+class SignedOut(Exception):
+    """GitHub no longer accepts the session's token; sign in again."""
+
+
+def github_token(session: dict) -> str:
+    """The session's GitHub token, refreshed first if it has run out."""
+    ends = session.get("token_expires")
+    if ends is None or time.time() < ends - 60:
+        return session["token"]
+    gh = github_app()
+    if gh is None or not session.get("refresh"):
+        raise SignedOut
+    response = httpx.post(
+        "https://github.com/login/oauth/access_token",
+        data={
+            "client_id": gh["client_id"],
+            "client_secret": gh["client_secret"],
+            "grant_type": "refresh_token",
+            "refresh_token": session["refresh"],
+        },
+        headers={"Accept": "application/json"},
+        timeout=10,
+    )
+    grant = response.json() if response.status_code == 200 else {}
+    if not grant.get("access_token"):
+        raise SignedOut
+    session.update(_token_fields(grant))
+    return session["token"]
 
 
 def can_write(token: str, login: str) -> bool:
@@ -470,11 +518,8 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                 headers={"Accept": "application/json"},
                 timeout=10,
             )
-            token = (
-                response.json().get("access_token")
-                if response.status_code == 200
-                else None
-            )
+            grant = response.json() if response.status_code == 200 else {}
+            token = grant.get("access_token")
             if not token:
                 self._html(
                     400, '<p>GitHub didn\'t sign you in. <a href="/">Try again</a>.</p>'
@@ -494,9 +539,10 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                     "graph.</p>",
                 )
                 return
-            sid = app.sessions.create(login, token)
+            sid = app.sessions.create(login, grant)
             log.info("%s signed in", login)
-            self._redirect("/", self._cookie(sid, SESSION_DAYS * 86400))
+            lifetime = int(app.sessions.items[sid]["expires"] - time.time())
+            self._redirect("/", self._cookie(sid, lifetime))
 
         def _me(self, query: dict) -> None:
             session = self._session()
@@ -554,11 +600,27 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             by = session["login"]
             if by.lower() == login.lower():
                 raise ValueError("You can't vouch for yourself.")
+            try:
+                token = github_token(session)
+            except SignedOut:
+                app.sessions.drop(self._sid())
+                self._json(
+                    401,
+                    {"error": "Your GitHub sign-in ran out. Reload to sign in again."},
+                )
+                return
             response = httpx.get(
                 f"{GITHUB}/users/{login}",
-                headers={"Authorization": f"Bearer {session['token']}"},
+                headers={"Authorization": f"Bearer {token}"},
                 timeout=10,
             )
+            if response.status_code == 401:
+                app.sessions.drop(self._sid())
+                self._json(
+                    401,
+                    {"error": "Your GitHub sign-in ran out. Reload to sign in again."},
+                )
+                return
             if response.status_code == 404:
                 raise ValueError(f"There's no GitHub account called {login}.")
             response.raise_for_status()

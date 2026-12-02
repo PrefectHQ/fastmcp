@@ -121,3 +121,64 @@ def test_setup_needs_its_key(running, monkeypatch):
     page = httpx.get(f"{base}/setup?key=setup")
     assert page.status_code == 200
     assert "github.com/settings/apps/new" in page.text
+
+
+def test_an_expired_github_token_is_refreshed(monkeypatch):
+    monkeypatch.setenv(
+        "GITHUB_APP", json.dumps({"client_id": "c", "client_secret": "s"})
+    )
+    sessions = server.Sessions()
+    sid = sessions.create(
+        "nate",
+        {
+            "access_token": "old",
+            "expires_in": 0,
+            "refresh_token": "r",
+            "refresh_token_expires_in": 3600,
+        },
+    )
+    session = sessions.get(sid)
+    sent = {}
+
+    def fake_post(url, data, **kwargs):
+        sent.update(data)
+        return httpx.Response(200, json={"access_token": "new", "expires_in": 28800})
+
+    monkeypatch.setattr(server.httpx, "post", fake_post)
+    assert server.github_token(session) == "new"
+    assert sent["refresh_token"] == "r"
+    assert server.github_token(session) == "new"
+
+
+def test_a_session_without_a_refresh_signs_out(monkeypatch):
+    sessions = server.Sessions()
+    session = sessions.get(
+        sessions.create("nate", {"access_token": "t", "expires_in": 0})
+    )
+    with pytest.raises(server.SignedOut):
+        server.github_token(session)
+
+
+def test_the_space_signs_in_again_when_its_token_runs_out():
+    from flows.agentic_vouch import SpaceStore, VouchConfig
+
+    calls = {"session": 0, "list": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("createSession"):
+            calls["session"] += 1
+            return httpx.Response(200, json={"accessJwt": f"jwt{calls['session']}"})
+        calls["list"] += 1
+        if request.headers["Authorization"] == "Bearer jwt1":
+            return httpx.Response(400, json={"error": "ExpiredToken"})
+        return httpx.Response(200, json={"records": []})
+
+    store = SpaceStore(
+        VouchConfig(
+            mode="on", pds="https://pds.test", authority="did:plc:x", handle="h"
+        ),
+        lambda: "pw",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    assert store.records() == []
+    assert calls["session"] == 2
