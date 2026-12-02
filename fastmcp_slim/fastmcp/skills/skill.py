@@ -276,18 +276,23 @@ class Skill(metaclass=_SkillMeta):
         The folder name must match the `name` in its `SKILL.md`. Symlinks and
         special files are rejected, so a snapshot never reaches outside the folder.
         """
-        from fastmcp.skills._snapshot import scan_files
-
         root = Path(path).absolute()
-        paths = scan_files(root)
-        _validate_limits(len(paths), sum(file.stat().st_size for file in paths))
-        files = {file.relative_to(root).as_posix(): file.read_bytes() for file in paths}
-        skill = cls.from_files(files)
+        skill = cls._snapshot_directory(root)
         if skill.name != root.name:
             raise ValueError(
                 f"Skill folder {root.name!r} must match its SKILL.md name {skill.name!r}"
             )
         return skill
+
+    @classmethod
+    def _snapshot_directory(cls, root: Path) -> Skill:
+        from fastmcp.skills._snapshot import scan_files
+
+        paths = scan_files(root)
+        _validate_limits(len(paths), sum(file.stat().st_size for file in paths))
+        return cls.from_files(
+            {file.relative_to(root).as_posix(): file.read_bytes() for file in paths}
+        )
 
     @classmethod
     def from_package(cls, package: str, path: str) -> Skill:

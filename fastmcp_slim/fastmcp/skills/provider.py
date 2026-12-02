@@ -364,7 +364,7 @@ def _scan_skill_roots(roots: Sequence[Path]) -> tuple[dict[str, Skill], list[str
                 continue
             folder_name = path.rsplit("/", 1)[-1]
             try:
-                skill = Skill.from_directory(folder)
+                skill = Skill._snapshot_directory(folder)
                 if skill.name != folder_name:
                     raise ValueError(
                         f"folder name must match its SKILL.md name {skill.name!r}"

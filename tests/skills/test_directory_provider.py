@@ -124,13 +124,20 @@ async def test_missing_root_serves_nothing(tmp_path: Path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges")
-async def test_symlinked_skill_folder_is_followed(tmp_path: Path):
-    target = write_skill(tmp_path / "elsewhere" / "review")
+@pytest.mark.parametrize("target_folder", ["review", "package-data"])
+async def test_symlinked_skill_folder_is_followed(tmp_path: Path, target_folder: str):
+    target = write_skill(tmp_path / "elsewhere" / target_folder, name="review")
     root = tmp_path / "skills"
     root.mkdir()
     os.symlink(target, root / "review", target_is_directory=True)
 
-    assert await listed(SkillsDirectoryProvider(root)) == ["skill://review/SKILL.md"]
+    provider = SkillsDirectoryProvider(root)
+    async with skills_client(FastMCP("Skills", providers=[provider])) as client:
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://review/SKILL.md"
+        ]
+        skill = await client.read_skill("skill://review/SKILL.md")
+    assert skill.files["SKILL.md"] == (target / "SKILL.md").read_bytes()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges")
