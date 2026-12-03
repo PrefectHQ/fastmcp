@@ -45,6 +45,9 @@ on:
     # Assignment makes waiting PRs compliant, so it needs a separate event
     # path that clears their checks and reopens previously gated PRs.
     types: [assigned]
+  schedule:
+    # Hourly sweep for PRs whose events GitHub never delivered.
+    - cron: "17 * * * *"
 
 # Dry run: when 'false' the check still runs and logs its verdict but makes
 # NO mutations at all (no label, comment, close, reopen, or failure). Flip
@@ -62,7 +65,8 @@ jobs:
     # unreliable for private org members (see file header). The job runs,
     # then the script asks the API and exits early for collaborators.
     #
-    # Gate: only run on pull_request_target events. The workflow also listens
+    # Gate: run on the hourly sweep, which picks its own PRs with the same
+    # filters, and on pull_request_target events. The workflow also listens
     # to `issues.assigned` (handled by reopen-on-assignment below), and without
     # this guard the job would also fire there — `github.event.pull_request` is
     # null on an issues event, so `...draft == false` coerces to true and the
@@ -71,6 +75,7 @@ jobs:
     # actions plus the one maintainer-override action we care about (removing
     # the missing-issue-link label).
     if: >-
+      github.event_name == 'schedule' || (
       github.event_name == 'pull_request_target' &&
       github.event.pull_request.draft == false &&
       !endsWith(github.actor, '[bot]') &&
@@ -79,11 +84,11 @@ jobs:
       (
         (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
         (github.event.action == 'unlabeled' && github.event.label.name == 'missing-issue-link')
-      )
+      ))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: require-issue-link-${{ github.event.pull_request.number }}
+      group: require-issue-link-${{ github.event.pull_request.number || 'sweep' }}
       cancel-in-progress: false
     permissions:
       issues: write
@@ -100,9 +105,6 @@ jobs:
         with:
           script: |
             const { owner, repo } = context.repo;
-            const pr = context.payload.pull_request;
-            const prNumber = pr.number;
-            const action = context.payload.action;
             const enforce = process.env.ENFORCE_ISSUE_LINK === 'true';
             const LABEL = 'missing-issue-link';
             const MARKER = '<!-- require-issue-link -->';
@@ -173,328 +175,399 @@ jobs:
               }
             }
 
-            async function addLabel() {
-              await mutate(`label PR #${prNumber} "${LABEL}"`, async () => {
-                try {
-                  await github.rest.issues.getLabel({ owner, repo, name: LABEL });
-                } catch (e) {
-                  if (e.status !== 404) throw e;
-                  try {
-                    await github.rest.issues.createLabel({ owner, repo, name: LABEL, color: 'b76e79' });
-                  } catch (createErr) {
-                    // 422 = created by a concurrent run between GET and POST.
-                    if (createErr.status !== 422) throw createErr;
-                  }
+            // One event checks its PR. The hourly sweep checks every open PR opened
+            // in the last SWEEP_DAYS: GitHub sometimes delivers no event for a PR
+            // (none at all for #6985, #6986, #6989 and #6990), and without a second
+            // look such a PR stays open and unchecked for good. A maintainer's reopen
+            // or label removal on a closed PR is read back from the PR's events once
+            // the PR is open; removing the label alone leaves a closed PR closed.
+            const SWEEP_DAYS = 7;
+            async function recentPullRequests() {
+              const since = Date.now() - SWEEP_DAYS * 24 * 60 * 60 * 1000;
+              const found = [];
+              for await (const { data } of github.paginate.iterator(github.rest.pulls.list, {
+                owner, repo, state: 'open', sort: 'created', direction: 'desc', per_page: 100,
+              })) {
+                for (const pr of data) {
+                  if (Date.parse(pr.created_at) < since) return found;
+                  const names = pr.labels.map(l => l.name);
+                  if (
+                    pr.draft ||
+                    pr.user.type === 'Bot' ||
+                    names.includes('trusted-contributor') ||
+                    names.includes('bypass-issue-check')
+                  ) continue;
+                  found.push(pr);
                 }
-                await github.rest.issues.addLabels({
-                  owner, repo, issue_number: prNumber, labels: [LABEL],
-                });
+              }
+              return found;
+            }
+
+            if (context.eventName === 'schedule') {
+              const prs = await recentPullRequests();
+              console.log(`Sweep: ${prs.length} open PR(s) opened in the last ${SWEEP_DAYS} days`);
+              const errors = [];
+              for (const pr of prs) {
+                try {
+                  await checkPullRequest({ pr, action: 'sweep', sender: null });
+                } catch (e) {
+                  errors.push(`#${pr.number}: ${e.message}`);
+                }
+              }
+              if (errors.length) core.setFailed(`Sweep could not check: ${errors.join('; ')}`);
+            } else {
+              await checkPullRequest({
+                pr: context.payload.pull_request,
+                action: context.payload.action,
+                sender: context.payload.sender?.login,
               });
             }
 
-            async function minimizeStaleComment() {
-              try {
+            async function checkPullRequest({ pr, action, sender }) {
+              const prNumber = pr.number;
+              async function addLabel() {
+                await mutate(`label PR #${prNumber} "${LABEL}"`, async () => {
+                  try {
+                    await github.rest.issues.getLabel({ owner, repo, name: LABEL });
+                  } catch (e) {
+                    if (e.status !== 404) throw e;
+                    try {
+                      await github.rest.issues.createLabel({ owner, repo, name: LABEL, color: 'b76e79' });
+                    } catch (createErr) {
+                      // 422 = created by a concurrent run between GET and POST.
+                      if (createErr.status !== 422) throw createErr;
+                    }
+                  }
+                  await github.rest.issues.addLabels({
+                    owner, repo, issue_number: prNumber, labels: [LABEL],
+                  });
+                });
+              }
+
+              async function minimizeStaleComment() {
+                try {
+                  const comments = await github.paginate(
+                    github.rest.issues.listComments,
+                    { owner, repo, issue_number: prNumber, per_page: 100 },
+                  );
+                  const stale = comments.find(c => c.body && c.body.includes(MARKER));
+                  if (!stale) return;
+                  await mutate(`minimize stale comment ${stale.id}`, () => github.graphql(`
+                    mutation($id: ID!) {
+                      minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) {
+                        minimizedComment { isMinimized }
+                      }
+                    }
+                  `, { id: stale.node_id }));
+                } catch (e) {
+                  core.warning(`Could not minimize stale comment on PR #${prNumber}: ${e.message}`);
+                }
+              }
+
+              // Shared "this PR passes" cleanup: drop the label, reopen, and
+              // retire any stale enforcement comment.
+              //
+              // For the normal pass paths we only reopen if THIS workflow had
+              // closed the PR — inferred from the label still being on the
+              // payload. The maintainer-override paths pass forceReopen: the
+              // `unlabeled` event payload no longer carries the just-removed
+              // label, so the heuristic can't see it; without forcing, the
+              // advertised "remove the label to bypass" gesture would leave
+              // the PR closed.
+              async function clearEnforcement(forceReopen = false) {
+                await mutate(`remove "${LABEL}" from PR #${prNumber}`, async () => {
+                  try {
+                    await github.rest.issues.removeLabel({
+                      owner, repo, issue_number: prNumber, name: LABEL,
+                    });
+                  } catch (e) {
+                    if (e.status !== 404) throw e;
+                  }
+                });
+                const hadLabel = pr.labels.map(l => l.name).includes(LABEL);
+                if (pr.state === 'closed' && (forceReopen || hadLabel)) {
+                  await mutate(`reopen PR #${prNumber}`, async () => {
+                    await github.rest.pulls.update({
+                      owner, repo, pull_number: prNumber, state: 'open',
+                    });
+                  });
+                }
+                await minimizeStaleComment();
+              }
+
+              async function applyBypass(reason) {
+                console.log(reason);
+                await clearEnforcement(true);
+                await mutate(`add sticky "bypass-issue-check" to PR #${prNumber}`, async () => {
+                  try {
+                    await github.rest.issues.getLabel({ owner, repo, name: 'bypass-issue-check' });
+                  } catch (e) {
+                    if (e.status !== 404) throw e;
+                    try {
+                      await github.rest.issues.createLabel({
+                        owner, repo, name: 'bypass-issue-check', color: '0e8a16',
+                      });
+                    } catch (createErr) {
+                      if (createErr.status !== 422) throw createErr;
+                    }
+                  }
+                  await github.rest.issues.addLabels({
+                    owner, repo, issue_number: prNumber, labels: ['bypass-issue-check'],
+                  });
+                });
+              }
+
+              // ── PRs by repository collaborators are exempt entirely ────────
+              if (await isCollaborator(pr.user.login)) {
+                console.log(`PR author ${pr.user.login} is a collaborator — exempt`);
+                await clearEnforcement();
+                return;
+              }
+
+              // ── PRs by people a maintainer vouches for are exempt too ──────
+              // The contributor graph answers whether someone is vouched for
+              // right now; a vouch with an end date stops counting after it.
+              // Any failure counts as "not vouched", so the gate behaves as it
+              // did before the graph existed.
+              // It is asked by account id, which never changes or gets reused.
+              async function isVouched(user) {
+                const url = process.env.CONTRIBUTOR_GRAPH_URL;
+                const token = process.env.CONTRIBUTOR_GRAPH_TOKEN;
+                const username = user?.login;
+                if (!url || !token || !user?.id) return false;
+                try {
+                  const response = await fetch(
+                    `${url.replace(/\/$/, '')}/api/standing?id=${encodeURIComponent(user.id)}`,
+                    { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) },
+                  );
+                  if (!response.ok) {
+                    console.log(`Contributor graph answered HTTP ${response.status} — treating ${username} as not vouched`);
+                    return false;
+                  }
+                  const { standing, until } = await response.json();
+                  console.log(`Contributor graph: ${username} is ${standing}${until ? ` until ${until}` : ''}`);
+                  return standing === 'vouched';
+                } catch (e) {
+                  console.log(`Contributor graph unreachable (${e.message}) — treating ${username} as not vouched`);
+                  return false;
+                }
+              }
+              if (await isVouched(pr.user)) {
+                console.log(`PR author ${pr.user.login} is vouched for — exempt`);
+                await clearEnforcement();
+                return;
+              }
+
+
+              // ── Maintainer override the sweep finds in the PR's history ─────
+              // The sweep stands in for events that never ran, including a
+              // maintainer's reopen or label removal, so it reads them back from the
+              // PR's events rather than closing the PR again.
+              if (action === 'sweep') {
+                const events = await github.paginate(github.rest.issues.listEvents, {
+                  owner, repo, issue_number: prNumber, per_page: 100,
+                });
+                const gestures = events
+                  .filter(e =>
+                    e.actor && e.actor.login !== pr.user.login &&
+                    (e.event === 'reopened' || (e.event === 'unlabeled' && e.label?.name === LABEL)))
+                  .reverse();
+                for (const e of gestures) {
+                  if (await hasWriteAccess(e.actor.login)) {
+                    await applyBypass(`Maintainer ${e.actor.login} ${e.event} PR #${prNumber} — bypassing`);
+                    return;
+                  }
+                }
+              }
+
+              // ── Maintainer override: removed the "missing-issue-link" label ─
+              if (action === 'unlabeled') {
+                if (await hasWriteAccess(sender)) {
+                  await applyBypass(`Maintainer ${sender} removed ${LABEL} from PR #${prNumber} — bypassing`);
+                  return;
+                }
+                // Only triage/admin can manage labels, so a non-write actor
+                // reaching here is rare (triage role). Fall through to the
+                // normal check, which recomputes link + assignment and
+                // re-enforces with the correct message if still failing.
+                console.log(`Non-maintainer ${sender} removed ${LABEL} — re-checking`);
+              }
+
+              // ── Maintainer override: reopened a PR we had closed ───────────
+              if (
+                action === 'reopened' &&
+                pr.labels.map(l => l.name).includes(LABEL) &&
+                (await hasWriteAccess(sender))
+              ) {
+                await applyBypass(`Maintainer ${sender} reopened PR #${prNumber} — bypassing`);
+                return;
+              }
+
+              // ── Race guard: re-read live labels ────────────────────────────
+              const { data: liveLabels } = await github.rest.issues.listLabelsOnIssue({
+                owner, repo, issue_number: prNumber,
+              });
+              const liveNames = liveLabels.map(l => l.name);
+              if (liveNames.includes('trusted-contributor') || liveNames.includes('bypass-issue-check')) {
+                console.log('PR carries trusted-contributor or bypass-issue-check — clearing any prior enforcement');
+                await clearEnforcement();
+                return;
+              }
+
+              // ── The actual check: an auto-close keyword + issue number ─────
+              const body = pr.body || '';
+              // Match GitHub's auto-close keywords against any reference form
+              // that GitHub itself honors: bare `#123`, the `owner/repo#123`
+              // shorthand, and the full issue URL. Scope the qualified forms to
+              // THIS repo — GitHub only auto-closes same-repo issues, so a
+              // cross-repo reference must not be resolved against our numbering.
+              const repoRef = `${owner}/${repo}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const pattern = new RegExp(
+                '(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s*' +
+                  `(?:${repoRef}#|#|https?://github\\.com/${repoRef}/issues/)(\\d+)`,
+                'gi',
+              );
+              const matches = [...body.matchAll(pattern)];
+
+              if (matches.length === 0) {
+                console.log('No issue link found in PR body');
+                await enforceFailure('no-link');
+                return;
+              }
+
+              // The author must be assigned to at least one linked issue.
+              // CONTRIBUTING.md requires external contributors to be assigned
+              // before opening a PR (so maintainers can deconflict / steer
+              // approach first). The issue stays open as the report, and
+              // assignment reopens the PR automatically.
+              //
+              // Exception: an issue labeled OPEN_LABEL waives that requirement
+              // for everyone. It's how maintainers advertise "the reporter
+              // isn't implementing this, we'd take a PR from anyone" without
+              // having to assign a specific person up front. Unlike the
+              // PR-level `trusted-contributor` / `bypass-issue-check` escapes,
+              // this one lives on the *issue* and is set ahead of time.
+              const MAX_ISSUES = 5;
+              const allNumbers = [...new Set(matches.map(m => parseInt(m[1], 10)))];
+              const numbers = allNumbers.slice(0, MAX_ISSUES);
+              if (allNumbers.length > MAX_ISSUES) {
+                core.warning(`PR references ${allNumbers.length} issues — checking only the first ${MAX_ISSUES}`);
+              }
+
+              const prAuthor = pr.user.login.toLowerCase();
+              let sawRealIssue = false;
+              let assignedToAny = false;
+              for (const num of numbers) {
+                let issue;
+                try {
+                  ({ data: issue } = await github.rest.issues.get({
+                    owner, repo, issue_number: num,
+                  }));
+                } catch (e) {
+                  if (e.status === 404) {
+                    console.log(`#${num} does not exist — ignoring`);
+                    continue;
+                  }
+                  // Same safe-direction rule as hasWriteAccess: a transient
+                  // error must not be read as "not assigned" and close the PR.
+                  throw new Error(`Cannot fetch issue #${num} (HTTP ${e.status ?? 'unknown'}): ${e.message}`);
+                }
+                sawRealIssue = true;
+
+                // GitHub returns labels as objects here, but the REST schema
+                // permits bare strings — normalize both rather than assume.
+                const labelNames = (issue.labels || [])
+                  .map(l => (typeof l === 'string' ? l : l && l.name))
+                  .filter(Boolean)
+                  .map(n => n.toLowerCase());
+                if (labelNames.includes(OPEN_LABEL)) {
+                  console.log(`#${num} is labeled "${OPEN_LABEL}" — assignment not required`);
+                  assignedToAny = true;
+                  break;
+                }
+
+                const assignees = (issue.assignees || []).map(a => a.login.toLowerCase());
+                if (assignees.includes(prAuthor)) {
+                  console.log(`PR author ${pr.user.login} is assigned to #${num}`);
+                  assignedToAny = true;
+                  break;
+                }
+                console.log(`PR author ${pr.user.login} is NOT assigned to #${num} (assignees: ${assignees.join(', ') || 'none'})`);
+              }
+
+              if (!sawRealIssue) {
+                console.log('Referenced issue(s) do not exist');
+                await enforceFailure('no-link');
+                return;
+              }
+              if (!assignedToAny) {
+                await enforceFailure('not-assigned');
+                return;
+              }
+
+              console.log('Linked and assigned — clearing any prior enforcement');
+              await clearEnforcement();
+
+              // ── Label, comment, close, and fail ────────────────────────────
+              // `kind`: 'no-link' (no valid issue reference) or 'not-assigned'
+              // (referenced an issue, but the author isn't assigned to it).
+              async function enforceFailure(kind) {
+                await addLabel();
+
+                const steps = kind === 'no-link'
+                  ? [
+                      `1. Find or [open an issue](https://github.com/${owner}/${repo}/issues/new/choose) describing the change — if you open it, you have first claim on it.`,
+                      "2. Add `Fixes #<issue>`, `Closes #<issue>`, or `Resolves #<issue>` to **this** PR's description — edit it in place, don't open a new PR.",
+                    ]
+                  : [
+                      "1. If you opened the linked issue, a maintainer will assign you when they pick it up and this PR reopens automatically. If someone else opened it, the PR reopens only if a maintainer chooses to assign it to you — please don't comment to ask.",
+                    ];
+
+                const commentBody = [
+                  MARKER,
+                  '**This pull request was closed because it must link to an issue assigned to you.** ' +
+                    'Once this PR links to an issue and a maintainer assigns that issue to you, it will ' +
+                    'reopen automatically. Please update this PR rather than opening a new one.',
+                  '',
+                  `Per [CONTRIBUTING.md](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md), an external PR must reference an issue that's assigned to its author. To get there:`,
+                  '',
+                  ...steps,
+                  '',
+                  "Once you're assigned and the link is present, this PR reopens automatically — no further action needed.",
+                  '',
+                  `*Maintainers: reopen this PR or remove the \`${LABEL}\` label to bypass this check.*`,
+                ].join('\n');
+
                 const comments = await github.paginate(
                   github.rest.issues.listComments,
                   { owner, repo, issue_number: prNumber, per_page: 100 },
                 );
-                const stale = comments.find(c => c.body && c.body.includes(MARKER));
-                if (!stale) return;
-                await mutate(`minimize stale comment ${stale.id}`, () => github.graphql(`
-                  mutation($id: ID!) {
-                    minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) {
-                      minimizedComment { isMinimized }
-                    }
-                  }
-                `, { id: stale.node_id }));
-              } catch (e) {
-                core.warning(`Could not minimize stale comment on PR #${prNumber}: ${e.message}`);
-              }
-            }
-
-            // Shared "this PR passes" cleanup: drop the label, reopen, and
-            // retire any stale enforcement comment.
-            //
-            // For the normal pass paths we only reopen if THIS workflow had
-            // closed the PR — inferred from the label still being on the
-            // payload. The maintainer-override paths pass forceReopen: the
-            // `unlabeled` event payload no longer carries the just-removed
-            // label, so the heuristic can't see it; without forcing, the
-            // advertised "remove the label to bypass" gesture would leave
-            // the PR closed.
-            async function clearEnforcement(forceReopen = false) {
-              await mutate(`remove "${LABEL}" from PR #${prNumber}`, async () => {
-                try {
-                  await github.rest.issues.removeLabel({
-                    owner, repo, issue_number: prNumber, name: LABEL,
-                  });
-                } catch (e) {
-                  if (e.status !== 404) throw e;
+                const existing = comments.find(c => c.body && c.body.includes(MARKER));
+                if (!existing) {
+                  await mutate(`comment on PR #${prNumber}`, () => github.rest.issues.createComment({
+                    owner, repo, issue_number: prNumber, body: commentBody,
+                  }));
+                } else if (existing.body !== commentBody) {
+                  await mutate(`update comment ${existing.id}`, () => github.rest.issues.updateComment({
+                    owner, repo, comment_id: existing.id, body: commentBody,
+                  }));
+                } else {
+                  console.log('Requirement comment already present — skipping');
                 }
-              });
-              const hadLabel = pr.labels.map(l => l.name).includes(LABEL);
-              if (pr.state === 'closed' && (forceReopen || hadLabel)) {
-                await mutate(`reopen PR #${prNumber}`, async () => {
-                  await github.rest.pulls.update({
-                    owner, repo, pull_number: prNumber, state: 'open',
-                  });
-                });
-              }
-              await minimizeStaleComment();
-            }
 
-            async function applyBypass(reason) {
-              console.log(reason);
-              await clearEnforcement(true);
-              await mutate(`add sticky "bypass-issue-check" to PR #${prNumber}`, async () => {
-                try {
-                  await github.rest.issues.getLabel({ owner, repo, name: 'bypass-issue-check' });
-                } catch (e) {
-                  if (e.status !== 404) throw e;
-                  try {
-                    await github.rest.issues.createLabel({
-                      owner, repo, name: 'bypass-issue-check', color: '0e8a16',
-                    });
-                  } catch (createErr) {
-                    if (createErr.status !== 422) throw createErr;
-                  }
+                if (pr.state === 'open') {
+                  await mutate(`close PR #${prNumber}`, () => github.rest.pulls.update({
+                    owner, repo, pull_number: prNumber, state: 'closed',
+                  }));
                 }
-                await github.rest.issues.addLabels({
-                  owner, repo, issue_number: prNumber, labels: ['bypass-issue-check'],
-                });
-              });
-            }
 
-            // ── PRs by repository collaborators are exempt entirely ────────
-            if (await isCollaborator(pr.user.login)) {
-              console.log(`PR author ${pr.user.login} is a collaborator — exempt`);
-              await clearEnforcement();
-              return;
-            }
-
-            // ── PRs by people a maintainer vouches for are exempt too ──────
-            // The contributor graph answers whether someone is vouched for
-            // right now; a vouch with an end date stops counting after it.
-            // Any failure counts as "not vouched", so the gate behaves as it
-            // did before the graph existed.
-            // It is asked by account id, which never changes or gets reused.
-            async function isVouched(user) {
-              const url = process.env.CONTRIBUTOR_GRAPH_URL;
-              const token = process.env.CONTRIBUTOR_GRAPH_TOKEN;
-              const username = user?.login;
-              if (!url || !token || !user?.id) return false;
-              try {
-                const response = await fetch(
-                  `${url.replace(/\/$/, '')}/api/standing?id=${encodeURIComponent(user.id)}`,
-                  { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) },
-                );
-                if (!response.ok) {
-                  console.log(`Contributor graph answered HTTP ${response.status} — treating ${username} as not vouched`);
-                  return false;
+                if (enforce) {
+                  core.setFailed(
+                    kind === 'no-link'
+                      ? 'PR must reference a tracked issue using an auto-close keyword (e.g. "Fixes #123").'
+                      : 'PR author must be assigned to the referenced issue.',
+                  );
                 }
-                const { standing, until } = await response.json();
-                console.log(`Contributor graph: ${username} is ${standing}${until ? ` until ${until}` : ''}`);
-                return standing === 'vouched';
-              } catch (e) {
-                console.log(`Contributor graph unreachable (${e.message}) — treating ${username} as not vouched`);
-                return false;
-              }
-            }
-            if (await isVouched(pr.user)) {
-              console.log(`PR author ${pr.user.login} is vouched for — exempt`);
-              await clearEnforcement();
-              return;
-            }
-
-            const sender = context.payload.sender?.login;
-
-            // ── Maintainer override: removed the "missing-issue-link" label ─
-            if (action === 'unlabeled') {
-              if (await hasWriteAccess(sender)) {
-                await applyBypass(`Maintainer ${sender} removed ${LABEL} from PR #${prNumber} — bypassing`);
-                return;
-              }
-              // Only triage/admin can manage labels, so a non-write actor
-              // reaching here is rare (triage role). Fall through to the
-              // normal check, which recomputes link + assignment and
-              // re-enforces with the correct message if still failing.
-              console.log(`Non-maintainer ${sender} removed ${LABEL} — re-checking`);
-            }
-
-            // ── Maintainer override: reopened a PR we had closed ───────────
-            if (
-              action === 'reopened' &&
-              pr.labels.map(l => l.name).includes(LABEL) &&
-              (await hasWriteAccess(sender))
-            ) {
-              await applyBypass(`Maintainer ${sender} reopened PR #${prNumber} — bypassing`);
-              return;
-            }
-
-            // ── Race guard: re-read live labels ────────────────────────────
-            const { data: liveLabels } = await github.rest.issues.listLabelsOnIssue({
-              owner, repo, issue_number: prNumber,
-            });
-            const liveNames = liveLabels.map(l => l.name);
-            if (liveNames.includes('trusted-contributor') || liveNames.includes('bypass-issue-check')) {
-              console.log('PR carries trusted-contributor or bypass-issue-check — clearing any prior enforcement');
-              await clearEnforcement();
-              return;
-            }
-
-            // ── The actual check: an auto-close keyword + issue number ─────
-            const body = pr.body || '';
-            // Match GitHub's auto-close keywords against any reference form
-            // that GitHub itself honors: bare `#123`, the `owner/repo#123`
-            // shorthand, and the full issue URL. Scope the qualified forms to
-            // THIS repo — GitHub only auto-closes same-repo issues, so a
-            // cross-repo reference must not be resolved against our numbering.
-            const repoRef = `${owner}/${repo}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const pattern = new RegExp(
-              '(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s*' +
-                `(?:${repoRef}#|#|https?://github\\.com/${repoRef}/issues/)(\\d+)`,
-              'gi',
-            );
-            const matches = [...body.matchAll(pattern)];
-
-            if (matches.length === 0) {
-              console.log('No issue link found in PR body');
-              await enforceFailure('no-link');
-              return;
-            }
-
-            // The author must be assigned to at least one linked issue.
-            // CONTRIBUTING.md requires external contributors to be assigned
-            // before opening a PR (so maintainers can deconflict / steer
-            // approach first). The issue stays open as the report, and
-            // assignment reopens the PR automatically.
-            //
-            // Exception: an issue labeled OPEN_LABEL waives that requirement
-            // for everyone. It's how maintainers advertise "the reporter
-            // isn't implementing this, we'd take a PR from anyone" without
-            // having to assign a specific person up front. Unlike the
-            // PR-level `trusted-contributor` / `bypass-issue-check` escapes,
-            // this one lives on the *issue* and is set ahead of time.
-            const MAX_ISSUES = 5;
-            const allNumbers = [...new Set(matches.map(m => parseInt(m[1], 10)))];
-            const numbers = allNumbers.slice(0, MAX_ISSUES);
-            if (allNumbers.length > MAX_ISSUES) {
-              core.warning(`PR references ${allNumbers.length} issues — checking only the first ${MAX_ISSUES}`);
-            }
-
-            const prAuthor = pr.user.login.toLowerCase();
-            let sawRealIssue = false;
-            let assignedToAny = false;
-            for (const num of numbers) {
-              let issue;
-              try {
-                ({ data: issue } = await github.rest.issues.get({
-                  owner, repo, issue_number: num,
-                }));
-              } catch (e) {
-                if (e.status === 404) {
-                  console.log(`#${num} does not exist — ignoring`);
-                  continue;
-                }
-                // Same safe-direction rule as hasWriteAccess: a transient
-                // error must not be read as "not assigned" and close the PR.
-                throw new Error(`Cannot fetch issue #${num} (HTTP ${e.status ?? 'unknown'}): ${e.message}`);
-              }
-              sawRealIssue = true;
-
-              // GitHub returns labels as objects here, but the REST schema
-              // permits bare strings — normalize both rather than assume.
-              const labelNames = (issue.labels || [])
-                .map(l => (typeof l === 'string' ? l : l && l.name))
-                .filter(Boolean)
-                .map(n => n.toLowerCase());
-              if (labelNames.includes(OPEN_LABEL)) {
-                console.log(`#${num} is labeled "${OPEN_LABEL}" — assignment not required`);
-                assignedToAny = true;
-                break;
-              }
-
-              const assignees = (issue.assignees || []).map(a => a.login.toLowerCase());
-              if (assignees.includes(prAuthor)) {
-                console.log(`PR author ${pr.user.login} is assigned to #${num}`);
-                assignedToAny = true;
-                break;
-              }
-              console.log(`PR author ${pr.user.login} is NOT assigned to #${num} (assignees: ${assignees.join(', ') || 'none'})`);
-            }
-
-            if (!sawRealIssue) {
-              console.log('Referenced issue(s) do not exist');
-              await enforceFailure('no-link');
-              return;
-            }
-            if (!assignedToAny) {
-              await enforceFailure('not-assigned');
-              return;
-            }
-
-            console.log('Linked and assigned — clearing any prior enforcement');
-            await clearEnforcement();
-
-            // ── Label, comment, close, and fail ────────────────────────────
-            // `kind`: 'no-link' (no valid issue reference) or 'not-assigned'
-            // (referenced an issue, but the author isn't assigned to it).
-            async function enforceFailure(kind) {
-              await addLabel();
-
-              const steps = kind === 'no-link'
-                ? [
-                    `1. Find or [open an issue](https://github.com/${owner}/${repo}/issues/new/choose) describing the change — if you open it, you have first claim on it.`,
-                    "2. Add `Fixes #<issue>`, `Closes #<issue>`, or `Resolves #<issue>` to **this** PR's description — edit it in place, don't open a new PR.",
-                  ]
-                : [
-                    "1. If you opened the linked issue, a maintainer will assign you when they pick it up and this PR reopens automatically. If someone else opened it, the PR reopens only if a maintainer chooses to assign it to you — please don't comment to ask.",
-                  ];
-
-              const commentBody = [
-                MARKER,
-                '**This pull request was closed because it must link to an issue assigned to you.** ' +
-                  'Once this PR links to an issue and a maintainer assigns that issue to you, it will ' +
-                  'reopen automatically. Please update this PR rather than opening a new one.',
-                '',
-                `Per [CONTRIBUTING.md](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md), an external PR must reference an issue that's assigned to its author. To get there:`,
-                '',
-                ...steps,
-                '',
-                "Once you're assigned and the link is present, this PR reopens automatically — no further action needed.",
-                '',
-                `*Maintainers: reopen this PR or remove the \`${LABEL}\` label to bypass this check.*`,
-              ].join('\n');
-
-              const comments = await github.paginate(
-                github.rest.issues.listComments,
-                { owner, repo, issue_number: prNumber, per_page: 100 },
-              );
-              const existing = comments.find(c => c.body && c.body.includes(MARKER));
-              if (!existing) {
-                await mutate(`comment on PR #${prNumber}`, () => github.rest.issues.createComment({
-                  owner, repo, issue_number: prNumber, body: commentBody,
-                }));
-              } else if (existing.body !== commentBody) {
-                await mutate(`update comment ${existing.id}`, () => github.rest.issues.updateComment({
-                  owner, repo, comment_id: existing.id, body: commentBody,
-                }));
-              } else {
-                console.log('Requirement comment already present — skipping');
-              }
-
-              if (pr.state === 'open') {
-                await mutate(`close PR #${prNumber}`, () => github.rest.pulls.update({
-                  owner, repo, pull_number: prNumber, state: 'closed',
-                }));
-              }
-
-              if (enforce) {
-                core.setFailed(
-                  kind === 'no-link'
-                    ? 'PR must reference a tracked issue using an auto-close keyword (e.g. "Fixes #123").'
-                    : 'PR author must be assigned to the referenced issue.',
-                );
               }
             }
 
