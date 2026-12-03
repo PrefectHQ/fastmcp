@@ -37,7 +37,6 @@ try:
     from anthropic.types.model_param import ModelParam
     from anthropic.types.tool_choice_any_param import ToolChoiceAnyParam
     from anthropic.types.tool_choice_auto_param import ToolChoiceAutoParam
-    from anthropic.types.tool_choice_none_param import ToolChoiceNoneParam
     from anthropic.types.tool_choice_param import ToolChoiceParam
 except ImportError as e:
     raise ImportError(
@@ -403,7 +402,11 @@ class AnthropicSamplingHandler:
         elif tool_choice.mode == "required":
             return ToolChoiceAnyParam(type="any")
         elif tool_choice.mode == "none":
-            return ToolChoiceNoneParam(type="none")
+            # Plain dict, not ToolChoiceNoneParam: that type only exists in
+            # anthropic>=0.49.0, while the handler supports 0.48.0 through 1.x.
+            # A TypedDict is wire-identical to its dict at runtime, so this
+            # keeps "none" working on the 0.48.0 floor too.
+            return {"type": "none"}
         else:
             raise ValueError(f"Unsupported tool_choice mode: {tool_choice.mode!r}")
 
