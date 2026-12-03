@@ -178,7 +178,9 @@ jobs:
             // One event checks its PR. The hourly sweep checks every open PR opened
             // in the last SWEEP_DAYS: GitHub sometimes delivers no event for a PR
             // (none at all for #6985, #6986, #6989 and #6990), and without a second
-            // look such a PR stays open and unchecked for good.
+            // look such a PR stays open and unchecked for good. A maintainer's reopen
+            // or label removal on a closed PR is read back from the PR's events once
+            // the PR is open; removing the label alone leaves a closed PR closed.
             const SWEEP_DAYS = 7;
             async function recentPullRequests() {
               const since = Date.now() - SWEEP_DAYS * 24 * 60 * 60 * 1000;
@@ -206,9 +208,8 @@ jobs:
               console.log(`Sweep: ${prs.length} open PR(s) opened in the last ${SWEEP_DAYS} days`);
               const errors = [];
               for (const pr of prs) {
-                // `opened` with the author as sender: the check a missed event would have run.
                 try {
-                  await checkPullRequest({ pr, action: 'opened', sender: pr.user.login });
+                  await checkPullRequest({ pr, action: 'sweep', sender: null });
                 } catch (e) {
                   errors.push(`#${pr.number}: ${e.message}`);
                 }
@@ -357,6 +358,27 @@ jobs:
                 return;
               }
 
+
+              // ── Maintainer override the sweep finds in the PR's history ─────
+              // The sweep stands in for events that never ran, including a
+              // maintainer's reopen or label removal, so it reads them back from the
+              // PR's events rather than closing the PR again.
+              if (action === 'sweep') {
+                const events = await github.paginate(github.rest.issues.listEvents, {
+                  owner, repo, issue_number: prNumber, per_page: 100,
+                });
+                const gestures = events
+                  .filter(e =>
+                    e.actor && e.actor.login !== pr.user.login &&
+                    (e.event === 'reopened' || (e.event === 'unlabeled' && e.label?.name === LABEL)))
+                  .reverse();
+                for (const e of gestures) {
+                  if (await hasWriteAccess(e.actor.login)) {
+                    await applyBypass(`Maintainer ${e.actor.login} ${e.event} PR #${prNumber} — bypassing`);
+                    return;
+                  }
+                }
+              }
 
               // ── Maintainer override: removed the "missing-issue-link" label ─
               if (action === 'unlabeled') {
