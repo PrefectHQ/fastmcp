@@ -6,9 +6,9 @@ The model's fields are the payload schema and its docstring the description.
 Its optional `for_subscription` method takes the subscription arguments as
 keyword parameters and decides, per subscription and per event, what that
 subscription receives: the event as is, a changed copy, or nothing. Events
-come from one of two sources: `EventsExtension.emit`, kept in an `EventLog`
-that poll and push read from, or a reader registered with
-`EventsExtension.reader` that reads an upstream's own history from a cursor.
+come from a reader registered with `EventsExtension.reader` that reads an
+upstream's own history from a cursor, or from an `EventLog` that poll and
+push read from, which sources and `EventsExtension.emit` append to.
 """
 
 from __future__ import annotations

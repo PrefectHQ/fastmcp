@@ -6,6 +6,18 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.7a3" description="December 2, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.7a3: Consider the Source"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a3"
+cta="Read the release notes"
+>
+Events can now come from streams outside the server. `@events.source` registers a long-lived listener, such as a websocket to a firehose, that emits events as they arrive. The server runs one copy of it however many clients subscribe, restarts it from the position it last saved when it fails, and, when replicas share an event log, runs it on one replica at a time. On hosts that can't keep work running between requests, pass `EventsExtension(sources=False)` and run the sources in a worker with `events.run_sources()`.
+
+Thanks to our 16 contributors, including 8 first-time contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.7a2" description="November 29, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.7a2: We'll Call You"
@@ -223,6 +235,16 @@ href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.1.2"
 cta="Read the release notes"
 >
 Component authorization now applies after transforms, denied resources cannot fall through matching templates, and OAuth client credentials providers support issuer binding across fresh and cached-token flows. Existing configurations remain compatible, but users of `ClientCredentialsOAuthProvider` or `PrivateKeyJWTOAuthProvider` must set `issuer` to enable this protection; upgrading alone is insufficient. Thanks to our 18 contributors, including 9 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 3.4.12" description="December 2, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.12: Old Faithful"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.12"
+cta="Read the release notes"
+>
+This release backports three fixes to the 3.x line. Tool names and descriptions are now quoted safely in generated SKILL.md files, provider `required_scopes` are kept when you pass a custom token verifier, and `OAuth` clients with a pre-registered `client_id` can pass `issuer` so their credentials are only sent to that authorization server; set `issuer` to get this protection, since upgrading alone does not turn it on. All 3.x users are encouraged to upgrade. Thanks to our 1 contributor, with no first-time contributors in this release.
 </Card>
 </Update>
 
