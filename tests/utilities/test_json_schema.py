@@ -1473,6 +1473,30 @@ class TestDereferenceRefsLiteralRefs:
         }
         assert schema == original
 
+    def test_ref_into_literal_data_keeps_defs(self):
+        literal = {"$ref": "#/$defs/Text"}
+        schema = {
+            "$defs": {"Text": {"type": "string"}},
+            "type": "object",
+            "properties": {
+                "a": {"type": "object", "default": literal},
+                "b": {"$ref": "#/properties/a/default"},
+                "remote": {"$ref": "https://example.com/r.json", "description": "r"},
+            },
+        }
+
+        result = dereference_refs(copy.deepcopy(schema))
+
+        assert result == {
+            "$defs": {"Text": {"type": "string"}},
+            "type": "object",
+            "properties": {
+                "a": {"type": "object", "default": literal},
+                "b": {"$ref": "#/properties/a/default"},
+                "remote": {"description": "r"},
+            },
+        }
+
     def test_property_named_like_a_literal_keyword_is_inlined(self):
         schema = {
             "$defs": {"A": {"type": "string"}},

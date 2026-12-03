@@ -364,9 +364,15 @@ def _has_literal_ref(schema: dict[str, Any]) -> bool:
 _HIDDEN_REF_KEY = "\x00fastmcp-literal-$ref"
 
 
-def _rename_ref_keys(node: Any, old: str, new: str, *, literal_only: bool) -> Any:
-    """Copy *node*, renaming `old` keys to `new`, only inside literal data if `literal_only`."""
+def _rename_ref_keys(
+    node: Any, old: str, new: str, *, literal_only: bool
+) -> tuple[Any, bool]:
+    """Copy *node*, renaming `old` keys to `new`, only inside literal data if `literal_only`.
+
+    Also returns whether a key was renamed outside literal data.
+    """
     root: list[Any] = [None]
+    renamed_in_schema = False
     stack: list[tuple[Any, bool, Any, Any]] = [(node, False, root, 0)]
     while stack:
         value, literal, parent, slot = stack.pop()
@@ -380,6 +386,7 @@ def _rename_ref_keys(node: Any, old: str, new: str, *, literal_only: bool) -> An
             for key, child in value.items():
                 if key == old and (literal or not literal_only):
                     key = new
+                    renamed_in_schema = renamed_in_schema or not literal
                 result[key] = None
                 if (
                     not literal
@@ -397,7 +404,7 @@ def _rename_ref_keys(node: Any, old: str, new: str, *, literal_only: bool) -> An
                     )
         else:
             parent[slot] = value
-    return root[0]
+    return root[0], renamed_in_schema
 
 
 def dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
@@ -437,10 +444,19 @@ def dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
     # Both the remote $ref strip and jsonref would rewrite a literal $ref, so
     # hide those keys while the schema is processed and put them back after.
     if _has_literal_ref(schema):
-        hidden = _rename_ref_keys(schema, "$ref", _HIDDEN_REF_KEY, literal_only=True)
-        return _rename_ref_keys(
+        hidden, _ = _rename_ref_keys(schema, "$ref", _HIDDEN_REF_KEY, literal_only=True)
+        result, leaked = _rename_ref_keys(
             _dereference_refs(hidden), _HIDDEN_REF_KEY, "$ref", literal_only=False
         )
+        if leaked:
+            # A reference into literal data copied a hidden key into a schema.
+            result, _ = _rename_ref_keys(
+                resolve_root_ref(_strip_remote_refs(hidden)),
+                _HIDDEN_REF_KEY,
+                "$ref",
+                literal_only=False,
+            )
+        return result
     return _dereference_refs(schema)
 
 
