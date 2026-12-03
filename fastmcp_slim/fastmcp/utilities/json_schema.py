@@ -340,6 +340,27 @@ def _needs_ref_merge(schema: dict[str, Any]) -> bool:
     return False
 
 
+def _has_literal_ref(schema: dict[str, Any]) -> bool:
+    """Check whether literal data, such as a `default`, contains a `$ref` key."""
+    stack: list[tuple[Any, bool]] = [(schema, False)]
+    while stack:
+        node, literal = stack.pop()
+        if isinstance(node, list):
+            stack.extend((item, literal) for item in node)
+        elif isinstance(node, dict):
+            if literal and isinstance(node.get("$ref"), str):
+                return True
+            for key, value in node.items():
+                if (
+                    not literal
+                    and key in _SUBSCHEMA_MAP_KEYS
+                    and isinstance(value, dict)
+                ):
+                    value = list(value.values())
+                stack.append((value, literal or key in _LITERAL_KEYWORDS))
+    return False
+
+
 def dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
     """Resolve all $ref references in a JSON schema by inlining definitions.
 
@@ -374,6 +395,10 @@ def dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         >>> resolved = dereference_refs(schema)
         >>> # Result: {"properties": {"cat": {"enum": ["a", "b"], "type": "string", "default": "a"}}}
     """
+    # Both the remote $ref strip and jsonref would rewrite a literal $ref.
+    if _has_literal_ref(schema):
+        return resolve_root_ref(schema)
+
     # Strip any remote $ref values before processing to prevent SSRF / LFI.
     schema = _strip_remote_refs(schema)
 
