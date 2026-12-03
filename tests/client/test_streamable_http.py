@@ -314,9 +314,9 @@ class TestTimeout:
 async def test_factory_owned_timeout_is_preserved(
     streamable_http_server: ASGIServer, mode: str, client_timeout: float | None
 ):
-    """A factory's own timeout stands when the client sets none, and an
-    explicit client timeout is still forwarded to the factory, extending
-    but never shortening MCP's 300s read default."""
+    """A factory's own timeout stands when the client sets none. An explicit
+    client timeout is forwarded with no HTTP read limit, since the session
+    enforces it."""
     created: list[httpx2.AsyncClient] = []
 
     def factory(**kwargs: Any) -> httpx2.AsyncClient:
@@ -335,7 +335,46 @@ async def test_factory_owned_timeout_is_preserved(
     expected = (
         httpx2.Timeout(0.15)
         if client_timeout is None
-        else httpx2.Timeout(30.0, read=max(300.0, client_timeout))
+        else httpx2.Timeout(30.0, read=None)
     )
     assert created
     assert all(client.timeout == expected for client in created)
+
+
+@pytest.mark.parametrize("client_timeout", [None, 0.25, 300, 400])
+async def test_built_in_http_client_has_no_read_timeout(
+    streamable_http_server: ASGIServer,
+    monkeypatch: pytest.MonkeyPatch,
+    client_timeout: float | None,
+):
+    """An httpx ReadTimeout on a POST closes the session, so the client FastMCP
+    builds leaves request timeouts to the session: a client timeout of 300s or
+    more no longer races the HTTP read limit, and a longer per-call timeout is
+    not cut short at 300s."""
+    import fastmcp.client.transports.http as http_module
+
+    created: list[httpx2.AsyncClient] = []
+
+    # Route the built-in client to the in-process app, keeping its timeout.
+    def in_process(**kwargs: Any) -> httpx2.AsyncClient:
+        http_client = streamable_http_server.http_client(
+            follow_redirects=True, **kwargs
+        )
+        created.append(http_client)
+        return http_client
+
+    monkeypatch.setattr(http_module, "create_mcp_http_client", in_process)
+    transport = StreamableHttpTransport(streamable_http_server.url)
+    async with Client(transport, timeout=client_timeout) as client:
+        await client.list_tools()
+
+    assert created
+    assert all(c.timeout == httpx2.Timeout(30.0, read=None) for c in created)
+
+
+def test_verify_client_has_no_read_timeout():
+    """The `verify=` client follows the same rule as the default one."""
+    transport = StreamableHttpTransport("https://example.com/mcp", verify=False)
+    factory = transport._make_verify_factory()
+    assert factory is not None
+    assert factory().timeout == httpx2.Timeout(30.0, read=None)
