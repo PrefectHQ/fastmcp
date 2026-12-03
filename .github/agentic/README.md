@@ -74,8 +74,9 @@ The Prefect Variable `fastmcp_triage_config` holds `github_writes` ("off", "dry_
 or per feature: `{"labels": "on", "sweep": "dry_run"}`; default "dry_run"), the sweep
 thresholds under `sweep`, `memory` (`{"mode": "on"}`; default off), and `work` (claims, `{"mode": "on"}`; default off). All are read on every run, so changing them needs no deploy.
 Writes go out as the triage GitHub App, which needs Issues: write. Under `burst`, `max_items` (default 5) and
-`window_hours` (default 24) pause triage for anyone who opens more issues and PRs than that in
-the window; Slack gets one line when they cross it.
+`window_hours` (default 24) slow triage down for anyone who opens more issues and PRs than that
+in the window: their issues get `needs:triage` without an assessment, the hourly follow-through
+pass triages them a few at a time, and Slack gets one line when they cross the limit.
 
 Intake skips events sent by anyone with write access to the repository, so
 maintainers' own edits and their agents' activity don't start triage. If the
