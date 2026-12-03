@@ -361,6 +361,45 @@ def _has_literal_ref(schema: dict[str, Any]) -> bool:
     return False
 
 
+_HIDDEN_REF_KEY = "\x00fastmcp-literal-$ref"
+
+
+def _rename_ref_keys(node: Any, old: str, new: str, *, literal_only: bool) -> Any:
+    """Copy *node*, renaming `old` keys to `new`, only inside literal data if `literal_only`."""
+    root: list[Any] = [None]
+    stack: list[tuple[Any, bool, Any, Any]] = [(node, False, root, 0)]
+    while stack:
+        value, literal, parent, slot = stack.pop()
+        if isinstance(value, list):
+            items: list[Any] = [None] * len(value)
+            parent[slot] = items
+            stack.extend((item, literal, items, i) for i, item in enumerate(value))
+        elif isinstance(value, dict):
+            result: dict[str, Any] = {}
+            parent[slot] = result
+            for key, child in value.items():
+                if key == old and (literal or not literal_only):
+                    key = new
+                result[key] = None
+                if (
+                    not literal
+                    and key in _SUBSCHEMA_MAP_KEYS
+                    and isinstance(child, dict)
+                ):
+                    subschemas = dict.fromkeys(child)
+                    result[key] = subschemas
+                    stack.extend(
+                        (sub, False, subschemas, name) for name, sub in child.items()
+                    )
+                else:
+                    stack.append(
+                        (child, literal or key in _LITERAL_KEYWORDS, result, key)
+                    )
+        else:
+            parent[slot] = value
+    return root[0]
+
+
 def dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
     """Resolve all $ref references in a JSON schema by inlining definitions.
 
@@ -395,10 +434,17 @@ def dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         >>> resolved = dereference_refs(schema)
         >>> # Result: {"properties": {"cat": {"enum": ["a", "b"], "type": "string", "default": "a"}}}
     """
-    # Both the remote $ref strip and jsonref would rewrite a literal $ref.
+    # Both the remote $ref strip and jsonref would rewrite a literal $ref, so
+    # hide those keys while the schema is processed and put them back after.
     if _has_literal_ref(schema):
-        return resolve_root_ref(schema)
+        hidden = _rename_ref_keys(schema, "$ref", _HIDDEN_REF_KEY, literal_only=True)
+        return _rename_ref_keys(
+            _dereference_refs(hidden), _HIDDEN_REF_KEY, "$ref", literal_only=False
+        )
+    return _dereference_refs(schema)
 
+
+def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
     # Strip any remote $ref values before processing to prevent SSRF / LFI.
     schema = _strip_remote_refs(schema)
 

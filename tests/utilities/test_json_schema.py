@@ -1440,28 +1440,38 @@ class TestDereferenceRefsLiteralRefs:
     """A `$ref` key inside literal data is a value, not a reference."""
 
     @pytest.mark.parametrize("ref", ["https://example.com/customer.json", "#/$defs/A"])
-    def test_literal_ref_is_preserved(self, ref: str):
+    def test_literal_ref_is_kept_and_real_refs_are_processed(self, ref: str):
         literal = {"$ref": ref}
+        config = {
+            "type": "object",
+            "default": literal,
+            "enum": [literal],
+            "examples": [{"properties": literal}],
+        }
         schema = {
-            "$defs": {"A": {"type": "string"}},
+            "$defs": {"A": {"type": "string", "default": literal}},
             "type": "object",
             "properties": {
-                "config": {
-                    "type": "object",
-                    "default": literal,
-                    "enum": [literal],
-                    "examples": [{"properties": literal}],
-                },
+                "config": config,
                 "a": {"$ref": "#/$defs/A"},
+                "b": {"$ref": "#/$defs/A"},
+                "remote": {"$ref": "https://example.com/r.json", "description": "r"},
             },
         }
-        with patch(
-            "fastmcp.utilities.json_schema.replace_refs", wraps=replace_refs
-        ) as mock:
-            result = dereference_refs(copy.deepcopy(schema))
+        original = copy.deepcopy(schema)
 
-        assert result == schema
-        mock.assert_not_called()
+        result = dereference_refs(schema)
+
+        assert result == {
+            "type": "object",
+            "properties": {
+                "config": config,
+                "a": {"type": "string", "default": literal},
+                "b": {"type": "string", "default": literal},
+                "remote": {"description": "r"},
+            },
+        }
+        assert schema == original
 
     def test_property_named_like_a_literal_keyword_is_inlined(self):
         schema = {
