@@ -55,7 +55,7 @@ optional dnsRebinding?: {
 };
 ```
 
-Defined in: [server/FastMCP.ts:226](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L226)
+Defined in: [server/FastMCP.ts:236](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L236)
 
 DNS-rebinding protection for the HTTP listener started by `run()`: validates
 the `Host` and `Origin` request headers (port-agnostic, by hostname) and rejects
@@ -228,6 +228,24 @@ Guidance for clients on how to use this server, such as which tools to
 call first. Clients may add it to the model's context. Served on the
 `initialize` result (2025 era) and the `server/discover` result
 (2026-07-28). Omitted when unset.
+
+***
+
+### listChanged?
+
+```ts
+optional listChanged?: boolean;
+```
+
+Defined in: [server/FastMCP.ts:218](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L218)
+
+Whether the server advertises `listChanged` for tools, resources, and prompts.
+Default: true.
+
+Set `false` when the component lists are fixed at startup, such as a server
+served from a serverless function through `fetch()`. A modern (2026-07-28)
+client then gets its `subscriptions/listen` request acknowledged and closed
+at once, instead of holding the function open until its platform timeout.
 
 ***
 

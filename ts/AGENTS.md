@@ -258,7 +258,7 @@ type ProxyTransport =
 
 **No runtime input validation:** generated tools register raw `inputSchema` (advertised verbatim), matching both Python and this repo's raw-schema contract — and keeping ajv out of the CLI bundle. Zero new dependencies (`yaml` was already a runtime dep).
 
-**`list_changed` capability:** FastMCP advertises `tools: { listChanged: true }`, `resources: { listChanged: true }`, `prompts: { listChanged: true }`. In tests, use `client.setNotificationHandler(ToolListChangedNotificationSchema, callback)` — the SDK `Client` constructor's `listChanged` option has a known in-process delivery issue and is unreliable in the same-process test environment.
+**`list_changed` capability:** FastMCP advertises `tools: { listChanged: true }`, `resources: { listChanged: true }`, `prompts: { listChanged: true }`. `FastMCPOptions.listChanged: false` advertises all three as `false`, so the SDK closes a modern `subscriptions/listen` stream right after its acknowledgement. Without it, a serverless `fetch()` deployment holds every listen stream until the platform timeout. In tests, use `client.setNotificationHandler(ToolListChangedNotificationSchema, callback)` — the SDK `Client` constructor's `listChanged` option has a known in-process delivery issue and is unreliable in the same-process test environment.
 
 ---
 
