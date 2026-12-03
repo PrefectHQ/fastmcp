@@ -45,7 +45,8 @@
               "servers/prompts",
               "servers/context",
               "servers/running",
-              "servers/logging"
+              "servers/logging",
+              "servers/telemetry"
             ]
           },
           {

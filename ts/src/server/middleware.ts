@@ -2,6 +2,7 @@ import { ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/
 import { createHash } from 'node:crypto'
 import type { McpContext } from './context'
 import type { ResolvedLogger } from './logger'
+import { toolErrorResult } from './telemetry'
 
 // ---------------------------------------------------------------------------
 // Core types
@@ -344,10 +345,7 @@ export class ErrorNormalizationMiddleware implements Middleware {
       return await next()
     } catch (err) {
       if (err instanceof ProtocolError) throw err
-      return {
-        content: [{ type: 'text' as const, text: err instanceof Error ? err.message : String(err) }],
-        isError: true,
-      }
+      return toolErrorResult(err)
     }
   }
 

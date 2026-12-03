@@ -2,7 +2,7 @@
 title: "CachingMiddleware"
 ---
 
-Defined in: [server/middleware.ts:195](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L195)
+Defined in: [server/middleware.ts:196](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L196)
 
 TTL-based response cache. The default key is method + auth partition + serialised
  request params, so a cached result is served only to the identity that produced it
@@ -24,7 +24,7 @@ TTL-based response cache. The default key is method + auth partition + serialise
 new CachingMiddleware(ttl?, _keyFn?): CachingMiddleware;
 ```
 
-Defined in: [server/middleware.ts:219](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L219)
+Defined in: [server/middleware.ts:220](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L220)
 
 #### Parameters
 
@@ -48,7 +48,7 @@ Defined in: [server/middleware.ts:219](https://github.com/PrefectHQ/fastmcp-ts/b
 readonly ttl: number = 60_000;
 ```
 
-Defined in: [server/middleware.ts:220](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L220)
+Defined in: [server/middleware.ts:221](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L221)
 
 ## Methods
 
@@ -58,7 +58,7 @@ Defined in: [server/middleware.ts:220](https://github.com/PrefectHQ/fastmcp-ts/b
 onRequest(ctx, next): Promise<unknown>;
 ```
 
-Defined in: [server/middleware.ts:243](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L243)
+Defined in: [server/middleware.ts:244](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L244)
 
 #### Parameters
 
