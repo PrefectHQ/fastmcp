@@ -315,8 +315,9 @@ async def test_factory_owned_timeout_is_preserved(
     streamable_http_server: ASGIServer, mode: str, client_timeout: float | None
 ):
     """A factory's own timeout stands when the client sets none, and an
-    explicit client timeout is still forwarded to the factory, extending
-    but never shortening MCP's 300s read default."""
+    explicit client timeout is still forwarded to the factory — with the
+    read timeout disabled, since the session enforces request timeouts
+    itself (see #7041)."""
     created: list[httpx2.AsyncClient] = []
 
     def factory(**kwargs: Any) -> httpx2.AsyncClient:
@@ -335,7 +336,41 @@ async def test_factory_owned_timeout_is_preserved(
     expected = (
         httpx2.Timeout(0.15)
         if client_timeout is None
-        else httpx2.Timeout(30.0, read=max(300.0, client_timeout))
+        else httpx2.Timeout(30.0, read=None)
     )
     assert created
     assert all(client.timeout == expected for client in created)
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+@pytest.mark.parametrize("client_timeout", [None, 300.0])
+async def test_http_read_timeout_never_preempts_session_timeout(
+    streamable_http_server: ASGIServer,
+    mode: str,
+    client_timeout: float | None,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The transport never hands httpx a finite read timeout (#7041).
+
+    With `Client(timeout=300)` the old `read=max(300, timeout)` tied with
+    the session timeout, and with no client timeout the SDK's 300s default
+    capped per-call timeouts above it; in both cases httpx's ReadTimeout
+    fired on the response stream and the SDK treated the ended stream as
+    a dead connection, leaving the client unusable. The session enforces
+    request timeouts itself, so the read timeout is disabled outright.
+    """
+    from fastmcp.client.transports import http as http_transport
+
+    seen_timeouts: list[httpx2.Timeout | None] = []
+
+    def spy(**kwargs: Any) -> httpx2.AsyncClient:
+        seen_timeouts.append(kwargs.get("timeout"))
+        return streamable_http_server.http_client(**kwargs)
+
+    monkeypatch.setattr(http_transport, "create_mcp_http_client", spy)
+    transport = StreamableHttpTransport(streamable_http_server.url)
+    async with Client(transport, timeout=client_timeout, mode=mode):
+        pass
+
+    assert seen_timeouts
+    assert all(timeout == httpx2.Timeout(30.0, read=None) for timeout in seen_timeouts)
