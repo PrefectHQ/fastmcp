@@ -2,7 +2,7 @@
 title: "FastMCP"
 ---
 
-Defined in: [server/FastMCP.ts:459](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L459)
+Defined in: [server/FastMCP.ts:469](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L469)
 
 ## Constructors
 
@@ -12,7 +12,7 @@ Defined in: [server/FastMCP.ts:459](https://github.com/PrefectHQ/fastmcp-ts/blob
 new FastMCP(options): FastMCP;
 ```
 
-Defined in: [server/FastMCP.ts:532](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L532)
+Defined in: [server/FastMCP.ts:543](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L543)
 
 #### Parameters
 
@@ -32,7 +32,7 @@ Defined in: [server/FastMCP.ts:532](https://github.com/PrefectHQ/fastmcp-ts/blob
 readonly instructions: string | undefined;
 ```
 
-Defined in: [server/FastMCP.ts:462](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L462)
+Defined in: [server/FastMCP.ts:472](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L472)
 
 ***
 
@@ -42,7 +42,7 @@ Defined in: [server/FastMCP.ts:462](https://github.com/PrefectHQ/fastmcp-ts/blob
 readonly name: string;
 ```
 
-Defined in: [server/FastMCP.ts:460](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L460)
+Defined in: [server/FastMCP.ts:470](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L470)
 
 ***
 
@@ -52,7 +52,7 @@ Defined in: [server/FastMCP.ts:460](https://github.com/PrefectHQ/fastmcp-ts/blob
 readonly version: string;
 ```
 
-Defined in: [server/FastMCP.ts:461](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L461)
+Defined in: [server/FastMCP.ts:471](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L471)
 
 ## Accessors
 
@@ -64,7 +64,7 @@ Defined in: [server/FastMCP.ts:461](https://github.com/PrefectHQ/fastmcp-ts/blob
 get address(): ServerAddress | null;
 ```
 
-Defined in: [server/FastMCP.ts:2061](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2061)
+Defined in: [server/FastMCP.ts:2073](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2073)
 
 The bound address after run() resolves for the http transport. Null for stdio or before run().
 
@@ -82,7 +82,7 @@ The bound address after run() resolves for the http transport. Null for stdio or
 get isRunning(): boolean;
 ```
 
-Defined in: [server/FastMCP.ts:2070](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2070)
+Defined in: [server/FastMCP.ts:2082](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2082)
 
 Whether `run()` or `connect()` has been called on this instance. Used by the
 CLI's entrypoint loader to detect servers that already started themselves via
@@ -100,7 +100,7 @@ top-level code, so it doesn't attempt to start them a second time.
 _addCloseCallback(cb): void;
 ```
 
-Defined in: [server/FastMCP.ts:1893](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1893)
+Defined in: [server/FastMCP.ts:1905](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1905)
 
 Register a callback invoked when this server is closed — used by proxy connections.
 
@@ -130,7 +130,7 @@ _dispatchPrompt(
 }>;
 ```
 
-Defined in: [server/FastMCP.ts:1704](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1704)
+Defined in: [server/FastMCP.ts:1716](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1716)
 
 Dispatch a prompt render through this server's middleware chain using an inherited context.
 
@@ -168,7 +168,7 @@ _dispatchResource(
    ctx): Promise<unknown>;
 ```
 
-Defined in: [server/FastMCP.ts:1663](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1663)
+Defined in: [server/FastMCP.ts:1675](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1675)
 
 Run a resource read through this server's middleware chain using an inherited context.
 Returns the raw handler result so the parent can apply convertResourceResult with the
@@ -207,7 +207,7 @@ _dispatchTool(
 }>;
 ```
 
-Defined in: [server/FastMCP.ts:1604](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1604)
+Defined in: [server/FastMCP.ts:1616](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1616)
 
 Dispatch a tool call through this server's middleware chain using an inherited context.
 Used by parent servers to honour child-level middleware when routing mounted tool calls.
@@ -242,7 +242,7 @@ Used by parent servers to honour child-level middleware when routing mounted too
 _modernFetch(request, options?): Promise<Response>;
 ```
 
-Defined in: [server/FastMCP.ts:2117](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2117)
+Defined in: [server/FastMCP.ts:2129](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2129)
 
 Modern-era (2026-07-28) in-process fetch entrypoint — the `McpServerLike`
 duck-type hook `fastmcp-ts/client`'s `Client` looks for when a caller pins
@@ -276,7 +276,7 @@ same code. Modern-only (`legacy: 'reject'`): a client using `'auto'` or
 _removePrompt(name): boolean;
 ```
 
-Defined in: [server/FastMCP.ts:1587](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1587)
+Defined in: [server/FastMCP.ts:1599](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1599)
 
 #### Parameters
 
@@ -296,7 +296,7 @@ Defined in: [server/FastMCP.ts:1587](https://github.com/PrefectHQ/fastmcp-ts/blo
 _removeResource(uri): boolean;
 ```
 
-Defined in: [server/FastMCP.ts:1573](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1573)
+Defined in: [server/FastMCP.ts:1585](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1585)
 
 #### Parameters
 
@@ -316,7 +316,7 @@ Defined in: [server/FastMCP.ts:1573](https://github.com/PrefectHQ/fastmcp-ts/blo
 _removeTool(name): boolean;
 ```
 
-Defined in: [server/FastMCP.ts:1566](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1566)
+Defined in: [server/FastMCP.ts:1578](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1578)
 
 #### Parameters
 
@@ -336,7 +336,7 @@ Defined in: [server/FastMCP.ts:1566](https://github.com/PrefectHQ/fastmcp-ts/blo
 addProvider(provider): this;
 ```
 
-Defined in: [server/FastMCP.ts:1902](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1902)
+Defined in: [server/FastMCP.ts:1914](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1914)
 
 Register a provider (FastMCPApp or FastMCP) on this server.
 All tools, resources, and prompts from the provider are mounted without a prefix.
@@ -363,7 +363,7 @@ For FastMCPApp, pass provider.server; for FastMCP, pass directly.
 close(): Promise<void>;
 ```
 
-Defined in: [server/FastMCP.ts:2596](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2596)
+Defined in: [server/FastMCP.ts:2608](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2608)
 
 #### Returns
 
@@ -377,7 +377,7 @@ Defined in: [server/FastMCP.ts:2596](https://github.com/PrefectHQ/fastmcp-ts/blo
 connect(transport): Promise<void>;
 ```
 
-Defined in: [server/FastMCP.ts:2074](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2074)
+Defined in: [server/FastMCP.ts:2086](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2086)
 
 #### Parameters
 
@@ -397,7 +397,7 @@ Defined in: [server/FastMCP.ts:2074](https://github.com/PrefectHQ/fastmcp-ts/blo
 customRoute(config, handler): void;
 ```
 
-Defined in: [server/FastMCP.ts:1562](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1562)
+Defined in: [server/FastMCP.ts:1574](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1574)
 
 Register a custom HTTP route on the listener `run()` starts — e.g. a
 Kubernetes liveness/readiness probe. The handler owns the whole exchange:
@@ -428,7 +428,7 @@ Routes never serve on stdio or through `fetch()` — a framework embedding
 fetch(request, options?): Promise<Response>;
 ```
 
-Defined in: [server/FastMCP.ts:2093](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2093)
+Defined in: [server/FastMCP.ts:2105](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2105)
 
 Serve an MCP request through a web-standard, fetch-native HTTP entrypoint.
 
@@ -463,7 +463,7 @@ that request lifecycle, while `close()` terminates modern exchanges and streams.
 getContext(): McpContext;
 ```
 
-Defined in: [server/FastMCP.ts:2054](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2054)
+Defined in: [server/FastMCP.ts:2066](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2066)
 
 #### Returns
 
@@ -477,7 +477,7 @@ Defined in: [server/FastMCP.ts:2054](https://github.com/PrefectHQ/fastmcp-ts/blo
 mount(child, prefix?): this;
 ```
 
-Defined in: [server/FastMCP.ts:1866](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1866)
+Defined in: [server/FastMCP.ts:1878](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1878)
 
 Mount a child server onto this server. All tools, resources, and prompts from the child become accessible via this server. Pass a prefix to namespace names and prevent collisions.
 
@@ -503,7 +503,7 @@ Mount a child server onto this server. All tools, resources, and prompts from th
 notifyResourceUpdated(uri): void;
 ```
 
-Defined in: [server/FastMCP.ts:1437](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1437)
+Defined in: [server/FastMCP.ts:1449](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1449)
 
 Signal that a resource changed and any subscriber should re-read it. This is
 the SINGLE change signal for resource updates across both eras — the legacy
@@ -541,7 +541,7 @@ nothing, so calling this for a URI with no subscribers is safe and cheap.
 prompt(config, handler): void;
 ```
 
-Defined in: [server/FastMCP.ts:1532](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1532)
+Defined in: [server/FastMCP.ts:1544](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1544)
 
 #### Parameters
 
@@ -565,7 +565,7 @@ Defined in: [server/FastMCP.ts:1532](https://github.com/PrefectHQ/fastmcp-ts/blo
 resource(config, handler): void;
 ```
 
-Defined in: [server/FastMCP.ts:1543](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1543)
+Defined in: [server/FastMCP.ts:1555](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1555)
 
 #### Parameters
 
@@ -589,7 +589,7 @@ Defined in: [server/FastMCP.ts:1543](https://github.com/PrefectHQ/fastmcp-ts/blo
 run(options?): Promise<void>;
 ```
 
-Defined in: [server/FastMCP.ts:2121](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2121)
+Defined in: [server/FastMCP.ts:2133](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2133)
 
 #### Parameters
 
@@ -609,7 +609,7 @@ Defined in: [server/FastMCP.ts:2121](https://github.com/PrefectHQ/fastmcp-ts/blo
 skills(catalog, options?): this;
 ```
 
-Defined in: [server/FastMCP.ts:672](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L672)
+Defined in: [server/FastMCP.ts:684](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L684)
 
 Publish snapshots or load a catalog once per request.
 
@@ -640,7 +640,7 @@ Publish snapshots or load a catalog once per request.
 tool<S>(config, handler): void;
 ```
 
-Defined in: [server/FastMCP.ts:1517](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1517)
+Defined in: [server/FastMCP.ts:1529](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1529)
 
 ##### Type Parameters
 
@@ -670,7 +670,7 @@ Defined in: [server/FastMCP.ts:1517](https://github.com/PrefectHQ/fastmcp-ts/blo
 tool(config, handler): void;
 ```
 
-Defined in: [server/FastMCP.ts:1522](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1522)
+Defined in: [server/FastMCP.ts:1534](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1534)
 
 ##### Parameters
 
@@ -694,7 +694,7 @@ Defined in: [server/FastMCP.ts:1522](https://github.com/PrefectHQ/fastmcp-ts/blo
 transform(t): this;
 ```
 
-Defined in: [server/FastMCP.ts:1595](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1595)
+Defined in: [server/FastMCP.ts:1607](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1607)
 
 Add a transform to the pipeline. Applied to list responses in registration order.
 
@@ -716,7 +716,7 @@ Add a transform to the pipeline. Applied to list responses in registration order
 use(mw): this;
 ```
 
-Defined in: [server/FastMCP.ts:2047](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2047)
+Defined in: [server/FastMCP.ts:2059](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L2059)
 
 Add a middleware to the pipeline.
 

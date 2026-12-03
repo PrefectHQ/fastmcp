@@ -207,6 +207,16 @@ export interface FastMCPOptions {
    */
   eventBus?: ServerEventBus
   /**
+   * Whether the server advertises `listChanged` for tools, resources, and prompts.
+   * Default: true.
+   *
+   * Set `false` when the component lists are fixed at startup, such as a server
+   * served from a serverless function through `fetch()`. A modern (2026-07-28)
+   * client then gets its `subscriptions/listen` request acknowledged and closed
+   * at once, instead of holding the function open until its platform timeout.
+   */
+  listChanged?: boolean
+  /**
    * DNS-rebinding protection for the HTTP listener started by `run()`: validates
    * the `Host` and `Origin` request headers (port-agnostic, by hostname) and rejects
    * mismatches with `403`. Defends localhost servers against a malicious web page
@@ -493,6 +503,7 @@ export class FastMCP {
   private _requestStateCodec: RequestStateCodec | undefined
   private _inputRequiredOptions: FastMCPOptions['inputRequired']
   private _eventBus: ServerEventBus | undefined
+  private _listChanged: boolean
   private _dnsRebindingOptions: FastMCPOptions['dnsRebinding']
   // DNS-rebinding guards, resolved once per serve from _dnsRebindingOptions + the bind
   // host. null = protection off. Each returns false (and has already written a 403) when
@@ -551,6 +562,7 @@ export class FastMCP {
       : undefined
     this._inputRequiredOptions = options.inputRequired
     this._eventBus = options.eventBus
+    this._listChanged = options.listChanged ?? true
     this._dnsRebindingOptions = options.dnsRebinding
     this._primaryServer = this._makeServer()
   }
@@ -608,7 +620,7 @@ export class FastMCP {
     const server = new Server(
       { name: this.name, version: this.version },
       {
-        capabilities: { tools: { listChanged: true }, resources: { listChanged: true, ...(opts?.stateless ? {} : { subscribe: true }) }, prompts: { listChanged: true }, logging: {}, completions: {}, ...(Object.keys(extensions).length ? { extensions } : {}) },
+        capabilities: { tools: { listChanged: this._listChanged }, resources: { listChanged: this._listChanged, ...(opts?.stateless ? {} : { subscribe: true }) }, prompts: { listChanged: this._listChanged }, logging: {}, completions: {}, ...(Object.keys(extensions).length ? { extensions } : {}) },
         ...(this.instructions !== undefined ? { instructions: this.instructions } : {}),
         ...(this._cacheHints ? { cacheHints: this._cacheHints } : {}),
         ...(this._requestStateCodec
