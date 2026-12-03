@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack, aclosing, suppress
 from typing import Any
 
 import anyio
+import httpx2
 import pytest
 from fastmcp_events._constants import NOT_FOUND
 from fastmcp_events.client import Frame
@@ -17,6 +20,8 @@ from mcp_types import CONNECTION_CLOSED, JSONRPCNotification
 from pydantic import BaseModel
 
 from fastmcp import Client, FastMCP
+from fastmcp.utilities.asgi_transport import StreamingASGITransport
+from fastmcp.utilities.tests import asgi_server
 from fastmcp_events import (
     Event,
     EventBacklogFullError,
@@ -399,6 +404,51 @@ async def test_a_closed_session_is_not_reconnected(
     assert exc_info.value.error.code == CONNECTION_CLOSED
     assert opens == 1
     assert delays == []
+
+
+async def test_closing_the_client_ends_an_active_push_subscription() -> None:
+    async with events_client(replaying_server(["a"])) as client:
+        subscription = subscribe_events(client, "tick", cursor="0", delivery="push")
+        async with aclosing(aiter(subscription)) as events:
+            assert (await anext(events)).event_id == "a"
+            await client.close()
+            with pytest.raises(StopAsyncIteration):
+                await anext(events)
+
+
+async def test_http_disconnect_raises_inside_the_push_subscription() -> None:
+    class DisconnectingTransport(StreamingASGITransport):
+        async def handle_async_request(
+            self, request: httpx2.Request
+        ) -> httpx2.Response:
+            if (
+                request.method == "POST"
+                and json.loads(await request.aread())["method"] == "events/stream"
+            ):
+                raise httpx2.ConnectError("Server disconnected", request=request)
+            return await super().handle_async_request(request)
+
+    async with asgi_server(replaying_server([])) as running:
+
+        def client_factory(**kwargs: Any) -> httpx2.AsyncClient:
+            return httpx2.AsyncClient(
+                transport=DisconnectingTransport(running.app), **kwargs
+            )
+
+        transport = running.transport(httpx_client_factory=client_factory)
+        stack = AsyncExitStack()
+        try:
+            client = await stack.enter_async_context(
+                Client(transport, extensions=[EventsClientExtension()])
+            )
+            subscription = subscribe_events(client, "tick", delivery="push")
+            with pytest.raises(MCPError) as exc_info:
+                await anext(aiter(subscription))
+            assert exc_info.value.error.code == CONNECTION_CLOSED
+        finally:
+            # The client context can also report the transport error on exit.
+            with suppress(httpx2.ConnectError):
+                await stack.aclose()
 
 
 async def test_frames_reach_the_stream_in_the_order_they_were_received(

@@ -5,6 +5,7 @@ Experimental: this API may change in any release without a deprecation period.
 
 from __future__ import annotations
 
+import asyncio
 import random
 from collections import OrderedDict
 from collections.abc import AsyncGenerator
@@ -253,16 +254,14 @@ class EventSubscription:
         _require_events_extension(client)
         extension = _events_extension(client)
         session = client.session
-        task_group = session._task_group
-        if task_group is None:
-            raise RuntimeError("The client session is not running")
+        stop_event = client._session_state.stop_event
         # Frames must reach the stream in wire order: a heartbeat's cursor is
         # only safe once the events sent before it have arrived.
         extension._attach(session._dispatcher)
 
         reconnects = 0
         relisted = False
-        while True:
+        while not stop_event.is_set():
             opened_from = self.cursor
             opened_at = last_frame_at = anyio.current_time()
             progressed = False
@@ -283,33 +282,29 @@ class EventSubscription:
             headers[MCP_NAME_HEADER] = encode_header_value(self.name)
             headers.update(_event_param_headers(client, self.name, self.arguments))
 
-            failures: list[Exception] = []
             scope = anyio.CancelScope()
             # On overflow the client stops the server's stream at once rather
             # than after the consumer drains what is buffered.
             frames = extension._open(request_id, scope.cancel)
 
-            async def drive(
-                data: dict[str, Any] = data,
-                options: CallOptions = options,
-                request_id: str = request_id,
-                failures: list[Exception] = failures,
-                scope: anyio.CancelScope = scope,
-            ) -> None:
+            async def drive() -> Exception | None:
                 # No result timeout: the response arrives when the stream ends.
-                with scope:
-                    try:
-                        await session._dispatcher.send_raw_request(
-                            data["method"], data.get("params"), options
+                try:
+                    with scope:
+                        await client._await_with_session_monitoring(
+                            session._dispatcher.send_raw_request(
+                                data["method"], data.get("params"), options
+                            )
                         )
-                    except Exception as exc:
-                        # Raised to the consumer below, not into the session's
-                        # task group, where it would tear the session down.
-                        failures.append(exc)
-                    finally:
-                        extension._close(request_id)
+                except Exception as exc:
+                    return exc
+                finally:
+                    extension._close(request_id)
+                return None
 
-            task_group.start_soon(drive)
+            # A transport failure cancels the session's task group. The driver
+            # must outlive that cancellation to report the error to the iterator.
+            driver = asyncio.create_task(drive())
             quiet_limit = _ACTIVATION_TIMEOUT
             went_quiet = False
             try:
@@ -365,9 +360,11 @@ class EventSubscription:
                 scope.cancel()
                 extension._close(request_id)
                 extension._take_overflow(request_id)
+                with anyio.CancelScope(shield=True):
+                    await driver
 
-            if failures:
-                failure = failures[0]
+            failure = driver.result()
+            if failure is not None:
                 # A transport exception means the server cannot be reached,
                 # and the SDK's session does not recover from that.
                 if not isinstance(failure, MCPError):
@@ -380,10 +377,6 @@ class EventSubscription:
                 # only a stream that was cut off is worth reopening.
                 if failure.error.code != CONNECTION_CLOSED:
                     raise failure
-                # A closed session (a stdio server that exited) has nothing
-                # to reconnect over.
-                if getattr(session._dispatcher, "_closed", False):
-                    raise failure
                 reason = failure
             elif went_quiet:
                 reason = MCPError(
@@ -392,6 +385,11 @@ class EventSubscription:
                 )
             else:
                 return
+            # The client can stop this session while a stream is open.
+            if stop_event.is_set():
+                return
+            if getattr(session._dispatcher, "_closed", False):
+                raise reason
             # Measured to the last frame, so a stream that hung counts as dead.
             lived = last_frame_at - opened_at
             if progressed or lived >= _HEALTHY_STREAM_SECONDS:
