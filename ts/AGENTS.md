@@ -242,6 +242,8 @@ type ProxyTransport =
   | { type: 'http'; url: string; requestInit?: RequestInit }
 ```
 
+**OpenTelemetry:** `_makeServer` builds a `TracedServer` (`src/server/telemetry.ts`), which overrides the SDK `Server`'s `_wrapHandler` hook to open one SERVER span around every registered request handler, attributed per the MCP semantic conventions. Wrapping the handler, not the middleware chain, also traces requests rejected before the chain runs (unknown tool, auth check). In-process calls (`mcp.callTool()`) and mounted children run inside the parent's handler and get no span of their own. `@opentelemetry/api` is a required peer dependency at the SDK's own range (`^1.9.0`), so the app's copy owns the global tracer registry; a second, newer copy would ignore a provider registered by an older one. Span names, the caller-error codes that do not mark a span as an error, and `_meta` trace-context extraction follow the SDK's own tracing (typescript-sdk#3115) so spans do not change when FastMCP hands off to it. When that ships, pass `openTelemetry: false` to the SDK so each request keeps exactly one span.
+
 ---
 
 ## OpenAPI generation
