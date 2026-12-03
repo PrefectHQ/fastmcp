@@ -19,6 +19,8 @@ from mcp_types import (
     SamplingMessage,
     TextContent,
     TextResourceContents,
+    Tool,
+    ToolChoice,
     ToolResultContent,
     ToolUseContent,
 )
@@ -344,8 +346,8 @@ def test_convert_tool_choice_none():
     result = AnthropicSamplingHandler._convert_tool_choice_to_anthropic(
         MagicMock(mode="none")
     )
-    # Anthropic doesn't have "none", returns None to signal tools should be omitted
-    assert result is None
+    assert result is not None
+    assert result["type"] == "none"
 
 
 def test_convert_tool_choice_unknown_raises():
@@ -583,3 +585,95 @@ async def test_handler_preserves_temperature_on_the_wire(temperature: float | No
         expected["temperature"] = temperature
     assert requests == [expected]
     assert result.content == TextContent(type="text", text="hi")
+
+
+async def test_handler_keeps_tools_when_tool_choice_is_none():
+    """tool_choice "none" must not strip tools from the request.
+
+    A history containing tool_use/tool_result blocks is only valid if the
+    tools are still declared; dropping them made Anthropic reject the
+    request with a 400.
+    """
+    requests: list[dict[str, Any]] = []
+    # Anthropic 0.x uses httpx; 1.x uses httpx2. Exercise the installed SDK.
+    http: Any = (
+        httpx if issubclass(DefaultAsyncHttpxClient, httpx.AsyncClient) else httpx2
+    )
+
+    def capture(request):
+        requests.append(json.loads(request.content))
+        return http.Response(
+            200,
+            json={
+                "id": "msg_123",
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "hi"}],
+                "model": "claude-sonnet-4-5",
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            },
+        )
+
+    async with AsyncAnthropic(
+        api_key="test-key",
+        http_client=DefaultAsyncHttpxClient(transport=http.MockTransport(capture)),
+    ) as sdk:
+        handler = AnthropicSamplingHandler(
+            default_model="claude-sonnet-4-5", client=sdk
+        )
+        messages = [
+            SamplingMessage(
+                role="assistant",
+                content=ToolUseContent(
+                    type="tool_use",
+                    id="toolu_123",
+                    name="get_weather",
+                    input={"location": "NYC"},
+                ),
+            ),
+            SamplingMessage(
+                role="user",
+                content=ToolResultContent(
+                    type="tool_result",
+                    tool_use_id="toolu_123",
+                    content=[TextContent(type="text", text="72F and sunny")],
+                ),
+            ),
+            SamplingMessage(
+                role="user", content=TextContent(type="text", text="now what?")
+            ),
+        ]
+        params = CreateMessageRequestParams(
+            messages=messages,
+            max_tokens=100,
+            tools=[
+                Tool(
+                    name="get_weather",
+                    description="Get the current weather",
+                    input_schema={
+                        "type": "object",
+                        "properties": {"location": {"type": "string"}},
+                        "required": ["location"],
+                    },
+                )
+            ],
+            tool_choice=ToolChoice(mode="none"),
+        )
+        result = await handler(messages, params, context=None)
+
+    assert len(requests) == 1
+    assert requests[0]["tools"] == [
+        {
+            "name": "get_weather",
+            "description": "Get the current weather",
+            "input_schema": {
+                "type": "object",
+                "properties": {"location": {"type": "string"}},
+                "required": ["location"],
+            },
+        }
+    ]
+    assert requests[0]["tool_choice"] == {"type": "none"}
+    assert result.content_as_list[0] == TextContent(type="text", text="hi")

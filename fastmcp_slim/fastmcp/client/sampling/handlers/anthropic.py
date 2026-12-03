@@ -37,6 +37,7 @@ try:
     from anthropic.types.model_param import ModelParam
     from anthropic.types.tool_choice_any_param import ToolChoiceAnyParam
     from anthropic.types.tool_choice_auto_param import ToolChoiceAutoParam
+    from anthropic.types.tool_choice_none_param import ToolChoiceNoneParam
     from anthropic.types.tool_choice_param import ToolChoiceParam
 except ImportError as e:
     raise ImportError(
@@ -144,16 +145,15 @@ class AnthropicSamplingHandler:
         if params.tools:
             anthropic_tools = self._convert_tools_to_anthropic(params.tools)
 
-        # Convert tool_choice to Anthropic format
-        # Returns None if mode is "none", signaling tools should be omitted
+        # Convert tool_choice to Anthropic format. Tools are always sent
+        # when provided: dropping them while the history still holds
+        # tool_use/tool_result blocks makes Anthropic reject the request,
+        # so "none" is expressed as tool_choice {"type": "none"} instead.
         anthropic_tool_choice: ToolChoiceParam | None = None
         if params.tool_choice:
-            converted = self._convert_tool_choice_to_anthropic(params.tool_choice)
-            if converted is None:
-                # tool_choice="none" means don't use tools
-                anthropic_tools = None
-            else:
-                anthropic_tool_choice = converted
+            anthropic_tool_choice = self._convert_tool_choice_to_anthropic(
+                params.tool_choice
+            )
 
         # Build kwargs to avoid sentinel type compatibility issues across
         # anthropic SDK versions (NotGiven vs Omit)
@@ -396,20 +396,14 @@ class AnthropicSamplingHandler:
     @staticmethod
     def _convert_tool_choice_to_anthropic(
         tool_choice: ToolChoice,
-    ) -> ToolChoiceParam | None:
-        """Convert MCP tool_choice to Anthropic format.
-
-        Returns None for "none" mode, signaling that tools should be omitted
-        from the request entirely (Anthropic doesn't have an explicit "none" option).
-        """
+    ) -> ToolChoiceParam:
+        """Convert MCP tool_choice to Anthropic format."""
         if tool_choice.mode == "auto":
             return ToolChoiceAutoParam(type="auto")
         elif tool_choice.mode == "required":
             return ToolChoiceAnyParam(type="any")
         elif tool_choice.mode == "none":
-            # Anthropic doesn't have a "none" option - return None to signal
-            # that tools should be omitted from the request entirely
-            return None
+            return ToolChoiceNoneParam(type="none")
         else:
             raise ValueError(f"Unsupported tool_choice mode: {tool_choice.mode!r}")
 
