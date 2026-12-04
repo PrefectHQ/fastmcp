@@ -12,7 +12,7 @@ should be true:
 - every scheduled triage job ran recently;
 - no triage run ended failed, crashed, timed out or degraded in the last two hours;
 - the GitHub Actions that gate, label and feed the floor started, and the gate's
-  hourly sweep ran;
+  scheduled runs of the gate and the floor feed keep coming;
 - every open issue from outside the maintainers opened in the last 30 days either
   carries `needs:triage` or has a triage record;
 - every issue waiting on a person has a readable next step, and none says triage's
@@ -72,8 +72,18 @@ WATCHED_WORKFLOWS = (
     "label-issue-type.yml",
     "triage-floor-feed.yml",
 )
-GATE_WORKFLOW = "require-issue-link.yml"
-GATE_SWEEP_GAP = timedelta(hours=2)
+# Scheduled Actions, the longest normal gap between started runs (at most
+# RUN_WINDOW, the span of runs read), and what stops when they do.
+SCHEDULED_WORKFLOWS = {
+    "require-issue-link.yml": (
+        timedelta(hours=2),
+        "PRs the gate missed stay ungated",
+    ),
+    "triage-floor-feed.yml": (
+        timedelta(hours=1),
+        "the triage floor stops updating",
+    ),
+}
 
 ISSUE_WINDOW = timedelta(days=30)
 ISSUE_GRACE = timedelta(hours=1)
@@ -160,25 +170,27 @@ def workflow_starts(
                     "link": blocked[0].get("html_url", ""),
                 }
             )
-    gate = runs_by_workflow.get(GATE_WORKFLOW) or []
-    swept = [
-        when(run.get("created_at"))
-        for run in gate
-        if run.get("event") == "schedule" and run.get("conclusion") != "startup_failure"
-    ]
-    latest = max((time for time in swept if time), default=None)
-    if runs_by_workflow.get(GATE_WORKFLOW) is not None and (
-        latest is None or now - latest > GATE_SWEEP_GAP
-    ):
-        problems.append(
-            {
-                "key": "gate-sweep-late",
-                "what": (
-                    "The issue-link gate's hourly sweep hasn't run in the last "
-                    f"{GATE_SWEEP_GAP}, so PRs it missed stay ungated."
-                ),
-            }
-        )
+    for workflow, (gap, why) in SCHEDULED_WORKFLOWS.items():
+        runs = runs_by_workflow.get(workflow)
+        if runs is None:
+            continue  # already reported as unreadable
+        started = [
+            when(run.get("created_at"))
+            for run in runs
+            if run.get("event") == "schedule"
+            and run.get("conclusion") != "startup_failure"
+        ]
+        latest = max((time for time in started if time), default=None)
+        if latest is None or now - latest > gap:
+            problems.append(
+                {
+                    "key": f"schedule-late:{workflow}",
+                    "what": (
+                        f"{workflow}'s scheduled run hasn't started in the last "
+                        f"{gap}, so {why}."
+                    ),
+                }
+            )
     return problems
 
 

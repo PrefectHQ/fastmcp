@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from flows.agentic_health import (
-    GATE_WORKFLOW,
     REPAIR_PREFIX,
     SCHEDULED,
+    SCHEDULED_WORKFLOWS,
     WATCHED_WORKFLOWS,
     bad_runs,
     changes,
@@ -20,6 +20,7 @@ from flows.agentic_health import (
     workflow_starts,
 )
 
+GATE = "require-issue-link.yml"
 NOW = datetime(2026, 12, 4, 12, tzinfo=UTC)
 
 
@@ -66,13 +67,14 @@ def test_bad_runs_groups_by_deployment():
 
 def healthy_workflows() -> dict:
     runs = {name: [] for name in WATCHED_WORKFLOWS}
-    runs[GATE_WORKFLOW] = [
-        {
-            "event": "schedule",
-            "conclusion": "success",
-            "created_at": stamp(timedelta(minutes=40)),
-        }
-    ]
+    for name in SCHEDULED_WORKFLOWS:
+        runs[name] = [
+            {
+                "event": "schedule",
+                "conclusion": "success",
+                "created_at": stamp(timedelta(minutes=40)),
+            }
+        ]
     return runs
 
 
@@ -89,15 +91,23 @@ def test_workflow_starts_flags_blocked_trigger_and_stopped_sweep():
         "html_url": "u",
     }
     runs["label-pr-type.yml"] = [blocked]
-    runs[GATE_WORKFLOW] = [
+    runs[GATE] = [
         {**blocked, "event": "schedule", "created_at": stamp(timedelta(minutes=5))}
     ]
     keys = {p["key"] for p in workflow_starts(runs, NOW)}
     assert keys == {
         "actions-blocked:label-pr-type.yml",
-        f"actions-blocked:{GATE_WORKFLOW}",
-        "gate-sweep-late",
+        f"actions-blocked:{GATE}",
+        f"schedule-late:{GATE}",
     }
+
+
+def test_workflow_starts_flags_a_stopped_floor_feed():
+    runs = healthy_workflows()
+    runs["triage-floor-feed.yml"] = []  # no runs at all, nothing failed
+    assert [p["key"] for p in workflow_starts(runs, NOW)] == [
+        "schedule-late:triage-floor-feed.yml"
+    ]
 
 
 def test_workflow_starts_unreadable_is_a_problem():
