@@ -197,3 +197,18 @@ def test_changes_reports_once():
     assert changes([a], [b]) == ([b], 1)
     text = report([b], 1, 1)
     assert "1 new problem" in text and "1 earlier problem(s) cleared" in text
+
+
+def test_waiting_shas_reads_every_page():
+    def run(sha):
+        return {"head_sha": sha, "created_at": stamp(timedelta(hours=9))}
+
+    pages = {
+        1: {"workflow_runs": [run("a")] * 100},
+        2: {"workflow_runs": [run("b")]},
+    }
+
+    def read(path):
+        return pages[int(path.rsplit("page=", 1)[1])]
+
+    assert set(waiting_shas(read) or {}) == {"a", "b"}

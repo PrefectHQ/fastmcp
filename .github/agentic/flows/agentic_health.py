@@ -355,7 +355,10 @@ def recent_runs(since: datetime) -> list[dict]:
         }
     return [
         {
-            "deployment": names.get(run.deployment_id, "unknown"),
+            # Runs with no deployment are the agent plans triage starts by API.
+            "deployment": names.get(run.deployment_id, "agent plan")
+            if run.deployment_id
+            else "agent plan",
             "state": run.state.name if run.state else None,
             "message": (run.state.message or "") if run.state else "",
         }
@@ -378,22 +381,32 @@ def workflow_runs(read: Callable[[str], object], since: datetime) -> dict:
     return found
 
 
-def waiting_shas(read: Callable[[str], object]) -> dict[str, datetime] | None:
-    """Head commits with approval-required runs, and when the first one was made."""
-    try:
-        page = read(
-            f"repos/{REPOSITORY}/actions/runs?status=action_required&per_page=100"
-        )
-    except Exception:  # a permission or network failure is itself the finding
-        return None
-    runs = page.get("workflow_runs") if isinstance(page, dict) else None
-    if runs is None:
-        return None
+def waiting_shas(
+    read: Callable[[str], object], pages: int = 10
+) -> dict[str, datetime] | None:
+    """Head commits with approval-required runs, and when the first one was made.
+
+    Held runs pile up (each push adds one per workflow), so read every page up to
+    `pages`; a head on a later page would otherwise look approved.
+    """
     found: dict[str, datetime] = {}
-    for run in runs:
-        sha, created = run.get("head_sha"), when(run.get("created_at"))
-        if sha and created and (sha not in found or created < found[sha]):
-            found[sha] = created
+    for number in range(1, pages + 1):
+        try:
+            page = read(
+                f"repos/{REPOSITORY}/actions/runs?status=action_required"
+                f"&per_page=100&page={number}"
+            )
+        except Exception:  # a permission or network failure is itself the finding
+            return None
+        runs = page.get("workflow_runs") if isinstance(page, dict) else None
+        if runs is None:
+            return None
+        for run in runs:
+            sha, created = run.get("head_sha"), when(run.get("created_at"))
+            if sha and created and (sha not in found or created < found[sha]):
+                found[sha] = created
+        if len(runs) < 100:
+            break
     return found
 
 
