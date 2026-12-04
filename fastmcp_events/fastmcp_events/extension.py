@@ -5,6 +5,7 @@ Experimental: this API may change in any release without a deprecation period.
 
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
@@ -187,7 +188,7 @@ class EventsExtension(ServerExtension):
         emit_buffer: int = 1_000,
         log: EventLog | None = None,
         webhooks: WebhookDelivery | None = None,
-        sources: bool = True,
+        sources: bool | None = None,
     ) -> None:
         """
         Args:
@@ -196,14 +197,18 @@ class EventsExtension(ServerExtension):
             push: Whether to offer `events/stream`.
             emit_buffer: How many emitted events per type the default
                 in-memory log keeps. Ignored when `log` is given.
-            log: Where emitted events are kept. Defaults to an
-                `InMemoryEventLog`; pass a `RedisEventLog` to keep them in
-                Redis, shared across replicas and restarts.
+            log: Where emitted events are kept. Defaults to a `RedisEventLog`
+                at `FASTMCP_EVENTS_REDIS_URL` when that is set, so a host can
+                point every replica at a shared log without a code change,
+                and to an `InMemoryEventLog` otherwise.
             webhooks: Offer webhook delivery (`events/subscribe`), keeping
                 subscriptions in the delivery's store.
             sources: Whether this process runs the sources with the server.
                 Set it to `False` where sources run elsewhere, with
-                `run_sources()`, against the same shared log.
+                `run_sources()` or `fastmcp experimental events sources`,
+                against the same shared log. Defaults to
+                `FASTMCP_EVENTS_SOURCES` (`false` or `0` turns it off), then
+                `True`.
         """
         from fastmcp_events.log import InMemoryEventLog
 
@@ -211,8 +216,15 @@ class EventsExtension(ServerExtension):
             raise ValueError("poll_interval_ms must not be negative")
         self._poll_interval_ms = poll_interval_ms
         self._push = push
+        if log is None and (url := os.environ.get("FASTMCP_EVENTS_REDIS_URL")):
+            from fastmcp_events.redis_log import RedisEventLog
+
+            log = RedisEventLog(url)
         self._log = log if log is not None else InMemoryEventLog(emit_buffer)
         self._webhooks = webhooks
+        if sources is None:
+            setting = os.environ.get("FASTMCP_EVENTS_SOURCES", "true")
+            sources = setting.strip().lower() not in {"false", "0", "no", "off"}
         self._run_sources = sources
         self._sources: dict[str, Source] = {}
         self._registrations: dict[str, EventRegistration] = {}
@@ -315,6 +327,11 @@ class EventsExtension(ServerExtension):
             raise TypeError(f"Source {name!r} must be an async function")
         self._sources[name] = source
         return source
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        """The names of the registered sources."""
+        return tuple(self._sources)
 
     async def run_sources(self) -> None:
         """Run every source until cancelled, outside the server's lifespan.

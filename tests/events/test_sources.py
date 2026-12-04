@@ -375,3 +375,29 @@ async def test_a_slow_lease_answer_does_not_let_two_replicas_run_a_source():
     async with client(make("a")), client(make("b")):
         await anyio.sleep(source_module._LEASE_S * 4)
     assert not overlapped
+
+
+def test_sources_and_log_default_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from fastmcp_events.log import InMemoryEventLog
+    from fastmcp_events.redis_log import RedisEventLog
+
+    monkeypatch.delenv("FASTMCP_EVENTS_REDIS_URL", raising=False)
+    monkeypatch.delenv("FASTMCP_EVENTS_SOURCES", raising=False)
+    events = EventsExtension()
+    assert isinstance(events._log, InMemoryEventLog)
+    assert events._run_sources is True
+
+    monkeypatch.setenv("FASTMCP_EVENTS_REDIS_URL", "memory://env-log")
+    monkeypatch.setenv("FASTMCP_EVENTS_SOURCES", "false")
+    events = EventsExtension()
+    assert isinstance(events._log, RedisEventLog)
+    assert events._log.url == "memory://env-log"
+    assert events._run_sources is False
+
+    # Arguments win over the environment.
+    log = InMemoryEventLog()
+    events = EventsExtension(log=log, sources=True)
+    assert events._log is log
+    assert events._run_sources is True

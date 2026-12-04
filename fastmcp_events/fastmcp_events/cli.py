@@ -8,6 +8,7 @@ import sys
 from contextlib import aclosing
 from typing import Annotated, Any, Literal
 
+import anyio
 import cyclopts
 from rich.console import Console
 
@@ -265,3 +266,48 @@ async def watch_command(
                     f"{_safe(subscription.cursor)}[/dim]",
                     highlight=False,
                 )
+
+
+@events_app.command(name="sources")
+async def sources_command(
+    server_spec: Annotated[
+        str, cyclopts.Parameter(help="Python file with the server, as file.py[:object]")
+    ],
+    *,
+    list_only: Annotated[
+        bool,
+        cyclopts.Parameter("--list", help="Print the source names and exit"),
+    ] = False,
+) -> None:
+    """Run a server's event sources without serving it.
+
+    For a host whose server replicas cannot run work between requests, such
+    as serverless functions: run this beside them, from the same code, with
+    both pointed at one shared log (`FASTMCP_EVENTS_REDIS_URL`) and the
+    replicas started with `FASTMCP_EVENTS_SOURCES=false`. With `--list`, print
+    the source names, one per line, so a host can tell whether a server needs
+    this process at all; it exits 1 when there are none.
+    """
+    from fastmcp.utilities.mcp_server_config.v1.sources.filesystem import (
+        FileSystemSource,
+    )
+    from fastmcp_events.extension import EventsExtension
+
+    server = await FileSystemSource(path=server_spec).load_server()
+    found = [
+        extension
+        for extension in getattr(server, "_extensions", {}).values()
+        if isinstance(extension, EventsExtension)
+    ]
+    names = [name for extension in found for name in extension.sources]
+    if list_only:
+        for name in names:
+            print(name)
+        sys.exit(0 if names else 1)
+    if not names:
+        _fail("The server has no event sources to run")
+    status.print(f"[dim]running sources: {', '.join(names)}[/dim]")
+    async with anyio.create_task_group() as tg:
+        for extension in found:
+            if extension.sources:
+                tg.start_soon(extension.run_sources)
