@@ -6,6 +6,16 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 3.4.13" description="December 4, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.13: Spelling Bee"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.13"
+cta="Read the release notes"
+>
+This release backports one fix to the 3.x line. Resource reads through a mount or proxy now resolve other spellings of a URI, such as `docs://reports/q%33`, to the URI the template forwards before authorization, so that resource's visibility, `auth` and `AuthMiddleware` rules apply. All 3.x users who mount or proxy servers with gated resources are encouraged to upgrade. Thanks to our 2 contributors, including 1 first-time contributor.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.7" description="December 4, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.7: Hooked on a Feeling"
