@@ -335,5 +335,13 @@ def test_unseen_backfills_outside_issues_triage_never_recorded() -> None:
         {**made(7, timedelta(days=12)), "pull_request": {}},
         made(8, timedelta(days=12), user={"type": "Bot"}),
     ]
-    found = unseen(lambda path: items, lambda n: {} if n == 2 else None, now)
+    paths = []
+
+    def pages(path: str) -> list[dict]:
+        paths.append(path)
+        return items
+
+    found = unseen(pages, lambda n: {} if n == 2 else None, now)
     assert list(found) == [1]
+    # A literal `+` in the query would decode as a space.
+    assert "since=2026-11-04T12:00:00Z" in paths[0]

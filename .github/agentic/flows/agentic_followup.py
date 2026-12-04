@@ -105,7 +105,8 @@ def unseen(
     cutoff = now - UNSEEN_WINDOW
     found = {}
     for item in pages(
-        f"repos/{REPOSITORY}/issues?state=open&since={cutoff.isoformat()}"
+        f"repos/{REPOSITORY}/issues?state=open"
+        f"&since={cutoff.strftime('%Y-%m-%dT%H:%M:%SZ')}"
         "&sort=created&direction=asc"
     ):
         if not isinstance(item, dict) or "pull_request" in item:
