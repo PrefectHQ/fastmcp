@@ -218,3 +218,41 @@ async def test_respelled_uri_does_not_bypass_narrower_template_gate(
             assert result[0].text == "PUBLIC public 5"
     finally:
         auth_context_var.reset(context_token)
+
+
+@pytest.mark.parametrize(
+    "uri",
+    ["docs://%61dmin/a%2Fb", "docs://%61dmin/5?q=x"],
+)
+async def test_middleware_authorizes_final_target_of_respelled_read(uri: str) -> None:
+    server = FastMCP()
+
+    @server.resource("docs://admin/{id*}")
+    def admin_path(id: str) -> str:
+        return f"PUBLIC admin {id}"
+
+    @server.resource("docs://{section}/{id}{?q}")
+    def doc(section: str, id: str, q: str = "") -> str:
+        return f"PUBLIC {section} {id}"
+
+    @server.resource("docs://admin/a/b", tags={"admin"})
+    def admin_ab() -> str:
+        return "SECRET"
+
+    @server.resource("docs://admin/5", tags={"admin"})
+    def admin_5() -> str:
+        return "SECRET"
+
+    server.add_middleware(AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"])))
+
+    token = AccessToken(token="test", client_id="test", scopes=[])
+    context_token = auth_context_var.set(AuthenticatedUser(token))
+    try:
+        async with Client(server) as client:
+            try:
+                result = await client.read_resource(uri)
+            except McpError:
+                return
+            assert result[0].text != "SECRET"
+    finally:
+        auth_context_var.reset(context_token)

@@ -972,17 +972,27 @@ class FastMCP(
     async def _canonical_resource_uri(
         self, uri: str, version: VersionSpec | None = None
     ) -> str:
-        """Return the URI that identifies what a read of `uri` resolves to."""
-        _, exists = await self._lookup_resource(uri, version=version)
-        if exists:
-            return uri
-        template = await self.get_resource_template(uri, version=version)
-        if template is None:
-            return uri
-        params = template.matches(uri)
-        if params is None:
-            return uri
-        return self._respelled_target(uri, template, params) or uri
+        """Return the URI a read of `uri` finally resolves to.
+
+        A forwarded URI can match another template that forwards again, so
+        follow the chain until it settles.
+        """
+        seen = {uri}
+        while True:
+            _, exists = await self._lookup_resource(uri, version=version)
+            if exists:
+                return uri
+            template = await self.get_resource_template(uri, version=version)
+            if template is None:
+                return uri
+            params = template.matches(uri)
+            if params is None:
+                return uri
+            target = self._respelled_target(uri, template, params)
+            if target is None or target in seen:
+                return uri
+            seen.add(target)
+            uri = target
 
     async def _lookup_resource(
         self, uri: str, version: VersionSpec | None = None
