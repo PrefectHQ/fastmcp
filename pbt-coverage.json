@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-03T12:42:39+00:00",
- "source_commit": "1630ebd8afba36304826be991364d91db2cad672",
+ "generated_at": "2026-12-04T06:04:48+00:00",
+ "source_commit": "f38491b2f7e4c893ccefec5d8713791abd67bbbc",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -1814,9 +1814,9 @@
    "path": "fastmcp_slim/fastmcp/resources/template.py",
    "public": true,
    "statements": 312,
-   "hit": 235,
+   "hit": 241,
    "functions": 34,
-   "functions_hit": 25,
+   "functions_hit": 26,
    "symbols": [
     {
      "name": "ResourceTemplate",
@@ -3781,16 +3781,16 @@
    "module": "fastmcp.server.server",
    "path": "fastmcp_slim/fastmcp/server/server.py",
    "public": true,
-   "statements": 625,
-   "hit": 379,
-   "functions": 81,
-   "functions_hit": 52,
+   "statements": 649,
+   "hit": 398,
+   "functions": 83,
+   "functions_hit": 54,
    "symbols": [
     {
      "name": "FastMCP",
      "kind": "class",
-     "statements": 544,
-     "hit": 327
+     "statements": 568,
+     "hit": 346
     },
     {
      "name": "create_proxy",
