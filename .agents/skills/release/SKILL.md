@@ -22,6 +22,14 @@ page and `/docs` proxy. Two hand-maintained docs files mirror every release and 
 tagged commit, so the docs PR always lands first. PyPI releases are immutable; a bad
 one gets a follow-up patch, never a re-tag.
 
+## Approvals
+
+Whenever a release needs the maintainer to act (sign off on the title and notes,
+publish a draft, approve the `pypi` deployment, merge a docs PR), send them the
+direct link to that exact item: the specific release, pull request, or Actions run,
+never a listing page such as the releases or Actions tab. Send it the moment the
+item is waiting, along with one line on what approving it does.
+
 ## Procedure
 
 1. **Preview what's in it.**
@@ -155,7 +163,10 @@ one gets a follow-up patch, never a re-tag.
 7. **Watch the fan-out.** The slim run is keyed to the tag; the others are
    `workflow_run` events on the default branch, so select them by workflow name.
    The slim run appears within a minute of the tag and waits for the maintainer to
-   approve the `pypi` deployment; the `fastmcp` run is queued the
+   approve the `pypi` deployment. As soon as it appears, send the maintainer the
+   run's own page, `https://github.com/PrefectHQ/fastmcp/actions/runs/<run id>`,
+   where the **Review deployments** button is, and nothing else for them to
+   find. The `fastmcp` run is queued the
    moment slim succeeds, so watch slim to completion first and the newest `fastmcp`
    run is the right one.
 

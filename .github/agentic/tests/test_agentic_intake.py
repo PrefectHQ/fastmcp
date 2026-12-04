@@ -269,3 +269,31 @@ def test_intake_labels_admitted_issues_before_running_them(monkeypatch):
         ("labels", True, [{"issue_number": 6796, "label": "needs:triage"}]),
         ("dispatch",),
     ]
+
+
+def test_a_burst_is_held_on_github_not_dropped(monkeypatch):
+    """Burst-guarded issues still get `needs:triage`, so follow-through picks them up."""
+    from uuid import uuid4
+
+    from flows import agentic_triage
+    from flows.agentic_backlog import Intake
+
+    calls = []
+    monkeypatch.setattr(
+        agentic_triage,
+        "admission_labels",
+        lambda numbers, *_: [
+            {"issue_number": n, "label": "needs:triage"} for n in numbers
+        ],
+    )
+    monkeypatch.setattr(
+        agentic_triage,
+        "write_labels",
+        lambda owner, scope, runtime, writes: calls.append(writes()),
+    )
+
+    agentic_triage.hold_burst(Intake(issues=[7004], sender="someone"), None, uuid4())
+
+    assert calls == [[{"issue_number": 7004, "label": "needs:triage"}]]
+    # Follow-through's re-entry carries no sender, so the burst guard never stops it.
+    assert Intake(issues=[7004]).sender is None

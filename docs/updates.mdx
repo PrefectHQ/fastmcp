@@ -6,6 +6,42 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.7" description="December 4, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.7: Hooked on a Feeling"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7"
+cta="Read the release notes"
+>
+Events can now come from streams outside the server and go out to webhooks. `@events.source` registers a long-lived listener, such as a websocket to a firehose, that the server runs once however many clients subscribe, restarts from its last saved position when it fails, and runs on one replica at a time when replicas share an event log; on hosts that can't keep work running between requests, pass `EventsExtension(sources=False)` and run them in a worker with `events.run_sources()`. A client can also subscribe with an `https` URL and a secret, and the server POSTs each event there, signed with Standard Webhooks, which works on stateless hosts. Fixes cover OAuthProxy refresh token revocation races, skills listed through a proxy, generate-cli labels, parameter names and skill names, OpenAPI schema ordering, cookies and explicit nulls, resource links in a mounted server's prompt results, literal `$ref` values in tool schema defaults, and elicitation responses, which are now sent under the schema's property names. `http_app()` now accepts `max_request_body_size`.
+
+Thanks to our 23 contributors, including 14 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 4.2.7a3" description="December 2, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.7a3: Consider the Source"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a3"
+cta="Read the release notes"
+>
+Events can now come from streams outside the server. `@events.source` registers a long-lived listener, such as a websocket to a firehose, that emits events as they arrive. The server runs one copy of it however many clients subscribe, restarts it from the position it last saved when it fails, and, when replicas share an event log, runs it on one replica at a time. On hosts that can't keep work running between requests, pass `EventsExtension(sources=False)` and run the sources in a worker with `events.run_sources()`.
+
+Thanks to our 16 contributors, including 8 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 4.2.7a2" description="November 29, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.7a2: We'll Call You"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a2"
+cta="Read the release notes"
+>
+An MCP server can now call you. `fastmcp-events` adds webhook delivery: a client hands the server an `https` URL and a secret, and the server POSTs signed events to it, retried with the same `webhook-id` until they land, so clients that can't hold a connection open still get events. Webhooks are opt-in with `EventsExtension(webhooks=WebhookDelivery(...))`; the receiver must answer a verification challenge first, and each client's subscriptions and each host's challenges are capped, so a server can't be used to flood someone else's endpoint.
+
+Thanks to our 8 contributors, including 3 first-time contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.7a1" description="November 25, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.7a1: Slashdance"
@@ -211,6 +247,16 @@ href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.1.2"
 cta="Read the release notes"
 >
 Component authorization now applies after transforms, denied resources cannot fall through matching templates, and OAuth client credentials providers support issuer binding across fresh and cached-token flows. Existing configurations remain compatible, but users of `ClientCredentialsOAuthProvider` or `PrivateKeyJWTOAuthProvider` must set `issuer` to enable this protection; upgrading alone is insufficient. Thanks to our 18 contributors, including 9 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 3.4.12" description="December 2, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.12: Old Faithful"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.12"
+cta="Read the release notes"
+>
+This release backports three fixes to the 3.x line. Tool names and descriptions are now quoted safely in generated SKILL.md files, provider `required_scopes` are kept when you pass a custom token verifier, and `OAuth` clients with a pre-registered `client_id` can pass `issuer` so their credentials are only sent to that authorization server; set `issuer` to get this protection, since upgrading alone does not turn it on. All 3.x users are encouraged to upgrade. Thanks to our 1 contributor, with no first-time contributors in this release.
 </Card>
 </Update>
 

@@ -6,9 +6,9 @@ The model's fields are the payload schema and its docstring the description.
 Its optional `for_subscription` method takes the subscription arguments as
 keyword parameters and decides, per subscription and per event, what that
 subscription receives: the event as is, a changed copy, or nothing. Events
-come from one of two sources: `EventsExtension.emit`, kept in an `EventLog`
-that poll and push read from, or a reader registered with
-`EventsExtension.reader` that reads an upstream's own history from a cursor.
+come from a reader registered with `EventsExtension.reader` that reads an
+upstream's own history from a cursor, or from an `EventLog` that poll and
+push read from, which sources and `EventsExtension.emit` append to.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, get_type_hints
+from typing import Any, Literal, get_type_hints
 
 import anyio
 from mcp.shared.exceptions import MCPError
@@ -71,7 +71,7 @@ class EventRegistration:
         )
         self.reader: EventReader | None = None
         self._hook: Callable[..., Any] | None = None
-        self._arguments: Callable[..., dict[str, Any]] = lambda **kwargs: kwargs
+        self._arguments: Callable[..., dict[str, Any]]
         hook = inspect.getattr_static(model, "for_subscription", None)
         if hook is not None:
             if not inspect.isfunction(hook):
@@ -90,11 +90,16 @@ class EventRegistration:
             self._arguments = validate_call(parameters)
             self._hook = hook
 
-    def descriptor(self, *, push: bool) -> EventType:
+    def descriptor(self, *, push: bool, webhook: bool) -> EventType:
+        delivery: list[Literal["poll", "push", "webhook"]] = ["poll"]
+        if push:
+            delivery.append("push")
+        if webhook:
+            delivery.append("webhook")
         return EventType(
             name=self.name,
             description=self.description,
-            delivery=["poll", "push"] if push else ["poll"],
+            delivery=delivery,
             input_schema=self.input_schema,
             payload_schema=self.payload_schema,
             meta=self.meta,
@@ -127,6 +132,14 @@ class EventRegistration:
 
     def arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """A subscription's arguments, validated and coerced for the hook."""
+        if self._hook is None:
+            if arguments:
+                raise MCPError(
+                    code=INVALID_PARAMS,
+                    message=f"{self.name} takes no arguments, got "
+                    + ", ".join(sorted(arguments)),
+                )
+            return {}
         try:
             return self._arguments(**arguments)
         except ValidationError as error:
