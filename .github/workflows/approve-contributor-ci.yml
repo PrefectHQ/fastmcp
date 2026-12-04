@@ -7,8 +7,9 @@ name: Approve contributor CI
 #
 # Fork PR runs get a read-only token and no secrets, so approving lets the tests
 # run and nothing more. A PR that touches `.github/` (workflows, actions, scripts
-# CI runs) still waits for a maintainer. So does a draft, and a PR whose file
-# list GitHub truncates.
+# CI runs) still waits for a maintainer. So does a PR not ready for review, one whose
+# file list GitHub truncates, one that moves while it's checked, and a head
+# commit shared by several open PRs.
 
 on:
   schedule:
@@ -49,15 +50,28 @@ jobs:
             const pulls = await github.paginate(github.rest.pulls.list, {
               owner, repo, state: 'open', per_page: 100,
             });
-            const bySha = new Map(pulls.map((pull) => [pull.head.sha, pull]));
+            // Several open PRs can share a head commit (one branch into two bases).
+            // A held run can't say which PR started it, so leave those alone.
+            const bySha = new Map();
+            for (const pull of pulls) {
+              bySha.set(pull.head.sha, [...(bySha.get(pull.head.sha) ?? []), pull]);
+            }
             const verdicts = new Map();
 
-            async function safe(pull) {
-              if (pull.draft) return 'it is a draft';
+            async function safe(pull, sha) {
+              if (pull.draft) return 'it is not ready for review';
               const files = await github.paginate(github.rest.pulls.listFiles, {
                 owner, repo, pull_number: pull.number, per_page: 100,
               });
               if (files.length >= FILE_LIMIT) return 'its file list is truncated';
+              // The file list is for whatever the PR is now. If it moved while we
+              // read it, the files may not be the held run's.
+              const { data: now } = await github.rest.pulls.get({
+                owner, repo, pull_number: pull.number,
+              });
+              if (now.head.sha !== sha || now.base.sha !== pull.base.sha) {
+                return 'it changed while being checked';
+              }
               const touched = files.find((file) =>
                 [file.filename, file.previous_filename].some(
                   (name) => typeof name === 'string' && name.startsWith('.github/'),
@@ -67,13 +81,16 @@ jobs:
             }
 
             for (const run of held) {
-              const pull = bySha.get(run.head_sha);
-              if (!pull) {
-                console.log(`Run ${run.id}: no open PR has head ${run.head_sha}; left waiting`);
+              const matches = bySha.get(run.head_sha) ?? [];
+              if (matches.length !== 1) {
+                const why = matches.length ? 'several open PRs share' : 'no open PR has';
+                console.log(`Run ${run.id}: ${why} head ${run.head_sha}; left waiting`);
                 continue;
               }
-              if (!verdicts.has(pull.number)) verdicts.set(pull.number, await safe(pull));
-              const reason = verdicts.get(pull.number);
+              const pull = matches[0];
+              const key = `${pull.number}@${run.head_sha}`;
+              if (!verdicts.has(key)) verdicts.set(key, await safe(pull, run.head_sha));
+              const reason = verdicts.get(key);
               if (reason) {
                 console.log(`Run ${run.id} (#${pull.number}): left for a maintainer because ${reason}`);
                 continue;

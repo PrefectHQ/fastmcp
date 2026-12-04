@@ -24,7 +24,7 @@ print(workflow['jobs']['approve']['steps'][0]['with']['script'])
 );
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
-async function run({ held, pulls, files }) {
+async function run({ held, pulls, files, moved = {} }) {
   const approved = [];
   const listWorkflowRunsForRepo = () => held;
   const list = () => pulls;
@@ -36,7 +36,14 @@ async function run({ held, pulls, files }) {
         listWorkflowRunsForRepo,
         approveWorkflowRun: async ({ run_id }) => approved.push(run_id),
       },
-      pulls: { list, listFiles },
+      pulls: {
+        list,
+        listFiles,
+        get: async ({ pull_number }) => {
+          const pull = pulls.find((p) => p.number === pull_number);
+          return { data: { ...pull, head: { sha: moved[pull_number] ?? pull.head.sha } } };
+        },
+      },
     },
   };
   const context = { repo: { owner: "PrefectHQ", repo: "fastmcp" } };
@@ -52,6 +59,7 @@ async function run({ held, pulls, files }) {
 const pull = (number, sha, extra = {}) => ({
   number,
   head: { sha },
+  base: { sha: "main" },
   draft: false,
   ...extra,
 });
@@ -103,4 +111,24 @@ test("leaves a PR whose file list GitHub truncated", async () => {
 
 test("does nothing when no run is waiting", async () => {
   assert.deepEqual(await run({ held: [], pulls: [], files: {} }), []);
+});
+
+test("leaves a run whose PR moved while it was checked", async () => {
+  // A force-push between reading the files and approving could hide .github/ changes.
+  const approved = await run({
+    held: [{ id: 1, head_sha: "old" }],
+    pulls: [pull(10, "old")],
+    files: { 10: [{ filename: "README.md" }] },
+    moved: { 10: "new" },
+  });
+  assert.deepEqual(approved, []);
+});
+
+test("leaves a head commit shared by several open PRs", async () => {
+  const approved = await run({
+    held: [{ id: 1, head_sha: "shared" }],
+    pulls: [pull(10, "shared"), pull(11, "shared")],
+    files: { 10: [{ filename: "a.py" }], 11: [{ filename: "a.py" }] },
+  });
+  assert.deepEqual(approved, []);
 });
