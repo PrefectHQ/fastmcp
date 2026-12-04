@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+// Execute the workflow's actual script against a fake GitHub API. Run after
+// uv sync: node --test .github/scripts/test-approve-contributor-ci.mjs
+const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const script = execFileSync(
+  "uv",
+  [
+    "run",
+    "--no-sync",
+    "python",
+    "-c",
+    `
+import yaml
+from pathlib import Path
+workflow = yaml.safe_load(Path('.github/workflows/approve-contributor-ci.yml').read_text())
+print(workflow['jobs']['approve']['steps'][0]['with']['script'])
+`,
+  ],
+  { cwd: repoRoot, encoding: "utf8" },
+);
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+
+async function run({ held, pulls, files }) {
+  const approved = [];
+  const listWorkflowRunsForRepo = () => held;
+  const list = () => pulls;
+  const listFiles = ({ pull_number }) => files[pull_number] ?? [];
+  const github = {
+    paginate: async (method, args) => method(args),
+    rest: {
+      actions: {
+        listWorkflowRunsForRepo,
+        approveWorkflowRun: async ({ run_id }) => approved.push(run_id),
+      },
+      pulls: { list, listFiles },
+    },
+  };
+  const context = { repo: { owner: "PrefectHQ", repo: "fastmcp" } };
+  const quiet = { log: () => {} };
+  await new AsyncFunction("github", "context", "console", script)(
+    github,
+    context,
+    quiet,
+  );
+  return approved;
+}
+
+const pull = (number, sha, extra = {}) => ({
+  number,
+  head: { sha },
+  draft: false,
+  ...extra,
+});
+
+test("approves held runs for a PR that leaves .github/ alone", async () => {
+  const approved = await run({
+    held: [
+      { id: 1, head_sha: "a", name: "Tests" },
+      { id: 2, head_sha: "a", name: "Run static analysis" },
+    ],
+    pulls: [pull(10, "a")],
+    files: { 10: [{ filename: "fastmcp_slim/fastmcp/server/server.py" }] },
+  });
+  assert.deepEqual(approved, [1, 2]);
+});
+
+test("leaves runs for PRs that touch .github/, drafts, and unknown heads", async () => {
+  const approved = await run({
+    held: [
+      { id: 1, head_sha: "workflow" },
+      { id: 2, head_sha: "renamed" },
+      { id: 3, head_sha: "draft" },
+      { id: 4, head_sha: "gone" },
+    ],
+    pulls: [
+      pull(10, "workflow"),
+      pull(11, "renamed"),
+      pull(12, "draft", { draft: true }),
+    ],
+    files: {
+      10: [{ filename: ".github/workflows/run-tests.yml" }],
+      // Moving a file out of .github/ is a change to .github/ too.
+      11: [{ filename: "scripts/x.sh", previous_filename: ".github/scripts/x.sh" }],
+      12: [{ filename: "README.md" }],
+    },
+  });
+  assert.deepEqual(approved, []);
+});
+
+test("leaves a PR whose file list GitHub truncated", async () => {
+  const many = Array.from({ length: 3000 }, (_, i) => ({ filename: `f${i}.py` }));
+  const approved = await run({
+    held: [{ id: 1, head_sha: "big" }],
+    pulls: [pull(10, "big")],
+    files: { 10: many },
+  });
+  assert.deepEqual(approved, []);
+});
+
+test("does nothing when no run is waiting", async () => {
+  assert.deepEqual(await run({ held: [], pulls: [], files: {} }), []);
+});

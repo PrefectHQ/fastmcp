@@ -1,0 +1,83 @@
+name: Approve contributor CI
+
+# GitHub holds CI for a first-time contributor's PR until a maintainer clicks
+# "Approve and run". Nobody was clicking, so triage reviewed PRs whose tests had
+# never run (17 open on 2026-12-04). The maintainer's standing rule (2026-12-04):
+# approve those runs automatically when the PR changes nothing under `.github/`.
+#
+# Fork PR runs get a read-only token and no secrets, so approving lets the tests
+# run and nothing more. A PR that touches `.github/` (workflows, actions, scripts
+# CI runs) still waits for a maintainer. So does a draft, and a PR whose file
+# list GitHub truncates.
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: approve-contributor-ci
+  cancel-in-progress: false
+
+jobs:
+  approve:
+    if: github.repository == 'PrefectHQ/fastmcp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Approve held runs for PRs that don't touch .github/
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            // GitHub truncates a PR's file list at 3,000 files.
+            const FILE_LIMIT = 3000;
+
+            const held = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+              owner, repo, status: 'action_required', per_page: 100,
+            });
+            if (!held.length) {
+              console.log('No runs are waiting for approval');
+              return;
+            }
+            const pulls = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', per_page: 100,
+            });
+            const bySha = new Map(pulls.map((pull) => [pull.head.sha, pull]));
+            const verdicts = new Map();
+
+            async function safe(pull) {
+              if (pull.draft) return 'it is a draft';
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner, repo, pull_number: pull.number, per_page: 100,
+              });
+              if (files.length >= FILE_LIMIT) return 'its file list is truncated';
+              const touched = files.find((file) =>
+                [file.filename, file.previous_filename].some(
+                  (name) => typeof name === 'string' && name.startsWith('.github/'),
+                ),
+              );
+              return touched ? `it changes ${touched.filename}` : null;
+            }
+
+            for (const run of held) {
+              const pull = bySha.get(run.head_sha);
+              if (!pull) {
+                console.log(`Run ${run.id}: no open PR has head ${run.head_sha}; left waiting`);
+                continue;
+              }
+              if (!verdicts.has(pull.number)) verdicts.set(pull.number, await safe(pull));
+              const reason = verdicts.get(pull.number);
+              if (reason) {
+                console.log(`Run ${run.id} (#${pull.number}): left for a maintainer because ${reason}`);
+                continue;
+              }
+              await github.rest.actions.approveWorkflowRun({ owner, repo, run_id: run.id });
+              console.log(`Run ${run.id} (#${pull.number}, ${run.name}): approved`);
+            }
