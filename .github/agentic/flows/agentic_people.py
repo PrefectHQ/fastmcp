@@ -75,7 +75,11 @@ def _hours(start: str, end: str) -> float:
     delta = datetime.fromisoformat(end.replace("Z", "+00:00")) - datetime.fromisoformat(
         start.replace("Z", "+00:00")
     )
-    return round(delta.total_seconds() / 3600, 1)
+    # A PR opened seconds before its issue rounds to -0.0. Prefect stores run
+    # parameters as JSON that comes back as 0.0, so the run's parameter digest
+    # would never match the one intake recorded, and intake would fail the item
+    # every time (#6941). Adding 0.0 turns -0.0 into 0.0.
+    return round(delta.total_seconds() / 3600, 1) + 0.0
 
 
 def people(
