@@ -96,6 +96,12 @@ jobs:
             }
 
             for (const run of held) {
+              // Only fork PR runs can be approved this way; a run held for any
+              // other reason (a same-repository branch, an environment) is not ours.
+              if (run.head_repository?.full_name === `${owner}/${repo}`) {
+                console.log(`Run ${run.id}: not from a fork; left waiting`);
+                continue;
+              }
               const matches = bySha.get(run.head_sha) ?? [];
               if (matches.length !== 1) {
                 const why = matches.length ? 'several open PRs share' : 'no open PR has';
@@ -110,6 +116,12 @@ jobs:
                 console.log(`Run ${run.id} (#${pull.number}): left for a maintainer because ${reason}`);
                 continue;
               }
-              await github.rest.actions.approveWorkflowRun({ owner, repo, run_id: run.id });
-              console.log(`Run ${run.id} (#${pull.number}, ${run.name}): approved`);
+              try {
+                await github.rest.actions.approveWorkflowRun({ owner, repo, run_id: run.id });
+                console.log(`Run ${run.id} (#${pull.number}, ${run.name}): approved`);
+              } catch (error) {
+                // One run GitHub won't approve must not stop the rest; the
+                // health check still reports the PR if its CI keeps waiting.
+                console.log(`Run ${run.id} (#${pull.number}): GitHub refused approval: ${error.message}`);
+              }
             }
