@@ -1,0 +1,115 @@
+name: Approve contributor CI
+
+# GitHub holds CI for a first-time contributor's PR until a maintainer clicks
+# "Approve and run". Nobody was clicking, so triage reviewed PRs whose tests had
+# never run (17 open on 2026-12-04). The maintainer's standing rule (2026-12-04):
+# approve those runs automatically when the PR changes nothing under `.github/`.
+#
+# Fork PR runs get a read-only token and no secrets, so approving lets the tests
+# run and nothing more. A PR that touches `.github/` (workflows, actions, scripts
+# CI runs) still waits for a maintainer. So does a PR not ready for review, one whose
+# file list GitHub truncates, one that moves while it's checked, and a head
+# commit shared by several open PRs.
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: approve-contributor-ci
+  cancel-in-progress: false
+
+jobs:
+  approve:
+    if: github.repository == 'PrefectHQ/fastmcp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Approve held runs for PRs that don't touch .github/
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            // GitHub truncates a PR's file list at 3,000 files.
+            const FILE_LIMIT = 3000;
+
+            const held = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+              owner, repo, status: 'action_required', per_page: 100,
+            });
+            if (!held.length) {
+              console.log('No runs are waiting for approval');
+              return;
+            }
+            const pulls = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', per_page: 100,
+            });
+            // Several open PRs can share a head commit (one branch into two bases).
+            // A held run can't say which PR started it, so leave those alone.
+            const bySha = new Map();
+            for (const pull of pulls) {
+              bySha.set(pull.head.sha, [...(bySha.get(pull.head.sha) ?? []), pull]);
+            }
+            const verdicts = new Map();
+
+            async function safe(pull, sha) {
+              if (pull.draft) return 'it is not ready for review';
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner, repo, pull_number: pull.number, per_page: 100,
+              });
+              if (files.length >= FILE_LIMIT) return 'its file list is truncated';
+              // The file list is for whatever the PR is now. If it moved while we
+              // read it, the files may not be the held run's.
+              const { data: now } = await github.rest.pulls.get({
+                owner, repo, pull_number: pull.number,
+              });
+              if (now.head.sha !== sha || now.base.sha !== pull.base.sha) {
+                return 'it changed while being checked';
+              }
+              const touches = (list) => list.find((file) =>
+                [file.filename, file.previous_filename].some(
+                  (name) => typeof name === 'string' && name.startsWith('.github/'),
+                ),
+              );
+              const touched = touches(files);
+              if (touched) return `it changes ${touched.filename}`;
+              // The PR's file list is against its base now. A run made before the
+              // PR was retargeted ran against the old base, so also compare the
+              // held commit itself with main and the current base: anything it
+              // carries under .github/ that they don't keeps it waiting.
+              for (const base of new Set(['main', pull.base.ref])) {
+                const { data: diff } = await github.rest.repos.compareCommitsWithBasehead({
+                  owner, repo, basehead: `${base}...${sha}`,
+                });
+                // The compare API lists at most 300 files.
+                if ((diff.files ?? []).length >= 300) return `its diff from ${base} is too large to check`;
+                const carried = touches(diff.files ?? []);
+                if (carried) return `it carries ${carried.filename} relative to ${base}`;
+              }
+              return null;
+            }
+
+            for (const run of held) {
+              const matches = bySha.get(run.head_sha) ?? [];
+              if (matches.length !== 1) {
+                const why = matches.length ? 'several open PRs share' : 'no open PR has';
+                console.log(`Run ${run.id}: ${why} head ${run.head_sha}; left waiting`);
+                continue;
+              }
+              const pull = matches[0];
+              const key = `${pull.number}@${run.head_sha}`;
+              if (!verdicts.has(key)) verdicts.set(key, await safe(pull, run.head_sha));
+              const reason = verdicts.get(key);
+              if (reason) {
+                console.log(`Run ${run.id} (#${pull.number}): left for a maintainer because ${reason}`);
+                continue;
+              }
+              await github.rest.actions.approveWorkflowRun({ owner, repo, run_id: run.id });
+              console.log(`Run ${run.id} (#${pull.number}, ${run.name}): approved`);
+            }
