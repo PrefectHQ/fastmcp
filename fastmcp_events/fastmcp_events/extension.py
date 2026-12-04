@@ -199,8 +199,9 @@ class EventsExtension(ServerExtension):
                 in-memory log keeps. Ignored when `log` is given.
             log: Where emitted events are kept. Defaults to a `RedisEventLog`
                 at `FASTMCP_EVENTS_REDIS_URL` when that is set, so a host can
-                point every replica at a shared log without a code change,
-                and to an `InMemoryEventLog` otherwise.
+                point every replica at a shared log without a code change
+                (`FASTMCP_EVENTS_REDIS_NAME` keeps servers that share one
+                Redis apart), and to an `InMemoryEventLog` otherwise.
             webhooks: Offer webhook delivery (`events/subscribe`), keeping
                 subscriptions in the delivery's store.
             sources: Whether this process runs the sources with the server.
@@ -219,7 +220,8 @@ class EventsExtension(ServerExtension):
         if log is None and (url := os.environ.get("FASTMCP_EVENTS_REDIS_URL")):
             from fastmcp_events.redis_log import RedisEventLog
 
-            log = RedisEventLog(url)
+            name = os.environ.get("FASTMCP_EVENTS_REDIS_NAME", "fastmcp-events")
+            log = RedisEventLog(url, name=name)
         self._log = log if log is not None else InMemoryEventLog(emit_buffer)
         self._webhooks = webhooks
         if sources is None:

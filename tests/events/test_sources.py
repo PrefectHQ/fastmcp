@@ -394,6 +394,11 @@ def test_sources_and_log_default_from_the_environment(
     events = EventsExtension()
     assert isinstance(events._log, RedisEventLog)
     assert events._log.url == "memory://env-log"
+    assert events._log.name == "fastmcp-events"
+    monkeypatch.setenv("FASTMCP_EVENTS_REDIS_NAME", "org-1:forge-events")
+    events = EventsExtension()
+    assert isinstance(events._log, RedisEventLog)
+    assert events._log.name == "org-1:forge-events"
     assert events._run_sources is False
 
     # Arguments win over the environment.
