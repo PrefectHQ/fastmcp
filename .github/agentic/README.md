@@ -46,6 +46,13 @@ last day, every automated write a person undid since, and every open item whose 
 running, and the `audit` agent judges each against the issue itself. Its report goes to Slack;
 it writes nothing to GitHub. The plan comes from `fastmcp_triage_config.audit`.
 
+`cloud-triage-health` (`flows/agentic_health.py`, hourly, no model) checks that nothing has
+silently stopped or dropped out of view: every scheduled job ran, no triage run failed or ended
+degraded, the issue-link gate and labelers started, every recent outside issue is labeled
+`needs:triage` or has a triage record, every hand-off has a usable next step, and no outside PR
+waits on a maintainer to approve its CI. The list is saved as the `fastmcp-triage-health`
+artifact each hour; Slack hears only when the list changes.
+
 `cloud-pr-review` (`flows/agentic_pr_review.py`) adversarially reviews each ready maintainer PR
 at its current head, which intake skips, and posts a comment-only review from the reviewer App
 whose marker names the head and base it judged. Contributor PRs keep their review from the issue
