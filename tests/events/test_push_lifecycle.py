@@ -20,6 +20,7 @@ from mcp_types import CONNECTION_CLOSED, JSONRPCNotification
 from pydantic import BaseModel
 
 from fastmcp import Client, FastMCP
+from fastmcp.client.transports import PythonStdioTransport
 from fastmcp.utilities.asgi_transport import StreamingASGITransport
 from fastmcp.utilities.tests import asgi_server
 from fastmcp_events import (
@@ -381,6 +382,33 @@ async def test_cancelling_a_subscription_while_it_waits_to_reconnect(
     assert extension._stoppers == {}
 
 
+async def test_closing_the_client_interrupts_push_reconnect_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reconnecting = anyio.Event()
+
+    def long_delay(attempt: int) -> float:
+        reconnecting.set()
+        return 30
+
+    async def drop_stream(real: SendRaw, method: str, params: Any, options: Any):
+        raise MCPError(code=CONNECTION_CLOSED, message="SSE stream ended")
+
+    monkeypatch.setattr(subscription_module, "_reconnect_delay", long_delay)
+    async with events_client(replaying_server([])) as client:
+        intercept_streams(client, monkeypatch, drop_stream)
+
+        async def consume() -> None:
+            async for _ in subscribe_events(client, "tick", delivery="push"):
+                pytest.fail("Unexpected event from a dropped stream")
+
+        with anyio.fail_after(2):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(consume)
+                await reconnecting.wait()
+                await client.close()
+
+
 async def test_a_closed_session_is_not_reconnected(
     monkeypatch: pytest.MonkeyPatch, delays: list[int]
 ) -> None:
@@ -406,8 +434,24 @@ async def test_a_closed_session_is_not_reconnected(
     assert delays == []
 
 
-async def test_closing_the_client_ends_an_active_push_subscription() -> None:
-    async with events_client(replaying_server(["a"])) as client:
+@pytest.mark.parametrize(
+    "transport",
+    [
+        "memory",
+        pytest.param(
+            "stdio", marks=[pytest.mark.client_process, pytest.mark.subprocess_heavy]
+        ),
+    ],
+)
+async def test_closing_the_client_ends_an_active_push_subscription(
+    transport: str,
+) -> None:
+    server = (
+        PythonStdioTransport(__file__)
+        if transport == "stdio"
+        else replaying_server(["a"])
+    )
+    async with Client(server, extensions=[EventsClientExtension()]) as client:
         subscription = subscribe_events(client, "tick", cursor="0", delivery="push")
         async with aclosing(aiter(subscription)) as events:
             assert (await anext(events)).event_id == "a"
@@ -526,3 +570,7 @@ async def test_frames_reach_the_stream_in_the_order_they_were_received(
     assert arrived[0] == ["active", "event", "event", "event", "heartbeat"]
     assert received == ["a", "b", "c", "d"]
     assert opened_from == ["0", "3"]
+
+
+if __name__ == "__main__":
+    replaying_server(["a"]).run(show_banner=False)

@@ -363,6 +363,9 @@ class EventSubscription:
                 with anyio.CancelScope(shield=True):
                     await driver
 
+            # An intentional close can finish the session before the request.
+            if stop_event.is_set():
+                return
             failure = driver.result()
             if failure is not None:
                 # A transport exception means the server cannot be reached,
@@ -385,9 +388,6 @@ class EventSubscription:
                 )
             else:
                 return
-            # The client can stop this session while a stream is open.
-            if stop_event.is_set():
-                return
             if getattr(session._dispatcher, "_closed", False):
                 raise reason
             # Measured to the last frame, so a stream that hung counts as dead.
@@ -408,7 +408,8 @@ class EventSubscription:
                 reconnects,
                 _MAX_RECONNECTS,
             )
-            await anyio.sleep(delay)
+            with anyio.move_on_after(delay):
+                await stop_event.wait()
 
 
 def _occurrence(frame: StreamFrame) -> EventOccurrence:
