@@ -387,7 +387,10 @@ def waiting_shas(
     """Head commits with approval-required runs, and when the first one was made.
 
     Held runs pile up (each push adds one per workflow), so read every page up to
-    `pages`; a head on a later page would otherwise look approved.
+    `pages`; a head on a later page would otherwise look approved. Only fork runs
+    count: a run whose head is this repository (a review-event workflow such as
+    "Minimize Resolved Reviews") is not the contributor's CI and nobody can
+    approve it from the fork's side.
     """
     found: dict[str, datetime] = {}
     for number in range(1, pages + 1):
@@ -402,6 +405,9 @@ def waiting_shas(
         if runs is None:
             return None
         for run in runs:
+            head = (run.get("head_repository") or {}).get("full_name")
+            if head == REPOSITORY:
+                continue
             sha, created = run.get("head_sha"), when(run.get("created_at"))
             if sha and created and (sha not in found or created < found[sha]):
                 found[sha] = created
