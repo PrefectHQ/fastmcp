@@ -54,9 +54,20 @@ async function run(job, options = {}) {
   const github = {
     rest: {
       repos: {
+        // A public repository reports "read" for everyone, so only
+        // checkCollaborator tells an org member from an outside author.
         getCollaboratorPermissionLevel: async () => ({
           data: { permission: options.maintainer ? "write" : "read" },
         }),
+        checkCollaborator: async () => {
+          if (options.collaboratorError) {
+            throw Object.assign(new Error("boom"), {
+              status: options.collaboratorError,
+            });
+          }
+          if (options.maintainer || options.member) return { status: 204 };
+          throw Object.assign(new Error("Not Found"), { status: 404 });
+        },
       },
       issues: {
         getLabel: async () => ({ data: {} }),
@@ -142,6 +153,7 @@ for (const options of [
   { assigned: true },
   { welcome: true },
   { maintainer: true },
+  { member: true },
 ]) {
   test(`eligible PR clears enforcement: ${JSON.stringify(options)}`, async () => {
     const result = await run(check, options);
@@ -150,6 +162,25 @@ for (const options of [
     assert(!result.calls.some((c) => c.name === "updatePR"));
   });
 }
+
+test("an org member's gate-closed PR reopens on its next event", async () => {
+  const result = await run(check, {
+    member: true,
+    state: "closed",
+    gated: true,
+    body: "No link",
+  });
+  assert.equal(result.failures.length, 0);
+  assert(result.calls.some((c) => c.name === "removeLabel"));
+  assert.equal(
+    result.calls.find((c) => c.name === "updatePR").args.state,
+    "open",
+  );
+});
+
+test("a failed collaborator check leaves the PR untouched", async () => {
+  await assert.rejects(run(check, { collaboratorError: 502 }), /HTTP 502/);
+});
 
 test("assignment rechecks an open PR without reopening it", async () => {
   const result = await run(assign);

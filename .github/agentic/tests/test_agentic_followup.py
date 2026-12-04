@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from flows.agentic_backlog import addressed, handoff_revision, handoffs, open_pulls
-from flows.agentic_followup import busy, owed, plan, stale
+from flows.agentic_followup import busy, owed, plan, stale, unseen
 from flows.agentic_labels import TRIAGE_LABEL, cleared_by_person, triage_labels
 
 SHA = "a" * 40
@@ -308,3 +308,40 @@ def test_plan_holds_in_flight_and_repeatedly_failing_revisions() -> None:
         (1, "intake in flight"),
         (2, "3 runs on this revision failed"),
     ]
+
+
+def test_unseen_backfills_outside_issues_triage_never_recorded() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 12, 4, 12, tzinfo=UTC)
+
+    def made(number: int, age: timedelta, **extra) -> dict:
+        return {
+            "number": number,
+            "created_at": (now - age).isoformat(),
+            "user": {"type": "User"},
+            "author_association": "NONE",
+            "labels": [],
+            **extra,
+        }
+
+    items = [
+        made(1, timedelta(days=12)),  # dropped by an outage: picked up
+        made(2, timedelta(days=12)),  # has a record
+        made(3, timedelta(days=12), labels=[{"name": TRIAGE_LABEL}]),  # owed already
+        made(4, timedelta(days=12), author_association="MEMBER"),
+        made(5, timedelta(minutes=10)),  # the issue event still has time
+        made(6, timedelta(days=45)),  # outside the window
+        {**made(7, timedelta(days=12)), "pull_request": {}},
+        made(8, timedelta(days=12), user={"type": "Bot"}),
+    ]
+    paths = []
+
+    def pages(path: str) -> list[dict]:
+        paths.append(path)
+        return items
+
+    found = unseen(pages, lambda n: {} if n == 2 else None, now)
+    assert list(found) == [1]
+    # A literal `+` in the query would decode as a space.
+    assert "since=2026-11-04T12:00:00Z" in paths[0]

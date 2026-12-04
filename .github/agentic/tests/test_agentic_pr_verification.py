@@ -528,3 +528,54 @@ def test_tracked_changes_stay_mutations_even_when_ignored_patterns_match(tmp_pat
     assert not inputs.tool_output(["kept.cache", "new.cache"])
     assert not inputs.tool_output([".venv/lib/x.pth"])
     assert not inputs.tool_output(["notignored.txt"])
+
+
+def test_base_hang_is_a_test_outcome_not_a_runner_failure(tmp_path):
+    # The hang swallows the first timeout, as Hypothesis does while shrinking, so
+    # only a timeout that ends the process can stop it.
+    repo = tmp_path / "origin"
+    repo.mkdir()
+    for args in (
+        ("init",),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.invalid"),
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname="verification-fixture"\nversion="0.1"\nrequires-python=">=3.12"\ndependencies=["pytest>=8,<10", "pytest-xdist", "pytest-timeout>=2.4"]\n[tool.pytest.ini_options]\npythonpath=["."]\ntimeout=1\n'
+    )
+    (repo / "implementation.py").write_text("rejects_cycles = False\n")
+    subprocess.run(["uv", "lock"], cwd=repo, check=True, capture_output=True)
+    base = commit(repo, "Accept cycles")
+    (repo / "implementation.py").write_text("rejects_cycles = True\n")
+    (repo / "tests").mkdir()
+    (repo / "tests/test_cycle.py").write_text(
+        "import implementation\n"
+        "def test_cycle_is_rejected():\n"
+        "    while not implementation.rejects_cycles:\n"
+        "        try:\n"
+        "            while True:\n"
+        "                pass\n"
+        "        except BaseException:\n"
+        "            pass\n"
+    )
+    head = commit(repo, "Reject cycles")
+    spec = VerificationSpec(
+        issue_number=6480,
+        pr_number=6784,
+        head_sha=head,
+        trunk_sha=base,
+        trunk_ref="main",
+        evidence_revision="c" * 64,
+    )
+    directory = tmp_path / "verification"
+    directory.mkdir()
+    result = verify(spec, directory, str(repo))
+    assert result["status"] == "verification_recorded"
+    assert result["base"]["status"] == "test_timeout"
+    assert result["base"]["seconds"] < 60
+    assert "Timeout" in result["base"]["output_tail"]
+    assert result["head"]["status"] == "passed"
+    assert result["comparison"]["base_timed_out"]
+    assert not result["comparison"]["head_timed_out"]
+    assert not result["comparison"]["fixed_tests"]

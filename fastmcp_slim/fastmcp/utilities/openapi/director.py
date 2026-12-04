@@ -24,6 +24,9 @@ _PATH_TEMPLATE_PARAM = re.compile(r"\{([^{}]+)\}")
 # RFC 6265 cookie-octets left as-is in a cookie value (`%` is not, so the
 # encoding stays unambiguous). Everything else is percent-encoded.
 _COOKIE_SAFE = "!#$&'()*+-./:<=>?@[]^_`{|}~"
+# None denotes an absent body internally. Keep an explicitly supplied JSON
+# null distinct until serialization, since httpx's json=None also means absent.
+_JSON_NULL = object()
 
 
 def _query_scalar_to_str(value: Any) -> str:
@@ -319,6 +322,8 @@ class RequestDirector:
         route: HTTPRoute,
         flat_args: dict[str, Any],
         base_url: str = "http://localhost",
+        *,
+        client_cookies: httpx2.Cookies | None = None,
     ) -> httpx2.Request:
         """
         Constructs a final httpx2.Request object, handling all OpenAPI serialization.
@@ -327,6 +332,7 @@ class RequestDirector:
             route: HTTPRoute containing OpenAPI operation details
             flat_args: Flattened arguments from LLM (may include suffixed parameters)
             base_url: Base URL for the request
+            client_cookies: Client cookies to merge with declared cookie parameters
 
         Returns:
             httpx2.Request: Properly formatted HTTP request
@@ -397,30 +403,16 @@ class RequestDirector:
             raw_content_type = next(iter(route.request_body.content_schema))
             declared_content_type = raw_content_type.split(";")[0].strip().lower()
 
-        # Cookie parameters always use the OpenAPI "form" style. Build the
-        # Cookie header directly so exploded arrays and objects can repeat
-        # names, which httpx's cookies= mapping cannot express.
-        cookie_pairs = self._serialize_cookie_params(route, cookie_params)
-        if cookie_pairs:
-            headers = dict(headers) if headers else {}
-            cookie_value = "; ".join(f"{name}={value}" for name, value in cookie_pairs)
-            existing_cookie = next(
-                (name for name in headers if name.lower() == "cookie"), None
-            )
-            if existing_cookie is None:
-                headers["Cookie"] = cookie_value
-            else:
-                existing = str(headers[existing_cookie])
-                headers[existing_cookie] = (
-                    f"{existing}; {cookie_value}" if existing else cookie_value
-                )
-
         # Step 6: Handle request body — dispatch on declared content type.
         # httpx body kwargs (json, content, data, files) are mutually exclusive
         # but all accept None, so we set exactly one and pass all to Request().
         files: list[tuple[str, Any]] | None = None
         data: dict[str, Any] | None = None
-        if body is not None:
+        if body is _JSON_NULL:
+            content = b"null"
+            headers = dict(headers) if headers else {}
+            headers["Content-Type"] = raw_content_type or "application/json"
+        elif body is not None:
             if declared_content_type == "multipart/form-data" and isinstance(
                 body, dict
             ):
@@ -512,7 +504,7 @@ class RequestDirector:
                         )
 
         # Step 7: Create httpx2.Request
-        return httpx2.Request(
+        request = httpx2.Request(
             method=method,
             url=url,
             params=params,
@@ -522,6 +514,25 @@ class RequestDirector:
             data=data,
             files=files,
         )
+
+        cookie_pairs = self._serialize_cookie_params(route, cookie_params)
+        if cookie_pairs:
+            if client_cookies and "cookie" not in request.headers:
+                # Request cookies replace only jar entries with the same name,
+                # empty domain and root path, matching httpx2.build_request.
+                names = {name for name, _ in cookie_pairs}
+                defaults = httpx2.Cookies()
+                for cookie in client_cookies.jar:
+                    if cookie.domain or cookie.path != "/" or cookie.name not in names:
+                        defaults.jar.set_cookie(cookie)
+                defaults.set_cookie_header(request)
+
+            # Exploded arrays may repeat names, which a cookie mapping loses.
+            values = [f"{name}={value}" for name, value in cookie_pairs]
+            if existing := request.headers.get("cookie"):
+                values.insert(0, existing)
+            request.headers["Cookie"] = "; ".join(values)
+        return request
 
     def _unflatten_arguments(
         self, route: HTTPRoute, flat_args: dict[str, Any]
@@ -621,6 +632,8 @@ class RequestDirector:
                     # Free-form objects, arrays, and primitives use a single
                     # argument containing the entire body.
                     body = next(iter(body_props.values()))
+                    if body is None:
+                        body = _JSON_NULL
                 else:
                     body = body_props
             else:

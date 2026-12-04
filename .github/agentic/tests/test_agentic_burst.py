@@ -50,3 +50,4 @@ def test_config_falls_back_to_defaults():
 def test_line_names_the_author_and_count():
     line = burst_line({"login": "spammer", "count": 12, "window_hours": 24})
     assert "@spammer" in line and "12 issues and PRs" in line
+    assert "needs:triage" in line

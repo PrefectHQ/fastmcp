@@ -8,8 +8,10 @@ intake, so the hand-off line went stale and the item dropped out of view (#6585)
 
 This pass runs every hour over every item triage owes a person something on:
 
-- open issues labeled `needs:triage` (a person removing the label clears it), and
-- open issues an outside contribution says it fixes.
+- open issues labeled `needs:triage` (a person removing the label clears it),
+- open issues an outside contribution says it fixes, and
+- outside issues from the last 30 days that triage has no record of at all: an
+  outage or a burst hold dropped their intake, and nothing else would retry it.
 
 For each, it compares the hand-off revision (`agentic_backlog.handoff_revision`:
 the issue and the contributions that fix it, without triage's own labels) to the
@@ -25,6 +27,7 @@ Nothing here writes to GitHub.
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 from uuid import UUID
 
@@ -44,7 +47,13 @@ from prefect.client.schemas.sorting import ArtifactSort
 from prefect.context import FlowRunContext
 from prefect.events.actions import RunDeployment
 
-from flows.agentic_backlog import addressed, handled_key, handoff_revision, open_pulls
+from flows.agentic_backlog import (
+    MAINTAINER_ASSOCIATIONS,
+    addressed,
+    handled_key,
+    handoff_revision,
+    open_pulls,
+)
 from flows.agentic_github import GitHub
 from flows.agentic_labels import TRIAGE_LABEL
 from flows.agentic_stack_runtime import secret_sync
@@ -80,6 +89,43 @@ def owed(
         ):
             issues[number] = item
     return issues
+
+
+UNSEEN_WINDOW = timedelta(days=30)
+# An issue event starts intake within minutes; give it an hour before retrying.
+UNSEEN_GRACE = timedelta(hours=1)
+
+
+def unseen(
+    pages: Callable[[str], list[dict]],
+    records: Callable[[int], dict | None],
+    now: datetime,
+) -> dict[int, dict]:
+    """Recent outside issues triage never recorded, so never put in any queue."""
+    cutoff = now - UNSEEN_WINDOW
+    found = {}
+    for item in pages(
+        f"repos/{REPOSITORY}/issues?state=open"
+        f"&since={cutoff.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        "&sort=created&direction=asc"
+    ):
+        if not isinstance(item, dict) or "pull_request" in item:
+            continue
+        created = item.get("created_at")
+        if not created:
+            continue
+        age = now - datetime.fromisoformat(created.replace("Z", "+00:00"))
+        if (
+            age > UNSEEN_WINDOW
+            or age < UNSEEN_GRACE
+            or (item.get("user") or {}).get("type") != "User"
+            or item.get("author_association") in MAINTAINER_ASSOCIATIONS
+            or TRIAGE_LABEL in {label.get("name") for label in item.get("labels") or []}
+            or records(item["number"]) is not None
+        ):
+            continue
+        found[item["number"]] = item
+    return found
 
 
 def stale(record: dict | None, revision: str, source_sha: str) -> str | None:
@@ -275,8 +321,11 @@ def follow_through(max_dispatch: int = 3) -> dict:
     pulls = open_pulls(read)
     deployment_id, pinned = intake_target()
     source_sha = pinned["runtime"]["source_sha"]
+    issues = owed(read, github.pages, pulls)
+    for number, item in unseen(github.pages, handled, datetime.now(UTC)).items():
+        issues.setdefault(number, item)
     found = plan(
-        owed(read, github.pages, pulls),
+        issues,
         pulls,
         handled,
         source_sha,
