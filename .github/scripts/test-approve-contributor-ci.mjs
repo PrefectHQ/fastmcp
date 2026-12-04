@@ -24,7 +24,7 @@ print(workflow['jobs']['approve']['steps'][0]['with']['script'])
 );
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
-async function run({ held, pulls, files, moved = {}, compare = {} }) {
+async function run({ held, pulls, files, moved = {}, compare = {}, refuse = [] }) {
   const approved = [];
   const listWorkflowRunsForRepo = () => held;
   const list = () => pulls;
@@ -34,7 +34,10 @@ async function run({ held, pulls, files, moved = {}, compare = {} }) {
     rest: {
       actions: {
         listWorkflowRunsForRepo,
-        approveWorkflowRun: async ({ run_id }) => approved.push(run_id),
+        approveWorkflowRun: async ({ run_id }) => {
+          if (refuse.includes(run_id)) throw new Error("not from a fork");
+          approved.push(run_id);
+        },
       },
       repos: {
         compareCommitsWithBasehead: async ({ basehead }) => ({
@@ -149,4 +152,18 @@ test("leaves a run that carries .github/ changes from before a retarget", async 
     compare: { "main...head": [{ filename: ".github/workflows/run-tests.yml" }] },
   });
   assert.deepEqual(approved, []);
+});
+
+test("skips same-repository runs and keeps going past a refused approval", async () => {
+  const approved = await run({
+    held: [
+      { id: 1, head_sha: "same", head_repository: { full_name: "PrefectHQ/fastmcp" } },
+      { id: 2, head_sha: "fork", head_repository: { full_name: "someone/fastmcp" } },
+      { id: 3, head_sha: "fork", head_repository: { full_name: "someone/fastmcp" } },
+    ],
+    pulls: [pull(10, "same"), pull(11, "fork")],
+    files: { 10: [{ filename: "a.py" }], 11: [{ filename: "a.py" }] },
+    refuse: [2],
+  });
+  assert.deepEqual(approved, [3]);
 });
