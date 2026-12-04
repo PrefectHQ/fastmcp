@@ -173,6 +173,7 @@ def test_deploy_registers_and_repins_both_automations(stack):
         "cloud-triage-follow-through",
         "cloud-pr-review",
         "cloud-triage-audit",
+        "cloud-triage-health",
         "contributor-vouch",
     }
     puts = sorted(state.glob("put-*.json"))
