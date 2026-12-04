@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-04T12:32:55+00:00",
- "source_commit": "f2723ad00aee286a55d2900fea6a991220447a7d",
+ "generated_at": "2026-12-04T14:56:53+00:00",
+ "source_commit": "3529e68ee58f87692c2aa5ac31f6aa21417661f7",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -460,7 +460,7 @@
    "module": "fastmcp.cli.generate",
    "path": "fastmcp_slim/fastmcp/cli/generate.py",
    "public": false,
-   "statements": 367,
+   "statements": 368,
    "hit": 0,
    "functions": 22,
    "functions_hit": 0,
@@ -1661,10 +1661,10 @@
    "module": "fastmcp.prompts.base",
    "path": "fastmcp_slim/fastmcp/prompts/base.py",
    "public": true,
-   "statements": 45,
-   "hit": 28,
-   "functions": 12,
-   "functions_hit": 10,
+   "statements": 51,
+   "hit": 34,
+   "functions": 14,
+   "functions_hit": 12,
    "symbols": [
     {
      "name": "Message",
@@ -1675,8 +1675,8 @@
     {
      "name": "Prompt",
      "kind": "class",
-     "statements": 24,
-     "hit": 12
+     "statements": 30,
+     "hit": 18
     },
     {
      "name": "PromptResult",
@@ -3623,8 +3623,8 @@
    "module": "fastmcp.server.providers.prefab_synthesis",
    "path": "fastmcp_slim/fastmcp/server/providers/prefab_synthesis.py",
    "public": false,
-   "statements": 150,
-   "hit": 25,
+   "statements": 152,
+   "hit": 26,
    "functions": 11,
    "functions_hit": 4,
    "symbols": [],
@@ -3781,16 +3781,16 @@
    "module": "fastmcp.server.server",
    "path": "fastmcp_slim/fastmcp/server/server.py",
    "public": true,
-   "statements": 649,
-   "hit": 398,
+   "statements": 650,
+   "hit": 399,
    "functions": 83,
    "functions_hit": 54,
    "symbols": [
     {
      "name": "FastMCP",
      "kind": "class",
-     "statements": 568,
-     "hit": 346
+     "statements": 569,
+     "hit": 347
     },
     {
      "name": "create_proxy",
@@ -3867,8 +3867,8 @@
    "module": "fastmcp.server.telemetry",
    "path": "fastmcp_slim/fastmcp/server/telemetry.py",
    "public": false,
-   "statements": 144,
-   "hit": 98,
+   "statements": 165,
+   "hit": 106,
    "functions": 11,
    "functions_hit": 10,
    "symbols": [],
@@ -3927,16 +3927,16 @@
    "module": "fastmcp.server.transforms.namespace",
    "path": "fastmcp_slim/fastmcp/server/transforms/namespace.py",
    "public": true,
-   "statements": 58,
-   "hit": 51,
-   "functions": 15,
-   "functions_hit": 14,
+   "statements": 62,
+   "hit": 54,
+   "functions": 16,
+   "functions_hit": 15,
    "symbols": [
     {
      "name": "Namespace",
      "kind": "class",
-     "statements": 58,
-     "hit": 51
+     "statements": 62,
+     "hit": 54
     }
    ],
    "tests": 1,
@@ -4333,9 +4333,9 @@
    "module": "fastmcp.telemetry",
    "path": "fastmcp_slim/fastmcp/telemetry.py",
    "public": true,
-   "statements": 57,
-   "hit": 24,
-   "functions": 10,
+   "statements": 59,
+   "hit": 21,
+   "functions": 11,
    "functions_hit": 5,
    "symbols": [
     {
@@ -4736,10 +4736,10 @@
    "module": "fastmcp.utilities.json_schema",
    "path": "fastmcp_slim/fastmcp/utilities/json_schema.py",
    "public": false,
-   "statements": 346,
-   "hit": 235,
-   "functions": 21,
-   "functions_hit": 18,
+   "statements": 390,
+   "hit": 248,
+   "functions": 24,
+   "functions_hit": 20,
    "symbols": [],
    "tests": 14,
    "test_ids": [
@@ -4758,7 +4758,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 638,
-   "hit": 444,
+   "hit": 441,
    "functions": 59,
    "functions_hit": 47,
    "symbols": [],
@@ -4962,8 +4962,8 @@
    "module": "fastmcp.utilities.openapi.director",
    "path": "fastmcp_slim/fastmcp/utilities/openapi/director.py",
    "public": false,
-   "statements": 373,
-   "hit": 202,
+   "statements": 384,
+   "hit": 203,
    "functions": 26,
    "functions_hit": 16,
    "symbols": [],
@@ -5073,10 +5073,10 @@
    "module": "fastmcp.utilities.prefab",
    "path": "fastmcp_slim/fastmcp/utilities/prefab.py",
    "public": false,
-   "statements": 25,
-   "hit": 9,
+   "statements": 27,
+   "hit": 11,
    "functions": 7,
-   "functions_hit": 4,
+   "functions_hit": 5,
    "symbols": [],
    "tests": 10,
    "test_ids": [
