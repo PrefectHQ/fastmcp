@@ -6,6 +6,25 @@ rss: true
 tag: NEW
 ---
 
+<Update label="v3.4.13" description="2026-12-04">
+
+**[v3.4.13: Spelling Bee](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.13)**
+
+This release backports one fix to the 3.x line. Resource reads through a mount or proxy now resolve other spellings of a URI, such as `docs://reports/q%33`, to the URI the template forwards before authorization, so that resource's visibility, `auth` and `AuthMiddleware` rules apply. All 3.x users who mount or proxy servers with gated resources are encouraged to upgrade. Thanks to our 2 contributors, including 1 first-time contributor.
+
+### Fixes 🐞
+* [3.x] Resolve respelled resource URIs to the URI a template forwards by [@zzstoatzz](https://github.com/zzstoatzz) and [@YusefSyed](https://github.com/YusefSyed) in [#7056](https://github.com/PrefectHQ/fastmcp/pull/7056)
+### Docs 📚
+* [3.x] docs: add v3.4.12 changelog entries by [@zzstoatzz](https://github.com/zzstoatzz) in [#6952](https://github.com/PrefectHQ/fastmcp/pull/6952)
+
+
+## New Contributors
+* @YusefSyed made their first contribution in [#7056](https://github.com/PrefectHQ/fastmcp/pull/7056)
+
+**Full Changelog**: [v3.4.12...v3.4.13](https://github.com/PrefectHQ/fastmcp/compare/v3.4.12...v3.4.13)
+
+</Update>
+
 <Update label="v4.2.7" description="2026-12-04">
 
 **[v4.2.7: Hooked on a Feeling](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7)**
