@@ -6,6 +6,18 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.7" description="December 4, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.7: Hooked on a Feeling"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7"
+cta="Read the release notes"
+>
+Events can now come from streams outside the server and go out to webhooks. `@events.source` registers a long-lived listener, such as a websocket to a firehose, that the server runs once however many clients subscribe, restarts from its last saved position when it fails, and runs on one replica at a time when replicas share an event log; on hosts that can't keep work running between requests, pass `EventsExtension(sources=False)` and run them in a worker with `events.run_sources()`. A client can also subscribe with an `https` URL and a secret, and the server POSTs each event there, signed with Standard Webhooks, which works on stateless hosts. Fixes cover OAuthProxy refresh token revocation races, skills listed through a proxy, generate-cli labels, parameter names and skill names, OpenAPI schema ordering, cookies and explicit nulls, resource links in a mounted server's prompt results, literal `$ref` values in tool schema defaults, and elicitation responses, which are now sent under the schema's property names. `http_app()` now accepts `max_request_body_size`.
+
+Thanks to our 23 contributors, including 14 first-time contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.7a3" description="December 2, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.7a3: Consider the Source"
