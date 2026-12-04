@@ -72,12 +72,27 @@ jobs:
               if (now.head.sha !== sha || now.base.sha !== pull.base.sha) {
                 return 'it changed while being checked';
               }
-              const touched = files.find((file) =>
+              const touches = (list) => list.find((file) =>
                 [file.filename, file.previous_filename].some(
                   (name) => typeof name === 'string' && name.startsWith('.github/'),
                 ),
               );
-              return touched ? `it changes ${touched.filename}` : null;
+              const touched = touches(files);
+              if (touched) return `it changes ${touched.filename}`;
+              // The PR's file list is against its base now. A run made before the
+              // PR was retargeted ran against the old base, so also compare the
+              // held commit itself with main and the current base: anything it
+              // carries under .github/ that they don't keeps it waiting.
+              for (const base of new Set(['main', pull.base.ref])) {
+                const { data: diff } = await github.rest.repos.compareCommitsWithBasehead({
+                  owner, repo, basehead: `${base}...${sha}`,
+                });
+                // The compare API lists at most 300 files.
+                if ((diff.files ?? []).length >= 300) return `its diff from ${base} is too large to check`;
+                const carried = touches(diff.files ?? []);
+                if (carried) return `it carries ${carried.filename} relative to ${base}`;
+              }
+              return null;
             }
 
             for (const run of held) {

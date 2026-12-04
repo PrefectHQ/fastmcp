@@ -24,7 +24,7 @@ print(workflow['jobs']['approve']['steps'][0]['with']['script'])
 );
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
-async function run({ held, pulls, files, moved = {} }) {
+async function run({ held, pulls, files, moved = {}, compare = {} }) {
   const approved = [];
   const listWorkflowRunsForRepo = () => held;
   const list = () => pulls;
@@ -35,6 +35,11 @@ async function run({ held, pulls, files, moved = {} }) {
       actions: {
         listWorkflowRunsForRepo,
         approveWorkflowRun: async ({ run_id }) => approved.push(run_id),
+      },
+      repos: {
+        compareCommitsWithBasehead: async ({ basehead }) => ({
+          data: { files: compare[basehead] ?? [] },
+        }),
       },
       pulls: {
         list,
@@ -59,7 +64,7 @@ async function run({ held, pulls, files, moved = {} }) {
 const pull = (number, sha, extra = {}) => ({
   number,
   head: { sha },
-  base: { sha: "main" },
+  base: { sha: "main", ref: "main" },
   draft: false,
   ...extra,
 });
@@ -129,6 +134,19 @@ test("leaves a head commit shared by several open PRs", async () => {
     held: [{ id: 1, head_sha: "shared" }],
     pulls: [pull(10, "shared"), pull(11, "shared")],
     files: { 10: [{ filename: "a.py" }], 11: [{ filename: "a.py" }] },
+  });
+  assert.deepEqual(approved, []);
+});
+
+test("leaves a run that carries .github/ changes from before a retarget", async () => {
+  // The PR was opened against a release branch, CI was held, then it was
+  // retargeted to main: its current file list is clean, but the held commit
+  // still carries a workflow change that main doesn't have.
+  const approved = await run({
+    held: [{ id: 1, head_sha: "head" }],
+    pulls: [pull(10, "head")],
+    files: { 10: [{ filename: "README.md" }] },
+    compare: { "main...head": [{ filename: ".github/workflows/run-tests.yml" }] },
   });
   assert.deepEqual(approved, []);
 });
