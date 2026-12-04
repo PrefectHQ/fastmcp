@@ -16,6 +16,7 @@ from flows.agentic_health import (
     stuck_handoffs,
     unapproved_ci,
     untracked_issues,
+    waiting_shas,
     workflow_starts,
 )
 
@@ -133,25 +134,49 @@ def test_stuck_handoffs_missing_or_broken_record():
     assert [p["key"] for p in found] == ["handoff-missing:1", "handoff-broken:2"]
 
 
-def test_unapproved_ci_only_outside_ready_and_waiting():
+def test_unapproved_ci_measures_the_wait_not_the_pr_age():
     def pull(number, sha, **extra):
         return {
             "number": number,
-            "created_at": stamp(timedelta(days=1)),
+            "created_at": stamp(timedelta(days=5)),
             "head": {"sha": sha},
             "user": {"type": "User"},
             "author_association": "FIRST_TIME_CONTRIBUTOR",
             **extra,
         }
 
+    waiting = {
+        "old": NOW - timedelta(hours=8),
+        "new": NOW - timedelta(hours=1),  # a fresh push on an old PR
+    }
     pulls = [
-        pull(1, "a"),
-        pull(2, "b"),  # CI already ran
-        pull(3, "a", draft=True),
-        pull(4, "a", author_association="MEMBER"),
-        pull(5, "a", created_at=stamp(timedelta(hours=1))),
+        pull(1, "old"),
+        pull(2, "new"),
+        pull(3, "ran"),  # CI already ran
+        pull(4, "old", draft=True),
+        pull(5, "old", author_association="MEMBER"),
     ]
-    assert [p["key"] for p in unapproved_ci(pulls, {"a"}, NOW)] == ["ci-unapproved:1"]
+    assert [p["key"] for p in unapproved_ci(pulls, waiting, NOW)] == ["ci-unapproved:1"]
+
+
+def test_unapproved_ci_unreadable_is_a_problem():
+    assert [p["key"] for p in unapproved_ci([], None, NOW)] == [
+        "actions-unreadable:approval-queue"
+    ]
+
+
+def test_waiting_shas_keeps_earliest_and_survives_forbidden_reads():
+    def forbidden(path):
+        raise PermissionError(path)
+
+    assert waiting_shas(forbidden) is None
+    page = {
+        "workflow_runs": [
+            {"head_sha": "a", "created_at": stamp(timedelta(hours=2))},
+            {"head_sha": "a", "created_at": stamp(timedelta(hours=9))},
+        ]
+    }
+    assert waiting_shas(lambda path: page) == {"a": NOW - timedelta(hours=9)}
 
 
 def test_changes_reports_once():

@@ -10,14 +10,14 @@ This pass runs every hour and checks the repository and the runs against what
 should be true:
 
 - every scheduled triage job ran recently;
-- no triage run failed, crashed, timed out or ended degraded in the last two hours;
+- no triage run ended failed, crashed, timed out or degraded in the last two hours;
 - the GitHub Actions that gate, label and feed the floor started, and the gate's
   hourly sweep ran;
 - every open issue from outside the maintainers opened in the last 30 days either
   carries `needs:triage` or has a triage record;
 - every issue waiting on a person has a readable next step, and none says triage's
   own record needs repair for more than a day;
-- no outside PR has waited more than six hours for a maintainer to approve its CI.
+- no outside PR's CI has waited more than six hours for a maintainer to approve it.
 
 Each failed check is a problem with a stable key. The full list is saved as the
 `fastmcp-triage-health` artifact every hour. Slack hears about it only when the set
@@ -245,26 +245,39 @@ def stuck_handoffs(
 
 
 def unapproved_ci(
-    pulls: Iterable[dict], waiting_shas: set[str], now: datetime
+    pulls: Iterable[dict], waiting: dict[str, datetime] | None, now: datetime
 ) -> list[Problem]:
-    """Outside PRs whose CI has waited too long for a maintainer to approve it."""
+    """Outside PRs whose CI has waited too long for a maintainer to approve it.
+
+    `waiting` maps a head commit to when its first approval-required run was
+    created; the wait is measured from there, not from when the PR was opened.
+    """
+    if waiting is None:
+        return [
+            {
+                "key": "actions-unreadable:approval-queue",
+                "what": "Could not read which workflow runs are waiting for approval.",
+            }
+        ]
     problems = []
     for pull in pulls:
-        opened = when(pull.get("created_at"))
         sha = (pull.get("head") or {}).get("sha")
+        since = waiting.get(sha) if sha else None
         if (
             pull.get("draft")
             or not from_outside(pull)
-            or opened is None
-            or now - opened < CI_APPROVAL_GRACE
-            or sha not in waiting_shas
+            or since is None
+            or now - since < CI_APPROVAL_GRACE
         ):
             continue
         number = pull["number"]
         problems.append(
             {
                 "key": f"ci-unapproved:{number}",
-                "what": f"PR #{number}'s tests have never run: CI is waiting for a maintainer to approve it.",
+                "what": (
+                    f"PR #{number}'s CI has waited more than {CI_APPROVAL_GRACE} "
+                    "for a maintainer to approve it."
+                ),
                 "link": f"https://github.com/{REPOSITORY}/pull/{number}",
             }
         )
@@ -319,9 +332,10 @@ def last_finished() -> dict[str, datetime | None]:
 
 
 def recent_runs(since: datetime) -> list[dict]:
+    """Runs that ended since `since`, however long ago they started."""
     with get_client(sync_client=True) as client:
         runs = client.read_flow_runs(
-            flow_run_filter=FlowRunFilter(start_time={"after_": since}), limit=200
+            flow_run_filter=FlowRunFilter(end_time={"after_": since}), limit=200
         )
         names = {
             deployment.id: deployment.name
@@ -352,10 +366,23 @@ def workflow_runs(read: Callable[[str], object], since: datetime) -> dict:
     return found
 
 
-def waiting_shas(read: Callable[[str], object]) -> set[str]:
-    page = read(f"repos/{REPOSITORY}/actions/runs?status=action_required&per_page=100")
+def waiting_shas(read: Callable[[str], object]) -> dict[str, datetime] | None:
+    """Head commits with approval-required runs, and when the first one was made."""
+    try:
+        page = read(
+            f"repos/{REPOSITORY}/actions/runs?status=action_required&per_page=100"
+        )
+    except Exception:  # a permission or network failure is itself the finding
+        return None
     runs = page.get("workflow_runs") if isinstance(page, dict) else None
-    return {run.get("head_sha") for run in runs or []}
+    if runs is None:
+        return None
+    found: dict[str, datetime] = {}
+    for run in runs:
+        sha, created = run.get("head_sha"), when(run.get("created_at"))
+        if sha and created and (sha not in found or created < found[sha]):
+            found[sha] = created
+    return found
 
 
 @flow(name="fastmcp-triage-health", timeout_seconds=600)
