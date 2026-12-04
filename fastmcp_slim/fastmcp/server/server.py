@@ -1338,25 +1338,19 @@ class FastMCP(
         )
         return resource, True
 
-    async def _concrete_uri_behind_template(
-        self,
-        uri: str,
-        template: ResourceTemplate,
-        params: dict[str, Any],
-        version: VersionSpec | None = None,
+    @staticmethod
+    def _respelled_target(
+        uri: str, template: ResourceTemplate, params: dict[str, Any]
     ) -> str | None:
-        """Return the concrete resource URI a template read of `uri` reaches.
+        """Return the URI a template read of `uri` forwards, when it differs.
 
-        A template matches some spellings of a concrete resource's URI, such as
-        `%73` for `s`, a `#fragment`, or an empty `?`, and a mount or proxy
-        forwards the decoded form. Returns that URI when it differs from `uri`
-        and a concrete resource exists there, hidden or not; otherwise `None`.
+        A template matches other spellings of a URI, such as `%73` for `s`, a
+        `#fragment`, or an empty `?`, and a mount or proxy forwards the decoded
+        form, where a concrete resource or a narrower template may answer.
+        Reads resolve that URI instead, so its visibility and auth apply.
         """
-        concrete = forward_uri(template.uri_template, params, uri)
-        if concrete == uri:
-            return None
-        _, exists = await self._lookup_resource(concrete, version=version)
-        return concrete if exists else None
+        target = forward_uri(template.uri_template, params, uri)
+        return None if target == uri else target
 
     async def _canonical_resource_uri(
         self, uri: str, version: VersionSpec | None = None
@@ -1371,10 +1365,7 @@ class FastMCP(
         params = template.matches(uri)
         if params is None:
             return uri
-        concrete = await self._concrete_uri_behind_template(
-            uri, template, params, version
-        )
-        return concrete or uri
+        return self._respelled_target(uri, template, params) or uri
 
     async def list_resource_templates(
         self, *, run_middleware: bool = True
@@ -1959,15 +1950,10 @@ class FastMCP(
                 params = template.matches(uri)
                 assert params is not None
 
-                # The template may forward this spelling to a concrete
-                # resource; read that resource instead so its visibility
-                # and auth apply.
-                concrete = await self._concrete_uri_behind_template(
-                    uri, template, params, version
-                )
-                if concrete is not None:
+                target = self._respelled_target(uri, template, params)
+                if target is not None:
                     return await self.read_resource(
-                        concrete, version=version, run_middleware=False
+                        target, version=version, run_middleware=False
                     )
                 span.set_attributes(template.get_span_attributes())
 
