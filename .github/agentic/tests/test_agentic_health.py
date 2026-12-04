@@ -212,3 +212,23 @@ def test_waiting_shas_reads_every_page():
         return pages[int(path.rsplit("page=", 1)[1])]
 
     assert set(waiting_shas(read) or {}) == {"a", "b"}
+
+
+def test_waiting_shas_ignores_runs_from_this_repository():
+    # A review-event workflow on a fork PR reports this repository as its head
+    # and stays held; the contributor's own CI already ran.
+    page = {
+        "workflow_runs": [
+            {
+                "head_sha": "a",
+                "created_at": stamp(timedelta(hours=9)),
+                "head_repository": {"full_name": "PrefectHQ/fastmcp"},
+            },
+            {
+                "head_sha": "b",
+                "created_at": stamp(timedelta(hours=8)),
+                "head_repository": {"full_name": "someone/fastmcp"},
+            },
+        ]
+    }
+    assert waiting_shas(lambda path: page) == {"b": NOW - timedelta(hours=8)}
