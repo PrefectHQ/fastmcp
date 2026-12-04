@@ -61,7 +61,7 @@ from fastmcp.prompts import Prompt
 from fastmcp.prompts.base import PromptResult
 from fastmcp.prompts.function_prompt import FunctionPrompt
 from fastmcp.resources.base import Resource, ResourceResult
-from fastmcp.resources.template import ResourceTemplate
+from fastmcp.resources.template import ResourceTemplate, expand_uri_template
 from fastmcp.server.auth import AuthCheck, AuthContext, AuthProvider, run_auth_checks
 from fastmcp.server.lifespan import Lifespan
 from fastmcp.server.low_level import LowLevelServer
@@ -955,6 +955,35 @@ class FastMCP(
         resource, _ = await self._lookup_resource(uri, version)
         return resource
 
+    @staticmethod
+    def _respelled_target(
+        uri: str, template: ResourceTemplate, params: dict[str, Any]
+    ) -> str | None:
+        """Return the URI a template read of `uri` forwards, when it differs.
+
+        A template matches other spellings of a URI, such as `%73` for `s` or
+        an empty `?`, and a mount or proxy forwards the decoded form, where a
+        concrete resource or a narrower template may answer. Reads resolve
+        that URI instead, so its visibility and auth apply.
+        """
+        target = expand_uri_template(template.uri_template, params)
+        return None if target == uri else target
+
+    async def _canonical_resource_uri(
+        self, uri: str, version: VersionSpec | None = None
+    ) -> str:
+        """Return the URI that identifies what a read of `uri` resolves to."""
+        _, exists = await self._lookup_resource(uri, version=version)
+        if exists:
+            return uri
+        template = await self.get_resource_template(uri, version=version)
+        if template is None:
+            return uri
+        params = template.matches(uri)
+        if params is None:
+            return uri
+        return self._respelled_target(uri, template, params) or uri
+
     async def _lookup_resource(
         self, uri: str, version: VersionSpec | None = None
     ) -> tuple[Resource | None, bool]:
@@ -1494,6 +1523,10 @@ class FastMCP(
 
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
             if run_middleware:
+                # Middleware authorizes by URI, so give it the URI the read
+                # will reach rather than another spelling of it.
+                if self.middleware:
+                    uri = await self._canonical_resource_uri(uri, version)
                 uri_param = AnyUrl(uri)
                 mw_context = MiddlewareContext(
                     message=mcp.types.ReadResourceRequestParams(
@@ -1586,9 +1619,17 @@ class FastMCP(
                     raise NotFoundError(
                         f"Unknown resource: {uri!r} version {version!r}"
                     )
-                span.set_attributes(template.get_span_attributes())
                 params = template.matches(uri)
                 assert params is not None
+                target = self._respelled_target(uri, template, params)
+                if target is not None:
+                    return await self.read_resource(
+                        target,
+                        version=version,
+                        run_middleware=False,
+                        task_meta=task_meta,
+                    )
+                span.set_attributes(template.get_span_attributes())
                 if task_meta is not None and task_meta.fn_key is None:
                     task_meta = replace(task_meta, fn_key=template.key)
                 try:
