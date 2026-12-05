@@ -10,6 +10,15 @@ from typing import TYPE_CHECKING, Any, Literal
 import anyio
 import uvicorn
 from mcp.server.stdio import stdio_server
+from mcp.server.connection import Connection
+from mcp.server.runner import serve_connection
+from mcp.server.stdio import stdio_server
+from mcp.server.streamable_http import EventStore
+from mcp.server.streamable_http_manager import (
+    DEFAULT_NEGOTIATED_VERSION,
+    TransportContext,
+)
+from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
 from mcp.server.streamable_http import EventStore
 from starlette.middleware import Middleware as ASGIMiddleware
 from starlette.requests import Request
@@ -242,11 +251,35 @@ class TransportMixin:
                             f"Starting MCP server {self.name!r} with transport 'stdio'{mode}"
                         )
 
-                        await self._mcp_server.run(
-                            read_stream,
-                            write_stream,
-                            self._mcp_server.create_initialization_options(),
-                        )
+                        if stateless:
+                            dispatcher: JSONRPCDispatcher[TransportContext] = (
+                                JSONRPCDispatcher(
+                                    read_stream,
+                                    write_stream,
+                                    transport_builder=lambda _md: TransportContext(
+                                        kind="stdio",
+                                        can_send_request=False,
+                                    ),
+                                )
+                            )
+                            connection = Connection.from_envelope(
+                                DEFAULT_NEGOTIATED_VERSION,
+                                None,
+                                None,
+                            )
+                            await serve_connection(
+                                self._mcp_server,
+                                dispatcher,
+                                connection=connection,
+                                lifespan_state=None,
+                                init_options=self._mcp_server.create_initialization_options(),
+                            )
+                        else:
+                            await self._mcp_server.run(
+                                read_stream,
+                                write_stream,
+                                self._mcp_server.create_initialization_options(),
+                            )
         finally:
             reset_transport(token)
 

@@ -359,7 +359,7 @@ async def run_v1_server_async(
 
     match transport:
         case "stdio":
-            await server.run_stdio_async()
+            await server.run_stdio_async(stateless=stateless)
         case "http" | "streamable-http" | None:
             if path is not None:
                 bind_kwargs["streamable_http_path"] = path
