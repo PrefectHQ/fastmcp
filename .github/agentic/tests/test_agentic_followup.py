@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from flows.agentic_backlog import addressed, handoff_revision, handoffs, open_pulls
-from flows.agentic_followup import busy, owed, plan, stale
+from flows.agentic_followup import busy, owed, plan, stale, unseen
 from flows.agentic_labels import TRIAGE_LABEL, cleared_by_person, triage_labels
 
 SHA = "a" * 40
@@ -217,6 +217,7 @@ def test_re_entry_runs_what_the_issue_automation_runs() -> None:
 
     from flows.agentic_backlog import Intake
     from flows.agentic_followup import (
+        REPAIR,
         attempts,
         busy,
         dispatch,
@@ -275,6 +276,13 @@ def test_re_entry_runs_what_the_issue_automation_runs() -> None:
         assert attempts(target, SHA)(6584, "c" * 64) == 2
         # A deploy resets the tries for the same issue revision.
         assert attempts(target, OLD_SHA)(6584, "c" * 64) == 0
+        # A repair on the same revision and code is its own run, started once.
+        repair = {**item, "why": REPAIR}
+        repaired = dispatch(target, pinned, repair)
+        assert repaired not in {first, retry}
+        assert dispatch(target, pinned, repair) == repaired
+        assert attempts(target, SHA)(6584, "c" * 64, True) == 1
+        assert attempts(target, SHA)(6584, "c" * 64) == 2
         # Scheduled runs count as in flight, so the next pass waits for them.
         assert busy(unfinished(target), []) == {6584}
 
@@ -299,7 +307,7 @@ def test_plan_holds_in_flight_and_repeatedly_failing_revisions() -> None:
         SHA,
         3,
         running={1},
-        tries=lambda number, revision: tries.get(number, 0),
+        tries=lambda number, revision, repair: tries.get(number, 0),
     )
     assert [(item["issue_number"], item["attempt"]) for item in found["dispatch"]] == [
         (3, 1)
@@ -308,3 +316,130 @@ def test_plan_holds_in_flight_and_repeatedly_failing_revisions() -> None:
         (1, "intake in flight"),
         (2, "3 runs on this revision failed"),
     ]
+
+
+def test_unseen_backfills_outside_issues_triage_never_recorded() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 12, 4, 12, tzinfo=UTC)
+
+    def made(number: int, age: timedelta, **extra) -> dict:
+        return {
+            "number": number,
+            "created_at": (now - age).isoformat(),
+            "user": {"type": "User"},
+            "author_association": "NONE",
+            "labels": [],
+            **extra,
+        }
+
+    items = [
+        made(1, timedelta(days=12)),  # dropped by an outage: picked up
+        made(2, timedelta(days=12)),  # has a record
+        made(3, timedelta(days=12), labels=[{"name": TRIAGE_LABEL}]),  # owed already
+        made(4, timedelta(days=12), author_association="MEMBER"),
+        made(5, timedelta(minutes=10)),  # the issue event still has time
+        made(6, timedelta(days=45)),  # outside the window
+        {**made(7, timedelta(days=12)), "pull_request": {}},
+        made(8, timedelta(days=12), user={"type": "Bot"}),
+    ]
+    paths = []
+
+    def pages(path: str) -> list[dict]:
+        paths.append(path)
+        return items
+
+    found = unseen(pages, lambda n: {} if n == 2 else None, now)
+    assert list(found) == [1]
+    # A literal `+` in the query would decode as a space.
+    assert "since=2026-11-04T12:00:00Z" in paths[0]
+
+
+def test_a_reviewer_repair_verdict_reruns_intake_once_per_code() -> None:
+    # #6983: the reviewer found triage's record wrong and the hand-off asked a
+    # person to repair it; nothing ever re-ran intake, so the issue sat.
+    issues = {
+        6983: issue(6983, labels=(TRIAGE_LABEL,)),
+        7: issue(7, labels=(TRIAGE_LABEL,)),
+    }
+    revisions = {n: handoff_revision(item, []) for n, item in issues.items()}
+
+    def records(number: int) -> dict:
+        return {"handoff_revision": revisions[number], "status": "triaged"}
+
+    found = plan(issues, [], records, "sha", 5, repairs=lambda n: n == 6983)
+    assert [(item["issue_number"], item["why"]) for item in found["dispatch"]] == [
+        (6983, "reviewer asked for repair")
+    ]
+
+    tried = plan(
+        issues,
+        [],
+        records,
+        "sha",
+        5,
+        tries=lambda number, revision, repair: 1 if repair else 0,
+        repairs=lambda n: n == 6983,
+    )
+    assert tried["dispatch"] == []
+    assert [item["issue_number"] for item in tried["held"]] == [6983]
+
+    # The backfill run that produced the first verdict shares the issue and code
+    # revision but isn't a repair attempt, so it doesn't use up the repair.
+    backfilled = plan(
+        issues,
+        [],
+        records,
+        "sha",
+        5,
+        tries=lambda number, revision, repair: 0 if repair else 1,
+        repairs=lambda n: n == 6983,
+    )
+    assert [item["issue_number"] for item in backfilled["dispatch"]] == [6983]
+
+
+def test_repair_runs_are_named_apart_from_follow_through_runs() -> None:
+    from flows.agentic_followup import run_name
+
+    plain = run_name(6983, "a" * 64, "b" * 40)
+    assert run_name(6983, "a" * 64, "b" * 40, repair=True) == plain + "-repair"
+
+
+def test_runs_stuck_past_any_normal_wait_are_reaped() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from prefect import flow
+    from prefect.client.orchestration import get_client
+    from prefect.states import Pending, Running
+    from prefect.testing.utilities import prefect_test_harness
+
+    from flows.agentic_followup import reap
+
+    @flow(name="stuck-stub")
+    def stuck_stub() -> None:
+        return None
+
+    with prefect_test_harness(), get_client(sync_client=True) as client:
+
+        def run_in(state) -> object:
+            run = client.create_flow_run(stuck_stub)
+            client.set_flow_run_state(run.id, state, force=True)
+            return run.id
+
+        pending = run_in(Pending())
+        running = run_in(Running())
+
+        def states() -> list[str]:
+            return [
+                client.read_flow_run(run_id).state_type.value
+                for run_id in (pending, running)
+            ]
+
+        now = datetime.now(UTC)
+        assert reap(now + timedelta(minutes=30)) == []
+        # Pending an hour means the pool never started it; Running stays its own.
+        assert len(reap(now + timedelta(minutes=90))) == 1
+        assert states() == ["CRASHED", "RUNNING"]
+        # Three hours running is past the longest flow's own timeout.
+        assert len(reap(now + timedelta(hours=4))) == 1
+        assert states() == ["CRASHED", "CRASHED"]

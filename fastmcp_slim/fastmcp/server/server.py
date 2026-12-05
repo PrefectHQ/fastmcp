@@ -82,7 +82,7 @@ from fastmcp.resources.security import (
     InheritSecurity,
     ResourceSecurity,
 )
-from fastmcp.resources.template import ResourceTemplate
+from fastmcp.resources.template import ResourceTemplate, forward_uri
 from fastmcp.server.auth import AuthCheck, AuthContext, AuthProvider, run_auth_checks
 from fastmcp.server.caching import build_cache_hints
 from fastmcp.server.completions import CompletionHandler
@@ -859,7 +859,11 @@ class FastMCP(
                 - Tools become "namespace_toolname"
                 - Resources become "protocol://namespace/path"
                 - Prompts become "namespace_promptname"
+
+        Raises:
+            ValueError: If adding the provider would create a composition cycle.
         """
+        self._check_provider_cycle(provider)
         self._validate_provider_extensions(provider)
         self._register_provider_extensions(provider)
         super().add_provider(provider, namespace=namespace)
@@ -1334,6 +1338,45 @@ class FastMCP(
         )
         return resource, True
 
+    @staticmethod
+    def _respelled_target(
+        uri: str, template: ResourceTemplate, params: dict[str, Any]
+    ) -> str | None:
+        """Return the URI a template read of `uri` forwards, when it differs.
+
+        A template matches other spellings of a URI, such as `%73` for `s`, a
+        `#fragment`, or an empty `?`, and a mount or proxy forwards the decoded
+        form, where a concrete resource or a narrower template may answer.
+        Reads resolve that URI instead, so its visibility and auth apply.
+        """
+        target = forward_uri(template.uri_template, params, uri)
+        return None if target == uri else target
+
+    async def _canonical_resource_uri(
+        self, uri: str, version: VersionSpec | None = None
+    ) -> str:
+        """Return the URI a read of `uri` finally resolves to.
+
+        A forwarded URI can match another template that forwards again, so
+        follow the chain until it settles.
+        """
+        seen = {uri}
+        while True:
+            _, exists = await self._lookup_resource(uri, version=version)
+            if exists:
+                return uri
+            template = await self.get_resource_template(uri, version=version)
+            if template is None:
+                return uri
+            params = template.matches(uri)
+            if params is None:
+                return uri
+            target = self._respelled_target(uri, template, params)
+            if target is None or target in seen:
+                return uri
+            seen.add(target)
+            uri = target
+
     async def list_resource_templates(
         self, *, run_middleware: bool = True
     ) -> Sequence[ResourceTemplate]:
@@ -1782,6 +1825,7 @@ class FastMCP(
         self, uri: str, version: VersionSpec | None = None
     ) -> None:
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
+            uri = await self._canonical_resource_uri(uri, version)
             context = MiddlewareContext(
                 message=mcp_types.ReadResourceRequestParams(
                     uri=uri, _meta=_version_request_meta(version)
@@ -1819,6 +1863,10 @@ class FastMCP(
         """
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
             if run_middleware:
+                # Middleware authorizes by URI, so give it the URI the read
+                # will reach rather than another spelling of it.
+                if self.middleware:
+                    uri = await self._canonical_resource_uri(str(uri), version)
                 mw_context = MiddlewareContext(
                     message=mcp_types.ReadResourceRequestParams(
                         uri=str(uri),
@@ -1909,9 +1957,15 @@ class FastMCP(
                     raise NotFoundError(
                         f"Unknown resource: {uri!r} version {version!r}"
                     )
-                span.set_attributes(template.get_span_attributes())
                 params = template.matches(uri)
                 assert params is not None
+
+                target = self._respelled_target(uri, template, params)
+                if target is not None:
+                    return await self.read_resource(
+                        target, version=version, run_middleware=False
+                    )
+                span.set_attributes(template.get_span_attributes())
 
                 # Path-security screening: reject traversal / absolute-path /
                 # null-byte payloads in extracted parameter values BEFORE the
@@ -2030,7 +2084,8 @@ class FastMCP(
                     raise NotFoundError(f"Unknown prompt: {name!r}")
                 span.set_attributes(prompt.get_span_attributes())
                 try:
-                    return await prompt._render(arguments)
+                    result = await prompt._render(arguments)
+                    return prompt._apply_result_transforms(result)
                 except FastMCPError as e:
                     logger.log(
                         e.log_level, f"Error rendering prompt {name!r}", exc_info=True
@@ -2671,6 +2726,9 @@ class FastMCP(
             tool_names: Optional mapping of original tool names to custom names. Use this
                 to override namespaced names. Keys are the original tool names from the
                 mounted server.
+
+        Raises:
+            ValueError: If mounting the server would create a composition cycle.
         """
         from fastmcp.server.providers.fastmcp_provider import FastMCPProvider
 

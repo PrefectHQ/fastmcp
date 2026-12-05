@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -130,6 +131,9 @@ def merge_base(directory: Path, env: dict[str, str], head: str, trunk: str) -> s
     return result["output_tail"].strip()
 
 
+TIMEOUT_BANNER = re.compile(r"^\+{3,} Timeout \+{3,}$", re.MULTILINE)
+
+
 def pytest_result(command: dict, report: Path) -> dict:
     result = {
         **command,
@@ -139,6 +143,14 @@ def pytest_result(command: dict, report: Path) -> dict:
     }
     if command["timed_out"]:
         result["reason"] = "Pytest timed out"
+        return result
+    # pytest-timeout's thread method prints this banner and the hung stack, then
+    # exits without a report. A test that hangs is a test outcome, not a runner fault.
+    if TIMEOUT_BANNER.search(command["output_tail"]):
+        result["status"] = "test_timeout"
+        result["reason"] = (
+            "A test exceeded the per-test timeout; output_tail holds its stack"
+        )
         return result
     if command["returncode"] not in {0, 1, 2}:
         result["reason"] = f"Pytest exited with code {command['returncode']}"
@@ -239,6 +251,10 @@ def run_tests(
             "0",
             "-o",
             f"cache_dir={stage_cache}",
+            # The signal method fires once per test, so a hang that Hypothesis
+            # retries while shrinking outlives it; the thread method always stops it.
+            "-o",
+            "timeout_method=thread",
             f"--junitxml={report}",
             *paths,
         ],
@@ -265,6 +281,18 @@ def run_tests(
 
 
 def outcomes(base: dict, head: dict) -> dict:
+    if "test_timeout" in {base["status"], head["status"]} and {
+        base["status"],
+        head["status"],
+    } <= {"passed", "test_failure", "test_timeout"}:
+        return {
+            "fixed_tests": [],
+            "regressed_tests": [],
+            "unmatched_tests": [],
+            "base_timed_out": base["status"] == "test_timeout",
+            "head_timed_out": head["status"] == "test_timeout",
+            "interpretation": "A run that hit the per-test timeout hangs on these tests; compare its stack in output_tail with the other run. Test transitions are evidence for review, not proof of the contract or merge readiness.",
+        }
     if base["status"] not in {"passed", "test_failure"} or head["status"] not in {
         "passed",
         "test_failure",

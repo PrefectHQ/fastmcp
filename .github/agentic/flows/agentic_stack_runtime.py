@@ -345,9 +345,15 @@ def judge(
             plan.flow_id, plan.version_id, parameters
         ):
             candidate = api("GET", f"/flow_runs/{candidate_id}/execution-plan")
-            if candidate["status"] != "completed" or candidate["snapshot"][
-                "execution_plan_version_id"
-            ] != str(plan.version_id):
+            if (
+                candidate["status"] != "completed"
+                or candidate["snapshot"]["execution_plan_version_id"]
+                != str(plan.version_id)
+                or any(
+                    output["output"] == "result" and output["status"] != "available"
+                    for output in candidate.get("outputs", [])
+                )
+            ):
                 continue
             output = api(
                 "GET", f"/flow_runs/{candidate_id}/execution-plan/outputs/result"
@@ -411,11 +417,14 @@ def judge(
             "cancelled",
             "blocked",
         }
-        waiting_for_result = observation["status"] == "completed" and any(
-            output["output"] == "result" and output["status"] == "waiting"
+        # A completed run can still be materializing its result output, and
+        # Cloud reports that with more than one status ("waiting", "pending").
+        # Wait for the one status that means the output can be read.
+        result_unready = observation["status"] == "completed" and any(
+            output["output"] == "result" and output["status"] != "available"
             for output in observation.get("outputs", [])
         )
-        if terminal and not waiting_for_result:
+        if terminal and not result_unready:
             break
         time.sleep(5)
     if observation["status"] != "completed":

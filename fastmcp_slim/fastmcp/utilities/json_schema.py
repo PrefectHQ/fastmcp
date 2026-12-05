@@ -340,6 +340,73 @@ def _needs_ref_merge(schema: dict[str, Any]) -> bool:
     return False
 
 
+def _has_literal_ref(schema: dict[str, Any]) -> bool:
+    """Check whether literal data, such as a `default`, contains a `$ref` key."""
+    stack: list[tuple[Any, bool]] = [(schema, False)]
+    while stack:
+        node, literal = stack.pop()
+        if isinstance(node, list):
+            stack.extend((item, literal) for item in node)
+        elif isinstance(node, dict):
+            if literal and isinstance(node.get("$ref"), str):
+                return True
+            for key, value in node.items():
+                if (
+                    not literal
+                    and key in _SUBSCHEMA_MAP_KEYS
+                    and isinstance(value, dict)
+                ):
+                    value = list(value.values())
+                stack.append((value, literal or key in _LITERAL_KEYWORDS))
+    return False
+
+
+_HIDDEN_REF_KEY = "\x00fastmcp-literal-$ref"
+
+
+def _rename_ref_keys(
+    node: Any, old: str, new: str, *, literal_only: bool
+) -> tuple[Any, bool]:
+    """Copy *node*, renaming `old` keys to `new`, only inside literal data if `literal_only`.
+
+    Also returns whether a key was renamed outside literal data.
+    """
+    root: list[Any] = [None]
+    renamed_in_schema = False
+    stack: list[tuple[Any, bool, Any, Any]] = [(node, False, root, 0)]
+    while stack:
+        value, literal, parent, slot = stack.pop()
+        if isinstance(value, list):
+            items: list[Any] = [None] * len(value)
+            parent[slot] = items
+            stack.extend((item, literal, items, i) for i, item in enumerate(value))
+        elif isinstance(value, dict):
+            result: dict[str, Any] = {}
+            parent[slot] = result
+            for key, child in value.items():
+                if key == old and (literal or not literal_only):
+                    key = new
+                    renamed_in_schema = renamed_in_schema or not literal
+                result[key] = None
+                if (
+                    not literal
+                    and key in _SUBSCHEMA_MAP_KEYS
+                    and isinstance(child, dict)
+                ):
+                    subschemas = dict.fromkeys(child)
+                    result[key] = subschemas
+                    stack.extend(
+                        (sub, False, subschemas, name) for name, sub in child.items()
+                    )
+                else:
+                    stack.append(
+                        (child, literal or key in _LITERAL_KEYWORDS, result, key)
+                    )
+        else:
+            parent[slot] = value
+    return root[0], renamed_in_schema
+
+
 def dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
     """Resolve all $ref references in a JSON schema by inlining definitions.
 
@@ -374,6 +441,26 @@ def dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         >>> resolved = dereference_refs(schema)
         >>> # Result: {"properties": {"cat": {"enum": ["a", "b"], "type": "string", "default": "a"}}}
     """
+    # Both the remote $ref strip and jsonref would rewrite a literal $ref, so
+    # hide those keys while the schema is processed and put them back after.
+    if _has_literal_ref(schema):
+        hidden, _ = _rename_ref_keys(schema, "$ref", _HIDDEN_REF_KEY, literal_only=True)
+        result, leaked = _rename_ref_keys(
+            _dereference_refs(hidden), _HIDDEN_REF_KEY, "$ref", literal_only=False
+        )
+        if leaked:
+            # A reference into literal data copied a hidden key into a schema.
+            result, _ = _rename_ref_keys(
+                resolve_root_ref(_strip_remote_refs(hidden)),
+                _HIDDEN_REF_KEY,
+                "$ref",
+                literal_only=False,
+            )
+        return result
+    return _dereference_refs(schema)
+
+
+def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
     # Strip any remote $ref values before processing to prevent SSRF / LFI.
     schema = _strip_remote_refs(schema)
 
