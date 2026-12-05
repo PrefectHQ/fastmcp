@@ -217,6 +217,7 @@ def test_re_entry_runs_what_the_issue_automation_runs() -> None:
 
     from flows.agentic_backlog import Intake
     from flows.agentic_followup import (
+        REPAIR,
         attempts,
         busy,
         dispatch,
@@ -275,6 +276,13 @@ def test_re_entry_runs_what_the_issue_automation_runs() -> None:
         assert attempts(target, SHA)(6584, "c" * 64) == 2
         # A deploy resets the tries for the same issue revision.
         assert attempts(target, OLD_SHA)(6584, "c" * 64) == 0
+        # A repair on the same revision and code is its own run, started once.
+        repair = {**item, "why": REPAIR}
+        repaired = dispatch(target, pinned, repair)
+        assert repaired not in {first, retry}
+        assert dispatch(target, pinned, repair) == repaired
+        assert attempts(target, SHA)(6584, "c" * 64, True) == 1
+        assert attempts(target, SHA)(6584, "c" * 64) == 2
         # Scheduled runs count as in flight, so the next pass waits for them.
         assert busy(unfinished(target), []) == {6584}
 

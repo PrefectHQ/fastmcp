@@ -330,6 +330,7 @@ def attempts(deployment_id: UUID, source_sha: str) -> Callable[[int, str, bool],
 
 def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
     number = item["issue_number"]
+    repair = item.get("why") == REPAIR
     with get_client(sync_client=True) as client:
         deployment = client.read_deployment(deployment_id)
         if deployment.name != INTAKE_DEPLOYMENT:
@@ -340,7 +341,7 @@ def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
                 number,
                 item["revision"],
                 pinned["runtime"]["source_sha"],
-                item.get("why") == REPAIR,
+                repair,
             ),
             parameters={
                 **pinned,
@@ -361,6 +362,7 @@ def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
             idempotency_key=(
                 f"fastmcp-follow-through-{number}-{item['revision'][:24]}"
                 f"-{pinned['runtime']['source_sha'][:8]}-{item.get('attempt', 0)}"
+                + ("-repair" if repair else "")
             ),
         )
     return run.id
