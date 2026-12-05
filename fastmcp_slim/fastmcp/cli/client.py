@@ -56,6 +56,17 @@ _JSON_SCHEMA_TYPE_MAP: dict[str, str] = {
 }
 
 
+def _split_file_object(spec: str) -> tuple[str, str] | None:
+    """Split ``file.py:object`` into its path and object name.
+
+    Splitting at the last colon keeps a Windows drive colon in the path.
+    """
+    file_part, sep, obj = spec.rpartition(":")
+    if sep and obj.isidentifier() and file_part.endswith(".py"):
+        return file_part, obj
+    return None
+
+
 def resolve_server_spec(
     server_spec: str | None,
     *,
@@ -110,11 +121,9 @@ def resolve_server_spec(
             return StreamableHttpTransport(spec)
         return spec
 
-    # 2. File path (must be a file, not a directory). ``file.py:object`` names
-    # the server object; splitting at the last colon leaves a Windows drive
-    # colon in the path.
-    file_part, sep, obj = spec.rpartition(":")
-    if sep and obj.isidentifier() and file_part.endswith(".py"):
+    # 2. File path (must be a file, not a directory), or ``file.py:object``.
+    if file_object := _split_file_object(spec):
+        file_part, obj = file_object
         return StdioTransport(
             command="fastmcp",
             args=["run", f"{Path(file_part).resolve()}:{obj}", "--no-banner"],
@@ -870,6 +879,7 @@ async def list_command(
     Examples:
         fastmcp list http://localhost:8000/mcp
         fastmcp list server.py
+        fastmcp list server.py:my_server
         fastmcp list mcp.json --json
         fastmcp list --command 'npx -y @mcp/server' --resources
         fastmcp list server.py --skills
@@ -1066,6 +1076,7 @@ async def call_command(
     Examples:
         ```
         fastmcp call server.py greet name=World
+        fastmcp call server.py:my_server greet name=World
         fastmcp call server.py resource://docs/readme
         fastmcp call server.py analyze --prompt data='[1,2,3]'
         fastmcp call http://server/mcp create --input-json '{"tags": ["a","b"]}'
