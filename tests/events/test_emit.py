@@ -10,7 +10,7 @@ import anyio
 import pytest
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, RootModel, model_serializer
 
 from fastmcp import Client, FastMCP
 from fastmcp_events import (
@@ -361,3 +361,81 @@ async def test_an_inherited_for_subscription_is_the_hook():
         (listed,) = await list_events(c)
     assert listed.input_schema is not None
     assert set(listed.input_schema["properties"]) == {"redact"}
+
+
+async def test_emit_rejects_non_object_root_model_and_preserves_replay():
+    server = FastMCP("batches")
+    events = EventsExtension()
+    server.add_extension(events)
+
+    @events.event("batch.ready")
+    class Batch(RootModel[list[int]]):
+        pass
+
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "batch.ready")
+        with pytest.raises(ValueError, match="JSON object"):
+            await events.emit(Batch([1, 2]))
+        batch = await poll_events_mcp(c, "batch.ready", cursor=start.cursor)
+
+    assert batch.events == []
+
+
+async def test_emit_rejects_scalar_model_serializer_and_preserves_replay():
+    server = FastMCP("pings")
+    events = EventsExtension()
+    server.add_extension(events)
+
+    @events.event("ping.scalar")
+    class ScalarPing(BaseModel):
+        value: str
+
+        @model_serializer
+        def _serialize(self) -> str:
+            return self.value
+
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "ping.scalar")
+        with pytest.raises(ValueError, match="JSON object"):
+            await events.emit(ScalarPing(value="pong"))
+        batch = await poll_events_mcp(c, "ping.scalar", cursor=start.cursor)
+
+    assert batch.events == []
+
+
+async def test_emit_allows_object_root_model_and_object_serializer():
+    server = FastMCP("objects")
+    events = EventsExtension()
+    server.add_extension(events)
+
+    @events.event("kv.updated")
+    class KVUpdate(RootModel[dict[str, int]]):
+        pass
+
+    @events.event("conditional.item")
+    class ConditionalItem(BaseModel):
+        valid: bool
+        count: int
+
+        @model_serializer
+        def _serialize(self) -> dict[str, int] | list[int]:
+            if not self.valid:
+                return [self.count]
+            return {"count": self.count}
+
+    async with client(server) as c:
+        kv_start = await poll_events_mcp(c, "kv.updated")
+        cond_start = await poll_events_mcp(c, "conditional.item")
+
+        await events.emit(KVUpdate({"a": 1}), event_id="kv1")
+        with pytest.raises(ValueError, match="JSON object"):
+            await events.emit(ConditionalItem(valid=False, count=1), event_id="c1")
+        await events.emit(ConditionalItem(valid=True, count=2), event_id="c2")
+
+        kv_batch = await poll_events_mcp(c, "kv.updated", cursor=kv_start.cursor)
+        cond_batch = await poll_events_mcp(
+            c, "conditional.item", cursor=cond_start.cursor
+        )
+
+    assert [e.data for e in kv_batch.events] == [{"a": 1}]
+    assert [e.data for e in cond_batch.events] == [{"count": 2}]
