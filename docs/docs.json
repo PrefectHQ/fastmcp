@@ -561,6 +561,62 @@
     {
       "source": "/servers/transforms/namespacing",
       "destination": "/servers/transforms/transforms"
+    },
+    {
+      "source": "/deployment/asgi",
+      "destination": "/deployment/http"
+    },
+    {
+      "source": "/servers/fastmcp",
+      "destination": "/servers/server"
+    },
+    {
+      "source": "/servers/auth/bearer",
+      "destination": "/servers/auth/token-verification"
+    },
+    {
+      "source": "/servers/openapi",
+      "destination": "/integrations/openapi"
+    },
+    {
+      "source": "/patterns/openapi",
+      "destination": "/integrations/openapi"
+    },
+    {
+      "source": "/patterns/fastapi",
+      "destination": "/integrations/fastapi"
+    },
+    {
+      "source": "/patterns/http-requests",
+      "destination": "/servers/dependency-injection"
+    },
+    {
+      "source": "/deployment/self-hosted",
+      "destination": "/deployment/http"
+    },
+    {
+      "source": "/servers/dependencies",
+      "destination": "/servers/dependency-injection"
+    },
+    {
+      "source": "/servers/mount",
+      "destination": "/servers/composition"
+    },
+    {
+      "source": "/servers/transport",
+      "destination": "/deployment/running-server"
+    },
+    {
+      "source": "/servers/transports",
+      "destination": "/deployment/running-server"
+    },
+    {
+      "source": "/deployment/authentication",
+      "destination": "/servers/auth/authentication"
+    },
+    {
+      "source": "/quickstart",
+      "destination": "/getting-started/quickstart"
     }
   ],
   "search": {
