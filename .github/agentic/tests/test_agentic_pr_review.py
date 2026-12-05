@@ -78,6 +78,10 @@ def test_config_reads_plan_and_app():
         ({"state": "closed"}, "closed"),
         ({"draft": True}, "draft"),
         ({"title": "[DNM] Fix teardown"}, "held"),
+        ({"labels": [{"name": "do-not-merge"}]}, "held"),
+        # Only the title and labels hold a PR: prose in the body is not a marker.
+        ({"body": "Iterate while the PR is a draft."}, None),
+        ({"body": "DNM until the docs land"}, None),
         ({"user": {"login": "renovate[bot]", "type": "Bot"}}, "bot author"),
         ({"base": {"sha": BASE, "ref": "release/3.x"}}, "not based on main"),
         (
@@ -142,3 +146,30 @@ def test_role_is_standalone_and_its_plan_is_built():
     assert "pull/NUMBER/head" in node["objective"]
     skills = json.loads((WORKFLOWS / "stack-skills.json").read_text())
     assert ".agents/skills/adversarial-review/SKILL.md" in skills["roles"]["pr_review"]
+
+
+class Comments:
+    def __init__(self, comments: list[dict]):
+        self.comments = comments
+        self.posted: list[dict] = []
+
+    def pages(self, path: str) -> list[dict]:
+        assert path.endswith("/issues/7/comments")
+        return self.comments
+
+    def request(self, path: str, body: dict | None = None, *, method=None):
+        assert method == "POST" and path.endswith("/issues/7/comments")
+        assert body is not None
+        self.posted.append(body)
+        return {"id": 1}
+
+
+def test_held_pr_gets_one_note():
+    bot = "fastmcp-triage-reviewer[bot]"
+    github = Comments([{"user": {"login": "someone"}, "body": pr_review.SKIP_NOTE}])
+    assert pr_review.note_held(github, 7, bot)
+    assert github.posted[0]["body"].startswith(pr_review.SKIP_NOTE)
+    assert "do-not-merge" in github.posted[0]["body"]
+    github.comments.append({"user": {"login": bot}, "body": github.posted[0]["body"]})
+    assert not pr_review.note_held(github, 7, bot)
+    assert len(github.posted) == 1

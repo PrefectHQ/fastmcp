@@ -58,16 +58,27 @@ def review_config(config: object) -> PrReviewConfig | None:
     return PrReviewConfig.model_validate(raw) if isinstance(raw, dict) else None
 
 
+SKIP_NOTE = "<!-- fastmcp-triage-review-skipped:v1 -->"
+
+
+def held(pr: dict) -> bool:
+    """Whether the title or a label marks this PR do-not-merge.
+
+    The body is left out: a description that explains drafts or the MCP draft
+    spec is not a hold, and matching it skipped reviews nobody asked to skip.
+    """
+    return bool(
+        HOLD.search("\n".join([pr["title"], *[x["name"] for x in pr["labels"]]]))
+    )
+
+
 def skip_reason(pr: dict) -> str | None:
     """Why this PR gets no review right now, or None to review it."""
-    text = "\n".join(
-        [pr["title"], pr.get("body") or "", *[x["name"] for x in pr["labels"]]]
-    )
     if pr["state"] != "open" or pr.get("merged"):
         return "closed"
     if pr["draft"]:
         return "draft"
-    if HOLD.search(text):
+    if held(pr):
         return "held"
     if pr["base"].get("ref") != "main":
         # Maintenance and stacked bases may predate the reviewer's skills.
@@ -88,6 +99,27 @@ def reviewed_at(github: GitHub, number: int, reviewer: str) -> str | None:
     ]
     latest = max(reviews, key=lambda review: review["id"], default=None)
     return latest.get("commit_id") if latest else None
+
+
+def note_held(github: GitHub, number: int, reviewer: str) -> bool:
+    """Say once on the PR that it was skipped as held, so the wait is visible."""
+    path = f"repos/{REPOSITORY}/issues/{number}/comments"
+    if any(
+        comment.get("user", {}).get("login") == reviewer
+        and (comment.get("body") or "").startswith(SKIP_NOTE)
+        for comment in github.pages(path)
+    ):
+        return False
+    github.request(
+        path,
+        {
+            "body": SKIP_NOTE + "\n\nThe FastMCP triage reviewer bot didn't review "
+            "this PR because its title or labels mark it do-not-merge. Remove the "
+            "marker to get a review; merging waits for one."
+        },
+        method="POST",
+    )
+    return True
 
 
 def pr_context(github: GitHub, pr: dict) -> dict:
@@ -142,7 +174,8 @@ def pr_review(number: int) -> dict:
             pr = github.request(f"repos/{REPOSITORY}/pulls/{number}")
             assert isinstance(pr, dict)
             if why := skip_reason(pr):
-                return {"reviewed": False, "why": why}
+                noted = why == "held" and note_held(github, number, reviewer)
+                return {"reviewed": False, "why": why, "noted": noted}
             head, base = pr["head"]["sha"], pr["base"]["sha"]
             if reviewed_at(github, number, reviewer) == head:
                 return {"reviewed": False, "why": "head already reviewed"}
@@ -170,6 +203,7 @@ def pr_review(number: int) -> dict:
                     reviewer,
                     review_text(number, head, base, result),
                     guard,
+                    held=held,
                 )
             except EvidenceChanged as error:
                 # A new head gets its own run from its synchronize event.

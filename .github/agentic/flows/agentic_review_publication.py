@@ -104,6 +104,7 @@ def post_review(
     guard: Callable[[], None],
     *,
     allow_draft: bool = False,
+    held: Callable[[dict], bool] | None = None,
 ) -> dict:
     if number < 1 or not all(
         re.fullmatch(r"[a-f0-9]{40}", x) for x in (head, baseline)
@@ -127,7 +128,7 @@ def post_review(
             pr["state"] != "open"
             or pr.get("merged")
             or (pr["draft"] and not allow_draft)
-            or HOLD.search(text)
+            or (held(pr) if held else HOLD.search(text))
         ):
             raise EvidenceChanged("PR is closed, draft or explicitly held")
         if pr["user"]["login"] == reviewer:
