@@ -267,7 +267,13 @@ class Provider:
                 return tool
         return None
 
-    async def get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+    async def get_tool_by_hash(
+        self,
+        tool_hash: str,
+        tool_name: str,
+        *,
+        version: VersionSpec | None = None,
+    ) -> Tool | None:
         """Get an app-visible tool by its identity hash, through `get_tool()`.
 
         The identity hash survives renaming, so `_get_tool_by_hash()` finds
@@ -294,7 +300,7 @@ class Provider:
         Returns:
             The tool if found and not hidden (may be marked disabled), else None.
         """
-        found = await self._get_tool_by_hash(tool_hash, tool_name)
+        found = await self._get_tool_by_hash(tool_hash, tool_name, version=version)
         if found is None:
             return None
         name = (
@@ -308,7 +314,7 @@ class Provider:
         state = _HashedLookup(provider=self, tool=found)
         token = _hashed_lookup.set(state)
         try:
-            tool = await self.get_tool(name)
+            tool = await self.get_tool(name, version=version)
         finally:
             state.active = False
             _hashed_lookup.reset(token)
@@ -329,7 +335,13 @@ class Provider:
         """
         return tool
 
-    async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+    async def _get_tool_by_hash(
+        self,
+        tool_hash: str,
+        tool_name: str,
+        *,
+        version: VersionSpec | None = None,
+    ) -> Tool | None:
         """Look up an app-visible tool by its identity hash, before transforms.
 
         Matches on ``meta["fastmcp"]["tool_hash"]`` and requires ``"app"`` in
@@ -337,7 +349,7 @@ class Provider:
         via `_get_tool()`. Providers whose tools can be renamed beneath them
         override this to search by identity instead.
         """
-        tool = await self._get_tool(tool_name)
+        tool = await self._get_tool(tool_name, version=version)
         if tool is not None and is_app_tool_with_identity(tool, tool_hash):
             return tool
         return None

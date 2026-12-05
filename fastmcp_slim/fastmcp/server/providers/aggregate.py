@@ -369,7 +369,13 @@ class AggregateProvider(Provider):
                 return r
         return None
 
-    async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+    async def _get_tool_by_hash(
+        self,
+        tool_hash: str,
+        tool_name: str,
+        *,
+        version: VersionSpec | None = None,
+    ) -> Tool | None:
         """Query all child providers for a tool matching a hash.
 
         Each child applies its own transforms, so a child that hides the tool
@@ -387,7 +393,10 @@ class AggregateProvider(Provider):
         it looking for a missing registration instead of a duplicate one.
         """
         results = await gather(
-            (p.get_tool_by_hash(tool_hash, tool_name) for p in self.providers),
+            (
+                p.get_tool_by_hash(tool_hash, tool_name, version=version)
+                for p in self.providers
+            ),
             return_exceptions=True,
         )
         matches: list[Tool] = []

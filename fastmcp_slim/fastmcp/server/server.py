@@ -1747,7 +1747,9 @@ class FastMCP(
                     hashed = parse_hashed_backend_name(name)
                     if hashed is not None:
                         digest, local_name = hashed
-                        tool = await self.get_tool_by_hash(digest, local_name)
+                        tool = await self.get_tool_by_hash(
+                            digest, local_name, version=version
+                        )
 
                 if tool is None:
                     raise NotFoundError(f"Unknown tool: {name!r}")

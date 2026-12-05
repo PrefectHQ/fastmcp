@@ -278,7 +278,9 @@ class AuthMiddleware(Middleware):
             hashed = parse_hashed_backend_name(tool_name)
             if hashed is not None:
                 digest, local_name = hashed
-                tool = await fastmcp.fastmcp.get_tool_by_hash(digest, local_name)
+                tool = await fastmcp.fastmcp.get_tool_by_hash(
+                    digest, local_name, version=version
+                )
         if tool is None:
             raise AuthorizationError(
                 f"Authorization failed for tool '{tool_name}': "

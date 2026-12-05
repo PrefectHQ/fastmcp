@@ -1149,7 +1149,13 @@ class ProxyProvider(Provider):
             return None
         return max(matching, key=version_sort_key)
 
-    async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+    async def _get_tool_by_hash(
+        self,
+        tool_hash: str,
+        tool_name: str,
+        *,
+        version: VersionSpec | None = None,
+    ) -> Tool | None:
         """Resolve an identity against the remote listing.
 
         The base implementation looks the tool up by its registered name,
@@ -1180,6 +1186,10 @@ class ProxyProvider(Provider):
                 f"the identity {tool_hash!r}. The same app is composed more than "
                 f"once, so this call cannot be routed to a single tool."
             )
+        if version is not None:
+            matches = [tool for tool in matches if version.matches(tool.version)]
+            if not matches:
+                return None
         return max(matches, key=version_sort_key)
 
     # -------------------------------------------------------------------------

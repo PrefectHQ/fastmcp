@@ -476,7 +476,13 @@ class FastMCPProvider(Provider):
         wrapped._original_name = hashed_backend_name(app_name, tool_name)
         return wrapped
 
-    async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+    async def _get_tool_by_hash(
+        self,
+        tool_hash: str,
+        tool_name: str,
+        *,
+        version: VersionSpec | None = None,
+    ) -> Tool | None:
         """Delegate to nested server's get_tool_by_hash, wrapping for middleware.
 
         The nested server applies its own transforms, visibility, and auth.
@@ -487,7 +493,9 @@ class FastMCPProvider(Provider):
         from fastmcp.server.context import Context
 
         async with Context(fastmcp=self.server):
-            raw_tool = await self.server.get_tool_by_hash(tool_hash, tool_name)
+            raw_tool = await self.server.get_tool_by_hash(
+                tool_hash, tool_name, version=version
+            )
         if raw_tool is None:
             return None
         wrapped = FastMCPProviderTool.wrap(self.server, raw_tool)

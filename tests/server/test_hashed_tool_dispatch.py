@@ -537,3 +537,48 @@ async def test_hashed_name_resolves_tools_renamed_with_replaced_meta(
     assert by_name.data == "saved alice"
     assert by_hash.data == "saved alice"
     assert calls == ["alice", "alice"]
+
+
+async def test_hashed_name_respects_explicit_version_pin():
+    app = FastMCPApp("versions")
+
+    def one() -> str:
+        return "1"
+
+    def two() -> str:
+        return "2"
+
+    app.add_tool(Tool.from_function(one, name="value", version="1"))
+    app.add_tool(Tool.from_function(two, name="value", version="2"))
+    server = FastMCP("server", providers=[app])
+    hashed = hashed_backend_name("versions", "value")
+
+    async with Client(server) as client:
+        assert (await client.call_tool("value", {}, version="1")).data == "1"
+        assert (await client.call_tool(hashed, {}, version="1")).data == "1"
+        assert (await client.call_tool(hashed, {})).data == "2"
+        with pytest.raises(ToolError, match="Unknown tool"):
+            await client.call_tool(hashed, {}, version="3")
+
+
+async def test_hashed_name_version_pin_through_mounted_server_and_auth():
+    app = FastMCPApp("versions")
+
+    def one() -> str:
+        return "1"
+
+    def two() -> str:
+        return "2"
+
+    app.add_tool(Tool.from_function(one, name="value", version="1"))
+    app.add_tool(Tool.from_function(two, name="value", version="2"))
+    child = FastMCP("child", providers=[app])
+    parent = FastMCP("parent")
+    parent.mount(child, namespace="sub")
+    hashed = hashed_backend_name("versions", "value")
+
+    async with Client(parent) as client:
+        assert (await client.call_tool(hashed, {}, version="1")).data == "1"
+        assert (await client.call_tool(hashed, {})).data == "2"
+        with pytest.raises(ToolError, match="Unknown tool"):
+            await client.call_tool(hashed, {}, version="3")
