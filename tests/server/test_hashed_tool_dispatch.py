@@ -333,6 +333,17 @@ async def test_hashed_name_falls_back_past_a_disabled_highest_version():
     assert by_hash.data == "v1.0 saved alice"
 
 
+async def test_hashed_name_honors_an_explicit_version_pin():
+    server = server_with(versioned_contacts_app())
+
+    async with Client(server) as client:
+        by_name = await client.call_tool("save", {"name": "alice"}, version="1.0")
+        by_hash = await client.call_tool(SAVE, {"name": "alice"}, version="1.0")
+
+    assert by_name.data == "v1.0 saved alice"
+    assert by_hash.data == "v1.0 saved alice"
+
+
 async def test_hashed_name_respects_a_version_filter():
     server = server_with(versioned_contacts_app())
     server.add_transform(VersionFilter(version_lt="2"))
