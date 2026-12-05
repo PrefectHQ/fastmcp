@@ -385,6 +385,20 @@ anyio.run(events.run_sources)
 
 You can run more than one worker for redundancy. They share each source's lease, so only one runs it at a time.
 
+A host can make the same split without any of this in your code. When `log`, `sources` and `push` are left out, `EventsExtension` reads them from the environment: `FASTMCP_EVENTS_REDIS_URL` picks a `RedisEventLog` (with `FASTMCP_EVENTS_REDIS_NAME` as its key prefix, to keep servers that share one Redis apart), `FASTMCP_EVENTS_SOURCES=false` keeps a replica from starting sources, and `FASTMCP_EVENTS_PUSH=false` stops a replica whose responses are buffered from offering push. The worker is then a command run from the same code:
+
+```bash
+# serving replicas
+FASTMCP_EVENTS_REDIS_URL=redis://events.internal:6379/0 FASTMCP_EVENTS_SOURCES=false \
+  fastmcp run server.py --transport http
+
+# one long-lived worker
+FASTMCP_EVENTS_REDIS_URL=redis://events.internal:6379/0 \
+  fastmcp experimental events sources server.py
+```
+
+`fastmcp experimental events sources server.py --list` prints the server's source names and exits 1 when it has none, so a host can tell whether a server needs a worker at all.
+
 ### Mounted servers and proxies
 
 The extension serves the event types of the server you add it to. A server mounted into another doesn't expose its event types through the parent, and a proxy doesn't forward them, so add the extension to the server clients connect to.

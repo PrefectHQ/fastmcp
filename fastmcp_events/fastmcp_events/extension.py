@@ -5,6 +5,7 @@ Experimental: this API may change in any release without a deprecation period.
 
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
@@ -76,6 +77,16 @@ _MAX_HEARTBEAT_MS = 60_000
 # A reader that fails with one of these mid-stream has ended the subscription
 # (access revoked, event type gone), so the stream is terminated, not retried.
 _TERMINAL_CODES = frozenset({NOT_FOUND, FORBIDDEN, UNSUPPORTED})
+
+
+def _env_flag(name: str) -> bool:
+    """A switch that is on unless the environment turns it off."""
+    return os.environ.get(name, "true").strip().lower() not in {
+        "false",
+        "0",
+        "no",
+        "off",
+    }
 
 
 @dataclass
@@ -183,36 +194,53 @@ class EventsExtension(ServerExtension):
         self,
         *,
         poll_interval_ms: int = 30_000,
-        push: bool = True,
+        push: bool | None = None,
         emit_buffer: int = 1_000,
         log: EventLog | None = None,
         webhooks: WebhookDelivery | None = None,
-        sources: bool = True,
+        sources: bool | None = None,
     ) -> None:
         """
         Args:
             poll_interval_ms: How long clients wait between polls, and how
                 often a push stream re-runs a reader.
-            push: Whether to offer `events/stream`.
+            push: Whether to offer `events/stream`. Defaults to
+                `FASTMCP_EVENTS_PUSH` (`false` or `0` turns it off), then
+                `True`. Turn it off on a host whose responses are buffered,
+                which can never deliver a stream.
             emit_buffer: How many emitted events per type the default
                 in-memory log keeps. Ignored when `log` is given.
-            log: Where emitted events are kept. Defaults to an
-                `InMemoryEventLog`; pass a `RedisEventLog` to keep them in
-                Redis, shared across replicas and restarts.
+            log: Where emitted events are kept. Defaults to a `RedisEventLog`
+                at `FASTMCP_EVENTS_REDIS_URL` when that is set, so a host can
+                point every replica at a shared log without a code change
+                (`FASTMCP_EVENTS_REDIS_NAME` keeps servers that share one
+                Redis apart), and to an `InMemoryEventLog` otherwise.
             webhooks: Offer webhook delivery (`events/subscribe`), keeping
                 subscriptions in the delivery's store.
             sources: Whether this process runs the sources with the server.
                 Set it to `False` where sources run elsewhere, with
-                `run_sources()`, against the same shared log.
+                `run_sources()` or `fastmcp experimental events sources`,
+                against the same shared log. Defaults to
+                `FASTMCP_EVENTS_SOURCES` (`false` or `0` turns it off), then
+                `True`.
         """
         from fastmcp_events.log import InMemoryEventLog
 
         if poll_interval_ms < 0:
             raise ValueError("poll_interval_ms must not be negative")
         self._poll_interval_ms = poll_interval_ms
+        if push is None:
+            push = _env_flag("FASTMCP_EVENTS_PUSH")
         self._push = push
+        if log is None and (url := os.environ.get("FASTMCP_EVENTS_REDIS_URL")):
+            from fastmcp_events.redis_log import RedisEventLog
+
+            name = os.environ.get("FASTMCP_EVENTS_REDIS_NAME", "fastmcp-events")
+            log = RedisEventLog(url, name=name)
         self._log = log if log is not None else InMemoryEventLog(emit_buffer)
         self._webhooks = webhooks
+        if sources is None:
+            sources = _env_flag("FASTMCP_EVENTS_SOURCES")
         self._run_sources = sources
         self._sources: dict[str, Source] = {}
         self._registrations: dict[str, EventRegistration] = {}
@@ -315,6 +343,11 @@ class EventsExtension(ServerExtension):
             raise TypeError(f"Source {name!r} must be an async function")
         self._sources[name] = source
         return source
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        """The names of the registered sources."""
+        return tuple(self._sources)
 
     async def run_sources(self) -> None:
         """Run every source until cancelled, outside the server's lifespan.
