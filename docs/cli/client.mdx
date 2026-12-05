@@ -21,6 +21,12 @@ fastmcp list server.py
 fastmcp list weather  # name-based resolution
 ```
 
+A Python file is searched for a server named `mcp`, `server`, or `app`. To use a different server object, name it after a colon:
+
+```bash
+fastmcp list server.py:my_server
+```
+
 When you need the full JSON Schema for a tool's inputs or outputs — for understanding nested objects, enum constraints, or complex types — opt in with `--input-schema` or `--output-schema`:
 
 ```bash
@@ -72,6 +78,7 @@ fastmcp list server.py --json
 
 ```bash
 fastmcp call server.py greet name=World
+fastmcp call server.py:my_server greet name=World
 fastmcp call http://localhost:8000/mcp search query=hello limit=5
 ```
 
