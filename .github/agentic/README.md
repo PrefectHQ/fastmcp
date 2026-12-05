@@ -46,6 +46,20 @@ last day, every automated write a person undid since, and every open item whose 
 running, and the `audit` agent judges each against the issue itself. Its report goes to Slack;
 it writes nothing to GitHub. The plan comes from `fastmcp_triage_config.audit`.
 
+`cloud-triage-health` (`flows/agentic_health.py`, hourly, no model) checks that nothing has
+silently stopped or dropped out of view: every scheduled job ran, no triage run failed or ended
+degraded, the issue-link gate and labelers started, every recent outside issue is labeled
+`needs:triage` or has a triage record, every hand-off has a usable next step, and no outside PR
+waits on a maintainer to approve its CI. The list is saved as the `fastmcp-triage-health`
+artifact each hour; Slack hears only when the list changes.
+
+`cloud-pr-review` (`flows/agentic_pr_review.py`) adversarially reviews each ready maintainer PR
+at its current head, which intake skips, and posts a comment-only review from the reviewer App
+whose marker names the head and base it judged. Contributor PRs keep their review from the issue
+lane. The reviewer's skills load from the PR's base, so a PR can't change what judges it. The
+`fastmcp-pr-review-on-github-pr` automation starts it; the plan and App come from
+`fastmcp_triage_config.pr_review`.
+
 `cloud-triage-memory-sync` (`flows/agentic_memory_sync.py`, no model) keeps a turbopuffer index of
 every issue, PR and human comment current, every 30 minutes. While `memory.mode` is "on", each
 assessment gets the closest past issues and PRs as `related` evidence: leads for duplicates, prior
@@ -67,8 +81,9 @@ The Prefect Variable `fastmcp_triage_config` holds `github_writes` ("off", "dry_
 or per feature: `{"labels": "on", "sweep": "dry_run"}`; default "dry_run"), the sweep
 thresholds under `sweep`, `memory` (`{"mode": "on"}`; default off), and `work` (claims, `{"mode": "on"}`; default off). All are read on every run, so changing them needs no deploy.
 Writes go out as the triage GitHub App, which needs Issues: write. Under `burst`, `max_items` (default 5) and
-`window_hours` (default 24) pause triage for anyone who opens more issues and PRs than that in
-the window; Slack gets one line when they cross it.
+`window_hours` (default 24) slow triage down for anyone who opens more issues and PRs than that
+in the window: their issues get `needs:triage` without an assessment, the hourly follow-through
+pass triages them a few at a time, and Slack gets one line when they cross the limit.
 
 Intake skips events sent by anyone with write access to the repository, so
 maintainers' own edits and their agents' activity don't start triage. If the

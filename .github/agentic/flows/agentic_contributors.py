@@ -2,7 +2,8 @@
 
 Run `contributor-vouch` with the maintainer's own login as `by`. It checks that
 `by` has write access to the repository and that `login` is a real GitHub
-account, then appends one record. Nothing is posted anywhere public.
+account, then appends one record. Nothing is posted anywhere public. Pass
+`days` for a vouch that runs out on its own, such as trust for one PR.
 
 This is a flow rather than a tool on the triage MCP server because triage
 agents can call that server's tools, and only people decide denounces.
@@ -10,7 +11,7 @@ agents can call that server's tools, and only people decide denounces.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from prefect import flow, get_run_logger
 from prefect.variables import Variable
@@ -39,6 +40,7 @@ def maintainer_vouch(
     reason: str,
     evidence: list[int],
     now: datetime,
+    expires: datetime | None = None,
 ) -> dict:
     if by.lower() == TRIAGE:
         raise ValueError("`by` must be a maintainer's login")
@@ -47,7 +49,9 @@ def maintainer_vouch(
     user = read(f"users/{login}")
     if not isinstance(user, dict) or "id" not in user:
         raise ValueError(f"No GitHub account {login}")
-    record = vouch_record(user, kind, by, now, reason=reason, evidence=evidence)
+    record = vouch_record(
+        user, kind, by, now, reason=reason, evidence=evidence, expires=expires
+    )
     store.append(VOUCH, record)
     return record
 
@@ -59,7 +63,9 @@ def contributor_vouch(
     by: str,
     reason: str = "",
     evidence: list[int] | None = None,
+    days: float | None = None,
 ) -> dict:
+    now = datetime.now(UTC)
     config = vouch_config(Variable.get(CONFIG_VARIABLE, default={}))
     store = SpaceStore(config, lambda: secret_sync(PASSWORD_BLOCK))
     store.ensure_space()
@@ -72,7 +78,8 @@ def contributor_vouch(
         by,
         reason,
         evidence or [],
-        datetime.now(UTC),
+        now,
+        expires=now + timedelta(days=days) if days else None,
     )
     get_run_logger().info("%s: %s by %s", login, kind, by)
     return record

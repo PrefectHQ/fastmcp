@@ -506,6 +506,54 @@ def test_ignored_tool_output_is_a_runner_failure_not_missing_evidence(tmp_path, 
     assert not result["comparison"]["fixed_tests"]
 
 
+def test_bytecode_from_clean_environment_subprocesses_is_not_a_mutation(tmp_path):
+    """A stdio server started with a clean environment writes bytecode (#644).
+
+    MCP's stdio transport passes the child only a few variables, so the runner's
+    PYTHONDONTWRITEBYTECODE doesn't reach it and `__pycache__/` appears in the
+    checkout and in installed packages. That isn't a changed input.
+    """
+    repo = tmp_path / "origin"
+    repo.mkdir()
+    for args in (
+        ("init",),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.invalid"),
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname="verification-fixture"\nversion="0.1"\nrequires-python=">=3.12"\ndependencies=["pytest>=8,<10", "pytest-xdist"]\n[tool.pytest.ini_options]\npythonpath=["."]\n'
+    )
+    (repo / ".gitignore").write_text("__pycache__/\n")
+    (repo / "implementation.py").write_text("value = 1\n")
+    subprocess.run(["uv", "lock"], cwd=repo, check=True, capture_output=True)
+    base = commit(repo, "Broken value")
+    (repo / "implementation.py").write_text("value = 2\n")
+    (repo / "tests").mkdir()
+    (repo / "tests/test_value.py").write_text(
+        "import os, subprocess, sys\n"
+        "def test_value():\n"
+        "    env = {'PATH': os.environ['PATH']}\n"
+        "    out = subprocess.run([sys.executable, '-c', 'import iniconfig, implementation; print(implementation.value)'], env=env, capture_output=True, text=True, check=True)\n"
+        "    assert out.stdout.strip() == '2'\n"
+    )
+    head = commit(repo, "Fix value")
+    spec = VerificationSpec(
+        issue_number=644,
+        pr_number=6225,
+        head_sha=head,
+        trunk_sha=base,
+        trunk_ref="main",
+        evidence_revision="c" * 64,
+    )
+    directory = tmp_path / "verification"
+    directory.mkdir()
+    result = verify(spec, directory, str(repo))
+    assert (directory / "head" / "__pycache__").exists(), result["head"]
+    assert result["status"] == "verification_recorded", result
+    assert result["comparison"]["fixed_tests"] == ["tests.test_value::test_value"]
+
+
 def test_tracked_changes_stay_mutations_even_when_ignored_patterns_match(tmp_path):
     from flows.agentic_verification_inputs import VerificationInputs
 
@@ -528,3 +576,54 @@ def test_tracked_changes_stay_mutations_even_when_ignored_patterns_match(tmp_pat
     assert not inputs.tool_output(["kept.cache", "new.cache"])
     assert not inputs.tool_output([".venv/lib/x.pth"])
     assert not inputs.tool_output(["notignored.txt"])
+
+
+def test_base_hang_is_a_test_outcome_not_a_runner_failure(tmp_path):
+    # The hang swallows the first timeout, as Hypothesis does while shrinking, so
+    # only a timeout that ends the process can stop it.
+    repo = tmp_path / "origin"
+    repo.mkdir()
+    for args in (
+        ("init",),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.invalid"),
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname="verification-fixture"\nversion="0.1"\nrequires-python=">=3.12"\ndependencies=["pytest>=8,<10", "pytest-xdist", "pytest-timeout>=2.4"]\n[tool.pytest.ini_options]\npythonpath=["."]\ntimeout=1\n'
+    )
+    (repo / "implementation.py").write_text("rejects_cycles = False\n")
+    subprocess.run(["uv", "lock"], cwd=repo, check=True, capture_output=True)
+    base = commit(repo, "Accept cycles")
+    (repo / "implementation.py").write_text("rejects_cycles = True\n")
+    (repo / "tests").mkdir()
+    (repo / "tests/test_cycle.py").write_text(
+        "import implementation\n"
+        "def test_cycle_is_rejected():\n"
+        "    while not implementation.rejects_cycles:\n"
+        "        try:\n"
+        "            while True:\n"
+        "                pass\n"
+        "        except BaseException:\n"
+        "            pass\n"
+    )
+    head = commit(repo, "Reject cycles")
+    spec = VerificationSpec(
+        issue_number=6480,
+        pr_number=6784,
+        head_sha=head,
+        trunk_sha=base,
+        trunk_ref="main",
+        evidence_revision="c" * 64,
+    )
+    directory = tmp_path / "verification"
+    directory.mkdir()
+    result = verify(spec, directory, str(repo))
+    assert result["status"] == "verification_recorded"
+    assert result["base"]["status"] == "test_timeout"
+    assert result["base"]["seconds"] < 60
+    assert "Timeout" in result["base"]["output_tail"]
+    assert result["head"]["status"] == "passed"
+    assert result["comparison"]["base_timed_out"]
+    assert not result["comparison"]["head_timed_out"]
+    assert not result["comparison"]["fixed_tests"]

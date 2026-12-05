@@ -316,6 +316,8 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
     json_params: list[tuple[str, str]] = []  # (prop_name, decoder)
     seen_names: dict[str, str] = {}  # safe_name -> original prop_name
 
+    base_names = {_to_python_identifier(p) for p in properties}
+
     for prop_name, prop_schema in properties.items():
         py_type, needs_json = _schema_to_python_type(prop_schema)
         help_text = prop_schema.get("description", "")
@@ -326,12 +328,18 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
             # shadow them. Cyclopts drops the trailing underscore from the flag.
             safe_name = f"{safe_name}_"
 
-        # Check for name collisions after sanitization
-        if safe_name in seen_names:
-            raise ValueError(
-                f"Parameter name collision: '{prop_name}' and '{seen_names[safe_name]}' "
-                f"both sanitize to '{safe_name}'"
-            )
+        # Disambiguate properties that sanitize to the same Python identifier
+        # (a-b/a_b, user.name/user_name) instead of aborting the whole script.
+        # A suffix must also not shadow a *different* property's base name
+        # (a-b, a_b, a_b_2 -> a_b, a_b_3, a_b_2), or cyclopts would expect a
+        # flag spelling that SKILL.md never mentions.
+        base = safe_name
+        suffix = 2
+        while safe_name in seen_names or (
+            safe_name != base and safe_name in base_names
+        ):
+            safe_name = f"{base}_{suffix}"
+            suffix += 1
         seen_names[safe_name] = prop_name
 
         # For complex types, add schema to help text. An optional string takes
@@ -489,6 +497,20 @@ def generate_cli_script(
         # ---------------------------------------------------------------------------
 
 
+        def _type_label(schema):
+            branches = schema.get("anyOf") or schema.get("oneOf")
+            if (
+                "type" not in schema
+                and isinstance(branches, list)
+                and all(isinstance(branch, dict) for branch in branches)
+            ):
+                return " | ".join(dict.fromkeys(_type_label(b) for b in branches))
+            schema_type = schema.get("type", "string")
+            if isinstance(schema_type, list):
+                return " | ".join(t for t in schema_type if isinstance(t, str)) or "any"
+            return schema_type if isinstance(schema_type, str) else "any"
+
+
         def _print_tool_result(result):
             if result.is_error:
                 for block in result.content:
@@ -553,7 +575,7 @@ def generate_cli_script(
                     props = tool.input_schema.get("properties", {})
                     required = set(tool.input_schema.get("required", []))
                     for pname, pschema in props.items():
-                        ptype = pschema.get("type", "string")
+                        ptype = _type_label(pschema)
                         if pname in required:
                             sig_parts.append(f"{pname}: {ptype}")
                         else:
@@ -696,8 +718,14 @@ def _param_to_cli_flag(prop_name: str) -> str:
 
 def _schema_type_label(prop_schema: dict[str, Any]) -> str:
     """Return a human-readable type label for a property schema."""
-    if _is_optional_string(prop_schema):
-        return "string | null"
+    branches = prop_schema.get("anyOf") or prop_schema.get("oneOf")
+    if (
+        "type" not in prop_schema
+        and isinstance(branches, list)
+        and all(isinstance(branch, dict) for branch in branches)
+    ):
+        return " | ".join(dict.fromkeys(_schema_type_label(b) for b in branches))
+
     schema_type = prop_schema.get("type", "string")
     if isinstance(schema_type, list):
         labels = [
@@ -714,7 +742,7 @@ def _schema_type_label(prop_schema: dict[str, Any]) -> str:
     # For arrays, include item type if simple
     if schema_type == "array":
         items = prop_schema.get("items", {})
-        item_type = items.get("type", "")
+        item_type = items.get("type", "") if isinstance(items, dict) else ""
         if isinstance(item_type, str) and item_type in _JSON_SCHEMA_TYPE_LABELS:
             return f"array[{item_type}]"
 
@@ -825,9 +853,9 @@ def generate_skill_content(
     tools: list[mcp_types.Tool],
 ) -> str:
     """Generate a SKILL.md file for a generated CLI script."""
-    skill_name = (
-        server_name.replace(" ", "-").lower().replace("\\", "").replace('"', "")
-    )
+    skill_name = re.sub(r"[^a-z0-9]+", "-", server_name.lower()).strip("-")
+    # Reserve four characters for the "-cli" suffix in the 64-character limit.
+    skill_name = skill_name[:60].rstrip("-") or "server"
     safe_name = server_name.replace("\\", "").replace('"', "")
     description = f"CLI for the {safe_name} MCP server. Call tools, list resources, and get prompts."
 
