@@ -794,6 +794,10 @@ class Dog(BaseModel):
     good: bool = True
 
 
+class Node(BaseModel):
+    children: list["Node"] = []
+
+
 def _build_test_server() -> FastMCP:
     """Create a minimal FastMCP server for integration tests."""
     server = FastMCP("TestServer")
@@ -908,6 +912,24 @@ class TestListCommandCLI:
         captured = capsys.readouterr()
         assert "find(sku: str) -> dict | None" in captured.out
         assert "anything() -> any | None" in captured.out
+
+    @pytest.mark.parametrize("dereference_schemas", [True, False])
+    async def test_list_wrapped_recursive_model_return(
+        self, dereference_schemas: bool, capsys: pytest.CaptureFixture[str]
+    ):
+        server = FastMCP("TreeServer", dereference_schemas=dereference_schemas)
+
+        @server.tool
+        def tree() -> Node | None:
+            return Node()
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server")
+
+        assert "tree() -> dict | None" in capsys.readouterr().out
 
     @pytest.mark.usefixtures("_patch_client")
     async def test_list_json(self, capsys: pytest.CaptureFixture[str]):
