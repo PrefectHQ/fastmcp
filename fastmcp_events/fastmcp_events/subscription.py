@@ -361,12 +361,17 @@ class EventSubscription:
                 extension._close(request_id)
                 extension._take_overflow(request_id)
                 with anyio.CancelScope(shield=True):
-                    await driver
+                    # Cancellation of this wait belongs to the consumer.
+                    await asyncio.wait({driver})
+                failure = (
+                    None
+                    if driver.cancelled() and stop_event.is_set()
+                    else driver.result()
+                )
 
             # An intentional close can finish the session before the request.
             if stop_event.is_set():
                 return
-            failure = driver.result()
             if failure is not None:
                 # A transport exception means the server cannot be reached,
                 # and the SDK's session does not recover from that.

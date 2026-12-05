@@ -19,7 +19,7 @@ from mcp.shared.subscriptions import SUBSCRIPTION_ID_META_KEY
 from mcp_types import CONNECTION_CLOSED, JSONRPCNotification
 from pydantic import BaseModel
 
-from fastmcp import Client, FastMCP
+from fastmcp import Client, FastMCP, settings
 from fastmcp.client.transports import PythonStdioTransport
 from fastmcp.utilities.asgi_transport import StreamingASGITransport
 from fastmcp.utilities.tests import asgi_server
@@ -34,6 +34,10 @@ from fastmcp_events import (
 )
 from fastmcp_events import client as events_client_module
 from fastmcp_events import subscription as subscription_module
+
+# The stdio subprocess runs this file without the test package on its import path.
+if __name__ != "__main__":
+    from tests.client.client.test_client import _DelayedDisconnectTransport
 
 SendRaw = Callable[[str, Any, Any], Awaitable[Any]]
 
@@ -386,6 +390,7 @@ async def test_closing_the_client_interrupts_push_reconnect_backoff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     reconnecting = anyio.Event()
+    finished = anyio.Event()
 
     def long_delay(attempt: int) -> float:
         reconnecting.set()
@@ -401,12 +406,15 @@ async def test_closing_the_client_interrupts_push_reconnect_backoff(
         async def consume() -> None:
             async for _ in subscribe_events(client, "tick", delivery="push"):
                 pytest.fail("Unexpected event from a dropped stream")
+            finished.set()
 
         with anyio.fail_after(2):
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(consume)
                 await reconnecting.wait()
                 await client.close()
+
+    assert finished.is_set()
 
 
 async def test_a_closed_session_is_not_reconnected(
@@ -456,6 +464,31 @@ async def test_closing_the_client_ends_an_active_push_subscription(
         async with aclosing(aiter(subscription)) as events:
             assert (await anext(events)).event_id == "a"
             await client.close()
+            with pytest.raises(StopAsyncIteration):
+                await anext(events)
+
+
+@pytest.mark.client_process
+@pytest.mark.subprocess_heavy
+async def test_a_close_timeout_ends_an_active_stdio_push_subscription(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "client_disconnect_timeout", 0.2)
+    disconnect_started = anyio.Event()
+    transport = _DelayedDisconnectTransport(
+        PythonStdioTransport(__file__),
+        disconnect_started=disconnect_started,
+        allow_disconnect=anyio.Event(),
+    )
+    async with Client(transport, extensions=[EventsClientExtension()]) as client:
+        subscription = subscribe_events(client, "tick", cursor="0", delivery="push")
+        async with aclosing(aiter(subscription)) as events:
+            assert (await anext(events)).event_id == "a"
+            session_task = client._session_state.session_task
+            assert session_task is not None
+            await client.close()
+            assert disconnect_started.is_set()
+            assert session_task.cancelled()
             with pytest.raises(StopAsyncIteration):
                 await anext(events)
 
