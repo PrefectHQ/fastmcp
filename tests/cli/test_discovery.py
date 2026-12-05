@@ -697,6 +697,28 @@ def _suppress_user_scanners(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestDiscoverServers:
+    def test_skips_non_utf8_cursor_config(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        _write_config(tmp_path / "mcp.json", _STDIO_CONFIG)
+        cursor_config = tmp_path / ".cursor" / "mcp.json"
+        cursor_config.parent.mkdir()
+        cursor_config.write_text(
+            '{"mcpServers": {"café": {"command": "python"}}}', encoding="cp1252"
+        )
+        _suppress_user_scanners(monkeypatch)
+
+        servers = discover_servers(start_dir=tmp_path)
+
+        assert f"Invalid UTF-8 in {cursor_config}" in caplog.text
+        assert {(server.source, server.name) for server in servers} == {
+            ("project", "weather"),
+            ("project", "github"),
+        }
+
     def test_combines_sources(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         # Set up project mcp.json
         project_config = tmp_path / "mcp.json"

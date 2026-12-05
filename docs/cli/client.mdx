@@ -166,6 +166,8 @@ When the watch ends, on Ctrl-C or after `--count` events, it prints the cursor i
 
 Goose discovery includes enabled `stdio` and `streamable_http` extensions, as well as legacy `sse` entries. Streamable HTTP extensions retain their configured `headers` when resolved by name.
 
+If a Cursor or project `mcp.json` isn't valid UTF-8, discovery warns and continues checking other sources. Save the file as UTF-8 to include its servers.
+
 ```bash
 fastmcp discover
 ```
