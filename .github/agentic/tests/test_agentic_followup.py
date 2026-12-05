@@ -345,3 +345,33 @@ def test_unseen_backfills_outside_issues_triage_never_recorded() -> None:
     assert list(found) == [1]
     # A literal `+` in the query would decode as a space.
     assert "since=2026-11-04T12:00:00Z" in paths[0]
+
+
+def test_a_reviewer_repair_verdict_reruns_intake_once_per_code() -> None:
+    # #6983: the reviewer found triage's record wrong and the hand-off asked a
+    # person to repair it; nothing ever re-ran intake, so the issue sat.
+    issues = {
+        6983: issue(6983, labels=(TRIAGE_LABEL,)),
+        7: issue(7, labels=(TRIAGE_LABEL,)),
+    }
+    revisions = {n: handoff_revision(item, []) for n, item in issues.items()}
+
+    def records(number: int) -> dict:
+        return {"handoff_revision": revisions[number], "status": "triaged"}
+
+    found = plan(issues, [], records, "sha", 5, repairs=lambda n: n == 6983)
+    assert [(item["issue_number"], item["why"]) for item in found["dispatch"]] == [
+        (6983, "reviewer asked for repair")
+    ]
+
+    tried = plan(
+        issues,
+        [],
+        records,
+        "sha",
+        5,
+        tries=lambda number, revision: 1,
+        repairs=lambda n: n == 6983,
+    )
+    assert tried["dispatch"] == []
+    assert [item["issue_number"] for item in tried["held"]] == [6983]

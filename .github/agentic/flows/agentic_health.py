@@ -48,11 +48,11 @@ from flows.agentic_backlog import MAINTAINER_ASSOCIATIONS, handled_key
 from flows.agentic_github import GitHub
 from flows.agentic_labels import TRIAGE_LABEL
 from flows.agentic_stack_runtime import secret_sync
+from flows.agentic_triage_review import REPAIR_PREFIX
 
 REPOSITORY = "PrefectHQ/fastmcp"
 HEALTH_KEY = "fastmcp-triage-health"
 NEXT_KEY = "fastmcp-triage-next-{number}"
-REPAIR_PREFIX = "Reviewer found the triage record needs repair"
 
 # Scheduled deployments and the longest gap between finished runs that is normal.
 SCHEDULED = {
