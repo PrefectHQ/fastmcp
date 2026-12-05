@@ -57,6 +57,24 @@ class ParsedDocstring:
     parameters: dict[str, str] = field(default_factory=dict)
 
 
+def _render_free_form_admonition(admonition: Any) -> str:
+    """Render a non-section ``Heading:`` block back into description text.
+
+    Griffe reports any unindented ``word:`` line followed by an indented block
+    as an admonition, so prose headings such as ``Rules:`` or ``Use this tool
+    when:`` arrive as one. They carry no parameter information, so they belong
+    in the description rather than being discarded.
+    """
+    heading = admonition.kind.replace("-", " ").capitalize()
+    contents = (admonition.contents or "").strip()
+    if not contents:
+        return f"{heading}:"
+    indented = "\n".join(
+        f"    {line}" if line else "" for line in contents.splitlines()
+    )
+    return f"{heading}:\n{indented}"
+
+
 def parse_docstring(fn: Callable[..., Any]) -> ParsedDocstring:
     """Parse a function's docstring into a summary and parameter descriptions.
 
@@ -83,13 +101,14 @@ def parse_docstring(fn: Callable[..., Any]) -> ParsedDocstring:
         docstring = Docstring(doc, lineno=1, parser=parser)
         sections = docstring.parse()
 
-        description: str | None = None
+        description_parts: list[str] = []
         parameters: dict[str, str] = {}
         found_structured_section = False
 
         for section in sections:
-            if section.kind == DocstringSectionKind.text and description is None:
-                description = section.value
+            if section.kind == DocstringSectionKind.text:
+                if not found_structured_section:
+                    description_parts.append(section.value)
             elif section.kind == DocstringSectionKind.parameters:
                 for param in section.value:
                     parameters[param.name] = param.description
@@ -97,8 +116,14 @@ def parse_docstring(fn: Callable[..., Any]) -> ParsedDocstring:
             elif section.kind == DocstringSectionKind.admonition:
                 if section.value.kind in _SECTION_ADMONITIONS:
                     found_structured_section = True
-            elif section.kind != DocstringSectionKind.text:
+                elif not found_structured_section:
+                    description_parts.append(
+                        _render_free_form_admonition(section.value)
+                    )
+            else:
                 found_structured_section = True
+
+        description = "\n\n".join(p for p in description_parts if p).strip() or None
 
         if parameters or found_structured_section:
             return ParsedDocstring(description=description, parameters=parameters)

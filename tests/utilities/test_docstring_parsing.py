@@ -702,3 +702,60 @@ class TestParsedFunctionIntegration:
         p = ParsedFunction.from_function(MyTool())
         assert p.description == "Call-level description."
         assert p.input_schema["properties"]["x"]["description"] == "From call."
+
+
+class TestProseSections:
+    """Unindented ``Heading:`` blocks are prose and stay in the description."""
+
+    def test_leading_prose_heading_with_args(self):
+        def fn(x: int) -> str:
+            """Use this tool when:
+                - the user asks for a report
+                - the date range is known
+
+            Args:
+                x: The x.
+            """
+            return "ok"
+
+        parsed = parse_docstring(fn)
+        assert parsed.description is not None
+        assert "Use this tool when:" in parsed.description
+        assert "the user asks for a report" in parsed.description
+        assert "the date range is known" in parsed.description
+        assert "The x." not in parsed.description
+        assert parsed.parameters == {"x": "The x."}
+
+    def test_prose_heading_kept_alongside_args(self):
+        def fn(x: int) -> str:
+            """Search the catalog.
+
+            Rules:
+                Only call this after `login`.
+
+            Args:
+                x: The x.
+            """
+            return "ok"
+
+        parsed = parse_docstring(fn)
+        assert parsed.description is not None
+        assert "Search the catalog." in parsed.description
+        assert "Rules:" in parsed.description
+        assert "Only call this after `login`." in parsed.description
+        assert "The x." not in parsed.description
+        assert parsed.parameters == {"x": "The x."}
+
+    def test_prose_heading_without_args_unchanged(self):
+        def fn() -> str:
+            """Search the catalog.
+
+            Rules:
+                Only call this after `login`.
+            """
+            return "ok"
+
+        parsed = parse_docstring(fn)
+        assert parsed.description is not None
+        assert "Only call this after `login`." in parsed.description
+        assert parsed.parameters == {}
