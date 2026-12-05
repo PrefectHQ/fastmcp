@@ -18,6 +18,11 @@ also goes back through intake, once per issue revision and code revision: the
 reviewer's verdict is about triage's own work, so asking a person to repair it
 leaves the issue stuck (#6983).
 
+Before that, it marks crashed any run that has sat in Pending for an hour or in
+Running for three: the managed pool sometimes never starts a run, and a stuck run
+holds its issue as in flight and blocks every deploy. Crashed runs retry like any
+failure, and the health check reports them.
+
 For each, it compares the hand-off revision (`agentic_backlog.handoff_revision`:
 the issue and the contributions that fix it, without triage's own labels) to the
 one the last intake recorded under `fastmcp-triage-handled-<n>`. When they differ,
@@ -51,6 +56,7 @@ from prefect.client.schemas.objects import StateType
 from prefect.client.schemas.sorting import ArtifactSort
 from prefect.context import FlowRunContext
 from prefect.events.actions import RunDeployment
+from prefect.states import Crashed
 
 from flows.agentic_backlog import (
     MAINTAINER_ASSOCIATIONS,
@@ -368,11 +374,64 @@ def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
     return run.id
 
 
+# A run the managed pool never started stays Pending forever, and one whose process
+# died stays Running. Either holds its issue as "in flight" and blocks every deploy
+# until someone notices. An hour is far past any normal start, and the longest flow
+# times itself out after a little over two hours.
+STUCK_AFTER = {
+    StateType.PENDING: timedelta(hours=1),
+    StateType.RUNNING: timedelta(hours=3),
+}
+
+
+def stuck(runs: list, now: datetime) -> list:
+    """Runs that have sat in Pending or Running past any normal wait."""
+    return [
+        run
+        for run in runs
+        if run.state is not None
+        and run.state.type in STUCK_AFTER
+        and run.state.timestamp is not None
+        and now - run.state.timestamp > STUCK_AFTER[run.state.type]
+    ]
+
+
+def reap(now: datetime) -> list[str]:
+    """Mark stuck runs crashed, so their issues retry and the health check sees them."""
+    with get_client(sync_client=True) as client:
+        runs = client.read_flow_runs(
+            flow_run_filter=FlowRunFilter(
+                state=FlowRunFilterState(
+                    type=FlowRunFilterStateType(any_=list(STUCK_AFTER))
+                )
+            ),
+            limit=200,
+        )
+        reaped = []
+        for run in stuck(runs, now):
+            assert run.state is not None
+            client.set_flow_run_state(
+                run.id,
+                Crashed(
+                    message=(
+                        f"{run.state.name} since {run.state.timestamp:%Y-%m-%d %H:%M}Z; "
+                        "follow-through marked it crashed so it can be retried"
+                    )
+                ),
+                force=True,
+            )
+            reaped.append(run.name)
+    return reaped
+
+
 @flow(name="fastmcp-triage-follow-through", timeout_seconds=900)
 def follow_through(max_dispatch: int = 3) -> dict:
     logger = get_run_logger()
     context = FlowRunContext.get()
     assert context is not None and context.flow_run is not None
+    reaped = reap(datetime.now(UTC))
+    for name in reaped:
+        logger.warning("marked stuck run %s crashed", name)
     github = GitHub(secret_sync("fastmcp-triage-gh-token"))
     read = github.request
     pulls = open_pulls(read)
@@ -402,6 +461,7 @@ def follow_through(max_dispatch: int = 3) -> dict:
         "started": started,
         "waiting": [item["issue_number"] for item in found["due"][max_dispatch:]],
         "held": found["held"],
+        "reaped": reaped,
     }
     with get_client(sync_client=True) as client:
         client.create_artifact(
