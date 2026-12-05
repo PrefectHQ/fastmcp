@@ -11,7 +11,7 @@
 import { ToolResult } from '../tool'
 import { ResourceResult } from '../resource'
 import type { HTTPRoute, JsonSchema } from './types'
-import { buildRequest } from './director'
+import { buildRequest, missingPathArguments } from './director'
 import { isPlainObject, truthy } from './internal'
 import type { ResolvedLogger } from '../logger'
 
@@ -161,6 +161,12 @@ export async function runToolRequest(
   outputSchema: JsonSchema | null | undefined,
   logger?: ResolvedLogger,
 ): Promise<ToolResult> {
+  // Without a path value there is no URL to send. That is the caller's
+  // mistake, so report it by argument name, before any request goes out.
+  const missing = missingPathArguments(route, args)
+  if (missing.length > 0) {
+    throw new Error(`Missing required arguments: ${missing.join(', ')}`)
+  }
   const response = await sendRequest(client, route, args, logger)
   const text = await response.text()
 
