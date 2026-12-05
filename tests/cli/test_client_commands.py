@@ -877,6 +877,38 @@ class TestListCommandCLI:
         assert "greet(name: str) -> str" in captured.out
         assert "add(a: int, b: int) -> int" in captured.out
 
+    async def test_list_wrapped_results_with_refs_and_boolean_schemas(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        class Item(BaseModel):
+            sku: str
+
+        server = FastMCP("RefServer", dereference_schemas=False)
+
+        @server.tool
+        def find(sku: str) -> Item | None:
+            return Item(sku=sku)
+
+        @server.tool(
+            output_schema={
+                "type": "object",
+                "properties": {"result": {"anyOf": [True, {"type": "null"}]}},
+                "x-fastmcp-wrap-result": True,
+            }
+        )
+        def anything() -> Any:
+            return None
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server")
+
+        captured = capsys.readouterr()
+        assert "find(sku: str) -> dict | None" in captured.out
+        assert "anything() -> any | None" in captured.out
+
     @pytest.mark.usefixtures("_patch_client")
     async def test_list_json(self, capsys: pytest.CaptureFixture[str]):
         await list_command("fake://server", json_output=True)
