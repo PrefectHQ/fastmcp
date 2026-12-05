@@ -61,6 +61,29 @@ describe('buildRequest', () => {
     expect(encoded.url).toBe('https://api.example.com/v1/pets/%2E%2E%2Fa%2Eb%20c%2Fd')
   })
 
+  it('requires a value for every path template parameter', () => {
+    const route = makeRoute({
+      path: '/orgs/{org}/repos/{repo}/{org}',
+      parameters: [
+        { name: 'org', location: 'path', required: true, schema: {} },
+        { name: 'repo', location: 'path', required: true, schema: {} },
+      ],
+    })
+    expect(() => buildRequest(route, {}, BASE)).toThrow(
+      "Missing required path parameters: {'org', 'repo'}",
+    )
+    expect(() => buildRequest(route, { org: 'acme' }, BASE)).toThrow(
+      "Missing required path parameters: {'repo'}",
+    )
+  })
+
+  it.each([
+    ['', 'https://api.example.com/v1/pets/'],
+    [0, 'https://api.example.com/v1/pets/0'],
+  ])('accepts the falsy path value %j', (petId, url) => {
+    expect(buildRequest(fixtureRoute('GET', '/pets/{petId}'), { petId }, BASE).url).toBe(url)
+  })
+
   it('routes suffixed arguments back to their locations', () => {
     const request = buildRequest(
       fixtureRoute('PUT', '/pets/{petId}'),

@@ -277,6 +277,16 @@ const RUNTIME_SPEC: Record<string, unknown> = {
         },
       },
     },
+    '/users/{userId}': {
+      delete: {
+        operationId: 'deleteUser',
+        parameters: [
+          { name: 'userId', in: 'path', required: true, schema: { type: 'integer' } },
+          { name: 'userId', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: { '200': { description: 'ok' } },
+      },
+    },
     '/items/{itemId}': {
       get: {
         operationId: 'getItem',
@@ -388,6 +398,20 @@ describe('OpenAPI runtime over the MCP wire', () => {
     expect(request.headers['content-type']).toContain('multipart/form-data')
     expect(request.body).toContain('name="label"')
     expect(request.body).toContain('tag')
+  })
+
+  it.each([
+    ['getObject', {}, 'id'],
+    ['getObject', { id: null }, 'id'],
+    ['deleteUser', { userId__path: null, userId__query: 'x' }, 'userId__path'],
+  ])('rejects %s with %j as missing %s before sending a request', async (name, args, argument) => {
+    const sent = stub.requests.length
+    const result = await call(name, args)
+    expect(result.isError).toBe(true)
+    expect((result.content as Array<{ text: string }>)[0].text).toBe(
+      `Missing required arguments: ${argument}`,
+    )
+    expect(stub.requests.length).toBe(sent)
   })
 
   it('maps HTTP errors to Python-compatible tool errors', async () => {
