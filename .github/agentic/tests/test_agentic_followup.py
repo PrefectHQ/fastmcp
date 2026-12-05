@@ -403,3 +403,43 @@ def test_repair_runs_are_named_apart_from_follow_through_runs() -> None:
 
     plain = run_name(6983, "a" * 64, "b" * 40)
     assert run_name(6983, "a" * 64, "b" * 40, repair=True) == plain + "-repair"
+
+
+def test_runs_stuck_past_any_normal_wait_are_reaped() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from prefect import flow
+    from prefect.client.orchestration import get_client
+    from prefect.states import Pending, Running
+    from prefect.testing.utilities import prefect_test_harness
+
+    from flows.agentic_followup import reap
+
+    @flow(name="stuck-stub")
+    def stuck_stub() -> None:
+        return None
+
+    with prefect_test_harness(), get_client(sync_client=True) as client:
+
+        def run_in(state) -> object:
+            run = client.create_flow_run(stuck_stub)
+            client.set_flow_run_state(run.id, state, force=True)
+            return run.id
+
+        pending = run_in(Pending())
+        running = run_in(Running())
+
+        def states() -> list[str]:
+            return [
+                client.read_flow_run(run_id).state_type.value
+                for run_id in (pending, running)
+            ]
+
+        now = datetime.now(UTC)
+        assert reap(now + timedelta(minutes=30)) == []
+        # Pending an hour means the pool never started it; Running stays its own.
+        assert len(reap(now + timedelta(minutes=90))) == 1
+        assert states() == ["CRASHED", "RUNNING"]
+        # Three hours running is past the longest flow's own timeout.
+        assert len(reap(now + timedelta(hours=4))) == 1
+        assert states() == ["CRASHED", "CRASHED"]
