@@ -13,6 +13,11 @@ This pass runs every hour over every item triage owes a person something on:
 - outside issues from the last 30 days that triage has no record of at all: an
   outage or a burst hold dropped their intake, and nothing else would retry it.
 
+An issue whose recorded next step says triage's reviewer found the record wrong
+also goes back through intake, once per issue revision and code revision: the
+reviewer's verdict is about triage's own work, so asking a person to repair it
+leaves the issue stuck (#6983).
+
 For each, it compares the hand-off revision (`agentic_backlog.handoff_revision`:
 the issue and the contributions that fix it, without triage's own labels) to the
 one the last intake recorded under `fastmcp-triage-handled-<n>`. When they differ,
@@ -57,6 +62,7 @@ from flows.agentic_backlog import (
 from flows.agentic_github import GitHub
 from flows.agentic_labels import TRIAGE_LABEL
 from flows.agentic_stack_runtime import secret_sync
+from flows.agentic_triage_review import REPAIR_PREFIX
 
 REPOSITORY = "PrefectHQ/fastmcp"
 ISSUE_AUTOMATION = "fastmcp-triage-on-github-issue"
@@ -128,7 +134,12 @@ def unseen(
     return found
 
 
-def stale(record: dict | None, revision: str, source_sha: str) -> str | None:
+REPAIR = "reviewer asked for repair"
+
+
+def stale(
+    record: dict | None, revision: str, source_sha: str, repair: bool = False
+) -> str | None:
     """Why the issue needs triage again, or None when the last run still holds."""
     if record is None or not record.get("handoff_revision"):
         return "never followed"
@@ -136,10 +147,20 @@ def stale(record: dict | None, revision: str, source_sha: str) -> str | None:
         return "changed since triage"
     if record.get("status") == "operational" and record.get("source_sha") != source_sha:
         return "failed on older code"
+    if repair:
+        return REPAIR
     return None
 
 
-PRIORITY = {"changed since triage": 0, "failed on older code": 1, "never followed": 2}
+PRIORITY = {
+    "changed since triage": 0,
+    "failed on older code": 1,
+    REPAIR: 2,
+    "never followed": 3,
+}
+# A repair re-run that comes back flagged again needs a person, not a loop: try
+# once per issue revision and code revision.
+MAX_REPAIR_TRIES = 1
 
 # Follow-through runs for one revision of one issue. Intake retries a failed issue
 # up to three times itself; past that the failure alert has fired, and the next
@@ -147,9 +168,14 @@ PRIORITY = {"changed since triage": 0, "failed on older code": 1, "never followe
 MAX_TRIES = 3
 
 
-def run_name(number: int, revision: str, source_sha: str) -> str:
-    """One name per issue revision and code revision, so a deploy resets the tries."""
-    return f"follow-through-{number}-{revision[:12]}-{source_sha[:8]}"
+def run_name(number: int, revision: str, source_sha: str, repair: bool = False) -> str:
+    """One name per issue revision and code revision, so a deploy resets the tries.
+
+    Repair re-runs get their own name, so the run that first produced the repair
+    verdict (a backfill, say) doesn't count as the repair attempt.
+    """
+    name = f"follow-through-{number}-{revision[:12]}-{source_sha[:8]}"
+    return f"{name}-repair" if repair else name
 
 
 def busy(running: list[dict], pulls: list[dict]) -> set[int]:
@@ -179,20 +205,29 @@ def plan(
     source_sha: str,
     limit: int,
     running: frozenset[int] | set[int] = frozenset(),
-    tries: Callable[[int, str], int] = lambda number, revision: 0,
+    tries: Callable[[int, str, bool], int] = lambda number, revision, repair: 0,
+    repairs: Callable[[int], bool] = lambda number: False,
 ) -> dict:
     """Which issues to send back through intake this pass, oldest first."""
     due, held = [], []
     for number in sorted(issues):
         revision = handoff_revision(issues[number], pulls)
-        why = stale(records(number), revision, source_sha)
+        record = records(number)
+        why = stale(record, revision, source_sha)
+        # Only a settled record can carry a repair verdict worth re-running; read
+        # the next step for those alone, so the pass doesn't read one per issue.
+        if not why and stale(record, revision, source_sha, repairs(number)):
+            why = REPAIR
         if not why:
             continue
         item = {"issue_number": number, "revision": revision, "why": why}
         if number in running:
             held.append({**item, "held": "intake in flight"})
             continue
-        attempt = tries(number, revision)
+        attempt = tries(number, revision, why == REPAIR)
+        if why == REPAIR and attempt >= MAX_REPAIR_TRIES:
+            held.append({**item, "held": "repair re-run already tried on this code"})
+            continue
         if attempt >= MAX_TRIES:
             held.append({**item, "held": f"{attempt} runs on this revision failed"})
             continue
@@ -212,6 +247,21 @@ def handled(number: int) -> dict | None:
         )
     data = found[0].data if found else None
     return data if isinstance(data, dict) else None
+
+
+def needs_repair(number: int) -> bool:
+    """Whether the issue's recorded next step is the reviewer's repair verdict."""
+    with get_client(sync_client=True) as client:
+        found = client.read_artifacts(
+            artifact_filter=ArtifactFilter(
+                key={"any_": [f"fastmcp-triage-next-{number}"]}
+            ),
+            sort=ArtifactSort.CREATED_DESC,
+            limit=1,
+        )
+    data = found[0].data if found else None
+    line = data.get("line") if isinstance(data, dict) else None
+    return isinstance(line, str) and line.startswith(REPAIR_PREFIX)
 
 
 def intake_target() -> tuple[UUID, dict]:
@@ -260,15 +310,15 @@ def unfinished(deployment_id: UUID) -> list[dict]:
     return [run.parameters or {} for run in runs]
 
 
-def attempts(deployment_id: UUID, source_sha: str) -> Callable[[int, str], int]:
-    def count(number: int, revision: str) -> int:
+def attempts(deployment_id: UUID, source_sha: str) -> Callable[[int, str, bool], int]:
+    def count(number: int, revision: str, repair: bool = False) -> int:
         with get_client(sync_client=True) as client:
             return len(
                 client.read_flow_runs(
                     deployment_filter=DeploymentFilter(id={"any_": [deployment_id]}),
                     flow_run_filter=FlowRunFilter(
                         name=FlowRunFilterName(
-                            any_=[run_name(number, revision, source_sha)]
+                            any_=[run_name(number, revision, source_sha, repair)]
                         )
                     ),
                     limit=MAX_TRIES,
@@ -280,13 +330,19 @@ def attempts(deployment_id: UUID, source_sha: str) -> Callable[[int, str], int]:
 
 def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
     number = item["issue_number"]
+    repair = item.get("why") == REPAIR
     with get_client(sync_client=True) as client:
         deployment = client.read_deployment(deployment_id)
         if deployment.name != INTAKE_DEPLOYMENT:
             raise ValueError(f"{ISSUE_AUTOMATION} points at {deployment.name}")
         run = client.create_flow_run_from_deployment(
             deployment_id,
-            name=run_name(number, item["revision"], pinned["runtime"]["source_sha"]),
+            name=run_name(
+                number,
+                item["revision"],
+                pinned["runtime"]["source_sha"],
+                repair,
+            ),
             parameters={
                 **pinned,
                 # The same queue as the issue's own events, so they share receipts.
@@ -306,6 +362,7 @@ def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
             idempotency_key=(
                 f"fastmcp-follow-through-{number}-{item['revision'][:24]}"
                 f"-{pinned['runtime']['source_sha'][:8]}-{item.get('attempt', 0)}"
+                + ("-repair" if repair else "")
             ),
         )
     return run.id
@@ -332,6 +389,7 @@ def follow_through(max_dispatch: int = 3) -> dict:
         max_dispatch,
         busy(unfinished(deployment_id), pulls),
         attempts(deployment_id, source_sha),
+        needs_repair,
     )
     started = []
     for item in found["dispatch"]:
