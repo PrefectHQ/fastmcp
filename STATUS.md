@@ -1,6 +1,6 @@
 # FastMCP maintenance status
 
-As of 2026-12-05T13:02:34Z. Generated twice a day by [maintenance-status](https://github.com/PrefectHQ/fastmcp/actions/workflows/maintenance-status.yml); machine-readable as [status.json](status.json). How the project is run: [Development guide](https://github.com/PrefectHQ/fastmcp/blob/main/docs/development/contributing.mdx#maintenance-and-automation).
+As of 2026-12-05T21:02:34Z. Generated twice a day by [maintenance-status](https://github.com/PrefectHQ/fastmcp/actions/workflows/maintenance-status.yml); machine-readable as [status.json](status.json). How the project is run: [Development guide](https://github.com/PrefectHQ/fastmcp/blob/main/docs/development/contributing.mdx#maintenance-and-automation).
 
 | automation | state | last ok | runs on | cadence |
 |---|---|---|---|---|
@@ -8,7 +8,7 @@ As of 2026-12-05T13:02:34Z. Generated twice a day by [maintenance-status](https:
 | [contributor CI approval](https://github.com/PrefectHQ/fastmcp/actions/workflows/approve-contributor-ci.yml) | ok | 2026-12-05 | github-actions | every 30 minutes |
 | [labeling](https://github.com/PrefectHQ/fastmcp/actions/workflows/marvin-label-triage.yml) | off | 2026-11-18 | github-actions | on each new issue or PR |
 | [PR type labels](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-pr-type.yml) | ok | 2026-12-05 | github-actions | on each new or edited PR |
-| [issue type labels](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-issue-type.yml) | ok | 2026-12-05 | github-actions | on each new issue |
+| [issue type labels](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-issue-type.yml) | degraded | — | github-actions | on each new issue |
 | [duplicate detection](https://github.com/PrefectHQ/fastmcp/actions/workflows/marvin-dedupe-issues.yml) | off | 2026-11-18 | github-actions | on each new issue |
 | [auto-close](https://github.com/PrefectHQ/fastmcp/actions/workflows/auto-close-duplicates.yml) | ok | 2026-12-05 | github-actions | daily |
 | [CI failure analysis](https://github.com/PrefectHQ/fastmcp/actions/workflows/marvin-test-failure.yml) | off | 2026-11-18 | github-actions | after each failed PR run |
@@ -18,7 +18,7 @@ As of 2026-12-05T13:02:34Z. Generated twice a day by [maintenance-status](https:
 | [docs deploy](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-docs.yml) | ok | 2026-12-04 | github-actions | on each docs publication |
 | [contributor queue](https://github.com/PrefectHQ/fastmcp/pulls?q=is%3Apr+is%3Aopen+label%3Amissing-issue-link) | ok | 2026-12-05 | github-actions | twice daily |
 
-**Contributor queue:** 4 PRs waiting on assignment; the oldest has waited 48 days, and 4 have waited more than a week.
+**Contributor queue:** 4 PRs waiting on assignment; the oldest has waited 49 days, and 4 have waited more than a week.
 
 **Needs a maintainer's judgment:**
 
