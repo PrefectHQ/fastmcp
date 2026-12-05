@@ -7,9 +7,9 @@ import os
 import platform
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import cyclopts
 import pyperclip
@@ -38,7 +38,41 @@ from fastmcp.utilities.version_check import check_for_newer_version
 logger = get_logger("cli")
 console = Console()
 
-app = cyclopts.App(
+
+def _configure_output_streams() -> None:
+    """Use UTF-8 for redirected standard streams on Windows.
+
+    Redirected stdout/stderr on Windows default to the legacy ANSI code page
+    (for example cp1252).  The CLI prints characters such as the checkmark in
+    success messages, which that code page cannot encode, so the command exits
+    with ``UnicodeEncodeError`` after doing its work.  Switching to UTF-8 at
+    CLI entry preserves the text instead of replacing it or emitting escapes.
+
+    Streams that cannot be reconfigured (for example test capture objects) and
+    streams that already use UTF-8 are left alone.
+    """
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        encoding = getattr(stream, "encoding", None)
+        if not callable(reconfigure) or not isinstance(encoding, str):
+            continue
+        if encoding.lower().replace("_", "-").startswith("utf"):
+            continue
+        with suppress(OSError, ValueError):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+class _FastMCPApp(cyclopts.App):
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        # Configure streams before a command prints anything, but only when the
+        # CLI actually runs; importing the package should not change the process.
+        _configure_output_streams()
+        return super().__call__(*args, **kwargs)
+
+
+app = _FastMCPApp(
     name="fastmcp",
     help="FastMCP - The fast, Pythonic way to build MCP servers and clients.",
     version=fastmcp.__version__,
