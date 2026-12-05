@@ -134,6 +134,9 @@ def unseen(
     return found
 
 
+REPAIR = "reviewer asked for repair"
+
+
 def stale(
     record: dict | None, revision: str, source_sha: str, repair: bool = False
 ) -> str | None:
@@ -145,14 +148,14 @@ def stale(
     if record.get("status") == "operational" and record.get("source_sha") != source_sha:
         return "failed on older code"
     if repair:
-        return "reviewer asked for repair"
+        return REPAIR
     return None
 
 
 PRIORITY = {
     "changed since triage": 0,
     "failed on older code": 1,
-    "reviewer asked for repair": 2,
+    REPAIR: 2,
     "never followed": 3,
 }
 # A repair re-run that comes back flagged again needs a person, not a loop: try
@@ -165,9 +168,14 @@ MAX_REPAIR_TRIES = 1
 MAX_TRIES = 3
 
 
-def run_name(number: int, revision: str, source_sha: str) -> str:
-    """One name per issue revision and code revision, so a deploy resets the tries."""
-    return f"follow-through-{number}-{revision[:12]}-{source_sha[:8]}"
+def run_name(number: int, revision: str, source_sha: str, repair: bool = False) -> str:
+    """One name per issue revision and code revision, so a deploy resets the tries.
+
+    Repair re-runs get their own name, so the run that first produced the repair
+    verdict (a backfill, say) doesn't count as the repair attempt.
+    """
+    name = f"follow-through-{number}-{revision[:12]}-{source_sha[:8]}"
+    return f"{name}-repair" if repair else name
 
 
 def busy(running: list[dict], pulls: list[dict]) -> set[int]:
@@ -197,7 +205,7 @@ def plan(
     source_sha: str,
     limit: int,
     running: frozenset[int] | set[int] = frozenset(),
-    tries: Callable[[int, str], int] = lambda number, revision: 0,
+    tries: Callable[[int, str, bool], int] = lambda number, revision, repair: 0,
     repairs: Callable[[int], bool] = lambda number: False,
 ) -> dict:
     """Which issues to send back through intake this pass, oldest first."""
@@ -209,15 +217,15 @@ def plan(
         # Only a settled record can carry a repair verdict worth re-running; read
         # the next step for those alone, so the pass doesn't read one per issue.
         if not why and stale(record, revision, source_sha, repairs(number)):
-            why = "reviewer asked for repair"
+            why = REPAIR
         if not why:
             continue
         item = {"issue_number": number, "revision": revision, "why": why}
         if number in running:
             held.append({**item, "held": "intake in flight"})
             continue
-        attempt = tries(number, revision)
-        if why == "reviewer asked for repair" and attempt >= MAX_REPAIR_TRIES:
+        attempt = tries(number, revision, why == REPAIR)
+        if why == REPAIR and attempt >= MAX_REPAIR_TRIES:
             held.append({**item, "held": "repair re-run already tried on this code"})
             continue
         if attempt >= MAX_TRIES:
@@ -302,15 +310,15 @@ def unfinished(deployment_id: UUID) -> list[dict]:
     return [run.parameters or {} for run in runs]
 
 
-def attempts(deployment_id: UUID, source_sha: str) -> Callable[[int, str], int]:
-    def count(number: int, revision: str) -> int:
+def attempts(deployment_id: UUID, source_sha: str) -> Callable[[int, str, bool], int]:
+    def count(number: int, revision: str, repair: bool = False) -> int:
         with get_client(sync_client=True) as client:
             return len(
                 client.read_flow_runs(
                     deployment_filter=DeploymentFilter(id={"any_": [deployment_id]}),
                     flow_run_filter=FlowRunFilter(
                         name=FlowRunFilterName(
-                            any_=[run_name(number, revision, source_sha)]
+                            any_=[run_name(number, revision, source_sha, repair)]
                         )
                     ),
                     limit=MAX_TRIES,
@@ -328,7 +336,12 @@ def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
             raise ValueError(f"{ISSUE_AUTOMATION} points at {deployment.name}")
         run = client.create_flow_run_from_deployment(
             deployment_id,
-            name=run_name(number, item["revision"], pinned["runtime"]["source_sha"]),
+            name=run_name(
+                number,
+                item["revision"],
+                pinned["runtime"]["source_sha"],
+                item.get("why") == REPAIR,
+            ),
             parameters={
                 **pinned,
                 # The same queue as the issue's own events, so they share receipts.

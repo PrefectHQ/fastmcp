@@ -299,7 +299,7 @@ def test_plan_holds_in_flight_and_repeatedly_failing_revisions() -> None:
         SHA,
         3,
         running={1},
-        tries=lambda number, revision: tries.get(number, 0),
+        tries=lambda number, revision, repair: tries.get(number, 0),
     )
     assert [(item["issue_number"], item["attempt"]) for item in found["dispatch"]] == [
         (3, 1)
@@ -370,8 +370,28 @@ def test_a_reviewer_repair_verdict_reruns_intake_once_per_code() -> None:
         records,
         "sha",
         5,
-        tries=lambda number, revision: 1,
+        tries=lambda number, revision, repair: 1 if repair else 0,
         repairs=lambda n: n == 6983,
     )
     assert tried["dispatch"] == []
     assert [item["issue_number"] for item in tried["held"]] == [6983]
+
+    # The backfill run that produced the first verdict shares the issue and code
+    # revision but isn't a repair attempt, so it doesn't use up the repair.
+    backfilled = plan(
+        issues,
+        [],
+        records,
+        "sha",
+        5,
+        tries=lambda number, revision, repair: 0 if repair else 1,
+        repairs=lambda n: n == 6983,
+    )
+    assert [item["issue_number"] for item in backfilled["dispatch"]] == [6983]
+
+
+def test_repair_runs_are_named_apart_from_follow_through_runs() -> None:
+    from flows.agentic_followup import run_name
+
+    plain = run_name(6983, "a" * 64, "b" * 40)
+    assert run_name(6983, "a" * 64, "b" * 40, repair=True) == plain + "-repair"
