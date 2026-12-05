@@ -79,6 +79,16 @@ _MAX_HEARTBEAT_MS = 60_000
 _TERMINAL_CODES = frozenset({NOT_FOUND, FORBIDDEN, UNSUPPORTED})
 
 
+def _env_flag(name: str) -> bool:
+    """A switch that is on unless the environment turns it off."""
+    return os.environ.get(name, "true").strip().lower() not in {
+        "false",
+        "0",
+        "no",
+        "off",
+    }
+
+
 @dataclass
 class Event:
     """One occurrence of an event, as a reader reports it.
@@ -184,7 +194,7 @@ class EventsExtension(ServerExtension):
         self,
         *,
         poll_interval_ms: int = 30_000,
-        push: bool = True,
+        push: bool | None = None,
         emit_buffer: int = 1_000,
         log: EventLog | None = None,
         webhooks: WebhookDelivery | None = None,
@@ -194,7 +204,10 @@ class EventsExtension(ServerExtension):
         Args:
             poll_interval_ms: How long clients wait between polls, and how
                 often a push stream re-runs a reader.
-            push: Whether to offer `events/stream`.
+            push: Whether to offer `events/stream`. Defaults to
+                `FASTMCP_EVENTS_PUSH` (`false` or `0` turns it off), then
+                `True`. Turn it off on a host whose responses are buffered,
+                which can never deliver a stream.
             emit_buffer: How many emitted events per type the default
                 in-memory log keeps. Ignored when `log` is given.
             log: Where emitted events are kept. Defaults to a `RedisEventLog`
@@ -216,6 +229,8 @@ class EventsExtension(ServerExtension):
         if poll_interval_ms < 0:
             raise ValueError("poll_interval_ms must not be negative")
         self._poll_interval_ms = poll_interval_ms
+        if push is None:
+            push = _env_flag("FASTMCP_EVENTS_PUSH")
         self._push = push
         if log is None and (url := os.environ.get("FASTMCP_EVENTS_REDIS_URL")):
             from fastmcp_events.redis_log import RedisEventLog
@@ -225,8 +240,7 @@ class EventsExtension(ServerExtension):
         self._log = log if log is not None else InMemoryEventLog(emit_buffer)
         self._webhooks = webhooks
         if sources is None:
-            setting = os.environ.get("FASTMCP_EVENTS_SOURCES", "true")
-            sources = setting.strip().lower() not in {"false", "0", "no", "off"}
+            sources = _env_flag("FASTMCP_EVENTS_SOURCES")
         self._run_sources = sources
         self._sources: dict[str, Source] = {}
         self._registrations: dict[str, EventRegistration] = {}

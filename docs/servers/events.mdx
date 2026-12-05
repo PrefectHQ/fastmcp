@@ -385,7 +385,7 @@ anyio.run(events.run_sources)
 
 You can run more than one worker for redundancy. They share each source's lease, so only one runs it at a time.
 
-A host can make the same split without any of this in your code. When `log` and `sources` are left out, `EventsExtension` reads them from the environment: `FASTMCP_EVENTS_REDIS_URL` picks a `RedisEventLog` (with `FASTMCP_EVENTS_REDIS_NAME` as its key prefix, to keep servers that share one Redis apart), and `FASTMCP_EVENTS_SOURCES=false` keeps a replica from starting sources. The worker is then a command run from the same code:
+A host can make the same split without any of this in your code. When `log`, `sources` and `push` are left out, `EventsExtension` reads them from the environment: `FASTMCP_EVENTS_REDIS_URL` picks a `RedisEventLog` (with `FASTMCP_EVENTS_REDIS_NAME` as its key prefix, to keep servers that share one Redis apart), `FASTMCP_EVENTS_SOURCES=false` keeps a replica from starting sources, and `FASTMCP_EVENTS_PUSH=false` stops a replica whose responses are buffered from offering push. The worker is then a command run from the same code:
 
 ```bash
 # serving replicas

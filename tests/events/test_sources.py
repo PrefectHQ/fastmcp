@@ -385,9 +385,15 @@ def test_sources_and_log_default_from_the_environment(
 
     monkeypatch.delenv("FASTMCP_EVENTS_REDIS_URL", raising=False)
     monkeypatch.delenv("FASTMCP_EVENTS_SOURCES", raising=False)
+    monkeypatch.delenv("FASTMCP_EVENTS_PUSH", raising=False)
     events = EventsExtension()
     assert isinstance(events._log, InMemoryEventLog)
     assert events._run_sources is True
+    assert events._push is True
+
+    monkeypatch.setenv("FASTMCP_EVENTS_PUSH", "0")
+    assert EventsExtension()._push is False
+    assert EventsExtension(push=True)._push is True
 
     monkeypatch.setenv("FASTMCP_EVENTS_REDIS_URL", "memory://env-log")
     monkeypatch.setenv("FASTMCP_EVENTS_SOURCES", "false")
