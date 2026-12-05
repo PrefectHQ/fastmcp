@@ -133,6 +133,9 @@ def _parse_mcp_config(path: Path, source: str) -> list[DiscoveredServer]:
     except OSError as exc:
         logger.debug("Could not read %s: %s", path, exc)
         return []
+    except UnicodeDecodeError as exc:
+        logger.warning("Invalid UTF-8 in %s: %s", path, exc)
+        return []
 
     try:
         data: dict[str, Any] = json.loads(text)
