@@ -7,6 +7,7 @@ import hashlib
 import secrets
 import ssl
 import uuid
+import weakref
 from collections.abc import (
     AsyncGenerator,
     Callable,
@@ -813,6 +814,8 @@ class Client(
         negotiated capabilities do not change until the next connection.
         """
         kwargs: SessionKwargs = {**self._session_kwargs}
+        # A kept-alive stdio session must not retain the client and its transport.
+        client_ref = weakref.ref(self)
 
         if (sampling := kwargs.get("sampling_callback")) is not None:
 
@@ -824,7 +827,12 @@ class Client(
                 | mcp_types.CreateMessageResultWithTools
                 | mcp_types.ErrorData
             ):
-                callback = self._session_kwargs.get("sampling_callback") or sampling
+                client = client_ref()
+                callback = (
+                    client._session_kwargs.get("sampling_callback")
+                    if client is not None
+                    else None
+                ) or sampling
                 return await callback(context, params)
 
             kwargs["sampling_callback"] = sampling_callback
@@ -835,9 +843,12 @@ class Client(
                 context: ClientRequestContext,
                 params: mcp_types.ElicitRequestParams,
             ) -> mcp_types.ElicitResult | mcp_types.ErrorData:
+                client = client_ref()
                 callback = (
-                    self._session_kwargs.get("elicitation_callback") or elicitation
-                )
+                    client._session_kwargs.get("elicitation_callback")
+                    if client is not None
+                    else None
+                ) or elicitation
                 return await callback(context, params)
 
             kwargs["elicitation_callback"] = elicitation_callback
@@ -847,7 +858,12 @@ class Client(
             async def list_roots_callback(
                 context: ClientRequestContext,
             ) -> mcp_types.ListRootsResult | mcp_types.ErrorData:
-                callback = self._session_kwargs.get("list_roots_callback") or roots
+                client = client_ref()
+                callback = (
+                    client._session_kwargs.get("list_roots_callback")
+                    if client is not None
+                    else None
+                ) or roots
                 return await callback(context)
 
             kwargs["list_roots_callback"] = list_roots_callback
