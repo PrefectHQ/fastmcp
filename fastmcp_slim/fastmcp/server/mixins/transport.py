@@ -242,11 +242,19 @@ class TransportMixin:
                             f"Starting MCP server {self.name!r} with transport 'stdio'{mode}"
                         )
 
-                        await self._mcp_server.run(
-                            read_stream,
-                            write_stream,
-                            self._mcp_server.create_initialization_options(),
-                        )
+                        init_options = self._mcp_server.create_initialization_options()
+                        if stateless:
+                            await self._mcp_server.run_stateless_stdio(
+                                read_stream,
+                                write_stream,
+                                init_options,
+                            )
+                        else:
+                            await self._mcp_server.run(
+                                read_stream,
+                                write_stream,
+                                init_options,
+                            )
         finally:
             reset_transport(token)
 

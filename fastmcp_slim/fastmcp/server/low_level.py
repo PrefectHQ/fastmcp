@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import weakref
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Generator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
+import anyio
 import mcp_types
 from mcp.server._otel import OpenTelemetryMiddleware
+from mcp.server.connection import Connection
 from mcp.server.context import (
     CallNext,
     HandlerResult,
@@ -23,6 +25,7 @@ from mcp.server.lowlevel.server import (
 )
 from mcp.server.models import InitializationOptions
 from mcp.server.request_state import RequestStateBoundary, RequestStateSecurity
+from mcp.server.runner import ServerRunner, aclose_shielded
 from mcp.server.session import ServerSession
 from mcp.server.stdio import stdio_server as stdio_server
 from mcp.server.subscriptions import (
@@ -30,7 +33,13 @@ from mcp.server.subscriptions import (
     ListenHandler,
     SubscriptionBus,
 )
+from mcp.shared._stream_protocols import ReadStream, WriteStream
+from mcp.shared.dispatcher import DispatchContext
 from mcp.shared.exceptions import MCPError
+from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
+from mcp.shared.message import SessionMessage
+from mcp.shared.transport_context import TransportContext
+from mcp_types.version import LATEST_HANDSHAKE_VERSION
 from pydantic import ValidationError
 
 from fastmcp import settings as fastmcp_settings
@@ -616,3 +625,137 @@ class LowLevelServer(_Server[LifespanResultT]):
                 },
             }
         )
+
+    async def run_stateless_stdio(
+        self,
+        read_stream: ReadStream[SessionMessage | Exception],
+        write_stream: WriteStream[SessionMessage],
+        initialization_options: InitializationOptions,
+        raise_exceptions: bool = False,
+    ) -> None:
+        """Serve stdio in stateless mode across reload restarts.
+
+        Legacy clients only send ``initialize`` on the first process, so after a
+        reload restart subsequent requests arrive without a handshake. Route
+        modern 2026-07-28 enveloped clients to ``self.run`` (modern single-
+        exchange loop) and serve legacy connections with a born-ready duplex
+        ``Connection`` that still accepts an optional ``initialize`` handshake.
+        """
+        try:
+            async with _replay_from_opening_request(read_stream) as (
+                opening,
+                replayed,
+            ):
+                if (
+                    opening is not None
+                    and opening.method != "initialize"
+                    and _has_modern_envelope(opening.params)
+                ):
+                    await self.run(
+                        replayed,
+                        write_stream,
+                        initialization_options,
+                        raise_exceptions=raise_exceptions,
+                    )
+                    return
+
+                async with self.lifespan(self) as lifespan_state:
+                    dispatcher: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
+                        replayed,
+                        write_stream,
+                        raise_handler_exceptions=raise_exceptions,
+                        inline_methods=frozenset({"initialize"}),
+                    )
+                    connection = Connection.from_envelope(
+                        LATEST_HANDSHAKE_VERSION,
+                        None,
+                        None,
+                        outbound=dispatcher,
+                    )
+                    runner = ServerRunner(
+                        self,
+                        connection,
+                        lifespan_state,
+                        init_options=initialization_options,
+                    )
+
+                    async def on_request(
+                        dctx: DispatchContext[TransportContext],
+                        method: str,
+                        params: Mapping[str, Any] | None,
+                    ) -> dict[str, Any]:
+                        if method != "initialize" and _has_modern_envelope(params):
+                            raise MCPError(
+                                code=mcp_types.INVALID_REQUEST,
+                                message=(
+                                    "this connection serves the handshake protocol era; "
+                                    "requests carrying the 2026-07-28 envelope are not accepted on it"
+                                ),
+                            )
+                        return await runner.on_request(dctx, method, params)
+
+                    try:
+                        await dispatcher.run(on_request, runner.on_notify)
+                    finally:
+                        await aclose_shielded(connection)
+        finally:
+            await write_stream.aclose()
+
+
+_PRE_REQUEST_REPLAY_LIMIT = 8
+
+
+def _has_modern_envelope(params: Mapping[str, Any] | None) -> bool:
+    """Return True when params carry the 2026-07-28 protocol-version envelope key."""
+    if not params:
+        return False
+    meta = params.get("_meta")
+    return isinstance(meta, Mapping) and mcp_types.PROTOCOL_VERSION_META_KEY in meta
+
+
+@asynccontextmanager
+async def _replay_from_opening_request(
+    read_stream: ReadStream[SessionMessage | Exception],
+) -> AsyncGenerator[
+    tuple[mcp_types.JSONRPCRequest | None, ReadStream[SessionMessage | Exception]],
+    None,
+]:
+    """Peek at the first JSON-RPC request on read_stream without consuming it."""
+    lead: list[SessionMessage | Exception] = []
+    opening_request: mcp_types.JSONRPCRequest | None = None
+    replay_send, replay_receive = anyio.create_memory_object_stream[
+        SessionMessage | Exception
+    ]()
+
+    async def replay_then_relay() -> None:
+        async with replay_send:
+            for item in lead:
+                await replay_send.send(item)
+            try:
+                async for item in read_stream:
+                    await replay_send.send(item)
+            except anyio.ClosedResourceError:
+                pass
+
+    try:
+        try:
+            async for item in read_stream:
+                if isinstance(item, SessionMessage) and isinstance(
+                    item.message, mcp_types.JSONRPCRequest
+                ):
+                    opening_request = item.message
+                elif len(lead) >= _PRE_REQUEST_REPLAY_LIMIT:
+                    continue
+                lead.append(item)
+                if opening_request is not None:
+                    break
+        except anyio.ClosedResourceError:
+            pass
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(replay_then_relay)
+            yield opening_request, replay_receive
+            tg.cancel_scope.cancel()
+    finally:
+        await read_stream.aclose()
+        replay_send.close()
+        replay_receive.close()
