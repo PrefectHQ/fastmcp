@@ -8,6 +8,8 @@ from typing_extensions import TypedDict
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import NotFoundError
+from fastmcp.tools.base import Tool
+from fastmcp.tools.function_tool import ToolMeta
 
 
 def _normalize_anyof_order(schema):
@@ -130,3 +132,24 @@ class TestToolEnabled:
 
         with pytest.raises(NotFoundError, match="Unknown tool"):
             await mcp.call_tool("sample_tool", {"x": 5})
+
+    async def test_tool_disabled_via_function_metadata(self):
+        mcp = FastMCP()
+
+        def sample_tool(x: int) -> int:
+            return x * 2
+
+        tool = Tool.from_function(
+            sample_tool,
+            metadata=ToolMeta(
+                enabled=False,
+                meta={"author": "test"},
+            ),
+        )
+        mcp.add_tool(tool)
+
+        assert await mcp.list_tools() == []
+        with pytest.raises(NotFoundError, match="Unknown tool"):
+            await mcp.call_tool("sample_tool", {"x": 5})
+        assert tool.meta is not None
+        assert tool.meta["author"] == "test"
