@@ -339,8 +339,14 @@ class WebhookDelivery:
     # Requests --------------------------------------------------------------
 
     def _check_target(self, url: str, secret: str) -> None:
-        parts = urlsplit(url)
-        if parts.scheme != "https" or not parts.hostname:
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError:
+            raise MCPError(
+                INVALID_PARAMS, "delivery.url must be an https URL"
+            ) from None
+        if parts.scheme != "https" or not parts.hostname or port == 0:
             raise MCPError(INVALID_PARAMS, "delivery.url must be an https URL")
         try:
             secret_bytes(secret)
@@ -352,7 +358,14 @@ class WebhookDelivery:
         # never granted, which SEP-3415 allows.
         if ttl_ms is None:
             return self.max_ttl
-        return min(max(timedelta(milliseconds=ttl_ms), self.min_ttl), self.max_ttl)
+        # Compare in integer microseconds before constructing `timedelta` so a
+        # huge client-supplied `ttl_ms` clamps cleanly instead of overflowing.
+        max_us = (
+            self.max_ttl.days * 86_400 + self.max_ttl.seconds
+        ) * 1_000_000 + self.max_ttl.microseconds
+        if ttl_ms * 1_000 >= max_us:
+            return self.max_ttl
+        return max(timedelta(milliseconds=ttl_ms), self.min_ttl)
 
     async def subscribe(
         self,

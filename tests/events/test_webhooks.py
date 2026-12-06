@@ -185,8 +185,22 @@ async def test_subscribe_requires_an_authenticated_client(receiver):
 
 @pytest.mark.parametrize(
     "url, secret",
-    [("http://localhost/hooks", None), (HOOK, "whsec_c2hvcnQ=")],
-    ids=["not-https", "short-secret"],
+    [
+        ("http://localhost/hooks", None),
+        ("https://localhost:99999/hooks", None),
+        ("https://localhost:abc/hooks", None),
+        ("https://localhost:0/hooks", None),
+        ("https://[invalid/hooks", None),
+        (HOOK, "whsec_c2hvcnQ="),
+    ],
+    ids=[
+        "not-https",
+        "port-out-of-range",
+        "port-non-numeric",
+        "port-zero",
+        "malformed-ipv6",
+        "short-secret",
+    ],
 )
 async def test_subscribe_rejects_bad_targets(receiver, url, secret):
     server, _ = make_server(MockedDelivery(receiver))
@@ -197,6 +211,28 @@ async def test_subscribe_rejects_bad_targets(receiver, url, secret):
             )
     assert caught.value.error.code == INVALID_PARAMS
     assert receiver.messages == []
+
+
+async def test_subscribe_clamps_huge_ttl_without_overflow(receiver):
+    max_ttl = timedelta(minutes=30)
+    server, _ = make_server(MockedDelivery(receiver, max_ttl=max_ttl))
+    before = datetime.now(UTC)
+    async with connect(server) as client:
+        result = await subscribe_webhook(
+            client,
+            "alert.fired",
+            url=HOOK,
+            secret=receiver.secrets[0],
+            ttl_ms=10**20,
+        )
+    after = datetime.now(UTC)
+    assert result.refresh_before is not None
+    refresh_before = datetime.fromisoformat(result.refresh_before)
+    assert (
+        before + max_ttl - timedelta(seconds=2)
+        <= refresh_before
+        <= after + max_ttl + timedelta(seconds=2)
+    )
 
 
 async def test_private_addresses_are_refused_by_default(receiver):
