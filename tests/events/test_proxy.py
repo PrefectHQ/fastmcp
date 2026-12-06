@@ -39,7 +39,7 @@ def make_proxy(backend: FastMCP) -> FastMCP:
     proxy = FastMCP("gateway")
     proxy.add_provider(
         ProxyProvider(
-            lambda: Client(backend, extensions=[EventsClientExtension()]),
+            lambda: Client(backend),
             events=True,
         )
     )
@@ -73,9 +73,7 @@ async def test_a_proxy_forwards_event_types_and_polls():
 async def test_without_events_a_proxy_does_not_advertise_them():
     backend, _ = make_backend()
     proxy = FastMCP("gateway")
-    proxy.add_provider(
-        ProxyProvider(lambda: Client(backend, extensions=[EventsClientExtension()]))
-    )
+    proxy.add_provider(ProxyProvider(lambda: Client(backend)))
     async with Client(proxy, extensions=[EventsClientExtension()]) as client:
         with pytest.raises(RuntimeError, match="does not advertise"):
             await list_events(client)

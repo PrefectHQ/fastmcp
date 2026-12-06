@@ -1060,7 +1060,7 @@ class ProxyProvider(Provider):
             events: Forward the backend's Events (`events/list` and
                 `events/poll`). Registers `EventsProxyExtension` from the
                 `fastmcp-events` package on the server this provider is
-                added to. The client factory's clients must opt into Events.
+                added to.
         """
         super().__init__()
         self.client_factory = client_factory

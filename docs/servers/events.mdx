@@ -389,18 +389,16 @@ You can run more than one worker for redundancy. They share each source's lease,
 
 The extension serves the event types of the server you add it to. A server mounted into another doesn't expose its event types through the parent.
 
-A proxy forwards event types when you pass `events=True`. Its clients must turn on events too, because the proxy lists and polls the backend through them:
+A proxy forwards event types when you pass `events=True`, the same way `skills=True` forwards skills:
 
 ```python
 from fastmcp import Client, FastMCP
 from fastmcp.server.providers.proxy import ProxyProvider
-from fastmcp_events import EventsClientExtension
-
-def connect():
-    return Client("https://backend.example.com/mcp", extensions=[EventsClientExtension()])
 
 proxy = FastMCP("proxy")
-proxy.add_provider(ProxyProvider(connect, events=True))
+proxy.add_provider(
+    ProxyProvider(lambda: Client("https://backend.example.com/mcp"), events=True)
+)
 ```
 
 The proxy forwards `events/list` and `events/poll` to one backend and offers poll only. Filters and cursors are the backend's, so it applies `for_subscription` as usual.

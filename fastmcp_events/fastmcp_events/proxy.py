@@ -37,8 +37,8 @@ _EVENTS_METHOD_VERSIONS = frozenset(MODERN_PROTOCOL_VERSIONS)
 class EventsProxyExtension(ServerExtension):
     """Serve a backend's event types by forwarding each request to it.
 
-    The backend's client must opt into Events
-    (`Client(..., extensions=[EventsClientExtension()])`). Only poll delivery
+    Clients from the factory opt into Events here, so the factory needs no
+    `EventsClientExtension`. Only poll delivery
     is forwarded, so every forwarded event type is listed with `poll` alone.
     A backend that does not offer Events lists no event types.
     """
@@ -56,7 +56,7 @@ class EventsProxyExtension(ServerExtension):
         client = self._client_factory()
         if inspect.isawaitable(client):
             client = await client
-        return cast("Client", client)
+        return _with_events(cast("Client", client))
 
     def methods(self) -> Sequence[MethodBinding]:
         return (
@@ -114,6 +114,17 @@ class EventsProxyExtension(ServerExtension):
                 max_age_ms=params.max_age_ms,
                 max_events=params.max_events,
             )
+
+
+def _with_events(client: Client) -> Client:
+    from fastmcp_events.client import EventsClientExtension
+
+    extensions = list(client._extensions_arg or ())
+    if any(isinstance(e, EventsClientExtension) for e in extensions):
+        return client
+    client._extensions_arg = [*extensions, EventsClientExtension()]
+    client._session_kwargs.update(client._build_extension_kwargs())
+    return client
 
 
 def _offers_events(client: Client) -> bool:
