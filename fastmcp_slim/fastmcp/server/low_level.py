@@ -43,7 +43,12 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
 from mcp.shared.message import SessionMessage
 from mcp.shared.transport_context import TransportContext
-from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, LATEST_HANDSHAKE_VERSION
+from mcp_types import methods as mcp_methods
+from mcp_types.version import (
+    HANDSHAKE_PROTOCOL_VERSIONS,
+    LATEST_HANDSHAKE_VERSION,
+    LATEST_MODERN_VERSION,
+)
 from pydantic import ValidationError
 
 from fastmcp import settings as fastmcp_settings
@@ -640,12 +645,25 @@ class LowLevelServer(_Server[LifespanResultT]):
         """Serve stdio in stateless mode across reload restarts.
 
         Legacy clients only send ``initialize`` on the first process, so after a
-        reload restart subsequent requests arrive without a handshake. Route
-        modern 2026-07-28 enveloped clients to ``self.run`` (modern single-
-        exchange loop) and serve legacy connections with a born-ready duplex
-        ``Connection`` that still accepts an optional ``initialize`` handshake.
+        reload restart subsequent frames arrive without a handshake. When
+        persisted negotiation state exists from an earlier process, enter the
+        legacy dispatcher immediately so one-way frames dispatch without waiting
+        for a request; otherwise peek at the opening request to route modern
+        2026-07-28 enveloped clients to ``self.run`` and legacy clients to a
+        born-ready duplex ``Connection`` accepting optional ``initialize``.
         """
         try:
+            saved_handshake = _load_saved_handshake()
+            if saved_handshake is not None:
+                await self._serve_stateless_legacy_stdio(
+                    read_stream,
+                    write_stream,
+                    initialization_options,
+                    saved_handshake,
+                    raise_exceptions=raise_exceptions,
+                )
+                return
+
             async with _replay_from_opening_request(read_stream) as (
                 opening,
                 replayed,
@@ -663,74 +681,99 @@ class LowLevelServer(_Server[LifespanResultT]):
                     )
                     return
 
-                async with self.lifespan(self) as lifespan_state:
-                    dispatcher: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
-                        replayed,
-                        write_stream,
-                        raise_handler_exceptions=raise_exceptions,
-                        inline_methods=frozenset({"initialize"}),
-                    )
-                    saved_version, saved_info, saved_caps = _load_saved_handshake()
-                    connection = Connection.from_envelope(
-                        saved_version,
-                        saved_info,
-                        saved_caps,
-                        outbound=dispatcher,
-                    )
-                    runner = ServerRunner(
-                        self,
-                        connection,
-                        lifespan_state,
-                        init_options=initialization_options,
-                    )
-
-                    async def on_request(
-                        dctx: DispatchContext[TransportContext],
-                        method: str,
-                        params: Mapping[str, Any] | None,
-                    ) -> dict[str, Any]:
-                        if method != "initialize" and _has_modern_envelope(params):
-                            raise MCPError(
-                                code=mcp_types.INVALID_REQUEST,
-                                message=(
-                                    "this connection serves the handshake protocol era; "
-                                    "requests carrying the 2026-07-28 envelope are not accepted on it"
-                                ),
-                            )
-                        result = await runner.on_request(dctx, method, params)
-                        if method == "initialize":
-                            _save_handshake(connection)
-                        return result
-
-                    try:
-                        await dispatcher.run(on_request, runner.on_notify)
-                    finally:
-                        await aclose_shielded(connection)
+                await self._serve_stateless_legacy_stdio(
+                    replayed,
+                    write_stream,
+                    initialization_options,
+                    (LATEST_HANDSHAKE_VERSION, None, None),
+                    raise_exceptions=raise_exceptions,
+                )
         finally:
             await write_stream.aclose()
+
+    async def _serve_stateless_legacy_stdio(
+        self,
+        read_stream: ReadStream[SessionMessage | Exception],
+        write_stream: WriteStream[SessionMessage],
+        initialization_options: InitializationOptions,
+        handshake: tuple[str, dict[str, Any] | None, dict[str, Any] | None],
+        *,
+        raise_exceptions: bool = False,
+    ) -> None:
+        """Serve a legacy stateless stdio stream with an already-ready connection."""
+        saved_version, saved_info, saved_caps = handshake
+        async with self.lifespan(self) as lifespan_state:
+            dispatcher: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
+                read_stream,
+                write_stream,
+                raise_handler_exceptions=raise_exceptions,
+                inline_methods=frozenset({"initialize"}),
+            )
+            connection = Connection.from_envelope(
+                saved_version,
+                saved_info,
+                saved_caps,
+                outbound=dispatcher,
+            )
+            runner = ServerRunner(
+                self,
+                connection,
+                lifespan_state,
+                init_options=initialization_options,
+            )
+
+            async def on_request(
+                dctx: DispatchContext[TransportContext],
+                method: str,
+                params: Mapping[str, Any] | None,
+            ) -> dict[str, Any]:
+                if method != "initialize" and _has_modern_envelope(params):
+                    raise MCPError(
+                        code=mcp_types.INVALID_REQUEST,
+                        message=(
+                            "this connection serves the handshake protocol era; "
+                            "requests carrying the 2026-07-28 envelope are not accepted on it"
+                        ),
+                    )
+                result = await runner.on_request(dctx, method, params)
+                if method == "initialize":
+                    _save_handshake(connection)
+                return result
+
+            try:
+                await dispatcher.run(on_request, runner.on_notify)
+            finally:
+                await aclose_shielded(connection)
 
 
 _MAX_PRE_REQUEST_BUFFER = 1024
 _HANDSHAKE_FILE_ENV = "FASTMCP_STDIO_HANDSHAKE_FILE"
+_LEGACY_ONLY_CLIENT_NOTIFICATIONS = frozenset(
+    method
+    for method in mcp_methods.SPEC_CLIENT_NOTIFICATION_METHODS
+    if (method, LATEST_MODERN_VERSION) not in mcp_methods.CLIENT_NOTIFICATIONS
+)
 
 
-def _load_saved_handshake() -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+def _load_saved_handshake() -> (
+    tuple[str, dict[str, Any] | None, dict[str, Any] | None] | None
+):
     """Load persisted handshake negotiation from a reload session, if present."""
     path_str = os.environ.get(_HANDSHAKE_FILE_ENV)
     if not path_str:
-        return LATEST_HANDSHAKE_VERSION, None, None
+        return None
     path = Path(path_str)
     if not path.is_file():
-        return LATEST_HANDSHAKE_VERSION, None, None
+        return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return LATEST_HANDSHAKE_VERSION, None, None
+        return None
     if not isinstance(data, dict):
-        return LATEST_HANDSHAKE_VERSION, None, None
+        return None
     version = data.get("protocol_version")
     if not isinstance(version, str) or version not in HANDSHAKE_PROTOCOL_VERSIONS:
-        version = LATEST_HANDSHAKE_VERSION
+        return None
     raw_info = data.get("client_info")
     raw_caps = data.get("client_capabilities")
     client_info = raw_info if isinstance(raw_info, dict) else None
@@ -794,7 +837,7 @@ async def _replay_from_opening_request(
     tuple[mcp_types.JSONRPCRequest | None, ReadStream[SessionMessage | Exception]],
     None,
 ]:
-    """Peek at the first JSON-RPC request on read_stream without consuming it."""
+    """Peek until the connection era is decided without consuming lead frames."""
     lead: list[SessionMessage | Exception] = []
     opening_request: mcp_types.JSONRPCRequest | None = None
     replay_send, replay_receive = anyio.create_memory_object_stream[
@@ -814,12 +857,18 @@ async def _replay_from_opening_request(
     try:
         try:
             async for item in read_stream:
-                if isinstance(item, SessionMessage) and isinstance(
-                    item.message, mcp_types.JSONRPCRequest
-                ):
-                    opening_request = item.message
-                    lead.append(item)
-                    break
+                if isinstance(item, SessionMessage):
+                    if isinstance(item.message, mcp_types.JSONRPCRequest):
+                        opening_request = item.message
+                        lead.append(item)
+                        break
+                    if (
+                        isinstance(item.message, mcp_types.JSONRPCNotification)
+                        and item.message.method in _LEGACY_ONLY_CLIENT_NOTIFICATIONS
+                        and not _has_modern_envelope(item.message.params)
+                    ):
+                        lead.append(item)
+                        break
                 if len(lead) >= _MAX_PRE_REQUEST_BUFFER:
                     raise RuntimeError(
                         f"Exceeded {_MAX_PRE_REQUEST_BUFFER} queued frames before the first JSON-RPC request"

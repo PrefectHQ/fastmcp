@@ -460,3 +460,95 @@ async def test_run_with_reload_stdio_provisions_and_cleans_handshake_file() -> N
     assert len(observed_envs) == 2
     assert observed_envs[0] == observed_envs[1]
     assert not Path(observed_envs[0]).parent.exists()
+
+
+async def _drive_idle_notification(method: str) -> list[str]:
+    """Send a single notification on an open stateless stdio stream and wait for dispatch."""
+    seen: list[str] = []
+    handled = anyio.Event()
+
+    class RecordingMiddleware(Middleware):
+        async def on_notification(
+            self, context: MiddlewareContext[Any], call_next: Any
+        ) -> Any:
+            seen.append(context.method or "")
+            handled.set()
+            return await call_next(context)
+
+    server = _make_calculator_server()
+    server.add_middleware(RecordingMiddleware())
+
+    read_send, read_receive = anyio.create_memory_object_stream[
+        SessionMessage | Exception
+    ](16)
+    write_send, write_receive = anyio.create_memory_object_stream[SessionMessage](16)
+
+    @asynccontextmanager
+    async def fake_stdio_server():
+        yield read_receive, write_send
+
+    async def send_and_wait() -> None:
+        notification = types.jsonrpc_message_adapter.validate_python(
+            {"jsonrpc": "2.0", "method": method},
+            by_name=False,
+        )
+        await read_send.send(SessionMessage(notification))
+        # Must dispatch while read_send stays open and before any request arrives.
+        await handled.wait()
+        await read_send.aclose()
+
+    async def drain_outbound() -> None:
+        async with write_receive:
+            async for _ in write_receive:
+                pass
+
+    with patch("fastmcp.server.mixins.transport.stdio_server", fake_stdio_server):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(
+                lambda: server.run_stdio_async(show_banner=False, stateless=True)
+            )
+            tg.start_soon(send_and_wait)
+            tg.start_soon(drain_outbound)
+
+    return seen
+
+
+async def test_stateless_stdio_dispatches_idle_notification_after_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Idle notifications after a reload restart dispatch without waiting for a request."""
+    handshake_file = tmp_path / "handshake.json"
+    monkeypatch.setenv("FASTMCP_STDIO_HANDSHAKE_FILE", str(handshake_file))
+
+    first_server = _make_calculator_server()
+    await _run_stdio_session(
+        first_server,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {"roots": {"listChanged": True}},
+                    "clientInfo": {"name": "reload-ide", "version": "2.1"},
+                },
+            },
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        ],
+        stateless=True,
+    )
+    assert handshake_file.is_file()
+
+    seen = await _drive_idle_notification("notifications/roots/list_changed")
+    assert seen == ["notifications/roots/list_changed"]
+
+
+async def test_stateless_stdio_dispatches_idle_legacy_notification_without_handshake_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy-only notifications dispatch immediately even with no persisted handshake file."""
+    monkeypatch.delenv("FASTMCP_STDIO_HANDSHAKE_FILE", raising=False)
+
+    seen = await _drive_idle_notification("notifications/roots/list_changed")
+    assert seen == ["notifications/roots/list_changed"]
