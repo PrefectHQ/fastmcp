@@ -400,6 +400,15 @@ class FunctionTool(Tool):
                     f"Received: {final_output_schema!r}"
                 )
 
+        meta = metadata.meta
+        if not metadata.enabled:
+            meta = dict(meta) if meta else {}
+            fastmcp_meta = dict(meta.get("fastmcp", {}))
+            internal_meta = dict(fastmcp_meta.get("_internal", {}))
+            internal_meta["visibility"] = False
+            fastmcp_meta["_internal"] = internal_meta
+            meta["fastmcp"] = fastmcp_meta
+
         return cls(
             fn=parsed_fn.fn,
             return_type=parsed_fn.return_type,
@@ -414,7 +423,7 @@ class FunctionTool(Tool):
             output_schema=final_output_schema,
             annotations=metadata.annotations,
             tags=metadata.tags or set(),
-            meta=metadata.meta,
+            meta=meta,
             task_config=task_config,
             timeout=metadata.timeout,
             auth=metadata.auth,
