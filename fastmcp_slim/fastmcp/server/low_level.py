@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
+import os
+import tempfile
 import weakref
 from collections.abc import AsyncGenerator, Generator, Mapping
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import anyio
@@ -39,7 +43,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
 from mcp.shared.message import SessionMessage
 from mcp.shared.transport_context import TransportContext
-from mcp_types.version import LATEST_HANDSHAKE_VERSION
+from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, LATEST_HANDSHAKE_VERSION
 from pydantic import ValidationError
 
 from fastmcp import settings as fastmcp_settings
@@ -666,10 +670,11 @@ class LowLevelServer(_Server[LifespanResultT]):
                         raise_handler_exceptions=raise_exceptions,
                         inline_methods=frozenset({"initialize"}),
                     )
+                    saved_version, saved_info, saved_caps = _load_saved_handshake()
                     connection = Connection.from_envelope(
-                        LATEST_HANDSHAKE_VERSION,
-                        None,
-                        None,
+                        saved_version,
+                        saved_info,
+                        saved_caps,
                         outbound=dispatcher,
                     )
                     runner = ServerRunner(
@@ -692,7 +697,10 @@ class LowLevelServer(_Server[LifespanResultT]):
                                     "requests carrying the 2026-07-28 envelope are not accepted on it"
                                 ),
                             )
-                        return await runner.on_request(dctx, method, params)
+                        result = await runner.on_request(dctx, method, params)
+                        if method == "initialize":
+                            _save_handshake(connection)
+                        return result
 
                     try:
                         await dispatcher.run(on_request, runner.on_notify)
@@ -702,7 +710,73 @@ class LowLevelServer(_Server[LifespanResultT]):
             await write_stream.aclose()
 
 
-_PRE_REQUEST_REPLAY_LIMIT = 8
+_MAX_PRE_REQUEST_BUFFER = 1024
+_HANDSHAKE_FILE_ENV = "FASTMCP_STDIO_HANDSHAKE_FILE"
+
+
+def _load_saved_handshake() -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+    """Load persisted handshake negotiation from a reload session, if present."""
+    path_str = os.environ.get(_HANDSHAKE_FILE_ENV)
+    if not path_str:
+        return LATEST_HANDSHAKE_VERSION, None, None
+    path = Path(path_str)
+    if not path.is_file():
+        return LATEST_HANDSHAKE_VERSION, None, None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return LATEST_HANDSHAKE_VERSION, None, None
+    if not isinstance(data, dict):
+        return LATEST_HANDSHAKE_VERSION, None, None
+    version = data.get("protocol_version")
+    if not isinstance(version, str) or version not in HANDSHAKE_PROTOCOL_VERSIONS:
+        version = LATEST_HANDSHAKE_VERSION
+    raw_info = data.get("client_info")
+    raw_caps = data.get("client_capabilities")
+    client_info = raw_info if isinstance(raw_info, dict) else None
+    client_caps = raw_caps if isinstance(raw_caps, dict) else None
+    return version, client_info, client_caps
+
+
+def _save_handshake(connection: Connection) -> None:
+    """Persist negotiated legacy handshake state for subsequent reload restarts."""
+    path_str = os.environ.get(_HANDSHAKE_FILE_ENV)
+    if not path_str:
+        return
+    path = Path(path_str)
+    payload = {
+        "protocol_version": connection.protocol_version,
+        "client_info": (
+            connection.client_params.client_info.model_dump(
+                by_alias=True, mode="json", exclude_none=True
+            )
+            if connection.client_params is not None
+            else None
+        ),
+        "client_capabilities": (
+            connection.client_capabilities.model_dump(
+                by_alias=True, mode="json", exclude_none=True
+            )
+            if connection.client_capabilities is not None
+            else None
+        ),
+    }
+    tmp_path: Path | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "w",
+            dir=path.parent,
+            encoding="utf-8",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            json.dump(payload, handle)
+        os.replace(tmp_path, path)
+    except OSError:
+        if tmp_path is not None:
+            with suppress(OSError):
+                tmp_path.unlink()
 
 
 def _has_modern_envelope(params: Mapping[str, Any] | None) -> bool:
@@ -744,11 +818,13 @@ async def _replay_from_opening_request(
                     item.message, mcp_types.JSONRPCRequest
                 ):
                     opening_request = item.message
-                elif len(lead) >= _PRE_REQUEST_REPLAY_LIMIT:
-                    continue
-                lead.append(item)
-                if opening_request is not None:
+                    lead.append(item)
                     break
+                if len(lead) >= _MAX_PRE_REQUEST_BUFFER:
+                    raise RuntimeError(
+                        f"Exceeded {_MAX_PRE_REQUEST_BUFFER} queued frames before the first JSON-RPC request"
+                    )
+                lead.append(item)
         except anyio.ClosedResourceError:
             pass
         async with anyio.create_task_group() as tg:

@@ -1,12 +1,19 @@
+import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import anyio
 import mcp_types as types
+import pytest
 from mcp.shared.message import SessionMessage
 
 from fastmcp import Context, FastMCP
+from fastmcp.apps.config import UI_EXTENSION_ID
+from fastmcp.cli.run import run_with_reload
+from fastmcp.server.low_level import _MAX_PRE_REQUEST_BUFFER, client_supports_extension
+from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 
 def _make_calculator_server() -> FastMCP:
@@ -282,3 +289,174 @@ async def test_stateless_stdio_preserves_duplex_server_notifications() -> None:
     }
     assert len(responses) == 1
     assert responses[0]["result"]["structuredContent"]["result"] == 13
+
+
+async def test_stateless_stdio_preserves_more_than_eight_pre_request_notifications() -> (
+    None
+):
+    """Queued notifications beyond eight before the first request are all replayed."""
+    seen: list[str] = []
+
+    class RecordingMiddleware(Middleware):
+        async def on_notification(
+            self, context: MiddlewareContext[Any], call_next: Any
+        ) -> Any:
+            seen.append(context.method or "")
+            return await call_next(context)
+
+    server = _make_calculator_server()
+    server.add_middleware(RecordingMiddleware())
+
+    payloads: list[dict[str, Any]] = [
+        {"jsonrpc": "2.0", "method": f"notifications/custom_{i}"} for i in range(12)
+    ]
+    payloads.append(
+        {
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {"name": "add", "arguments": {"a": 1, "b": 2}},
+        }
+    )
+
+    messages = await _run_stdio_session(server, payloads, stateless=True)
+    assert len(seen) == 12
+    assert seen == [f"notifications/custom_{i}" for i in range(12)]
+    assert messages == [
+        {
+            "jsonrpc": "2.0",
+            "id": 10,
+            "result": {
+                "_meta": {"fastmcp": {"wrap_result": True}},
+                "content": [{"type": "text", "text": "3"}],
+                "isError": False,
+                "structuredContent": {"result": 3},
+            },
+        }
+    ]
+
+
+async def test_stateless_stdio_fails_on_pre_request_buffer_overflow() -> None:
+    """Exceeding _MAX_PRE_REQUEST_BUFFER without a request raises rather than dropping."""
+    server = _make_calculator_server()
+    payloads = [
+        {"jsonrpc": "2.0", "method": "notifications/custom"}
+        for _ in range(_MAX_PRE_REQUEST_BUFFER + 1)
+    ]
+
+    with pytest.raises(ExceptionGroup) as exc_info:
+        await _run_stdio_session(server, payloads, stateless=True)
+    assert any(
+        isinstance(exc, RuntimeError) and "queued frames" in str(exc)
+        for exc in exc_info.value.exceptions
+    )
+
+
+async def test_stateless_stdio_preserves_negotiation_across_restarts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Negotiated protocol version, clientInfo, and capabilities survive reload restarts."""
+    handshake_file = tmp_path / "handshake.json"
+    monkeypatch.setenv("FASTMCP_STDIO_HANDSHAKE_FILE", str(handshake_file))
+
+    first_server = _make_calculator_server()
+    init_messages = await _run_stdio_session(
+        first_server,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {
+                        "sampling": {},
+                        "extensions": {UI_EXTENSION_ID: {}},
+                    },
+                    "clientInfo": {"name": "reload-ide", "version": "2.1"},
+                },
+            },
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        ],
+        stateless=True,
+    )
+    assert init_messages[0]["result"]["protocolVersion"] == "2025-03-26"
+    assert handshake_file.is_file()
+
+    # Simulate a fresh restarted child process without a new initialize handshake.
+    restarted_server = FastMCP("stateless-stdio-restarted")
+
+    @restarted_server.tool
+    def inspect_connection(ctx: Context) -> dict[str, Any]:
+        session = ctx.session
+        caps = types.ClientCapabilities(sampling=types.SamplingCapability())
+        client_params = session.client_params
+        return {
+            "protocol_version": session.protocol_version,
+            "client_name": client_params.client_info.name if client_params else None,
+            "sampling": session.check_client_capability(caps),
+            "ui_extension": client_supports_extension(session, UI_EXTENSION_ID),
+        }
+
+    messages = await _run_stdio_session(
+        restarted_server,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "inspect_connection", "arguments": {}},
+            }
+        ],
+        stateless=True,
+    )
+
+    assert len(messages) == 1
+    assert messages[0]["id"] == 2
+    assert messages[0]["result"]["structuredContent"] == {
+        "protocol_version": "2025-03-26",
+        "client_name": "reload-ide",
+        "sampling": True,
+        "ui_extension": True,
+    }
+
+
+async def test_run_with_reload_stdio_provisions_and_cleans_handshake_file() -> None:
+    """run_with_reload(is_stdio=True) passes FASTMCP_STDIO_HANDSHAKE_FILE and cleans it up."""
+    shutdown_event = asyncio.Event()
+    observed_envs: list[str] = []
+
+    async def mock_create_subprocess(*_args: Any, **kwargs: Any) -> AsyncMock:
+        env = kwargs.get("env") or {}
+        if "FASTMCP_STDIO_HANDSHAKE_FILE" in env:
+            observed_envs.append(env["FASTMCP_STDIO_HANDSHAKE_FILE"])
+        proc = AsyncMock()
+        proc.kill = MagicMock()
+        proc.terminate = MagicMock()
+        proc.wait.return_value = 0
+        proc.pid = 99999
+        proc.returncode = None
+        if len(observed_envs) >= 2:
+            shutdown_event.set()
+        return proc
+
+    mock_watch = MagicMock()
+    mock_watch.__aiter__.return_value = iter([[("Change.modified", "server.py")]])
+
+    with (
+        patch(
+            "fastmcp.cli.run.asyncio.create_subprocess_exec",
+            side_effect=mock_create_subprocess,
+        ),
+        patch("fastmcp.cli.run.awatch", return_value=mock_watch),
+        patch("fastmcp.cli.run.asyncio.Event", return_value=shutdown_event),
+    ):
+        await run_with_reload(
+            ["fastmcp", "run", "server.py", "--no-reload", "--stateless"],
+            reload_dirs=[Path(".")],
+            is_stdio=True,
+        )
+
+    assert len(observed_envs) == 2
+    assert observed_envs[0] == observed_envs[1]
+    assert not Path(observed_envs[0]).parent.exists()
