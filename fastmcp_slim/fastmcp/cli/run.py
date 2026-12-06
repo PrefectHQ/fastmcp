@@ -8,6 +8,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
@@ -446,16 +447,34 @@ async def run_with_reload(
         loop.add_signal_handler(signal.SIGTERM, signal_handler)
         loop.add_signal_handler(signal.SIGINT, signal_handler)
 
+    handshake_dir: tempfile.TemporaryDirectory[str] | None = (
+        tempfile.TemporaryDirectory(prefix="fastmcp-stdio-reload-")
+        if is_stdio
+        else None
+    )
+    child_env: dict[str, str] | None = (
+        os.environ
+        | {
+            "FASTMCP_STDIO_HANDSHAKE_FILE": str(
+                Path(handshake_dir.name) / "handshake.json"
+            )
+        }
+        if handshake_dir is not None
+        else None
+    )
+
     try:
         while not shutdown_event.is_set():
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdin=None,
-                stdout=None,
-                stderr=None,
+            exec_kwargs: dict[str, Any] = {
+                "stdin": None,
+                "stdout": None,
+                "stderr": None,
                 # Own process group so _terminate_process can kill the whole tree
-                start_new_session=sys.platform != "win32",
-            )
+                "start_new_session": sys.platform != "win32",
+            }
+            if child_env is not None:
+                exec_kwargs["env"] = child_env
+            process = await asyncio.create_subprocess_exec(*cmd, **exec_kwargs)
 
             # Watch for either: file changes OR process death
             watch_task = asyncio.create_task(
@@ -523,3 +542,5 @@ async def run_with_reload(
             loop.remove_signal_handler(signal.SIGINT)
         if process and process.returncode is None:
             await _terminate_process(process)
+        if handshake_dir is not None:
+            handshake_dir.cleanup()
