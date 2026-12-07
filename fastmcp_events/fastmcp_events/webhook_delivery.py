@@ -70,6 +70,8 @@ _TERMINAL_CODES = frozenset({NOT_FOUND, FORBIDDEN, UNSUPPORTED})
 # subscription cannot hold a pass open forever.
 _EVENTS_PER_PASS = 100
 _MAX_BACKOFF = timedelta(minutes=2)
+# Any practical interval reaches `_MAX_BACKOFF` long before this many doublings.
+_MAX_BACKOFF_DOUBLINGS = 32
 
 
 class _Subscription(BaseModel):
@@ -963,8 +965,12 @@ class WebhookDelivery:
             logger.warning("Giving up on a webhook delivery after %s", failure)
             return False
         progress.attempts += 1
-        backoff = timedelta(seconds=self.interval * 2 ** (progress.attempts - 1))
-        progress.next_attempt_at = now + min(backoff, _MAX_BACKOFF)
+        # Capped in seconds before it becomes a timedelta: a retry window of
+        # more than an hour or so runs enough attempts for the doubling alone
+        # to overflow one.
+        doublings = min(progress.attempts - 1, _MAX_BACKOFF_DOUBLINGS)
+        backoff = min(self.interval * 2.0**doublings, _MAX_BACKOFF.total_seconds())
+        progress.next_attempt_at = now + timedelta(seconds=backoff)
         return True
 
     async def _send_control(
