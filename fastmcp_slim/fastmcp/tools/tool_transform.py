@@ -6,7 +6,7 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, LiteralString, cast
+from typing import Annotated, Any, Literal, LiteralString, cast, get_type_hints
 
 import mcp_types
 from mcp_types import ToolAnnotations
@@ -403,6 +403,30 @@ def _same_json(a: Any, b: Any) -> bool:
     return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
+def _field_defaults(fn: Callable[..., Any]) -> dict[str, FieldInfo]:
+    """Parameters of `fn` whose default is set with `Field(...)`, by name.
+
+    Python doesn't apply these: an omitted `x = Field(default=1)` arrives as
+    the FieldInfo, and an omitted `Annotated[int, Field(default=1)]` is missing.
+    """
+    try:
+        hints = get_type_hints(fn, include_extras=True)
+    except (NameError, TypeError):
+        hints = {}
+    fields: dict[str, FieldInfo] = {}
+    for name, param in inspect.signature(fn).parameters.items():
+        annotation = hints.get(name, Any)
+        if isinstance(param.default, FieldInfo):
+            field = FieldInfo.from_annotated_attribute(annotation, param.default)
+        elif param.default is inspect.Parameter.empty:
+            field = FieldInfo.from_annotation(annotation)
+        else:
+            continue
+        if not field.is_required():
+            fields[name] = field
+    return fields
+
+
 class TransformedTool(Tool):
     """A tool that is transformed from another tool.
 
@@ -435,6 +459,9 @@ class TransformedTool(Tool):
     # argument is omitted. None means unknown, so every schema default is
     # filled in.
     _own_defaults: dict[str, Any] | None = PrivateAttr(default=None)
+    # `Field(...)` defaults of `fn` that the schema advertises. `run` fills
+    # these in from Python, because the schema default is lossy.
+    _field_defaults: dict[str, FieldInfo] = PrivateAttr(default_factory=dict)
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         """Run the tool with context set for forward() functions.
@@ -458,7 +485,13 @@ class TransformedTool(Tool):
         own_defaults = self._own_defaults
 
         for param_name, param_schema in properties.items():
-            if param_name in arguments or "default" not in param_schema:
+            if param_name in arguments:
+                continue
+            field = self._field_defaults.get(param_name)
+            if field is not None:
+                arguments[param_name] = field.get_default(call_default_factory=True)
+                continue
+            if "default" not in param_schema:
                 continue
             default = param_schema["default"]
             if (
@@ -783,6 +816,24 @@ class TransformedTool(Tool):
                 if param.default is not inspect.Parameter.empty
                 and not isinstance(param.default, FieldInfo)
                 and "default" in fn_properties.get(name, {})
+            }
+            # A parent default wins in the schema, so use a Field default only
+            # when the schema shows the function's own default or none.
+            properties = transformed_tool.parameters.get("properties", {})
+            transformed_tool._field_defaults = {
+                name: field
+                for name, field in _field_defaults(transform_fn).items()
+                if name in properties
+                and (
+                    "default" not in properties[name]
+                    or (
+                        "default" in fn_properties.get(name, {})
+                        and _same_json(
+                            properties[name]["default"],
+                            fn_properties[name]["default"],
+                        )
+                    )
+                )
             }
 
         return transformed_tool

@@ -281,6 +281,57 @@ async def test_omitted_arg_with_field_default_on_transform_fn():
         assert result.structured_content == {"result": 10}
 
 
+async def _secret_field_child(
+    token: SecretStr = Field(default=SecretStr("s3cr3t")),
+) -> ToolResult:
+    return await forward(token=token.get_secret_value())
+
+
+async def _secret_annotated_child(
+    token: Annotated[SecretStr, Field(default=SecretStr("s3cr3t"))],
+) -> ToolResult:
+    return await forward(token=token.get_secret_value())
+
+
+async def _secret_factory_child(
+    token: SecretStr = Field(default_factory=lambda: SecretStr("s3cr3t")),
+) -> ToolResult:
+    return await forward(token=token.get_secret_value())
+
+
+@pytest.mark.parametrize(
+    "child", [_secret_field_child, _secret_annotated_child, _secret_factory_child]
+)
+async def test_omitted_arg_uses_transform_fn_field_default_through_client(child):
+    mcp = FastMCP("demo")
+
+    @mcp.tool
+    def connect(token: str) -> str:
+        return token
+
+    parent = await mcp.get_tool("connect")
+    assert parent is not None
+    mcp.add_tool(Tool.from_tool(parent, name="connect_child", transform_fn=child))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("connect_child", {})
+    assert result.data == "s3cr3t"
+
+
+async def test_omitted_arg_gets_parent_default_advertised_over_field_default():
+    @Tool.from_function
+    def parent(x: int = 1) -> int:
+        return x
+
+    async def child(x: int = Field(default=2)) -> ToolResult:
+        return await forward(x=x)
+
+    tool = Tool.from_tool(parent, transform_fn=child)
+    assert tool.parameters["properties"]["x"]["default"] == 1
+    result = await tool.run(arguments={})
+    assert result.structured_content == {"result": 1}
+
+
 def test_tool_change_arg_name(add_tool):
     new_tool = Tool.from_tool(
         add_tool, transform_args={"old_x": ArgTransform(name="new_x")}
