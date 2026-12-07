@@ -9,7 +9,7 @@ Defined in: [server/openapi/index.ts:40](https://github.com/PrefectHQ/fastmcp-ts
 ### client?
 
 ```ts
-optional client?: OpenAPIClientOptions;
+client?: OpenAPIClientOptions;
 ```
 
 Defined in: [server/openapi/index.ts:48](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/index.ts#L48)
@@ -21,7 +21,7 @@ HTTP client configuration (base URL, headers, auth, fetch, timeout).
 ### componentFn?
 
 ```ts
-optional componentFn?: ComponentFn;
+componentFn?: ComponentFn;
 ```
 
 Defined in: [server/openapi/index.ts:54](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/index.ts#L54)
@@ -33,7 +33,7 @@ Component customization hook, called before each registration.
 ### name?
 
 ```ts
-optional name?: string;
+name?: string;
 ```
 
 Defined in: [server/openapi/index.ts:44](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/index.ts#L44)
@@ -45,7 +45,7 @@ Server name. Default 'OpenAPI Server'.
 ### names?
 
 ```ts
-optional names?: Record<string, string>;
+names?: Record<string, string>;
 ```
 
 Defined in: [server/openapi/index.ts:56](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/index.ts#L56)
@@ -57,7 +57,7 @@ Overrides mapping operationId → component name.
 ### routeMapFn?
 
 ```ts
-optional routeMapFn?: RouteMapFn;
+routeMapFn?: RouteMapFn;
 ```
 
 Defined in: [server/openapi/index.ts:52](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/index.ts#L52)
@@ -69,7 +69,7 @@ Route-type hook, run after the route maps on every route.
 ### routeMaps?
 
 ```ts
-optional routeMaps?: RouteMap[];
+routeMaps?: RouteMap[];
 ```
 
 Defined in: [server/openapi/index.ts:50](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/index.ts#L50)
@@ -81,7 +81,7 @@ Route maps checked in order before the default (everything → tool).
 ### serverOptions?
 
 ```ts
-optional serverOptions?: Omit<FastMCPOptions, "name" | "version">;
+serverOptions?: Omit<FastMCPOptions, "name" | "version">;
 ```
 
 Defined in: [server/openapi/index.ts:66](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/index.ts#L66)
@@ -105,7 +105,7 @@ The OpenAPI 3.0/3.1 spec: a parsed object, or YAML/JSON text.
 ### tags?
 
 ```ts
-optional tags?: string[];
+tags?: string[];
 ```
 
 Defined in: [server/openapi/index.ts:58](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/index.ts#L58)
@@ -117,7 +117,7 @@ Tags added to every generated component.
 ### validateOutput?
 
 ```ts
-optional validateOutput?: boolean;
+validateOutput?: boolean;
 ```
 
 Defined in: [server/openapi/index.ts:64](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/index.ts#L64)
@@ -131,7 +131,7 @@ wrap-result marker is preserved).
 ### version?
 
 ```ts
-optional version?: string;
+version?: string;
 ```
 
 Defined in: [server/openapi/index.ts:46](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/index.ts#L46)

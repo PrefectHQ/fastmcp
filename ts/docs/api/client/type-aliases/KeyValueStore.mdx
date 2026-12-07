@@ -4,9 +4,9 @@ title: "KeyValueStore"
 
 ```ts
 type KeyValueStore = {
-  delete: Promise<void>;
-  get: Promise<string | null>;
-  set: Promise<void>;
+  delete(key): Promise<void>;
+  get(key): Promise<string | null>;
+  set(key, value): Promise<void>;
 };
 ```
 

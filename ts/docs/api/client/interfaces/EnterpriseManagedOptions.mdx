@@ -33,7 +33,7 @@ authorization server verifies the ID-JAG `aud` against this.
 ### authMethod?
 
 ```ts
-optional authMethod?: ClientAuthMethod;
+authMethod?: ClientAuthMethod;
 ```
 
 Defined in: [client/auth.ts:885](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L885)
@@ -57,7 +57,7 @@ The MCP client identifier registered with the authorization server.
 ### clientSecret?
 
 ```ts
-optional clientSecret?: string;
+clientSecret?: string;
 ```
 
 Defined in: [client/auth.ts:883](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L883)
@@ -81,7 +81,7 @@ The client identifier registered with the IdP for token exchange.
 ### idpClientSecret?
 
 ```ts
-optional idpClientSecret?: string;
+idpClientSecret?: string;
 ```
 
 Defined in: [client/auth.ts:901](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L901)
@@ -118,7 +118,7 @@ Pass a string, or a callback to read a fresh one each fetch.
 ### refreshBufferSeconds?
 
 ```ts
-optional refreshBufferSeconds?: number;
+refreshBufferSeconds?: number;
 ```
 
 Defined in: [client/auth.ts:919](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L919)
@@ -143,7 +143,7 @@ authorization server verifies the ID-JAG `resource` against this.
 ### scope?
 
 ```ts
-optional scope?: string;
+scope?: string;
 ```
 
 Defined in: [client/auth.ts:908](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L908)
@@ -155,7 +155,7 @@ Requested scopes (space-separated).
 ### store?
 
 ```ts
-optional store?: KeyValueStore;
+store?: KeyValueStore;
 ```
 
 Defined in: [client/auth.ts:917](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L917)

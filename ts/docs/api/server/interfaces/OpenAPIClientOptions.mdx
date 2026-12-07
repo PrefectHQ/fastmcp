@@ -11,8 +11,8 @@ HTTP client configuration for a generated OpenAPI server.
 ### auth?
 
 ```ts
-optional auth?: {
-  getHeaders: Promise<Record<string, string>>;
+auth?: {
+  getHeaders(): Promise<Record<string, string>>;
 };
 ```
 
@@ -35,7 +35,7 @@ getHeaders(): Promise<Record<string, string>>;
 ### baseUrl?
 
 ```ts
-optional baseUrl?: string;
+baseUrl?: string;
 ```
 
 Defined in: [server/openapi/execute.ts:27](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/execute.ts#L27)
@@ -49,7 +49,7 @@ spec has no absolute server URL.
 ### fetch?
 
 ```ts
-optional fetch?: {
+fetch?: {
   (input, init?): Promise<Response>;
   (input, init?): Promise<Response>;
 };
@@ -108,7 +108,7 @@ Custom fetch implementation. Defaults to the global fetch.
 ### headers?
 
 ```ts
-optional headers?: Record<string, string>;
+headers?: Record<string, string>;
 ```
 
 Defined in: [server/openapi/execute.ts:29](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/execute.ts#L29)
@@ -120,7 +120,7 @@ Default headers sent on every request. Request-specific headers win.
 ### timeoutMs?
 
 ```ts
-optional timeoutMs?: number;
+timeoutMs?: number;
 ```
 
 Defined in: [server/openapi/execute.ts:35](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/execute.ts#L35)

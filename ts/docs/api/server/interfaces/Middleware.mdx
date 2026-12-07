@@ -15,7 +15,7 @@ the call boundary.
 ### checkResourceAccess()?
 
 ```ts
-optional checkResourceAccess(uri, context): void | Promise<void>;
+checkResourceAccess?(uri, context): void | Promise<void>;
 ```
 
 Defined in: [server/middleware.ts:28](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L28)
@@ -41,7 +41,7 @@ Authorize a resource read; also called before publishing a skill's manifest.
 ### onCallTool()?
 
 ```ts
-optional onCallTool(ctx, next): Promise<unknown>;
+onCallTool?(ctx, next): Promise<unknown>;
 ```
 
 Defined in: [server/middleware.ts:37](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L37)
@@ -65,7 +65,7 @@ Defined in: [server/middleware.ts:37](https://github.com/PrefectHQ/fastmcp-ts/bl
 ### onGetPrompt()?
 
 ```ts
-optional onGetPrompt(ctx, next): Promise<unknown>;
+onGetPrompt?(ctx, next): Promise<unknown>;
 ```
 
 Defined in: [server/middleware.ts:42](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L42)
@@ -89,7 +89,7 @@ Defined in: [server/middleware.ts:42](https://github.com/PrefectHQ/fastmcp-ts/bl
 ### onListPrompts()?
 
 ```ts
-optional onListPrompts(ctx, next): Promise<unknown>;
+onListPrompts?(ctx, next): Promise<unknown>;
 ```
 
 Defined in: [server/middleware.ts:43](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L43)
@@ -113,7 +113,7 @@ Defined in: [server/middleware.ts:43](https://github.com/PrefectHQ/fastmcp-ts/bl
 ### onListResources()?
 
 ```ts
-optional onListResources(ctx, next): Promise<unknown>;
+onListResources?(ctx, next): Promise<unknown>;
 ```
 
 Defined in: [server/middleware.ts:40](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L40)
@@ -137,7 +137,7 @@ Defined in: [server/middleware.ts:40](https://github.com/PrefectHQ/fastmcp-ts/bl
 ### onListResourceTemplates()?
 
 ```ts
-optional onListResourceTemplates(ctx, next): Promise<unknown>;
+onListResourceTemplates?(ctx, next): Promise<unknown>;
 ```
 
 Defined in: [server/middleware.ts:41](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L41)
@@ -161,7 +161,7 @@ Defined in: [server/middleware.ts:41](https://github.com/PrefectHQ/fastmcp-ts/bl
 ### onListTools()?
 
 ```ts
-optional onListTools(ctx, next): Promise<unknown>;
+onListTools?(ctx, next): Promise<unknown>;
 ```
 
 Defined in: [server/middleware.ts:38](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L38)
@@ -185,7 +185,7 @@ Defined in: [server/middleware.ts:38](https://github.com/PrefectHQ/fastmcp-ts/bl
 ### onReadResource()?
 
 ```ts
-optional onReadResource(ctx, next): Promise<unknown>;
+onReadResource?(ctx, next): Promise<unknown>;
 ```
 
 Defined in: [server/middleware.ts:39](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L39)
@@ -209,7 +209,7 @@ Defined in: [server/middleware.ts:39](https://github.com/PrefectHQ/fastmcp-ts/bl
 ### onRequest()?
 
 ```ts
-optional onRequest(ctx, next): Promise<unknown>;
+onRequest?(ctx, next): Promise<unknown>;
 ```
 
 Defined in: [server/middleware.ts:34](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L34)
@@ -233,7 +233,7 @@ Defined in: [server/middleware.ts:34](https://github.com/PrefectHQ/fastmcp-ts/bl
 ### setup()?
 
 ```ts
-optional setup(server): void;
+setup?(server): void;
 ```
 
 Defined in: [server/middleware.ts:31](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L31)

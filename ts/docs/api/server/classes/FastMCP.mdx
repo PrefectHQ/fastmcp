@@ -122,7 +122,8 @@ Register a callback invoked when this server is closed — used by proxy connect
 _dispatchPrompt(
    name, 
    args, 
-   ctx): Promise<
+   ctx
+): Promise<
   | InputRequiredResult
   | {
   description?: string;
@@ -165,7 +166,8 @@ Dispatch a prompt render through this server's middleware chain using an inherit
 _dispatchResource(
    uri, 
    params, 
-   ctx): Promise<unknown>;
+   ctx
+): Promise<unknown>;
 ```
 
 Defined in: [server/FastMCP.ts:1667](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/FastMCP.ts#L1667)
@@ -200,7 +202,8 @@ actual requested URI (important for template resources).
 _dispatchTool(
    name, 
    rawArgs, 
-   ctx): Promise<
+   ctx
+): Promise<
   | InputRequiredResult
   | {
 [key: string]: unknown;

@@ -37,7 +37,7 @@ Defined in: [client/multi-server.ts:100](https://github.com/PrefectHQ/fastmcp-ts
 ### \[asyncDispose\]()
 
 ```ts
-asyncDispose: Promise<void>;
+[asyncDispose](): Promise<void>;
 ```
 
 Defined in: [client/multi-server.ts:185](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/multi-server.ts#L185)
@@ -58,7 +58,8 @@ Defined in: [client/multi-server.ts:185](https://github.com/PrefectHQ/fastmcp-ts
 callTool<TData>(
    name, 
    args?, 
-   options?): Promise<CallToolResult<TData>>;
+   options?
+): Promise<CallToolResult<TData>>;
 ```
 
 Defined in: [client/multi-server.ts:251](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/multi-server.ts#L251)
@@ -99,7 +100,8 @@ Defined in: [client/multi-server.ts:251](https://github.com/PrefectHQ/fastmcp-ts
 callToolRaw<TData>(
    name, 
    args?, 
-   options?): Promise<CallToolResult<TData>>;
+   options?
+): Promise<CallToolResult<TData>>;
 ```
 
 Defined in: [client/multi-server.ts:268](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/multi-server.ts#L268)
@@ -155,7 +157,8 @@ complete(
    ref, 
    argument, 
    context?, 
-   options?): Promise<CompletionResult>;
+   options?
+): Promise<CompletionResult>;
 ```
 
 Defined in: [client/multi-server.ts:505](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/multi-server.ts#L505)
@@ -227,7 +230,8 @@ Defined in: [client/multi-server.ts:123](https://github.com/PrefectHQ/fastmcp-ts
 getPrompt(
    name, 
    args?, 
-   options?): Promise<{
+   options?
+): Promise<{
 [key: string]: unknown;
 }>;
 ```
@@ -513,7 +517,8 @@ registry (SEP-2577).
 subscribeResource(
    uri, 
    handler, 
-   options?): Promise<void>;
+   options?
+): Promise<void>;
 ```
 
 Defined in: [client/multi-server.ts:406](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/multi-server.ts#L406)
