@@ -1,8 +1,8 @@
-name: MCP Conformance Nightly (main)
+name: TypeScript MCP conformance nightly (main)
 
 # Runs the MCP conformance suite UNPINNED, against modelcontextprotocol/conformance's
 # `main` branch, so scenarios that land ahead of a tagged release (e.g. new
-# 2026-07-28-era scenarios) surface pre-GA. The PR-blocking jobs in ci.yml stay
+# 2026-07-28-era scenarios) surface pre-GA. The PR-blocking jobs in ts-ci.yml stay
 # pinned to @modelcontextprotocol/conformance@0.1.16 for reproducibility; this
 # workflow is intentionally the unpinned counterpart and is not required for PRs
 # to merge — only its own run status reflects here.
@@ -10,15 +10,19 @@ on:
   schedule:
     # 06:17 UTC daily — an off-peak hour, minute offset from :00 to avoid the
     # top-of-hour GitHub Actions scheduler crunch.
-    - cron: '17 6 * * *'
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 # Do not grant jobs any permissions by default
 permissions: {}
 
+defaults:
+  run:
+    working-directory: ts
+
 jobs:
   conformance-server-main:
-    name: MCP conformance vs main (server)
+    name: TS MCP conformance vs main (server)
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -29,8 +33,9 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -57,7 +62,7 @@ jobs:
       # Verified locally (task-8 report): `npx --yes
       # github:modelcontextprotocol/conformance --version` reported
       # 0.2.0-alpha.9 (pre-release/unpublished), distinct from the 0.1.16 pin
-      # used in ci.yml, and a full server run against the fixture surfaced
+      # used in ts-ci.yml, and a full server run against the fixture surfaced
       # 2026-07-28-era scenarios (server-stateless, tasks-*,
       # input-required-result-*, etc.) that don't exist in 0.1.16.
       #
@@ -84,7 +89,7 @@ jobs:
         run: kill "$(cat fixture.pid)" 2>/dev/null || true
 
   conformance-client-main:
-    name: MCP conformance vs main (client)
+    name: TS MCP conformance vs main (client)
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -95,8 +100,9 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci

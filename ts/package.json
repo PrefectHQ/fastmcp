@@ -97,7 +97,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/PrefectHQ/fastmcp-ts.git"
+    "url": "git+https://github.com/PrefectHQ/fastmcp.git",
+    "directory": "ts"
   },
   "keywords": [
     "mcp",
@@ -112,9 +113,9 @@
   "author": "prefecthq",
   "license": "Apache-2.0",
   "bugs": {
-    "url": "https://github.com/PrefectHQ/fastmcp-ts/issues"
+    "url": "https://github.com/PrefectHQ/fastmcp/issues"
   },
-  "homepage": "https://github.com/PrefectHQ/fastmcp-ts#readme",
+  "homepage": "https://github.com/PrefectHQ/fastmcp/tree/main/ts#readme",
   "peerDependencies": {
     "@anthropic-ai/sdk": ">=0.39",
     "@google/genai": ">=0.7",

@@ -1,9 +1,21 @@
-name: CI
+name: TypeScript CI
 
 on:
   push:
     branches: [main]
+    paths:
+      - "ts/**"
+      - ".changeset/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/ts-ci.yml"
   pull_request:
+    paths:
+      - "ts/**"
+      - ".changeset/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/ts-ci.yml"
 
 # Cancel in-progress runs for the same ref when a new commit is pushed.
 concurrency:
@@ -13,19 +25,28 @@ concurrency:
 # Do not grant jobs any permissions by default
 permissions: {}
 
+# The TypeScript package lives in ts/. npm ci run there installs the whole
+# npm workspace from the root package-lock.json.
+defaults:
+  run:
+    working-directory: ts
+
 jobs:
   # A PR that changes npm-visible files must carry a changeset — without one
   # the Release workflow versions nothing and silently ships no release
-  # (AGENTS.md "Releases"). Docs-site-only and CI-only PRs pass with no
+  # (ts/AGENTS.md "Releases"). Docs-site-only and CI-only PRs pass with no
   # changeset. An intentional no-release change opts out with
   # `npx changeset --empty`. Push builds on main skip the job: there is no
   # PR diff to police there, and the changesets already merged.
   changeset-guard:
-    name: Changeset guard
+    name: TS changeset guard
     permissions:
       contents: read
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,8 +57,9 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Require a changeset for npm-visible changes
         env:
@@ -51,7 +73,7 @@ jobs:
           changed=$(git diff --name-only "$base...HEAD")
           echo "Changed files vs $base:"
           echo "$changed"
-          npm_visible=$(echo "$changed" | grep -E '^(src/|package\.json$|package-lock\.json$|tsup\.config\.ts$|tsconfig\.json$)' || true)
+          npm_visible=$(echo "$changed" | grep -E '^(ts/src/|ts/package\.json$|package-lock\.json$|ts/tsup\.config\.ts$|ts/tsconfig\.json$)' || true)
           if [ -z "$npm_visible" ]; then
             echo "No npm-visible changes; no changeset required."
             exit 0
@@ -74,7 +96,7 @@ jobs:
   # file's line endings as stored in the index. This job fails on any CRLF
   # or mixed text file.
   line-endings:
-    name: Line endings
+    name: TS line endings
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -100,7 +122,7 @@ jobs:
   # this job regenerates and fails on any difference. Fix locally with
   # `npm run docs:api` and commit the result.
   docs-freshness:
-    name: API docs freshness
+    name: TS API docs freshness
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -111,8 +133,9 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -133,14 +156,14 @@ jobs:
           echo "docs/api is up to date."
 
   test:
-    name: Test (Node ${{ matrix.node }})
+    name: "TS tests: Node ${{ matrix.node }}"
     permissions:
       contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node: ['22.22', '24', 'latest']
+        node: ["22.22", "24", "latest"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -150,6 +173,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -170,7 +194,7 @@ jobs:
         run: npm run test:browser-bundle
 
   e2e:
-    name: Browser e2e (OAuth)
+    name: TS browser e2e (OAuth)
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -181,8 +205,9 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -194,7 +219,7 @@ jobs:
         run: npm run test:e2e
 
   conformance-server:
-    name: MCP conformance (server)
+    name: TS MCP conformance (server)
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -205,8 +230,9 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -219,7 +245,7 @@ jobs:
         run: npm run conformance:server
 
   conformance-client:
-    name: MCP conformance (client)
+    name: TS MCP conformance (client)
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -230,8 +256,9 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci

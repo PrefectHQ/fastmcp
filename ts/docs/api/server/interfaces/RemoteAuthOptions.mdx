@@ -2,7 +2,7 @@
 title: "RemoteAuthOptions"
 ---
 
-Defined in: [server/auth/remote.ts:9](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/auth/remote.ts#L9)
+Defined in: [server/auth/remote.ts:9](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/remote.ts#L9)
 
 Options for [remoteAuth](/api/server/functions/remoteAuth).
 
@@ -22,7 +22,7 @@ Options for [remoteAuth](/api/server/functions/remoteAuth).
 authorizationServers: (string | URL)[];
 ```
 
-Defined in: [server/auth/remote.ts:13](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/auth/remote.ts#L13)
+Defined in: [server/auth/remote.ts:13](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/remote.ts#L13)
 
 Issuer URLs of the authorization servers that mint tokens for this server.
 
@@ -34,7 +34,7 @@ Issuer URLs of the authorization servers that mint tokens for this server.
 baseUrl: string | URL;
 ```
 
-Defined in: [server/auth/remote.ts:15](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/auth/remote.ts#L15)
+Defined in: [server/auth/remote.ts:15](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/remote.ts#L15)
 
 Public URL clients use to reach this server, without the MCP path.
 
@@ -46,7 +46,7 @@ Public URL clients use to reach this server, without the MCP path.
 resourceDocumentation?: string | URL;
 ```
 
-Defined in: [server/auth/remote.ts:21](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/auth/remote.ts#L21)
+Defined in: [server/auth/remote.ts:21](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/remote.ts#L21)
 
 URL of documentation for this server.
 
@@ -58,7 +58,7 @@ URL of documentation for this server.
 resourceName?: string;
 ```
 
-Defined in: [server/auth/remote.ts:19](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/auth/remote.ts#L19)
+Defined in: [server/auth/remote.ts:19](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/remote.ts#L19)
 
 Human-readable name of this server, shown by some clients.
 
@@ -70,7 +70,7 @@ Human-readable name of this server, shown by some clients.
 scopesSupported?: string[];
 ```
 
-Defined in: [server/auth/remote.ts:17](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/auth/remote.ts#L17)
+Defined in: [server/auth/remote.ts:17](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/remote.ts#L17)
 
 Scopes to advertise in the metadata document and in 401 challenges.
 
@@ -82,6 +82,6 @@ Scopes to advertise in the metadata document and in 401 challenges.
 verifier: V;
 ```
 
-Defined in: [server/auth/remote.ts:11](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/auth/remote.ts#L11)
+Defined in: [server/auth/remote.ts:11](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/remote.ts#L11)
 
 Verifier that checks each request's credentials, such as `jwtVerifier(...)`.

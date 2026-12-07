@@ -1,0 +1,52 @@
+name: TypeScript skills interoperability
+
+# Serves and reads skills across the two SDKs in this repository: the
+# TypeScript client and server against the Python ones built from the same
+# commit, in both directions.
+
+on:
+  pull_request:
+    paths:
+      - "ts/src/client/**"
+      - "ts/src/server/**"
+      - "ts/src/skills/**"
+      - "ts/tests/interop/**"
+      - "fastmcp_slim/fastmcp/skills/**"
+      - "fastmcp_slim/fastmcp/client/**"
+      - "package.json"
+      - "package-lock.json"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/ts-skills-interop.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: TS skills interoperability with Python
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: Install the Python SDK from this commit
+        uses: ./.github/actions/setup-uv
+        with:
+          resolution: locked
+      - name: Verify discovery, manifests, downloads, and gateways in both directions
+        working-directory: ts
+        env:
+          FASTMCP_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: npm run test:skills-interop
