@@ -210,12 +210,13 @@ export async function readResourceRequest(
 ): Promise<ResourceResult> {
   const response = await sendRequest(client, route, args, logger)
   const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+  const mediaType = contentType.split(';')[0].trim()
 
-  if (contentType.includes('application/json')) {
+  // RFC 6839: a `+json` suffix marks a JSON media type, so a vendor type like
+  // application/vnd.api+json is structured JSON, not an opaque binary blob.
+  if (mediaType === 'application/json' || mediaType.endsWith('+json')) {
     const result: unknown = JSON.parse(await response.text())
-    return new ResourceResult([
-      { uri, mimeType: 'application/json', text: JSON.stringify(result) },
-    ])
+    return new ResourceResult([{ uri, mimeType: mediaType, text: JSON.stringify(result) }])
   }
   if (contentType.includes('text/') || contentType.includes('application/xml')) {
     return new ResourceResult([{ uri, mimeType, text: await response.text() }])
