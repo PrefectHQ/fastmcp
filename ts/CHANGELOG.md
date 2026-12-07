@@ -1,5 +1,14 @@
 # @prefecthq/fastmcp-ts
 
+## 1.17.1
+
+### Patch Changes
+
+- f05abc7: OpenAPI tools with an `application/json` or `application/*+json` request body whose schema is a string now send the value JSON-encoded, instead of the bare unquoted string that fails to parse as JSON. The declared content type, including parameters such as `charset`, is preserved, and non-JSON scalar bodies such as `text/plain` are unchanged.
+- 84eae5d: OpenAPI tools called without a path argument (omitted or null) now return the tool error `Missing required arguments: <name>` and send no request, instead of sending the literal `{name}` placeholder to the API. Request building also rejects any unfilled path template placeholder.
+- bd2ade6: OpenAPI query parameters with `style: spaceDelimited` or `style: pipeDelimited` now honor the OpenAPI `explode` default of `false` when the field is omitted, joining array values with the style's delimiter instead of repeating the query key. This matches the Python FastMCP request director.
+- 10ddd64: OpenAPI resources whose upstream API answers with a vendor JSON media type now return that body as JSON text instead of a base64 blob. `application/vnd.api+json`, `application/problem+json` and every other RFC 6839 `+json` type were only matched by the literal `application/json` check, so the structured body fell through to the binary branch. The response media type is reported back as the content type, matching Python FastMCP.
+
 ## 1.17.0
 
 ### Minor Changes
