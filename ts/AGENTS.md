@@ -1,14 +1,16 @@
 # fastmcp-ts — project context
 
+This package lives in `ts/` of the FastMCP repository. Paths below are relative to `ts/` unless they say otherwise. Run npm commands from `ts/`; `npm ci` there installs the npm workspace declared in the root `package.json`.
+
 TypeScript/Node.js implementation of [FastMCP](https://github.com/PrefectHQ/fastmcp). Covers all three pillars: servers, clients, and apps.
 
 ## Documentation
 
-When writing, revising, reorganizing, or reviewing anything in `docs/` (concept guides, feature pages, API references, tutorials, or docstrings that compile into the docs), follow the conventions in the `writing-documentation` skill at `.claude/skills/writing-documentation/SKILL.md`. The docs site is Mintlify, configured in `docs/docs.json`.
+When writing, revising, reorganizing, or reviewing anything in `docs/` (concept guides, feature pages, API references, tutorials, or docstrings that compile into the docs), follow the conventions in the `ts-docs` skill at `.agents/skills/ts-docs/SKILL.md` (repository root). The TypeScript docs site is its own Mintlify project, configured in `ts/docs/docs.json`; the Python docs in the root `docs/` are a separate site.
 
 ## Releases
 
-Releases are automated with changesets. On every push to `main`, the Release workflow (`.github/workflows/release.yml`) opens or updates the "Version Packages" PR from the files in `.changeset/`, and publishes to npm when that PR merges. No changeset file → no version bump → no release. Any PR that changes npm-visible behavior (published code under `src/`, the CLI, dependencies, build config) must include a changeset: run `npx changeset` and pick the semver level. Docs-site-only (`docs/`) and CI-only changes need none.
+Releases are automated with changesets. On every push to `main`, the TypeScript release workflow (`.github/workflows/ts-release.yml` at the repository root) opens or updates the "Version Packages" PR from the files in the root `.changeset/`, and publishes to npm when that PR merges. No changeset file → no version bump → no release. Any PR that changes npm-visible behavior (published code under `src/`, the CLI, dependencies, build config) must include a changeset: run `npx changeset` and pick the semver level. Docs-site-only (`docs/`) and CI-only changes need none.
 
 ## Key decisions
 

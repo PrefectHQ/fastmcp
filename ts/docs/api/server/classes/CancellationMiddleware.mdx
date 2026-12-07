@@ -2,7 +2,7 @@
 title: "CancellationMiddleware"
 ---
 
-Defined in: [server/middleware.ts:379](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L379)
+Defined in: [server/middleware.ts:379](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L379)
 
 Intercepts `notifications/cancelled` from the client and aborts the matching
 in-flight handler via Promise.race + AbortController.
@@ -41,7 +41,7 @@ new CancellationMiddleware(): CancellationMiddleware;
 onRequest(ctx, next): Promise<unknown>;
 ```
 
-Defined in: [server/middleware.ts:389](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L389)
+Defined in: [server/middleware.ts:389](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L389)
 
 #### Parameters
 
@@ -69,7 +69,7 @@ Defined in: [server/middleware.ts:389](https://github.com/PrefectHQ/fastmcp-ts/b
 setup(server): void;
 ```
 
-Defined in: [server/middleware.ts:382](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/middleware.ts#L382)
+Defined in: [server/middleware.ts:382](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L382)
 
 Called once per Server instance. Use to register notification handlers or other server-level setup.
 

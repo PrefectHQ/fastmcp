@@ -31,7 +31,7 @@ server: []
 # Genuine fastmcp CLIENT gaps — real W9 burn-down items (observed failing on
 # 2026-07-22, tool 0.1.16). All other core + auth client scenarios pass.
 client:
-  - auth/basic-cimd    # WARNING (SHOULD): server advertises client_id_metadata_document_supported but the harness passes the client no CIMD URL, so a spec-correct client falls back to DCR (CIMD is a SHOULD, not a MUST) — harness-contract limit
+  - auth/basic-cimd # WARNING (SHOULD): server advertises client_id_metadata_document_supported but the harness passes the client no CIMD URL, so a spec-correct client falls back to DCR (CIMD is a SHOULD, not a MUST) — harness-contract limit
   # BURNED DOWN (Task 20, 2026-07-23): auth/scope-step-up now PASSES (20/20, 0
   # failed) — fastmcp's Client gained post-connect step-up re-authorization (one
   # single-flight waitForCallback→finishAuth round + one retry on a post-connect
