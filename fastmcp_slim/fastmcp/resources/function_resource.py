@@ -31,6 +31,7 @@ from fastmcp.utilities.async_utils import (
     is_coroutine_function,
 )
 from fastmcp.utilities.authorization import AuthCheck
+from fastmcp.utilities.components import apply_enabled_visibility
 from fastmcp.utilities.mime import resolve_ui_mime_type
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -194,7 +195,7 @@ class FunctionResource(Resource):
             mime_type=resolved_mime or "text/plain",
             tags=metadata.tags or set(),
             annotations=metadata.annotations,
-            meta=metadata.meta,
+            meta=apply_enabled_visibility(metadata.meta, metadata.enabled),
             auth=metadata.auth,
         )
 

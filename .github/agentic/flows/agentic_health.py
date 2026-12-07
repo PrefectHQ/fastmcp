@@ -20,8 +20,12 @@ should be true:
 - no outside PR's CI has waited more than six hours for a maintainer to approve it.
 
 Each failed check is a problem with a stable key. The full list is saved as the
-`fastmcp-triage-health` artifact every hour. Slack hears about it only when the set
-of problems changes: what's new, and how many cleared.
+`fastmcp-triage-health` artifact every hour, and the weekday triage check works from
+it. Slack hears only about problems it hasn't been told of, and only on weekdays
+between 8 and 5 Chicago time: a problem found at night is held and posted the next
+morning, even if it has cleared by then.
+Each line says what broke, on which issue or job. Problems that clear are not posted;
+a problem that clears and comes back within a day is not posted again.
 
 Nothing here writes to GitHub.
 """
@@ -31,6 +35,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from prefect import flow, get_run_logger
 from prefect.client.orchestration import get_client
@@ -90,6 +95,14 @@ ISSUE_GRACE = timedelta(hours=1)
 NEXT_STEP_GRACE = timedelta(hours=24)
 CI_APPROVAL_GRACE = timedelta(hours=6)
 
+# When Slack may hear about problems, and how long a cleared problem is remembered
+# so that one that flickers (a bad run aging out of RUN_WINDOW, a record re-run that
+# resets its clock) isn't announced again.
+OFFICE = ZoneInfo("America/Chicago")
+OFFICE_HOURS = range(8, 17)
+REMEMBER = timedelta(hours=24)
+POST_LIMIT = 15
+
 Problem = dict[str, str]
 
 
@@ -103,6 +116,14 @@ def when(value: object) -> datetime | None:
 
 def issue_link(number: int) -> str:
     return f"https://github.com/{REPOSITORY}/issues/{number}"
+
+
+def named(item: dict) -> str:
+    """#123 (its title, shortened) for an issue or PR."""
+    title = (item.get("title") or "").strip()
+    if len(title) > 70:
+        title = title[:69].rstrip() + "…"
+    return f"#{item['number']} ({title})" if title else f"#{item['number']}"
 
 
 def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> list:
@@ -225,7 +246,10 @@ def untracked_issues(
         problems.append(
             {
                 "key": f"issue-untracked:{number}",
-                "what": f"#{number} has no `{TRIAGE_LABEL}` label and no triage record.",
+                "what": (
+                    f"{named(item)} was never picked up by triage: it has no "
+                    f"`{TRIAGE_LABEL}` label and no triage record."
+                ),
                 "link": issue_link(number),
             }
         )
@@ -245,10 +269,16 @@ def stuck_handoffs(
         if since is None or now - since < NEXT_STEP_GRACE:
             continue
         if not line:
-            what = f"#{number} is waiting on a person but has no next step recorded."
+            what = (
+                f"{named(item)} is waiting on a maintainer, but triage never wrote "
+                "down what the next step is."
+            )
             key = f"handoff-missing:{number}"
         elif line.startswith(REPAIR_PREFIX):
-            what = f"#{number}: triage's reviewer flagged the record as wrong and nothing re-ran it."
+            what = (
+                f"{named(item)}: triage's reviewer said triage's write-up of this "
+                "issue is wrong, and it hasn't been redone for a day."
+            )
             key = f"handoff-broken:{number}"
         else:
             continue
@@ -287,8 +317,9 @@ def unapproved_ci(
             {
                 "key": f"ci-unapproved:{number}",
                 "what": (
-                    f"PR #{number}'s CI has waited more than {CI_APPROVAL_GRACE} "
-                    "for a maintainer to approve it."
+                    f"PR {named(pull)}: its CI has waited more than "
+                    f"{CI_APPROVAL_GRACE} for approval, so the automatic approval "
+                    "isn't working."
                 ),
                 "link": f"https://github.com/{REPOSITORY}/pull/{number}",
             }
@@ -296,22 +327,62 @@ def unapproved_ci(
     return problems
 
 
-def changes(previous: list[Problem], current: list[Problem]) -> tuple[list, int]:
-    """New problems since the last report, and how many cleared."""
-    before = {problem["key"] for problem in previous}
-    after = {problem["key"] for problem in current}
-    return [p for p in current if p["key"] not in before], len(before - after)
+def office_hours(now: datetime) -> bool:
+    local = now.astimezone(OFFICE)
+    return local.weekday() < 5 and local.hour in OFFICE_HOURS
 
 
-def report(new: list[Problem], cleared: int, total: int) -> str:
-    lines = [f"Triage health check: {len(new)} new problem(s), {total} open."]
-    lines += [
-        f"• {p['what']}" + (f" {p['link']}" if p.get("link") else "") for p in new[:15]
+def announce(
+    current: list[Problem],
+    told: dict[str, str],
+    held: dict[str, Problem],
+    now: datetime,
+) -> tuple[list[Problem], dict[str, str], dict[str, Problem]]:
+    """Problems to post now, and the updated `told` and `held` records.
+
+    `told` maps a problem key to the last time it was open after Slack heard of it.
+    Keys stay while the problem is open and for REMEMBER after it clears. Outside
+    office hours new problems go into `held` instead, and are posted the next
+    morning even if they have cleared by then (a bad run ages out of RUN_WINDOW
+    long before 8am).
+    """
+    remembered = {
+        key: seen for key, seen in told.items() if (when(seen) or now) > now - REMEMBER
+    }
+    for problem in current:
+        if problem["key"] in remembered:
+            remembered[problem["key"]] = now.isoformat()
+    fresh = [problem for problem in current if problem["key"] not in remembered]
+    if not office_hours(now):
+        return [], remembered, {**held, **{p["key"]: p for p in fresh}}
+    open_keys = {problem["key"] for problem in current}
+    overnight = [
+        {**problem, "what": problem["what"] + " (Found overnight; cleared since.)"}
+        for key, problem in held.items()
+        if key not in open_keys and key not in remembered
     ]
-    if len(new) > 15:
-        lines.append(f"…and {len(new) - 15} more in the {HEALTH_KEY} artifact.")
-    if cleared:
-        lines.append(f"{cleared} earlier problem(s) cleared.")
+    new, later = (fresh + overnight)[:POST_LIMIT], (fresh + overnight)[POST_LIMIT:]
+    for problem in new:
+        remembered[problem["key"]] = now.isoformat()
+    return (
+        new,
+        remembered,
+        {problem["key"]: held.get(problem["key"], problem) for problem in later},
+    )
+
+
+def report(new: list[Problem]) -> str:
+    lines = [
+        "Triage health check found "
+        + ("a new problem:" if len(new) == 1 else f"{len(new)} new problems:")
+    ]
+    lines += [
+        f"• {p['what']}" + (f" {p['link']}" if p.get("link") else "") for p in new
+    ]
+    lines.append(
+        "Nothing for you to do: the weekday triage check fixes these and asks you "
+        "only if it needs a decision."
+    )
     return "\n".join(lines)
 
 
@@ -441,24 +512,31 @@ def health_check() -> dict:
         ),
         *unapproved_ci(pulls, waiting_shas(read), now),
     ]
-    previous = (latest(HEALTH_KEY) or {}).get("problems") or []
-    new, cleared = changes(previous, problems)
+    previous = latest(HEALTH_KEY) or {}
+    told = previous.get("told")
+    if not isinstance(told, dict):  # reports from before `told`: all were posted
+        told = {p["key"]: now.isoformat() for p in previous.get("problems") or []}
+    held = previous.get("held")
+    new, told, held = announce(
+        problems, told, held if isinstance(held, dict) else {}, now
+    )
     for problem in problems:
         logger.info("%s: %s", problem["key"], problem["what"])
-    if new or cleared:
+    if new:
         emit_event(
             event="fastmcp.triage.outcome",
             # The Slack automation (fastmcp-triage-outcome) matches fastmcp.triage.intake.*
             resource={
                 "prefect.resource.id": f"fastmcp.triage.intake.health-{context.flow_run.id}"
             },
-            payload={"text": report(new, cleared, len(problems))},
+            payload={"text": report(new)},
         )
     summary = {
         "checked_at": now.isoformat(),
         "problems": problems,
         "new": [problem["key"] for problem in new],
-        "cleared": cleared,
+        "told": told,
+        "held": held,
     }
     with get_client(sync_client=True) as client:
         client.create_artifact(
