@@ -71,7 +71,7 @@ def test_native_type_statement_alias_drops_output_schema():
     exec("type NativeBinary = bytes", namespace)
     native_binary = namespace["NativeBinary"]
 
-    def fetch() -> native_binary:  # type: ignore[valid-type]
+    def fetch() -> native_binary:  # ty:ignore[invalid-type-form]
         return b"\x00"
 
     assert Tool.from_function(fetch).output_schema is None
