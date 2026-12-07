@@ -12,7 +12,10 @@ import { Client, MultiServerClient, BearerAuth, OAuth, StdioTransport } from '..
 import { FastMCP, createProxy, createOpenAPIServer, forwardableHeaders } from '../dist/server.js'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { Server } from '@modelcontextprotocol/server'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Readable, Writable } from 'node:stream'
 
 const required = { Client, MultiServerClient, BearerAuth, OAuth, StdioTransport, FastMCP, createProxy, createOpenAPIServer, forwardableHeaders }
@@ -78,5 +81,24 @@ const openapiServer = createOpenAPIServer({
 })
 await openapiServer.run({ transport: 'stdio', stdin: Readable.from([]), stdout: new Writable({ write(_chunk, _encoding, callback) { callback() } }) })
 await openapiServer.close()
+
+// The CLI reports the MCP SDK version baked in at build time (also used in
+// `inspect` manifests). It must be the installed version, not the declared
+// range, wherever npm placed the package.
+let installedSdkVersion
+for (let dir = dirname(fileURLToPath(import.meta.url)); ; dir = dirname(dir)) {
+  const candidate = join(dir, 'node_modules/@modelcontextprotocol/server/package.json')
+  if (existsSync(candidate)) {
+    installedSdkVersion = JSON.parse(readFileSync(candidate, 'utf8')).version
+    break
+  }
+  if (dirname(dir) === dir) throw new Error('@modelcontextprotocol/server is not installed')
+}
+// `fastmcp version` writes to stderr; stdout is kept for machine output.
+const versionOutput = spawnSync(process.execPath, [fileURLToPath(new URL('../dist/cli/index.cjs', import.meta.url)), 'version'], { encoding: 'utf8' }).stderr
+const reportedSdkVersion = versionOutput.match(/^mcp-sdk\s+(\S+)/m)?.[1]
+if (reportedSdkVersion !== installedSdkVersion) {
+  throw new Error(`CLI reports MCP SDK ${reportedSdkVersion}, but ${installedSdkVersion} is installed`)
+}
 
 console.log('✓ dist exports, run transports, and proxy transports resolve')
