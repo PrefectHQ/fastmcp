@@ -8,7 +8,7 @@ import { MarkdownPageEvent } from 'typedoc-plugin-markdown'
 
 export function load(app) {
   app.renderer.on(MarkdownPageEvent.END, (page) => {
-    const title = String(page.model?.name ?? 'API').replace(/"/g, '\\"')
+    const title = String(page.model?.name ?? 'API')
     const pageDir = posix.dirname(page.url)
     const body = page.contents
       .replace(/^# .*\n+/, '')
@@ -17,6 +17,6 @@ export function load(app) {
         const resolved = posix.normalize(posix.join(pageDir, target))
         return `](/api/${resolved}${anchor})`
       })
-    page.contents = `---\ntitle: "${title}"\n---\n\n${body}`
+    page.contents = `---\ntitle: ${JSON.stringify(title)}\n---\n\n${body}`
   })
 }
