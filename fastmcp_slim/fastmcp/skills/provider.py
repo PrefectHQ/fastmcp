@@ -257,7 +257,7 @@ class SkillCatalogProvider(SkillManifestProvider):
         review = Skill(
             name="code-review",
             description="Review a pull request for correctness and style.",
-            instructions="# Code review\n\nRead the diff first...",
+            instructions="# Code review\\n\\nRead the diff first...",
         )
 
         mcp = FastMCP("Skills")
@@ -412,7 +412,7 @@ def _invalid_folder(folder: Path, folder_name: str, exc: Exception) -> str:
     rename = f"rename the folder to {name!r} and " if name != folder_name else ""
     return (
         f"- {folder}: {reason}. Fix: {rename}start SKILL.md with "
-        f"'---\nname: {name}\ndescription: <what it does and when to use it>\n---'"
+        f"'---\\nname: {name}\\ndescription: <what it does and when to use it>\\n---'"
     )
 
 
