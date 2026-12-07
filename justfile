@@ -22,10 +22,10 @@ docs-broken-links:
 
 # Generate API reference documentation for all modules
 api-ref-all:
-    uvx --with-editable "{{api_ref_package}}" --refresh-package mdxify mdxify@latest --all --root-module fastmcp --nav-output docs/python-sdk-pages.json --exclude fastmcp.contrib
+    uvx --with-editable "{{api_ref_package}}" --refresh-package mdxify mdxify@latest --all --full-titles --descriptions --root-module fastmcp --nav-output docs/python-sdk-pages.json --exclude fastmcp.contrib
 # Generate API reference for specific modules (e.g., just api-ref fastmcp.server.server fastmcp.client.client)
 api-ref *MODULES:
-    uvx --with-editable "{{api_ref_package}}" --refresh-package mdxify mdxify@latest {{MODULES}} --root-module fastmcp --nav-output docs/python-sdk-pages.json
+    uvx --with-editable "{{api_ref_package}}" --refresh-package mdxify mdxify@latest {{MODULES}} --full-titles --descriptions --root-module fastmcp --nav-output docs/python-sdk-pages.json
 
 # Clean up API reference documentation
 api-ref-clean:
