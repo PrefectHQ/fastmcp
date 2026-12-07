@@ -141,7 +141,7 @@
     "@modelcontextprotocol/server-legacy": "^2.4.0",
     "@standard-schema/spec": "^1.1.0",
     "@types/express": "^5.0.6",
-    "chalk": "^5.6.2",
+    "chalk": "^6.0.0",
     "chokidar": "^5.0.0",
     "citty": "^0.2.2",
     "cli-table3": "^0.6.5",
