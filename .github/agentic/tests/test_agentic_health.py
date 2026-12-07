@@ -9,8 +9,9 @@ from flows.agentic_health import (
     SCHEDULED,
     SCHEDULED_WORKFLOWS,
     WATCHED_WORKFLOWS,
+    announce,
     bad_runs,
-    changes,
+    office_hours,
     report,
     scheduled_jobs,
     stuck_handoffs,
@@ -189,14 +190,52 @@ def test_waiting_shas_keeps_earliest_and_survives_forbidden_reads():
     assert waiting_shas(lambda path: page) == {"a": NOW - timedelta(hours=9)}
 
 
-def test_changes_reports_once():
+# NOW is Friday 2026-12-04 6am in Chicago; MORNING is the same day at 9am.
+MORNING = NOW + timedelta(hours=3)
+
+
+def test_office_hours_are_weekdays_8_to_5_chicago():
+    assert not office_hours(NOW)  # 6am
+    assert office_hours(MORNING)
+    assert not office_hours(NOW + timedelta(hours=11))  # 5pm
+    assert not office_hours(NOW + timedelta(days=1, hours=3))  # Saturday 9am
+
+
+def test_announce_says_each_problem_once():
     a = {"key": "a", "what": "A"}
     b = {"key": "b", "what": "B"}
-    assert changes([], [a]) == ([a], 0)
-    assert changes([a], [a]) == ([], 0)  # unchanged: Slack stays quiet
-    assert changes([a], [b]) == ([b], 1)
-    text = report([b], 1, 1)
-    assert "1 new problem" in text and "1 earlier problem(s) cleared" in text
+    new, told = announce([a], {}, MORNING)
+    assert new == [a]
+    new, told = announce([a], told, MORNING + timedelta(hours=1))
+    assert new == []  # still open: Slack stays quiet
+    new, told = announce([b], told, MORNING + timedelta(hours=2))
+    assert new == [b]  # a cleared: nothing said about it
+    assert "a" in told
+
+
+def test_announce_ignores_a_problem_that_flickers():
+    a = {"key": "a", "what": "A"}
+    _, told = announce([a], {}, MORNING)
+    _, told = announce([], told, MORNING + timedelta(hours=1))
+    new, told = announce([a], told, MORNING + timedelta(hours=2))
+    assert new == []  # back within a day: already said
+    _, told = announce([], told, MORNING + timedelta(hours=3))
+    new, _ = announce([a], told, MORNING + timedelta(days=3))
+    assert new == [a]  # gone for days, then back: say it again
+
+
+def test_announce_holds_night_problems_for_the_morning():
+    a = {"key": "a", "what": "A"}
+    new, told = announce([a], {}, NOW)
+    assert new == [] and "a" not in told
+    new, _ = announce([a], told, MORNING)
+    assert new == [a]
+
+
+def test_report_names_the_problem_and_says_who_acts():
+    text = report([{"key": "a", "what": "#5 (Some bug): broke", "link": "https://x"}])
+    assert "a new problem" in text and "#5 (Some bug): broke https://x" in text
+    assert "Nothing for you to do" in text and "cleared" not in text
 
 
 def test_waiting_shas_reads_every_page():

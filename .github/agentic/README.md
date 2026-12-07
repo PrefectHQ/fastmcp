@@ -51,7 +51,9 @@ silently stopped or dropped out of view: every scheduled job ran, no triage run 
 degraded, the issue-link gate and labelers started, every recent outside issue is labeled
 `needs:triage` or has a triage record, every hand-off has a usable next step, and no outside PR
 waits on a maintainer to approve its CI. The list is saved as the `fastmcp-triage-health`
-artifact each hour; Slack hears only when the list changes.
+artifact each hour for the weekday triage check to work from. Slack hears about each new
+problem once, by name, on weekdays 8 to 5 Chicago time (night finds wait for the morning);
+cleared problems aren't posted.
 
 `cloud-pr-review` (`flows/agentic_pr_review.py`) adversarially reviews each ready maintainer PR
 at its current head, which intake skips, and posts a comment-only review from the reviewer App
