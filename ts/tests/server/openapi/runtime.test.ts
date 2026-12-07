@@ -66,6 +66,10 @@ function makeStub() {
       case '/res-json':
         respondJson(200, { kind: 'json resource' })
         return
+      case '/res-vendor-json':
+        res.writeHead(200, { 'content-type': 'application/vnd.api+json; charset=utf-8' })
+        res.end('{"kind":"vendor json resource"}')
+        return
       case '/res-csv':
         res.writeHead(200, { 'content-type': 'text/csv' })
         res.end('a,b\n1,2\n')
@@ -255,6 +259,17 @@ const RUNTIME_SPEC: Record<string, unknown> = {
         },
       },
     },
+    '/res-vendor-json': {
+      get: {
+        operationId: 'resVendorJson',
+        responses: {
+          '200': {
+            description: 'ok',
+            content: { 'application/vnd.api+json': { schema: { type: 'object' } } },
+          },
+        },
+      },
+    },
     '/res-csv': {
       get: {
         operationId: 'resCsv',
@@ -437,6 +452,17 @@ describe('OpenAPI runtime over the MCP wire', () => {
         uri: 'resource://resJson',
         mimeType: 'application/json',
         text: JSON.stringify({ kind: 'json resource' }),
+      },
+    ])
+  })
+
+  it('reads vendor JSON resources as JSON text', async () => {
+    const result = await tc.client.readResource({ uri: 'resource://resVendorJson' })
+    expect(result.contents).toEqual([
+      {
+        uri: 'resource://resVendorJson',
+        mimeType: 'application/vnd.api+json',
+        text: '{"kind":"vendor json resource"}',
       },
     ])
   })
