@@ -68,7 +68,7 @@
     "release": "changeset publish"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^0.91.1",
+    "@anthropic-ai/sdk": "^1.0.0",
     "@changesets/cli": "^3.0.0",
     "@google/genai": "^1.50.1",
     "@opentelemetry/api": ">=1.10.0",
