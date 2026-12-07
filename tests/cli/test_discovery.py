@@ -1,6 +1,7 @@
 """Tests for MCP server discovery and name-based resolution."""
 
 import json
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -698,10 +699,13 @@ class TestScanGoose:
 
 def _suppress_user_scanners(monkeypatch: pytest.MonkeyPatch) -> None:
     """Suppress all scanners that read real user config files."""
+    tmp_home = Path(tempfile.mkdtemp())
     monkeypatch.setattr("fastmcp.cli.discovery._scan_claude_desktop", lambda: [])
     monkeypatch.setattr("fastmcp.cli.discovery._scan_claude_code", lambda start_dir: [])
     monkeypatch.setattr("fastmcp.cli.discovery._scan_gemini", lambda start_dir: [])
     monkeypatch.setattr("fastmcp.cli.discovery._scan_goose", lambda: [])
+    # Cursor's global ~/.cursor/mcp.json is read alongside the workspace file.
+    monkeypatch.setattr(Path, "home", lambda: tmp_home)
 
 
 class TestDiscoverServers:
