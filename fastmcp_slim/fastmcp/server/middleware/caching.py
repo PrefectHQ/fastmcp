@@ -34,6 +34,7 @@ from fastmcp.resources.base import (
 )
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.transforms.catalog import is_reading_catalog
 from fastmcp.tools.base import (
     InputRequiredToolResult,
     RawStructuredToolResult,
@@ -385,7 +386,7 @@ class ResponseCachingMiddleware(Middleware):
         if self._list_tools_settings.get("enabled") is False:
             return await call_next(context)
 
-        cache_key: str = _get_auth_partition_key()
+        cache_key: str = _get_list_cache_key()
 
         # an empty list is a cached result, not a miss: `get` returns None when the key is
         # absent, so testing truthiness would re-list on every request for any caller whose
@@ -418,7 +419,7 @@ class ResponseCachingMiddleware(Middleware):
         if self._list_resources_settings.get("enabled") is False:
             return await call_next(context)
 
-        cache_key: str = _get_auth_partition_key()
+        cache_key: str = _get_list_cache_key()
 
         # an empty list is a cached result, not a miss (see on_list_tools)
         cached_value = await self._list_resources_cache.get(key=cache_key)
@@ -451,7 +452,7 @@ class ResponseCachingMiddleware(Middleware):
         if self._list_prompts_settings.get("enabled") is False:
             return await call_next(context)
 
-        cache_key: str = _get_auth_partition_key()
+        cache_key: str = _get_list_cache_key()
 
         # an empty list is a cached result, not a miss (see on_list_tools)
         cached_value = await self._list_prompts_cache.get(key=cache_key)
@@ -692,6 +693,19 @@ def _get_auth_partition_key() -> str:
     if token is None:
         return ANONYMOUS_AUTH_KEY
     return _hash_cache_key(token.token)
+
+
+def _get_list_cache_key() -> str:
+    """Return the list-cache partition for the current request.
+
+    A catalog read gets its own partition, so it neither serves nor overwrites
+    the client-facing listing (the transformed view), and the raw catalog stays
+    cached for the reads that need it.
+    """
+    auth_key = _get_auth_partition_key()
+    if is_reading_catalog():
+        return f"{auth_key}:catalog"
+    return auth_key
 
 
 def _get_component_version_cache_key(msg: mcp_types.RequestParams) -> str:
