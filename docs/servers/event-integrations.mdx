@@ -1,0 +1,118 @@
+---
+title: Event Integrations
+sidebarTitle: Event Integrations
+description: Ready-made event types for Prefect, Dagster, Gmail and Slack that you add to your server with one call.
+icon: plug
+tag: EXPERIMENTAL
+---
+
+<Warning>
+Event integrations are experimental and ship with the `fastmcp-events` package. Event names and payloads may change in any release.
+</Warning>
+
+Most event types a server offers mirror something that already happens elsewhere: a pipeline fails, an asset is rebuilt, mail arrives, someone posts in a channel. `fastmcp_events.integrations` has those event types already written for a few common systems, so you add them to your server's [events extension](/servers/events) with one call instead of writing the model, the reader and the paging yourself.
+
+| Module | Event types | Where events come from |
+| --- | --- | --- |
+| `prefect` | `prefect.event`, `prefect.flow-run.state` | Prefect's event history, read with Prefect's own client |
+| `dagster` | `dagster.run`, `dagster.asset.materialized` | Dagster's GraphQL API, open source or Dagster+ |
+| `gmail` | `gmail.message` | the mailbox history, from a `historyId` |
+| `slack` | `slack.message`, `slack.reaction` | Slack's Events API, posted to a route on your server |
+
+## Adding integrations to a server
+
+Each module has a `register()` function that adds its event types to an `EventsExtension`. A server can register as many as it likes, next to event types of its own.
+
+```python
+from fastmcp import FastMCP
+from fastmcp_events import EventsExtension
+from fastmcp_events.integrations import dagster
+
+mcp = FastMCP("Data platform")
+events = EventsExtension()
+mcp.add_extension(events)
+
+dagster.register(events, graphql_url="http://localhost:3000/graphql")
+```
+
+A client can now subscribe to `dagster.run` and pass `{"statuses": ["FAILURE"]}` to hear only about failed runs. Each event type's subscription arguments are the keyword parameters of its model's `for_subscription` method, as on any other event type.
+
+Every module also has a `server()` function that returns a server with only that integration, which you can run as is:
+
+```bash
+DAGSTER_GRAPHQL_URL=http://localhost:3000/graphql \
+    fastmcp run fastmcp_events.integrations.dagster:server --transport http
+```
+
+## Prefect
+
+`prefect.event` delivers any Prefect event: flow and task run state changes, deployment and work pool changes, automation actions, and events your own code emits. Subscribers narrow it with `event` (name prefixes such as `prefect.flow-run.`) and `resource` (resource id prefixes). `prefect.flow-run.state` delivers flow run state changes with the run, flow and deployment names pulled out, and takes `states` and `deployment`.
+
+Install Prefect with the `prefect` extra (`pip install "fastmcp-events[prefect]"`). The integration uses Prefect's own client, so it connects the way the rest of Prefect does: from `PREFECT_API_URL` and `PREFECT_API_KEY`, or from the active profile.
+
+```python
+from datetime import timedelta
+
+from fastmcp import FastMCP
+from fastmcp_events import EventsExtension
+from fastmcp_events.integrations import prefect
+
+mcp = FastMCP("Pipelines")
+events = EventsExtension()
+mcp.add_extension(events)
+
+prefect.register(events, late_arrival=timedelta(seconds=30))
+```
+
+Prefect can receive an event a little after it occurred, so each poll reads again a short window before the client's cursor, 15 seconds unless you pass `late_arrival`. Clients drop the events they see twice by event ID.
+
+## Dagster
+
+`dagster.run` delivers run status changes and takes `statuses` and `jobs`. A poll sees each run's status at that moment, so a run that starts and finishes between two polls is reported once, finished. `dagster.asset.materialized` delivers new materializations of the assets a subscriber names in `assets`, as asset keys with their parts joined by `/`.
+
+Point the integration at Dagster's GraphQL endpoint with `graphql_url` or `DAGSTER_GRAPHQL_URL`. For Dagster+, use your deployment's endpoint (`https://<org>.dagster.cloud/<deployment>/graphql`) and pass an API token as `token` or `DAGSTER_CLOUD_API_TOKEN`.
+
+## Gmail
+
+`gmail.message` delivers messages as they arrive under a label, `INBOX` unless the subscriber passes `label`, and can keep only mail whose sender contains `sender`. Gmail keeps mailbox history for about a week. A client that comes back with an older cursor gets a truncated result and starts again from the newest mail.
+
+The integration needs a Google access token with the `gmail.readonly` scope. Pass `token`, an async function that returns one. It is called on every poll, so a server that serves several people can return the token of the person who is polling. Without it, the integration reads `GMAIL_TOKEN`.
+
+```python
+from fastmcp import FastMCP
+from fastmcp_events import EventsExtension
+from fastmcp_events.integrations import gmail
+
+
+async def google_token() -> str:
+    return "ya29.example-token"
+
+
+mcp = FastMCP("Mail")
+events = EventsExtension()
+mcp.add_extension(events)
+
+gmail.register(events, token=google_token)
+```
+
+## Slack
+
+`slack.message` delivers messages posted in channels your Slack app belongs to and takes `channels` and `contains`. `slack.reaction` delivers emoji reactions added to messages and takes `reactions`.
+
+Slack pushes events to a URL instead of serving them from a history you can poll, and it allows apps outside its Marketplace one `conversations.history` call a minute. So `slack.register()` takes the server as well as the extension and adds a route, `/slack/events` unless you pass `path`. The route checks each request's Slack signature against your app's signing secret, answers Slack's URL check, and emits what it receives into the [event log](/servers/events#the-event-log).
+
+```python
+from fastmcp import FastMCP
+from fastmcp_events import EventsExtension
+from fastmcp_events.integrations import slack
+
+mcp = FastMCP("Team chat")
+events = EventsExtension()
+mcp.add_extension(events)
+
+slack.register(mcp, events, signing_secret="your-signing-secret")
+```
+
+In your Slack app's Event Subscriptions settings, set the request URL to `https://<your-host>/slack/events` and subscribe to `message.channels` and `reaction_added`. Read the signing secret from `SLACK_SIGNING_SECRET` in production rather than writing it in code. If you run more than one replica, give the extension a [shared log](/servers/events#keeping-the-log-in-redis) so every replica sees what the route received.
+
+Message text in these events is written by other people. The servers that `server()` returns tell clients so in their instructions; do the same in your own server's instructions.

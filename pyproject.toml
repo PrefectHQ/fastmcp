@@ -87,7 +87,7 @@ exclude-newer-package = { authlib = false, certifi = false, fastmcp = false, fas
 dev = [
     "dirty-equals>=0.9.0",
     "fastmcp[anthropic,apps,azure,code-mode,events,gemini,jev,openai,tasks]",
-    "fastmcp-events[redis]",
+    "fastmcp-events[prefect,redis]",
     "fastapi>=0.115.12",
     "fastmcp-remote",
     # FastMCP itself is httpx2-only, but the PEP 723 scripts in scripts/ (and

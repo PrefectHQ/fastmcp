@@ -170,6 +170,7 @@
                       "servers/sessions",
                       "servers/extensions",
                       "servers/events",
+                      "servers/event-integrations",
                       "servers/tasks",
                       "servers/versioning"
                     ]

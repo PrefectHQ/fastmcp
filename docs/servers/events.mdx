@@ -72,6 +72,8 @@ When the upstream only pushes, as a firehose, a message queue or a webhook sende
 
 When the upstream keeps a history you can read from a position, such as a database table, a history API or a replayable stream, you can give the event type a reader instead. Each poll then reads straight from the upstream at the client's cursor, and your server keeps nothing.
 
+For Prefect, Dagster, Gmail and Slack, the event types are already written: see [Event integrations](/servers/event-integrations).
+
 ### Listening to an outside stream
 
 A source is an async function that connects to an upstream, listens, and emits what it hears. Register it with `@events.source`. This one listens for [Tangled](https://tangled.org) records. Tangled is a code collaboration app built on [atproto](https://atproto.com), so its records live in its users' atproto repositories, and every change to them shows up on the network's [firehose](https://atproto.com/specs/sync): the stream of repository commits that a relay gathers from the network's data hosts. [Jetstream](https://github.com/bluesky-social/jetstream) is a service that reads a relay's firehose and serves it as JSON over a websocket, filtered to the record types you ask for:

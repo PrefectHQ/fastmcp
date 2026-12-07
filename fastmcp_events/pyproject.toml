@@ -61,3 +61,5 @@ dependencies = ["fastmcp-slim[mcp]=={{ version }}"]
 # Redis. Docket supplies the connection, so it handles cluster, sentinel and
 # memory:// URLs, and can share a Docket the tasks extension already opened.
 redis = ["pydocket>=0.29.1", "redis!=8.1.0"]
+# fastmcp_events.integrations.prefect reads events with Prefect's own client.
+prefect = ["prefect>=3.9"]
