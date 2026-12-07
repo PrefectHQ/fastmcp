@@ -32,6 +32,7 @@ from fastmcp.utilities.async_utils import (
     is_coroutine_function,
 )
 from fastmcp.utilities.authorization import AuthCheck
+from fastmcp.utilities.components import apply_enabled_visibility
 from fastmcp.utilities.docstring_parsing import ParsedDocstring, parse_docstring
 from fastmcp.utilities.json_schema import compress_schema
 from fastmcp.utilities.logging import get_logger
@@ -270,7 +271,7 @@ class FunctionPrompt(Prompt):
             arguments=arguments,
             tags=metadata.tags or set(),
             fn=wrapped_fn,
-            meta=metadata.meta,
+            meta=apply_enabled_visibility(metadata.meta, metadata.enabled),
             auth=metadata.auth,
         )
 

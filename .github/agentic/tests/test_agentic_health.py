@@ -5,12 +5,14 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from flows.agentic_health import (
+    POST_LIMIT,
     REPAIR_PREFIX,
     SCHEDULED,
     SCHEDULED_WORKFLOWS,
     WATCHED_WORKFLOWS,
+    announce,
     bad_runs,
-    changes,
+    office_hours,
     report,
     scheduled_jobs,
     stuck_handoffs,
@@ -189,14 +191,67 @@ def test_waiting_shas_keeps_earliest_and_survives_forbidden_reads():
     assert waiting_shas(lambda path: page) == {"a": NOW - timedelta(hours=9)}
 
 
-def test_changes_reports_once():
+# NOW is Friday 2026-12-04 6am in Chicago; MORNING is the same day at 9am.
+MORNING = NOW + timedelta(hours=3)
+
+
+def test_office_hours_are_weekdays_8_to_5_chicago():
+    assert not office_hours(NOW)  # 6am
+    assert office_hours(MORNING)
+    assert not office_hours(NOW + timedelta(hours=11))  # 5pm
+    assert not office_hours(NOW + timedelta(days=1, hours=3))  # Saturday 9am
+
+
+def test_announce_says_each_problem_once():
     a = {"key": "a", "what": "A"}
     b = {"key": "b", "what": "B"}
-    assert changes([], [a]) == ([a], 0)
-    assert changes([a], [a]) == ([], 0)  # unchanged: Slack stays quiet
-    assert changes([a], [b]) == ([b], 1)
-    text = report([b], 1, 1)
-    assert "1 new problem" in text and "1 earlier problem(s) cleared" in text
+    new, told, held = announce([a], {}, {}, MORNING)
+    assert new == [a]
+    new, told, held = announce([a], told, held, MORNING + timedelta(hours=1))
+    assert new == []  # still open: Slack stays quiet
+    new, told, held = announce([b], told, held, MORNING + timedelta(hours=2))
+    assert new == [b]  # a cleared: nothing said about it
+    assert "a" in told
+
+
+def test_announce_ignores_a_problem_that_flickers():
+    a = {"key": "a", "what": "A"}
+    _, told, _ = announce([a], {}, {}, MORNING)
+    _, told, _ = announce([], told, {}, MORNING + timedelta(hours=1))
+    new, told, _ = announce([a], told, {}, MORNING + timedelta(hours=2))
+    assert new == []  # back within a day: already said
+    _, told, _ = announce([], told, {}, MORNING + timedelta(hours=3))
+    new, _, _ = announce([a], told, {}, MORNING + timedelta(days=3))
+    assert new == [a]  # gone for days, then back: say it again
+
+
+def test_announce_holds_night_problems_for_the_morning():
+    a = {"key": "a", "what": "A"}
+    b = {"key": "b", "what": "B"}
+    new, told, held = announce([a, b], {}, {}, NOW - timedelta(hours=8))  # 10pm
+    assert new == [] and told == {} and set(held) == {"a", "b"}
+    new, told, held = announce([a], told, held, NOW)  # b aged out overnight
+    assert new == [] and set(held) == {"a", "b"}
+    new, told, held = announce([a], told, held, MORNING)
+    assert [p["key"] for p in new] == ["a", "b"]
+    assert "cleared since" in new[1]["what"] and held == {}
+    assert set(told) == {"a", "b"}
+
+
+def test_announce_posts_overflow_in_the_next_hour():
+    weekend = [{"key": str(n), "what": str(n)} for n in range(POST_LIMIT + 1)]
+    _, told, held = announce(weekend, {}, {}, NOW)
+    new, told, held = announce([], told, held, MORNING)  # all cleared by Monday
+    assert len(new) == POST_LIMIT and len(held) == 1
+    new, told, held = announce([], told, held, MORNING + timedelta(hours=1))
+    assert [p["key"] for p in new] == [str(POST_LIMIT)] and held == {}
+    assert len(told) == POST_LIMIT + 1
+
+
+def test_report_names_the_problem_and_says_who_acts():
+    text = report([{"key": "a", "what": "#5 (Some bug): broke", "link": "https://x"}])
+    assert "a new problem" in text and "#5 (Some bug): broke https://x" in text
+    assert "Nothing for you to do" in text and "cleared" not in text
 
 
 def test_waiting_shas_reads_every_page():
