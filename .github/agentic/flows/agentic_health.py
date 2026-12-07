@@ -101,6 +101,7 @@ CI_APPROVAL_GRACE = timedelta(hours=6)
 OFFICE = ZoneInfo("America/Chicago")
 OFFICE_HOURS = range(8, 17)
 REMEMBER = timedelta(hours=24)
+POST_LIMIT = 15
 
 Problem = dict[str, str]
 
@@ -360,10 +361,14 @@ def announce(
         for key, problem in held.items()
         if key not in open_keys and key not in remembered
     ]
-    new = fresh + overnight
+    new, later = (fresh + overnight)[:POST_LIMIT], (fresh + overnight)[POST_LIMIT:]
     for problem in new:
         remembered[problem["key"]] = now.isoformat()
-    return new, remembered, {}
+    return (
+        new,
+        remembered,
+        {problem["key"]: held.get(problem["key"], problem) for problem in later},
+    )
 
 
 def report(new: list[Problem]) -> str:
@@ -372,10 +377,8 @@ def report(new: list[Problem]) -> str:
         + ("a new problem:" if len(new) == 1 else f"{len(new)} new problems:")
     ]
     lines += [
-        f"• {p['what']}" + (f" {p['link']}" if p.get("link") else "") for p in new[:15]
+        f"• {p['what']}" + (f" {p['link']}" if p.get("link") else "") for p in new
     ]
-    if len(new) > 15:
-        lines.append(f"…and {len(new) - 15} more in the {HEALTH_KEY} artifact.")
     lines.append(
         "Nothing for you to do: the weekday triage check fixes these and asks you "
         "only if it needs a decision."

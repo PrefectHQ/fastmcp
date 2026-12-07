@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from flows.agentic_health import (
+    POST_LIMIT,
     REPAIR_PREFIX,
     SCHEDULED,
     SCHEDULED_WORKFLOWS,
@@ -235,6 +236,16 @@ def test_announce_holds_night_problems_for_the_morning():
     assert [p["key"] for p in new] == ["a", "b"]
     assert "cleared since" in new[1]["what"] and held == {}
     assert set(told) == {"a", "b"}
+
+
+def test_announce_posts_overflow_in_the_next_hour():
+    weekend = [{"key": str(n), "what": str(n)} for n in range(POST_LIMIT + 1)]
+    _, told, held = announce(weekend, {}, {}, NOW)
+    new, told, held = announce([], told, held, MORNING)  # all cleared by Monday
+    assert len(new) == POST_LIMIT and len(held) == 1
+    new, told, held = announce([], told, held, MORNING + timedelta(hours=1))
+    assert [p["key"] for p in new] == [str(POST_LIMIT)] and held == {}
+    assert len(told) == POST_LIMIT + 1
 
 
 def test_report_names_the_problem_and_says_who_acts():
