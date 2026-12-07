@@ -134,10 +134,13 @@ class HttpResource(Resource):
         async with httpx2.AsyncClient() as client:
             response = await client.get(self.url)
             _ = response.raise_for_status()
+            media_type = self.mime_type.partition(";")[0].strip().lower()
             return ResourceResult(
                 contents=[
                     ResourceContent(
-                        content=response.text,
+                        content=response.content
+                        if media_type == "application/octet-stream"
+                        else response.text,
                         mime_type=self.mime_type,
                         meta=public_result_meta(self.meta),
                     )
