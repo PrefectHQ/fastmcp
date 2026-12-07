@@ -37,7 +37,7 @@ Defined in: [client/client.ts:119](https://github.com/PrefectHQ/fastmcp-ts/blob/
 ### \[asyncDispose\]()
 
 ```ts
-asyncDispose: Promise<void>;
+[asyncDispose](): Promise<void>;
 ```
 
 Defined in: [client/client.ts:281](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/client.ts#L281)
@@ -58,7 +58,8 @@ Defined in: [client/client.ts:281](https://github.com/PrefectHQ/fastmcp-ts/blob/
 callTool<TData>(
    name, 
    args?, 
-   options?): Promise<CallToolResult<TData>>;
+   options?
+): Promise<CallToolResult<TData>>;
 ```
 
 Defined in: [client/client.ts:388](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/client.ts#L388)
@@ -99,7 +100,8 @@ Defined in: [client/client.ts:388](https://github.com/PrefectHQ/fastmcp-ts/blob/
 callToolRaw<TData>(
    name, 
    args?, 
-   options?): Promise<CallToolResult<TData>>;
+   options?
+): Promise<CallToolResult<TData>>;
 ```
 
 Defined in: [client/client.ts:406](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/client.ts#L406)
@@ -157,7 +159,8 @@ complete(
    ref, 
    argument, 
    context?, 
-   options?): Promise<CompletionResult>;
+   options?
+): Promise<CompletionResult>;
 ```
 
 Defined in: [client/client.ts:708](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/client.ts#L708)
@@ -229,7 +232,8 @@ Defined in: [client/client.ts:153](https://github.com/PrefectHQ/fastmcp-ts/blob/
 downloadSkill(
    uri, 
    directory, 
-   options?): Promise<string>;
+   options?
+): Promise<string>;
 ```
 
 Defined in: [client/client.ts:658](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/client.ts#L658)
@@ -283,7 +287,8 @@ connect().
 getPrompt(
    name, 
    args?, 
-   options?): Promise<{
+   options?
+): Promise<{
 [key: string]: unknown;
 }>;
 ```
@@ -773,7 +778,8 @@ passes one explicitly (there is no such call site in this class today).
 subscribeResource(
    uri, 
    handler, 
-   options?): Promise<void>;
+   options?
+): Promise<void>;
 ```
 
 Defined in: [client/client.ts:483](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/client.ts#L483)

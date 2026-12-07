@@ -6,14 +6,16 @@ Defined in: [client/interfaces.ts:53](https://github.com/PrefectHQ/fastmcp-ts/bl
 
 ## Extends
 
-- [`IToolsClient`](/api/client/interfaces/IToolsClient).[`IResourcesClient`](/api/client/interfaces/IResourcesClient).[`IPromptsClient`](/api/client/interfaces/IPromptsClient)
+- [`IToolsClient`](/api/client/interfaces/IToolsClient)
+- [`IResourcesClient`](/api/client/interfaces/IResourcesClient)
+- [`IPromptsClient`](/api/client/interfaces/IPromptsClient)
 
 ## Methods
 
 ### \[asyncDispose\]()
 
 ```ts
-asyncDispose: Promise<void>;
+[asyncDispose](): Promise<void>;
 ```
 
 Defined in: [client/interfaces.ts:65](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/interfaces.ts#L65)
@@ -30,7 +32,8 @@ Defined in: [client/interfaces.ts:65](https://github.com/PrefectHQ/fastmcp-ts/bl
 callTool<TData>(
    name, 
    args?, 
-   options?): Promise<CallToolResult<TData>>;
+   options?
+): Promise<CallToolResult<TData>>;
 ```
 
 Defined in: [client/interfaces.ts:29](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/interfaces.ts#L29)
@@ -86,7 +89,8 @@ complete(
    ref, 
    argument, 
    context?, 
-   options?): Promise<CompletionResult>;
+   options?
+): Promise<CompletionResult>;
 ```
 
 Defined in: [client/interfaces.ts:58](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/interfaces.ts#L58)
@@ -150,7 +154,8 @@ Defined in: [client/interfaces.ts:54](https://github.com/PrefectHQ/fastmcp-ts/bl
 getPrompt(
    name, 
    args?, 
-   options?): Promise<{
+   options?
+): Promise<{
 [key: string]: unknown;
 }>;
 ```
@@ -387,7 +392,8 @@ Defined in: [client/interfaces.ts:64](https://github.com/PrefectHQ/fastmcp-ts/bl
 subscribeResource(
    uri, 
    handler, 
-   options?): Promise<void>;
+   options?
+): Promise<void>;
 ```
 
 Defined in: [client/interfaces.ts:40](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/interfaces.ts#L40)

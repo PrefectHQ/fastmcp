@@ -9,7 +9,7 @@ Defined in: [server/auth/oauth/provider.ts:7](https://github.com/PrefectHQ/fastm
 ### onAuthorize?
 
 ```ts
-optional onAuthorize?: (client, params, res) => Promise<void>;
+onAuthorize?: (client, params, res) => Promise<void>;
 ```
 
 Defined in: [server/auth/oauth/provider.ts:15](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/auth/oauth/provider.ts#L15)
@@ -23,6 +23,9 @@ for testing and development only.
 #### Parameters
 
 ##### client
+
+\{
+\}
 
 ##### params
 
@@ -41,7 +44,7 @@ for testing and development only.
 ### scopes?
 
 ```ts
-optional scopes?: string[];
+scopes?: string[];
 ```
 
 Defined in: [server/auth/oauth/provider.ts:21](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/auth/oauth/provider.ts#L21)
@@ -53,7 +56,7 @@ Scopes supported by this server, advertised in OAuth metadata.
 ### tokenTtl?
 
 ```ts
-optional tokenTtl?: number;
+tokenTtl?: number;
 ```
 
 Defined in: [server/auth/oauth/provider.ts:23](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/auth/oauth/provider.ts#L23)

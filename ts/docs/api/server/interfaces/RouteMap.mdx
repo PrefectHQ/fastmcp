@@ -11,7 +11,7 @@ Mapping rule from HTTP routes to FastMCP component types.
 ### mcpTags?
 
 ```ts
-optional mcpTags?: string[];
+mcpTags?: string[];
 ```
 
 Defined in: [server/openapi/types.ts:101](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/types.ts#L101)
@@ -35,7 +35,7 @@ The component type to create for matching routes.
 ### methods?
 
 ```ts
-optional methods?: "*" | HttpMethod[];
+methods?: "*" | HttpMethod[];
 ```
 
 Defined in: [server/openapi/types.ts:93](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/types.ts#L93)
@@ -47,7 +47,7 @@ HTTP methods to match. `'*'` (default) matches every method.
 ### pattern?
 
 ```ts
-optional pattern?: string | RegExp;
+pattern?: string | RegExp;
 ```
 
 Defined in: [server/openapi/types.ts:95](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/types.ts#L95)
@@ -59,7 +59,7 @@ Pattern searched (unanchored) against the route path. Default matches all.
 ### tags?
 
 ```ts
-optional tags?: string[];
+tags?: string[];
 ```
 
 Defined in: [server/openapi/types.ts:97](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/server/openapi/types.ts#L97)

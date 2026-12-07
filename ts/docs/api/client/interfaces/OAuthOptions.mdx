@@ -9,7 +9,7 @@ Defined in: [client/auth.ts:146](https://github.com/PrefectHQ/fastmcp-ts/blob/ma
 ### callbackPort?
 
 ```ts
-optional callbackPort?: number;
+callbackPort?: number;
 ```
 
 Defined in: [client/auth.ts:162](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L162)
@@ -23,7 +23,7 @@ redirect_uri during Dynamic Client Registration.
 ### clientId?
 
 ```ts
-optional clientId?: string;
+clientId?: string;
 ```
 
 Defined in: [client/auth.ts:148](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L148)
@@ -35,7 +35,7 @@ Pre-registered client ID. When set, Dynamic Client Registration is skipped.
 ### clientMetadataUrl?
 
 ```ts
-optional clientMetadataUrl?: string;
+clientMetadataUrl?: string;
 ```
 
 Defined in: [client/auth.ts:177](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L177)
@@ -53,7 +53,7 @@ eagerly in the constructor.
 ### clientName?
 
 ```ts
-optional clientName?: string;
+clientName?: string;
 ```
 
 Defined in: [client/auth.ts:154](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L154)
@@ -65,7 +65,7 @@ Client name used in Dynamic Client Registration. Default: "FastMCP Client".
 ### clientSecret?
 
 ```ts
-optional clientSecret?: string;
+clientSecret?: string;
 ```
 
 Defined in: [client/auth.ts:150](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L150)
@@ -77,7 +77,7 @@ Pre-registered client secret.
 ### onRedirect?
 
 ```ts
-optional onRedirect?: (url) => void | Promise<void>;
+onRedirect?: (url) => void | Promise<void>;
 ```
 
 Defined in: [client/auth.ts:167](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L167)
@@ -100,7 +100,7 @@ system browser is launched. Inject a no-op or mock here for testing.
 ### scopes?
 
 ```ts
-optional scopes?: string | string[];
+scopes?: string | string[];
 ```
 
 Defined in: [client/auth.ts:152](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L152)
@@ -112,7 +112,7 @@ Requested OAuth scopes (space-separated string or array).
 ### store?
 
 ```ts
-optional store?: KeyValueStore;
+store?: KeyValueStore;
 ```
 
 Defined in: [client/auth.ts:156](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/auth.ts#L156)
