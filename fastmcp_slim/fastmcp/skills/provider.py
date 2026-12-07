@@ -19,7 +19,12 @@ from pydantic import AnyUrl, ConfigDict, Field, ValidationError
 from fastmcp.resources.base import Resource, ResourceContent, ResourceResult
 from fastmcp.server.dependencies import get_context
 from fastmcp.server.providers.base import Provider
-from fastmcp.skills._routing import _may_read, _resolve_read
+from fastmcp.skills._routing import (
+    _may_read,
+    _may_read_resolved,
+    _resolve_read,
+    _served_resources,
+)
 from fastmcp.skills.models import MCPSkill
 from fastmcp.skills.skill import (
     Skill,
@@ -147,10 +152,12 @@ class SkillManifestProvider(Provider):
     async def _list_skill_entries(
         self, context: ServerRequestContext[Any, Any]
     ) -> Sequence[MCPSkill]:
+        manifests = await self._request_manifests()
+        resources = await _served_resources(get_context().fastmcp)
         return [
             manifest.to_mcp_skill(path)
-            for path, manifest in (await self._request_manifests()).items()
-            if await self._is_served(path, manifest)
+            for path, manifest in manifests.items()
+            if await self._is_served(path, manifest, resources)
         ]
 
     async def _get_skill_entry(
@@ -161,16 +168,32 @@ class SkillManifestProvider(Provider):
                 return manifest.to_mcp_skill(path)
         return None
 
-    async def _is_served(self, path: str, manifest: SkillManifest) -> bool:
-        """Advertise a skill only when this caller can read every file as listed."""
+    async def _is_served(
+        self,
+        path: str,
+        manifest: SkillManifest,
+        resources: Mapping[str, Resource] | None = None,
+    ) -> bool:
+        """Advertise a skill only when this caller can read every file as listed.
+
+        With `resources` — one `list_resources` scan for the whole list call —
+        each file costs a map lookup plus the middleware access check, instead
+        of a full read resolution per file. Without it, each file is resolved
+        as a read would resolve it.
+        """
         server = get_context().fastmcp
         for file_path, file in manifest.files.items():
             uri = _file_uri(path, file_path)
-            served = await _resolve_read(server, uri)
-            if not (
-                isinstance(served, SkillFileResource)
-                and served.file == file
-                and await _may_read(server, uri)
+            if resources is None:
+                served = await _resolve_read(server, uri)
+                may_read = _may_read
+            else:
+                served = resources.get(uri)
+                may_read = _may_read_resolved
+            if (
+                not isinstance(served, SkillFileResource)
+                or served.file != file
+                or not await may_read(server, uri)
             ):
                 return False
         return True
@@ -234,7 +257,7 @@ class SkillCatalogProvider(SkillManifestProvider):
         review = Skill(
             name="code-review",
             description="Review a pull request for correctness and style.",
-            instructions="# Code review\\n\\nRead the diff first...",
+            instructions="# Code review\n\nRead the diff first...",
         )
 
         mcp = FastMCP("Skills")
@@ -389,7 +412,7 @@ def _invalid_folder(folder: Path, folder_name: str, exc: Exception) -> str:
     rename = f"rename the folder to {name!r} and " if name != folder_name else ""
     return (
         f"- {folder}: {reason}. Fix: {rename}start SKILL.md with "
-        f"'---\\nname: {name}\\ndescription: <what it does and when to use it>\\n---'"
+        f"'---\nname: {name}\ndescription: <what it does and when to use it>\n---'"
     )
 
 
