@@ -41,7 +41,7 @@ def _resolve_supporting_file(root: Path, file_path: str) -> Path:
 def _read_supporting_file(path: Path) -> str | bytes:
     mime_type, _ = mimetypes.guess_type(str(path))
     content = path.read_bytes()
-    if mime_type and mime_type.startswith("text/"):
+    if mime_type and mime_type.lower().startswith("text/"):
         return content.decode("utf-8")
     return content
 
