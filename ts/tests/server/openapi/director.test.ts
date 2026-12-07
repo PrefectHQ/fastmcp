@@ -216,11 +216,12 @@ describe('buildRequest', () => {
     })
   })
 
-  it('sends a single non-object body property as the raw value', () => {
+  it('sends a single non-object JSON body property as an encoded JSON string', () => {
     const request = buildRequest(fixtureRoute('POST', '/notes'), { note_text: 'hello' }, BASE)
-    // Body schema type is string (not object), one property -> the value goes
-    // out raw, not JSON-encoded (Python parity).
-    expect(request.body).toBe('hello')
+    // The schema is a string primitive under application/json, so the value
+    // must keep its JSON quotes to parse.
+    expect(request.body).toBe('"hello"')
+    expect(request.headers['content-type']).toBe('application/json')
   })
 
   it('keeps JSON-compatible non-json content types on the header', () => {
@@ -287,6 +288,23 @@ describe('buildRequest', () => {
     expect(request.body).toBe('raw body')
     expect(request.headers['content-type']).toBe('text/plain')
   })
+
+  it.each(['application/json', 'application/vnd.api+json; charset=utf-8'])(
+    'JSON-encodes a string body declared as %s',
+    (contentType) => {
+      const route = makeRoute({
+        method: 'POST',
+        requestBody: {
+          required: true,
+          contentSchema: { [contentType]: { type: 'string' } },
+        },
+        parameterMap: { text: { location: 'body', openapiName: 'text', sendsNull: false } },
+      })
+      const request = buildRequest(route, { text: 'say "hi"\nbye' }, BASE)
+      expect(request.body).toBe('"say \\"hi\\"\\nbye"')
+      expect(request.headers['content-type']).toBe(contentType)
+    },
+  )
 
   it('falls back to suffix and location mapping when the parameter map is empty', () => {
     const route = makeRoute({
