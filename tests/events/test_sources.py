@@ -336,7 +336,14 @@ async def test_a_source_stops_when_its_lease_renewal_hangs():
         assert anyio.current_time() - started <= source_module._LEASE_S + 0.05
 
 
-async def test_a_slow_lease_answer_does_not_let_two_replicas_run_a_source():
+async def test_a_slow_lease_answer_does_not_let_two_replicas_run_a_source(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Both replicas share one event loop, so a stall between the slow answer
+    # and the lease lapsing lets the second take the lease before the first
+    # renews. Starting a server and client per replica caused such stalls on
+    # CI, so run the supervisors directly, with a longer lease for slack.
+    monkeypatch.setattr(source_module, "_LEASE_S", 0.3)
     log = InMemoryEventLog()
     real = log.hold_source
     running: set[str] = set()
@@ -347,20 +354,17 @@ async def test_a_slow_lease_answer_does_not_let_two_replicas_run_a_source():
         nonlocal slow
         held = await real(source, holder, ttl)
         if held and slow:
-            # Granted, but the answer arrives with most of the lease used up.
+            # Granted, but the answer arrives with most of the lease used up:
+            # past the point where a renewal timed from the answer, rather
+            # than from the request, would come after the lease lapsed.
             slow = False
-            await anyio.sleep(ttl * 0.9)
+            await anyio.sleep(ttl * 0.8)
         return held
 
     log.hold_source = slow_first_answer
 
-    def make(replica: str) -> FastMCP:
-        server = FastMCP(replica)
-        events = EventsExtension(log=log)
-        server.add_extension(events)
-        events.event("commit")(Commit)
-
-        async def firehose(feed: EventFeed) -> None:
+    def firehose(replica: str):
+        async def run(feed: EventFeed) -> None:
             nonlocal overlapped
             overlapped = overlapped or bool(running)
             running.add(replica)
@@ -369,9 +373,14 @@ async def test_a_slow_lease_answer_does_not_let_two_replicas_run_a_source():
             finally:
                 running.discard(replica)
 
-        events.source(firehose)
-        return server
+        return run
 
-    async with client(make("a")), client(make("b")):
+    async with anyio.create_task_group() as tg:
+        for replica in ("a", "b"):
+            extension = EventsExtension(log=log)
+            tg.start_soon(
+                source_module.supervise, extension, "firehose", firehose(replica)
+            )
         await anyio.sleep(source_module._LEASE_S * 4)
+        tg.cancel_scope.cancel()
     assert not overlapped
