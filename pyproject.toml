@@ -44,6 +44,10 @@ bypass-selection = true
 only-include = []
 exclude = ["/*"]
 
+[tool.hatch.build.targets.sdist]
+# The TypeScript package in ts/ ships to npm, not in the Python sdist.
+exclude = ["/ts", "/.changeset", "/package.json", "/package-lock.json"]
+
 [tool.hatch.metadata]
 allow-direct-references = true
 
