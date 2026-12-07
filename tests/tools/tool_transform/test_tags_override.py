@@ -60,3 +60,13 @@ def test_none_tags_keeps_parent_tags() -> None:
 
     assert transformed.tags == {"internal"}
     assert parent.tags == {"internal"}
+
+
+def test_config_null_tags_keep_parent_tags() -> None:
+    def greet() -> str:
+        return "hello"
+
+    parent = Tool.from_function(greet, tags={"admin"})
+    transformed = ToolTransformConfig.model_validate({"tags": None}).apply(parent)
+
+    assert transformed.tags == {"admin"}

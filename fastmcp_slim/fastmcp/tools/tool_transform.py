@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal, LiteralString, cast
 
 import mcp_types
 from mcp_types import ToolAnnotations
-from pydantic import ConfigDict
+from pydantic import ConfigDict, model_validator
 from pydantic import ValidationError as PydanticValidationError
 from pydantic.fields import Field
 from pydantic.functional_validators import BeforeValidator
@@ -1253,6 +1253,15 @@ class ToolTransformConfig(FastMCPBaseModel):
         default_factory=dict,
         description="A dictionary of argument transforms to apply to the tool.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _null_tags_inherit(cls, data: Any) -> Any:
+        # `tags: null` keeps the parent's tags, like omitting the key; an
+        # empty list clears them.
+        if isinstance(data, dict) and "tags" in data and data["tags"] is None:
+            data = {key: value for key, value in data.items() if key != "tags"}
+        return data
 
     def apply(self, tool: Tool) -> TransformedTool:
         """Create a TransformedTool from a provided tool and this transformation configuration."""
