@@ -395,9 +395,14 @@ jobs:
       # from the wheels under test.
       - name: Resolve environment
         working-directory: phoenix
+        # fastmcp-slim needs a newer opentelemetry-api than Phoenix locks, so the
+        # overlay resolves it fresh. opentelemetry-api 1.46.0 made `get_logger`'s
+        # arguments keyword-only, which breaks the positional call in FastAPI's
+        # telemetry; 1.46.1 restored them.
         run: |
           echo "UV_RUN=uv run --frozen --all-packages \
-            --with fastmcp-slim[client,server]@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp_slim-*.whl)" >> "$GITHUB_ENV"
+            --with fastmcp-slim[client,server]@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp_slim-*.whl) \
+            --with opentelemetry-api!=1.46.0" >> "$GITHUB_ENV"
 
       - name: Check the build under test is installed
         working-directory: phoenix/tests
