@@ -349,6 +349,8 @@ def test_unreviewed_prs_names_holds_and_missed_reviews():
         pull(7, author_association="CONTRIBUTOR"),
         pull(8),  # pushed before the reviewer ran: backlog
         pull(9, labels=[{"name": "DNM"}]),  # a hold label is visible already
+        pull(10, title="[DNM] x", author_association="CONTRIBUTOR"),  # not this lane
+        pull(11, title="[DNM] x", base={"ref": "release/3.x"}),  # not this lane
     ]
     reviewed = {1: "sha1"}.get
     pushed = {
@@ -359,8 +361,10 @@ def test_unreviewed_prs_names_holds_and_missed_reviews():
         "sha7": NOW - timedelta(hours=3),
         "sha8": NOW - timedelta(days=30),
         "sha9": NOW - timedelta(hours=3),
+        "sha10": NOW - timedelta(hours=3),
+        "sha11": NOW - timedelta(hours=3),
     }.get
-    found = unreviewed_prs(pulls, reviewed, pushed, NOW)
+    found = unreviewed_prs(pulls, reviewed, lambda n, sha: pushed(sha), NOW)
     assert [p["key"] for p in found] == [
         "pr-unreviewed:2",
         "pr-held:4",

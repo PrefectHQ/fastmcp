@@ -347,7 +347,7 @@ def unapproved_ci(
 def unreviewed_prs(
     pulls: Iterable[dict],
     reviewed_head: Callable[[int], str | None],
-    pushed_at: Callable[[str], datetime | None],
+    pushed_at: Callable[[int, str], datetime | None],
     now: datetime,
 ) -> list[Problem]:
     """Ready maintainer PRs the triage reviewer is skipping or never got to.
@@ -362,7 +362,7 @@ def unreviewed_prs(
         why = skip_reason({"state": "open", "labels": [], **pull})
         if why not in (None, "held") or not head or reviewed_head(number) == head:
             continue
-        pushed = pushed_at(head)
+        pushed = pushed_at(number, head)
         if pushed is None or not REVIEW_GRACE <= now - pushed <= REVIEW_WINDOW:
             continue
         link = f"https://github.com/{REPOSITORY}/pull/{number}"
@@ -386,7 +386,7 @@ def unreviewed_prs(
                 "key": f"pr-unreviewed:{number}",
                 "what": (
                     f"PR {named(pull)}: the triage reviewer hasn't reviewed its "
-                    f"latest commit, pushed more than {REVIEW_GRACE} ago."
+                    f"latest commit, first seen more than {REVIEW_GRACE} ago."
                 ),
                 "link": link,
             }
@@ -618,6 +618,24 @@ def health_check() -> dict:
     )
     pulls = github.pages(f"repos/{REPOSITORY}/pulls?state=open")
     reviewer = reviewer_login()
+    previous = latest(HEALTH_KEY) or {}
+    # When each unreviewed head was first seen, since a commit's own date says
+    # nothing about when it was pushed. The first run after this was added seeds
+    # it from commit dates so old backlog heads stay outside REVIEW_WINDOW.
+    before = previous.get("heads")
+    seeding = not isinstance(before, dict)
+    heads: dict[str, list[str]] = {}
+
+    def first_seen(number: int, sha: str) -> datetime | None:
+        old = (before or {}).get(str(number)) if not seeding else None
+        if isinstance(old, list) and len(old) == 2 and old[0] == sha:
+            seen = when(old[1])
+        else:
+            seen = commit_time(read, sha) if seeding else now
+        if seen is not None:
+            heads[str(number)] = [sha, seen.isoformat()]
+        return seen
+
     problems = [
         *scheduled_jobs(last_finished(), now),
         *bad_runs(recent_runs(now - RUN_WINDOW)),
@@ -632,11 +650,10 @@ def health_check() -> dict:
         *unreviewed_prs(
             pulls,
             lambda n: reviewed_head(github, reviewer, n),
-            lambda sha: commit_time(read, sha),
+            first_seen,
             now,
         ),
     ]
-    previous = latest(HEALTH_KEY) or {}
     told = previous.get("told")
     if not isinstance(told, dict):  # reports from before `told`: all were posted
         told = {p["key"]: now.isoformat() for p in previous.get("problems") or []}
@@ -660,6 +677,7 @@ def health_check() -> dict:
         "problems": problems,
         "new": [problem["key"] for problem in new],
         "told": told,
+        "heads": heads,
         "held": held,
     }
     with get_client(sync_client=True) as client:

@@ -64,8 +64,6 @@ def skip_reason(pr: dict) -> str | None:
         return "closed"
     if pr["draft"]:
         return "draft"
-    if hold_reason(pr):
-        return "held"
     if pr["base"].get("ref") != "main":
         # Maintenance and stacked bases may predate the reviewer's skills.
         return "not based on main"
@@ -73,6 +71,9 @@ def skip_reason(pr: dict) -> str | None:
         return "bot author"
     if pr.get("author_association") not in MAINTAINER_ASSOCIATIONS:
         return "contributor PR, reviewed with its issue"
+    # Last, so "held" means a PR this lane would otherwise review.
+    if hold_reason(pr):
+        return "held"
     return None
 
 
