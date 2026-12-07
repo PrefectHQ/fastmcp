@@ -13,6 +13,7 @@ from flows.agentic_health import (
     announce,
     bad_runs,
     office_hours,
+    ready_at,
     report,
     scheduled_jobs,
     stuck_handoffs,
@@ -169,6 +170,39 @@ def test_unapproved_ci_measures_the_wait_not_the_pr_age():
         pull(5, "old", author_association="MEMBER"),
     ]
     assert [p["key"] for p in unapproved_ci(pulls, waiting, NOW)] == ["ci-unapproved:1"]
+
+
+def test_unapproved_ci_waits_from_when_a_draft_was_marked_ready():
+    pull = {
+        "number": 1,
+        "head": {"sha": "old"},
+        "user": {"type": "User"},
+        "author_association": "FIRST_TIME_CONTRIBUTOR",
+    }
+    waiting = {"old": NOW - timedelta(hours=8)}
+    just_ready = {1: NOW - timedelta(minutes=1)}.get
+    assert unapproved_ci([pull], waiting, NOW, just_ready) == []
+    long_ready = {1: NOW - timedelta(hours=7)}.get
+    assert [p["key"] for p in unapproved_ci([pull], waiting, NOW, long_ready)] == [
+        "ci-unapproved:1"
+    ]
+
+
+def test_ready_at_reads_the_last_ready_event():
+    def timeline(path):
+        if path.endswith("page=1"):
+            return [{"event": "commented"}] * 99 + [
+                {"event": "ready_for_review", "created_at": stamp(timedelta(days=2))}
+            ]
+        return [{"event": "ready_for_review", "created_at": stamp(timedelta(hours=1))}]
+
+    assert ready_at(timeline, 1) == NOW - timedelta(hours=1)
+    assert ready_at(lambda path: [], 1) is None
+
+    def forbidden(path):
+        raise PermissionError(path)
+
+    assert ready_at(forbidden, 1) is None
 
 
 def test_unapproved_ci_unreadable_is_a_problem():
