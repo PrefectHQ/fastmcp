@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import anyio
 import mcp_types as types
 import pytest
+from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
 
 from fastmcp import Context, FastMCP
@@ -682,3 +683,264 @@ async def test_stateless_stdio_allows_modern_request_after_opening_custom_notifi
     assert by_id[1]["result"]["resultType"] == "complete"
     assert by_id[1]["result"]["structuredContent"]["result"] == 30
     assert by_id[2]["error"]["code"] == types.UNSUPPORTED_PROTOCOL_VERSION
+
+
+async def test_stateless_stdio_discover_middleware_rejection_allows_initialize_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When discovery middleware rejects server/discover, initialize fallback still succeeds."""
+    handshake_file = tmp_path / "handshake.json"
+    monkeypatch.setenv("FASTMCP_STDIO_HANDSHAKE_FILE", str(handshake_file))
+
+    class RejectDiscoverMiddleware(Middleware):
+        async def on_request(
+            self, context: MiddlewareContext[Any], call_next: Any
+        ) -> Any:
+            if context.method == "server/discover":
+                raise MCPError(
+                    code=types.INTERNAL_ERROR,
+                    message="discover rejected by policy",
+                )
+            return await call_next(context)
+
+    server = _make_calculator_server()
+    server.add_middleware(RejectDiscoverMiddleware())
+
+    messages = await _run_stdio_session(
+        server,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "server/discover",
+                "params": {
+                    "_meta": {
+                        types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+                        types.CLIENT_CAPABILITIES_META_KEY: {},
+                    }
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "auto-client", "version": "1.0"},
+                },
+            },
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "add", "arguments": {"a": 4, "b": 6}},
+            },
+        ],
+        stateless=True,
+    )
+
+    by_id = {m["id"]: m for m in messages}
+    assert by_id[1]["error"]["code"] == types.INTERNAL_ERROR
+    assert by_id[2]["result"]["protocolVersion"] == "2025-11-25"
+    assert by_id[3]["result"]["structuredContent"]["result"] == 10
+    assert handshake_file.is_file()
+
+
+async def test_stateless_stdio_unsupported_discover_probe_allows_initialize_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unsupported modern discovery probe leaves the era undecided for initialize fallback."""
+    monkeypatch.delenv("FASTMCP_STDIO_HANDSHAKE_FILE", raising=False)
+    server = _make_calculator_server()
+
+    messages = await _run_stdio_session(
+        server,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "server/discover",
+                "params": {
+                    "_meta": {
+                        types.PROTOCOL_VERSION_META_KEY: "2099-01-01",
+                        types.CLIENT_CAPABILITIES_META_KEY: {},
+                    }
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "future-client", "version": "1.0"},
+                },
+            },
+        ],
+        stateless=True,
+    )
+
+    by_id = {m["id"]: m for m in messages}
+    assert by_id[1]["error"]["code"] == types.UNSUPPORTED_PROTOCOL_VERSION
+    assert by_id[2]["result"]["protocolVersion"] == "2025-06-18"
+
+
+async def test_stateless_stdio_rewritten_discover_probe_allows_initialize_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Even after a 200 server/discover reply, client-side fallback to initialize succeeds."""
+    monkeypatch.delenv("FASTMCP_STDIO_HANDSHAKE_FILE", raising=False)
+    server = _make_calculator_server()
+
+    messages = await _run_stdio_session(
+        server,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "server/discover",
+                "params": {
+                    "_meta": {
+                        types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+                        types.CLIENT_CAPABILITIES_META_KEY: {},
+                    }
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "auto-client", "version": "1.0"},
+                },
+            },
+        ],
+        stateless=True,
+    )
+
+    by_id = {m["id"]: m for m in messages}
+    assert "result" in by_id[1]
+    assert by_id[2]["result"]["protocolVersion"] == "2025-11-25"
+
+
+async def test_stateless_stdio_modern_notification_populates_envelope_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Modern custom notifications populate clientInfo and clientCapabilities on session."""
+    monkeypatch.delenv("FASTMCP_STDIO_HANDSHAKE_FILE", raising=False)
+
+    observed: list[dict[str, Any]] = []
+    done = anyio.Event()
+
+    class EnvelopeInspectMiddleware(Middleware):
+        async def on_notification(
+            self, context: MiddlewareContext[Any], call_next: Any
+        ) -> Any:
+            fastmcp_ctx = context.fastmcp_context
+            assert fastmcp_ctx is not None
+            session = fastmcp_ctx.session
+            caps = types.ClientCapabilities(sampling=types.SamplingCapability())
+            observed.append(
+                {
+                    "method": context.method,
+                    "protocol_version": session.protocol_version,
+                    "client_name": (
+                        session.client_params.client_info.name
+                        if session.client_params is not None
+                        else None
+                    ),
+                    "sampling": session.check_client_capability(caps),
+                    "ui_extension": client_supports_extension(session, UI_EXTENSION_ID),
+                }
+            )
+            if len(observed) >= 2:
+                done.set()
+            return await call_next(context)
+
+    server = _make_calculator_server()
+    server.add_middleware(EnvelopeInspectMiddleware())
+
+    read_send, read_receive = anyio.create_memory_object_stream[
+        SessionMessage | Exception
+    ](16)
+    write_send, write_receive = anyio.create_memory_object_stream[SessionMessage](16)
+
+    @asynccontextmanager
+    async def fake_stdio_server():
+        yield read_receive, write_send
+
+    async def drive() -> None:
+        async with read_send:
+            full_notif = types.jsonrpc_message_adapter.validate_python(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/custom_full",
+                    "params": {
+                        "_meta": {
+                            types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+                            types.CLIENT_INFO_META_KEY: {
+                                "name": "modern-ide",
+                                "version": "3.0",
+                            },
+                            types.CLIENT_CAPABILITIES_META_KEY: {
+                                "sampling": {},
+                                "extensions": {UI_EXTENSION_ID: {}},
+                            },
+                        }
+                    },
+                },
+                by_name=False,
+            )
+            await read_send.send(SessionMessage(full_notif))
+
+            info_only_notif = types.jsonrpc_message_adapter.validate_python(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/custom_info",
+                    "params": {
+                        "_meta": {
+                            types.CLIENT_INFO_META_KEY: {
+                                "name": "info-only-client",
+                                "version": "1.2",
+                            }
+                        }
+                    },
+                },
+                by_name=False,
+            )
+            await read_send.send(SessionMessage(info_only_notif))
+            await done.wait()
+
+    async def drain() -> None:
+        async with write_receive:
+            async for _ in write_receive:
+                pass
+
+    with patch("fastmcp.server.mixins.transport.stdio_server", fake_stdio_server):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(
+                lambda: server.run_stdio_async(show_banner=False, stateless=True)
+            )
+            tg.start_soon(drive)
+            tg.start_soon(drain)
+
+    by_method = {item["method"]: item for item in observed}
+    assert by_method["notifications/custom_full"] == {
+        "method": "notifications/custom_full",
+        "protocol_version": "2026-07-28",
+        "client_name": "modern-ide",
+        "sampling": True,
+        "ui_extension": True,
+    }
+    assert by_method["notifications/custom_info"] == {
+        "method": "notifications/custom_info",
+        "protocol_version": "2026-07-28",
+        "client_name": "info-only-client",
+        "sampling": False,
+        "ui_extension": False,
+    }
