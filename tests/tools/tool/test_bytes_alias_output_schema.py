@@ -1,3 +1,4 @@
+import sys
 from typing import Annotated, Any, Literal
 
 import pytest
@@ -60,3 +61,17 @@ async def test_serializable_alias_keeps_output_schema() -> None:
 
     assert result.structured_content == {"result": "hello"}
     assert result.data == "hello"
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="`type` statement")
+def test_native_type_statement_alias_drops_output_schema():
+    from fastmcp.tools import Tool
+
+    namespace: dict[str, Any] = {}
+    exec("type NativeBinary = bytes", namespace)
+    native_binary = namespace["NativeBinary"]
+
+    def fetch() -> native_binary:  # type: ignore[valid-type]
+        return b"\x00"
+
+    assert Tool.from_function(fetch).output_schema is None

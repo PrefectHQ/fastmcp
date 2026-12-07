@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import inspect
 import types
+import typing
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Generic, Union, get_args, get_origin, get_type_hints
@@ -80,6 +81,13 @@ def _is_unconstrained_sequence(tp: Any) -> bool:
     return all(a is Any for a in args)
 
 
+# `type X = ...` statements create `typing.TypeAliasType` on 3.12+, a
+# different class from the `typing_extensions` backport.
+_TYPE_ALIAS_TYPES: tuple[type, ...] = tuple(
+    {TypeAliasType, getattr(typing, "TypeAliasType", TypeAliasType)}
+)
+
+
 def _unwrap_type_alias(tp: Any) -> Any:
     """Resolve a PEP 695 ``type X = ...`` alias to its underlying value.
 
@@ -88,7 +96,7 @@ def _unwrap_type_alias(tp: Any) -> Any:
     a lone aliased arm — would otherwise slip past union detection. Resolving to
     ``__value__`` (repeatedly, for chained aliases) restores the concrete type.
     """
-    while isinstance(tp, TypeAliasType):
+    while isinstance(tp, _TYPE_ALIAS_TYPES):
         tp = tp.__value__
     return tp
 
