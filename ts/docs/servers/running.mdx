@@ -77,6 +77,22 @@ Stateless mode is not a free upgrade. It gives up everything a session provides,
 
 Sessionful mode is unchanged and remains the default. See [state and handles](/concepts/state-and-handles) for what to reach for instead of session state.
 
+## Fixed component lists
+
+By default FastMCP tells every client that its tools, resources, and prompts can change while the server runs, by advertising the `listChanged` capability for all three. That promise is what lets you register a tool on a running server and have connected clients pick it up. A modern (2026-07-28) client acts on it by opening a `subscriptions/listen` stream, and the server keeps that stream open with keepalives for as long as it advertises a change it might send.
+
+On a serverless deployment served through `fetch()`, that stream never delivers anything. Each invocation is its own process, so a change in one invocation never reaches a stream held open by another, and the stream runs until the platform ends the function (300 seconds on Vercel, for example). You pay for the whole time.
+
+When your server registers everything at startup and never changes its lists afterwards, set `listChanged: false` on the constructor. FastMCP then advertises `listChanged: false` for tools, resources, and prompts. A modern client's `subscriptions/listen` request is acknowledged and closed at once, and the function can finish.
+
+```typescript server.ts
+import { FastMCP } from '@prefecthq/fastmcp-ts/server'
+
+const server = new FastMCP({ name: 'my-server', listChanged: false })
+```
+
+The option changes only what the server advertises. Leave it at its default of `true` whenever you add or remove components after clients connect, so they keep learning about the change.
+
 ## Configuration
 
 Every setting `run()` needs resolves through the same priority chain: an explicit value in code wins, an environment variable comes next, and a built-in default is the fallback. This ordering is what lets one build behave differently across environments. Hard-code nothing and the server is fully driven by its environment; hard-code the transport and let the deployment platform supply the port; hard-code everything for a fixed local setup.
