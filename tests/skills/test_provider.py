@@ -14,7 +14,8 @@ from mcp.shared.exceptions import MCPError
 from mcp_types import BlobResourceContents, TextResourceContents
 
 from fastmcp import Client, FastMCP
-from fastmcp.server.middleware import Middleware
+from fastmcp.exceptions import AuthorizationError
+from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.server.middleware.authorization import AuthMiddleware
 from fastmcp.skills import Skill, SkillsClientExtension
 from fastmcp.skills.extension import SkillsExtension
@@ -172,6 +173,43 @@ async def test_shadowed_file_hides_skill():
     def shadow() -> str:
         return "different bytes"
 
+    async with skills_client(server) as client:
+        assert await client.list_skills() == []
+
+
+async def test_list_skills_resolves_files_with_one_scan(monkeypatch):
+    server = serve(SkillCatalogProvider([REVIEW, DEPLOY]))
+    calls = {"list_resources": 0, "lookup_resource": 0}
+    orig_list_resources = server.list_resources
+    orig_lookup_resource = server._lookup_resource
+
+    async def list_resources(**kwargs):
+        calls["list_resources"] += 1
+        return await orig_list_resources(**kwargs)
+
+    async def lookup_resource(uri, version=None):
+        calls["lookup_resource"] += 1
+        return await orig_lookup_resource(uri, version)
+
+    monkeypatch.setattr(server, "list_resources", list_resources)
+    monkeypatch.setattr(server, "_lookup_resource", lookup_resource)
+
+    async with skills_client(server) as client:
+        assert len(await client.list_skills()) == 2
+        calls["list_resources"] = 0
+        calls["lookup_resource"] = 0
+        assert len(await client.list_skills()) == 2
+    # One scan answers every file; no per-file read resolution.
+    assert calls == {"list_resources": 1, "lookup_resource": 0}
+
+
+async def test_middleware_denied_file_hides_skill():
+    class DenyNotes(Middleware):
+        async def check_resource_access(self, context: MiddlewareContext) -> None:
+            if str(context.message.uri).endswith("/notes.md"):
+                raise AuthorizationError("notes are private")
+
+    server = serve(SkillCatalogProvider([REVIEW]), middleware=[DenyNotes()])
     async with skills_client(server) as client:
         assert await client.list_skills() == []
 
