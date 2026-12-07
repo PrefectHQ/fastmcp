@@ -377,12 +377,12 @@
     ],
     "primary": {
       "type": "github",
-      "href": "https://github.com/PrefectHQ/fastmcp-ts"
+      "href": "https://github.com/PrefectHQ/fastmcp"
     }
   },
   "footer": {
     "socials": {
-      "github": "https://github.com/PrefectHQ/fastmcp-ts",
+      "github": "https://github.com/PrefectHQ/fastmcp",
       "website": "https://www.prefect.io"
     }
   },

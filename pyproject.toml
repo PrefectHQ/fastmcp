@@ -282,5 +282,8 @@ known-first-party = ["fastmcp", "fastmcp_remote"]
 ]
 
 [tool.codespell]
-ignore-words-list = "asend,shttp,te"
-ignore-regex = 'caf%C3%A9'
+# Words after "te" come from ts/: test hooks and identifiers (afterAll, clientA,
+# optIn), a deliberate typo under test (ture), and words that are spelled as meant.
+ignore-words-list = "asend,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable"
+ignore-regex = "caf%C3%A9|prompts/get's"
+skip = "package-lock.json"

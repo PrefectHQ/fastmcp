@@ -1,8 +1,14 @@
-name: Release
+name: TypeScript release
 
 on:
   push:
     branches: [main]
+    paths:
+      - "ts/**"
+      - ".changeset/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/ts-release.yml"
 
 # Never cancel an in-flight release; serialize instead.
 concurrency:
@@ -14,11 +20,11 @@ permissions: {}
 
 jobs:
   release:
-    name: Release
+    name: TS release
     permissions:
-      contents: write        # push the git tag + create the GitHub Release
-      pull-requests: write   # open/update the "Version Packages" PR
-      id-token: write        # npm OIDC trusted publishing
+      contents: write # push the git tag + create the GitHub Release
+      pull-requests: write # open/update the "Version Packages" PR
+      id-token: write # npm OIDC trusted publishing
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,9 +33,10 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
-          registry-url: 'https://registry.npmjs.org'
+          cache-dependency-path: package-lock.json
+          registry-url: "https://registry.npmjs.org"
 
       # Pinned to 11.x: npm 12.0.0 dropped its bundled 'sigstore' module but
       # libnpmpublish still requires it when provenance is forced (npm/cli#9722).
@@ -44,9 +51,10 @@ jobs:
       # v3 CLI no longer prints; npm publishes but the git tag and GitHub
       # Release are silently skipped.
       - name: Create Release PR or publish to npm
+        id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
-          version-script: npx changeset version
+          version-script: npx changeset version && npm install --package-lock-only --ignore-scripts
           publish-script: npx changeset publish
           pr-title: "Version Packages"
           commit-message: "chore: version packages"
@@ -55,3 +63,18 @@ jobs:
         # (v2 ignores a GITHUB_TOKEN env var; only the input configures it.)
         # No NPM_CONFIG_PROVENANCE: trusted publishing attaches provenance
         # automatically; forcing the flag uses the legacy client-side path.
+
+      # GitHub marks each newly published release as the repository's latest,
+      # and changesets/action publishes one per npm release. "Latest" on this
+      # repository means the newest Python release, so hand it back.
+      - name: Keep the newest Python release marked latest
+        if: steps.changesets.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | select(.prerelease | not) | .tag_name | select(startswith("v"))' \
+            | sort -V | tail -1)
+          if [ -n "$tag" ]; then
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --latest
+          fi

@@ -26,7 +26,7 @@ This prompts you for:
    signals the package is pre-production.
 2. A short summary that will appear in the changelog.
 
-It writes a file under `.changeset/`. **Commit that file with your PR.**
+It writes a file under `.changeset/` at the repository root. **Commit that file with your PR.**
 
 A PR without a changeset is fine for changes that don't affect the published
 package (docs, tests, CI), but note that such a PR will not trigger a release on

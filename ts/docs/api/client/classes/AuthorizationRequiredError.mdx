@@ -2,7 +2,7 @@
 title: "AuthorizationRequiredError"
 ---
 
-Defined in: [client/browser-oauth.ts:43](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/browser-oauth.ts#L43)
+Defined in: [client/browser-oauth.ts:43](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/browser-oauth.ts#L43)
 
 Thrown in deferred mode when the user must authorize. Show a control whose
 click handler calls [AuthorizationRequiredError.openPopup](#openpopup), await
@@ -21,7 +21,7 @@ request.
 new AuthorizationRequiredError(url, openPopup): AuthorizationRequiredError;
 ```
 
-Defined in: [client/browser-oauth.ts:52](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/browser-oauth.ts#L52)
+Defined in: [client/browser-oauth.ts:52](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/browser-oauth.ts#L52)
 
 #### Parameters
 
@@ -49,7 +49,7 @@ Defined in: [client/browser-oauth.ts:52](https://github.com/PrefectHQ/fastmcp-ts
 readonly openPopup: () => boolean;
 ```
 
-Defined in: [client/browser-oauth.ts:50](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/browser-oauth.ts#L50)
+Defined in: [client/browser-oauth.ts:50](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/browser-oauth.ts#L50)
 
 Opens the authorization in a popup. Call it from a user gesture such as a
 click, or the browser blocks the popup. Calling it again reopens the same
@@ -67,4 +67,4 @@ authorization. Returns `false` when the popup was blocked.
 readonly url: URL;
 ```
 
-Defined in: [client/browser-oauth.ts:44](https://github.com/PrefectHQ/fastmcp-ts/blob/main/src/client/browser-oauth.ts#L44)
+Defined in: [client/browser-oauth.ts:44](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/browser-oauth.ts#L44)

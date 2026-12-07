@@ -59,6 +59,9 @@ The gitleaks hook needs the `gitleaks` binary on `PATH` (`brew install gitleaks`
 | `└─utilities/`    | Shared utilities                       |
 | `tests/`          | Pytest suite                           |
 | `docs/`           | Mintlify docs (gofastmcp.com)          |
+| `ts/`            | FastMCP for TypeScript (`@prefecthq/fastmcp-ts` on npm), with its own docs site in `ts/docs/` |
+
+**TypeScript.** `ts/` is a separate npm package with its own tests, docs site and releases. Read `ts/AGENTS.md` before changing anything there and run npm commands from `ts/`. A PR that changes the published package needs a changeset (`npx changeset`, written to the root `.changeset/`); `ts-release.yml` publishes it to npm. The uv, pytest and Python release rules in this file don't apply to `ts/`, and the TypeScript workflows (`ts-*.yml`) don't run for Python-only changes.
 
 ## Skills
 
@@ -73,6 +76,7 @@ Repository skills live in `.agents/skills/`. [The development guide](docs/develo
 | Challenge a triage outcome or a PR head before anyone acts on it | `adversarial-review` |
 | Write regression tests | `python-tests` |
 | Write or revise a docs page | `docs` |
+| Write or revise a page on the TypeScript docs site (`ts/docs/`) | `ts-docs` |
 | Evaluate a vulnerability report | `review-security-report` |
 | Cut a release | `release` |
 

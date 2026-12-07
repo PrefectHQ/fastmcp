@@ -8,12 +8,12 @@ provenance.
 
 1. PRs land on `main`, each carrying a changeset (see
    [`CONTRIBUTING.md`](./CONTRIBUTING.md)).
-2. The **Release** workflow (`.github/workflows/release.yml`) runs on every push
-   to `main`:
+2. The **TypeScript release** workflow (`.github/workflows/ts-release.yml`) runs on every push
+   to `main` that touches `ts/`, `.changeset/` or the root npm files:
    - If unreleased changesets exist, it opens/updates a **"Version Packages"**
      PR that bumps `package.json` and regenerates `CHANGELOG.md`.
    - When you **merge that PR**, the workflow publishes to npm (dist-tag
-     `latest`, with provenance), pushes the matching `v<version>` git tag, and
+     `latest`, with provenance), pushes the matching `@prefecthq/fastmcp-ts@<version>` git tag, and
      creates a **GitHub Release** with the changelog notes.
 
 **To cut a release: merge the open "Version Packages" PR.**
