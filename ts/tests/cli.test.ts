@@ -65,7 +65,7 @@ function waitForPort(subprocess: ResultPromise): Promise<number> {
       const m = buf.match(/listening on http:\/\/[^:]+:(\d+)/)
       if (m) { clearTimeout(timer); resolve(parseInt(m[1], 10)) }
     })
-    subprocess.on('exit', () => {
+    subprocess.nodeChildProcess.on('exit', () => {
       clearTimeout(timer)
       reject(new Error('HTTP server exited before reporting port'))
     })

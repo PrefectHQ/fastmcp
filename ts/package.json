@@ -81,7 +81,7 @@
     "@vitest/coverage-v8": "^4.1.12",
     "arktype": "^2.2.0",
     "esbuild": "^0.28.1",
-    "execa": "^9.6.1",
+    "execa": "^10.0.0",
     "fake-indexeddb": "^6.2.5",
     "get-bin-path": "^11.0.1",
     "jsdom": "^29.1.1",
