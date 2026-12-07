@@ -17,7 +17,10 @@ should be true:
   carries `needs:triage` or has a triage record;
 - every issue waiting on a person has a readable next step, and none says triage's
   own record needs repair for more than a day;
-- no outside PR's CI has waited more than six hours for a maintainer to approve it.
+- no outside PR's CI has waited more than six hours for a maintainer to approve it;
+- every ready maintainer PR into main pushed in the last week got the triage
+  reviewer's review of its head within two hours, and one held back by a DNM or
+  [DRAFT] marker in its title or description is named.
 
 Each failed check is a problem with a stable key. The full list is saved as the
 `fastmcp-triage-health` artifact every hour, and the weekday triage check works from
@@ -48,10 +51,13 @@ from prefect.client.schemas.filters import (
 from prefect.client.schemas.sorting import ArtifactSort, FlowRunSort
 from prefect.context import FlowRunContext
 from prefect.events import emit_event
+from prefect.variables import Variable
 
 from flows.agentic_backlog import MAINTAINER_ASSOCIATIONS, handled_key
 from flows.agentic_github import GitHub
-from flows.agentic_labels import TRIAGE_LABEL
+from flows.agentic_intake import hold_reason
+from flows.agentic_labels import CONFIG_VARIABLE, TRIAGE_LABEL
+from flows.agentic_pr_review import review_config, skip_reason
 from flows.agentic_stack_runtime import secret_sync
 from flows.agentic_triage_review import REPAIR_PREFIX
 
@@ -94,6 +100,9 @@ ISSUE_WINDOW = timedelta(days=30)
 ISSUE_GRACE = timedelta(hours=1)
 NEXT_STEP_GRACE = timedelta(hours=24)
 CI_APPROVAL_GRACE = timedelta(hours=6)
+REVIEW_GRACE = timedelta(hours=2)
+# Older heads are backlog from before the reviewer ran, not a review it dropped.
+REVIEW_WINDOW = timedelta(days=7)
 
 # When Slack may hear about problems, and how long a cleared problem is remembered
 # so that one that flickers (a bad run aging out of RUN_WINDOW, a record re-run that
@@ -335,6 +344,56 @@ def unapproved_ci(
     return problems
 
 
+def unreviewed_prs(
+    pulls: Iterable[dict],
+    reviewed_head: Callable[[int], str | None],
+    pushed_at: Callable[[str], datetime | None],
+    now: datetime,
+) -> list[Problem]:
+    """Ready maintainer PRs the triage reviewer is skipping or never got to.
+
+    The reviewer skips a PR its author holds back (a hold label, or DNM or [DRAFT]
+    in the title or description) without a word on GitHub. Say which PRs those
+    are and why, so a marker nobody meant as a hold doesn't stall a PR for hours.
+    """
+    problems = []
+    for pull in pulls:
+        number, head = pull["number"], (pull.get("head") or {}).get("sha")
+        why = skip_reason({"state": "open", "labels": [], **pull})
+        if why not in (None, "held") or not head or reviewed_head(number) == head:
+            continue
+        pushed = pushed_at(head)
+        if pushed is None or not REVIEW_GRACE <= now - pushed <= REVIEW_WINDOW:
+            continue
+        link = f"https://github.com/{REPOSITORY}/pull/{number}"
+        if why == "held":
+            reason = hold_reason(pull) or "it is held"
+            if "label" in reason:
+                continue  # a hold label is on the PR for anyone to see
+            problems.append(
+                {
+                    "key": f"pr-held:{number}",
+                    "what": (
+                        f"PR {named(pull)} gets no review from the triage reviewer "
+                        f"because {reason}. If it isn't meant as a hold, reword it."
+                    ),
+                    "link": link,
+                }
+            )
+            continue
+        problems.append(
+            {
+                "key": f"pr-unreviewed:{number}",
+                "what": (
+                    f"PR {named(pull)}: the triage reviewer hasn't reviewed its "
+                    f"latest commit, pushed more than {REVIEW_GRACE} ago."
+                ),
+                "link": link,
+            }
+        )
+    return problems
+
+
 def office_hours(now: datetime) -> bool:
     local = now.astimezone(OFFICE)
     return local.weekday() < 5 and local.hour in OFFICE_HOURS
@@ -519,6 +578,32 @@ def ready_at(
     return latest_ready
 
 
+def reviewer_login() -> str:
+    config = review_config(Variable.get(CONFIG_VARIABLE, default={}))
+    return (config.app.slug if config else "fastmcp-triage-reviewer") + "[bot]"
+
+
+def reviewed_head(github: GitHub, reviewer: str, number: int) -> str | None:
+    """The head the reviewer's latest review of this PR judged."""
+    try:
+        reviews = github.pages(f"repos/{REPOSITORY}/pulls/{number}/reviews")
+    except Exception:  # unreadable: report it as unreviewed rather than drop it
+        return None
+    mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer]
+    latest = max(mine, key=lambda review: review["id"], default=None)
+    return latest.get("commit_id") if latest else None
+
+
+def commit_time(read: Callable[[str], object], sha: str) -> datetime | None:
+    try:
+        commit = read(f"repos/{REPOSITORY}/commits/{sha}")
+    except Exception:  # unreadable: no age, so no finding
+        return None
+    if not isinstance(commit, dict):
+        return None
+    return when(((commit.get("commit") or {}).get("committer") or {}).get("date"))
+
+
 @flow(name="fastmcp-triage-health", timeout_seconds=600)
 def health_check() -> dict:
     logger = get_run_logger()
@@ -532,6 +617,7 @@ def health_check() -> dict:
         f"repos/{REPOSITORY}/issues?state=open&labels={quote(TRIAGE_LABEL)}"
     )
     pulls = github.pages(f"repos/{REPOSITORY}/pulls?state=open")
+    reviewer = reviewer_login()
     problems = [
         *scheduled_jobs(last_finished(), now),
         *bad_runs(recent_runs(now - RUN_WINDOW)),
@@ -543,6 +629,12 @@ def health_check() -> dict:
             now,
         ),
         *unapproved_ci(pulls, waiting_shas(read), now, lambda n: ready_at(read, n)),
+        *unreviewed_prs(
+            pulls,
+            lambda n: reviewed_head(github, reviewer, n),
+            lambda sha: commit_time(read, sha),
+            now,
+        ),
     ]
     previous = latest(HEALTH_KEY) or {}
     told = previous.get("told")
