@@ -17,14 +17,17 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize)
+DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize cloud-triage-sweep cloud-triage-memory-sync cloud-triage-digest cloud-triage-follow-through cloud-triage-audit cloud-triage-health contributor-vouch cloud-pr-review)
+# Runs that must finish before a deploy. The sweep, memory sync, digest, audit and health check are short and
+# always have a scheduled run queued, so they are registered but never waited on.
+DRAIN=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize)
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
 json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
 validate() {
   local scratch role
   scratch=$(mktemp -d)
-  for role in assess reproduce triage_review; do
+  for role in assess reproduce triage_review pr_review; do
     jq '{plan: .}' "workflows/fastmcp-stack-$role.plan.json" > "$scratch/$role.json"
     api POST /execution-plans/validate --data "@$scratch/$role.json" | jq -e '.valid == true'
   done
@@ -81,11 +84,13 @@ case "${1:-}" in
     git cat-file -e "$current^{commit}" 2>/dev/null || {
       echo "Live source $current is not in this checkout; fetch full history" >&2; exit 1;
     }
-    git diff --quiet "$current" "$revision" -- 'workflows/*.plan.json' workflows/stack-models.json || {
+    # The connected triage plan isn't committed as JSON: it's built from these modules.
+    git diff --quiet "$current" "$revision" -- 'workflows/*.plan.json' workflows/stack-models.json \
+      flows/agentic_stack_plans.py flows/agentic_triage_plan.py || {
       echo "Execution plans changed since $current; publish them and update the automations' plan versions by hand" >&2; exit 1;
     }
     validate
-    jq -n --argjson names "$(json_list "${DEPLOYMENTS[@]}")" \
+    jq -n --argjson names "$(json_list "${DRAIN[@]}")" \
       '{deployments:{name:{any_:$names}},flow_runs:{state:{type:{any_:["SCHEDULED","PENDING","RUNNING","PAUSED","CANCELLING"]}}},limit:10}' \
       > "$scratch/active.json"
     api POST /flow_runs/filter --data "@$scratch/active.json" > "$scratch/runs.json"
@@ -205,6 +210,26 @@ case "${1:-}" in
             echo "removed fastmcp-triage-run-started $retired"
           done
     fi
+    ;;
+  pr-review-events)
+    # Starts cloud-pr-review on each new head of a ready PR opened by a person.
+    # The flow itself skips contributor PRs, which the issue lane reviews.
+    deployment=${2:?managed cloud-pr-review deployment UUID required}
+    [[ $deployment =~ ^[0-9a-f-]{36}$ ]] || exit 2
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    jq -n --arg deployment "$deployment" '
+      {name:"fastmcp-pr-review-on-github-pr",
+       description:"Adversarially review each new head of a ready maintainer PR",
+       enabled:true,
+       trigger:{type:"event",posture:"Reactive",threshold:1,within:60,
+         expect:["fastmcp.github.pull_request.opened","fastmcp.github.pull_request.reopened","fastmcp.github.pull_request.synchronize","fastmcp.github.pull_request.ready_for_review"],
+         match:{"github.repository":"PrefectHQ/fastmcp","github.kind":"pr","github.sender.type":"User","github.draft":"false"},
+         match_related:{},after:[],for_each:["prefect.resource.id"]},
+       actions:[{type:"run-deployment",source:"selected",deployment_id:$deployment,job_variables:null,schedule_after:60,
+         parameters:{number:{"__prefect_kind":"json",value:{"__prefect_kind":"jinja",template:"{{ event.resource[\"github.number\"]|int }}"}}}}],
+       actions_on_trigger:[],actions_on_resolve:[]}' > "$scratch/automation-pr-review.json"
+    echo "automation pr-review $(upsert automations "$scratch/automation-pr-review.json")"
     ;;
   alerts)
     runtime=${2:?pinned runtime JSON file required}

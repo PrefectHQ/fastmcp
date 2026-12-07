@@ -80,6 +80,19 @@ def automations(tmp_path):
         capture_output=True,
         text=True,
     )
+    subprocess.run(
+        ["bash", str(ROOT / "scripts/agentic_stack.sh"), "pr-review-events", intake],
+        env={
+            **os.environ,
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "CAPTURE": str(tmp_path),
+            "INTAKE_ID": intake,
+            "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/a/workspaces/w",
+        },
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     configs = {
         p.stem: json.loads(p.read_text()) for p in tmp_path.glob("fastmcp-*.json")
     }
@@ -214,9 +227,8 @@ def test_failure_alert_shows_the_cause_and_one_run_link(automations):
             },
         },
     )
-    assert "triage skipped some issues" in message
+    assert "triage gave up on an issue after 3 tries" in message
     assert "#4866: contribution verification did not complete" in message
-    assert "retry on later runs" in message
     assert message.count("https://app.prefect.cloud/runs/run") == 1
     failed = render_user_template_sync(
         configs["fastmcp-triage-failure-alert"]["actions"][0]["body"],
@@ -271,3 +283,27 @@ def test_outcome_notification_posts_the_emitted_text_verbatim(automations):
     assert not (trigger.covers(other) and trigger.expects(other.event))
     body = config["actions"][0]["body"]
     assert render_user_template_sync(body, {"event": outcome}) == text
+
+
+@pytest.mark.parametrize(
+    "kwargs,accepted",
+    [
+        ({}, True),
+        ({"body": "Refactor skill snapshots"}, True),
+        ({"action": "synchronize"}, True),
+        ({"action": "ready_for_review"}, True),
+        ({"action": "edited", "changes": {"body": {"from": "old"}}}, False),
+        ({"draft": True}, False),
+        ({"sender": "Bot"}, False),
+        ({"kind": "issue"}, False),
+    ],
+)
+def test_pr_review_runs_on_each_new_ready_head(automations, kwargs, accepted):
+    configs, _, intake = automations
+    config = configs["fastmcp-pr-review-on-github-pr"]
+    trigger = AutomationCore.model_validate(config).trigger
+    event = github_event(configs, **kwargs)
+    assert (trigger.covers(event) and trigger.expects(event.event)) is accepted
+    action = config["actions"][0]
+    assert action["deployment_id"] == intake
+    assert action["parameters"]["number"]["value"]["template"].endswith("|int }}")

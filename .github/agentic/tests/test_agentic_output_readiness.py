@@ -21,7 +21,10 @@ def output_owner():
     return {}
 
 
-def test_completed_agent_waits_for_declared_output_without_restarting(monkeypatch):
+@pytest.mark.parametrize("unready", ["waiting", "pending"])
+def test_completed_agent_waits_for_declared_output_without_restarting(
+    monkeypatch, unready
+):
     plan = AgentPlan(flow_id=uuid4(), version_id=uuid4())
     protocol = SimpleNamespace(
         starts=0, observations=0, output_reads=0, status="completed"
@@ -58,7 +61,7 @@ def test_completed_agent_waits_for_declared_output_without_restarting(monkeypatc
                 protocol.output_reads += 1
                 if protocol.observations < 3:
                     self.respond(
-                        {"reason": "output_not_available", "output_status": "waiting"},
+                        {"reason": "output_not_available", "output_status": unready},
                         409,
                     )
                 else:
@@ -74,7 +77,7 @@ def test_completed_agent_waits_for_declared_output_without_restarting(monkeypatc
                                 "output": "result",
                                 "status": "available"
                                 if protocol.observations >= 3
-                                else "waiting",
+                                else unready,
                             }
                         ],
                     }

@@ -153,6 +153,20 @@ export FASTMCP_HTTP_ALLOWED_ORIGINS='["https://app.example.com"]'
 
 Use `host_origin_protection="auto"` to protect localhost-bound direct servers while allowing ASGI, serverless, and reverse-proxy deployments to keep their existing Host handling unless they configure explicit trust rules. The default `host_origin_protection=False` disables the request guard: FastMCP then provides no Host/Origin validation or DNS-rebinding protection for this endpoint. This reduces protection compared with `True`; if you rely on a reverse proxy for these checks, you must configure and enforce them there. Authentication and CORS serve separate purposes and do not replace Host/Origin validation.
 
+### Request Body Size
+
+By default, Streamable HTTP rejects request bodies larger than 4 MiB with a `413` response. A tool that receives a file as base64 reaches that at about 3 MiB of file data. Set `max_request_body_size`, in bytes, to accept larger requests:
+
+```python
+from fastmcp import FastMCP
+
+mcp = FastMCP("My Server")
+
+app = mcp.http_app(max_request_body_size=16 * 1024 * 1024)
+```
+
+The server reads each request body into memory, so keep the limit close to what your tools need. If nginx is in front, raise its `client_max_body_size` too, which is 1 MiB by default. `run()` does not accept this option, so serve the app with an [ASGI server](#asgi-application). The legacy SSE transport ignores it and keeps the 4 MiB limit.
+
 ### Gateway Routing Headers
 
 <VersionBadge version="4.0.0" />
@@ -368,7 +382,15 @@ The `retry_interval` parameter (in milliseconds) controls how long clients wait 
 
 #### Custom Storage Backends
 
-By default, `EventStore` uses in-memory storage. For production deployments with multiple server instances, you can provide a custom storage backend using the `key_value` package:
+By default, `EventStore` uses in-memory storage. For production deployments with multiple server instances, you can provide a custom storage backend using the `key_value` package.
+
+The Redis example requires an optional dependency. Install it before running the example:
+
+```bash
+pip install "py-key-value-aio[redis]"
+```
+
+See [Redis storage](/servers/storage-backends#redis) for more configuration options.
 
 ```python
 from fastmcp import FastMCP
@@ -821,6 +843,14 @@ Production requires explicit key management to ensure tokens survive restarts an
 2. **Persistent network-accessible storage** for upstream tokens (wrapped in `FernetEncryptionWrapper` to encrypt sensitive data at rest)
 
 **Configuration:**
+
+The Redis example below requires the optional Redis dependency:
+
+```bash
+pip install "py-key-value-aio[redis]"
+```
+
+See [Redis storage](/servers/storage-backends#redis) for more configuration options.
 
 Add two parameters to your auth provider:
 

@@ -5,11 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="FastMCP's public backlog: open issues and pull requests over time, incoming reports, closures and merged work."
+      content="FastMCP's public status: open issues and pull requests over time, PyPI downloads with releases, daily activity, PRs waiting on review and property-based test coverage."
     />
-    <title>FastMCP / backlog</title>
+    <title>FastMCP / status</title>
     <link rel="stylesheet" href="style.css" />
     <script src="app.js" defer></script>
+    <script src="downloads.js" defer></script>
+    <script src="pbt.js" defer></script>
+    <script src="anchors.js" defer></script>
   </head>
   <body>
     <main>
@@ -17,120 +20,152 @@
         <div>
           <h1>
             <a href="https://github.com/PrefectHQ/fastmcp">fastmcp</a>
-            <span>/ backlog</span>
+            <span>status</span>
           </h1>
-          <p>What’s arriving, what’s getting done, and what’s left.</p>
+          <p id="freshness" role="status">reading public history…</p>
         </div>
         <nav aria-label="Page controls">
-          <button id="refresh">Refresh</button
-          ><button id="theme" aria-label="Switch color theme">◐</button>
+          <button id="refresh">refresh</button
+          ><button id="theme" aria-label="Switch color theme">theme</button>
         </nav>
       </header>
-      <p id="freshness" class="caption" role="status">
-        Reading public history…
-      </p>
       <p id="notice" class="notice" hidden></p>
-      <section aria-labelledby="backlog-heading">
-        <div class="section-heading">
-          <h2 id="backlog-heading">Open issues &amp; pull requests</h2>
+
+      <section id="issues-and-prs" aria-labelledby="backlog-title">
+        <div class="panel-head">
+          <h2 id="backlog-heading">
+            <span id="backlog-title">open issues and pull requests</span
+            ><a class="anchor" href="#issues-and-prs" aria-label="Link to this section">#</a>
+          </h2>
           <div class="ranges" role="group" aria-label="Time range">
             <button data-days="7">7d</button
             ><button data-days="30" aria-pressed="true">30d</button
             ><button data-days="90">90d</button
             ><button data-days="365">1y</button
-            ><button data-days="all">All</button>
+            ><button data-days="all">all</button>
           </div>
         </div>
         <div id="totals" class="totals"></div>
         <div id="backlog-chart" class="chart-container"></div>
-        <div id="backlog-readout" class="readout" aria-live="polite">
-          Hover, tap, or use arrow keys to inspect a date.
-        </div>
-        <p class="caption">
-          Solid lines are recorded snapshots; dashed lines are reconstructed
-          history. Counts include draft PRs.
-          <a href="#method">About the data</a>
-        </p>
+        <div id="backlog-legend" class="legend"></div>
+        <div id="backlog-readout" class="readout" aria-live="polite"></div>
       </section>
-      <section aria-labelledby="recent-heading">
-        <div class="section-heading">
-          <h2 id="recent-heading">Yesterday and today</h2>
-          <span class="caption">America/Chicago · today is partial</span>
+
+      <section id="downloads" aria-labelledby="downloads-title">
+        <div class="panel-head">
+          <h2 id="downloads-heading">
+            <span id="downloads-title">pypi downloads</span
+            ><small id="downloads-freshness"></small
+            ><a class="anchor" href="#downloads" aria-label="Link to this section">#</a>
+          </h2>
+          <div class="ranges" role="group" aria-label="Downloads time range">
+            <button data-dl-days="30">30d</button
+            ><button data-dl-days="90" aria-pressed="true">90d</button
+            ><button data-dl-days="365">1y</button
+            ><button data-dl-days="all">all</button
+            ><button id="downloads-prereleases" aria-pressed="false">prereleases</button>
+          </div>
+        </div>
+        <div id="downloads-totals" class="totals"></div>
+        <div id="downloads-chart" class="chart-container"></div>
+        <div id="downloads-legend" class="legend"></div>
+        <div id="downloads-readout" class="readout" aria-live="polite"></div>
+        <details>
+          <summary id="downloads-releases-title">releases in range</summary>
+          <div id="downloads-releases"></div>
+        </details>
+      </section>
+
+      <section id="yesterday-and-today" aria-labelledby="recent-title">
+        <div class="panel-head">
+          <h2 id="recent-heading">
+            <span id="recent-title">yesterday and today</span
+            ><small>chicago time</small
+            ><a class="anchor" href="#yesterday-and-today" aria-label="Link to this section">#</a>
+          </h2>
         </div>
         <div id="recent" class="recent"></div>
       </section>
-      <section aria-labelledby="activity-heading">
-        <div class="section-heading">
-          <h2 id="activity-heading">Incoming &amp; closed</h2>
+
+      <section id="incoming-and-closed" aria-labelledby="activity-title">
+        <div class="panel-head">
+          <h2 id="activity-heading">
+            <span id="activity-title">opened and closed per day</span
+            ><a class="anchor" href="#incoming-and-closed" aria-label="Link to this section">#</a>
+          </h2>
           <div class="ranges" role="group" aria-label="Activity type">
-            <button data-kind="issues" aria-pressed="true">Issues</button
-            ><button data-kind="prs">Pull requests</button>
+            <button data-kind="issues" aria-pressed="true">issues</button
+            ><button data-kind="prs">pull requests</button>
           </div>
         </div>
-        <div id="activity-legend" class="legend"></div>
         <div id="activity-chart" class="chart-container"></div>
-        <div id="activity-readout" class="readout" aria-live="polite">
-          Select a day to see the work behind the numbers.
-        </div>
-        <p class="caption">
-          New items above the baseline; closures below it. Closure dates reflect
-          the latest closed state, so previous close/reopen cycles are not
-          counted. Days use America/Chicago.
-        </p>
+        <div id="activity-legend" class="legend"></div>
+        <div id="activity-readout" class="readout" aria-live="polite"></div>
         <details id="activity-detail">
-          <summary id="detail-title">Browse recent work</summary>
+          <summary id="detail-title">items</summary>
           <div id="detail-items"></div>
         </details>
       </section>
-      <section aria-labelledby="triage-heading">
-        <h2 id="triage-heading">Where review can help</h2>
-        <p class="caption">
-          Oldest non-draft contributor PR leads, not approval or closure
-          recommendations. Contributors may still be revising them. Read the
-          current discussion, supported contract and verification evidence
-          before acting.
-        </p>
-        <p id="triage-freshness" class="caption" role="status">
-          Reading public triage data…
-        </p>
+
+      <section id="where-review-can-help" aria-labelledby="triage-title">
+        <div class="panel-head">
+          <h2 id="triage-heading">
+            <span id="triage-title">contributor PRs waiting longest</span
+            ><small id="triage-freshness" role="status"></small
+            ><a class="anchor" href="#where-review-can-help" aria-label="Link to this section">#</a>
+          </h2>
+        </div>
         <div id="triage-ages"></div>
         <div id="triage-leads"></div>
-        <p class="caption">
-          Activity covers paginated conversation comments and submitted reviews.
-          Inline threads and other timeline events are not included. Maintainer
-          account activity may be agent-assisted; bot review does not establish
-          independent verification.
-        </p>
-        <a id="triage-data" href="triage.json">Download triage JSON</a>
       </section>
-      <section id="method" class="method" aria-labelledby="method-heading">
-        <h2 id="method-heading">About the data</h2>
-        <p>
-          Recorded counts began October 16, 2026, from the existing half-hourly
-          backlog collector. Earlier counts are reconstructed from creation and
-          latest closure dates; they cannot recover periods when an item was
-          closed and later reopened.
-        </p>
-        <p>
-          Activity comes from GitHub’s public issue and PR records, not changes
-          in the total. Issue outcomes use the reason attached to the latest
-          closure: completed, not planned, or unspecified. “Completed” is
-          GitHub’s closure category, not a claim that a fix shipped. PRs
-          distinguish merged from closed without merging. Historical draft state
-          is not reconstructed.
-        </p>
-        <p>
-          Snapshots are scheduled every 30 minutes and may be delayed by GitHub
-          Actions. The page checks for fresh data every five minutes. Recent
-          work details cover the last 30 days.
-        </p>
+
+      <section id="pbt-coverage" aria-labelledby="pbt-title">
+        <div class="panel-head">
+          <h2 id="pbt-heading">
+            <span id="pbt-title">property-based test coverage</span
+            ><a class="anchor" href="#pbt-coverage" aria-label="Link to this section">#</a>
+          </h2>
+          <div class="ranges" role="group" aria-label="Modules shown">
+            <button data-pbt-scope="public" aria-pressed="true">public API</button
+            ><button data-pbt-scope="all">all modules</button>
+          </div>
+        </div>
+        <p id="pbt-freshness" class="status-line" role="status"></p>
+        <p id="pbt-notice" class="notice" hidden></p>
+        <div id="pbt-totals" class="totals"></div>
+        <div id="pbt-map" class="chart-container"></div>
+        <div id="pbt-legend" class="legend"></div>
+        <div id="pbt-readout" class="readout" aria-live="polite"></div>
+        <details>
+          <summary>all modules as a table</summary>
+          <div id="pbt-table" class="pbt-table"></div>
+        </details>
       </section>
+
+      <section id="method" class="method" aria-labelledby="method-title">
+        <details>
+          <summary id="method-title">about the data</summary>
+          <ul>
+            <li>Open counts are recorded every 30 minutes since October 16, 2026. Earlier counts are rebuilt from when each item was opened and last closed, so they miss items that were closed and reopened.</li>
+            <li>Daily activity comes from each issue and PR record. A closure counts on the day of its latest close.</li>
+            <li>"Completed" is GitHub's closing reason. It does not mean a fix shipped.</li>
+            <li>Downloads come from the public PyPI download logs and include CI installs. One busy pipeline can move the daily total.</li>
+            <li>The PR list is the oldest open contributor PRs that are not drafts. It is a reading list, not a merge recommendation.</li>
+            <li>Coverage counts lines inside function bodies that ran during a test file that imports hypothesis. Lines that run on import never count.</li>
+            <li>Days use Chicago time, except downloads, which use UTC like PyPI.</li>
+          </ul>
+        </details>
+      </section>
+
       <footer>
-        <a id="data-link" href="backlog.json">Download data</a
-        ><button id="export">Export counts CSV</button
-        ><a href="operations.html">Automation health</a
+        <a id="data-link" href="backlog.json">backlog.json</a
+        ><a id="downloads-data" href="downloads.json">downloads.json</a
+        ><a id="triage-data" href="triage.json">triage.json</a
+        ><a id="pbt-data" href="pbt-coverage.json">pbt-coverage.json</a
+        ><button id="export">counts as CSV</button
+        ><a href="operations.html">automation health</a
         ><a href="https://github.com/PrefectHQ/fastmcp/tree/main/status-site"
-          >Source</a
+          >source</a
         >
       </footer>
     </main>

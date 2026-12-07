@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -130,6 +131,9 @@ def merge_base(directory: Path, env: dict[str, str], head: str, trunk: str) -> s
     return result["output_tail"].strip()
 
 
+TIMEOUT_BANNER = re.compile(r"^\+{3,} Timeout \+{3,}$", re.MULTILINE)
+
+
 def pytest_result(command: dict, report: Path) -> dict:
     result = {
         **command,
@@ -139,6 +143,14 @@ def pytest_result(command: dict, report: Path) -> dict:
     }
     if command["timed_out"]:
         result["reason"] = "Pytest timed out"
+        return result
+    # pytest-timeout's thread method prints this banner and the hung stack, then
+    # exits without a report. A test that hangs is a test outcome, not a runner fault.
+    if TIMEOUT_BANNER.search(command["output_tail"]):
+        result["status"] = "test_timeout"
+        result["reason"] = (
+            "A test exceeded the per-test timeout; output_tail holds its stack"
+        )
         return result
     if command["returncode"] not in {0, 1, 2}:
         result["reason"] = f"Pytest exited with code {command['returncode']}"
@@ -212,14 +224,21 @@ def run_tests(
         }
     if changes := inputs.changes():
         return reject_mutations(
-            {"status": "not_run", "cases": [], "setup": setup}, changes
+            {"status": "not_run", "cases": [], "setup": setup}, changes, inputs
         )
     lock = repo / "uv.lock"
     lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest() if lock.exists() else None
     stage_home = tempfile.mkdtemp(prefix=report.stem + "-home-", dir=report.parent)
     stage_tmp = tempfile.mkdtemp(prefix=report.stem + "-tmp-", dir=report.parent)
     stage_cache = tempfile.mkdtemp(prefix=report.stem + "-cache-", dir=report.parent)
-    stage_env = {**env, "HOME": stage_home, "TMPDIR": stage_tmp}
+    # Tools that keep state next to the code get it redirected out of the checkout,
+    # so the input check only ever sees what the tests themselves changed.
+    stage_env = {
+        **env,
+        "HOME": stage_home,
+        "TMPDIR": stage_tmp,
+        "HYPOTHESIS_STORAGE_DIRECTORY": os.path.join(stage_cache, "hypothesis"),
+    }
     result = execute(
         [
             "uv",
@@ -232,6 +251,10 @@ def run_tests(
             "0",
             "-o",
             f"cache_dir={stage_cache}",
+            # The signal method fires once per test, so a hang that Hypothesis
+            # retries while shrinking outlives it; the thread method always stops it.
+            "-o",
+            "timeout_method=thread",
             f"--junitxml={report}",
             *paths,
         ],
@@ -253,10 +276,23 @@ def run_tests(
             ),
         },
         inputs.changes(),
+        inputs,
     )
 
 
 def outcomes(base: dict, head: dict) -> dict:
+    if "test_timeout" in {base["status"], head["status"]} and {
+        base["status"],
+        head["status"],
+    } <= {"passed", "test_failure", "test_timeout"}:
+        return {
+            "fixed_tests": [],
+            "regressed_tests": [],
+            "unmatched_tests": [],
+            "base_timed_out": base["status"] == "test_timeout",
+            "head_timed_out": head["status"] == "test_timeout",
+            "interpretation": "A run that hit the per-test timeout hangs on these tests; compare its stack in output_tail with the other run. Test transitions are evidence for review, not proof of the contract or merge readiness.",
+        }
     if base["status"] not in {"passed", "test_failure"} or head["status"] not in {
         "passed",
         "test_failure",
@@ -351,9 +387,21 @@ def verify(
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source)
     parents = sorted({str(PurePosixPath(p).parent) for p in paths})
-    tracked = git(
-        head, env, "ls-tree", "-r", "--name-only", "HEAD", "--", "tests"
-    ).splitlines()
+    # List only the changed tests' own directories: the whole tests/ tree is
+    # longer than execute() keeps, and git() refuses truncated output.
+    tracked = (
+        git(
+            head,
+            env,
+            "ls-tree",
+            "--name-only",
+            "HEAD",
+            "--",
+            *(f"{p}/" for p in parents),
+        ).splitlines()
+        if parents
+        else []
+    )
     neighbors = [
         path
         for path in tracked
@@ -444,16 +492,16 @@ def verify(
     )
     base_changes = base_inputs.changes()
     head_changes = head_inputs.changes()
-    baseline = reject_mutations(baseline, base_changes)
-    candidate = reject_mutations(candidate, head_changes)
+    baseline = reject_mutations(baseline, base_changes, base_inputs)
+    candidate = reject_mutations(candidate, head_changes, head_inputs)
     if "probe_base" in probe_results:
         probe_results["probe_base"] = reject_mutations(
-            probe_results["probe_base"], base_changes
+            probe_results["probe_base"], base_changes, base_inputs
         )
         probe_results["probe_head"] = reject_mutations(
-            probe_results["probe_head"], head_changes
+            probe_results["probe_head"], head_changes, head_inputs
         )
-    adjacent = reject_mutations(adjacent, head_changes)
+    adjacent = reject_mutations(adjacent, head_changes, head_inputs)
     status = "verification_recorded"
     reason = None
     if baseline["status"] == "baseline_collection_incompatible" and not probe_results:
@@ -463,13 +511,16 @@ def verify(
     if any(r["status"] == "collection_failure" for r in stages):
         status = "evidence_needed"
         reason = "Test collection failed; repair the test inputs before requesting verification again."
-    if any(r["status"] == "environment_failure" for r in stages):
-        status = "environment_failure"
-        reason = "Verification could not complete; inspect stage diagnostics before retrying."
     if any(r["status"] == "input_mutation" for r in stages):
         status = "evidence_needed"
         reason = "Verification inputs were modified; retained test output cannot establish behavior transitions."
         comparison = outcomes({"status": "input_mutation"}, candidate)
+    # A runner that couldn't finish says so, even when a stage also saw mutated
+    # inputs: asking the contributor for evidence would hide our own failure.
+    if any(r["status"] == "environment_failure" for r in stages):
+        status = "environment_failure"
+        reason = "Verification could not complete; inspect stage diagnostics before retrying."
+        comparison = outcomes({"status": "environment_failure"}, candidate)
     return {
         **result,
         "status": status,

@@ -8,7 +8,9 @@ from copy import deepcopy
 from datetime import UTC, datetime
 
 from flows.agentic_people import people
+from flows.agentic_review_publication import EvidenceChanged
 from flows.agentic_stack import digest
+from flows.agentic_vouch import load_standing
 
 Read = Callable[[str], dict]
 REPOSITORY = "repos/PrefectHQ/fastmcp"
@@ -141,7 +143,7 @@ def revisions(pr: dict, read: Read) -> dict:
     compared = [comparison(read, sha, head, 12000) for sha in references[:4]]
     latest = read(f"{REPOSITORY}/pulls/{pr['number']}")
     if latest["head"]["sha"] != head or latest["updated_at"] != pr["updated_at"]:
-        raise ValueError("Contribution changed while collecting revision evidence")
+        raise EvidenceChanged("Contribution changed while collecting revision evidence")
     return {
         "current_diff": current,
         "changes_since_review": compared,
@@ -154,16 +156,39 @@ MAX_CONTRIBUTIONS = 6
 
 
 def contributions(prs: list[dict], evidence: dict) -> list[dict]:
-    """Keep every linked PR, then fill the bound with the newest title-search matches.
+    """The PRs the assessment reviews in full, at most `MAX_CONTRIBUTIONS`.
 
-    Generic issue titles match dozens of unrelated PRs by keyword; those matches
-    should not stop triage of an issue that has few or no linked PRs.
+    Linked PRs come first: ones a maintainer named canonical, then ones whose body
+    says they fix the issue, then open, merged, and the most recently updated.
+    Newest title-search matches fill any room left. A popular issue collects many
+    closed attempts and PRs that only mention it; past the bound, the rest are listed
+    by number and state instead of failing triage of the issue.
     """
-    linked = [pr for pr in prs if pr.get("discussion_collected") is not False]
-    if len(linked) > MAX_CONTRIBUTIONS:
-        raise ValueError(
-            f"{len(linked)} PRs link this issue; review handles at most {MAX_CONTRIBUTIONS}"
-        )
+    issue = (evidence.get("issue") or {}).get("number")
+    fixes = re.compile(
+        rf"(?i)\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+#{issue}(?![0-9])"
+    )
+    linked = sorted(
+        (pr for pr in prs if pr.get("discussion_collected") is not False),
+        key=lambda pr: (
+            bool(pr.get("canonical_references")),
+            issue is not None and bool(fixes.search(pr.get("body") or "")),
+            pr.get("state") == "open",
+            bool(pr.get("merged")),
+            pr.get("updated_at") or "",
+        ),
+        reverse=True,
+    )
+    if others := sorted(linked[MAX_CONTRIBUTIONS:], key=lambda pr: pr["number"]):
+        evidence["other_linked_prs"] = [
+            {
+                "number": pr["number"],
+                "state": pr.get("state"),
+                "merged": bool(pr.get("merged")),
+            }
+            for pr in others
+        ]
+    linked = linked[:MAX_CONTRIBUTIONS]
     matches = sorted(
         (pr for pr in prs if pr.get("discussion_collected") is False),
         key=lambda pr: pr.get("updated_at") or "",
@@ -205,7 +230,7 @@ def assessment_context(item: dict, read: Read, now: datetime | None = None) -> d
         "route": item["route"],
         "group_rationale": item["group_rationale"],
         "retained_intake_sha256": digest(raw),
-        "people": people(evidence, read, now or datetime.now(UTC)),
+        "people": people(evidence, read, now or datetime.now(UTC), load_standing()),
         "context_policy": "Full discussion text is preserved. Timelines contain event and source identities rather than repeated issue bodies; successful checks are counted. The complete original intake is retained separately. Revision evidence covers open and closed unmerged contributions; closure does not supersede current-head review. Missing or bounded patches are explicit. Verification work belongs to agents, not maintainer questions.",
     }
     if len(json.dumps(projected).encode()) > 160000:
