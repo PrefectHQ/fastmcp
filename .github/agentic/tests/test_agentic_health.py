@@ -204,32 +204,37 @@ def test_office_hours_are_weekdays_8_to_5_chicago():
 def test_announce_says_each_problem_once():
     a = {"key": "a", "what": "A"}
     b = {"key": "b", "what": "B"}
-    new, told = announce([a], {}, MORNING)
+    new, told, held = announce([a], {}, {}, MORNING)
     assert new == [a]
-    new, told = announce([a], told, MORNING + timedelta(hours=1))
+    new, told, held = announce([a], told, held, MORNING + timedelta(hours=1))
     assert new == []  # still open: Slack stays quiet
-    new, told = announce([b], told, MORNING + timedelta(hours=2))
+    new, told, held = announce([b], told, held, MORNING + timedelta(hours=2))
     assert new == [b]  # a cleared: nothing said about it
     assert "a" in told
 
 
 def test_announce_ignores_a_problem_that_flickers():
     a = {"key": "a", "what": "A"}
-    _, told = announce([a], {}, MORNING)
-    _, told = announce([], told, MORNING + timedelta(hours=1))
-    new, told = announce([a], told, MORNING + timedelta(hours=2))
+    _, told, _ = announce([a], {}, {}, MORNING)
+    _, told, _ = announce([], told, {}, MORNING + timedelta(hours=1))
+    new, told, _ = announce([a], told, {}, MORNING + timedelta(hours=2))
     assert new == []  # back within a day: already said
-    _, told = announce([], told, MORNING + timedelta(hours=3))
-    new, _ = announce([a], told, MORNING + timedelta(days=3))
+    _, told, _ = announce([], told, {}, MORNING + timedelta(hours=3))
+    new, _, _ = announce([a], told, {}, MORNING + timedelta(days=3))
     assert new == [a]  # gone for days, then back: say it again
 
 
 def test_announce_holds_night_problems_for_the_morning():
     a = {"key": "a", "what": "A"}
-    new, told = announce([a], {}, NOW)
-    assert new == [] and "a" not in told
-    new, _ = announce([a], told, MORNING)
-    assert new == [a]
+    b = {"key": "b", "what": "B"}
+    new, told, held = announce([a, b], {}, {}, NOW - timedelta(hours=8))  # 10pm
+    assert new == [] and told == {} and set(held) == {"a", "b"}
+    new, told, held = announce([a], told, held, NOW)  # b aged out overnight
+    assert new == [] and set(held) == {"a", "b"}
+    new, told, held = announce([a], told, held, MORNING)
+    assert [p["key"] for p in new] == ["a", "b"]
+    assert "cleared since" in new[1]["what"] and held == {}
+    assert set(told) == {"a", "b"}
 
 
 def test_report_names_the_problem_and_says_who_acts():

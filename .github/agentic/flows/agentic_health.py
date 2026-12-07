@@ -22,7 +22,8 @@ should be true:
 Each failed check is a problem with a stable key. The full list is saved as the
 `fastmcp-triage-health` artifact every hour, and the weekday triage check works from
 it. Slack hears only about problems it hasn't been told of, and only on weekdays
-between 8 and 5 Chicago time: a problem found at night is posted the next morning.
+between 8 and 5 Chicago time: a problem found at night is held and posted the next
+morning, even if it has cleared by then.
 Each line says what broke, on which issue or job. Problems that clear are not posted;
 a problem that clears and comes back within a day is not posted again.
 
@@ -331,23 +332,38 @@ def office_hours(now: datetime) -> bool:
 
 
 def announce(
-    current: list[Problem], told: dict[str, str], now: datetime
-) -> tuple[list[Problem], dict[str, str]]:
-    """Problems Slack hasn't been told of, and the updated record of what it has.
+    current: list[Problem],
+    told: dict[str, str],
+    held: dict[str, Problem],
+    now: datetime,
+) -> tuple[list[Problem], dict[str, str], dict[str, Problem]]:
+    """Problems to post now, and the updated `told` and `held` records.
 
     `told` maps a problem key to the last time it was open after Slack heard of it.
     Keys stay while the problem is open and for REMEMBER after it clears. Outside
-    office hours nothing is announced, so new problems wait for the morning.
+    office hours new problems go into `held` instead, and are posted the next
+    morning even if they have cleared by then (a bad run ages out of RUN_WINDOW
+    long before 8am).
     """
-    post = office_hours(now)
     remembered = {
         key: seen for key, seen in told.items() if (when(seen) or now) > now - REMEMBER
     }
-    new = [problem for problem in current if problem["key"] not in remembered]
     for problem in current:
-        if problem["key"] in remembered or post:
+        if problem["key"] in remembered:
             remembered[problem["key"]] = now.isoformat()
-    return (new if post else []), remembered
+    fresh = [problem for problem in current if problem["key"] not in remembered]
+    if not office_hours(now):
+        return [], remembered, {**held, **{p["key"]: p for p in fresh}}
+    open_keys = {problem["key"] for problem in current}
+    overnight = [
+        {**problem, "what": problem["what"] + " (Found overnight; cleared since.)"}
+        for key, problem in held.items()
+        if key not in open_keys and key not in remembered
+    ]
+    new = fresh + overnight
+    for problem in new:
+        remembered[problem["key"]] = now.isoformat()
+    return new, remembered, {}
 
 
 def report(new: list[Problem]) -> str:
@@ -497,7 +513,10 @@ def health_check() -> dict:
     told = previous.get("told")
     if not isinstance(told, dict):  # reports from before `told`: all were posted
         told = {p["key"]: now.isoformat() for p in previous.get("problems") or []}
-    new, told = announce(problems, told, now)
+    held = previous.get("held")
+    new, told, held = announce(
+        problems, told, held if isinstance(held, dict) else {}, now
+    )
     for problem in problems:
         logger.info("%s: %s", problem["key"], problem["what"])
     if new:
@@ -514,6 +533,7 @@ def health_check() -> dict:
         "problems": problems,
         "new": [problem["key"] for problem in new],
         "told": told,
+        "held": held,
     }
     with get_client(sync_client=True) as client:
         client.create_artifact(
