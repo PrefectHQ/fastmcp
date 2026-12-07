@@ -140,6 +140,22 @@ describe('buildRequest', () => {
     expect(url.searchParams.get('filter[size]')).toBe('5')
   })
 
+  it('defaults explode to false for space- and pipe-delimited arrays when omitted', () => {
+    const route = makeRoute({
+      parameters: [
+        queryParam({ name: 'ids', style: 'spaceDelimited' }),
+        queryParam({ name: 'codes', style: 'pipeDelimited' }),
+      ],
+      parameterMap: {
+        ids: { location: 'query', openapiName: 'ids' },
+        codes: { location: 'query', openapiName: 'codes' },
+      },
+    })
+    const url = new URL(buildRequest(route, { ids: [1, 2], codes: ['x', 'y'] }, BASE).url)
+    expect(url.searchParams.get('ids')).toBe('1 2')
+    expect(url.searchParams.get('codes')).toBe('x|y')
+  })
+
   it('fans exploded form-style objects out into bare property keys', () => {
     const request = buildRequest(
       makeRoute({
