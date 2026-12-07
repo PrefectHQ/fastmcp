@@ -80,7 +80,20 @@ jobs:
           fi
           echo "npm-visible changes:"
           echo "$npm_visible"
-          added_changesets=$(echo "$changed" | grep -E '^\.changeset/.+\.md$' | grep -vE 'README\.md$' || true)
+          # A Version Packages PR from the Release workflow consumes the
+          # changesets: it deletes them and touches only the changelog, the
+          # version and the lockfile. Accept exactly that shape when the
+          # version moved; anything else still needs a changeset.
+          not_versioning=$(git diff --name-status "$base...HEAD" | grep -vE '^D\s+\.changeset/.+\.md$|^M\s+(ts/CHANGELOG\.md|ts/package\.json|package-lock\.json)$' || true)
+          if [ -z "$not_versioning" ] && git diff --name-only --diff-filter=D "$base...HEAD" | grep -qE '^\.changeset/.+\.md$'; then
+            old_version=$(git show "$base:ts/package.json" | jq -r .version)
+            new_version=$(jq -r .version ts/package.json)
+            if [ "$old_version" != "$new_version" ]; then
+              echo "Version Packages PR ($old_version -> $new_version); its changesets were consumed."
+              exit 0
+            fi
+          fi
+          added_changesets=$(git diff --name-only --diff-filter=AM "$base...HEAD" | grep -E '^\.changeset/.+\.md$' | grep -vE 'README\.md$' || true)
           if [ -z "$added_changesets" ]; then
             echo "::error::This PR changes npm-visible files but contains no changeset. Run 'npx changeset' (or 'npx changeset --empty' for an intentional no-release change) and commit the generated file."
             exit 1
