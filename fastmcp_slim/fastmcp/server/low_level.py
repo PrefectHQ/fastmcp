@@ -4,16 +4,16 @@ import json
 import os
 import tempfile
 import weakref
-from collections.abc import AsyncGenerator, Generator, Mapping
-from contextlib import asynccontextmanager, contextmanager, suppress
-from dataclasses import replace
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import anyio
 import mcp_types
 from mcp.server._otel import OpenTelemetryMiddleware
-from mcp.server.connection import Connection
+from mcp.server.connection import Connection, NotifyOnlyOutbound
 from mcp.server.context import (
     CallNext,
     HandlerResult,
@@ -29,7 +29,7 @@ from mcp.server.lowlevel.server import (
 )
 from mcp.server.models import InitializationOptions
 from mcp.server.request_state import RequestStateBoundary, RequestStateSecurity
-from mcp.server.runner import ServerRunner, aclose_shielded
+from mcp.server.runner import ServerRunner, aclose_shielded, serve_one
 from mcp.server.session import ServerSession
 from mcp.server.stdio import stdio_server as stdio_server
 from mcp.server.subscriptions import (
@@ -38,16 +38,21 @@ from mcp.server.subscriptions import (
     SubscriptionBus,
 )
 from mcp.shared._stream_protocols import ReadStream, WriteStream
-from mcp.shared.dispatcher import DispatchContext
-from mcp.shared.exceptions import MCPError
-from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
-from mcp.shared.message import SessionMessage
+from mcp.shared.dispatcher import CallOptions, DispatchContext
+from mcp.shared.exceptions import MCPError, NoBackChannelError
+from mcp.shared.inbound import InboundLadderRejection, classify_inbound_request
+from mcp.shared.jsonrpc_dispatcher import (
+    JSONRPCDispatcher,
+    handler_exception_to_error_data,
+)
+from mcp.shared.message import MessageMetadata, SessionMessage
 from mcp.shared.transport_context import TransportContext
 from mcp_types import methods as mcp_methods
 from mcp_types.version import (
     HANDSHAKE_PROTOCOL_VERSIONS,
     LATEST_HANDSHAKE_VERSION,
     LATEST_MODERN_VERSION,
+    MODERN_PROTOCOL_VERSIONS,
 )
 from pydantic import ValidationError
 
@@ -645,114 +650,261 @@ class LowLevelServer(_Server[LifespanResultT]):
         """Serve stdio in stateless mode across reload restarts.
 
         Legacy clients only send ``initialize`` on the first process, so after a
-        reload restart subsequent frames arrive without a handshake. When
-        persisted negotiation state exists from an earlier process, enter the
-        legacy dispatcher immediately so one-way frames dispatch without waiting
-        for a request; otherwise peek at the opening request to route modern
-        2026-07-28 enveloped clients to ``self.run`` and legacy clients to a
-        born-ready duplex ``Connection`` accepting optional ``initialize``.
+        reload restart subsequent requests and notifications arrive without a
+        new handshake. Serve a single dispatcher loop that dispatches one-way
+        notifications immediately, restores any persisted handshake negotiation,
+        and locks the protocol era on the first deciding request or legacy-only
+        notification.
         """
         try:
             saved_handshake = _load_saved_handshake()
-            if saved_handshake is not None:
-                await self._serve_stateless_legacy_stdio(
+            era: Literal["undecided", "legacy", "modern"] = (
+                "legacy" if saved_handshake is not None else "undecided"
+            )
+            saved_version, saved_info, saved_caps = (
+                saved_handshake
+                if saved_handshake is not None
+                else (LATEST_HANDSHAKE_VERSION, None, None)
+            )
+
+            async with self.lifespan(self) as lifespan_state:
+                dispatcher: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
                     read_stream,
                     write_stream,
-                    initialization_options,
-                    saved_handshake,
-                    raise_exceptions=raise_exceptions,
+                    raise_handler_exceptions=raise_exceptions,
+                    inline_methods=frozenset({"initialize"}),
                 )
-                return
-
-            async with _replay_from_opening_request(read_stream) as (
-                opening,
-                replayed,
-            ):
-                if (
-                    opening is not None
-                    and opening.method != "initialize"
-                    and _has_modern_envelope(opening.params)
-                ):
-                    await self.run(
-                        replayed,
-                        write_stream,
-                        initialization_options,
-                        raise_exceptions=raise_exceptions,
-                    )
-                    return
-
-                await self._serve_stateless_legacy_stdio(
-                    replayed,
-                    write_stream,
-                    initialization_options,
-                    (LATEST_HANDSHAKE_VERSION, None, None),
-                    raise_exceptions=raise_exceptions,
+                legacy_connection = Connection.from_envelope(
+                    saved_version,
+                    saved_info,
+                    saved_caps,
+                    outbound=dispatcher,
                 )
+                legacy_runner = ServerRunner(
+                    self,
+                    legacy_connection,
+                    lifespan_state,
+                    init_options=initialization_options,
+                )
+                modern_outbound = NotifyOnlyOutbound(dispatcher)
+
+                async def on_request(
+                    dctx: DispatchContext[TransportContext],
+                    method: str,
+                    params: Mapping[str, Any] | None,
+                ) -> dict[str, Any]:
+                    nonlocal era
+                    if era == "undecided":
+                        era = (
+                            "modern"
+                            if method != "initialize" and _has_modern_envelope(params)
+                            else "legacy"
+                        )
+                    if era == "modern":
+                        return await _serve_modern_request(
+                            self,
+                            dctx,
+                            method,
+                            params,
+                            outbound=modern_outbound,
+                            lifespan_state=lifespan_state,
+                            raise_exceptions=raise_exceptions,
+                        )
+                    if method != "initialize" and _has_modern_envelope(params):
+                        raise MCPError(
+                            code=mcp_types.INVALID_REQUEST,
+                            message=(
+                                "this connection serves the handshake protocol era; "
+                                "requests carrying the 2026-07-28 envelope are not accepted on it"
+                            ),
+                        )
+                    result = await legacy_runner.on_request(dctx, method, params)
+                    if method == "initialize":
+                        _save_handshake(legacy_connection)
+                    return result
+
+                async def on_notify(
+                    dctx: DispatchContext[TransportContext],
+                    method: str,
+                    params: Mapping[str, Any] | None,
+                ) -> None:
+                    nonlocal era
+                    if era == "undecided":
+                        if _has_modern_envelope(params):
+                            era = "modern"
+                        elif method in _LEGACY_ONLY_CLIENT_NOTIFICATIONS:
+                            era = "legacy"
+                    if era == "modern":
+                        await _serve_modern_notification(
+                            self,
+                            dctx,
+                            method,
+                            params,
+                            outbound=modern_outbound,
+                            lifespan_state=lifespan_state,
+                        )
+                        return
+                    await legacy_runner.on_notify(dctx, method, params)
+
+                try:
+                    await dispatcher.run(on_request, on_notify)
+                finally:
+                    await aclose_shielded(legacy_connection)
         finally:
             await write_stream.aclose()
 
-    async def _serve_stateless_legacy_stdio(
-        self,
-        read_stream: ReadStream[SessionMessage | Exception],
-        write_stream: WriteStream[SessionMessage],
-        initialization_options: InitializationOptions,
-        handshake: tuple[str, dict[str, Any] | None, dict[str, Any] | None],
-        *,
-        raise_exceptions: bool = False,
-    ) -> None:
-        """Serve a legacy stateless stdio stream with an already-ready connection."""
-        saved_version, saved_info, saved_caps = handshake
-        async with self.lifespan(self) as lifespan_state:
-            dispatcher: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
-                read_stream,
-                write_stream,
-                raise_handler_exceptions=raise_exceptions,
-                inline_methods=frozenset({"initialize"}),
-            )
-            connection = Connection.from_envelope(
-                saved_version,
-                saved_info,
-                saved_caps,
-                outbound=dispatcher,
-            )
-            runner = ServerRunner(
-                self,
-                connection,
-                lifespan_state,
-                init_options=initialization_options,
-            )
 
-            async def on_request(
-                dctx: DispatchContext[TransportContext],
-                method: str,
-                params: Mapping[str, Any] | None,
-            ) -> dict[str, Any]:
-                if method != "initialize" and _has_modern_envelope(params):
-                    raise MCPError(
-                        code=mcp_types.INVALID_REQUEST,
-                        message=(
-                            "this connection serves the handshake protocol era; "
-                            "requests carrying the 2026-07-28 envelope are not accepted on it"
-                        ),
-                    )
-                result = await runner.on_request(dctx, method, params)
-                if method == "initialize":
-                    _save_handshake(connection)
-                return result
-
-            try:
-                await dispatcher.run(on_request, runner.on_notify)
-            finally:
-                await aclose_shielded(connection)
-
-
-_MAX_PRE_REQUEST_BUFFER = 1024
 _HANDSHAKE_FILE_ENV = "FASTMCP_STDIO_HANDSHAKE_FILE"
 _LEGACY_ONLY_CLIENT_NOTIFICATIONS = frozenset(
     method
     for method in mcp_methods.SPEC_CLIENT_NOTIFICATION_METHODS
     if (method, LATEST_MODERN_VERSION) not in mcp_methods.CLIENT_NOTIFICATIONS
 )
+
+
+@dataclass(slots=True)
+class _NoBackChannelDispatchContext:
+    """DispatchContext wrapper forbidding server-initiated JSON-RPC requests."""
+
+    _inner: DispatchContext[TransportContext]
+
+    @property
+    def transport(self) -> TransportContext:
+        transport = self._inner.transport
+        return (
+            replace(transport, can_send_request=False)
+            if transport.can_send_request
+            else transport
+        )
+
+    @property
+    def can_send_request(self) -> bool:
+        return False
+
+    @property
+    def request_id(self) -> mcp_types.RequestId | None:
+        return self._inner.request_id
+
+    @property
+    def message_metadata(self) -> MessageMetadata:
+        return self._inner.message_metadata
+
+    @property
+    def cancel_requested(self) -> anyio.Event:
+        return self._inner.cancel_requested
+
+    async def send_raw_request(
+        self,
+        method: str,
+        params: Mapping[str, Any] | None,
+        opts: CallOptions | None = None,
+    ) -> dict[str, Any]:
+        raise NoBackChannelError(method)
+
+    async def notify(
+        self,
+        method: str,
+        params: Mapping[str, Any] | None,
+        opts: CallOptions | None = None,
+    ) -> None:
+        await self._inner.notify(method, params, opts)
+
+    async def progress(
+        self,
+        progress: float,
+        total: float | None = None,
+        message: str | None = None,
+    ) -> None:
+        await self._inner.progress(progress, total, message)
+
+
+async def _serve_modern_request(
+    server: LowLevelServer[Any],
+    dctx: DispatchContext[TransportContext],
+    method: str,
+    params: Mapping[str, Any] | None,
+    *,
+    outbound: NotifyOnlyOutbound,
+    lifespan_state: Any,
+    raise_exceptions: bool,
+) -> dict[str, Any]:
+    """Serve a single 2026-07-28 enveloped request."""
+    if method == "initialize":
+        requested = (params or {}).get("protocolVersion")
+        data: dict[str, Any] = (
+            mcp_types.UnsupportedProtocolVersionErrorData(
+                supported=list(MODERN_PROTOCOL_VERSIONS),
+                requested=requested,
+            ).model_dump(mode="json")
+            if isinstance(requested, str)
+            else {"supported": list(MODERN_PROTOCOL_VERSIONS)}
+        )
+        raise MCPError(
+            code=mcp_types.UNSUPPORTED_PROTOCOL_VERSION,
+            message=(
+                "connection is serving the 2026-07-28 protocol; "
+                "the initialize handshake is not accepted"
+            ),
+            data=data,
+        )
+    route = classify_inbound_request({"method": method, "params": params})
+    if isinstance(route, InboundLadderRejection):
+        raise MCPError(code=route.code, message=route.message, data=route.data)
+    connection = Connection.from_envelope(
+        route.protocol_version,
+        route.client_info,
+        route.client_capabilities,
+        outbound=outbound,
+    )
+    try:
+        return await serve_one(
+            server,
+            _NoBackChannelDispatchContext(dctx),
+            method,
+            params,
+            connection=connection,
+            lifespan_state=lifespan_state,
+        )
+    except (MCPError, ValidationError):
+        raise
+    except Exception as exc:
+        if raise_exceptions:
+            raise
+        error = handler_exception_to_error_data(exc)
+        if error is not None:
+            raise MCPError(
+                code=error.code,
+                message=error.message,
+                data=error.data,
+            ) from exc
+        logger.exception("modern request handler raised")
+        raise MCPError(
+            code=mcp_types.INTERNAL_ERROR,
+            message="Internal server error",
+        ) from exc
+
+
+async def _serve_modern_notification(
+    server: LowLevelServer[Any],
+    dctx: DispatchContext[TransportContext],
+    method: str,
+    params: Mapping[str, Any] | None,
+    *,
+    outbound: NotifyOnlyOutbound,
+    lifespan_state: Any,
+) -> None:
+    """Serve a one-way notification on a 2026-07-28 connection."""
+    connection = Connection.from_envelope(
+        LATEST_MODERN_VERSION,
+        None,
+        None,
+        outbound=outbound,
+    )
+    runner = ServerRunner(server, connection, lifespan_state)
+    try:
+        await runner.on_notify(_NoBackChannelDispatchContext(dctx), method, params)
+    finally:
+        await aclose_shielded(connection)
 
 
 def _load_saved_handshake() -> (
@@ -828,59 +980,3 @@ def _has_modern_envelope(params: Mapping[str, Any] | None) -> bool:
         return False
     meta = params.get("_meta")
     return isinstance(meta, Mapping) and mcp_types.PROTOCOL_VERSION_META_KEY in meta
-
-
-@asynccontextmanager
-async def _replay_from_opening_request(
-    read_stream: ReadStream[SessionMessage | Exception],
-) -> AsyncGenerator[
-    tuple[mcp_types.JSONRPCRequest | None, ReadStream[SessionMessage | Exception]],
-    None,
-]:
-    """Peek until the connection era is decided without consuming lead frames."""
-    lead: list[SessionMessage | Exception] = []
-    opening_request: mcp_types.JSONRPCRequest | None = None
-    replay_send, replay_receive = anyio.create_memory_object_stream[
-        SessionMessage | Exception
-    ]()
-
-    async def replay_then_relay() -> None:
-        async with replay_send:
-            for item in lead:
-                await replay_send.send(item)
-            try:
-                async for item in read_stream:
-                    await replay_send.send(item)
-            except anyio.ClosedResourceError:
-                pass
-
-    try:
-        try:
-            async for item in read_stream:
-                if isinstance(item, SessionMessage):
-                    if isinstance(item.message, mcp_types.JSONRPCRequest):
-                        opening_request = item.message
-                        lead.append(item)
-                        break
-                    if (
-                        isinstance(item.message, mcp_types.JSONRPCNotification)
-                        and item.message.method in _LEGACY_ONLY_CLIENT_NOTIFICATIONS
-                        and not _has_modern_envelope(item.message.params)
-                    ):
-                        lead.append(item)
-                        break
-                if len(lead) >= _MAX_PRE_REQUEST_BUFFER:
-                    raise RuntimeError(
-                        f"Exceeded {_MAX_PRE_REQUEST_BUFFER} queued frames before the first JSON-RPC request"
-                    )
-                lead.append(item)
-        except anyio.ClosedResourceError:
-            pass
-        async with anyio.create_task_group() as tg:
-            tg.start_soon(replay_then_relay)
-            yield opening_request, replay_receive
-            tg.cancel_scope.cancel()
-    finally:
-        await read_stream.aclose()
-        replay_send.close()
-        replay_receive.close()

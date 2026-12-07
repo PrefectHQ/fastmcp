@@ -12,7 +12,7 @@ from mcp.shared.message import SessionMessage
 from fastmcp import Context, FastMCP
 from fastmcp.apps.config import UI_EXTENSION_ID
 from fastmcp.cli.run import run_with_reload
-from fastmcp.server.low_level import _MAX_PRE_REQUEST_BUFFER, client_supports_extension
+from fastmcp.server.low_level import client_supports_extension
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 
@@ -336,20 +336,41 @@ async def test_stateless_stdio_preserves_more_than_eight_pre_request_notificatio
     ]
 
 
-async def test_stateless_stdio_fails_on_pre_request_buffer_overflow() -> None:
-    """Exceeding _MAX_PRE_REQUEST_BUFFER without a request raises rather than dropping."""
-    server = _make_calculator_server()
-    payloads = [
-        {"jsonrpc": "2.0", "method": "notifications/custom"}
-        for _ in range(_MAX_PRE_REQUEST_BUFFER + 1)
-    ]
+async def test_stateless_stdio_streams_many_pre_request_notifications_without_buffering() -> (
+    None
+):
+    """Hundreds of opening notifications dispatch without hitting a replay buffer cap."""
+    seen = 0
 
-    with pytest.raises(ExceptionGroup) as exc_info:
-        await _run_stdio_session(server, payloads, stateless=True)
-    assert any(
-        isinstance(exc, RuntimeError) and "queued frames" in str(exc)
-        for exc in exc_info.value.exceptions
+    class CountingMiddleware(Middleware):
+        async def on_notification(
+            self, context: MiddlewareContext[Any], call_next: Any
+        ) -> Any:
+            nonlocal seen
+            if context.method == "notifications/custom":
+                seen += 1
+            return await call_next(context)
+
+    server = _make_calculator_server()
+    server.add_middleware(CountingMiddleware())
+
+    payloads: list[dict[str, Any]] = [
+        {"jsonrpc": "2.0", "method": "notifications/custom"} for _ in range(1050)
+    ]
+    payloads.append(
+        {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {"name": "add", "arguments": {"a": 2, "b": 5}},
+        }
     )
+
+    messages = await _run_stdio_session(server, payloads, stateless=True)
+    assert seen == 1050
+    assert len(messages) == 1
+    assert messages[0]["id"] == 11
+    assert messages[0]["result"]["structuredContent"]["result"] == 7
 
 
 async def test_stateless_stdio_preserves_negotiation_across_restarts(
@@ -552,3 +573,112 @@ async def test_stateless_stdio_dispatches_idle_legacy_notification_without_hands
 
     seen = await _drive_idle_notification("notifications/roots/list_changed")
     assert seen == ["notifications/roots/list_changed"]
+
+
+async def test_stateless_stdio_dispatches_idle_custom_notification_without_handshake_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un-enveloped custom notifications dispatch immediately without waiting for requests."""
+    monkeypatch.delenv("FASTMCP_STDIO_HANDSHAKE_FILE", raising=False)
+
+    seen = await _drive_idle_notification("notifications/custom")
+    assert seen == ["notifications/custom"]
+
+
+async def test_stateless_stdio_allows_modern_request_after_opening_custom_notification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An opening custom notification dispatches immediately without locking out 2026-07-28."""
+    monkeypatch.delenv("FASTMCP_STDIO_HANDSHAKE_FILE", raising=False)
+
+    seen: list[str] = []
+    notified = anyio.Event()
+
+    class RecordingMiddleware(Middleware):
+        async def on_notification(
+            self, context: MiddlewareContext[Any], call_next: Any
+        ) -> Any:
+            seen.append(context.method or "")
+            notified.set()
+            return await call_next(context)
+
+    server = _make_calculator_server()
+    server.add_middleware(RecordingMiddleware())
+
+    read_send, read_receive = anyio.create_memory_object_stream[
+        SessionMessage | Exception
+    ](16)
+    write_send, write_receive = anyio.create_memory_object_stream[SessionMessage](16)
+
+    @asynccontextmanager
+    async def fake_stdio_server():
+        yield read_receive, write_send
+
+    outbound: list[dict[str, Any]] = []
+    replies: dict[Any, anyio.Event] = {1: anyio.Event(), 2: anyio.Event()}
+
+    async def drive() -> None:
+        async with read_send:
+            custom_notif = types.jsonrpc_message_adapter.validate_python(
+                {"jsonrpc": "2.0", "method": "notifications/custom"},
+                by_name=False,
+            )
+            await read_send.send(SessionMessage(custom_notif))
+            await notified.wait()
+
+            modern_req = types.jsonrpc_message_adapter.validate_python(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "add",
+                        "arguments": {"a": 10, "b": 20},
+                        "_meta": {
+                            types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+                            types.CLIENT_CAPABILITIES_META_KEY: {},
+                        },
+                    },
+                },
+                by_name=False,
+            )
+            await read_send.send(SessionMessage(modern_req))
+            await replies[1].wait()
+
+            init_req = types.jsonrpc_message_adapter.validate_python(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {},
+                        "clientInfo": {"name": "legacy-client", "version": "1.0"},
+                    },
+                },
+                by_name=False,
+            )
+            await read_send.send(SessionMessage(init_req))
+            await replies[2].wait()
+
+    async def drain() -> None:
+        async with write_receive:
+            async for msg in write_receive:
+                dumped = msg.message.model_dump(by_alias=True, exclude_unset=True)
+                outbound.append(dumped)
+                if "id" in dumped and dumped["id"] in replies:
+                    replies[dumped["id"]].set()
+
+    with patch("fastmcp.server.mixins.transport.stdio_server", fake_stdio_server):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(
+                lambda: server.run_stdio_async(show_banner=False, stateless=True)
+            )
+            tg.start_soon(drive)
+            tg.start_soon(drain)
+
+    assert seen == ["notifications/custom"]
+    by_id = {m["id"]: m for m in outbound}
+    assert by_id[1]["result"]["resultType"] == "complete"
+    assert by_id[1]["result"]["structuredContent"]["result"] == 30
+    assert by_id[2]["error"]["code"] == types.UNSUPPORTED_PROTOCOL_VERSION
