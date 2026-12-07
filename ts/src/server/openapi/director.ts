@@ -336,7 +336,14 @@ export function buildRequest(
           ? (rawContentType as string)
           : 'application/json'
     } else {
-      requestBody = String(body)
+      const jsonStringBody =
+        typeof body === 'string' &&
+        declaredContentType !== undefined &&
+        (declaredContentType === 'application/json' ||
+          (declaredContentType.startsWith('application/') && declaredContentType.endsWith('+json')))
+      // A JSON string primitive needs its quotes to parse; non-JSON scalars
+      // such as text/plain stay raw.
+      requestBody = jsonStringBody ? JSON.stringify(body) : String(body)
       if (rawContentType !== undefined) {
         headers['content-type'] = rawContentType
       }
