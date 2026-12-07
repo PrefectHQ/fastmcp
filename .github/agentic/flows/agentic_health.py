@@ -287,12 +287,17 @@ def stuck_handoffs(
 
 
 def unapproved_ci(
-    pulls: Iterable[dict], waiting: dict[str, datetime] | None, now: datetime
+    pulls: Iterable[dict],
+    waiting: dict[str, datetime] | None,
+    now: datetime,
+    ready_since: Callable[[int], datetime | None] = lambda number: None,
 ) -> list[Problem]:
     """Outside PRs whose CI has waited too long for a maintainer to approve it.
 
     `waiting` maps a head commit to when its first approval-required run was
     created; the wait is measured from there, not from when the PR was opened.
+    Draft PRs' runs are never approved, so for a PR marked ready for review
+    later, the wait starts when it was marked ready (`ready_since`).
     """
     if waiting is None:
         return [
@@ -313,6 +318,9 @@ def unapproved_ci(
         ):
             continue
         number = pull["number"]
+        ready = ready_since(number)
+        if ready is not None and now - ready < CI_APPROVAL_GRACE:
+            continue
         problems.append(
             {
                 "key": f"ci-unapproved:{number}",
@@ -487,6 +495,30 @@ def waiting_shas(
     return found
 
 
+def ready_at(
+    read: Callable[[str], object], number: int, pages: int = 5
+) -> datetime | None:
+    """When a PR was last marked ready for review, if it ever was."""
+    latest_ready = None
+    for page in range(1, pages + 1):
+        try:
+            events = read(
+                f"repos/{REPOSITORY}/issues/{number}/timeline?per_page=100&page={page}"
+            )
+        except Exception:  # unreadable: measure from the held run instead
+            return latest_ready
+        if not isinstance(events, list):
+            return latest_ready
+        for event in events:
+            if isinstance(event, dict) and event.get("event") == "ready_for_review":
+                at = when(event.get("created_at"))
+                if at and (latest_ready is None or at > latest_ready):
+                    latest_ready = at
+        if len(events) < 100:
+            break
+    return latest_ready
+
+
 @flow(name="fastmcp-triage-health", timeout_seconds=600)
 def health_check() -> dict:
     logger = get_run_logger()
@@ -510,7 +542,7 @@ def health_check() -> dict:
             lambda n: latest(NEXT_KEY.format(number=n)),
             now,
         ),
-        *unapproved_ci(pulls, waiting_shas(read), now),
+        *unapproved_ci(pulls, waiting_shas(read), now, lambda n: ready_at(read, n)),
     ]
     previous = latest(HEALTH_KEY) or {}
     told = previous.get("told")
