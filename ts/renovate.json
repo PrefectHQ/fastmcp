@@ -25,7 +25,7 @@
       "groupName": "mcp sdk"
     },
     {
-      "description": "The workflows test on Node 22, the engines floor in package.json, and on later lines. Change them by hand together with engines.",
+      "description": "The CI test matrix runs Node 22.22, the engines floor in package.json, and on later lines. Change them by hand together with engines.",
       "matchManagers": [
         "github-actions"
       ],
