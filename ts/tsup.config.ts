@@ -1,5 +1,6 @@
 import { defineConfig } from 'tsup'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf8')) as {
   version: string
@@ -12,15 +13,17 @@ const pkg = JSON.parse(readFileSync('./package.json', 'utf8')) as {
 // Read the installed package's actual version — the declared dependency is a
 // semver range ("^2.0.0"), not a version, and both `fastmcp version` and the
 // `inspect --format fastmcp` manifest report it as a concrete version.
+// npm workspaces hoist dependencies to the repository root, so look in every
+// node_modules from here up, the way Node's module resolution does.
 function resolveSdkVersion(): string {
-  try {
-    const sdkPkg = JSON.parse(
-      readFileSync('./node_modules/@modelcontextprotocol/server/package.json', 'utf8'),
-    ) as { version: string }
-    return sdkPkg.version
-  } catch {
-    return pkg.dependencies['@modelcontextprotocol/server'] ?? 'unknown'
+  for (let dir = resolve('.'); ; dir = dirname(dir)) {
+    const candidate = join(dir, 'node_modules/@modelcontextprotocol/server/package.json')
+    if (existsSync(candidate)) {
+      return (JSON.parse(readFileSync(candidate, 'utf8')) as { version: string }).version
+    }
+    if (dirname(dir) === dir) break
   }
+  return pkg.dependencies['@modelcontextprotocol/server'] ?? 'unknown'
 }
 const sdkVersion = resolveSdkVersion()
 
