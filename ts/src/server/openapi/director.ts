@@ -154,19 +154,28 @@ function serializeQueryParams(
   for (const [key, value] of Object.entries(queryParams)) {
     const paramInfo = paramLookup.get(key)
     if (paramInfo !== undefined) {
-      const explode = paramInfo.explode ?? true
+      const style = paramInfo.style ?? 'form'
+      // OpenAPI defaults explode to true for the form style only; space- and
+      // pipe-delimited arrays default to false, joining with their delimiter
+      // instead of repeating the key (Python parity).
+      const explode =
+        paramInfo.explode ??
+        !(
+          Array.isArray(value) &&
+          (style === 'spaceDelimited' || style === 'pipeDelimited')
+        )
       if (isPlainObject(value)) {
         if (Object.keys(value).length === 0) continue
         if (explode) {
           for (const [propKey, propValue] of Object.entries(value)) {
             const propertyName =
-              paramInfo.style === 'deepObject'
+              style === 'deepObject'
                 ? `${key}[${queryScalarToStr(propKey)}]`
                 : queryScalarToStr(propKey)
             serialized[propertyName] = queryScalarToStr(propValue)
           }
         } else {
-          const delimiter = STYLE_DELIMITERS[paramInfo.style ?? 'form'] ?? ','
+          const delimiter = STYLE_DELIMITERS[style] ?? ','
           // form,explode=false on objects: key,value pairs (R,100,G,200).
           const parts: string[] = []
           for (const [propKey, propValue] of Object.entries(value)) {
@@ -178,7 +187,7 @@ function serializeQueryParams(
       }
       if (!explode && Array.isArray(value)) {
         if (value.length === 0) continue
-        const delimiter = STYLE_DELIMITERS[paramInfo.style ?? 'form'] ?? ','
+        const delimiter = STYLE_DELIMITERS[style] ?? ','
         serialized[key] = value.map(queryScalarToStr).join(delimiter)
         continue
       }
