@@ -207,6 +207,20 @@ async def test_omitted_arg_gets_parent_default_advertised_over_transform_fn():
     assert result.structured_content == {"result": 1}
 
 
+async def test_omitted_arg_gets_parent_default_when_transform_fn_has_none():
+    @Tool.from_function
+    def parent(x: int = 1) -> int:
+        return x
+
+    async def child(x: int) -> ToolResult:
+        return await forward(x=x)
+
+    tool = Tool.from_tool(parent, transform_fn=child)
+    assert tool.parameters["properties"]["x"]["default"] == 1
+    result = await tool.run(arguments={})
+    assert result.structured_content == {"result": 1}
+
+
 async def test_omitted_arg_default_reaches_kwargs_transform_fn():
     @Tool.from_function
     def parent(x: int = 1) -> int:
