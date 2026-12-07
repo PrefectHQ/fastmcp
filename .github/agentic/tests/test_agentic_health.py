@@ -18,6 +18,7 @@ from flows.agentic_health import (
     scheduled_jobs,
     stuck_handoffs,
     unapproved_ci,
+    unreviewed_prs,
     untracked_issues,
     waiting_shas,
     workflow_starts,
@@ -321,3 +322,52 @@ def test_waiting_shas_ignores_runs_from_this_repository():
         ]
     }
     assert waiting_shas(lambda path: page) == {"b": NOW - timedelta(hours=8)}
+
+
+def test_unreviewed_prs_names_holds_and_missed_reviews():
+    def pull(number, **extra):
+        return {
+            "number": number,
+            "title": f"PR {number}",
+            "body": "",
+            "labels": [],
+            "draft": False,
+            "base": {"ref": "main"},
+            "head": {"sha": f"sha{number}"},
+            "user": {"type": "User"},
+            "author_association": "MEMBER",
+            **extra,
+        }
+
+    pulls = [
+        pull(1),  # reviewed at head
+        pull(2),  # pushed 3h ago, never reviewed
+        pull(3),  # pushed 30 minutes ago: the reviewer still has time
+        pull(4, title="[DNM] Try a thing"),
+        pull(5, title="Don't count draft time"),  # prose, not a hold
+        pull(6, draft=True),
+        pull(7, author_association="CONTRIBUTOR"),
+        pull(8),  # pushed before the reviewer ran: backlog
+        pull(9, labels=[{"name": "DNM"}]),  # a hold label is visible already
+        pull(10, title="[DNM] x", author_association="CONTRIBUTOR"),  # not this lane
+        pull(11, title="[DNM] x", base={"ref": "release/3.x"}),  # not this lane
+    ]
+    reviewed = {1: "sha1"}.get
+    pushed = {
+        "sha2": NOW - timedelta(hours=3),
+        "sha3": NOW - timedelta(minutes=30),
+        "sha5": NOW - timedelta(hours=3),
+        "sha4": NOW - timedelta(hours=3),
+        "sha7": NOW - timedelta(hours=3),
+        "sha8": NOW - timedelta(days=30),
+        "sha9": NOW - timedelta(hours=3),
+        "sha10": NOW - timedelta(hours=3),
+        "sha11": NOW - timedelta(hours=3),
+    }.get
+    found = unreviewed_prs(pulls, reviewed, lambda n, sha: pushed(sha), NOW)
+    assert [p["key"] for p in found] == [
+        "pr-unreviewed:2",
+        "pr-held:4",
+        "pr-unreviewed:5",
+    ]
+    assert "its title says “DNM”" in found[1]["what"]
