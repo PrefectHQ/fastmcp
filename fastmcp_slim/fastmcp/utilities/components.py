@@ -65,6 +65,28 @@ def public_result_meta(meta: dict[str, Any] | None) -> dict[str, Any] | None:
     return public or None
 
 
+def apply_enabled_visibility(
+    meta: dict[str, Any] | None, enabled: bool
+) -> dict[str, Any] | None:
+    """Store an ``enabled=False`` flag in the internal visibility mark.
+
+    ``ToolMeta``, ``ResourceMeta`` and ``PromptMeta`` expose ``enabled``, but
+    the runtime only consults ``meta["fastmcp"]["_internal"]["visibility"]``
+    (see ``is_enabled``). Without this conversion the flag is silently
+    ignored and a disabled component stays listed and callable.
+    """
+    if enabled:
+        return meta
+
+    merged = dict(meta or {})
+    fastmcp_meta = dict(merged.get("fastmcp") or {})
+    internal = dict(fastmcp_meta.get("_internal") or {})
+    internal["visibility"] = False
+    fastmcp_meta["_internal"] = internal
+    merged["fastmcp"] = fastmcp_meta
+    return merged
+
+
 def _convert_set_default_none(maybe_set: set[T] | Sequence[T] | None) -> set[T]:
     """Convert a sequence to a set, defaulting to an empty set if None."""
     if maybe_set is None:
