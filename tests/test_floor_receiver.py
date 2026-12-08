@@ -66,7 +66,7 @@ def receiver(monkeypatch):
     pds = FakePds()
     monkeypatch.delenv("PREFECT_TOKEN", raising=False)
     monkeypatch.setenv("WEBHOOK_SECRET", "s3cret")
-    monkeypatch.setenv("ATPROTO_HANDLE", "prefect.io")
+    monkeypatch.setenv("ATPROTO_HANDLE", "fastmcp-triage.prefect.io")
     monkeypatch.setenv("ATPROTO_PASSWORD", "pw")
     monkeypatch.setenv("ATPROTO_PDS", f"http://127.0.0.1:{pds.server.server_port}")
     spec = importlib.util.spec_from_file_location("floor_receiver", ROOT)
@@ -317,3 +317,35 @@ def test_state_changes_within_one_second_keep_their_order(receiver, monkeypatch)
     pds.stored = pds.puts()[0]["record"]
     late = {**RUN, "occurred": "2026-11-23T07:35:20.1+00:00"}
     assert post_prefect(post, late, token="tok")[1] == "older than what is stored"
+
+
+async def test_horizon_app_serves_the_same_routes(receiver, monkeypatch):
+    import httpx
+
+    _, pds = receiver
+    server_path = ROOT.parent / "server.py"
+    spec = importlib.util.spec_from_file_location("floor_receiver_server", server_path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    body = json.dumps(MERGED).encode()
+    digest = hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
+    transport = httpx.ASGITransport(app=module.mcp.http_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.get("/health")).status_code == 200
+        bad = await client.post(
+            "/github", content=body, headers={"X-Hub-Signature-256": "sha256=0"}
+        )
+        assert bad.status_code == 401
+        good = await client.post(
+            "/github",
+            content=body,
+            headers={
+                "X-GitHub-Event": "pull_request",
+                "X-GitHub-Delivery": "h-1",
+                "X-Hub-Signature-256": f"sha256={digest}",
+            },
+        )
+    assert (good.status_code, good.text) == (202, "merged #7")
+    (put,) = pds.puts()
+    assert put["rkey"] == "whh1"
