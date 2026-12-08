@@ -1,5 +1,6 @@
 """Tests for authorization checks and AuthMiddleware."""
 
+import contextvars
 from collections.abc import Sequence
 from unittest.mock import Mock
 
@@ -24,7 +25,7 @@ from fastmcp.server.auth import (
     restrict_tag,
     run_auth_checks,
 )
-from fastmcp.server.middleware import AuthMiddleware
+from fastmcp.server.middleware import AuthMiddleware, Middleware
 from fastmcp.server.providers.addressing import (
     hashed_backend_name,
 )
@@ -1321,6 +1322,66 @@ class TestAuthMiddlewareUnversionedFallback:
         finally:
             auth_context_var.reset(tok)
         assert checked == []
+
+    async def test_version_choice_sees_context_from_earlier_middleware(self):
+        """A check that depends on context set by an earlier middleware picks
+        the same version for a call as it did for the listing."""
+        tenant: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+            "tenant", default=None
+        )
+
+        class SetTenant(Middleware):
+            async def on_message(self, context, call_next):
+                reset = tenant.set("acme")
+                try:
+                    return await call_next(context)
+                finally:
+                    tenant.reset(reset)
+
+        def tenant_only(ctx: AuthContext) -> bool:
+            return "tenant" not in ctx.component.tags or tenant.get() == "acme"
+
+        mcp = FastMCP(middleware=[SetTenant(), AuthMiddleware(auth=tenant_only)])
+
+        @mcp.tool(name="calc", version="1")
+        def calc_v1() -> str:
+            return "v1"
+
+        @mcp.tool(name="calc", version="2", tags={"tenant"})
+        def calc_v2() -> str:
+            return "v2"
+
+        @mcp.prompt(name="greet", version="1")
+        def greet_v1() -> str:
+            return "v1"
+
+        @mcp.prompt(name="greet", version="2", tags={"tenant"})
+        def greet_v2() -> str:
+            return "v2"
+
+        @mcp.resource("data://info", version="1")
+        def info_v1() -> str:
+            return "v1"
+
+        @mcp.resource("data://info", version="2", tags={"tenant"})
+        def info_v2() -> str:
+            return "v2"
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            async with Client(mcp) as client:
+                tools = await client.list_tools()
+                assert [t.meta["fastmcp"]["version"] for t in tools] == ["2"]
+                result = await client.call_tool("calc", {})
+                assert result.data == "v2"
+                prompt = await client.get_prompt("greet")
+                content = prompt.messages[0].content
+                assert isinstance(content, TextContent)
+                assert content.text == "v2"
+                contents = await client.read_resource("data://info")
+                assert contents[0].text == "v2"
+        finally:
+            auth_context_var.reset(tok)
 
     async def test_unversioned_prompt_render_uses_listed_version(self):
         mcp = make_restricted_tag_server()

@@ -11,6 +11,7 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
+    Mapping,
     Sequence,
 )
 from contextlib import (
@@ -185,6 +186,19 @@ def _version_request_meta(
 
     # RequestParamsMeta does not declare application-specific extension keys.
     return {"fastmcp": {"version": version_value}}
+
+
+def _message_version(
+    meta: Mapping[str, Any] | None, default: VersionSpec | None
+) -> VersionSpec | None:
+    """The version a request carries after middleware, else `default`.
+
+    Middleware may pin a version on a request that named none (see
+    `AuthMiddleware`), so the core path reads it back from the message.
+    """
+    from fastmcp.server.middleware.authorization import _requested_version
+
+    return _requested_version(meta) or default
 
 
 # The MCP SDK warns "Tool X not listed, no validation will be performed"
@@ -1784,8 +1798,6 @@ class FastMCP(
         #      transforms, visibility, and auth as the display-name path.
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
             if run_middleware:
-                if version is None:
-                    version = await self._listed_tool_version(name)
                 mw_context = MiddlewareContext[CallToolRequestParams](
                     message=mcp_types.CallToolRequestParams(
                         name=name,
@@ -1817,7 +1829,7 @@ class FastMCP(
                             lambda context: self.call_tool(
                                 context.message.name,
                                 context.message.arguments or {},
-                                version=version,
+                                version=_message_version(context.message.meta, version),
                                 run_middleware=False,
                             )
                         ),
@@ -1924,8 +1936,6 @@ class FastMCP(
     ) -> None:
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
             uri = await self._canonical_resource_uri(uri, version)
-            if version is None:
-                version = await self._listed_resource_version(uri)
             context = MiddlewareContext(
                 message=mcp_types.ReadResourceRequestParams(
                     uri=uri, _meta=_version_request_meta(version)
@@ -1967,8 +1977,6 @@ class FastMCP(
                 # will reach rather than another spelling of it.
                 if self.middleware:
                     uri = await self._canonical_resource_uri(str(uri), version)
-                if version is None:
-                    version = await self._listed_resource_version(str(uri))
                 mw_context = MiddlewareContext(
                     message=mcp_types.ReadResourceRequestParams(
                         uri=str(uri),
@@ -1983,7 +1991,7 @@ class FastMCP(
                     context=mw_context,
                     call_next=lambda context: self.read_resource(
                         str(context.message.uri),
-                        version=version,
+                        version=_message_version(context.message.meta, version),
                         run_middleware=False,
                     ),
                 )
@@ -2141,8 +2149,6 @@ class FastMCP(
         """
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
             if run_middleware:
-                if version is None:
-                    version = await self._listed_prompt_version(name)
                 serialized_arguments: dict[str, str] | None = None
                 if arguments:
                     serialized_arguments = {}
@@ -2168,7 +2174,7 @@ class FastMCP(
                     call_next=lambda context: self.render_prompt(
                         context.message.name,
                         context.message.arguments,
-                        version=version,
+                        version=_message_version(context.message.meta, version),
                         run_middleware=False,
                     ),
                 )
