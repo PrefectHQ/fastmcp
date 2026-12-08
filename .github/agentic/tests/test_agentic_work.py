@@ -102,9 +102,43 @@ def make_board(
         password=lambda: "pw",
         read_session=lambda: store.get("s"),
         write_session=lambda value: store.__setitem__("s", value),
+        pds="https://pds.test",
         client=httpx.Client(transport=httpx.MockTransport(pds)),
     )
     return Board(repo, clock or Clock())
+
+
+def test_repo_finds_its_pds_from_the_did_document():
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.host == "plc.directory":
+            return httpx.Response(
+                200,
+                json={
+                    "service": [
+                        {
+                            "id": "#atproto_pds",
+                            "type": "AtprotoPersonalDataServer",
+                            "serviceEndpoint": "https://pds.example",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(400, json={"error": "RecordNotFound"})
+
+    repo = Repo(
+        password=lambda: "pw",
+        read_session=lambda: None,
+        write_session=lambda value: None,
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    assert repo.get("io.example.thing", "self") is None
+    assert repo.get("io.example.thing", "other") is None
+    assert seen[0] == "https://plc.directory/did:plc:lw3xovv4fu42jcxe4vt7glsg"
+    assert seen[1].startswith("https://pds.example/xrpc/com.atproto.repo.getRecord")
+    assert len([u for u in seen if "plc.directory" in u]) == 1
 
 
 def test_first_claim_wins_and_the_holder_can_renew():
