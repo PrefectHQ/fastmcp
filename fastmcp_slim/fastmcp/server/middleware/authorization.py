@@ -48,6 +48,7 @@ from fastmcp.utilities.authorization import (
     run_auth_checks_with_shortfall,
     scope_requirements,
 )
+from fastmcp.utilities.components import FastMCPComponent
 from fastmcp.utilities.versions import VersionSpec
 
 logger = logging.getLogger(__name__)
@@ -114,13 +115,11 @@ class AuthMiddleware(Middleware):
     def __init__(self, auth: AuthCheck | list[AuthCheck]) -> None:
         self.auth = auth
 
-    async def allows(
-        self, component: Tool | Resource | ResourceTemplate | Prompt
-    ) -> bool:
+    async def allows(self, component: FastMCPComponent) -> bool:
         """Whether this middleware's list hooks would show `component`.
 
-        The server uses this to resolve a request that names no version to
-        the version the caller sees listed.
+        The server uses this to pick the version a request that names none
+        runs: the one the caller sees listed.
         """
         from fastmcp.server.context import _current_transport
 

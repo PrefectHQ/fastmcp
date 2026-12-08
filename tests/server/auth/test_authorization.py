@@ -7,6 +7,7 @@ import pytest
 from mcp import MCPError
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.types import TextContent
 
 from fastmcp import FastMCP, FastMCPApp
 from fastmcp.apps.config import PrefabAppConfig
@@ -1262,6 +1263,64 @@ class TestAuthMiddlewareUnversionedFallback:
                 assert contents[0].text == "v1 7"
         finally:
             auth_context_var.reset(tok)
+
+    async def test_skipping_middleware_skips_its_version_choice(self):
+        """`run_middleware=False` runs the highest version, as before."""
+        checked: list[str] = []
+
+        def no_admin(ctx: AuthContext) -> bool:
+            checked.append(ctx.component.key)
+            return "admin" not in ctx.component.tags
+
+        mcp = FastMCP(middleware=[AuthMiddleware(auth=no_admin)])
+
+        @mcp.tool(name="calc", version="1")
+        def calc_v1() -> str:
+            return "v1"
+
+        @mcp.tool(name="calc", version="2", tags={"admin"})
+        def calc_v2() -> str:
+            return "v2"
+
+        @mcp.resource("data://info", version="1")
+        def info_v1() -> str:
+            return "v1"
+
+        @mcp.resource("data://info", version="2", tags={"admin"})
+        def info_v2() -> str:
+            return "v2"
+
+        @mcp.resource("data://items/{item_id}", version="1")
+        def item_v1(item_id: str) -> str:
+            return "v1"
+
+        @mcp.resource("data://items/{item_id}", version="2", tags={"admin"})
+        def item_v2(item_id: str) -> str:
+            return "v2"
+
+        @mcp.prompt(name="greet", version="1")
+        def greet_v1() -> str:
+            return "v1"
+
+        @mcp.prompt(name="greet", version="2", tags={"admin"})
+        def greet_v2() -> str:
+            return "v2"
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            tool = await mcp.call_tool("calc", {}, run_middleware=False)
+            assert tool.structured_content == {"result": "v2"}
+            info = await mcp.read_resource("data://info", run_middleware=False)
+            assert info.contents[0].content == "v2"
+            item = await mcp.read_resource("data://items/7", run_middleware=False)
+            assert item.contents[0].content == "v2"
+            prompt = await mcp.render_prompt("greet", run_middleware=False)
+            content = prompt.messages[0].content
+            assert isinstance(content, TextContent)
+            assert content.text == "v2"
+        finally:
+            auth_context_var.reset(tok)
+        assert checked == []
 
     async def test_unversioned_prompt_render_uses_listed_version(self):
         mcp = make_restricted_tag_server()
