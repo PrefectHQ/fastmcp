@@ -134,7 +134,7 @@ def test_a_later_caller_does_not_inherit_a_failed_agent_run():
 
     first, second = uuid4(), uuid4()
     parameters = {"instructions": {}, "context": {"pr": 7139}}
-    key = "pr-7139-a0ea675749f6"
-    assert run_key(first, key, parameters) == run_key(first, key, parameters)
-    assert run_key(first, key, parameters) != run_key(second, key, parameters)
-    assert run_key(first, key, parameters) != run_key(first, key, {"other": 1})
+    name = "pr-7139-" + "a" * 12
+    assert run_key(first, name, parameters) == run_key(first, name, parameters)
+    assert run_key(first, name, parameters) != run_key(second, name, parameters)
+    assert run_key(first, name, parameters) != run_key(first, name, {"other": 1})
