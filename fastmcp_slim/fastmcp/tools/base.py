@@ -339,6 +339,11 @@ class Tool(FastMCPComponent):
     _result_transforms: tuple[Callable[[ToolResult], ToolResult], ...] = PrivateAttr(
         default=()
     )
+    # Set by `FastMCPApp`: maps a callable to the name the app registered it
+    # under, so a Prefab `CallTool(fn)` in this tool's result finds its target.
+    _local_tool_name_resolver: Callable[[Any], str | None] | None = PrivateAttr(
+        default=None
+    )
 
     return_type: Annotated[SkipJsonSchema[Any], Field(exclude=True)] = None
     parameters: Annotated[
@@ -487,11 +492,13 @@ class Tool(FastMCPComponent):
             return _prefab_to_tool_result(
                 raw_value,
                 fastmcp_app_name=_get_fastmcp_app_name(self),
+                resolve_local_name=self._local_tool_name_resolver,
             )
         if is_prefab_component(raw_value):
             return _prefab_to_tool_result(
                 prefab_app_from_component(raw_value),
                 fastmcp_app_name=_get_fastmcp_app_name(self),
+                resolve_local_name=self._local_tool_name_resolver,
             )
 
         content = _convert_to_content(raw_value)
@@ -682,17 +689,24 @@ def _convert_to_single_content_block(
 _PREFAB_TEXT_FALLBACK = "[Rendered Prefab UI]"
 
 
-def _get_tool_resolver(app_name: str | None = None) -> Callable[..., str] | None:
+def _get_tool_resolver(
+    app_name: str | None = None,
+    resolve_local_name: Callable[[Any], str | None] | None = None,
+) -> Callable[..., str] | None:
     """Get the Prefab peer-reference resolver bound to an app name."""
     try:
         from fastmcp.apps.app import _make_resolver
 
-        return _make_resolver(app_name)
+        return _make_resolver(app_name, resolve_local_name=resolve_local_name)
     except ImportError:
         return None
 
 
-def _prefab_to_json(app: Any, fastmcp_app_name: str | None = None) -> dict[str, Any]:
+def _prefab_to_json(
+    app: Any,
+    fastmcp_app_name: str | None = None,
+    resolve_local_name: Callable[[Any], str | None] | None = None,
+) -> dict[str, Any]:
     """Serialize a PrefabApp, addressing its peer-tool references by identity.
 
     The resolver writes each reference as ``__<hash>_<local_name>``, and the
@@ -702,7 +716,9 @@ def _prefab_to_json(app: Any, fastmcp_app_name: str | None = None) -> dict[str, 
     """
     from fastmcp.server.providers.prefab_payload import annotate_payload_identities
 
-    data = app.to_json(tool_resolver=_get_tool_resolver(fastmcp_app_name))
+    data = app.to_json(
+        tool_resolver=_get_tool_resolver(fastmcp_app_name, resolve_local_name)
+    )
     return annotate_payload_identities(data)
 
 
@@ -719,11 +735,19 @@ def _get_fastmcp_app_name(tool: Tool) -> str | None:
     return None
 
 
-def _prefab_to_tool_result(app: Any, fastmcp_app_name: str | None = None) -> ToolResult:
+def _prefab_to_tool_result(
+    app: Any,
+    fastmcp_app_name: str | None = None,
+    resolve_local_name: Callable[[Any], str | None] | None = None,
+) -> ToolResult:
     """Convert a PrefabApp to a FastMCP ToolResult."""
     return ToolResult(
         content=[TextContent(type="text", text=_PREFAB_TEXT_FALLBACK)],
-        structured_content=_prefab_to_json(app, fastmcp_app_name=fastmcp_app_name),
+        structured_content=_prefab_to_json(
+            app,
+            fastmcp_app_name=fastmcp_app_name,
+            resolve_local_name=resolve_local_name,
+        ),
     )
 
 

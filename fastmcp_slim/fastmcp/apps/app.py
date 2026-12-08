@@ -53,7 +53,11 @@ F = TypeVar("F", bound=Callable[..., Any])
 # ---------------------------------------------------------------------------
 
 
-def _make_resolver(app_name: str | None = None) -> Any:
+def _make_resolver(
+    app_name: str | None = None,
+    *,
+    resolve_local_name: Callable[[Any], str | None] | None = None,
+) -> Any:
     """Create a CallTool resolver that addresses peer tools by identity.
 
     ``app_name`` is the FastMCPApp's name, known at serialization time from
@@ -68,6 +72,11 @@ def _make_resolver(app_name: str | None = None) -> Any:
     an ordinary tool name (see ``server.providers.prefab_payload``). A
     reference no server could resolve keeps this form, which the dispatcher
     still routes via ``get_tool_by_hash``.
+
+    ``resolve_local_name`` maps a callable to the name this app registered it
+    under, or ``None`` if the app didn't register it. It is consulted before
+    the callable's own metadata, since ``@app.tool("name")`` can give the
+    function a different name than the one it was defined with.
     """
     from fastmcp.server.providers.addressing import (
         hashed_backend_name,
@@ -87,6 +96,11 @@ def _make_resolver(app_name: str | None = None) -> Any:
 
         if isinstance(fn, str):
             return ResolvedTool(name=_prefix(fn))
+
+        if resolve_local_name is not None:
+            local_name = resolve_local_name(fn)
+            if local_name is not None:
+                return ResolvedTool(name=_prefix(local_name))
 
         fmeta: Any = None
         try:
@@ -172,8 +186,42 @@ class FastMCPApp(Provider):
         self.name = name
         self._local: LocalProvider = LocalProvider(on_duplicate="error")
 
+        # A plain closure, not a bound method: tools are deep-copied (e.g. by
+        # transforms), and deep-copying a bound method would copy this app too.
+        def _resolve(fn: Any) -> str | None:
+            return self._local_tool_name(fn)
+
+        self._resolve_local_tool_name = _resolve
+
     def __repr__(self) -> str:
         return f"FastMCPApp({self.name!r})"
+
+    def _add_tool_component(self, tool: Tool) -> None:
+        """Register a tool, letting it resolve ``CallTool(fn)`` against this app."""
+        # Register first so a rejected duplicate is never mutated.
+        self._local._add_component(tool)
+        tool._local_tool_name_resolver = self._resolve_local_tool_name
+
+    def _local_tool_name(self, fn: Any) -> str | None:
+        """Return the name this app registered ``fn`` under, if any.
+
+        Raises `ValueError` when ``fn`` is registered under more than one
+        name, since there is no telling which one the caller meant.
+        """
+        from fastmcp.tools.function_tool import FunctionTool
+
+        names = {
+            tool.name
+            for tool in self._local._components.values()
+            if isinstance(tool, FunctionTool) and tool.fn == fn
+        }
+        if len(names) > 1:
+            raise ValueError(
+                f"Ambiguous tool reference {fn!r}: it is registered on app "
+                f"{self.name!r} under several names ({', '.join(sorted(names))}). "
+                "Pass the tool name as a string instead."
+            )
+        return next(iter(names), None)
 
     # ------------------------------------------------------------------
     # @app.tool() — backend tools called by the UI
@@ -267,7 +315,7 @@ class FastMCPApp(Provider):
                 timeout=timeout,
                 auth=auth,
             )
-            self._local._add_component(tool_obj)
+            self._add_tool_component(tool_obj)
             return fn
 
         return _dispatch_decorator(name_or_fn, name, _register, "tool")
@@ -378,7 +426,7 @@ class FastMCPApp(Provider):
                 timeout=timeout,
                 auth=auth,
             )
-            self._local._add_component(tool_obj)
+            self._add_tool_component(tool_obj)
 
             return fn
 
@@ -418,7 +466,7 @@ class FastMCPApp(Provider):
             ui["visibility"] = ["app"]
         tool.meta = meta
 
-        self._local._add_component(tool)
+        self._add_tool_component(tool)
         return tool
 
     # ------------------------------------------------------------------
