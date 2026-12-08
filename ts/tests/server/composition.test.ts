@@ -45,6 +45,79 @@ describe('Server — Composition', () => {
       expect(tools.map((t) => t.name)).toContain('add')
     })
 
+    it("a mounted server's tools advertise their auto-generated input and output schemas", async () => {
+      const child = track(new FastMCP({ name: 'child' }))
+      child.tool(
+        {
+          name: 'add',
+          description: 'add numbers',
+          input: z.object({ a: z.number(), b: z.number() }),
+          output: z.object({ sum: z.number() }),
+        },
+        ({ a, b }) => ({ sum: a + b }),
+      )
+
+      const parent = track(new FastMCP({ name: 'parent' }))
+      parent.mount(child)
+
+      const client = await trackedClient(parent)
+      const { tools } = await client.listTools()
+      const add = tools.find((t) => t.name === 'add')!
+      expect(add.inputSchema).toMatchObject({
+        type: 'object',
+        properties: { a: { type: 'number' }, b: { type: 'number' } },
+        required: ['a', 'b'],
+      })
+      expect(add.outputSchema).toMatchObject({
+        type: 'object',
+        properties: { sum: { type: 'number' } },
+        required: ['sum'],
+      })
+    })
+
+    it('a mounted tool validates in the child only, without re-validating the transformed arguments or result', async () => {
+      const child = track(new FastMCP({ name: 'child' }))
+      child.tool(
+        {
+          name: 'length',
+          description: 'length of the text',
+          input: z.object({ text: z.string() }).transform(({ text }) => ({ size: text.length })),
+          output: z.object({ size: z.number() }),
+        },
+        ({ size }) => ({ size }),
+      )
+
+      const parent = track(new FastMCP({ name: 'parent' }))
+      parent.mount(child)
+
+      const client = await trackedClient(parent)
+      const result = await client.callTool({ name: 'length', arguments: { text: 'abc' } })
+      expect(result.structuredContent).toEqual({ size: 3 })
+    })
+
+    it('a tool mounted through an intermediate server validates once, at the leaf', async () => {
+      const leaf = track(new FastMCP({ name: 'leaf' }))
+      leaf.tool(
+        {
+          name: 'length',
+          description: 'length of the text',
+          input: z.object({ text: z.string() }).transform(({ text }) => ({ size: text.length })),
+          output: z.object({ size: z.number() }),
+        },
+        ({ size }) => ({ size }),
+      )
+
+      const middle = track(new FastMCP({ name: 'middle' }))
+      middle.mount(leaf)
+
+      const parent = track(new FastMCP({ name: 'parent' }))
+      parent.mount(middle)
+
+      const client = await trackedClient(parent)
+      const result = await client.callTool({ name: 'length', arguments: { text: 'abcd' } })
+      expect(result.structuredContent).toEqual({ size: 4 })
+    })
+
     it("a mounted server's resources are accessible via the parent", async () => {
       const child = track(new FastMCP({ name: 'child' }))
       child.resource({ uri: 'memo://readme', name: 'readme' }, () => 'hello')
