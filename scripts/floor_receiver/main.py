@@ -9,7 +9,8 @@ receiver checks GitHub's signature, turns the event into the same
 Viewers get it over Jetstream about a second after the event, instead of after
 an Actions runner boots.
 
-Stdlib only, so the image stays small and cold starts stay fast on Cloud Run.
+It runs on Horizon (server.py, which serves `handle` as HTTP routes) or, for
+local runs and tests, as a stdlib server (`python main.py`).
 
 Environment:
     WEBHOOK_SECRET    the secret configured on the GitHub webhook
@@ -18,16 +19,10 @@ Environment:
     ATPROTO_PASSWORD  an app password for that account
     PREFECT_TOKEN     bearer token the Prefect Cloud automation sends to /prefect
     PORT              set by the host
-
-On App Engine the two secrets come from Secret Manager instead (see app.yaml):
-set SECRETS_PROJECT and the instance's service account reads
-floor-receiver-webhook-secret, floor-receiver-atproto-password and (if it
-exists) floor-receiver-prefect-token at startup.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import json
@@ -43,6 +38,7 @@ import urllib.request
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Protocol
 
 # In the image the feed script sits next to this file; in the repo, one level up.
 sys.path.append(str(Path(__file__).resolve().parent.parent))
@@ -270,7 +266,58 @@ def prefect_token_ok(header: str | None) -> bool:
     return bool(token) and hmac.compare_digest(f"Bearer {token}", header or "")
 
 
+class Headers(Protocol):
+    """Request headers, looked up case-insensitively (stdlib or Starlette)."""
+
+    def get(self, key: str, /) -> str | None: ...
+
+
+def handle(path: str, headers: Headers, body: bytes) -> tuple[int, str]:
+    """One POST to the receiver -> (HTTP status, short text for the log)."""
+    if path not in {"/github", "/prefect"}:
+        return 404, ""
+    if not body or len(body) > MAX_BODY:
+        return 413, ""
+    if path == "/prefect":
+        return handle_prefect(headers, body)
+    if not signed(body, headers.get("X-Hub-Signature-256")):
+        log.warning("rejected a delivery with a bad signature")
+        return 401, ""
+    name = headers.get("X-GitHub-Event", "")
+    delivery = headers.get("X-GitHub-Delivery", "")
+    if name == "ping":
+        return 200, "pong"
+    if name not in EVENTS or not delivery:
+        return 202, "ignored"
+    try:
+        outcome = publish(name, delivery, json.loads(body))
+    except (PdsError, OSError, ValueError, KeyError) as error:
+        log.error("delivery %s failed: %s", delivery, error)
+        # 502 marks it failed in the hook's delivery log, where it can be
+        # redelivered; the Action's snapshot still corrects the floor's state
+        return 502, ""
+    log.info("delivery %s %s: %s", delivery, name, outcome)
+    return 202, outcome
+
+
+def handle_prefect(headers: Headers, body: bytes) -> tuple[int, str]:
+    # a Prefect Cloud automation posts each triage flow run's state changes here
+    if not prefect_token_ok(headers.get("Authorization")):
+        log.warning("rejected a Prefect call with a bad token")
+        return 401, ""
+    try:
+        payload = json.loads(body)
+        outcome = publish_run(payload if isinstance(payload, dict) else {})
+    except (PdsError, OSError, ValueError, KeyError) as error:
+        log.error("prefect call failed: %s", error)
+        return 502, ""
+    log.info("prefect: %s", outcome)
+    return 202, outcome
+
+
 class Handler(BaseHTTPRequestHandler):
+    """The stdlib server, for running the receiver locally and in tests."""
+
     server_version = "floor-receiver"
 
     def log_message(self, format: str, *args: object) -> None:  # quiet access log
@@ -285,93 +332,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:
-        # not /healthz: App Engine reserves paths ending in "z"
         self._reply(200 if self.path == "/health" else 404, "ok")
 
     def do_POST(self) -> None:
-        if self.path not in {"/github", "/prefect"}:
-            return self._reply(404)
         length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > MAX_BODY:
+        if length > MAX_BODY:
             return self._reply(413)
-        body = self.rfile.read(length)
-        if self.path == "/prefect":
-            return self._prefect(body)
-        if not signed(body, self.headers.get("X-Hub-Signature-256")):
-            log.warning("rejected a delivery with a bad signature")
-            return self._reply(401)
-        name = self.headers.get("X-GitHub-Event", "")
-        delivery = self.headers.get("X-GitHub-Delivery", "")
-        if name == "ping":
-            return self._reply(200, "pong")
-        if name not in EVENTS or not delivery:
-            return self._reply(202, "ignored")
-        try:
-            outcome = publish(name, delivery, json.loads(body))
-        except (PdsError, OSError, ValueError, KeyError) as error:
-            log.error("delivery %s failed: %s", delivery, error)
-            # 502 marks it failed in the hook's delivery log, where it can be
-            # redelivered; the Action's snapshot still corrects the floor's state
-            return self._reply(502)
-        log.info("delivery %s %s: %s", delivery, name, outcome)
-        self._reply(202, outcome)
-
-    def _prefect(self, body: bytes) -> None:
-        # a Prefect Cloud automation posts each triage flow run's state changes here
-        if not prefect_token_ok(self.headers.get("Authorization")):
-            log.warning("rejected a Prefect call with a bad token")
-            return self._reply(401)
-        try:
-            payload = json.loads(body)
-            outcome = publish_run(payload if isinstance(payload, dict) else {})
-        except (PdsError, OSError, ValueError, KeyError) as error:
-            log.error("prefect call failed: %s", error)
-            return self._reply(502)
-        log.info("prefect: %s", outcome)
-        self._reply(202, outcome)
-
-
-SECRETS = {
-    "WEBHOOK_SECRET": "floor-receiver-webhook-secret",
-    "ATPROTO_PASSWORD": "floor-receiver-atproto-password",
-    "PREFECT_TOKEN": "floor-receiver-prefect-token",
-}
-# without a Prefect token the /prefect endpoint refuses everything; GitHub still works
-OPTIONAL = {"PREFECT_TOKEN"}
-METADATA = "http://metadata.google.internal/computeMetadata/v1"
-
-
-def load_secrets() -> None:
-    """Fill missing secret env vars from Secret Manager, as the instance's account."""
-    project = os.environ.get("SECRETS_PROJECT")
-    missing = [name for name in SECRETS if not os.environ.get(name)]
-    if not project or not missing:
-        return
-    token_request = urllib.request.Request(
-        f"{METADATA}/instance/service-accounts/default/token",
-        headers={"Metadata-Flavor": "Google"},
-    )
-    with urllib.request.urlopen(token_request, timeout=5) as response:
-        token = json.loads(response.read())["access_token"]
-    for name in missing:
-        request = urllib.request.Request(
-            "https://secretmanager.googleapis.com/v1/projects/"
-            f"{project}/secrets/{SECRETS[name]}/versions/latest:access",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=5) as response:
-                data = json.loads(response.read())["payload"]["data"]
-        except urllib.error.HTTPError:
-            if name in OPTIONAL:
-                log.warning("no Prefect token configured; /prefect stays off")
-                continue
-            raise
-        os.environ[name] = base64.b64decode(data).decode().strip()
+        body = self.rfile.read(length) if length > 0 else b""
+        self._reply(*handle(self.path, self.headers, body))
 
 
 def main() -> None:
-    load_secrets()
     port = int(os.environ.get("PORT", "8080"))
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
