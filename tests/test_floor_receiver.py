@@ -337,6 +337,10 @@ async def test_horizon_app_serves_the_same_routes(receiver, monkeypatch):
             "/github", content=body, headers={"X-Hub-Signature-256": "sha256=0"}
         )
         assert bad.status_code == 401
+        monkeypatch.setattr(module.receiver, "MAX_BODY", 10)
+        big = await client.post("/github", content=b"x" * 11)
+        assert big.status_code == 413
+        monkeypatch.setattr(module.receiver, "MAX_BODY", 5 * 1024 * 1024)
         good = await client.post(
             "/github",
             content=body,

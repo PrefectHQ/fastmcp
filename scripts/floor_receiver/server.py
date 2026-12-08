@@ -21,8 +21,22 @@ import main as receiver  # noqa: E402
 mcp = FastMCP("fastmcp-floor-receiver")
 
 
+async def _read(request: Request) -> bytes | None:
+    """The request body, or None once it grows past the receiver's limit."""
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > receiver.MAX_BODY:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 async def _post(request: Request) -> PlainTextResponse:
-    body = await request.body()
+    body = await _read(request)
+    if body is None:
+        return PlainTextResponse("", status_code=413)
     status, text = await anyio.to_thread.run_sync(
         receiver.handle, request.url.path, request.headers, body
     )
