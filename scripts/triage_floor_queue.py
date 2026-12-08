@@ -73,6 +73,11 @@ GROUPS = {
         "outside PRs the triage reviewer passed",
         "merge or close",
     ),
+    "pr-inconclusive": (
+        "maintainer",
+        "outside PRs the triage reviewer couldn't settle",
+        "read the PR and decide",
+    ),
     "pr-answered": (
         "maintainer",
         "outside PRs where the author answered review",
@@ -200,8 +205,10 @@ def pr_group(row: dict, detail: dict | None) -> tuple[str, str | None]:
     outcome = detail.get("review")
     if outcome is None:
         return "pr-unreviewed", detail.get("pushed")
-    if outcome == "clean":
+    if outcome == "no_findings":
         return "pr-clean", detail.get("reviewed")
+    if outcome == "inconclusive":
+        return "pr-inconclusive", detail.get("reviewed")
     # findings: the author's move until they reply or push
     replied = detail.get("author_last")
     if replied and replied > (detail.get("reviewed") or ""):
@@ -419,7 +426,8 @@ def main() -> int:
     if args.dry_run:
         print(json.dumps(record, indent=2))
         return 0
-    assert did and token
+    if not did or not token:
+        raise RuntimeError("no atproto session")
     put_queue(pds, did, token, record, current)
     print(
         "published queue: "

@@ -74,7 +74,8 @@ jobs:
           fi
           exit "$queue"
       - name: Save session
-        if: steps.publish.outputs.session-changed == 'true'
+        # runs even when the queue step failed, so a refreshed session isn't lost
+        if: always() && steps.publish.outputs.session-changed == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/floor-session.enc

@@ -59,8 +59,8 @@ def review(outcome, head=HEAD, at="2026-12-05T00:00:00Z"):
 
 
 def test_triage_review_reads_only_the_current_head():
-    assert queue.triage_review([review("clean")], HEAD) == "clean"
-    assert queue.triage_review([review("clean", head="c" * 40)], HEAD) is None
+    assert queue.triage_review([review("no_findings")], HEAD) == "no_findings"
+    assert queue.triage_review([review("no_findings", head="c" * 40)], HEAD) is None
 
 
 def test_pr_groups():
@@ -72,8 +72,10 @@ def test_pr_groups():
     assert queue.pr_group(row(1, pr=True, draft=True), None)[0] == "drafts"
     detail = {"review": None, "pushed": reviewed}
     assert queue.pr_group(row(1, pr=True), detail)[0] == "pr-unreviewed"
-    detail = {"review": "clean", "reviewed": reviewed}
+    detail = {"review": "no_findings", "reviewed": reviewed}
     assert queue.pr_group(row(1, pr=True), detail)[0] == "pr-clean"
+    detail = {"review": "inconclusive", "reviewed": reviewed}
+    assert queue.pr_group(row(1, pr=True), detail)[0] == "pr-inconclusive"
     detail = {
         "review": "findings",
         "reviewed": reviewed,
