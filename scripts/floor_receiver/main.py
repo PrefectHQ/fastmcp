@@ -1,4 +1,4 @@
-"""GitHub webhooks -> triage floor event records on prefect.io, as they happen.
+"""GitHub webhooks -> triage floor event records on fastmcp-triage.prefect.io, as they happen.
 
 GitHub posts each issue, PR, comment, review, release and workflow run event
 here, and a Prefect Cloud automation posts each triage flow run's state
@@ -13,7 +13,7 @@ Stdlib only, so the image stays small and cold starts stay fast on Cloud Run.
 
 Environment:
     WEBHOOK_SECRET    the secret configured on the GitHub webhook
-    ATPROTO_HANDLE    prefect.io
+    ATPROTO_HANDLE    fastmcp-triage.prefect.io
     ATPROTO_PDS       https://pds.prefect.io
     ATPROTO_PASSWORD  an app password for that account
     PREFECT_TOKEN     bearer token the Prefect Cloud automation sends to /prefect

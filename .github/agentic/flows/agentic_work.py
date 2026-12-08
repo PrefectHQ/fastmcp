@@ -7,7 +7,7 @@ They do that through the triage MCP server's `claim_work`, `report_progress` and
 `release_work` tools; this module is what those tools run, and it holds no
 credential of its own.
 
-Two collections on the prefect.io account carry the state:
+Two collections on the fastmcp-triage.prefect.io account carry the state:
 
 - `io.prefect.fastmcp.work.claim`, one record per target (rkey `issue-6627`,
   `pr-6680`, `deploy-triage-stack`). It is the lock. A new claim is a
@@ -154,7 +154,7 @@ def tid() -> str:
 
 
 class Repo:
-    """The prefect.io repo on its PDS: reads are public, writes log in.
+    """The fastmcp-triage.prefect.io repo on its PDS: reads are public, writes log in.
 
     The session is cached through `read_session`/`write_session` (a Secret
     block for flows, memory for the MCP server) because bsky-hosted PDSes allow
@@ -167,9 +167,9 @@ class Repo:
         password: Callable[[], str | None],
         read_session: Callable[[], str | None],
         write_session: Callable[[str], None],
-        handle: str = "prefect.io",
+        handle: str = "fastmcp-triage.prefect.io",
         pds: str | None = None,
-        did: str = "did:plc:lw3xovv4fu42jcxe4vt7glsg",
+        did: str = "did:plc:p4mkz4tnb5fd5oulmwug2e4n",
         client: httpx.Client | None = None,
     ) -> None:
         self.handle = handle

@@ -136,7 +136,7 @@ def test_repo_finds_its_pds_from_the_did_document():
     )
     assert repo.get("io.example.thing", "self") is None
     assert repo.get("io.example.thing", "other") is None
-    assert seen[0] == "https://plc.directory/did:plc:lw3xovv4fu42jcxe4vt7glsg"
+    assert seen[0] == "https://plc.directory/did:plc:p4mkz4tnb5fd5oulmwug2e4n"
     assert seen[1].startswith("https://pds.example/xrpc/com.atproto.repo.getRecord")
     assert len([u for u in seen if "plc.directory" in u]) == 1
 

@@ -10,6 +10,6 @@ automatic_scaling:
   min_instances: 1
   max_instances: 1
 env_variables:
-  ATPROTO_HANDLE: prefect.io
+  ATPROTO_HANDLE: fastmcp-triage.prefect.io
   ATPROTO_PDS: https://pds.prefect.io
   SECRETS_PROJECT: prefect-sbx-natenowack
