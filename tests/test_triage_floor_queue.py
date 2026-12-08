@@ -1,0 +1,134 @@
+import importlib.util
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+SCRIPTS = Path(__file__).parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+spec = importlib.util.spec_from_file_location(
+    "triage_floor_queue", SCRIPTS / "triage_floor_queue.py"
+)
+assert spec and spec.loader
+queue = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(queue)
+
+NOW = datetime(2026, 12, 8, 5, 0, tzinfo=UTC)
+HEAD = "a" * 40
+
+
+def row(n, *, pr=False, labels=(), as_="NONE", draft=False, bot=False):
+    return {
+        "n": n,
+        "pr": pr,
+        "labels": list(labels),
+        "as": as_,
+        "draft": draft,
+        "bot": bot,
+        "a": "someone",
+        "created": "2026-11-01T00:00:00Z",
+        "updated": "2026-12-01T00:00:00Z",
+    }
+
+
+def test_issue_lines_sort_into_groups():
+    open_prs = {6865}
+    cases = {
+        "PR #6865 is gate-closed: assign @x to reopen it, or decline": "gate-assign",
+        "Should FastMCP support tasks?": "decision",
+        "Will you assign issue #7088 to someone?": "decision",
+        "close? Not an unmet need": "decision",
+        "reproduced: Prepare a localized fix": "reproduced",
+        "Reviewer found the triage record needs repair: x": "repair",
+        "Assigned work requires coordination; do not launch": "assigned",
+        "review PR #6865": "has-pr",
+        "review PR #1": "fix-pr-closed",
+        "For issue #6785 and existing PR #6787 at 8aa6": "fix-pr-closed",
+        "something new": "other",
+    }
+    for line, group in cases.items():
+        assert queue.issue_group(line, open_prs) == group, line
+
+
+def review(outcome, head=HEAD, at="2026-12-05T00:00:00Z"):
+    return {
+        "user": {"login": queue.TRIAGE_REVIEWER},
+        "submitted_at": at,
+        "body": f"<!-- fastmcp-triage-review:v1 pr:1 head:{head} base:{'b' * 40} -->\n"
+        f'<!-- fastmcp-triage-feedback:v1 {{"outcome": "{outcome}"}} -->',
+    }
+
+
+def test_triage_review_reads_only_the_current_head():
+    assert queue.triage_review([review("clean")], HEAD) == "clean"
+    assert queue.triage_review([review("clean", head="c" * 40)], HEAD) is None
+
+
+def test_pr_groups():
+    reviewed = "2026-12-05T00:00:00Z"
+    assert (
+        queue.pr_group(row(1, pr=True, labels=[queue.GATE_LABEL]), None)[0] == "gated"
+    )
+    assert queue.pr_group(row(1, pr=True, as_="MEMBER"), None)[0] == "own-prs"
+    assert queue.pr_group(row(1, pr=True, draft=True), None)[0] == "drafts"
+    detail = {"review": None, "pushed": reviewed}
+    assert queue.pr_group(row(1, pr=True), detail)[0] == "pr-unreviewed"
+    detail = {"review": "clean", "reviewed": reviewed}
+    assert queue.pr_group(row(1, pr=True), detail)[0] == "pr-clean"
+    detail = {
+        "review": "findings",
+        "reviewed": reviewed,
+        "author_last": "2026-12-04T00:00:00Z",
+    }
+    assert queue.pr_group(row(1, pr=True), detail)[0] == "pr-findings"
+    detail = {
+        "review": "findings",
+        "reviewed": reviewed,
+        "author_last": "2026-12-06T00:00:00Z",
+    }
+    assert queue.pr_group(row(1, pr=True), detail) == (
+        "pr-answered",
+        "2026-12-06T00:00:00Z",
+    )
+
+
+def test_every_open_item_lands_in_exactly_one_group():
+    items = [
+        row(1),
+        row(2, labels=["needs:triage"]),
+        row(3, as_="COLLABORATOR"),
+        row(4),
+        row(5, pr=True, bot=True),
+    ]
+    steps = {4: {"line": "Should we?", "at": "2026-12-02T00:00:00Z"}}
+    groups = queue.classify(items, steps, {})
+    assert {n: g for n, (g, _) in groups.items()} == {
+        1: "lost",
+        2: "not-assessed",
+        3: "own-issues",
+        4: "decision",
+        5: "bot-prs",
+    }
+    record = queue.queue_record(items, groups, None, NOW)
+    numbers = [i["n"] for g in record["groups"] for i in g["items"]]
+    assert sorted(numbers) == [1, 2, 3, 4, 5]
+
+
+def test_since_holds_while_the_group_holds_and_resets_when_it_changes():
+    items = [row(1), row(2)]
+    previous = {
+        "groups": [
+            {"id": "lost", "items": [{"n": 1, "since": "2026-11-02T00:00:00Z"}]},
+            {"id": "decision", "items": [{"n": 2, "since": "2026-11-02T00:00:00Z"}]},
+        ]
+    }
+    groups = {1: ("lost", None), 2: ("reproduced", "2026-12-07T00:00:00Z")}
+    record = queue.queue_record(items, groups, previous, NOW)
+    since = {i["n"]: i["since"] for g in record["groups"] for i in g["items"]}
+    assert since == {1: "2026-11-02T00:00:00Z", 2: "2026-12-07T00:00:00Z"}
+
+
+def test_items_waiting_on_another_item_sort_last():
+    items = [row(1), row(2)]
+    groups = {1: ("has-pr", "2026-01-01T00:00:00Z"), 2: ("decision", None)}
+    record = queue.queue_record(items, groups, None, NOW)
+    assert [g["id"] for g in record["groups"]] == ["decision", "has-pr"]
