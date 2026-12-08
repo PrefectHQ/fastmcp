@@ -135,12 +135,15 @@ class HttpResource(Resource):
             response = await client.get(self.url)
             _ = response.raise_for_status()
             media_type = self.mime_type.partition(";")[0].strip().lower()
+            is_text = (
+                media_type.startswith("text/")
+                or media_type in {"application/json", "application/xml"}
+                or media_type.endswith(("+json", "+xml"))
+            )
             return ResourceResult(
                 contents=[
                     ResourceContent(
-                        content=response.content
-                        if media_type == "application/octet-stream"
-                        else response.text,
+                        content=response.text if is_text else response.content,
                         mime_type=self.mime_type,
                         meta=public_result_meta(self.meta),
                     )
