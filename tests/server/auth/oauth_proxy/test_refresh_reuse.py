@@ -73,7 +73,22 @@ class TestRefreshTokenReuse:
                 )
         assert exc_info.value.error == "invalid_grant"
 
-    async def test_reuse_within_grace_is_only_rejected(self, jwt_verifier):
+    async def test_reuse_after_grace_revokes_the_upstream_refresh_token(
+        self, jwt_verifier
+    ):
+        proxy = make_proxy(jwt_verifier)
+        client, old_refresh, rotated = await _rotate_once(proxy)
+        jti = proxy.jwt_issuer.verify_token(rotated.access_token)["jti"]
+        mapping = await proxy._jti_mapping_store.get(key=jti)
+        assert mapping is not None
+        upstream = await proxy._upstream_token_store.get(key=mapping.upstream_token_id)
+        assert upstream is not None
+        with patch.object(proxy, "_revoke_upstream", AsyncMock()) as revoke:
+            with _age_rotation(proxy_module._REFRESH_REUSE_GRACE_SECONDS + 1):
+                assert await proxy.load_refresh_token(client, old_refresh) is None
+        revoke.assert_awaited_once_with(upstream.refresh_token)
+            
+        async def test_reuse_within_grace_is_only_rejected(self, jwt_verifier):
         proxy = make_proxy(jwt_verifier)
         client, old_refresh, rotated = await _rotate_once(proxy)
         assert rotated.refresh_token is not None
