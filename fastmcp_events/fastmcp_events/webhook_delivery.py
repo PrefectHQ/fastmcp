@@ -963,8 +963,13 @@ class WebhookDelivery:
             logger.warning("Giving up on a webhook delivery after %s", failure)
             return False
         progress.attempts += 1
-        backoff = timedelta(seconds=self.interval * 2 ** (progress.attempts - 1))
-        progress.next_attempt_at = now + min(backoff, _MAX_BACKOFF)
+        # Cap the delay in seconds before building the timedelta: the exponent
+        # overflows timedelta after ~45 attempts.
+        delay = min(
+            self.interval * 2 ** min(progress.attempts - 1, 32),
+            _MAX_BACKOFF.total_seconds(),
+        )
+        progress.next_attempt_at = now + timedelta(seconds=delay)
         return True
 
     async def _send_control(

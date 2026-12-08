@@ -13,7 +13,7 @@ from fastmcp_events._constants import (
     RESOURCE_EXHAUSTED,
     UNSUPPORTED,
 )
-from fastmcp_events.webhook_delivery import _Progress, _Subscription
+from fastmcp_events.webhook_delivery import _Failure, _Progress, _Subscription
 from fastmcp_events.webhooks import secret_bytes, sign
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
@@ -1052,3 +1052,13 @@ async def test_unsubscribe_during_a_read_sends_nothing(receiver):
         unsubscribe_on_read = True
         await events.deliver_webhooks()
     assert receiver.events == []
+
+
+def test_backoff_stays_at_the_cap_after_many_attempts():
+    delivery = WebhookDelivery(retry_window=timedelta(hours=6), sender=False)
+    progress = _Progress(failed_since=datetime.now(UTC))
+    before = datetime.now(UTC)
+    for _ in range(60):
+        assert delivery._keep_retrying(progress, _Failure("http_5xx"))
+    delay = progress.next_attempt_at - before
+    assert timedelta(minutes=2) <= delay <= timedelta(minutes=2, seconds=1)
