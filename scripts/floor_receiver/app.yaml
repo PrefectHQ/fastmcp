@@ -11,5 +11,5 @@ automatic_scaling:
   max_instances: 1
 env_variables:
   ATPROTO_HANDLE: prefect.io
-  ATPROTO_PDS: https://witchesbutter.us-west.host.bsky.network
+  ATPROTO_PDS: https://pds.prefect.io
   SECRETS_PROJECT: prefect-sbx-natenowack
