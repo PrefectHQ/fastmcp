@@ -1200,7 +1200,9 @@ async def discover_command(
     for (source_name, config_path), group in by_config.items():
         console.print()
         console.print(f"[bold]Source:[/bold]  {source_name}")
-        console.print(f"[bold]Config:[/bold]  [dim]{config_path}[/dim]")
+        console.print(
+            f"[bold]Config:[/bold]  [dim]{escape_rich_markup(str(config_path))}[/dim]"
+        )
         console.print()
 
         table = Table(

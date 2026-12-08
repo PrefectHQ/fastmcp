@@ -13,7 +13,8 @@ async def test_discovery_reports_each_configuration_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, json_output: bool
 ) -> None:
     home = tmp_path / "home"
-    project = tmp_path / "project"
+    # Brackets in a path must print literally, not as Rich markup.
+    project = tmp_path / "[workspace]"
     user_path = home / ".gemini" / "settings.json"
     project_path = project / ".gemini" / "settings.json"
     for path, name in ((user_path, "user-only"), (project_path, "project-only")):
