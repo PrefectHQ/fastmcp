@@ -73,7 +73,7 @@ Agents claim work through the triage MCP server (`memory_server.py`, on Horizon)
 sessions and triage runs don't step on each other: `claim_work` takes `issue:<n>`, `pr:<n>` or a
 deploy name and either refuses with who holds it or grants a fenced 30-minute lease and the item's
 context; `report_progress` renews it; `release_work` ends it with `pr`, `handed_back` (with a
-reason) or `abandoned`. Claims are public atproto records on prefect.io (`flows/agentic_work.py`),
+reason) or `abandoned`. Claims are public atproto records on fastmcp-triage.prefect.io (`flows/agentic_work.py`),
 the triage floor draws them, and the `work.activity` MCP event serves the log where fastmcp has the
 events extension. With `work.mode` "on", the stack controller claims each item the same way and
 skips items someone else holds. The server needs `WORK_ATPROTO_PASSWORD`; without it the tools
