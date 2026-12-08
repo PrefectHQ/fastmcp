@@ -114,6 +114,24 @@ class AuthMiddleware(Middleware):
     def __init__(self, auth: AuthCheck | list[AuthCheck]) -> None:
         self.auth = auth
 
+    async def allows(
+        self, component: Tool | Resource | ResourceTemplate | Prompt
+    ) -> bool:
+        """Whether this middleware's list hooks would show `component`.
+
+        The server uses this to resolve a request that names no version to
+        the version the caller sees listed.
+        """
+        from fastmcp.server.context import _current_transport
+
+        if _current_transport.get() == "stdio":
+            return True
+        ctx = AuthContext(token=get_access_token(), component=component)
+        try:
+            return await run_auth_checks(self.auth, ctx)
+        except AuthorizationError:
+            return False
+
     async def on_request(
         self,
         context: MiddlewareContext[Any],

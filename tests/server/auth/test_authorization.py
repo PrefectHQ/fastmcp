@@ -1101,6 +1101,188 @@ class TestAuthMiddlewareVersionedRequests:
             auth_context_var.reset(tok)
 
 
+class TestAuthMiddlewareUnversionedFallback:
+    """A request without a version runs the version the caller's list shows.
+
+    When `AuthMiddleware` hides the highest version, the listing serves the
+    highest one left, so an unversioned call, read, or render must use it
+    rather than being refused against the hidden one (#6691).
+    """
+
+    async def test_unversioned_tool_call_runs_listed_version(self):
+        mcp = make_restricted_tag_server()
+
+        @mcp.tool(name="calc", version="1")
+        def calc_v1() -> str:
+            return "v1"
+
+        @mcp.tool(name="calc", version="2", tags={"admin"})
+        def calc_v2() -> str:
+            return "v2"
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            async with Client(mcp) as client:
+                tools = await client.list_tools()
+                assert [t.meta["fastmcp"]["version"] for t in tools] == ["1"]
+                result = await client.call_tool("calc", {})
+                assert result.data == "v1"
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_unversioned_tool_call_runs_highest_when_allowed(self):
+        mcp = make_restricted_tag_server()
+
+        @mcp.tool(name="calc", version="1")
+        def calc_v1() -> str:
+            return "v1"
+
+        @mcp.tool(name="calc", version="2", tags={"admin"})
+        def calc_v2() -> str:
+            return "v2"
+
+        tok = set_token(make_token(scopes=["admin"]))
+        try:
+            result = await mcp.call_tool("calc", {})
+            assert result.structured_content == {"result": "v2"}
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_unversioned_tool_call_still_refused_when_no_version_listed(self):
+        mcp = make_restricted_tag_server()
+
+        @mcp.tool(name="calc", version="1", tags={"admin"})
+        def calc_v1() -> str:
+            return "v1"
+
+        @mcp.tool(name="calc", version="2", tags={"admin"})
+        def calc_v2() -> str:
+            return "v2"
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            with pytest.raises(InsufficientScopeError):
+                await mcp.call_tool("calc", {})
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_fallback_skips_versions_any_layer_hides(self):
+        mcp = FastMCP(
+            middleware=[
+                AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"])),
+                AuthMiddleware(auth=restrict_tag("beta", scopes=["beta"])),
+            ]
+        )
+
+        @mcp.tool(name="calc", version="1")
+        def calc_v1() -> str:
+            return "v1"
+
+        @mcp.tool(name="calc", version="2", tags={"beta"})
+        def calc_v2() -> str:
+            return "v2"
+
+        @mcp.tool(name="calc", version="3", tags={"admin"})
+        def calc_v3() -> str:
+            return "v3"
+
+        tok = set_token(make_token(scopes=["admin"]))
+        try:
+            async with Client(mcp) as client:
+                tools = await client.list_tools()
+                assert [t.meta["fastmcp"]["version"] for t in tools] == ["3"]
+            result = await mcp.call_tool("calc", {})
+            assert result.structured_content == {"result": "v3"}
+        finally:
+            auth_context_var.reset(tok)
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            result = await mcp.call_tool("calc", {})
+            assert result.structured_content == {"result": "v1"}
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_unversioned_tool_call_through_mount(self):
+        child = FastMCP("child")
+
+        @child.tool(name="calc", version="1")
+        def calc_v1() -> str:
+            return "v1"
+
+        @child.tool(name="calc", version="2", tags={"admin"})
+        def calc_v2() -> str:
+            return "v2"
+
+        parent = make_restricted_tag_server()
+        parent.mount(child, namespace="c")
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            async with Client(parent) as client:
+                result = await client.call_tool("c_calc", {})
+                assert result.data == "v1"
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_unversioned_resource_read_uses_listed_version(self):
+        mcp = make_restricted_tag_server()
+
+        @mcp.resource("data://info", version="1")
+        def info_v1() -> str:
+            return "v1"
+
+        @mcp.resource("data://info", version="2", tags={"admin"})
+        def info_v2() -> str:
+            return "v2"
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            async with Client(mcp) as client:
+                contents = await client.read_resource("data://info")
+                assert contents[0].text == "v1"
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_unversioned_template_read_uses_listed_version(self):
+        mcp = make_restricted_tag_server()
+
+        @mcp.resource("data://items/{item_id}", version="1")
+        def item_v1(item_id: str) -> str:
+            return f"v1 {item_id}"
+
+        @mcp.resource("data://items/{item_id}", version="2", tags={"admin"})
+        def item_v2(item_id: str) -> str:
+            return f"v2 {item_id}"
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            async with Client(mcp) as client:
+                contents = await client.read_resource("data://items/7")
+                assert contents[0].text == "v1 7"
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_unversioned_prompt_render_uses_listed_version(self):
+        mcp = make_restricted_tag_server()
+
+        @mcp.prompt(name="greet", version="1")
+        def greet_v1() -> str:
+            return "v1"
+
+        @mcp.prompt(name="greet", version="2", tags={"admin"})
+        def greet_v2() -> str:
+            return "v2"
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            async with Client(mcp) as client:
+                result = await client.get_prompt("greet")
+                assert result.messages[0].content.text == "v1"
+        finally:
+            auth_context_var.reset(tok)
+
+
 # =============================================================================
 # Tests for component-level auth denial messaging (issue #4054 bug 1)
 # =============================================================================
