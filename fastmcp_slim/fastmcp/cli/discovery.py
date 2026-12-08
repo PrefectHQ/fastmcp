@@ -103,6 +103,13 @@ def _parse_mcp_servers(
             continue
 
         normalized = _normalize_server_entry(entry)
+        if source == "gemini" and "url" in normalized and "transport" not in normalized:
+            normalized = {
+                **normalized,
+                "transport": "http"
+                if "httpUrl" in entry and "url" not in entry
+                else "sse",
+            }
         try:
             config = MCPConfig.from_dict({"mcpServers": {name: normalized}})
         except Exception as exc:
