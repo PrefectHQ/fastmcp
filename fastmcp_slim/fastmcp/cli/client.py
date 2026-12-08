@@ -270,17 +270,26 @@ def _build_client(
 ) -> Client:
     """Build a ``Client`` from a resolved server spec.
 
-    Applies ``auth='oauth'`` automatically for HTTP-based targets unless
-    the caller explicitly passes ``--auth none`` to disable it. ``skills=True``
-    opts the client into the Skills extension, ``events=True`` into Events.
+    Preserves configured non-OAuth auth and applies the CLI's OAuth token storage
+    to HTTP targets that use OAuth. The caller can pass ``--auth none`` to disable
+    transport auth. ``skills=True`` opts the client into the Skills extension,
+    ``events=True`` into Events.
 
     ``auth=None`` means "not specified" (use default), ``auth="none"``
     means "explicitly disabled".
     """
     if auth == "none":
         effective_auth: str | OAuth | None = None
+        if isinstance(resolved, (StreamableHttpTransport, SSETransport)):
+            resolved._set_auth(None)
     elif auth is not None:
         effective_auth = auth
+    elif (
+        isinstance(resolved, (StreamableHttpTransport, SSETransport))
+        and resolved.auth is not None
+        and not isinstance(resolved.auth, OAuth)
+    ):
+        effective_auth = None
     elif _is_http_target(resolved):
         effective_auth = "oauth"
     else:
