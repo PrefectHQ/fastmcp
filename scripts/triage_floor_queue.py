@@ -220,7 +220,10 @@ def pr_detail(number: int, author: str) -> dict:
     pull = gh(f"repos/{REPO}/pulls/{number}")
     head = pull["head"]["sha"]
     reviews = gh(f"repos/{REPO}/pulls/{number}/reviews?per_page=100", paginate=True)
+    # the author answers with a push, a conversation comment, an inline reply
+    # on a review thread, or a review of their own
     comments = gh(f"repos/{REPO}/issues/{number}/comments?per_page=100", paginate=True)
+    comments += gh(f"repos/{REPO}/pulls/{number}/comments?per_page=100", paginate=True)
     commit = gh(f"repos/{REPO}/commits/{head}")
     pushed = commit["commit"]["committer"]["date"]
     reviewed = next(
@@ -236,6 +239,11 @@ def pr_detail(number: int, author: str) -> dict:
             c["created_at"]
             for c in comments
             if (c.get("user") or {}).get("login") == author
+        ]
+        + [
+            r["submitted_at"]
+            for r in reviews
+            if (r.get("user") or {}).get("login") == author and r.get("submitted_at")
         ]
         + [pushed]
     )

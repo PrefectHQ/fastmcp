@@ -134,3 +134,24 @@ def test_items_waiting_on_another_item_sort_last():
     groups = {1: ("has-pr", "2026-01-01T00:00:00Z"), 2: ("decision", None)}
     record = queue.queue_record(items, groups, None, NOW)
     assert [g["id"] for g in record["groups"]] == ["decision", "has-pr"]
+
+
+def test_an_inline_reply_after_findings_hands_the_pr_back(monkeypatch):
+    reviewed = "2026-12-05T00:00:00Z"
+    replies = {
+        "pulls/9": {"head": {"sha": HEAD}},
+        "pulls/9/reviews": [review("findings", at=reviewed)],
+        "issues/9/comments": [],
+        "pulls/9/comments": [
+            {"user": {"login": "jane"}, "created_at": "2026-12-06T00:00:00Z"}
+        ],
+        f"commits/{HEAD}": {"commit": {"committer": {"date": "2026-12-04T00:00:00Z"}}},
+    }
+
+    def fake_gh(path, paginate=False):
+        return replies[path.split(f"{queue.REPO}/", 1)[1].split("?", 1)[0]]
+
+    monkeypatch.setattr(queue, "gh", fake_gh)
+    detail = queue.pr_detail(9, "jane")
+    assert detail["author_last"] == "2026-12-06T00:00:00Z"
+    assert queue.pr_group(row(9, pr=True), detail)[0] == "pr-answered"
