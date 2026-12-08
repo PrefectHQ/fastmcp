@@ -458,3 +458,126 @@ class TestNoTransformation:
 
         assert len(transformed_tools) == 1
         assert transformed_tools[0].name == "my_tool"
+
+
+class TestNamespaceToolUiResourceUri:
+    """Tests for rewriting tool _meta.ui.resourceUri behind Namespace transforms."""
+
+    async def test_mounted_tool_ui_resource_uri_is_readable(self):
+        from fastmcp.apps import AppConfig
+
+        weather = FastMCP("weather")
+
+        @weather.resource("ui://weather/view.html")
+        def view() -> str:
+            return "<html>forecast</html>"
+
+        @weather.tool(app=AppConfig(resource_uri="ui://weather/view.html"))
+        def forecast() -> str:
+            return "sunny"
+
+        main_server = FastMCP("main")
+        main_server.mount(weather, namespace="wx")
+
+        async with Client(main_server) as client:
+            tools = await client.list_tools()
+            assert len(tools) == 1
+            assert tools[0].meta is not None
+            uri = tools[0].meta["ui"]["resourceUri"]
+            assert uri == "ui://wx/weather/view.html"
+
+            contents = await client.read_resource(uri)
+            assert isinstance(contents[0], mcp_types.TextResourceContents)
+            assert contents[0].text == "<html>forecast</html>"
+
+        # Verify get_tool also projects resourceUri without mutating the child tool
+        namespaced_tool = await main_server.get_tool("wx_forecast")
+        assert namespaced_tool is not None
+        assert namespaced_tool.meta is not None
+        assert namespaced_tool.meta["ui"]["resourceUri"] == "ui://wx/weather/view.html"
+
+        original_tool = await weather.get_tool("forecast")
+        assert original_tool is not None
+        assert original_tool.meta is not None
+        assert original_tool.meta["ui"]["resourceUri"] == "ui://weather/view.html"
+
+    async def test_nested_mount_tool_ui_resource_uri(self):
+        from fastmcp.apps import AppConfig
+
+        weather = FastMCP("weather")
+
+        @weather.resource("ui://weather/view.html")
+        def view() -> str:
+            return "<html>nested</html>"
+
+        @weather.tool(app=AppConfig(resource_uri="ui://weather/view.html"))
+        def forecast() -> str:
+            return "sunny"
+
+        mid = FastMCP("mid")
+        mid.mount(weather, namespace="wx")
+
+        root = FastMCP("root")
+        root.mount(mid, namespace="outer")
+
+        async with Client(root) as client:
+            tools = await client.list_tools()
+            assert tools[0].meta is not None
+            uri = tools[0].meta["ui"]["resourceUri"]
+            assert uri == "ui://outer/wx/weather/view.html"
+
+            contents = await client.read_resource(uri)
+            assert isinstance(contents[0], mcp_types.TextResourceContents)
+            assert contents[0].text == "<html>nested</html>"
+
+    async def test_proxied_mount_tool_ui_resource_uri(self):
+        from fastmcp.apps import AppConfig
+
+        weather = FastMCP("weather")
+
+        @weather.resource("ui://weather/view.html")
+        def view() -> str:
+            return "<html>proxied</html>"
+
+        @weather.tool(app=AppConfig(resource_uri="ui://weather/view.html"))
+        def forecast() -> str:
+            return "sunny"
+
+        main_server = FastMCP("main")
+        main_server.mount(create_proxy(weather), namespace="wx")
+
+        async with Client(main_server) as client:
+            tools = await client.list_tools()
+            assert tools[0].meta is not None
+            uri = tools[0].meta["ui"]["resourceUri"]
+            assert uri == "ui://wx/weather/view.html"
+
+            contents = await client.read_resource(uri)
+            assert isinstance(contents[0], mcp_types.TextResourceContents)
+            assert contents[0].text == "<html>proxied</html>"
+
+    async def test_prefab_renderer_uris_not_namespaced(self):
+        from fastmcp.apps import AppConfig
+
+        weather = FastMCP("weather")
+
+        @weather.tool(app=AppConfig(resource_uri="ui://prefab/renderer.html"))
+        def placeholder_app() -> str:
+            return "ok"
+
+        @weather.tool(
+            app=AppConfig(resource_uri="ui://prefab/renderer/abc123/renderer.html")
+        )
+        def synthesized_app() -> str:
+            return "ok"
+
+        placeholder = await weather.get_tool("placeholder_app")
+        synthesized = await weather.get_tool("synthesized_app")
+        assert placeholder is not None
+        assert synthesized is not None
+
+        transform = Namespace("wx")
+        transformed = await transform.list_tools([placeholder, synthesized])
+        uris = {t.name: t.meta["ui"]["resourceUri"] for t in transformed if t.meta}
+        assert uris["wx_placeholder_app"] == "ui://prefab/renderer.html"
+        assert uris["wx_synthesized_app"] == "ui://prefab/renderer/abc123/renderer.html"

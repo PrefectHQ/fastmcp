@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import mcp_types
 
@@ -26,6 +26,11 @@ if TYPE_CHECKING:
 
 # Pattern for matching URIs: protocol://path
 _URI_PATTERN = re.compile(r"^([^:]+://)(.*?)$")
+
+# Prefab renderer URIs are synthesized and shared at the outer server level
+# without namespace prefixes (see fastmcp.server.providers.prefab_synthesis).
+_PREFAB_PLACEHOLDER_URI = "ui://prefab/renderer.html"
+_PREFAB_RENDERER_PREFIX = "ui://prefab/renderer/"
 
 
 class Namespace(Transform):
@@ -95,6 +100,43 @@ class Namespace(Transform):
         # alone and it is listed unprefixed. Reverse it to itself to match.
         return uri
 
+    def _transform_tool_meta(
+        self, meta: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """Project custom MCP App UI resourceUri in tool metadata into this namespace."""
+        if not meta:
+            return meta
+        ui = meta.get("ui")
+        if not isinstance(ui, dict):
+            return meta
+        resource_uri = ui.get("resourceUri")
+        if not isinstance(resource_uri, str):
+            return meta
+        if resource_uri == _PREFAB_PLACEHOLDER_URI or resource_uri.startswith(
+            _PREFAB_RENDERER_PREFIX
+        ):
+            return meta
+        transformed_uri = self._transform_uri(resource_uri)
+        if transformed_uri == resource_uri:
+            return meta
+        return {
+            **meta,
+            "ui": {
+                **ui,
+                "resourceUri": transformed_uri,
+            },
+        }
+
+    def _transform_tool(self, tool: Tool, *, name: str) -> Tool:
+        """Apply namespace prefix to tool name, UI metadata, and result links."""
+        update: dict[str, Any] = {"name": name}
+        transformed_meta = self._transform_tool_meta(tool.meta)
+        if transformed_meta is not tool.meta:
+            update["meta"] = transformed_meta
+        return tool.model_copy(update=update)._with_result_transform(
+            self._transform_tool_result
+        )
+
     def _transform_tool_result(self, result: ToolResult) -> ToolResult:
         """Project resource links returned by a tool into this namespace."""
         if isinstance(result, InputRequiredToolResult):
@@ -144,10 +186,7 @@ class Namespace(Transform):
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
         """Prefix tool names with namespace."""
         return [
-            t.model_copy(
-                update={"name": self._transform_name(t.name)}
-            )._with_result_transform(self._transform_tool_result)
-            for t in tools
+            self._transform_tool(t, name=self._transform_name(t.name)) for t in tools
         ]
 
     async def get_tool(
@@ -159,9 +198,7 @@ class Namespace(Transform):
             return None
         tool = await call_next(original, version=version)
         if tool:
-            return tool.model_copy(update={"name": name})._with_result_transform(
-                self._transform_tool_result
-            )
+            return self._transform_tool(tool, name=name)
         return None
 
     # -------------------------------------------------------------------------
