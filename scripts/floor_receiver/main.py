@@ -14,7 +14,7 @@ Stdlib only, so the image stays small and cold starts stay fast on Cloud Run.
 Environment:
     WEBHOOK_SECRET    the secret configured on the GitHub webhook
     ATPROTO_HANDLE    prefect.io
-    ATPROTO_PDS       https://witchesbutter.us-west.host.bsky.network
+    ATPROTO_PDS       https://pds.prefect.io
     ATPROTO_PASSWORD  an app password for that account
     PREFECT_TOKEN     bearer token the Prefect Cloud automation sends to /prefect
     PORT              set by the host
