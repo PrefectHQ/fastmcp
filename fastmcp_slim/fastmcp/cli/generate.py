@@ -359,21 +359,19 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
             annotation = f"Annotated[{py_type}, cyclopts.Parameter({flag_arg}help={help_text!r})]"
             param_lines.append(f"    {safe_name}: {annotation},")
         else:
+            # Omitted options stay omitted so the server applies its own
+            # current default; the advertised default is shown in help only.
             default = prop_schema.get("default")
+            default_arg = ""
             if default is not None:
-                # For complex types with defaults, serialize to JSON string
-                if needs_json:
-                    default_str = pydantic_core.to_json(default, fallback=str).decode()
-                    annotation = f"Annotated[{py_type}, cyclopts.Parameter({flag_arg}help={help_text!r})]"
-                    param_lines.append(
-                        f"    {safe_name}: {annotation} = {default_str!r},"
-                    )
-                else:
-                    annotation = f"Annotated[{py_type}, cyclopts.Parameter({flag_arg}help={help_text!r})]"
-                    param_lines.append(f"    {safe_name}: {annotation} = {default!r},")
-            else:
-                annotation = f"Annotated[{py_type} | None, cyclopts.Parameter({flag_arg}help={help_text!r})]"
-                param_lines.append(f"    {safe_name}: {annotation} = None,")
+                display_default = (
+                    pydantic_core.to_json(default, fallback=str).decode()
+                    if needs_json
+                    else str(default)
+                )
+                default_arg = f"show_default=lambda _: {display_default!r}, "
+            annotation = f"Annotated[{py_type} | None, cyclopts.Parameter({flag_arg}{default_arg}help={help_text!r})]"
+            param_lines.append(f"    {safe_name}: {annotation} = None,")
 
         call_args.append(f"{prop_name!r}: {safe_name}")
 

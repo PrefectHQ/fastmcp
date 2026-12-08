@@ -168,18 +168,30 @@ class Repo:
         read_session: Callable[[], str | None],
         write_session: Callable[[str], None],
         handle: str = "prefect.io",
-        pds: str = "https://witchesbutter.us-west.host.bsky.network",
+        pds: str | None = None,
         did: str = "did:plc:lw3xovv4fu42jcxe4vt7glsg",
         client: httpx.Client | None = None,
     ) -> None:
         self.handle = handle
-        self.base = pds.rstrip("/") + "/xrpc/"
         self.did = did
+        self._pds = pds
         self._password = password
         self._read_session = read_session
         self._write_session = write_session
         self._client = client or httpx.Client(timeout=10)
         self._session: dict | None = None
+
+    @property
+    def base(self) -> str:
+        """The account's PDS, from its DID document unless given."""
+        if self._pds is None:
+            response = self._client.get(f"https://plc.directory/{self.did}")
+            _check(response, "plc.directory")
+            services = response.json().get("service", [])
+            self._pds = next(
+                s["serviceEndpoint"] for s in services if s.get("id") == "#atproto_pds"
+            )
+        return self._pds.rstrip("/") + "/xrpc/"
 
     # ---- reads (public, no session) ----
 

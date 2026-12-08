@@ -29,7 +29,7 @@ from prefect.variables import Variable
 from pydantic import BaseModel, ConfigDict
 
 from flows.agentic_github import REPOSITORY, GitHub
-from flows.agentic_intake import HOLD
+from flows.agentic_intake import hold_reason
 from flows.agentic_labels import CONFIG_VARIABLE
 from flows.agentic_review_app import ReviewApp, review_client
 from flows.agentic_review_publication import EvidenceChanged, format_review, post_review
@@ -60,15 +60,10 @@ def review_config(config: object) -> PrReviewConfig | None:
 
 def skip_reason(pr: dict) -> str | None:
     """Why this PR gets no review right now, or None to review it."""
-    text = "\n".join(
-        [pr["title"], pr.get("body") or "", *[x["name"] for x in pr["labels"]]]
-    )
     if pr["state"] != "open" or pr.get("merged"):
         return "closed"
     if pr["draft"]:
         return "draft"
-    if HOLD.search(text):
-        return "held"
     if pr["base"].get("ref") != "main":
         # Maintenance and stacked bases may predate the reviewer's skills.
         return "not based on main"
@@ -76,6 +71,9 @@ def skip_reason(pr: dict) -> str | None:
         return "bot author"
     if pr.get("author_association") not in MAINTAINER_ASSOCIATIONS:
         return "contributor PR, reviewed with its issue"
+    # Last, so "held" means a PR this lane would otherwise review.
+    if hold_reason(pr):
+        return "held"
     return None
 
 

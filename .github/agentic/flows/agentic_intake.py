@@ -24,11 +24,44 @@ CONTROL_LABELS = {
     "prs welcome",
     "triage-martian",
 }
-HOLD = re.compile(
-    r"\b(?:dnm|do[\s_-]*not[\s_-]*merge|don['’]?t[\s_-]*merge|"
-    r"draft(?!-(?:0?[3467]|2019-09|2020-12)\b))\b",
+# An author holds a PR with GitHub's draft flag, a hold label, or an explicit
+# marker in the title or description. A bare word is not a marker: "draft" turns up
+# in ordinary prose ("draft time", "JSON Schema draft-07"), and a word match held
+# #7050 and #7109 back from review without anyone noticing.
+STOP_PHRASE = re.compile(
+    r"\b(?:dnm|do[\s_-]*not[\s_-]*merge|don['’]?t[\s_-]*merge)\b", re.I
+)
+DRAFT_TAG = re.compile(r"[\[(]\s*(?:draft|wip)\s*[\])]", re.I)
+DRAFT_PREFIX = re.compile(r"^\s*(?:draft|wip)\s*[:\-–—|]", re.I)
+HOLD_LABEL = re.compile(
+    r"^(?:dnm|do[\s_-]*not[\s_-]*merge|don['’]?t[\s_-]*merge|draft|wip|on[\s_-]*hold)$",
     re.I,
 )
+
+
+def label_names(labels: object) -> list[str]:
+    names = []
+    for label in labels if isinstance(labels, list) else []:
+        name = label.get("name") if isinstance(label, dict) else label
+        if isinstance(name, str):
+            names.append(name)
+    return names
+
+
+def hold_reason(pr: dict) -> str | None:
+    """Why the author is holding this PR back, in plain words, or None."""
+    if pr.get("draft"):
+        return "it is a draft"
+    for name in label_names(pr.get("labels")):
+        if HOLD_LABEL.match(name.strip()):
+            return f"it has the `{name}` label"
+    title, body = pr.get("title") or "", pr.get("body") or ""
+    for where, text in (("title", title), ("description", body)):
+        if found := STOP_PHRASE.search(text) or DRAFT_TAG.search(text):
+            return f"its {where} says “{found.group(0)}”"
+    if found := DRAFT_PREFIX.search(title):
+        return f"its title starts with “{found.group(0).strip()}”"
+    return None
 
 
 def revision_evidence(evidence: dict) -> dict:
@@ -80,14 +113,7 @@ def directly_addresses(body: str, issue_number: int) -> bool:
 
 
 def held(pr: dict) -> bool:
-    return bool(
-        pr.get("draft")
-        or HOLD.search(
-            "\n".join(
-                [pr.get("title", ""), pr.get("body") or "", *pr.get("labels", [])]
-            )
-        )
-    )
+    return hold_reason(pr) is not None
 
 
 def after(value: str | None, cutoff: str) -> bool:

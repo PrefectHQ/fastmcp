@@ -270,17 +270,26 @@ def _build_client(
 ) -> Client:
     """Build a ``Client`` from a resolved server spec.
 
-    Applies ``auth='oauth'`` automatically for HTTP-based targets unless
-    the caller explicitly passes ``--auth none`` to disable it. ``skills=True``
-    opts the client into the Skills extension, ``events=True`` into Events.
+    Preserves configured non-OAuth auth and applies the CLI's OAuth token storage
+    to HTTP targets that use OAuth. The caller can pass ``--auth none`` to disable
+    transport auth. ``skills=True`` opts the client into the Skills extension,
+    ``events=True`` into Events.
 
     ``auth=None`` means "not specified" (use default), ``auth="none"``
     means "explicitly disabled".
     """
     if auth == "none":
         effective_auth: str | OAuth | None = None
+        if isinstance(resolved, (StreamableHttpTransport, SSETransport)):
+            resolved._set_auth(None)
     elif auth is not None:
         effective_auth = auth
+    elif (
+        isinstance(resolved, (StreamableHttpTransport, SSETransport))
+        and resolved.auth is not None
+        and not isinstance(resolved.auth, OAuth)
+    ):
+        effective_auth = None
     elif _is_http_target(resolved):
         effective_auth = "oauth"
     else:
@@ -870,7 +879,12 @@ async def list_command(
     try:
         client = _build_client(resolved, timeout=timeout, auth=auth, skills=skills)
         async with client:
-            tools = await client.list_tools()
+            capabilities = client.server_capabilities
+            tools = (
+                await client.list_tools()
+                if capabilities and capabilities.tools is not None
+                else []
+            )
             skill_entries: list[MCPSkill] = []
             skills_unavailable: str | None = None
             if skills:
@@ -882,7 +896,11 @@ async def list_command(
             if json_output:
                 data: dict[str, Any] = {"tools": _tools_to_json(tools)}
                 if resources:
-                    res = await client.list_resources()
+                    res = (
+                        await client.list_resources()
+                        if capabilities and capabilities.resources is not None
+                        else []
+                    )
                     data["resources"] = [
                         {
                             "uri": str(r.uri),
@@ -893,7 +911,11 @@ async def list_command(
                         for r in res
                     ]
                 if prompts:
-                    prm = await client.list_prompts()
+                    prm = (
+                        await client.list_prompts()
+                        if capabilities and capabilities.prompts is not None
+                        else []
+                    )
                     data["prompts"] = [
                         {
                             "name": p.name,
@@ -930,7 +952,11 @@ async def list_command(
                     console.print()
 
             if resources:
-                res = await client.list_resources()
+                res = (
+                    await client.list_resources()
+                    if capabilities and capabilities.resources is not None
+                    else []
+                )
                 console.print(f"[bold]Resources ({len(res)})[/bold]")
                 console.print()
                 if not res:
@@ -946,7 +972,11 @@ async def list_command(
                 console.print()
 
             if prompts:
-                prm = await client.list_prompts()
+                prm = (
+                    await client.list_prompts()
+                    if capabilities and capabilities.prompts is not None
+                    else []
+                )
                 console.print(f"[bold]Prompts ({len(prm)})[/bold]")
                 console.print()
                 if not prm:
@@ -1162,15 +1192,17 @@ async def discover_command(
 
     from rich.table import Table
 
-    # Group by source
-    by_source: dict[str, list[DiscoveredServer]] = {}
+    # Group by source and configuration file.
+    by_config: dict[tuple[str, Path], list[DiscoveredServer]] = {}
     for s in servers:
-        by_source.setdefault(s.source, []).append(s)
+        by_config.setdefault((s.source, s.config_path), []).append(s)
 
-    for source_name, group in by_source.items():
+    for (source_name, config_path), group in by_config.items():
         console.print()
         console.print(f"[bold]Source:[/bold]  {source_name}")
-        console.print(f"[bold]Config:[/bold]  [dim]{group[0].config_path}[/dim]")
+        console.print(
+            f"[bold]Config:[/bold]  [dim]{escape_rich_markup(str(config_path))}[/dim]"
+        )
         console.print()
 
         table = Table(

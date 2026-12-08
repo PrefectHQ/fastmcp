@@ -158,7 +158,7 @@ When the watch ends, on Ctrl-C or after `--count` events, it prints the cursor i
 `fastmcp discover` scans your machine for MCP servers configured in editors and tools. It checks these sources, listed with the source name you use in `--source` and `source:name`:
 
 - **Claude Desktop** (`claude-desktop`) — `claude_desktop_config.json`
-- **Claude Code** (`claude-code`) — `~/.claude.json`
+- **Claude Code** (`claude-code`) — `~/.claude.json` and `./.mcp.json`; local-scoped entries override shared project entries, which override user entries
 - **Cursor** (`cursor`) — `.cursor/mcp.json` (walks up from current directory)
 - **Gemini CLI** (`gemini`) — `~/.gemini/settings.json` and `.gemini/settings.json` in the current directory
 - **Goose** (`goose`) — `~/.config/goose/config.yaml`
