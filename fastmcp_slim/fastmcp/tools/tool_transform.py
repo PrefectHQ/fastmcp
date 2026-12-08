@@ -31,6 +31,7 @@ from fastmcp.utilities.async_utils import (
 from fastmcp.utilities.components import _convert_set_default_none
 from fastmcp.utilities.json_schema import (
     _METADATA_KEYS,
+    _schemas_match_ignoring_titles,
     compress_schema,
     is_object_schema,
 )
@@ -854,10 +855,13 @@ class TransformedTool(Tool):
                 # $ref values like "#/$defs/..." resolve at the schema root.
                 # Fail loudly on key collisions whose schemas differ, since
                 # silently overwriting would point earlier $ref values at the
-                # wrong type. Identical re-introductions are a no-op.
+                # wrong type. Function tools prune generated titles, while
+                # TypeAdapter schemas still carry them.
                 for def_name, def_schema in extracted_defs.items():
                     existing = parent_defs.get(def_name)
-                    if existing is not None and existing != def_schema:
+                    if existing is None:
+                        parent_defs[def_name] = def_schema
+                    elif not _schemas_match_ignoring_titles(existing, def_schema):
                         raise ValueError(
                             f"$defs collision for '{def_name}': an ArgTransform "
                             f"introduces a definition with the same name as an "
@@ -865,7 +869,6 @@ class TransformedTool(Tool):
                             f"Rename one of the colliding types to avoid the "
                             f"conflict."
                         )
-                    parent_defs[def_name] = def_schema
 
         schema = {
             "type": "object",
