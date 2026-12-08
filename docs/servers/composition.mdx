@@ -146,6 +146,8 @@ main.mount(calendar, namespace="calendar")
 
 Namespacing uses [transforms](/servers/transforms/transforms) under the hood.
 
+A namespaced tool's [UI resource](/apps/low-level) reference gets the same prefix as the resource itself, so it must name a resource served by the mounted server; Prefab renderer references are left unchanged.
+
 Resource and template URIs without `://`, such as `urn:example:config`, remain unchanged and can be read using their listed identifiers. Namespaces do not isolate these URIs from collisions; equal identifiers use the normal [provider resolution order](#conflict-resolution).
 
 ## Dynamic Composition
