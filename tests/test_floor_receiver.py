@@ -123,7 +123,7 @@ def test_signed_event_is_written_at_once(receiver):
     post, pds = receiver
     assert post("pull_request", MERGED, delivery="ab-12") == (202, "merged #7")
     (put,) = pds.puts()
-    assert put["collection"] == "io.prefect.fastmcp.floor.event"
+    assert put["collection"] == "io.prefect.triage.floor.event"
     assert put["rkey"] == "whab12"
     assert put["record"]["kind"] == "merged" and put["record"]["number"] == 7
 
@@ -176,7 +176,7 @@ def test_ci_run_on_main_is_one_record_that_only_moves_forward(receiver):
     done = ci_run("completed", "2026-11-23T07:09:00Z")
     assert post("workflow_run", done, delivery="c1") == (202, "ci Tests completed")
     (put,) = pds.puts()
-    assert put["collection"] == "io.prefect.fastmcp.floor.ci"
+    assert put["collection"] == "io.prefect.triage.floor.ci"
     assert put["rkey"] == "0000000000000123"
     assert put["record"]["conclusion"] == "failure"
     assert put["record"]["title"] == "Fix the thing"
@@ -211,7 +211,7 @@ def test_finished_ci_on_a_pr_is_a_checks_event(receiver):
     )
     assert post("workflow_run", run, delivery="p1") == (202, "checks #42 failure")
     (put,) = pds.puts()
-    assert put["collection"] == "io.prefect.fastmcp.floor.event"
+    assert put["collection"] == "io.prefect.triage.floor.event"
     assert put["record"]["kind"] == "checks"
     assert put["record"]["workflow"] == "Tests"
     assert put["record"]["pr"] is True
@@ -246,13 +246,14 @@ def test_prefect_run_needs_the_token_and_publishes_only_safe_fields(
         "run fastmcp-triage-intake running",
     )
     (put,) = pds.puts()
-    assert put["collection"] == "io.prefect.fastmcp.floor.run"
+    assert put["collection"] == "io.prefect.triage.floor.run"
     assert put["rkey"] == "20261123T073512-0b6a8d2e"
     record = put["record"]
     assert record["numbers"] == [6712, 6713, 6714]
     assert record["at"] == "2026-11-23T07:35:20.123456Z"
     assert set(record) == {
         "$type",
+        "repo",
         "flow",
         "state",
         "numbers",
@@ -288,7 +289,7 @@ def test_triage_stage_outcome_is_a_stage_event_with_enum_fields_only(
     monkeypatch.setenv("PREFECT_TOKEN", "tok")
     assert post_prefect(post, STAGE, token="tok") == (202, "stage reproduce #6712")
     (put,) = pds.puts()
-    assert put["collection"] == "io.prefect.fastmcp.floor.event"
+    assert put["collection"] == "io.prefect.triage.floor.event"
     assert put["rkey"] == "st1c2d3e4f111142228333444455556666"
     record = put["record"]
     assert (record["kind"], record["outcome"], record["decision"]) == (
