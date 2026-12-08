@@ -1,5 +1,11 @@
 # @prefecthq/fastmcp-ts
 
+## 1.18.1
+
+### Patch Changes
+
+- 2e67cb2: Preserve auto-generated input and output JSON schemas on tools mirrored by `mount()`. Mounted tools now advertise the same schemas as the child server, while validation stays delegated to the child.
+
 ## 1.18.0
 
 ### Minor Changes
