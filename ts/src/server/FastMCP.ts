@@ -348,6 +348,15 @@ export interface ToolConfig {
 interface RegisteredTool {
   config: ToolConfig
   handler: (args: unknown) => unknown
+  /**
+   * Set on tools mirrored from a mounted child. The config keeps the child's
+   * `input`/`output` validators so clients still receive the generated JSON
+   * schemas, but only the child validates: the mirrored handler forwards the
+   * raw arguments to the child, which runs its own validators and result
+   * conversion. Validating again here would reject arguments and results the
+   * child has already transformed.
+   */
+  delegatesValidation?: boolean
 }
 
 interface RegisteredResource {
@@ -886,7 +895,9 @@ export class FastMCP {
       try {
         return await contextStore.run(ctx, () =>
           runMiddlewareChain(this._middleware, 'tools/call', req.params, ctx, async () => {
-            const args = resolvedTool.config.input ? await validateInput(resolvedTool.config.input, rawArgs, true) : rawArgs
+            const args = resolvedTool.config.input && !resolvedTool.delegatesValidation
+              ? await validateInput(resolvedTool.config.input, rawArgs, true)
+              : rawArgs
 
             let executePromise: Promise<unknown> = Promise.resolve(resolvedTool.handler(args))
 
@@ -905,7 +916,7 @@ export class FastMCP {
             }
 
             let resultValue = await executePromise
-            if (resolvedTool.config.output) resultValue = await validateInput(resolvedTool.config.output, resultValue)
+            if (resolvedTool.config.output && !resolvedTool.delegatesValidation) resultValue = await validateInput(resolvedTool.config.output, resultValue)
             const callResult = convertResult(resultValue, opts?.stateless, this._logger)
             // Graceful degradation: a non-UI client gets the text fallback the Apps spec
             // requires, which content already holds, so only the render payload is dropped.
@@ -1622,7 +1633,7 @@ export class FastMCP {
     try {
       return await contextStore.run(ctx, () =>
         runMiddlewareChain(this._middleware, 'tools/call', { name, arguments: rawArgs }, ctx, async () => {
-          const args = tool.config.input
+          const args = tool.config.input && !tool.delegatesValidation
             ? await validateInput(tool.config.input, rawArgs, true)
             : rawArgs
 
@@ -1642,7 +1653,7 @@ export class FastMCP {
           }
 
           let resultValue = await executePromise
-          if (tool.config.output) resultValue = await validateInput(tool.config.output, resultValue)
+          if (tool.config.output && !tool.delegatesValidation) resultValue = await validateInput(tool.config.output, resultValue)
           // Deliberately no `stateless` argument here: this method has no per-server
           // `opts` in scope (it is only reached via `_mirrorTool`, for a mounted child),
           // and the stateless-ness that matters is the top-level server actually
@@ -1755,9 +1766,10 @@ export class FastMCP {
     const originalName = tool.config.name
     const key = prefix ? `${prefix}_${originalName}` : originalName
     if (this._tools.has(key)) throw new Error(`Tool name collision on mount: "${key}" is already registered`)
-    // Strip runtime validators — child's _dispatchTool runs them.
-    // inputSchema/outputSchema are kept so clients see the correct JSON Schema.
-    const forwardedConfig: ToolConfig = { ...tool.config, name: key, input: undefined, output: undefined }
+    // Keep the child's validators so listTools generates the same JSON schemas
+    // the child advertises. The child stays the only validator: the parent
+    // forwards the raw arguments and marks the mirrored tool accordingly.
+    const forwardedConfig: ToolConfig = { ...tool.config, name: key }
     this.tool(forwardedConfig, (args: unknown) => {
       const parentCtx = contextStore.getStore()!
       // Inject prefix-aware tool name resolver so toolRef() inside the child resolves correctly.
@@ -1781,6 +1793,7 @@ export class FastMCP {
         isInputRequiredResult(result) ? result : new ToolResult(result),
       )
     })
+    this._tools.get(key)!.delegatesValidation = true
   }
 
   private _mirrorResource(child: FastMCP, resource: RegisteredResource, prefix?: string): void {
