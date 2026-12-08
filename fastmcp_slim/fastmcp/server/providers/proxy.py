@@ -1740,7 +1740,14 @@ class FastMCPProxy(FastMCP):
         ) -> mcp_types.EmptyResult:
             client = await self._get_client()
             async with client:
-                await client.ping()
+                if client.protocol_version in MODERN_PROTOCOL_VERSIONS:
+                    # 2026-07-28 removed `ping` (SEP-2575), so forwarding the
+                    # front's ping as a backend `ping` returns -32601. Probe the
+                    # backend with that era's own request instead, so a broken
+                    # backend still surfaces, and answer the front's ping here.
+                    await client.session.send_discover(client.protocol_version)
+                else:
+                    await client.ping()
             return mcp_types.EmptyResult()
 
         self._mcp_server.add_request_handler(
