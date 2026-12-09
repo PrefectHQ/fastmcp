@@ -1,7 +1,7 @@
 import pytest
 
 from flows.agentic_github import GitHub
-from flows.agentic_intake import held, route_intake
+from flows.agentic_intake import held, hold_reason, route_intake
 from flows.agentic_review_publication import post_review
 from tests.test_agentic_review_publication import BASE, BOT, HEAD, body
 
@@ -20,7 +20,7 @@ SCHEMA_BODIES = [
 HOLDS = [
     {"title": "[DRAFT] Repair enums"},
     {"title": "DRAFT: Repair enums"},
-    {"body": "Fixes #2692. Draft; awaiting author review."},
+    {"title": "(WIP) Repair enums"},
     {"body": "Fixes #2692. draft-07 support. DO NOT MERGE"},
     {"body": "Fixes #2692. draft-07 support. [DRAFT]"},
     {"labels": [{"name": "DNM"}]},
@@ -67,3 +67,28 @@ def test_author_holds_still_block_review_delivery(evidence, endpoint, hold):
             GitHub("test-installation", url), 7, HEAD, BASE, BOT, body(), lambda: None
         )
     assert state["posts"] == []
+
+
+PROSE = [
+    {"title": "Don't count draft time as a CI approval wait"},  # #7109
+    {"body": "Draft PRs never get CI approval, so count from ready."},
+    {"body": "Fixes #2692. Draft; awaiting author review."},
+    {"title": "Support JSON Schema draft 2020-12 keywords"},
+    {"labels": [{"name": "drafts"}]},
+]
+
+
+@pytest.mark.parametrize("pr", PROSE)
+def test_the_word_draft_in_prose_is_not_a_hold(pr):
+    assert hold_reason({"title": "", "body": "", "labels": [], **pr}) is None
+
+
+def test_hold_reason_says_where_the_marker_is():
+    assert hold_reason({"draft": True}) == "it is a draft"
+    assert hold_reason({"labels": ["DNM"]}) == "it has the `DNM` label"
+    assert hold_reason({"title": "[DNM] fix"}) == "its title says “DNM”"
+    assert hold_reason({"title": "DRAFT: fix"}) == "its title starts with “DRAFT:”"
+    assert (
+        hold_reason({"body": "Do not merge yet"})
+        == "its description says “Do not merge”"
+    )

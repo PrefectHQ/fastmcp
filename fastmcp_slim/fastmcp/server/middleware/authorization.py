@@ -24,14 +24,14 @@ Example:
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any, TypeVar
 
 import mcp_types as mt
 
 from fastmcp.exceptions import AuthorizationError, InsufficientScopeError
 from fastmcp.prompts.base import Prompt, PromptResult
-from fastmcp.resources.base import Resource
+from fastmcp.resources.base import Resource, ResourceResult
 from fastmcp.resources.template import ResourceTemplate
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware.middleware import (
@@ -48,6 +48,7 @@ from fastmcp.utilities.authorization import (
     run_auth_checks_with_shortfall,
     scope_requirements,
 )
+from fastmcp.utilities.components import FastMCPComponent
 from fastmcp.utilities.versions import VersionSpec
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,51 @@ def _requested_version(meta: Mapping[str, Any] | None) -> VersionSpec | None:
         return VersionSpec(gte=gte, lt=lt, eq=eq)
 
     return None
+
+
+_ParamsT = TypeVar(
+    "_ParamsT",
+    mt.CallToolRequestParams,
+    mt.ReadResourceRequestParams,
+    mt.GetPromptRequestParams,
+)
+
+
+_AUTH_PINNED = "auth_pinned"
+"""Marks a version an `AuthMiddleware` chose, as opposed to one the caller named."""
+
+
+async def _pin_listed_version(
+    context: MiddlewareContext[_ParamsT],
+    listed_version: Callable[[], Awaitable[VersionSpec | None]],
+) -> MiddlewareContext[_ParamsT]:
+    """Pin the version the caller's list shows when the request names none.
+
+    A request without a version resolves to the highest version, but the
+    list hooks show the highest version the caller may use. When those
+    differ, the request carries the listed version from here on, so this
+    check, every later middleware, and the core path all use that version.
+    Each `AuthMiddleware` chooses from inside the chain, counting only itself
+    and the ones before it, so checks that depend on context set by earlier
+    middleware see that context. A later one may lower a version an earlier
+    one chose, but never a version the caller named.
+    """
+    fastmcp_meta = (context.message.meta or {}).get("fastmcp")
+    chosen_by_auth = isinstance(fastmcp_meta, dict) and bool(
+        fastmcp_meta.get(_AUTH_PINNED)
+    )
+    if _requested_version(context.message.meta) is not None and not chosen_by_auth:
+        return context
+    version = await listed_version()
+    if version is None:
+        return context
+    meta: dict[str, Any] = dict(context.message.meta or {})
+    meta["fastmcp"] = {
+        **(fastmcp_meta if isinstance(fastmcp_meta, dict) else {}),
+        "version": version.eq,
+        _AUTH_PINNED: True,
+    }
+    return context.copy(message=context.message.model_copy(update={"meta": meta}))
 
 
 class AuthMiddleware(Middleware):
@@ -113,6 +159,22 @@ class AuthMiddleware(Middleware):
 
     def __init__(self, auth: AuthCheck | list[AuthCheck]) -> None:
         self.auth = auth
+
+    async def allows(self, component: FastMCPComponent) -> bool:
+        """Whether this middleware's list hooks would show `component`.
+
+        The server uses this to pick the version a request that names none
+        runs: the one the caller sees listed.
+        """
+        from fastmcp.server.context import _current_transport
+
+        if _current_transport.get() == "stdio":
+            return True
+        ctx = AuthContext(token=get_access_token(), component=component)
+        try:
+            return await run_auth_checks(self.auth, ctx)
+        except AuthorizationError:
+            return False
 
     async def on_request(
         self,
@@ -260,6 +322,9 @@ class AuthMiddleware(Middleware):
             raise AuthorizationError(
                 f"Authorization failed for tool '{tool_name}': missing context"
             )
+        context = await _pin_listed_version(
+            context, lambda: fastmcp.fastmcp._listed_tool_version(tool_name, upto=self)
+        )
 
         # get_tool returns None both when the tool does not exist and when
         # component-level auth denied access, so the two cases are
@@ -332,6 +397,31 @@ class AuthMiddleware(Middleware):
 
         return authorized_resources
 
+    async def on_read_resource(
+        self,
+        context: MiddlewareContext[mt.ReadResourceRequestParams],
+        call_next: CallNext[mt.ReadResourceRequestParams, ResourceResult],
+    ) -> ResourceResult:
+        """Check auth before resource read."""
+        context = await self._pin_resource_version(context)
+        await self.check_resource_access(context)
+        return await call_next(context)
+
+    async def _pin_resource_version(
+        self, context: MiddlewareContext[mt.ReadResourceRequestParams]
+    ) -> MiddlewareContext[mt.ReadResourceRequestParams]:
+        """Return the read with the version the caller's list shows."""
+        from fastmcp.server.context import _current_transport
+
+        fastmcp = context.fastmcp_context
+        if _current_transport.get() == "stdio" or fastmcp is None:
+            return context
+        uri = str(context.message.uri)
+        return await _pin_listed_version(
+            context,
+            lambda: fastmcp.fastmcp._listed_resource_version(uri, upto=self),
+        )
+
     async def check_resource_access(
         self, context: MiddlewareContext[mt.ReadResourceRequestParams]
     ) -> None:
@@ -353,6 +443,7 @@ class AuthMiddleware(Middleware):
             raise AuthorizationError(
                 f"Authorization failed for resource '{uri}': missing context"
             )
+        context = await self._pin_resource_version(context)
 
         # get_resource/get_resource_template return None both when the resource
         # does not exist and when component-level auth denied access, so the two
@@ -482,6 +573,10 @@ class AuthMiddleware(Middleware):
             raise AuthorizationError(
                 f"Authorization failed for prompt '{prompt_name}': missing context"
             )
+        context = await _pin_listed_version(
+            context,
+            lambda: fastmcp.fastmcp._listed_prompt_version(prompt_name, upto=self),
+        )
 
         # get_prompt returns None both when the prompt does not exist and when
         # component-level auth denied access, so the two cases are

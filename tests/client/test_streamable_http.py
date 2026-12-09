@@ -17,7 +17,7 @@ from fastmcp.client import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.server import FastMCP
-from fastmcp.utilities.tests import ASGIServer, asgi_server
+from fastmcp.utilities.tests import ASGIServer, asgi_server, run_server_async
 
 
 def create_test_server() -> FastMCP:
@@ -190,6 +190,38 @@ async def test_session_id_callback(streamable_http_server: ASGIServer):
     async with Client(transport=transport, mode="legacy"):
         session_id = transport.get_session_id()
         assert session_id is not None
+
+
+async def test_new_client_reports_its_own_session_id(
+    streamable_http_server: ASGIServer,
+):
+    """A `Client.new()` clone connected alongside the original keeps its own
+    session id (#7094)."""
+    a = Client(transport=streamable_http_server.transport(), mode="legacy")
+    b = a.new()
+    async with a, b:
+        await a.ping()
+        await b.ping()
+        await a.ping()
+        a_id = a.transport.get_session_id()
+        b_id = b.transport.get_session_id()
+    assert a_id is not None and b_id is not None
+    assert a_id != b_id
+
+
+async def test_new_config_client_reports_its_own_session_id():
+    """A single-server MCP config clone keeps its own session id too."""
+    async with run_server_async(FastMCP("s")) as url:
+        a = Client({"mcpServers": {"only": {"url": url}}}, mode="legacy")
+        b = a.new()
+        async with a, b:
+            await a.ping()
+            await b.ping()
+            await a.ping()
+            a_id = a.transport.get_session_id()
+            b_id = b.transport.get_session_id()
+    assert a_id is not None and b_id is not None
+    assert a_id != b_id
 
 
 @pytest.mark.parametrize("streamable_http_server", [True, False], indirect=True)

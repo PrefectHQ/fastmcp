@@ -27,12 +27,14 @@ from fastmcp.cli.discovery import DiscoveredServer, discover_servers, resolve_na
 from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.client import CallToolResult, Client
 from fastmcp.client.elicitation import ElicitResult
+from fastmcp.client.mixins.tools import _wrapped_result_schema
 from fastmcp.client.transports.base import ClientTransport
 from fastmcp.client.transports.http import StreamableHttpTransport
 from fastmcp.client.transports.sse import SSETransport
 from fastmcp.client.transports.stdio import NodeStdioTransport, StdioTransport
 from fastmcp.skills.client import SkillsClientExtension
 from fastmcp.skills.models import MCPSkill
+from fastmcp.utilities.json_schema import dereference_refs
 from fastmcp.utilities.logging import get_logger
 
 logger = get_logger("cli.client")
@@ -56,6 +58,17 @@ _JSON_SCHEMA_TYPE_MAP: dict[str, str] = {
 }
 
 
+def _split_file_object(spec: str) -> tuple[str, str] | None:
+    """Split ``file.py:object`` into its path and object name.
+
+    Splitting at the last colon keeps a Windows drive colon in the path.
+    """
+    file_part, sep, obj = spec.rpartition(":")
+    if sep and obj.isidentifier() and file_part.endswith(".py"):
+        return file_part, obj
+    return None
+
+
 def resolve_server_spec(
     server_spec: str | None,
     *,
@@ -71,7 +84,8 @@ def resolve_server_spec(
        explicit transport is selected. In that case, the selected transport
        is constructed directly; SSE URLs are rewritten to end with ``/sse``
        while preserving their query and fragment.
-    2. Existing file paths, or strings ending in ``.py``/``.js``/``.json``.
+    2. Existing file paths, strings ending in ``.py``/``.js``/``.json``, or
+       ``file.py:object`` naming the server object in a Python file.
     3. Anything else — name-based resolution via ``resolve_name``.
 
     When ``command`` is provided, the string is shell-split into a
@@ -109,7 +123,14 @@ def resolve_server_spec(
             return StreamableHttpTransport(spec)
         return spec
 
-    # 2. File path (must be a file, not a directory)
+    # 2. File path (must be a file, not a directory), or ``file.py:object``.
+    if file_object := _split_file_object(spec):
+        file_part, obj = file_object
+        return StdioTransport(
+            command="fastmcp",
+            args=["run", f"{Path(file_part).resolve()}:{obj}", "--no-banner"],
+        )
+
     path = Path(spec)
     is_file = path.is_file() or (
         not path.is_dir() and spec.endswith((".py", ".js", ".json"))
@@ -270,17 +291,26 @@ def _build_client(
 ) -> Client:
     """Build a ``Client`` from a resolved server spec.
 
-    Applies ``auth='oauth'`` automatically for HTTP-based targets unless
-    the caller explicitly passes ``--auth none`` to disable it. ``skills=True``
-    opts the client into the Skills extension, ``events=True`` into Events.
+    Preserves configured non-OAuth auth and applies the CLI's OAuth token storage
+    to HTTP targets that use OAuth. The caller can pass ``--auth none`` to disable
+    transport auth. ``skills=True`` opts the client into the Skills extension,
+    ``events=True`` into Events.
 
     ``auth=None`` means "not specified" (use default), ``auth="none"``
     means "explicitly disabled".
     """
     if auth == "none":
         effective_auth: str | OAuth | None = None
+        if isinstance(resolved, (StreamableHttpTransport, SSETransport)):
+            resolved._set_auth(None)
     elif auth is not None:
         effective_auth = auth
+    elif (
+        isinstance(resolved, (StreamableHttpTransport, SSETransport))
+        and resolved.auth is not None
+        and not isinstance(resolved.auth, OAuth)
+    ):
+        effective_auth = None
     elif _is_http_target(resolved):
         effective_auth = "oauth"
     else:
@@ -518,11 +548,22 @@ def parse_tool_arguments(
 # ---------------------------------------------------------------------------
 
 
-def _json_schema_type_to_str(schema: dict[str, Any]) -> str:
+def _json_schema_type_to_str(
+    schema: dict[str, Any] | bool, defs: dict[str, Any] | None = None
+) -> str:
     """Produce a short Python-style type string from a JSON-Schema fragment."""
 
+    if isinstance(schema, bool):
+        return "any"
+
+    # Recursive models keep a local $ref; read the target's type without
+    # following refs inside it.
+    ref = schema.get("$ref")
+    if defs and isinstance(ref, str) and ref.startswith("#/$defs/"):
+        return _json_schema_type_to_str(defs.get(ref.removeprefix("#/$defs/"), {}))
+
     if "anyOf" in schema:
-        parts = [_json_schema_type_to_str(s) for s in schema["anyOf"]]
+        parts = [_json_schema_type_to_str(s, defs) for s in schema["anyOf"]]
         return " | ".join(parts)
 
     schema_type = schema.get("type", "any")
@@ -552,7 +593,13 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
     sig = f"{tool.name}({', '.join(params)})"
 
     if tool.output_schema:
-        ret = _json_schema_type_to_str(tool.output_schema)
+        # Resolve refs while the root's $defs are in reach, then show the
+        # type that non-object returns carry as {"result": ...}.
+        output_schema = dereference_refs(tool.output_schema)
+        defs = output_schema.get("$defs")
+        if output_schema.get("x-fastmcp-wrap-result"):
+            output_schema = _wrapped_result_schema(output_schema)
+        ret = _json_schema_type_to_str(output_schema, defs)
         sig += f" -> {ret}"
 
     return sig
@@ -860,6 +907,7 @@ async def list_command(
     Examples:
         fastmcp list http://localhost:8000/mcp
         fastmcp list server.py
+        fastmcp list server.py:my_server
         fastmcp list mcp.json --json
         fastmcp list --command 'npx -y @mcp/server' --resources
         fastmcp list server.py --skills
@@ -870,7 +918,12 @@ async def list_command(
     try:
         client = _build_client(resolved, timeout=timeout, auth=auth, skills=skills)
         async with client:
-            tools = await client.list_tools()
+            capabilities = client.server_capabilities
+            tools = (
+                await client.list_tools()
+                if capabilities and capabilities.tools is not None
+                else []
+            )
             skill_entries: list[MCPSkill] = []
             skills_unavailable: str | None = None
             if skills:
@@ -882,7 +935,11 @@ async def list_command(
             if json_output:
                 data: dict[str, Any] = {"tools": _tools_to_json(tools)}
                 if resources:
-                    res = await client.list_resources()
+                    res = (
+                        await client.list_resources()
+                        if capabilities and capabilities.resources is not None
+                        else []
+                    )
                     data["resources"] = [
                         {
                             "uri": str(r.uri),
@@ -893,7 +950,11 @@ async def list_command(
                         for r in res
                     ]
                 if prompts:
-                    prm = await client.list_prompts()
+                    prm = (
+                        await client.list_prompts()
+                        if capabilities and capabilities.prompts is not None
+                        else []
+                    )
                     data["prompts"] = [
                         {
                             "name": p.name,
@@ -930,7 +991,11 @@ async def list_command(
                     console.print()
 
             if resources:
-                res = await client.list_resources()
+                res = (
+                    await client.list_resources()
+                    if capabilities and capabilities.resources is not None
+                    else []
+                )
                 console.print(f"[bold]Resources ({len(res)})[/bold]")
                 console.print()
                 if not res:
@@ -946,7 +1011,11 @@ async def list_command(
                 console.print()
 
             if prompts:
-                prm = await client.list_prompts()
+                prm = (
+                    await client.list_prompts()
+                    if capabilities and capabilities.prompts is not None
+                    else []
+                )
                 console.print(f"[bold]Prompts ({len(prm)})[/bold]")
                 console.print()
                 if not prm:
@@ -1056,6 +1125,7 @@ async def call_command(
     Examples:
         ```
         fastmcp call server.py greet name=World
+        fastmcp call server.py:my_server greet name=World
         fastmcp call server.py resource://docs/readme
         fastmcp call server.py analyze --prompt data='[1,2,3]'
         fastmcp call http://server/mcp create --input-json '{"tags": ["a","b"]}'
@@ -1162,15 +1232,17 @@ async def discover_command(
 
     from rich.table import Table
 
-    # Group by source
-    by_source: dict[str, list[DiscoveredServer]] = {}
+    # Group by source and configuration file.
+    by_config: dict[tuple[str, Path], list[DiscoveredServer]] = {}
     for s in servers:
-        by_source.setdefault(s.source, []).append(s)
+        by_config.setdefault((s.source, s.config_path), []).append(s)
 
-    for source_name, group in by_source.items():
+    for (source_name, config_path), group in by_config.items():
         console.print()
         console.print(f"[bold]Source:[/bold]  {source_name}")
-        console.print(f"[bold]Config:[/bold]  [dim]{group[0].config_path}[/dim]")
+        console.print(
+            f"[bold]Config:[/bold]  [dim]{escape_rich_markup(str(config_path))}[/dim]"
+        )
         console.print()
 
         table = Table(

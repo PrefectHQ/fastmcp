@@ -120,13 +120,13 @@ component = MyComponent()
 # Register all decorated methods with a prefix
 # Useful if you will have multiple instantiated objects of the same class
 # and want to avoid name collisions.
-component.register_all(mcp_server, prefix="my_comp") 
+component.register_all(mcp_server, prefix="my-comp")
 
 # Register without a prefix
 # component.register_all(mcp_server) 
 
-# Now 'my_comp_my_tool' tool and 'my_comp+component://data' resource are registered (if prefix used)
-# Or 'my_tool' and 'component://data' are registered (if no prefix used)
+# Now 'my-comp_my_tool' tool and 'my-comp+component://config' resource are registered (if prefix used)
+# Or 'my_tool' and 'component://config' are registered (if no prefix used)
 ```
 
-The `prefix` argument in registration methods is optional. If omitted, methods are registered with their original decorated names/URIs. Individual separators (`tool_separator`, `resource_separator`, `prompt_separator`) can also be provided to `register_all` to change the separator for specific types.
+The `prefix` argument in registration methods is optional. If omitted, methods are registered with their original decorated names/URIs. Individual separators (`tool_separator`, `resource_separator`, `prompt_separator`) can also be provided to `register_all` to change the separator for specific types. When registering resources, the prefix becomes part of the URI scheme: start it with an ASCII letter and use only ASCII letters, ASCII digits, `+`, `-`, or `.`.

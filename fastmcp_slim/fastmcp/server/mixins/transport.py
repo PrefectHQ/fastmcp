@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import socket
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager, nullcontext
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -11,6 +12,8 @@ import anyio
 import uvicorn
 from mcp.server.stdio import stdio_server
 from mcp.server.streamable_http import EventStore
+from mcp.shared.message import SessionMessage
+from mcp_types import JSONRPCNotification
 from starlette.middleware import Middleware as ASGIMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
@@ -30,6 +33,8 @@ from fastmcp.server.providers.wrapped_provider import _WrappedProvider
 from fastmcp.utilities.logging import get_logger, temporary_log_level
 
 if TYPE_CHECKING:
+    from mcp.shared._stream_protocols import ReadStream
+
     from fastmcp.server.server import FastMCP, Transport
 
 logger = get_logger(__name__)
@@ -62,6 +67,39 @@ def _resolve_allowed_hosts_for_run(
         return [*(configured_allowed_hosts or []), host]
 
     return configured_allowed_hosts
+
+
+@asynccontextmanager
+async def _born_initialized(
+    read_stream: ReadStream[SessionMessage | Exception],
+) -> AsyncGenerator[ReadStream[SessionMessage | Exception], None]:
+    """`read_stream` preceded by a `notifications/initialized` the client never sent.
+
+    A stateless stdio server serves requests that arrive without a handshake,
+    for example after `fastmcp run --reload` restarts it under a client that
+    already initialized. The notification opens the connection's request gate
+    without choosing a protocol era: the client's first request still does.
+    """
+    send, receive = anyio.create_memory_object_stream[SessionMessage | Exception](0)
+
+    async def relay() -> None:
+        async with send:
+            await send.send(
+                SessionMessage(
+                    JSONRPCNotification(
+                        jsonrpc="2.0", method="notifications/initialized"
+                    )
+                )
+            )
+            async for message in read_stream:
+                await send.send(message)
+
+    async with anyio.create_task_group() as tg, receive:
+        tg.start_soon(relay)
+        try:
+            yield receive
+        finally:
+            tg.cancel_scope.cancel()
 
 
 class TransportMixin:
@@ -242,11 +280,16 @@ class TransportMixin:
                             f"Starting MCP server {self.name!r} with transport 'stdio'{mode}"
                         )
 
-                        await self._mcp_server.run(
-                            read_stream,
-                            write_stream,
-                            self._mcp_server.create_initialization_options(),
-                        )
+                        async with (
+                            _born_initialized(read_stream)
+                            if stateless
+                            else nullcontext(read_stream)
+                        ) as served_stream:
+                            await self._mcp_server.run(
+                                served_stream,
+                                write_stream,
+                                self._mcp_server.create_initialization_options(),
+                            )
         finally:
             reset_transport(token)
 

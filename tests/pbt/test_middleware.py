@@ -39,8 +39,6 @@ from fastmcp.server.middleware.rate_limiting import (
     SlidingWindowRateLimitingMiddleware,
 )
 
-from .known import still_open
-
 SCOPES = ["read", "write", "admin"]
 TAGS = ["admin", "beta"]
 NAMES = ["t0", "t1", "t2"]
@@ -215,33 +213,6 @@ def _denial(e: Exception) -> str:
     return "insufficient" if ": insufficient " in text else "hidden"
 
 
-def _issue_6691_probe() -> bool:
-    """AuthMiddleware lists an older version a caller may use, but an
-    unversioned call is authorized against (and would run) the highest.
-    https://github.com/PrefectHQ/fastmcp/issues/6691"""
-    catalog = {"t0": {"1": frozenset(), "2": frozenset({"admin"})}}
-    mw = [AuthMiddleware(auth=restrict_tag("admin", scopes=["read"]))]
-    server = build_server("tool", catalog, mw)
-
-    async def probe() -> bool:
-        async with Client(server) as client:
-            if await _list(client, "tool") != {"t0": "1"}:
-                return False
-            if await _use(client, "tool", "t0", "1") != "t0@1":
-                return False
-            try:
-                await client.call_tool("t0", {})
-            except Exception as e:
-                return _denial(e) == "insufficient"
-            return False
-
-    with caller(None):
-        return asyncio.run(probe())
-
-
-ISSUE_6691_OPEN = still_open("#6691", _issue_6691_probe)
-
-
 @given(
     kind=st.sampled_from(KINDS),
     catalog=catalogs,
@@ -280,23 +251,12 @@ def test_listing_and_calling_agree(kind, catalog, layer_checks, scopes):
                         expect = f"{name}@{asked}"
                     else:
                         expect = "denied"
-                    why = None
                     try:
                         got = await _use(client, kind, name, asked)
                     except Exception as e:
                         note(f"{name}@{asked}: {type(e).__name__}: {e}"[:200])
-                        why = _denial(e)
+                        _denial(e)
                         got = "denied"
-                    top = max(versions, key=vkey)
-                    if (
-                        asked is None
-                        and why == "insufficient"
-                        and expect != "denied"
-                        and expect != f"{name}@{top}"
-                        and ISSUE_6691_OPEN
-                    ):
-                        event("known: #6691")
-                        continue
                     note(f"use {name}@{asked}: got {got}, want {expect}")
                     assert got == expect, "a call disagrees with the listing"
 
