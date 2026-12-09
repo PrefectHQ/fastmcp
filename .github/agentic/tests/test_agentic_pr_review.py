@@ -247,3 +247,16 @@ def test_an_inconclusive_review_never_narrows_the_next_one():
     )
     assert found["previous_review"]["outcome"] == "inconclusive"
     assert "changed_since" not in found and github.asked == []
+
+
+def test_the_reviewers_claims_are_checked_against_its_session():
+    plan = json.loads((WORKFLOWS / "fastmcp-stack-pr_review.plan.json").read_text())
+    assert plan["schema_version"] == "0.3"
+    expectations = plan["nodes"]["pr_review"]["outputs"]["result"]["expectations"]
+    assert set(expectations) == {"checks_ran", "findings_shown", "clean_means_tested"}
+    assert all(1 <= len(e["text"]) <= 1000 for e in expectations.values())
+    # Only the reviewer opts in; the other roles stay on the schema they had.
+    for other in ("assess", "reproduce", "triage_review", "digest"):
+        path = WORKFLOWS / f"fastmcp-stack-{other}.plan.json"
+        if path.exists():
+            assert json.loads(path.read_text())["schema_version"] == "0.2"
