@@ -339,7 +339,7 @@ def test_unseen_backfills_outside_issues_triage_never_recorded() -> None:
         made(3, timedelta(days=12), labels=[{"name": TRIAGE_LABEL}]),  # owed already
         made(4, timedelta(days=12), author_association="MEMBER"),
         made(5, timedelta(minutes=10)),  # the issue event still has time
-        made(6, timedelta(days=45)),  # outside the window
+        made(6, timedelta(days=400)),  # older than triage: picked up too
         {**made(7, timedelta(days=12)), "pull_request": {}},
         made(8, timedelta(days=12), user={"type": "Bot"}),
     ]
@@ -350,9 +350,8 @@ def test_unseen_backfills_outside_issues_triage_never_recorded() -> None:
         return items
 
     found = unseen(pages, lambda n: {} if n == 2 else None, now)
-    assert list(found) == [1]
-    # A literal `+` in the query would decode as a space.
-    assert "since=2026-11-04T12:00:00Z" in paths[0]
+    assert list(found) == [1, 6]
+    assert "since=" not in paths[0]
 
 
 def test_a_reviewer_repair_verdict_reruns_intake_once_per_code() -> None:
