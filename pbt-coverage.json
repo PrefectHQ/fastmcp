@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-09T14:17:34+00:00",
- "source_commit": "f5203f667fd3916d95440983f117dec881c8a450",
+ "generated_at": "2026-12-09T14:24:38+00:00",
+ "source_commit": "e491adaca19438da0fa8ed60b5f192467f05ec19",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -340,9 +340,9 @@
    "module": "fastmcp.cli.client",
    "path": "fastmcp_slim/fastmcp/cli/client.py",
    "public": false,
-   "statements": 483,
+   "statements": 499,
    "hit": 0,
-   "functions": 27,
+   "functions": 28,
    "functions_hit": 0,
    "symbols": [],
    "tests": 0,
@@ -460,7 +460,7 @@
    "module": "fastmcp.cli.generate",
    "path": "fastmcp_slim/fastmcp/cli/generate.py",
    "public": false,
-   "statements": 365,
+   "statements": 367,
    "hit": 0,
    "functions": 22,
    "functions_hit": 0,
@@ -736,16 +736,16 @@
    "module": "fastmcp.client.client",
    "path": "fastmcp_slim/fastmcp/client/client.py",
    "public": true,
-   "statements": 423,
-   "hit": 186,
+   "statements": 427,
+   "hit": 187,
    "functions": 51,
    "functions_hit": 24,
    "symbols": [
     {
      "name": "Client",
      "kind": "class",
-     "statements": 402,
-     "hit": 174
+     "statements": 406,
+     "hit": 175
     }
    ],
    "tests": 8,
@@ -4758,7 +4758,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 638,
-   "hit": 441,
+   "hit": 444,
    "functions": 59,
    "functions_hit": 47,
    "symbols": [],
