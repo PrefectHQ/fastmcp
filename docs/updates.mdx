@@ -6,6 +6,18 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.8" description="December 9, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.8: You Shall Not Passthrough"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.8"
+cta="Read the release notes"
+>
+This patch fixes a long list of smaller bugs across the CLI, sampling, events, auth and proxies. Server discovery now finds Claude Code's shared project configuration, merges global Cursor servers into workspace discovery, skips unreadable JSON configs and lists each server under the file it came from. `fastmcp list` and `fastmcp call` resolve `file.py:object` specs as files, stateless stdio servers answer clients that skip the handshake, `Client.new()` clones get their own HTTP session, and stdio clients can set `keep_alive` on the `Client` itself. When `AuthMiddleware` hides a component's highest version from a caller, a call that names no version now runs the version that caller's list shows instead of being refused.
+
+Thanks to our 14 contributors, including 11 first-time contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 3.4.13" description="December 4, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v3.4.13: Spelling Bee"
