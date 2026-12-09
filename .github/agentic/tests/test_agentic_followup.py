@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from flows.agentic_backlog import addressed, handoff_revision, handoffs, open_pulls
-from flows.agentic_followup import busy, owed, plan, stale, unseen
+from flows.agentic_followup import (
+    MAX_REVIEW_TRIES,
+    busy,
+    owed,
+    plan,
+    plan_reviews,
+    stale,
+    unreviewed,
+    unseen,
+)
 from flows.agentic_labels import TRIAGE_LABEL, cleared_by_person, triage_labels
 
 SHA = "a" * 40
@@ -443,3 +454,41 @@ def test_runs_stuck_past_any_normal_wait_are_reaped() -> None:
         # Three hours running is past the longest flow's own timeout.
         assert len(reap(now + timedelta(hours=4))) == 1
         assert states() == ["CRASHED", "CRASHED"]
+
+
+def test_unreviewed_heads_wait_an_hour_and_skip_holds_and_backlog() -> None:
+    now = datetime(2026, 12, 9, 12, tzinfo=UTC)
+
+    def ready(number: int, age: timedelta, **extra) -> dict:
+        return {
+            **pull(number, 1, head=f"{number}" * 40, **extra),
+            "title": f"PR {number}",
+            "labels": [],
+            "base": {"ref": "main"},
+            "updated_at": (now - age).isoformat(),
+        }
+
+    pulls = [
+        ready(1, timedelta(hours=3)),  # contributor, never reviewed
+        ready(2, timedelta(hours=5), association="MEMBER"),  # failed review
+        ready(3, timedelta(minutes=20)),  # the event's review may still land
+        ready(4, timedelta(hours=3)),  # reviewed at its head
+        ready(5, timedelta(hours=3), draft=True),
+        ready(6, timedelta(days=40)),  # backlog
+        ready(7, timedelta(hours=3), kind="Bot"),
+    ]
+    reviewed = {4: "4" * 40}.get
+    found = unreviewed(pulls, reviewed, now)
+    assert [item["number"] for item in found] == [2, 1]
+
+
+def test_review_catch_up_holds_in_flight_and_tried_heads() -> None:
+    heads = [{"number": n, "head": f"{n}" * 40} for n in (1, 2, 3, 4)]
+    tries = {3: MAX_REVIEW_TRIES}.get
+    found = plan_reviews(heads, {2}, lambda n, head: tries(n, 0), limit=1)
+    assert [item["pr_number"] for item in found["due"]] == [1, 4]
+    assert [item["pr_number"] for item in found["dispatch"]] == [1]
+    assert [(item["pr_number"], item["held"]) for item in found["held"]] == [
+        (2, "review in flight"),
+        (3, f"{MAX_REVIEW_TRIES} catch-up reviews on this head"),
+    ]

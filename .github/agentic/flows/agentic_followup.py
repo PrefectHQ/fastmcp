@@ -13,6 +13,11 @@ This pass runs every hour over every item triage owes a person something on:
 - outside issues from the last 30 days that triage has no record of at all: an
   outage or a burst hold dropped their intake, and nothing else would retry it.
 
+It also starts the triage reviewer (`cloud-pr-review`, with `catch_up`) on any ready
+PR head, a contributor's included, that has gone an hour without a review: the
+review's event was dropped, its run failed, or a bot (the issue-link gate) reopened
+a contributor PR, which the review automation doesn't hear. Two tries per head.
+
 An issue whose recorded next step says triage's reviewer found the record wrong
 also goes back through intake, once per issue revision and code revision: the
 reviewer's verdict is about triage's own work, so asking a person to repair it
@@ -66,13 +71,22 @@ from flows.agentic_backlog import (
     open_pulls,
 )
 from flows.agentic_github import GitHub
+from flows.agentic_health import reviewed_head, reviewer_login
 from flows.agentic_labels import TRIAGE_LABEL
+from flows.agentic_pr_review import skip_reason
 from flows.agentic_stack_runtime import secret_sync
 from flows.agentic_triage_review import REPAIR_PREFIX
 
 REPOSITORY = "PrefectHQ/fastmcp"
 ISSUE_AUTOMATION = "fastmcp-triage-on-github-issue"
 INTAKE_DEPLOYMENT = "cloud-triage-intake"
+REVIEW_DEPLOYMENT = "fastmcp-pr-review/cloud-pr-review"
+# The review automation starts a review a minute after a push and it takes about
+# five; an hour is long enough that a missing review was dropped, not slow.
+REVIEW_AFTER = timedelta(hours=1)
+# Older PRs are backlog from before the reviewer ran, not a review it dropped.
+REVIEW_WINDOW = timedelta(days=14)
+MAX_REVIEW_TRIES = 2
 
 
 def owed(
@@ -242,6 +256,117 @@ def plan(
     # what this pass is for. Backfilling issues triage never saw can wait.
     due.sort(key=lambda item: (PRIORITY[item["why"]], item["issue_number"]))
     return {"owed": len(issues), "due": due, "held": held, "dispatch": due[:limit]}
+
+
+def when(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def unreviewed(
+    pulls: list[dict],
+    reviewed_head: Callable[[int], str | None],
+    now: datetime,
+) -> list[dict]:
+    """Ready PR heads the reviewer should have reviewed by now, oldest change first."""
+    found = []
+    for pull in pulls:
+        head = (pull.get("head") or {}).get("sha")
+        changed = when(pull.get("updated_at"))
+        if (
+            not head
+            or changed is None
+            or not REVIEW_AFTER <= now - changed <= REVIEW_WINDOW
+            or skip_reason({"merged": False, **pull}, catch_up=True)
+            or reviewed_head(pull["number"]) == head
+        ):
+            continue
+        found.append({"number": pull["number"], "head": head, "changed": changed})
+    found.sort(key=lambda item: item["changed"])
+    return found
+
+
+def review_run_name(number: int, head: str) -> str:
+    return f"pr-review-catch-up-{number}-{head[:12]}"
+
+
+def plan_reviews(
+    heads: list[dict],
+    running: set[int],
+    tries: Callable[[int, str], int],
+    limit: int,
+) -> dict:
+    """Which unreviewed heads to start a review on this pass."""
+    due, held = [], []
+    for item in heads:
+        number, head = item["number"], item["head"]
+        entry = {"pr_number": number, "head": head}
+        if number in running:
+            held.append({**entry, "held": "review in flight"})
+            continue
+        attempt = tries(number, head)
+        if attempt >= MAX_REVIEW_TRIES:
+            held.append({**entry, "held": f"{attempt} catch-up reviews on this head"})
+            continue
+        due.append({**entry, "attempt": attempt})
+    return {"due": due, "held": held, "dispatch": due[:limit]}
+
+
+def review_runs(deployment_id: UUID) -> tuple[set[int], Callable[[int, str], int]]:
+    """PRs with an unfinished review, and how many catch-ups each head has had."""
+    with get_client(sync_client=True) as client:
+        runs = client.read_flow_runs(
+            deployment_filter=DeploymentFilter(id={"any_": [deployment_id]}),
+            flow_run_filter=FlowRunFilter(
+                state=FlowRunFilterState(
+                    type=FlowRunFilterStateType(
+                        any_=[
+                            StateType.SCHEDULED,
+                            StateType.PENDING,
+                            StateType.RUNNING,
+                            StateType.PAUSED,
+                            StateType.CANCELLING,
+                        ]
+                    )
+                )
+            ),
+            limit=200,
+        )
+    running = {
+        number
+        for run in runs
+        if isinstance(number := (run.parameters or {}).get("number"), int)
+    }
+
+    def count(number: int, head: str) -> int:
+        with get_client(sync_client=True) as client:
+            return len(
+                client.read_flow_runs(
+                    deployment_filter=DeploymentFilter(id={"any_": [deployment_id]}),
+                    flow_run_filter=FlowRunFilter(
+                        name=FlowRunFilterName(any_=[review_run_name(number, head)])
+                    ),
+                    limit=MAX_REVIEW_TRIES,
+                )
+            )
+
+    return running, count
+
+
+def dispatch_review(deployment_id: UUID, item: dict) -> UUID:
+    number, head = item["pr_number"], item["head"]
+    with get_client(sync_client=True) as client:
+        run = client.create_flow_run_from_deployment(
+            deployment_id,
+            name=review_run_name(number, head),
+            parameters={"number": number, "catch_up": True},
+            idempotency_key=(
+                f"fastmcp-pr-review-catch-up-{number}-{head[:24]}"
+                f"-{item.get('attempt', 0)}"
+            ),
+        )
+    return run.id
 
 
 def handled(number: int) -> dict | None:
@@ -425,7 +550,7 @@ def reap(now: datetime) -> list[str]:
 
 
 @flow(name="fastmcp-triage-follow-through", timeout_seconds=900)
-def follow_through(max_dispatch: int = 3) -> dict:
+def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
     logger = get_run_logger()
     context = FlowRunContext.get()
     assert context is not None and context.flow_run is not None
@@ -455,6 +580,25 @@ def follow_through(max_dispatch: int = 3) -> dict:
         run_id = dispatch(deployment_id, pinned, item)
         started.append({**item, "flow_run_id": str(run_id)})
         logger.info("#%s %s: intake %s", item["issue_number"], item["why"], run_id)
+    with get_client(sync_client=True) as client:
+        review_id = client.read_deployment_by_name(REVIEW_DEPLOYMENT).id
+    running, tries = review_runs(review_id)
+    reviewer = reviewer_login()
+    reviews = plan_reviews(
+        unreviewed(
+            pulls,
+            lambda n: reviewed_head(github, reviewer, n),
+            datetime.now(UTC),
+        ),
+        running,
+        tries,
+        max_reviews,
+    )
+    reviewing = []
+    for item in reviews["dispatch"]:
+        run_id = dispatch_review(review_id, item)
+        reviewing.append({**item, "flow_run_id": str(run_id)})
+        logger.info("PR #%s %s: review %s", item["pr_number"], item["head"], run_id)
     summary = {
         "owed": found["owed"],
         "due": len(found["due"]),
@@ -462,6 +606,11 @@ def follow_through(max_dispatch: int = 3) -> dict:
         "waiting": [item["issue_number"] for item in found["due"][max_dispatch:]],
         "held": found["held"],
         "reaped": reaped,
+        "reviews": {
+            "started": reviewing,
+            "waiting": [i["pr_number"] for i in reviews["due"][max_reviews:]],
+            "held": reviews["held"],
+        },
     }
     with get_client(sync_client=True) as client:
         client.create_artifact(

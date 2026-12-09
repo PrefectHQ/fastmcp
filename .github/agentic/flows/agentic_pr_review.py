@@ -4,7 +4,9 @@ Intake skips PRs from maintainers, and agents open PRs as a maintainer, so most
 PRs used to land without an independent review. This flow reviews every ready
 maintainer PR at its current head and posts the result as a
 comment-only review from the reviewer App. Contributor PRs keep their review
-from the issue lane, so between the two every PR gets one. The review's marker names the head
+from the issue lane, and the hourly follow-through pass starts this flow with
+`catch_up` for any ready PR head, a contributor's included, that is still
+unreviewed an hour after it last changed. The review's marker names the head
 and base it judged, so a merge can check that the latest review covers the
 current head. A session can't post as the App, so the review is the record.
 
@@ -72,8 +74,13 @@ def skills_revision(pr: dict) -> str:
     return pr["base"]["sha"] if pr["base"].get("ref") == "main" else "main"
 
 
-def skip_reason(pr: dict) -> str | None:
-    """Why this PR gets no review right now, or None to review it."""
+def skip_reason(pr: dict, catch_up: bool = False) -> str | None:
+    """Why this PR gets no review right now, or None to review it.
+
+    `catch_up` is the hourly follow-through pass picking up a head nobody reviewed,
+    which takes contributor PRs too: the issue lane reviews those only when their
+    issue runs, and a run can fail or a gate reopen can arrive from a bot.
+    """
     if pr["state"] != "open" or pr.get("merged"):
         return "closed"
     if pr["draft"]:
@@ -84,7 +91,7 @@ def skip_reason(pr: dict) -> str | None:
         return "not based on main or a release branch"
     if pr["user"].get("type") != "User":
         return "bot author"
-    if pr.get("author_association") not in MAINTAINER_ASSOCIATIONS:
+    if not catch_up and pr.get("author_association") not in MAINTAINER_ASSOCIATIONS:
         return "contributor PR, reviewed with its issue"
     # Last, so "held" means a PR this lane would otherwise review.
     if hold_reason(pr):
@@ -136,7 +143,7 @@ def review_text(number: int, head: str, base: str, result: dict) -> str:
 
 
 @flow(name="fastmcp-pr-review", timeout_seconds=1200)
-def pr_review(number: int) -> dict:
+def pr_review(number: int, catch_up: bool = False) -> dict:
     logger = get_run_logger()
     config = review_config(Variable.get(CONFIG_VARIABLE, default={}))
     if config is None:
@@ -154,7 +161,7 @@ def pr_review(number: int) -> dict:
         ) as github:
             pr = github.request(f"repos/{REPOSITORY}/pulls/{number}")
             assert isinstance(pr, dict)
-            if why := skip_reason(pr):
+            if why := skip_reason(pr, catch_up):
                 return {"reviewed": False, "why": why}
             head, base = pr["head"]["sha"], pr["base"]["sha"]
             if reviewed_at(github, number, reviewer) == head:
