@@ -78,8 +78,10 @@ def conformance_server(_require_npx):
 @pytest.mark.timeout(180)
 def test_mcp_conformance(conformance_server):
     """Run the full MCP conformance test suite against the server."""
+    npx = shutil.which("npx")
+    assert npx is not None
     cmd = [
-        "npx",
+        npx,
         "--yes",
         f"@modelcontextprotocol/conformance@{CONFORMANCE_VERSION}",
         "server",

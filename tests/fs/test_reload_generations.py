@@ -207,6 +207,9 @@ async def test_failed_generation_does_not_restore_old_components(
         assert provider.failed_files == {}
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="symlinks require elevated privileges on Windows"
+)
 async def test_scanned_symlink_target_is_refreshed(tmp_path: Path) -> None:
     root = tmp_path / "linked_components"
     root.mkdir()
