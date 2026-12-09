@@ -1,10 +1,5 @@
 fail_fast: false
 
-# ts/ arrives as its own history over several pull requests. Its
-# formatting and spelling fixes land with the commit that wires it in,
-# which also removes this exclude.
-exclude: ^ts/
-
 repos:
   - repo: https://github.com/abravalheri/validate-pyproject
     rev: v0.24.1
