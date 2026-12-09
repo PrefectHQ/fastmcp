@@ -99,7 +99,11 @@ REVIEW_OUTCOME = re.compile(r"\*\*(Light|Standard|Heavy) · ([a-z ]+)\.\*\*")
 
 
 def previous_review(
-    github: GitHub, review: dict | None, head: str, pr_files: list[dict]
+    github: GitHub,
+    review: dict | None,
+    head: str,
+    base_sha: str,
+    pr_files: list[dict],
 ) -> dict:
     """What the last review of an older head said, and what changed since.
 
@@ -119,9 +123,16 @@ def previous_review(
             "said": summary[:4000],
         }
     }
+    if previous["previous_review"]["outcome"] not in ("findings", "no_findings"):
+        # An inconclusive or unreadable review never finished a first pass, so
+        # the next one still owes the whole PR.
+        return previous
     try:
         compared = github.request(
             f"repos/{REPOSITORY}/compare/{review['commit_id']}...{head}"
+        )
+        before = github.request(
+            f"repos/{REPOSITORY}/compare/{base_sha}...{review['commit_id']}"
         )
     except Exception:  # force-pushed away or unreadable: review the whole PR
         return previous
@@ -130,9 +141,12 @@ def previous_review(
         "diverged",
     ):
         return previous
-    # Only the PR's own files: merging or rebasing onto main also brings main's
+    # Only the PR's own files, now or at the reviewed head (a file reverted since
+    # is a change to check too): merging or rebasing onto main also brings main's
     # changes into the comparison, and those aren't this PR's to answer for.
     mine = {item["path"] for item in pr_files}
+    if isinstance(before, dict):
+        mine |= {item["filename"] for item in before.get("files") or []}
     files = [
         {
             "path": item["filename"],
@@ -204,7 +218,7 @@ def pr_review(number: int) -> dict:
             if latest and latest.get("commit_id") == head:
                 return {"reviewed": False, "why": "head already reviewed"}
             state = pr_context(github, pr)
-            state |= previous_review(github, latest, head, state["files"])
+            state |= previous_review(github, latest, head, base, state["files"])
             deadline = datetime.now(UTC) + timedelta(minutes=18)
             result, run_id = judge(
                 "pr_review",

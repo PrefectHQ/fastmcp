@@ -145,15 +145,16 @@ def test_role_is_standalone_and_its_plan_is_built():
 
 
 class Compare:
-    def __init__(self, answer: object):
-        self.answer = answer
+    def __init__(self, since: object, before: object = None):
+        self.answers = {"since": since, "before": before or {"files": []}}
         self.asked: list[str] = []
 
     def request(self, path: str) -> object:
         self.asked.append(path)
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer
+        answer = self.answers["since" if path.endswith(HEAD) else "before"]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 OLD = "c" * 40
@@ -176,25 +177,41 @@ def changed(*names: str) -> list[dict]:
 
 
 def test_a_new_head_carries_the_last_review_and_what_changed_since():
-    github = Compare({"status": "ahead", "files": changed("src/a.py", "src/main.py")})
-    found = pr_review.previous_review(github, earlier(), HEAD, [{"path": "src/a.py"}])
-    assert github.asked == [f"repos/PrefectHQ/fastmcp/compare/{OLD}...{HEAD}"]
+    github = Compare(
+        {"status": "ahead", "files": changed("src/a.py", "src/b.py", "src/main.py")},
+        {"files": changed("src/a.py", "src/b.py")},
+    )
+    found = pr_review.previous_review(
+        github, earlier(), HEAD, BASE, [{"path": "src/a.py"}]
+    )
+    assert f"repos/PrefectHQ/fastmcp/compare/{OLD}...{HEAD}" in github.asked
     assert found["previous_review"]["head_sha"] == OLD
     assert found["previous_review"]["tier"] == "heavy"
     assert found["previous_review"]["outcome"] == "findings"
     assert found["previous_review"]["said"].startswith("**Heavy · findings.**")
-    # main's own changes, brought in by a merge, aren't the PR's
-    assert [f["path"] for f in found["changed_since"]] == ["src/a.py"]
+    # src/b.py was reverted since the review: still a change to check. main's
+    # own changes, brought in by a merge, aren't the PR's.
+    assert [f["path"] for f in found["changed_since"]] == ["src/a.py", "src/b.py"]
 
 
 def test_first_review_and_same_head_carry_nothing():
     github = Compare({})
-    assert pr_review.previous_review(github, None, HEAD, []) == {}
-    assert pr_review.previous_review(github, earlier(commit=HEAD), HEAD, []) == {}
+    assert pr_review.previous_review(github, None, HEAD, BASE, []) == {}
+    assert pr_review.previous_review(github, earlier(commit=HEAD), HEAD, BASE, []) == {}
     assert github.asked == []
 
 
 @pytest.mark.parametrize("answer", [RuntimeError("404"), {"status": "behind"}])
 def test_an_uncomparable_head_gets_a_whole_review(answer):
-    found = pr_review.previous_review(Compare(answer), earlier(), HEAD, [])
+    found = pr_review.previous_review(Compare(answer), earlier(), HEAD, BASE, [])
     assert "previous_review" in found and "changed_since" not in found
+
+
+def test_an_inconclusive_review_never_narrows_the_next_one():
+    github = Compare({"status": "ahead", "files": changed("src/a.py")})
+    review = earlier("**Heavy · inconclusive.** Could not install the wheel.")
+    found = pr_review.previous_review(
+        github, review, HEAD, BASE, [{"path": "src/a.py"}]
+    )
+    assert found["previous_review"]["outcome"] == "inconclusive"
+    assert "changed_since" not in found and github.asked == []
