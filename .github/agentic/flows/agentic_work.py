@@ -7,15 +7,18 @@ They do that through the triage MCP server's `claim_work`, `report_progress` and
 `release_work` tools; this module is what those tools run, and it holds no
 credential of its own.
 
-Two collections on the fastmcp-triage.prefect.io account carry the state:
+Two collections on the fastmcp-triage.prefect.io account carry the state. The
+account can serve more than one repository, so every record names its `repo`
+and claim keys start with the repository:
 
-- `io.prefect.fastmcp.work.claim`, one record per target (rkey `issue-6627`,
-  `pr-6680`, `deploy-triage-stack`). It is the lock. A new claim is a
+- `io.prefect.triage.work.claim`, one record per target (rkey
+  `prefecthq.fastmcp:issue-6627`, `prefecthq.fastmcp:pr-6680`,
+  `prefecthq.fastmcp:deploy-triage-stack`). It is the lock. A new claim is a
   `putRecord` with `swapRecord: null`, which the PDS refuses if the record
   exists; every later change swaps on the CID it read. Each new holder bumps
   `fence`, and progress or release with an old fence is refused, so a holder
   whose lease ran out can't write over the agent that took the work after it.
-- `io.prefect.fastmcp.work.activity`, an append-only log with TID rkeys:
+- `io.prefect.triage.work.activity`, an append-only log with TID rkeys:
   claimed, progress, released and expired. The triage floor draws it, the
   `work.activity` MCP event serves it, and triage memory can index it.
 
@@ -45,8 +48,10 @@ from typing import Literal
 
 import httpx
 
-CLAIM = "io.prefect.fastmcp.work.claim"
-ACTIVITY = "io.prefect.fastmcp.work.activity"
+CLAIM = "io.prefect.triage.work.claim"
+ACTIVITY = "io.prefect.triage.work.activity"
+REPO = "PrefectHQ/fastmcp"
+REPO_KEY = REPO.lower().replace("/", ".")
 LEASE = timedelta(minutes=30)
 ACCESS_TTL = timedelta(minutes=90)  # bsky access tokens live about two hours
 
@@ -127,11 +132,11 @@ def holder_of(worker: str) -> str:
 def rkey_of(target: str) -> str:
     if not re.match(TARGET_PATTERN, target):
         raise ValueError(f"Not a work target: {target!r}")
-    return target.replace(":", "-")
+    return f"{REPO_KEY}:" + target.replace(":", "-")
 
 
 def target_of(rkey: str) -> str:
-    kind, _, rest = rkey.partition("-")
+    kind, _, rest = rkey.removeprefix(f"{REPO_KEY}:").partition("-")
     return f"{kind}:{rest}"
 
 
@@ -383,6 +388,8 @@ class Board:
         now = self.clock()
         live = []
         for _, value, cid in self.repo.records(CLAIM):
+            if value.get("repo") != REPO:
+                continue
             claim = Claim.of(value, cid)
             if claim.live(now):
                 live.append(claim)
@@ -489,7 +496,9 @@ class Board:
         subscriber starts from now.
         """
         self.claims()  # mark lapsed claims expired, so expiry shows up here
-        rows = self.repo.records(ACTIVITY, limit)
+        rows = [
+            r for r in self.repo.records(ACTIVITY, limit) if r[1].get("repo") == REPO
+        ]
         if after is None:
             return [], rows[0][0] if rows else ""
         newer = [(rkey, value) for rkey, value, _ in rows if rkey > after]
@@ -499,7 +508,11 @@ class Board:
 
     def history(self, target: str, limit: int = 10) -> list[dict]:
         rows = self.repo.records(ACTIVITY, 100)
-        mine = [_public_entry(v) for _, v, _ in rows if v.get("target") == target]
+        mine = [
+            _public_entry(v)
+            for _, v, _ in rows
+            if v.get("repo") == REPO and v.get("target") == target
+        ]
         return mine[:limit]
 
     # ---- internals ----
@@ -563,6 +576,7 @@ class Board:
     ) -> dict:
         return {
             "$type": CLAIM,
+            "repo": REPO,
             "target": target,
             "holder": holder,
             "agent": agent,
@@ -592,6 +606,7 @@ class Board:
     def _log(self, kind: str, claim_record: dict) -> None:
         entry = {
             "$type": ACTIVITY,
+            "repo": REPO,
             "kind": kind,
             "createdAt": stamp(self.clock()),
             **{
