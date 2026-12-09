@@ -344,7 +344,8 @@
                       "integrations/pydantic-ai"
                     ]
                   },
-                  "integrations/mcp-json-configuration"
+                  "integrations/mcp-json-configuration",
+                  "integrations/floo"
                 ]
               },
               {

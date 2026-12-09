@@ -1,0 +1,100 @@
+---
+title: Floo 🤝 FastMCP
+sidebarTitle: Floo
+description: Connect a FastMCP Client to Floo's remote MCP server to build and run production web apps.
+icon: rocket
+---
+
+[Floo](https://getfloo.com) is a platform that runs agents' web apps in production: hosting, Postgres, sign-in for people and agents, scheduled jobs, file storage, secrets, and logs. Floo exposes all of it through a remote MCP server, so a FastMCP `Client` can deploy and operate an app without any local Floo code.
+
+The server is hosted, so there is nothing to install or run yourself:
+
+- **URL:** `https://api.getfloo.com/mcp`
+- **Transport:** Streamable HTTP
+- **Auth:** OAuth, or an `Authorization: Bearer` header with your Floo API key
+
+See the [Floo MCP guide](https://getfloo.com/docs/guides/mcp) for the full tool list and account setup.
+
+## Prerequisites
+
+Before you begin, you will need:
+
+1. A **Floo account** and a Floo API key, stored in the `FLOO_KEY` environment variable
+2. FastMCP installed in your client project
+
+## Connect with a FastMCP Client
+
+Pass the server URL to `Client` and your API key as bearer auth. FastMCP selects the Streamable HTTP transport for the URL and sends the key in the `Authorization` header of each request:
+
+```python client.py
+import asyncio
+import os
+
+from fastmcp import Client
+from fastmcp.client.auth import BearerAuth
+
+client = Client(
+    "https://api.getfloo.com/mcp",
+    auth=BearerAuth(os.environ["FLOO_KEY"]),
+)
+
+
+async def main():
+    async with client:
+        tools = await client.list_tools()
+        print(f"Floo exposes {len(tools)} tools")
+
+        result = await client.call_tool("list_orgs", {})
+        print(result)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+The server exposes 40 tools, including `list_orgs`, `list_apps`, `create_app`, `plan_deploy`, `list_deploys`, `get_logs`, and `set_env_var`, plus sandbox tools. Call them like any other MCP tool through the client.
+
+## Connect with OAuth
+
+If you do not want to handle an API key, authenticate with OAuth instead. The first connection opens a browser-based flow, and the client caches the token for later runs:
+
+```python client.py
+import asyncio
+
+from fastmcp import Client
+
+client = Client("https://api.getfloo.com/mcp", auth="oauth")
+
+
+async def main():
+    async with client:
+        result = await client.call_tool("list_orgs", {})
+        print(result)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+## Use Floo from a stdio-only host
+
+Hosts that only launch local stdio servers can reach Floo through the [`fastmcp-remote`](/clients/fastmcp-remote) bridge, which proxies the remote server over stdio:
+
+```json
+{
+  "mcpServers": {
+    "floo": {
+      "command": "uvx",
+      "args": [
+        "fastmcp-remote",
+        "https://api.getfloo.com/mcp",
+        "--header",
+        "Authorization:${FLOO_AUTH_HEADER}"
+      ],
+      "env": {
+        "FLOO_AUTH_HEADER": "Bearer <your-floo-api-key>"
+      }
+    }
+  }
+}
+```
