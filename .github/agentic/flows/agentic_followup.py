@@ -10,8 +10,9 @@ This pass runs every hour over every item triage owes a person something on:
 
 - open issues labeled `needs:triage` (a person removing the label clears it),
 - open issues an outside contribution says it fixes, and
-- outside issues from the last 30 days that triage has no record of at all: an
-  outage or a burst hold dropped their intake, and nothing else would retry it.
+- outside issues of any age that triage has no record of at all: an outage or a
+  burst hold dropped their intake, or they predate triage, and nothing else would
+  retry them. The triage floor lists these as lost.
 
 An issue whose recorded next step says triage's reviewer found the record wrong
 also goes back through intake, once per issue revision and code revision: the
@@ -103,7 +104,6 @@ def owed(
     return issues
 
 
-UNSEEN_WINDOW = timedelta(days=30)
 # An issue event starts intake within minutes; give it an hour before retrying.
 UNSEEN_GRACE = timedelta(hours=1)
 
@@ -113,13 +113,15 @@ def unseen(
     records: Callable[[int], dict | None],
     now: datetime,
 ) -> dict[int, dict]:
-    """Recent outside issues triage never recorded, so never put in any queue."""
-    cutoff = now - UNSEEN_WINDOW
+    """Outside issues triage never recorded, so never put in any queue.
+
+    Any age: an issue older than triage, or dropped long ago, is still open and
+    still owed a next step. They wait behind every other reason to run, and the
+    pass bound drains them a few at a time.
+    """
     found = {}
     for item in pages(
-        f"repos/{REPOSITORY}/issues?state=open"
-        f"&since={cutoff.strftime('%Y-%m-%dT%H:%M:%SZ')}"
-        "&sort=created&direction=asc"
+        f"repos/{REPOSITORY}/issues?state=open&sort=created&direction=asc"
     ):
         if not isinstance(item, dict) or "pull_request" in item:
             continue
@@ -128,8 +130,7 @@ def unseen(
             continue
         age = now - datetime.fromisoformat(created.replace("Z", "+00:00"))
         if (
-            age > UNSEEN_WINDOW
-            or age < UNSEEN_GRACE
+            age < UNSEEN_GRACE
             or (item.get("user") or {}).get("type") != "User"
             or item.get("author_association") in MAINTAINER_ASSOCIATIONS
             or TRIAGE_LABEL in {label.get("name") for label in item.get("labels") or []}
