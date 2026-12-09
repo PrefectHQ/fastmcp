@@ -718,7 +718,7 @@ class TestDiscoverServers:
         cursor_config.write_text(
             '{"mcpServers": {"café": {"command": "python"}}}', encoding="cp1252"
         )
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
 
         servers = discover_servers(start_dir=tmp_path)
 
@@ -727,6 +727,24 @@ class TestDiscoverServers:
             ("project", "weather"),
             ("project", "github"),
         }
+
+    def test_non_utf8_global_cursor_config_keeps_workspace_servers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        global_config = tmp_path / ".cursor" / "mcp.json"
+        global_config.parent.mkdir()
+        global_config.write_text(
+            '{"mcpServers": {"café": {"command": "python"}}}', encoding="cp1252"
+        )
+        workspace = tmp_path / "project"
+        _write_config(workspace / ".cursor" / "mcp.json", _REMOTE_CONFIG)
+        _suppress_user_scanners(monkeypatch, tmp_path)
+
+        servers = discover_servers(start_dir=workspace)
+        assert [(s.source, s.name) for s in servers] == [
+            ("cursor", name) for name in _REMOTE_CONFIG["mcpServers"]
+        ]
+        assert resolve_name(servers[0].name, start_dir=workspace) is not None
 
     def test_combines_sources(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         # Set up project mcp.json
