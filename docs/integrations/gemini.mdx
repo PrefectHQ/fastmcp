@@ -55,6 +55,10 @@ export GEMINI_API_KEY="your-api-key"
 
 Gemini's SDK interacts directly with the MCP client session. To call the server, you'll need to instantiate a FastMCP client, enter its connection context, and pass the client session to the Gemini SDK.
 
+<Warning>
+`google-genai` releases through 3.8.0 can't convert FastMCP tools, so this example raises `AttributeError: 'bool' object has no attribute 'items'` before any request reaches Gemini. Every FastMCP tool's input schema sets `"additionalProperties": false`, and the SDK only accepts an object for that key. Google tracks the bug in [googleapis/python-genai#2393](https://github.com/googleapis/python-genai/issues/2393). The example works once a `google-genai` release includes the fix.
+</Warning>
+
 ```python {6, 10, 16}
 from pathlib import Path
 from fastmcp import Client
