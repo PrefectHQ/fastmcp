@@ -71,7 +71,7 @@ from flows.agentic_backlog import (
     open_pulls,
 )
 from flows.agentic_github import GitHub
-from flows.agentic_health import reviewed_head, reviewer_login
+from flows.agentic_health import commit_time, reviewed_head, reviewer_login
 from flows.agentic_labels import TRIAGE_LABEL
 from flows.agentic_pr_review import skip_reason
 from flows.agentic_stack_runtime import secret_sync
@@ -258,29 +258,29 @@ def plan(
     return {"owed": len(issues), "due": due, "held": held, "dispatch": due[:limit]}
 
 
-def when(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
 def unreviewed(
     pulls: list[dict],
     reviewed_head: Callable[[int], str | None],
+    committed_at: Callable[[str], datetime | None],
     now: datetime,
 ) -> list[dict]:
-    """Ready PR heads the reviewer should have reviewed by now, oldest change first."""
+    """Ready PR heads the reviewer should have reviewed by now, oldest head first.
+
+    Age comes from the head commit, not the PR's `updated_at`: comments and label
+    changes move that without a new head, which would keep postponing an overdue
+    review or pull an old backlog head back into the window.
+    """
     found = []
     for pull in pulls:
         head = (pull.get("head") or {}).get("sha")
-        changed = when(pull.get("updated_at"))
         if (
             not head
-            or changed is None
-            or not REVIEW_AFTER <= now - changed <= REVIEW_WINDOW
             or skip_reason({"merged": False, **pull}, catch_up=True)
             or reviewed_head(pull["number"]) == head
         ):
+            continue
+        changed = committed_at(head)
+        if changed is None or not REVIEW_AFTER <= now - changed <= REVIEW_WINDOW:
             continue
         found.append({"number": pull["number"], "head": head, "changed": changed})
     found.sort(key=lambda item: item["changed"])
@@ -588,6 +588,7 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
         unreviewed(
             pulls,
             lambda n: reviewed_head(github, reviewer, n),
+            lambda sha: commit_time(read, sha),
             datetime.now(UTC),
         ),
         running,

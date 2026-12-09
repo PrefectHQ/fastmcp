@@ -458,14 +458,18 @@ def test_runs_stuck_past_any_normal_wait_are_reaped() -> None:
 
 def test_unreviewed_heads_wait_an_hour_and_skip_holds_and_backlog() -> None:
     now = datetime(2026, 12, 9, 12, tzinfo=UTC)
+    ages = {}
 
     def ready(number: int, age: timedelta, **extra) -> dict:
+        head = f"{number}" * 40
+        ages[head] = now - age
         return {
-            **pull(number, 1, head=f"{number}" * 40, **extra),
+            **pull(number, 1, head=head, **extra),
             "title": f"PR {number}",
             "labels": [],
             "base": {"ref": "main"},
-            "updated_at": (now - age).isoformat(),
+            # a comment a minute ago doesn't make an old head new
+            "updated_at": (now - timedelta(minutes=1)).isoformat(),
         }
 
     pulls = [
@@ -478,7 +482,7 @@ def test_unreviewed_heads_wait_an_hour_and_skip_holds_and_backlog() -> None:
         ready(7, timedelta(hours=3), kind="Bot"),
     ]
     reviewed = {4: "4" * 40}.get
-    found = unreviewed(pulls, reviewed, now)
+    found = unreviewed(pulls, reviewed, ages.get, now)
     assert [item["number"] for item in found] == [2, 1]
 
 

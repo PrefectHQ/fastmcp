@@ -6,7 +6,7 @@ maintainer PR at its current head and posts the result as a
 comment-only review from the reviewer App. Contributor PRs keep their review
 from the issue lane, and the hourly follow-through pass starts this flow with
 `catch_up` for any ready PR head, a contributor's included, that is still
-unreviewed an hour after it last changed. The review's marker names the head
+unreviewed an hour after its latest commit. The review's marker names the head
 and base it judged, so a merge can check that the latest review covers the
 current head. A session can't post as the App, so the review is the record.
 
