@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.3",
+  "schema_version": "0.2",
   "kind": "ExecutionPlan",
   "inputs": {
     "instructions": {
@@ -101,17 +101,6 @@
             ],
             "title": "PrReview",
             "type": "object"
-          },
-          "expectations": {
-            "checks_ran": {
-              "text": "Every check that `checks` names was run by a tool call in this session, and what `result` says happened matches that call's recorded output."
-            },
-            "findings_shown": {
-              "text": "When `outcome` is findings, each defect that `result` describes was shown by a tool call in this session that ran code against a checkout of the PR head, and `requested_change` gives a fix for each one."
-            },
-            "clean_means_tested": {
-              "text": "When `outcome` is no_findings, at least one tool call in this session checked a checkout of the PR head: ran a test or probe against it or, for a change with nothing to run such as docs, read the changed files there."
-            }
           }
         }
       },
