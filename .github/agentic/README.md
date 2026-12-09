@@ -206,9 +206,10 @@ Workflows tooling, run `agentic_stack.sh register`, and update `source_sha` and 
 plan versions in both automations right away. If the alert template changed, re-run
 `agentic_stack.sh alerts`.
 
-The connected triage plan has no committed JSON, so the guard also refuses when
-`flows/agentic_triage_plan.py` or `flows/agentic_stack_plans.py` changed. Rebuild it
-with `uv run python -m flows.agentic_triage_plan --output triage.plan.json` (add
+The connected triage plan is committed as `workflows/fastmcp-triage.plan.json`, so
+the same guard covers it; a test keeps that file in step with
+`flows/agentic_triage_plan.py`. When it changed, rebuild it with
+`uv run python -m flows.agentic_triage_plan --output triage.plan.json` (add
 `--tier` only if the live runtime uses one), diff it against the active version of
 the `runtime.triage_plan` flow, validate, publish it to that flow, and update
 `runtime.triage_plan.version_id` in both automations.
