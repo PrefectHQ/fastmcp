@@ -18,6 +18,7 @@ The agent plan and App come from `fastmcp_triage_config.pr_review`
 
 from __future__ import annotations
 
+import re
 import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -77,15 +78,72 @@ def skip_reason(pr: dict) -> str | None:
     return None
 
 
-def reviewed_at(github: GitHub, number: int, reviewer: str) -> str | None:
-    """The head the reviewer's latest review on this PR judged."""
-    reviews = [
+def latest_review(github: GitHub, number: int, reviewer: str) -> dict | None:
+    """The reviewer's latest review on this PR."""
+    reviews: list[dict] = [
         review
         for review in github.pages(f"repos/{REPOSITORY}/pulls/{number}/reviews")
         if review.get("user", {}).get("login") == reviewer
     ]
-    latest = max(reviews, key=lambda review: review["id"], default=None)
+    return max(reviews, key=lambda review: review["id"], default=None)
+
+
+def reviewed_at(github: GitHub, number: int, reviewer: str) -> str | None:
+    """The head the reviewer's latest review on this PR judged."""
+    latest = latest_review(github, number, reviewer)
     return latest.get("commit_id") if latest else None
+
+
+# A head the reviewer judged, then the public part of what it said.
+REVIEW_OUTCOME = re.compile(r"\*\*(Light|Standard|Heavy) · ([a-z ]+)\.\*\*")
+
+
+def previous_review(
+    github: GitHub, review: dict | None, head: str, pr_files: list[dict]
+) -> dict:
+    """What the last review of an older head said, and what changed since.
+
+    A re-review checks the earlier findings and attacks the change, instead of
+    starting over on the whole PR and finding a fresh corner each time.
+    """
+    if not review or not review.get("commit_id") or review["commit_id"] == head:
+        return {}
+    body = review.get("body") or ""
+    found = REVIEW_OUTCOME.search(body)
+    summary = body[found.start() :] if found else body
+    previous = {
+        "previous_review": {
+            "head_sha": review["commit_id"],
+            "tier": found.group(1).lower() if found else None,
+            "outcome": found.group(2).replace(" ", "_") if found else None,
+            "said": summary[:4000],
+        }
+    }
+    try:
+        compared = github.request(
+            f"repos/{REPOSITORY}/compare/{review['commit_id']}...{head}"
+        )
+    except Exception:  # force-pushed away or unreadable: review the whole PR
+        return previous
+    if not isinstance(compared, dict) or compared.get("status") not in (
+        "ahead",
+        "diverged",
+    ):
+        return previous
+    # Only the PR's own files: merging or rebasing onto main also brings main's
+    # changes into the comparison, and those aren't this PR's to answer for.
+    mine = {item["path"] for item in pr_files}
+    files = [
+        {
+            "path": item["filename"],
+            "status": item["status"],
+            "additions": item["additions"],
+            "deletions": item["deletions"],
+        }
+        for item in compared.get("files") or []
+        if item["filename"] in mine
+    ][:MAX_FILES]
+    return {**previous, "changed_since": files}
 
 
 def pr_context(github: GitHub, pr: dict) -> dict:
@@ -142,9 +200,11 @@ def pr_review(number: int) -> dict:
             if why := skip_reason(pr):
                 return {"reviewed": False, "why": why}
             head, base = pr["head"]["sha"], pr["base"]["sha"]
-            if reviewed_at(github, number, reviewer) == head:
+            latest = latest_review(github, number, reviewer)
+            if latest and latest.get("commit_id") == head:
                 return {"reviewed": False, "why": "head already reviewed"}
             state = pr_context(github, pr)
+            state |= previous_review(github, latest, head, state["files"])
             deadline = datetime.now(UTC) + timedelta(minutes=18)
             result, run_id = judge(
                 "pr_review",
