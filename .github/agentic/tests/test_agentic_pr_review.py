@@ -260,3 +260,14 @@ def test_the_reviewers_claims_are_checked_against_its_session():
         path = WORKFLOWS / f"fastmcp-stack-{other}.plan.json"
         if path.exists():
             assert json.loads(path.read_text())["schema_version"] == "0.2"
+
+
+def test_the_worker_outlives_the_review():
+    import yaml
+
+    deployments = yaml.safe_load((WORKFLOWS.parent / "prefect.yaml").read_text())
+    job = next(d for d in deployments["deployments"] if d["name"] == "cloud-pr-review")
+    # Startup and teardown need room past the flow's own budget.
+    assert job["work_pool"]["job_variables"]["timeout"] >= (
+        pr_review.pr_review.timeout_seconds + 300
+    )
