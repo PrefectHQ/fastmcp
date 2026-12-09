@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-09T12:37:52+00:00",
- "source_commit": "97b1fa893aa680f7d1c1089607d5136efce35b91",
+ "generated_at": "2026-12-09T14:17:34+00:00",
+ "source_commit": "f5203f667fd3916d95440983f117dec881c8a450",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -448,7 +448,7 @@
    "module": "fastmcp.cli.discovery",
    "path": "fastmcp_slim/fastmcp/cli/discovery.py",
    "public": false,
-   "statements": 172,
+   "statements": 175,
    "hit": 0,
    "functions": 14,
    "functions_hit": 0,
