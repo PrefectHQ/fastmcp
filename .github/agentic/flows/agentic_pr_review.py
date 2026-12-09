@@ -9,7 +9,8 @@ and base it judged, so a merge can check that the latest review covers the
 current head. A session can't post as the App, so the review is the record.
 
 The reviewer's standards come from the PR's base, never its head: a PR can't
-rewrite the skill that judges it.
+rewrite the skill that judges it. A backport into a `release/` branch is judged by
+main's skills, since the maintenance branch may predate them.
 
 The agent plan and App come from `fastmcp_triage_config.pr_review`
 ({"plan": {"flow_id", "version_id"}, "app": {"app_id", "slug",
@@ -58,15 +59,29 @@ def review_config(config: object) -> PrReviewConfig | None:
     return PrReviewConfig.model_validate(raw) if isinstance(raw, dict) else None
 
 
+def reviewed_base(ref: str) -> bool:
+    return ref == "main" or ref.startswith("release/")
+
+
+def skills_revision(pr: dict) -> str:
+    """Where the reviewer's skills come from: the base on main, main for a backport.
+
+    Both are outside the PR, so it can't change what judges it. A release branch
+    can predate the skills, so a backport is judged by main's.
+    """
+    return pr["base"]["sha"] if pr["base"].get("ref") == "main" else "main"
+
+
 def skip_reason(pr: dict) -> str | None:
     """Why this PR gets no review right now, or None to review it."""
     if pr["state"] != "open" or pr.get("merged"):
         return "closed"
     if pr["draft"]:
         return "draft"
-    if pr["base"].get("ref") != "main":
-        # Maintenance and stacked bases may predate the reviewer's skills.
-        return "not based on main"
+    if not reviewed_base(pr["base"].get("ref") or ""):
+        # Stacked bases are reviewed when they retarget to main, and
+        # published-docs only takes copies of main.
+        return "not based on main or a release branch"
     if pr["user"].get("type") != "User":
         return "bot author"
     if pr.get("author_association") not in MAINTAINER_ASSOCIATIONS:
@@ -149,7 +164,7 @@ def pr_review(number: int) -> dict:
             result, run_id = judge(
                 "pr_review",
                 config.plan,
-                skills(base)["pr_review_instructions"],
+                skills(skills_revision(pr))["pr_review_instructions"],
                 state,
                 owner,
                 deadline,

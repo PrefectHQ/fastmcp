@@ -56,9 +56,10 @@ problem once, by name, on weekdays 8 to 5 Chicago time (night finds wait for the
 cleared problems aren't posted.
 
 `cloud-pr-review` (`flows/agentic_pr_review.py`) adversarially reviews each ready maintainer PR
-at its current head, which intake skips, and posts a comment-only review from the reviewer App
+into `main` or a `release/` branch at its current head, which intake skips, and posts a comment-only review from the reviewer App
 whose marker names the head and base it judged. Contributor PRs keep their review from the issue
-lane. The reviewer's skills load from the PR's base, so a PR can't change what judges it. The
+lane. The reviewer's skills load from the PR's base (from `main` for a backport), so a PR can't
+change what judges it. The
 `fastmcp-pr-review-on-github-pr` automation starts it; the plan and App come from
 `fastmcp_triage_config.pr_review`.
 

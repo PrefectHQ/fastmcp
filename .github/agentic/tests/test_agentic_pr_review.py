@@ -79,7 +79,15 @@ def test_config_reads_plan_and_app():
         ({"draft": True}, "draft"),
         ({"title": "[DNM] Fix teardown"}, "held"),
         ({"user": {"login": "renovate[bot]", "type": "Bot"}}, "bot author"),
-        ({"base": {"sha": BASE, "ref": "release/3.x"}}, "not based on main"),
+        ({"base": {"sha": BASE, "ref": "release/3.x"}}, None),
+        (
+            {"base": {"sha": BASE, "ref": "published-docs"}},
+            "not based on main or a release branch",
+        ),
+        (
+            {"base": {"sha": BASE, "ref": "events-sources"}},
+            "not based on main or a release branch",
+        ),
         (
             {"author_association": "CONTRIBUTOR"},
             "contributor PR, reviewed with its issue",
@@ -88,6 +96,12 @@ def test_config_reads_plan_and_app():
 )
 def test_skip_reason(changes, why):
     assert pr_review.skip_reason(pr(**changes)) == why
+
+
+def test_backports_are_judged_by_mains_skills():
+    assert pr_review.skills_revision(pr()) == BASE
+    backport = pr(base={"sha": BASE, "ref": "release/3.x"})
+    assert pr_review.skills_revision(backport) == "main"
 
 
 def test_reviewed_at_reads_the_reviewers_latest_head():

@@ -350,7 +350,7 @@ def test_unreviewed_prs_names_holds_and_missed_reviews():
         pull(8),  # pushed before the reviewer ran: backlog
         pull(9, labels=[{"name": "DNM"}]),  # a hold label is visible already
         pull(10, title="[DNM] x", author_association="CONTRIBUTOR"),  # not this lane
-        pull(11, title="[DNM] x", base={"ref": "release/3.x"}),  # not this lane
+        pull(11, title="[DNM] x", base={"ref": "release/3.x"}),  # backports too
     ]
     reviewed = {1: "sha1"}.get
     pushed = {
@@ -369,5 +369,6 @@ def test_unreviewed_prs_names_holds_and_missed_reviews():
         "pr-unreviewed:2",
         "pr-held:4",
         "pr-unreviewed:5",
+        "pr-held:11",
     ]
     assert "its title says “DNM”" in found[1]["what"]
