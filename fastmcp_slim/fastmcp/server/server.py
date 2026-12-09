@@ -1111,13 +1111,22 @@ class FastMCP(
 
                 return [tool for tool in tools if await _component_auth_allows(tool)]
 
-    async def _listed_by_auth_middleware(self, component: FastMCPComponent) -> bool:
-        """Whether every `AuthMiddleware` on this server lists `component`."""
+    async def _listed_by_auth_middleware(
+        self, component: FastMCPComponent, upto: Middleware | None = None
+    ) -> bool:
+        """Whether each `AuthMiddleware` on this server lists `component`.
+
+        With `upto`, only that middleware and the ones before it count: the
+        ones after it haven't run yet, so context they depend on may not be
+        set.
+        """
         from fastmcp.server.middleware.authorization import AuthMiddleware
 
         for mw in self.middleware:
             if isinstance(mw, AuthMiddleware) and not await mw.allows(component):
                 return False
+            if mw is upto:
+                break
         return True
 
     async def _listed_version(
@@ -1125,6 +1134,7 @@ class FastMCP(
         found: ComponentT | None,
         candidates: Callable[[], Awaitable[Sequence[ComponentT]]],
         lookup: Callable[[VersionSpec], Awaitable[ComponentT | None]],
+        upto: Middleware | None = None,
     ) -> VersionSpec | None:
         """The version to pin so a request that names none runs the listed one.
 
@@ -1141,16 +1151,20 @@ class FastMCP(
             return None
         if not any(isinstance(mw, AuthMiddleware) for mw in self.middleware):
             return None
-        if await self._listed_by_auth_middleware(found):
+        if await self._listed_by_auth_middleware(found, upto):
             return None
         listed = await _highest_available_version(
-            await candidates(), lookup, self._listed_by_auth_middleware
+            await candidates(),
+            lookup,
+            lambda component: self._listed_by_auth_middleware(component, upto),
         )
         if listed is None or listed.version is None:
             return None
         return VersionSpec(eq=listed.version)
 
-    async def _listed_tool_version(self, name: str) -> VersionSpec | None:
+    async def _listed_tool_version(
+        self, name: str, upto: Middleware | None = None
+    ) -> VersionSpec | None:
         async def candidates() -> Sequence[Tool]:
             return [
                 t for t in await self.list_tools(run_middleware=False) if t.name == name
@@ -1160,9 +1174,12 @@ class FastMCP(
             await self.get_tool(name),
             candidates,
             lambda spec: self.get_tool(name, spec),
+            upto,
         )
 
-    async def _listed_resource_version(self, uri: str) -> VersionSpec | None:
+    async def _listed_resource_version(
+        self, uri: str, upto: Middleware | None = None
+    ) -> VersionSpec | None:
         # Resolve as AuthMiddleware does: a concrete resource, else a template.
         resource = await self.get_resource(uri)
         if resource is not None:
@@ -1172,7 +1189,7 @@ class FastMCP(
                 return [r for r in listed if str(r.uri) == uri]
 
             return await self._listed_version(
-                resource, resources, lambda spec: self.get_resource(uri, spec)
+                resource, resources, lambda spec: self.get_resource(uri, spec), upto
             )
 
         async def templates() -> Sequence[ResourceTemplate]:
@@ -1183,9 +1200,12 @@ class FastMCP(
             await self.get_resource_template(uri),
             templates,
             lambda spec: self.get_resource_template(uri, spec),
+            upto,
         )
 
-    async def _listed_prompt_version(self, name: str) -> VersionSpec | None:
+    async def _listed_prompt_version(
+        self, name: str, upto: Middleware | None = None
+    ) -> VersionSpec | None:
         async def candidates() -> Sequence[Prompt]:
             listed = await self.list_prompts(run_middleware=False)
             return [p for p in listed if p.name == name]
@@ -1194,6 +1214,7 @@ class FastMCP(
             await self.get_prompt(name),
             candidates,
             lambda spec: self.get_prompt(name, spec),
+            upto,
         )
 
     async def _get_tool(

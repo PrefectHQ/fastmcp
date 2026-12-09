@@ -1383,6 +1383,113 @@ class TestAuthMiddlewareUnversionedFallback:
         finally:
             auth_context_var.reset(tok)
 
+    async def test_context_middleware_between_two_auth_middlewares(self):
+        """Each AuthMiddleware picks the version with only the checks that
+        have run so far, so a later one sees context set before it."""
+        tenant: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+            "tenant", default=None
+        )
+
+        class SetTenant(Middleware):
+            async def on_message(self, context, call_next):
+                reset = tenant.set("acme")
+                try:
+                    return await call_next(context)
+                finally:
+                    tenant.reset(reset)
+
+        def tenant_only(ctx: AuthContext) -> bool:
+            return "tenant" not in ctx.component.tags or tenant.get() == "acme"
+
+        mcp = FastMCP(
+            middleware=[
+                AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"])),
+                SetTenant(),
+                AuthMiddleware(auth=tenant_only),
+            ]
+        )
+
+        @mcp.tool(name="calc", version="1")
+        def calc_v1() -> str:
+            return "v1"
+
+        @mcp.tool(name="calc", version="2", tags={"tenant"})
+        def calc_v2() -> str:
+            return "v2"
+
+        @mcp.tool(name="calc", version="3", tags={"admin"})
+        def calc_v3() -> str:
+            return "v3"
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            async with Client(mcp) as client:
+                tools = await client.list_tools()
+                assert [t.meta["fastmcp"]["version"] for t in tools] == ["2"]
+                result = await client.call_tool("calc", {})
+                assert result.data == "v2"
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_later_auth_middleware_lowers_an_earlier_choice(self):
+        mcp = FastMCP(
+            middleware=[
+                AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"])),
+                AuthMiddleware(auth=restrict_tag("beta", scopes=["beta"])),
+            ]
+        )
+
+        @mcp.tool(name="calc", version="1")
+        def calc_v1() -> str:
+            return "v1"
+
+        @mcp.tool(name="calc", version="2", tags={"beta"})
+        def calc_v2() -> str:
+            return "v2"
+
+        @mcp.tool(name="calc", version="3", tags={"admin"})
+        def calc_v3() -> str:
+            return "v3"
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            async with Client(mcp) as client:
+                tools = await client.list_tools()
+                assert [t.meta["fastmcp"]["version"] for t in tools] == ["1"]
+                result = await client.call_tool("calc", {})
+                assert result.data == "v1"
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_resource_read_calls_check_resource_access_override(self):
+        checked: list[str] = []
+
+        class Recording(AuthMiddleware):
+            async def check_resource_access(self, context):
+                checked.append(str(context.message.uri))
+                await super().check_resource_access(context)
+
+        mcp = FastMCP(
+            middleware=[Recording(auth=restrict_tag("admin", scopes=["admin"]))]
+        )
+
+        @mcp.resource("data://info", version="1")
+        def info_v1() -> str:
+            return "v1"
+
+        @mcp.resource("data://info", version="2", tags={"admin"})
+        def info_v2() -> str:
+            return "v2"
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            async with Client(mcp) as client:
+                contents = await client.read_resource("data://info")
+                assert contents[0].text == "v1"
+        finally:
+            auth_context_var.reset(tok)
+        assert checked == ["data://info"]
+
     async def test_unversioned_prompt_render_uses_listed_version(self):
         mcp = make_restricted_tag_server()
 
