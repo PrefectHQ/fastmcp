@@ -1,6 +1,7 @@
 """Stateless stdio serves requests that arrive without a handshake (#6931)."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,17 +32,28 @@ CALL = {
 
 
 async def _first_response(script: Path) -> dict:
-    async with await anyio.open_process(
-        [sys.executable, str(script)], stderr=None
-    ) as process:
+    # A plain Popen read in a thread: Windows test loops can't spawn
+    # subprocesses through asyncio.
+    process = subprocess.Popen(
+        [sys.executable, str(script)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    try:
         assert process.stdin is not None and process.stdout is not None
-        await process.stdin.send((json.dumps(CALL) + "\n").encode())
-        buffer = b""
-        with anyio.fail_after(20):
-            while b"\n" not in buffer:
-                buffer += await process.stdout.receive()
-        process.terminate()
-    return json.loads(buffer.split(b"\n", 1)[0])
+        process.stdin.write((json.dumps(CALL) + "\n").encode())
+        process.stdin.flush()
+        with anyio.fail_after(30):
+            line = await anyio.to_thread.run_sync(
+                process.stdout.readline, abandon_on_cancel=True
+            )
+    finally:
+        process.kill()
+        process.wait()
+        for pipe in (process.stdin, process.stdout):
+            if pipe is not None:
+                pipe.close()
+    return json.loads(line)
 
 
 @pytest.mark.parametrize("stateless", [True, False])
