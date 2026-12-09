@@ -104,6 +104,15 @@ def test_backports_are_judged_by_mains_skills():
     assert pr_review.skills_revision(backport) == "main"
 
 
+def test_catch_up_reviews_contributor_prs_but_still_honors_holds():
+    contributor = pr(author_association="CONTRIBUTOR")
+    assert pr_review.skip_reason(contributor, catch_up=True) is None
+    held = pr(author_association="CONTRIBUTOR", title="[DNM] Fix teardown")
+    assert pr_review.skip_reason(held, catch_up=True) == "held"
+    bot = pr(user={"login": "renovate[bot]", "type": "Bot"})
+    assert pr_review.skip_reason(bot, catch_up=True) == "bot author"
+
+
 def test_reviewed_at_reads_the_reviewers_latest_head():
     bot = {"login": "fastmcp-triage-reviewer[bot]"}
     github = Reviews(

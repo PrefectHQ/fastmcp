@@ -346,10 +346,10 @@ def test_unreviewed_prs_names_holds_and_missed_reviews():
         pull(4, title="[DNM] Try a thing"),
         pull(5, title="Don't count draft time"),  # prose, not a hold
         pull(6, draft=True),
-        pull(7, author_association="CONTRIBUTOR"),
+        pull(7, author_association="CONTRIBUTOR"),  # contributors too
         pull(8),  # pushed before the reviewer ran: backlog
         pull(9, labels=[{"name": "DNM"}]),  # a hold label is visible already
-        pull(10, title="[DNM] x", author_association="CONTRIBUTOR"),  # not this lane
+        pull(10, title="[DNM] x", author_association="CONTRIBUTOR"),
         pull(11, title="[DNM] x", base={"ref": "release/3.x"}),  # backports too
     ]
     reviewed = {1: "sha1"}.get
@@ -369,6 +369,8 @@ def test_unreviewed_prs_names_holds_and_missed_reviews():
         "pr-unreviewed:2",
         "pr-held:4",
         "pr-unreviewed:5",
+        "pr-unreviewed:7",
+        "pr-held:10",
         "pr-held:11",
     ]
     assert "its title says “DNM”" in found[1]["what"]
