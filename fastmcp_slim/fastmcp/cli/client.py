@@ -27,12 +27,14 @@ from fastmcp.cli.discovery import DiscoveredServer, discover_servers, resolve_na
 from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.client import CallToolResult, Client
 from fastmcp.client.elicitation import ElicitResult
+from fastmcp.client.mixins.tools import _wrapped_result_schema
 from fastmcp.client.transports.base import ClientTransport
 from fastmcp.client.transports.http import StreamableHttpTransport
 from fastmcp.client.transports.sse import SSETransport
 from fastmcp.client.transports.stdio import NodeStdioTransport, StdioTransport
 from fastmcp.skills.client import SkillsClientExtension
 from fastmcp.skills.models import MCPSkill
+from fastmcp.utilities.json_schema import dereference_refs
 from fastmcp.utilities.logging import get_logger
 
 logger = get_logger("cli.client")
@@ -527,11 +529,22 @@ def parse_tool_arguments(
 # ---------------------------------------------------------------------------
 
 
-def _json_schema_type_to_str(schema: dict[str, Any]) -> str:
+def _json_schema_type_to_str(
+    schema: dict[str, Any] | bool, defs: dict[str, Any] | None = None
+) -> str:
     """Produce a short Python-style type string from a JSON-Schema fragment."""
 
+    if isinstance(schema, bool):
+        return "any"
+
+    # Recursive models keep a local $ref; read the target's type without
+    # following refs inside it.
+    ref = schema.get("$ref")
+    if defs and isinstance(ref, str) and ref.startswith("#/$defs/"):
+        return _json_schema_type_to_str(defs.get(ref.removeprefix("#/$defs/"), {}))
+
     if "anyOf" in schema:
-        parts = [_json_schema_type_to_str(s) for s in schema["anyOf"]]
+        parts = [_json_schema_type_to_str(s, defs) for s in schema["anyOf"]]
         return " | ".join(parts)
 
     schema_type = schema.get("type", "any")
@@ -561,7 +574,13 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
     sig = f"{tool.name}({', '.join(params)})"
 
     if tool.output_schema:
-        ret = _json_schema_type_to_str(tool.output_schema)
+        # Resolve refs while the root's $defs are in reach, then show the
+        # type that non-object returns carry as {"result": ...}.
+        output_schema = dereference_refs(tool.output_schema)
+        defs = output_schema.get("$defs")
+        if output_schema.get("x-fastmcp-wrap-result"):
+            output_schema = _wrapped_result_schema(output_schema)
+        ret = _json_schema_type_to_str(output_schema, defs)
         sig += f" -> {ret}"
 
     return sig
