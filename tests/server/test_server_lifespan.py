@@ -1,6 +1,7 @@
 """Tests for server_lifespan and session_lifespan behavior."""
 
 import asyncio
+import sys
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -737,3 +738,13 @@ class TestLifespanHoldingTaskGroup:
             tg.start_soon(run_and_cancel)
 
         assert events == ["teardown_complete"]
+
+
+async def test_lifespan_start_loads_what_list_requests_import():
+    """The first list request shouldn't import modules on the event loop (#6841)."""
+    mcp = FastMCP("warm")
+    assert mcp._FastMCP__state_store is None  # type: ignore[attr-defined]
+
+    async with mcp._lifespan_manager():
+        assert mcp._FastMCP__state_store is not None  # type: ignore[attr-defined]
+        assert "fastmcp.server.providers.prefab_synthesis" in sys.modules

@@ -709,6 +709,15 @@ class FastMCP(
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.name!r})"
 
+    def _warm_request_imports(self) -> None:
+        """Load the modules that list requests import lazily.
+
+        Called when the lifespan starts, before the server takes traffic, so
+        the first `tools/list` doesn't import them on the event loop.
+        """
+        self._state_store  # noqa: B018 - builds the adapter, importing key_value
+        import fastmcp.server.providers.prefab_synthesis  # noqa: F401
+
     @property
     def _state_store(self) -> PydanticAdapter[StateValue]:
         """Create the session-state adapter only when state is first used."""
