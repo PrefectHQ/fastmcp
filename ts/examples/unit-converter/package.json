@@ -6,9 +6,9 @@
   },
   "dependencies": {
     "fastmcp-ts": "file:../..",
-    "zod": "^4.3.6"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
-    "tsx": "^4.0.0"
+    "tsx": "^4.23.15"
   }
 }
