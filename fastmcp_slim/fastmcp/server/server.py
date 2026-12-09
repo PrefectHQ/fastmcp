@@ -11,6 +11,7 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
+    Mapping,
     Sequence,
 )
 from contextlib import (
@@ -187,6 +188,19 @@ def _version_request_meta(
     return {"fastmcp": {"version": version_value}}
 
 
+def _message_version(
+    meta: Mapping[str, Any] | None, default: VersionSpec | None
+) -> VersionSpec | None:
+    """The version a request carries after middleware, else `default`.
+
+    Middleware may pin a version on a request that named none (see
+    `AuthMiddleware`), so the core path reads it back from the message.
+    """
+    from fastmcp.server.middleware.authorization import _requested_version
+
+    return _requested_version(meta) or default
+
+
 # The MCP SDK warns "Tool X not listed, no validation will be performed"
 # for every call addressed by hashed backend name, since that address is
 # an identity rather than a listed tool name. This fires even when
@@ -207,12 +221,14 @@ ComponentT = TypeVar("ComponentT", bound=FastMCPComponent)
 async def _highest_available_version(
     candidates: Sequence[FastMCPComponent],
     lookup: Callable[[VersionSpec], Awaitable[ComponentT | None]],
+    accept: Callable[[ComponentT], Awaitable[bool]] | None = None,
 ) -> ComponentT | None:
     """Look up each candidate version, highest first, until one is returned.
 
     Each version goes through `lookup`, the same path an explicit version
     request takes, so transforms, `get_*` overrides, and auth decide the
     fallback exactly as they would decide a direct request for that version.
+    When `accept` is given, a version it rejects is passed over too.
     Unversioned candidates are skipped: they have no lower version to fall
     back to.
     """
@@ -222,7 +238,7 @@ async def _highest_available_version(
             continue
         tried.add(candidate.version)
         found = await lookup(VersionSpec(eq=candidate.version))
-        if found is not None:
+        if found is not None and (accept is None or await accept(found)):
             return found
     return None
 
@@ -1095,6 +1111,112 @@ class FastMCP(
 
                 return [tool for tool in tools if await _component_auth_allows(tool)]
 
+    async def _listed_by_auth_middleware(
+        self, component: FastMCPComponent, upto: Middleware | None = None
+    ) -> bool:
+        """Whether each `AuthMiddleware` on this server lists `component`.
+
+        With `upto`, only that middleware and the ones before it count: the
+        ones after it haven't run yet, so context they depend on may not be
+        set.
+        """
+        from fastmcp.server.middleware.authorization import AuthMiddleware
+
+        for mw in self.middleware:
+            if isinstance(mw, AuthMiddleware) and not await mw.allows(component):
+                return False
+            if mw is upto:
+                break
+        return True
+
+    async def _listed_version(
+        self,
+        found: ComponentT | None,
+        candidates: Callable[[], Awaitable[Sequence[ComponentT]]],
+        lookup: Callable[[VersionSpec], Awaitable[ComponentT | None]],
+        upto: Middleware | None = None,
+    ) -> VersionSpec | None:
+        """The version to pin so a request that names none runs the listed one.
+
+        A request without a version resolves to the highest version, but
+        `AuthMiddleware` lists the highest version the caller may use. When it
+        hides `found`, return the version it lists instead, so every
+        middleware checks, and the core path runs, that one version. Returns
+        None when there is nothing to change, including when no version is
+        listed: the request is then refused as before.
+        """
+        from fastmcp.server.middleware.authorization import AuthMiddleware
+
+        if found is None or found.version is None:
+            return None
+        if not any(isinstance(mw, AuthMiddleware) for mw in self.middleware):
+            return None
+        if await self._listed_by_auth_middleware(found, upto):
+            return None
+        listed = await _highest_available_version(
+            await candidates(),
+            lookup,
+            lambda component: self._listed_by_auth_middleware(component, upto),
+        )
+        if listed is None or listed.version is None:
+            return None
+        return VersionSpec(eq=listed.version)
+
+    async def _listed_tool_version(
+        self, name: str, upto: Middleware | None = None
+    ) -> VersionSpec | None:
+        async def candidates() -> Sequence[Tool]:
+            return [
+                t for t in await self.list_tools(run_middleware=False) if t.name == name
+            ]
+
+        return await self._listed_version(
+            await self.get_tool(name),
+            candidates,
+            lambda spec: self.get_tool(name, spec),
+            upto,
+        )
+
+    async def _listed_resource_version(
+        self, uri: str, upto: Middleware | None = None
+    ) -> VersionSpec | None:
+        # Resolve as AuthMiddleware does: a concrete resource, else a template.
+        resource = await self.get_resource(uri)
+        if resource is not None:
+
+            async def resources() -> Sequence[Resource]:
+                listed = await self.list_resources(run_middleware=False)
+                return [r for r in listed if str(r.uri) == uri]
+
+            return await self._listed_version(
+                resource, resources, lambda spec: self.get_resource(uri, spec), upto
+            )
+
+        async def templates() -> Sequence[ResourceTemplate]:
+            listed = await self.list_resource_templates(run_middleware=False)
+            return [t for t in listed if t.matches(uri) is not None]
+
+        return await self._listed_version(
+            await self.get_resource_template(uri),
+            templates,
+            lambda spec: self.get_resource_template(uri, spec),
+            upto,
+        )
+
+    async def _listed_prompt_version(
+        self, name: str, upto: Middleware | None = None
+    ) -> VersionSpec | None:
+        async def candidates() -> Sequence[Prompt]:
+            listed = await self.list_prompts(run_middleware=False)
+            return [p for p in listed if p.name == name]
+
+        return await self._listed_version(
+            await self.get_prompt(name),
+            candidates,
+            lambda spec: self.get_prompt(name, spec),
+            upto,
+        )
+
     async def _get_tool(
         self, name: str, version: VersionSpec | None = None
     ) -> Tool | None:
@@ -1728,7 +1850,7 @@ class FastMCP(
                             lambda context: self.call_tool(
                                 context.message.name,
                                 context.message.arguments or {},
-                                version=version,
+                                version=_message_version(context.message.meta, version),
                                 run_middleware=False,
                             )
                         ),
@@ -1890,7 +2012,7 @@ class FastMCP(
                     context=mw_context,
                     call_next=lambda context: self.read_resource(
                         str(context.message.uri),
-                        version=version,
+                        version=_message_version(context.message.meta, version),
                         run_middleware=False,
                     ),
                 )
@@ -2073,7 +2195,7 @@ class FastMCP(
                     call_next=lambda context: self.render_prompt(
                         context.message.name,
                         context.message.arguments,
-                        version=version,
+                        version=_message_version(context.message.meta, version),
                         run_middleware=False,
                     ),
                 )
