@@ -482,7 +482,8 @@ The SDK client capabilities are included only when the corresponding handler or 
 - `toolChoice: 'required'` → `{ functionCallingConfig: { mode: 'ANY' } }`; `'none'` → omits `tools` entirely
 - `functionCalls` in response → `stopReason: 'toolUse'` with `ToolUseContent[]`
 - `finishReason: 'MAX_TOKENS'` → `stopReason: 'maxTokens'`
-- Default model: `gemini-2.0-flash`
+- Replayed `tool_use` blocks send the `skip_thought_signature_validator` placeholder as `thoughtSignature` — Gemini 3 rejects `functionCall` parts without one
+- Default model: `gemini-3.8-flash`
 
 Provider SDKs are optional peer dependencies (`@anthropic-ai/sdk >=0.39`, `openai >=4`, `@google/genai >=0.7`). Adapters import their SDK types with `import type` so no runtime error occurs if a peer is absent.
 
