@@ -67,6 +67,18 @@ class TestPrincipalHelpers:
         with as_principal(token):
             assert current_principal() == principal_string(token)
 
+    def test_subjectless_tokens_of_one_client_are_distinct_principals(self):
+        token_a = SDKAccessToken(token="token-a", client_id="client-1", scopes=[])
+        token_b = SDKAccessToken(token="token-b", client_id="client-1", scopes=[])
+        with as_principal(token_a):
+            principal_a = current_principal()
+        with as_principal(token_b):
+            principal_b = current_principal()
+
+        assert principal_a is not None and principal_b is not None
+        assert principal_a != principal_b
+        assert "token-a" not in principal_a
+
 
 class TestStorageKey:
     def test_principal_is_the_isolation_wall(self):
