@@ -22,31 +22,28 @@ import json
 import subprocess
 import sys
 
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 REPO = "PrefectHQ/fastmcp"
 PACKAGES = {"fastmcp", "fastmcp-slim"}
 
 
-def gh(path: str) -> object:
-    out = subprocess.run(
-        ["gh", "api", path], check=True, capture_output=True, text=True
-    ).stdout
-    return json.loads(out)
-
-
 def advisories(state: str) -> list[dict]:
-    found: list[dict] = []
-    page = 1
-    while True:
-        batch = gh(
-            f"repos/{REPO}/security-advisories?state={state}&per_page=100&page={page}"
-        )
-        assert isinstance(batch, list)
-        found.extend(batch)
-        if len(batch) < 100:
-            return found
-        page += 1
+    # This endpoint pages with cursors in the Link header, which --paginate follows.
+    out = subprocess.run(
+        [
+            "gh",
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{REPO}/security-advisories?state={state}&per_page=100",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return [advisory for page in json.loads(out) for advisory in page]
 
 
 def can_see_unpublished() -> bool:
@@ -85,15 +82,20 @@ def patched_by(advisory: dict, release: Version) -> bool:
         patched = (vuln.get("patched_versions") or "").strip()
         if not patched:
             continue
-        for part in patched.split(","):
+        try:
+            fixed = Version(patched)
+        except InvalidVersion:
+            # A range such as ">= 4.2.8, < 4.3": evaluate it as written.
             try:
-                fixed = Version(part.strip().lstrip("<>=!~ "))
-            except InvalidVersion:
-                continue
-            # A fix on another line (say 3.4.13 for a 4.2 release) says nothing
-            # about this one, so only compare within the same minor line.
-            if fixed.release[:2] == release.release[:2] and release >= fixed:
-                return True
+                if release in SpecifierSet(patched.replace(" ", "")):
+                    return True
+            except InvalidSpecifier:
+                pass
+            continue
+        # A fix on another line (say 3.4.13 for a 4.2 release) says nothing
+        # about this one, so a bare version only counts within its minor line.
+        if fixed.release[:2] == release.release[:2] and release >= fixed:
+            return True
     return False
 
 
@@ -103,14 +105,16 @@ def main() -> None:
     args = parser.parse_args()
     release = Version(args.version.removeprefix("v"))
 
-    waiting = advisories("triage") + advisories("draft")
-    if not waiting and not can_see_unpublished():
+    # Collaborators on a single advisory see that one and nothing else, so a
+    # non-empty list doesn't prove the token sees the whole inbox either.
+    if not can_see_unpublished():
         print(
-            "This token cannot see unpublished advisories, so an empty list means "
-            "nothing. Run this with a maintainer's credentials.",
+            "This token can't be confirmed to see every unpublished advisory, so "
+            "its counts would mean nothing. Run this with a maintainer's `gh` login.",
             file=sys.stderr,
         )
         sys.exit(2)
+    waiting = advisories("triage") + advisories("draft")
 
     now = dt.datetime.now(dt.UTC)
     triage = [a for a in waiting if a["state"] == "triage"]
