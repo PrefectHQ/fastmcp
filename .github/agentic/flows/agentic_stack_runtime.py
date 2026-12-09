@@ -309,6 +309,16 @@ def with_related(projected: dict, issue: dict) -> dict:
     return {**projected, "related": found}
 
 
+def run_key(owner: UUID, key: str, parameters: dict) -> str:
+    """Idempotency key for one agent run: one per owner, key and inputs.
+
+    The owner is the flow run that asks. Without it a failed agent run is
+    returned again to every later caller with the same inputs, so a PR review
+    that hit a transient model error could never be retried on that head.
+    """
+    return f"{key}-{digest(parameters)}-{owner}"
+
+
 def judge(
     role: str,
     plan: AgentPlan,
@@ -363,8 +373,8 @@ def judge(
                 continue
             run_id = str(candidate_id)
             candidate_run = api("GET", f"/flow_runs/{run_id}")
-            reused = candidate_run.get("idempotency_key") != key + "-" + digest(
-                parameters
+            reused = candidate_run.get("idempotency_key") != run_key(
+                owner, key, parameters
             )
             admission = {
                 "role": role,
@@ -397,7 +407,7 @@ def judge(
         {
             "name": key,
             "parameters": parameters,
-            "idempotency_key": key + "-" + digest(parameters),
+            "idempotency_key": run_key(owner, key, parameters),
         },
     )
     run_id = created["id"]

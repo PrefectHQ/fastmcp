@@ -531,6 +531,42 @@ def memory_note(role: str, models: dict) -> str:
     return DIGEST_MEMORY_NOTE if role in STANDALONE_ROLES else MEMORY_NOTE
 
 
+# Conditions Prefect Cloud checks on a role's output against the tool calls in the
+# agent's session before releasing it (verified outcomes, plan schema 0.3). The
+# reviewer's prompt already says "run what you claim"; these make that a check
+# rather than a promise. A violation retries the attempt with the reason; one that
+# can't be settled fails the run, and follow-through retries the review.
+EXPECTATIONS: dict[str, dict[str, str]] = {
+    "pr_review": {
+        "checks_ran": (
+            "Every check that `checks` names was run by a tool call in this "
+            "session, and what `result` says happened matches that call's "
+            "recorded output."
+        ),
+        "findings_shown": (
+            "When `outcome` is findings, each defect that `result` describes was "
+            "shown by a tool call in this session that ran code against a checkout "
+            "of the PR head, and `requested_change` gives a fix for each one."
+        ),
+        "clean_means_tested": (
+            "When `outcome` is no_findings, at least one tool call in this "
+            "session checked a checkout of the PR head: ran a test or probe "
+            "against it or, for a change with nothing to run such as docs, read "
+            "the changed files there."
+        ),
+    },
+}
+
+
+def output_port(role: str, output: type[BaseModel]) -> dict:
+    port: dict = {"schema": output.model_json_schema()}
+    if role in EXPECTATIONS:
+        port["expectations"] = {
+            key: {"text": text} for key, text in EXPECTATIONS[role].items()
+        }
+    return port
+
+
 def build_plans(directory: Path, tier: str | None = None) -> dict[str, dict]:
     models = tier_models(
         json.loads((directory / "stack-models.json").read_text()), tier
@@ -540,7 +576,7 @@ def build_plans(directory: Path, tier: str | None = None) -> dict[str, dict]:
         model_role = MODEL_ROLES.get(role, role)
         preamble = "" if role in STANDALONE_ROLES else COMMON + "\n"
         result[role] = {
-            "schema_version": "0.2",
+            "schema_version": "0.3" if role in EXPECTATIONS else "0.2",
             "kind": "ExecutionPlan",
             "inputs": {
                 name: {"schema": {"type": "object"}, "required": True}
@@ -560,7 +596,7 @@ def build_plans(directory: Path, tier: str | None = None) -> dict[str, dict]:
                         name: {"schema": {"type": "object"}}
                         for name in ("instructions", "context")
                     },
-                    "outputs": {"result": {"schema": output.model_json_schema()}},
+                    "outputs": {"result": output_port(role, output)},
                     **memory_tools(role, models),
                     "orchestration": {
                         "output_selection": "exactly_one",

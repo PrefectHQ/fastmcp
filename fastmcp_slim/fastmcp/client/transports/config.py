@@ -1,6 +1,7 @@
 import contextlib
+import copy
 from collections.abc import AsyncGenerator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 from mcp import ClientSession
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
@@ -132,6 +133,17 @@ class MCPConfigTransport(ClientTransport):
         if len(self.config.mcpServers) == 1:
             return self.transport.get_session_id()
         return None
+
+    def _for_new_client(self) -> Self:
+        """A single-server config gives a clone its own copy of the server's
+        transport, so the clone keeps its own session id. A composite has no
+        per-session state on this object and stays shared."""
+        if len(self.config.mcpServers) != 1:
+            return self
+        clone = copy.copy(self)
+        clone.transport = self.transport._for_new_client()
+        clone._transports = [clone.transport]
+        return clone
 
     @contextlib.asynccontextmanager
     async def connect_session(

@@ -350,7 +350,10 @@ def unreviewed_prs(
     pushed_at: Callable[[int, str], datetime | None],
     now: datetime,
 ) -> list[Problem]:
-    """Ready maintainer PRs the triage reviewer is skipping or never got to.
+    """Ready PRs the triage reviewer is skipping or never got to.
+
+    Follow-through starts a review on an unreviewed head after an hour, so one
+    still unreviewed here failed that too.
 
     The reviewer skips a PR its author holds back (a hold label, or DNM or [DRAFT]
     in the title or description) without a word on GitHub. Say which PRs those
@@ -359,7 +362,7 @@ def unreviewed_prs(
     problems = []
     for pull in pulls:
         number, head = pull["number"], (pull.get("head") or {}).get("sha")
-        why = skip_reason({"state": "open", "labels": [], **pull})
+        why = skip_reason({"state": "open", "labels": [], **pull}, catch_up=True)
         if why not in (None, "held") or not head or reviewed_head(number) == head:
             continue
         pushed = pushed_at(number, head)
