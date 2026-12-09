@@ -214,7 +214,9 @@ def review_text(number: int, head: str, base: str, result: dict) -> str:
     return format_review(number, head, base, summary, result["checks"])
 
 
-@flow(name="fastmcp-pr-review", timeout_seconds=1200)
+# Prefect Cloud holds the review while it checks the expectations on it, which
+# can add minutes to the usual five.
+@flow(name="fastmcp-pr-review", timeout_seconds=2400)
 def pr_review(number: int, catch_up: bool = False) -> dict:
     logger = get_run_logger()
     config = review_config(Variable.get(CONFIG_VARIABLE, default={}))
@@ -241,7 +243,7 @@ def pr_review(number: int, catch_up: bool = False) -> dict:
                 return {"reviewed": False, "why": "head already reviewed"}
             state = pr_context(github, pr)
             state |= previous_review(github, latest, head, base, state["files"])
-            deadline = datetime.now(UTC) + timedelta(minutes=18)
+            deadline = datetime.now(UTC) + timedelta(minutes=38)
             result, run_id = judge(
                 "pr_review",
                 config.plan,
