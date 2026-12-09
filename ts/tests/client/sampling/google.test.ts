@@ -68,12 +68,12 @@ describe('GoogleSamplingAdapter', () => {
       expect((mock._generateContentStream.mock.calls[0][0] as { model: string }).model).toBe('gemini-1.5-pro')
     })
 
-    it('defaults to gemini-2.0-flash when no hint is provided', async () => {
+    it('defaults to gemini-3.8-flash when no hint is provided', async () => {
       const mock = makeMockClient([makeChunk()])
       const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
 
       await adapter.asHandler()(makeParams())
-      expect((mock._generateContentStream.mock.calls[0][0] as { model: string }).model).toBe('gemini-2.0-flash')
+      expect((mock._generateContentStream.mock.calls[0][0] as { model: string }).model).toBe('gemini-3.8-flash')
     })
 
     it('maps stopSequences → config.stopSequences', async () => {
@@ -165,6 +165,24 @@ describe('GoogleSamplingAdapter', () => {
         contents: Array<{ parts: Array<{ functionCall?: { name: string; args: unknown } }> }>
       }
       expect(call.contents[0].parts[0].functionCall).toMatchObject({ name: 'search', args: { q: 'hi' } })
+    })
+
+    it('sends a thought signature with replayed functionCall parts', async () => {
+      const mock = makeMockClient([makeChunk()])
+      const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
+
+      await adapter.asHandler()(makeParams({
+        messages: [{
+          role: 'assistant',
+          content: { type: 'tool_use', id: 'tu1', name: 'search', input: { q: 'hi' } },
+        }],
+      }))
+
+      const call = mock._generateContentStream.mock.calls[0][0] as {
+        contents: Array<{ parts: Array<{ thoughtSignature?: string }> }>
+      }
+      // `thoughtSignature` is a base64 bytes field on the wire
+      expect(atob(call.contents[0].parts[0].thoughtSignature ?? '')).toBe('skip_thought_signature_validator')
     })
 
     it('converts tool_result → functionResponse, resolving name from prior tool_use', async () => {
