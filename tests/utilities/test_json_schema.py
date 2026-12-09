@@ -472,6 +472,161 @@ class TestDereferenceRefs:
         for variant in result["properties"][name]["anyOf"]:
             assert variant["required"] == ["kind"]
 
+    def test_resolves_refs_inside_sibling_keywords(self):
+        """$ref pointers inside sibling keywords must be inlined before $defs is removed."""
+        schema = {
+            "$defs": {
+                "Base": {"type": "object", "properties": {"id": {"type": "string"}}},
+                "Tag": {"type": "string", "enum": ["a", "b"]},
+                "Extra": {"type": "object", "required": ["id"]},
+            },
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": "#/$defs/Base",
+                    "additionalProperties": {"$ref": "#/$defs/Tag"},
+                    "allOf": [{"$ref": "#/$defs/Extra", "description": "must have id"}],
+                }
+            },
+        }
+        result = dereference_refs(schema)
+
+        assert "$defs" not in result
+        assert result["properties"]["item"] == {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "additionalProperties": {"type": "string", "enum": ["a", "b"]},
+            "allOf": [
+                {
+                    "type": "object",
+                    "required": ["id"],
+                    "description": "must have id",
+                }
+            ],
+        }
+
+    def test_resolves_same_def_reused_in_sibling_keyword(self):
+        """A sibling referencing the same acyclic $defs entry is a DAG, not a cycle."""
+        schema = {
+            "$defs": {
+                "Box": {"type": "object", "properties": {"id": {"type": "string"}}},
+            },
+            "type": "object",
+            "properties": {
+                "root": {
+                    "$ref": "#/$defs/Box",
+                    "additionalProperties": {"$ref": "#/$defs/Box"},
+                }
+            },
+        }
+        result = dereference_refs(schema)
+
+        assert "$defs" not in result
+        assert result["properties"]["root"] == {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "additionalProperties": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}},
+            },
+        }
+
+    def test_resolves_boolean_schema_ref_inside_sibling_keyword(self):
+        """A $ref inside a sibling keyword pointing to a boolean schema is inlined."""
+        schema = {
+            "$defs": {
+                "Base": {"type": "object", "properties": {"id": {"type": "string"}}},
+                "DisallowExtra": False,
+            },
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": "#/$defs/Base",
+                    "additionalProperties": {"$ref": "#/$defs/DisallowExtra"},
+                }
+            },
+        }
+        result = dereference_refs(schema)
+
+        assert "$defs" not in result
+        assert result["properties"]["item"]["additionalProperties"] is False
+
+    def test_circular_ref_inside_sibling_falls_back_to_keeping_defs(self):
+        """A cycle through a sibling $ref falls back instead of leaving dangling refs."""
+        schema = {
+            "$defs": {
+                "Base": {"type": "object", "properties": {"id": {"type": "string"}}},
+                "Node": {
+                    "$ref": "#/$defs/Base",
+                    "additionalProperties": {"$ref": "#/$defs/Node"},
+                },
+            },
+            "type": "object",
+            "properties": {"root": {"$ref": "#/$defs/Node"}},
+        }
+        result = dereference_refs(schema)
+
+        assert result == schema
+
+    def test_preserves_nested_siblings_under_definitions(self):
+        """Nested sibling keywords under Draft-07 #/definitions/ pointers are preserved."""
+        schema = {
+            "definitions": {
+                "Country": {"type": "string", "enum": ["US", "UK"]},
+                "Address": {
+                    "type": "object",
+                    "properties": {
+                        "country": {
+                            "$ref": "#/definitions/Country",
+                            "default": "US",
+                            "description": "ISO country code",
+                        }
+                    },
+                },
+            },
+            "type": "object",
+            "properties": {"home": {"$ref": "#/definitions/Address"}},
+        }
+        result = dereference_refs(schema)
+
+        assert result["properties"]["home"] == {
+            "type": "object",
+            "properties": {
+                "country": {
+                    "type": "string",
+                    "enum": ["US", "UK"],
+                    "default": "US",
+                    "description": "ISO country code",
+                }
+            },
+        }
+
+    def test_preserves_literal_ref_inside_ref_sibling_default(self):
+        """A literal $ref inside a default sibling on a $ref node is kept untouched."""
+        literal = {"$ref": "#/$defs/Tag"}
+        schema = {
+            "$defs": {
+                "Base": {"type": "object"},
+                "Tag": {"type": "string"},
+            },
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": "#/$defs/Base",
+                    "default": literal,
+                    "additionalProperties": {"$ref": "#/$defs/Tag"},
+                }
+            },
+        }
+        result = dereference_refs(schema)
+
+        assert "$defs" not in result
+        assert result["properties"]["item"] == {
+            "type": "object",
+            "default": literal,
+            "additionalProperties": {"type": "string"},
+        }
+
 
 class TestCompressSchema:
     """Tests for the compress_schema function."""

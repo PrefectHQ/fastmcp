@@ -324,9 +324,9 @@ def _needs_ref_merge(schema: dict[str, Any]) -> bool:
         if isinstance(node, dict):
             if "$ref" in node:
                 ref = node["$ref"]
-                # The merge only traverses referenced definitions under $defs.
-                # Other pointers retain their previous shared literal values.
-                # jsonref also normalizes these characters before URI lookup.
+                # Non-$defs pointers, pointers with whitespace characters that
+                # jsonref normalizes, and $ref nodes with siblings need the
+                # merge pass.
                 if (
                     not isinstance(ref, str)
                     or not ref.startswith("#/$defs/")
@@ -528,6 +528,41 @@ def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         return resolve_root_ref(schema)
 
 
+def _inline_sibling_refs(
+    node: Any,
+    schema: dict[str, Any],
+    visited: set[str],
+) -> Any:
+    """Resolve local `$ref` pointers inside restored sibling keywords.
+
+    `jsonref` drops sibling keywords on `$ref` nodes before resolving them,
+    so restoring raw siblings from the original schema would reintroduce
+    unresolved `$ref` pointers after `$defs` is removed.
+    """
+    if isinstance(node, dict):
+        if "$ref" in node:
+            ref = node["$ref"]
+            if isinstance(ref, str) and ref.startswith("#"):
+                if ref in visited:
+                    raise _CannotInline(f"Circular reference in sibling: {ref}")
+                target = _resolve_local_ref(schema, ref)
+                resolved = _inline_sibling_refs(target, schema, visited | {ref})
+                siblings = {k: v for k, v in node.items() if k not in ("$ref", "$defs")}
+                if siblings:
+                    if not isinstance(resolved, dict):
+                        raise _CannotInline(
+                            f"Cannot merge siblings into non-object ref target: {ref}"
+                        )
+                    merged = dict(resolved)
+                    merged.update(_inline_sibling_refs(siblings, schema, visited))
+                    return merged
+                return resolved
+        return {k: _inline_sibling_refs(v, schema, visited) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_inline_sibling_refs(item, schema, visited) for item in node]
+    return node
+
+
 def _merge_ref_siblings(
     original: Any,
     dereferenced: Any,
@@ -560,11 +595,7 @@ def _merge_ref_siblings(
 
             # Process the definition jsonref inlined here for its nested siblings.
             # Prevent infinite recursion on circular references.
-            if (
-                isinstance(ref, str)
-                and ref.startswith("#/$defs/")
-                and ref not in visited
-            ):
+            if isinstance(ref, str) and ref.startswith("#") and ref not in visited:
                 dereferenced = _merge_ref_siblings(
                     _resolve_local_ref(schema, ref),
                     dereferenced,
@@ -573,9 +604,10 @@ def _merge_ref_siblings(
                 )
 
             if siblings:
-                # Merge local siblings, which take precedence
+                # Merge local siblings (with any nested $refs resolved),
+                # which take precedence over the referenced definition.
                 merged = dict(dereferenced)
-                merged.update(siblings)
+                merged.update(_inline_sibling_refs(siblings, schema, visited))
                 return merged
             return dereferenced
 
