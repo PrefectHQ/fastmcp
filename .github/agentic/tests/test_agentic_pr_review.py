@@ -156,3 +156,85 @@ def test_role_is_standalone_and_its_plan_is_built():
     assert "pull/NUMBER/head" in node["objective"]
     skills = json.loads((WORKFLOWS / "stack-skills.json").read_text())
     assert ".agents/skills/adversarial-review/SKILL.md" in skills["roles"]["pr_review"]
+
+
+class Compare:
+    def __init__(self, since: object, before: object = None):
+        self.answers = {"since": since, "before": before or {"files": []}}
+        self.asked: list[str] = []
+
+    def request(self, path: str) -> object:
+        self.asked.append(path)
+        answer = self.answers["since" if path.endswith(HEAD) else "before"]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+OLD = "c" * 40
+
+
+def earlier(body: str = "", commit: str = OLD) -> dict:
+    marker = f"<!-- fastmcp-triage-review:v1 pr:7 head:{commit} base:{BASE} -->"
+    return {
+        "id": 3,
+        "commit_id": commit,
+        "body": marker + "\n\n" + (body or "**Heavy · findings.** Broke teardown."),
+    }
+
+
+def changed(*names: str) -> list[dict]:
+    return [
+        {"filename": n, "status": "modified", "additions": 1, "deletions": 0}
+        for n in names
+    ]
+
+
+def test_a_new_head_carries_the_last_review_and_what_changed_since():
+    github = Compare(
+        {"status": "ahead", "files": changed("src/a.py", "src/b.py", "src/main.py")},
+        {"files": changed("src/a.py", "src/b.py")},
+    )
+    found = pr_review.previous_review(
+        github, earlier(), HEAD, BASE, [{"path": "src/a.py"}]
+    )
+    assert f"repos/PrefectHQ/fastmcp/compare/{OLD}...{HEAD}" in github.asked
+    assert found["previous_review"]["head_sha"] == OLD
+    assert found["previous_review"]["tier"] == "heavy"
+    assert found["previous_review"]["outcome"] == "findings"
+    assert found["previous_review"]["said"].startswith("**Heavy · findings.**")
+    # src/b.py was reverted since the review: still a change to check. main's
+    # own changes, brought in by a merge, aren't the PR's.
+    assert [f["path"] for f in found["changed_since"]] == ["src/a.py", "src/b.py"]
+
+
+def test_first_review_and_same_head_carry_nothing():
+    github = Compare({})
+    assert pr_review.previous_review(github, None, HEAD, BASE, []) == {}
+    assert pr_review.previous_review(github, earlier(commit=HEAD), HEAD, BASE, []) == {}
+    assert github.asked == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        RuntimeError("404"),
+        {"status": "behind"},
+        # a force-push that dropped a reviewed fix: GitHub diffs from the merge
+        # base, so the list would show only what was kept
+        {"status": "diverged", "files": changed("docs/a.mdx")},
+    ],
+)
+def test_an_uncomparable_head_gets_a_whole_review(answer):
+    found = pr_review.previous_review(Compare(answer), earlier(), HEAD, BASE, [])
+    assert "previous_review" in found and "changed_since" not in found
+
+
+def test_an_inconclusive_review_never_narrows_the_next_one():
+    github = Compare({"status": "ahead", "files": changed("src/a.py")})
+    review = earlier("**Heavy · inconclusive.** Could not install the wheel.")
+    found = pr_review.previous_review(
+        github, review, HEAD, BASE, [{"path": "src/a.py"}]
+    )
+    assert found["previous_review"]["outcome"] == "inconclusive"
+    assert "changed_since" not in found and github.asked == []
