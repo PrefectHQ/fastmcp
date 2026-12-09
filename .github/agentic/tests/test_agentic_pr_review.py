@@ -201,7 +201,16 @@ def test_first_review_and_same_head_carry_nothing():
     assert github.asked == []
 
 
-@pytest.mark.parametrize("answer", [RuntimeError("404"), {"status": "behind"}])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        RuntimeError("404"),
+        {"status": "behind"},
+        # a force-push that dropped a reviewed fix: GitHub diffs from the merge
+        # base, so the list would show only what was kept
+        {"status": "diverged", "files": changed("docs/a.mdx")},
+    ],
+)
 def test_an_uncomparable_head_gets_a_whole_review(answer):
     found = pr_review.previous_review(Compare(answer), earlier(), HEAD, BASE, [])
     assert "previous_review" in found and "changed_since" not in found

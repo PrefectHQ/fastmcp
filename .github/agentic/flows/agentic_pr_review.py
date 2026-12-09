@@ -136,10 +136,10 @@ def previous_review(
         )
     except Exception:  # force-pushed away or unreadable: review the whole PR
         return previous
-    if not isinstance(compared, dict) or compared.get("status") not in (
-        "ahead",
-        "diverged",
-    ):
+    # Only a head built on the reviewed one: GitHub compares a diverged pair (a
+    # rebase or force-push) from their merge base, so a fix dropped since the
+    # review would be missing from the list. Those get a whole review.
+    if not isinstance(compared, dict) or compared.get("status") != "ahead":
         return previous
     # Only the PR's own files, now or at the reviewed head (a file reverted since
     # is a change to check too): merging or rebasing onto main also brings main's
