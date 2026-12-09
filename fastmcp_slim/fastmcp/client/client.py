@@ -877,6 +877,7 @@ class Client(
             ```
         """
         new_client = copy.copy(self)
+        new_client.transport = cast(ClientTransportT, self.transport._for_new_client())
 
         # Always reset session state so cloned clients start disconnected and do not
         # share lifecycle state with the original instance.

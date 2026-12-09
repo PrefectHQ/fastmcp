@@ -221,6 +221,14 @@ class ClientTransport(abc.ABC):
         """Get the session ID for this transport, if available."""
         return None
 
+    def _for_new_client(self) -> "ClientTransport":
+        """The transport a `Client.new()` clone uses.
+
+        Transports that keep per-session state return a copy without it, so a
+        clone doesn't report or overwrite the original's state.
+        """
+        return self
+
     def _set_auth(self, auth: httpx2.Auth | Literal["oauth"] | str | None):
         if auth is not None:
             raise ValueError("This transport does not support auth")

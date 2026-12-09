@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import ssl
 from collections.abc import AsyncGenerator
 from typing import Any, Literal, cast
@@ -244,6 +245,12 @@ class StreamableHttpTransport(ClientTransport):
 
     def get_session_id(self) -> str | None:
         return self._session_id
+
+    def _for_new_client(self) -> StreamableHttpTransport:
+        """A copy with no session id: each client keeps the id of its own session."""
+        clone = copy.copy(self)
+        clone._session_id = None
+        return clone
 
     async def close(self):
         # Reset the captured session id

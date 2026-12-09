@@ -192,6 +192,23 @@ async def test_session_id_callback(streamable_http_server: ASGIServer):
         assert session_id is not None
 
 
+async def test_new_client_reports_its_own_session_id(
+    streamable_http_server: ASGIServer,
+):
+    """A `Client.new()` clone connected alongside the original keeps its own
+    session id (#7094)."""
+    a = Client(transport=streamable_http_server.transport(), mode="legacy")
+    b = a.new()
+    async with a, b:
+        await a.ping()
+        await b.ping()
+        await a.ping()
+        a_id = a.transport.get_session_id()
+        b_id = b.transport.get_session_id()
+    assert a_id is not None and b_id is not None
+    assert a_id != b_id
+
+
 @pytest.mark.parametrize("streamable_http_server", [True, False], indirect=True)
 async def test_greet_with_progress_tool(streamable_http_server: ASGIServer):
     """Test calling the greet tool."""
