@@ -34,6 +34,12 @@ function pruneTitle(schema: Record<string, unknown>): Record<string, unknown> {
 // Message translation
 // ---------------------------------------------------------------------------
 
+// Gemini 3 models reject a replayed functionCall part that has no thought
+// signature. MCP tool_use blocks don't carry one, so send the documented
+// placeholder that skips validation (base64, as `thoughtSignature` is bytes).
+// https://ai.google.dev/gemini-api/docs/thought-signatures
+const SKIP_THOUGHT_SIGNATURE = btoa('skip_thought_signature_validator')
+
 function toGeminiRole(role: 'user' | 'assistant'): 'user' | 'model' {
   return role === 'assistant' ? 'model' : 'user'
 }
@@ -62,7 +68,10 @@ function toGeminiContents(
       } else if (block.type === 'image') {
         return [{ inlineData: { data: block.data, mimeType: block.mimeType } }]
       } else if (block.type === 'tool_use') {
-        return [{ functionCall: { name: block.name, args: block.input } }]
+        return [{
+          functionCall: { name: block.name, args: block.input },
+          thoughtSignature: SKIP_THOUGHT_SIGNATURE,
+        }]
       } else if (block.type === 'tool_result') {
         const name = toolNameById.get(block.toolUseId) ?? block.toolUseId
         const text = block.content
@@ -142,7 +151,7 @@ export class GoogleSamplingAdapter implements SamplingAdapter {
       const model = resolveModel(
         params.modelPreferences,
         this._options.modelSelector,
-        this._options.defaultModel ?? 'gemini-2.0-flash',
+        this._options.defaultModel ?? 'gemini-3.8-flash',
       )
 
       const toolNameById = buildToolNameMap(params.messages)
