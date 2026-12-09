@@ -4,7 +4,7 @@ GitHub posts each issue, PR, comment, review, release and workflow run event
 here, and a Prefect Cloud automation posts each triage flow run's state
 changes to /prefect. The
 receiver checks GitHub's signature, turns the event into the same
-`io.prefect.fastmcp.floor.event` record the triage-floor-feed Action writes
+`io.prefect.triage.floor.event` record the triage-floor-feed Action writes
 (using that script's own `to_event`), and writes it to the PDS straight away.
 Viewers get it over Jetstream about a second after the event, instead of after
 an Actions runner boots.

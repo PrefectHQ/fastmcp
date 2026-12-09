@@ -31,6 +31,7 @@ from triage_floor_feed import (  # noqa: E402
     GATE_LABEL,
     NSID,
     REPO,
+    REPO_KEY,
     gh,
     parse_time,
     session,
@@ -387,7 +388,7 @@ def put_queue(pds: str, did: str, token: str, record: dict, current: dict | None
     body = {
         "repo": did,
         "collection": f"{NSID}.queue",
-        "rkey": "self",
+        "rkey": REPO_KEY,
         "record": record,
         "validate": False,
     }
@@ -425,7 +426,7 @@ def main() -> int:
         xrpc_get(
             pds,
             "com.atproto.repo.getRecord",
-            {"repo": did, "collection": f"{NSID}.queue", "rkey": "self"},
+            {"repo": did, "collection": f"{NSID}.queue", "rkey": REPO_KEY},
         )
         if pds and did
         else None
