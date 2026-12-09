@@ -6,7 +6,7 @@ import contextlib
 import copy
 import ssl
 from collections.abc import AsyncGenerator
-from typing import Any, Literal, cast
+from typing import Any, Literal, Self, cast
 
 import httpx2
 from mcp import ClientSession
@@ -246,7 +246,7 @@ class StreamableHttpTransport(ClientTransport):
     def get_session_id(self) -> str | None:
         return self._session_id
 
-    def _for_new_client(self) -> StreamableHttpTransport:
+    def _for_new_client(self) -> Self:
         """A copy with no session id: each client keeps the id of its own session."""
         clone = copy.copy(self)
         clone._session_id = None

@@ -2,7 +2,7 @@ import abc
 import contextlib
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, Self, TypeVar
 
 import httpx2
 import mcp_types
@@ -221,7 +221,7 @@ class ClientTransport(abc.ABC):
         """Get the session ID for this transport, if available."""
         return None
 
-    def _for_new_client(self) -> "ClientTransport":
+    def _for_new_client(self) -> Self:
         """The transport a `Client.new()` clone uses.
 
         Transports that keep per-session state return a copy without it, so a
