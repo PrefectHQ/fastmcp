@@ -6,6 +6,32 @@ project (Prefect is not a FastMCP dependency). Cloud workers fetch an immutable
 
 ## What runs
 
+| Job | Starts on | Uses a model | Writes to GitHub |
+|---|---|---|---|
+| `cloud-triage-intake` and `cloud-stack-batch` | an issue or ready PR event from someone without write access | yes (assess, reproduce, triage review) | area and `needs:triage` labels, review-app comments |
+| `cloud-pr-review` | each new head of a ready maintainer PR | yes | a comment-only review naming the head it judged |
+| `cloud-triage-follow-through` | hourly | no | nothing; it restarts intake and reviews that were dropped |
+| `cloud-triage-health` | hourly | no | nothing; Slack on weekdays |
+| `cloud-triage-digest` | 8am Chicago, plus a check every three hours | yes | nothing; Slack |
+| `cloud-triage-audit` | 7am Chicago | yes | nothing; Slack |
+| `cloud-triage-sweep` | Mondays, and daily for closes | no | closes items a maintainer labeled `sweep:close` |
+| `cloud-triage-memory-sync` | every 30 minutes | no | nothing; the search index |
+
+The GitHub Actions side is separate: the issue-link gate (`require-issue-link.yml`) closes
+outside PRs without an assigned issue and reopens them on assignment, the type labelers label
+new items, `approve-contributor-ci.yml` approves fork CI that doesn't touch `.github/`, and
+`triage-floor-feed.yml` publishes the floor.
+
+### Where every open item stands
+
+`scripts/triage_floor_queue.py` puts every open issue and PR in exactly one group that says who
+acts next, and the triage floor shows those groups with how long each item has waited. That list
+is the state of triage; the jobs above exist to move items out of it. Groups owned by triage are
+drained without a person: `repair` and `not-assessed` by follow-through re-running intake, `lost`
+(no record at all) by follow-through's backfill, and `pr-unreviewed` by follow-through starting
+the reviewer. Groups owned by a maintainer or contributor wait on that person, and the health
+check and digest say which have waited too long.
+
 Two event automations (`fastmcp-triage-on-github-issue` and `-pr`) start
 `cloud-triage-intake` when an issue changes or a ready PR that references an issue
 changes. Intake collects bounded GitHub evidence and hands a batch to
@@ -142,25 +168,15 @@ Identical verification specs reuse the retained execution.
 
 ## Public review delivery
 
-Every selected contribution still needs fresh head/baseline verification and independent
-review. Public feedback carries an explicit `no_findings`, `findings` or `inconclusive`
-outcome and stable finding identities. Under the existing per-PR claim, delivery compares
-the latest review from the configured bot with that fresh outcome, only when intact. Equivalent
-feedback is retained as `unchanged_feedback` in `review_delivery.skipped`, with the newly
-verified revisions and a separate `previous_review` receipt at its original revisions;
-it is never counted as a newly published or current-revision GitHub review. Suppression
-still runs the evidence freshness guard. Added, resolved or materially changed findings
-produce new feedback, including changes at the same code revision. Finding ids must be
-reused for the same defect and changed when impact or the required correction changes;
-severity changes are also significant. Wording and verification transcripts are not
-feedback identities. The body hash only detects edits to previously published feedback.
-
-Legacy reviews and older pinned plans lack semantic identities and cannot authorize
-suppression; they may produce one initial structured review after deployment. Edited,
-dismissed or inconclusive reviews also cannot authorize suppression. Accepted POSTs with
-lost responses still reconcile by exact revision and body. The stored plan schema and
-objective are updated together here; publishing the plan and deploying the new source
-remain separate steps. No live workflow changes follow from this patch.
+Every public review comes from a fresh check of the PR's current head and base, and carries an
+outcome: `no_findings`, `findings` or `inconclusive`. Each finding has a stable id that stays the
+same while the defect does and changes when its impact or the fix it needs changes. Before
+posting, delivery compares the new review with the reviewer's latest one on that PR. When nothing
+changed (same findings, same outcome), it posts nothing and records the skip with the revisions
+it checked; the earlier review stays the record. A new, fixed or changed finding, or a new
+severity, posts a new review, even on the same head. Wording doesn't count as a change. Older
+reviews without finding ids, and edited, dismissed or inconclusive reviews, never justify a skip,
+and a post whose response was lost is matched afterwards by head and body.
 
 ## Deploy
 
