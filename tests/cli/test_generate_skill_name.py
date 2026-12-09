@@ -27,6 +27,8 @@ from fastmcp.skills import Skill
         ("a" * 70, "a" * 60 + "-cli"),
         ("a" * 59 + "-weather", "a" * 59 + "-cli"),
         ("weather", "weather-cli"),
+        ("weather.py:mcp", "mcp-cli"),
+        (r"C:\myapp\weather.py:mcp", "mcp-cli"),
     ],
 )
 def test_generated_skill_name_is_valid(server_spec: str, expected_name: str) -> None:

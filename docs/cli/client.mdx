@@ -21,6 +21,12 @@ fastmcp list server.py
 fastmcp list weather  # name-based resolution
 ```
 
+A Python file is searched for a server named `mcp`, `server`, or `app`. To use a different server object, name it after a colon:
+
+```bash
+fastmcp list server.py:my_server
+```
+
 When you need the full JSON Schema for a tool's inputs or outputs — for understanding nested objects, enum constraints, or complex types — opt in with `--input-schema` or `--output-schema`:
 
 ```bash
@@ -72,6 +78,7 @@ fastmcp list server.py --json
 
 ```bash
 fastmcp call server.py greet name=World
+fastmcp call server.py:my_server greet name=World
 fastmcp call http://localhost:8000/mcp search query=hello limit=5
 ```
 
@@ -159,12 +166,14 @@ When the watch ends, on Ctrl-C or after `--count` events, it prints the cursor i
 
 - **Claude Desktop** (`claude-desktop`) — `claude_desktop_config.json`
 - **Claude Code** (`claude-code`) — `~/.claude.json` and `./.mcp.json`; local-scoped entries override shared project entries, which override user entries
-- **Cursor** (`cursor`) — `.cursor/mcp.json` (walks up from current directory)
+- **Cursor** (`cursor`) — `~/.cursor/mcp.json` merged with the nearest workspace `.cursor/mcp.json` (walks up from the current directory); workspace entries override same-name global entries
 - **Gemini CLI** (`gemini`) — `~/.gemini/settings.json` and `.gemini/settings.json` in the current directory
 - **Goose** (`goose`) — `~/.config/goose/config.yaml`
 - **Project** (`project`) — `./mcp.json` in the current directory
 
 Goose discovery includes enabled `stdio` and `streamable_http` extensions, as well as legacy `sse` entries. Streamable HTTP extensions retain their configured `headers` when resolved by name.
+
+If a Cursor or project `mcp.json` isn't valid UTF-8, discovery warns and continues checking other sources. Save the file as UTF-8 to include its servers.
 
 ```bash
 fastmcp discover

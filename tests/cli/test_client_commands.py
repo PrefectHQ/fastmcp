@@ -369,6 +369,19 @@ class TestFormatToolSignature:
         )
         assert format_tool_signature(tool) == "my_tool(q: str) -> dict"
 
+    def test_wrapped_output_schema_shows_result_type(self):
+        tool = self._make_tool(
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "result": {"type": "array", "items": {"type": "integer"}}
+                },
+                "required": ["result"],
+                "x-fastmcp-wrap-result": True,
+            },
+        )
+        assert format_tool_signature(tool) == "my_tool() -> list"
+
     def test_anyof_type(self):
         tool = self._make_tool(
             properties={"value": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
@@ -401,6 +414,35 @@ class TestResolveServerSpec:
         assert isinstance(result, StdioTransport)
         assert result.command == "fastmcp"
         assert result.args == ["run", str(py_file.resolve()), "--no-banner"]
+
+    def test_python_file_with_server_object(self, tmp_path: Path):
+        py_file = tmp_path / "server.py"
+        py_file.write_text("# empty")
+        result = resolve_server_spec(f"{py_file}:weather")
+        assert isinstance(result, StdioTransport)
+        assert result.command == "fastmcp"
+        assert result.args == ["run", f"{py_file.resolve()}:weather", "--no-banner"]
+
+    def test_relative_python_file_with_server_object(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        (tmp_path / "server.py").write_text("# empty")
+        monkeypatch.chdir(tmp_path)
+        result = resolve_server_spec("server.py:weather")
+        assert isinstance(result, StdioTransport)
+        assert result.args == [
+            "run",
+            f"{(tmp_path / 'server.py').resolve()}:weather",
+            "--no-banner",
+        ]
+
+    def test_source_qualified_name_still_resolves_by_name(self):
+        sentinel = "http://localhost:9000/mcp"
+        with patch.object(
+            client_module, "resolve_name", return_value=sentinel
+        ) as resolve:
+            assert resolve_server_spec("cursor:weather") == sentinel
+        resolve.assert_called_once_with("cursor:weather")
 
     def test_js_file_builds_client_without_deprecation_warning(self, tmp_path: Path):
         js_file = tmp_path / "server.js"
@@ -781,6 +823,10 @@ class Dog(BaseModel):
     good: bool = True
 
 
+class Node(BaseModel):
+    children: list["Node"] = []
+
+
 def _build_test_server() -> FastMCP:
     """Create a minimal FastMCP server for integration tests."""
     server = FastMCP("TestServer")
@@ -854,6 +900,65 @@ class TestListCommandCLI:
         captured = capsys.readouterr()
         assert "greet" in captured.out
         assert "add" in captured.out
+
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_list_shows_return_type_of_wrapped_results(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        await list_command("fake://server")
+        captured = capsys.readouterr()
+        assert "greet(name: str) -> str" in captured.out
+        assert "add(a: int, b: int) -> int" in captured.out
+
+    async def test_list_wrapped_results_with_refs_and_boolean_schemas(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        class Item(BaseModel):
+            sku: str
+
+        server = FastMCP("RefServer", dereference_schemas=False)
+
+        @server.tool
+        def find(sku: str) -> Item | None:
+            return Item(sku=sku)
+
+        @server.tool(
+            output_schema={
+                "type": "object",
+                "properties": {"result": {"anyOf": [True, {"type": "null"}]}},
+                "x-fastmcp-wrap-result": True,
+            }
+        )
+        def anything() -> Any:
+            return None
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server")
+
+        captured = capsys.readouterr()
+        assert "find(sku: str) -> dict | None" in captured.out
+        assert "anything() -> any | None" in captured.out
+
+    @pytest.mark.parametrize("dereference_schemas", [True, False])
+    async def test_list_wrapped_recursive_model_return(
+        self, dereference_schemas: bool, capsys: pytest.CaptureFixture[str]
+    ):
+        server = FastMCP("TreeServer", dereference_schemas=dereference_schemas)
+
+        @server.tool
+        def tree() -> Node | None:
+            return Node()
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server")
+
+        assert "tree() -> dict | None" in capsys.readouterr().out
 
     @pytest.mark.usefixtures("_patch_client")
     async def test_list_json(self, capsys: pytest.CaptureFixture[str]):

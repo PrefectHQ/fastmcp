@@ -17,7 +17,7 @@ import pydantic_core
 from mcp import MCPError
 from rich.console import Console
 
-from fastmcp.cli.client import _build_client, resolve_server_spec
+from fastmcp.cli.client import _build_client, _split_file_object, resolve_server_spec
 from fastmcp.client.auth.bearer import BearerAuth
 from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.transports.base import ClientTransport
@@ -1027,6 +1027,10 @@ def _derive_server_name(server_spec: str) -> str:
     if server_spec.startswith(("http://", "https://")):
         parsed = urlparse(server_spec)
         return parsed.hostname or "server"
+
+    # file.py:object — use the object name, as on any platform
+    if file_object := _split_file_object(server_spec):
+        return file_object[1]
 
     # File path — use stem
     if server_spec.endswith((".py", ".js", ".json")):
