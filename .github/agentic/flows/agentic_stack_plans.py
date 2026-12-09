@@ -195,8 +195,10 @@ class PrReview(BaseModel):
 
     @model_validator(mode="after")
     def public_text(self) -> PrReview:
-        if self.outcome != "findings" and self.requested_change.strip():
-            raise ValueError("Only a review with findings can request a change")
+        # An inconclusive review may say what would let it finish, such as a
+        # rebase; only a clean review has nothing to ask.
+        if self.outcome == "no_findings" and self.requested_change.strip():
+            raise ValueError("A review without findings can't request a change")
         if self.outcome == "findings" and not self.requested_change.strip():
             raise ValueError("A review with findings must say what to change")
         text = "\n".join(

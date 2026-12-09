@@ -156,6 +156,15 @@ def test_public_text_rules(changes):
         PrReview.model_validate(result(**changes))
 
 
+def test_inconclusive_review_can_say_what_would_settle_it():
+    review = PrReview.model_validate(
+        result(outcome="inconclusive", requested_change="Rebase on main.")
+    )
+    assert "Rebase on main." in pr_review.review_text(
+        1, HEAD, HEAD, review.model_dump()
+    )
+
+
 def test_role_is_standalone_and_its_plan_is_built():
     assert OUTPUTS["pr_review"] is PrReview
     assert "pr_review" in STANDALONE_ROLES
