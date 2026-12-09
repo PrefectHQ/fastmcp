@@ -1,0 +1,449 @@
+"""Publish where fastmcp's open work is stuck, for the live triage floor.
+
+Every open issue and PR goes into exactly one group. Each group says who acts
+next and what they need to do, and each item carries how long it has been in
+that group. The floor shows the groups as they are, so it can point at the
+items that are stuck instead of at an average.
+
+An issue's group comes from its triage next-step record (the Prefect artifact
+`fastmcp-triage-next-<n>`); a PR's group comes from its author, labels and the
+triage reviewer's latest review. An open issue with no record and no
+`needs:triage` label lands in "no next step recorded", which is itself a
+problem the floor shows.
+
+Only numbers, group names and timestamps are published: never the text of a
+next-step record or a review.
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from datetime import UTC, datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from triage_floor_feed import (  # noqa: E402
+    GATE_LABEL,
+    NSID,
+    REPO,
+    REPO_KEY,
+    gh,
+    parse_time,
+    session,
+    snapshot,
+    xrpc,
+    xrpc_get,
+)
+
+PREFECT_API = (
+    "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab"
+    "/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581"  # prefect-technologies/fastmcp-oss
+)
+MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
+TRIAGE_REVIEWER = "fastmcp-triage-reviewer[bot]"
+REVIEW_MARK = re.compile(r"<!-- fastmcp-triage-review:v1 pr:\d+ head:([a-f0-9]{40}) ")
+REVIEW_OUTCOME = re.compile(r'"outcome":\s*"([a-z_]+)"')
+
+# Who acts next. "follows" groups wait on another open item and are shown last.
+OWNERS = ("maintainer", "triage", "contributor", "follows")
+
+# id: (owner, what the group holds, what has to happen)
+GROUPS = {
+    "gate-assign": (
+        "maintainer",
+        "contributor fixes closed by the issue-link gate",
+        "assign the author so the PR reopens, or decline it",
+    ),
+    "decision": (
+        "maintainer",
+        "questions only a maintainer can answer",
+        "answer the question on the issue",
+    ),
+    "reproduced": (
+        "maintainer",
+        "reproduced bugs nobody is fixing",
+        "write the fix or ask for one",
+    ),
+    "pr-clean": (
+        "maintainer",
+        "outside PRs the triage reviewer passed",
+        "merge or close",
+    ),
+    "pr-inconclusive": (
+        "maintainer",
+        "outside PRs the triage reviewer couldn't settle",
+        "read the PR and decide",
+    ),
+    "pr-answered": (
+        "maintainer",
+        "outside PRs where the author answered review",
+        "look at the new push or reply",
+    ),
+    "fix-pr-closed": (
+        "maintainer",
+        "issues whose fix PR is closed",
+        "reopen the PR, fix it here, or close the issue",
+    ),
+    "own-prs": (
+        "maintainer",
+        "maintainers' own open PRs",
+        "finish, merge or close",
+    ),
+    "own-issues": (
+        "maintainer",
+        "maintainers' own open issues",
+        "work them or close them",
+    ),
+    "bot-prs": ("maintainer", "bot PRs", "merge or close"),
+    "other": (
+        "maintainer",
+        "issues with a next step the floor does not sort",
+        "read the issue's next step",
+    ),
+    "lost": (
+        "maintainer",
+        "open issues with no next step recorded",
+        "run triage on them or close them",
+    ),
+    "repair": (
+        "triage",
+        "triage records the reviewer sent back for repair",
+        "triage re-runs them",
+    ),
+    "not-assessed": (
+        "triage",
+        "issues triage has not assessed yet",
+        "triage assesses them",
+    ),
+    "pr-unreviewed": (
+        "triage",
+        "outside PRs with no triage review on their latest commit",
+        "the triage reviewer reviews them",
+    ),
+    "pr-findings": (
+        "contributor",
+        "outside PRs waiting on the author after review",
+        "the author pushes a fix or replies",
+    ),
+    "assigned": (
+        "contributor",
+        "issues assigned to a contributor",
+        "the contributor opens or finishes a PR",
+    ),
+    "drafts": (
+        "contributor",
+        "outside draft PRs",
+        "the author marks them ready",
+    ),
+    "gated": (
+        "contributor",
+        "PRs missing an issue link",
+        "the author links an issue",
+    ),
+    "has-pr": (
+        "follows",
+        "issues with an open fix PR",
+        "they close when their PR lands",
+    ),
+}
+
+
+def issue_group(line: str, open_prs: set[int]) -> str:
+    """The group for an issue from its next-step line."""
+    if "is gate-closed: assign" in line:
+        return "gate-assign"
+    if line.startswith("Reviewer found the triage record needs repair") or (
+        line.startswith("Reviewer recommends a fix, but reproduction")
+    ):
+        return "repair"
+    if line.startswith("Assigned work requires coordination"):
+        return "assigned"
+    if line.startswith("reproduced:"):
+        return "reproduced"
+    if re.match(r"(Should|Will you|close\?)", line):
+        return "decision"
+    if line.startswith(("review PR", "review the linked contribution")) or (
+        line.startswith("For issue #") and " PR #" in line
+    ):
+        refs = {int(m) for m in re.findall(r"#(\d+)", line)}
+        if refs & open_prs or line.startswith("review the linked contribution"):
+            return "has-pr"
+        return "fix-pr-closed"
+    return "other"
+
+
+def triage_review(reviews: list[dict], head: str) -> str | None:
+    """Outcome of the triage reviewer's latest review of this head, if any."""
+    for review in reversed(reviews):
+        if (review.get("user") or {}).get("login") != TRIAGE_REVIEWER:
+            continue
+        body = review.get("body") or ""
+        mark = REVIEW_MARK.search(body)
+        if not mark or mark.group(1) != head:
+            continue
+        outcome = REVIEW_OUTCOME.search(body)
+        return outcome.group(1) if outcome else "findings"
+    return None
+
+
+def pr_group(row: dict, detail: dict | None) -> tuple[str, str | None]:
+    """The group for an open PR, and when its current wait began if known."""
+    if GATE_LABEL in row["labels"]:
+        return "gated", None
+    if row["bot"]:
+        return "bot-prs", None
+    if row["as"] in MAINTAINERS:
+        return "own-prs", None
+    if row["draft"]:
+        return "drafts", None
+    if not detail:
+        return "pr-unreviewed", None
+    outcome = detail.get("review")
+    if outcome is None:
+        return "pr-unreviewed", detail.get("pushed")
+    if outcome == "no_findings":
+        return "pr-clean", detail.get("reviewed")
+    if outcome == "inconclusive":
+        return "pr-inconclusive", detail.get("reviewed")
+    # findings: the author's move until they reply or push
+    replied = detail.get("author_last")
+    if replied and replied > (detail.get("reviewed") or ""):
+        return "pr-answered", replied
+    return "pr-findings", detail.get("reviewed")
+
+
+def pr_detail(number: int, author: str) -> dict:
+    pull = gh(f"repos/{REPO}/pulls/{number}")
+    head = pull["head"]["sha"]
+    reviews = gh(f"repos/{REPO}/pulls/{number}/reviews?per_page=100", paginate=True)
+    # the author answers with a push, a conversation comment, an inline reply
+    # on a review thread, or a review of their own
+    comments = gh(f"repos/{REPO}/issues/{number}/comments?per_page=100", paginate=True)
+    comments += gh(f"repos/{REPO}/pulls/{number}/comments?per_page=100", paginate=True)
+    commit = gh(f"repos/{REPO}/commits/{head}")
+    pushed = commit["commit"]["committer"]["date"]
+    reviewed = next(
+        (
+            r["submitted_at"]
+            for r in reversed(reviews)
+            if (r.get("user") or {}).get("login") == TRIAGE_REVIEWER
+        ),
+        None,
+    )
+    author_last = max(
+        [
+            c["created_at"]
+            for c in comments
+            if (c.get("user") or {}).get("login") == author
+        ]
+        + [
+            r["submitted_at"]
+            for r in reviews
+            if (r.get("user") or {}).get("login") == author and r.get("submitted_at")
+        ]
+        + [pushed]
+    )
+    return {
+        "review": triage_review(reviews, head),
+        "reviewed": reviewed,
+        "pushed": pushed,
+        "author_last": author_last,
+    }
+
+
+def prefect(path: str, body: dict) -> list[dict]:
+    request = urllib.request.Request(
+        f"{PREFECT_API}/{path}",
+        data=json.dumps(body).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {os.environ.get('PREFECT_API_KEY', '')}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"Prefect {path} failed with HTTP {exc.code}") from None
+
+
+def next_steps() -> dict[int, dict]:
+    """Every issue's latest next-step record: {number: {line, at}}."""
+    out: dict[int, dict] = {}
+    offset = 0
+    while True:
+        page = prefect(
+            "artifacts/latest/filter",
+            {
+                "artifacts": {"type": {"any_": ["fastmcp-triage-next"]}},
+                "limit": 200,
+                "offset": offset,
+            },
+        )
+        for artifact in page:
+            number = artifact["key"].rsplit("-", 1)[-1]
+            data = artifact.get("data")
+            if number.isdigit() and isinstance(data, dict) and data.get("line"):
+                out[int(number)] = {"line": data["line"], "at": data.get("at")}
+        if len(page) < 200:
+            return out
+        offset += 200
+
+
+def classify(
+    open_items: list[dict],
+    steps: dict[int, dict],
+    details: dict[int, dict],
+) -> dict[int, tuple[str, str | None]]:
+    """{number: (group, wait start or None)} for every open item."""
+    open_prs = {row["n"] for row in open_items if row["pr"]}
+    out: dict[int, tuple[str, str | None]] = {}
+    for row in open_items:
+        n = row["n"]
+        if row["pr"]:
+            out[n] = pr_group(row, details.get(n))
+        elif n in steps:
+            out[n] = (issue_group(steps[n]["line"], open_prs), steps[n].get("at"))
+        elif "needs:triage" in row["labels"]:
+            out[n] = ("not-assessed", None)
+        elif row["as"] in MAINTAINERS:
+            out[n] = ("own-issues", None)
+        else:
+            out[n] = ("lost", None)
+    return out
+
+
+def stamp(value: str | None) -> str | None:
+    if not value:
+        return None
+    return parse_time(value).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def queue_record(
+    open_items: list[dict],
+    groups: dict[int, tuple[str, str | None]],
+    previous: dict | None,
+    now: datetime,
+) -> dict:
+    """The published record. An item keeps its `since` while its group holds."""
+    before: dict[int, tuple[str, str]] = {}
+    for group in (previous or {}).get("groups", []):
+        for item in group.get("items", []):
+            before[item["n"]] = (group["id"], item["since"])
+    rows = {row["n"]: row for row in open_items}
+    by_group: dict[str, list[dict]] = {gid: [] for gid in GROUPS}
+    for n, (gid, start) in groups.items():
+        row = rows[n]
+        kept = before.get(n)
+        if kept and kept[0] == gid:
+            since = kept[1]
+        else:
+            since = stamp(start) or stamp(row["updated"]) or stamp(row["created"])
+            # a wait can't start before the item existed
+            since = max(since, stamp(row["created"]))  # type: ignore[type-var]
+        by_group[gid].append({"n": n, "since": since})
+    out = []
+    for gid, items in by_group.items():
+        if not items:
+            continue
+        items.sort(key=lambda i: i["since"])
+        owner, label, action = GROUPS[gid]
+        out.append(
+            {
+                "id": gid,
+                "owner": owner,
+                "label": label,
+                "action": action,
+                "items": items,
+            }
+        )
+
+    def weight(group: dict) -> float:
+        # days waiting, summed over the group's items with each item capped at
+        # 30 days, so a big group of recent items can outrank a few ancient ones
+        if group["owner"] == "follows":
+            return -1
+        return sum(
+            min(30.0, (now - parse_time(i["since"])).total_seconds() / 86400)
+            for i in group["items"]
+        )
+
+    out.sort(key=weight, reverse=True)
+    return {
+        "$type": f"{NSID}.queue",
+        "repo": REPO,
+        "open": len(open_items),
+        "groups": out,
+        "updatedAt": now.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+    }
+
+
+def put_queue(pds: str, did: str, token: str, record: dict, current: dict | None):
+    body = {
+        "repo": did,
+        "collection": f"{NSID}.queue",
+        "rkey": REPO_KEY,
+        "record": record,
+        "validate": False,
+    }
+    if current:
+        body["swapRecord"] = current["cid"]
+    xrpc(pds, "com.atproto.repo.putRecord", body, token)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--session-file")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--did", help="read the previous record from this repo")
+    args = parser.parse_args()
+    now = datetime.now(UTC)
+    snap = snapshot(now)
+    open_items = [row for row in snap["open"] if "security" not in row["labels"]]
+    steps = next_steps()
+    details = {
+        row["n"]: pr_detail(row["n"], row["a"])
+        for row in open_items
+        if row["pr"]
+        and not row["bot"]
+        and not row["draft"]
+        and row["as"] not in MAINTAINERS
+        and GATE_LABEL not in row["labels"]
+    }
+    groups = classify(open_items, steps, details)
+    pds = os.environ.get("ATPROTO_PDS", "")
+    did = args.did
+    token = None
+    if not args.dry_run:
+        did, token = session(pds, args.session_file, now)
+    current = (
+        xrpc_get(
+            pds,
+            "com.atproto.repo.getRecord",
+            {"repo": did, "collection": f"{NSID}.queue", "rkey": REPO_KEY},
+        )
+        if pds and did
+        else None
+    )
+    record = queue_record(open_items, groups, (current or {}).get("value"), now)
+    if args.dry_run:
+        print(json.dumps(record, indent=2))
+        return 0
+    if not did or not token:
+        raise RuntimeError("no atproto session")
+    put_queue(pds, did, token, record, current)
+    print(
+        "published queue: "
+        + ", ".join(f"{g['id']} {len(g['items'])}" for g in record["groups"])
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

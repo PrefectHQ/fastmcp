@@ -1,6 +1,7 @@
 ---
-title: prefab_synthesis
+title: fastmcp.server.providers.prefab_synthesis
 sidebarTitle: prefab_synthesis
+description: "On-demand Prefab renderer resources shared by effective configuration."
 ---
 
 # `fastmcp.server.providers.prefab_synthesis`
@@ -17,7 +18,7 @@ Legacy per-tool URIs remain readable independently of backend tool identity.
 
 ## Functions
 
-### `synthesize_prefab_resources` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/prefab_synthesis.py#L254" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `synthesize_prefab_resources` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/prefab_synthesis.py#L258" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 synthesize_prefab_resources(server: FastMCP) -> list[Resource]
@@ -27,7 +28,7 @@ synthesize_prefab_resources(server: FastMCP) -> list[Resource]
 Return one lazy resource per effective renderer configuration.
 
 
-### `synthesize_prefab_resource_by_uri` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/prefab_synthesis.py#L266" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `synthesize_prefab_resource_by_uri` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/prefab_synthesis.py#L270" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 synthesize_prefab_resource_by_uri(server: FastMCP, uri: str) -> Resource | None
@@ -37,7 +38,7 @@ synthesize_prefab_resource_by_uri(server: FastMCP, uri: str) -> Resource | None
 Intercept a Prefab renderer URI and synthesize on demand.
 
 
-### `rewrite_tool_meta_for_wire` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/prefab_synthesis.py#L288" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `rewrite_tool_meta_for_wire` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/prefab_synthesis.py#L292" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 rewrite_tool_meta_for_wire(tool: Tool) -> Tool

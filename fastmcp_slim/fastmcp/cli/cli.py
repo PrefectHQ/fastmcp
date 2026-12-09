@@ -925,7 +925,8 @@ async def inspect(
             logger.error("No configuration available")
             sys.exit(1)
         assert config is not None  # For type checker
-        server = await config.source.load_server()
+        with with_argv(config.deployment.args):
+            server = await config.source.load_server()
 
         # Get basic server information
         info = await inspect_fastmcp(server)

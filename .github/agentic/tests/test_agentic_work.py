@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -18,6 +19,7 @@ from flows.agentic_work import (
     holder_of,
     needs_retriage,
     rkey_of,
+    target_of,
     work_claims,
 )
 
@@ -102,9 +104,43 @@ def make_board(
         password=lambda: "pw",
         read_session=lambda: store.get("s"),
         write_session=lambda value: store.__setitem__("s", value),
+        pds="https://pds.test",
         client=httpx.Client(transport=httpx.MockTransport(pds)),
     )
     return Board(repo, clock or Clock())
+
+
+def test_repo_finds_its_pds_from_the_did_document():
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.host == "plc.directory":
+            return httpx.Response(
+                200,
+                json={
+                    "service": [
+                        {
+                            "id": "#atproto_pds",
+                            "type": "AtprotoPersonalDataServer",
+                            "serviceEndpoint": "https://pds.example",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(400, json={"error": "RecordNotFound"})
+
+    repo = Repo(
+        password=lambda: "pw",
+        read_session=lambda: None,
+        write_session=lambda value: None,
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    assert repo.get("io.example.thing", "self") is None
+    assert repo.get("io.example.thing", "other") is None
+    assert seen[0] == "https://plc.directory/did:plc:p4mkz4tnb5fd5oulmwug2e4n"
+    assert seen[1].startswith("https://pds.example/xrpc/com.atproto.repo.getRecord")
+    assert len([u for u in seen if "plc.directory" in u]) == 1
 
 
 def test_first_claim_wins_and_the_holder_can_renew():
@@ -118,7 +154,8 @@ def test_first_claim_wins_and_the_holder_can_renew():
     assert refused["held_by"]["phase"] == "reading"
     again = board.claim("issue:6627", "session-a", "claude")
     assert again == {**first, "expires_at": again["expires_at"]}
-    record = pds.records[(CLAIM, "issue-6627")][0]
+    record = pds.records[(CLAIM, "prefecthq.fastmcp:issue-6627")][0]
+    assert record["repo"] == "PrefectHQ/fastmcp"
     assert record["holder"] == holder_of("session-a")
     assert "session-a" not in json.dumps(list(pds.records.values()))
     assert [entry["kind"] for entry in pds.log()] == ["claimed"]
@@ -234,7 +271,8 @@ def test_session_is_cached_and_refreshed_on_expiry():
 
 
 def test_targets_are_a_fixed_shape():
-    assert rkey_of("deploy:triage-stack") == "deploy-triage-stack"
+    assert rkey_of("deploy:triage-stack") == "prefecthq.fastmcp:deploy-triage-stack"
+    assert target_of(rkey_of("pr:6680")) == "pr:6680"
     for bad in ("issue:0", "issue:abc", "deploy:prod", "security:1", "issue:1 x"):
         with pytest.raises(ValueError):
             rkey_of(bad)
@@ -578,3 +616,18 @@ def test_work_activity_over_the_events_protocol(server):
     assert [(e.data["kind"], e.data["agent"]) for e in later.events] == [
         ("claimed", "codex")
     ]
+
+
+def test_work_records_fit_their_lexicons():
+    lexicons = Path(__file__).parents[3] / "scripts" / "lexicons"
+    pds = Pds()
+    board = make_board(pds)
+    fence = board.claim("issue:5", "w", "claude")["fence"]
+    board.progress("issue:5", "w", fence, "editing", pr=12)
+    board.release("issue:5", "w", fence, "pr", pr=12, used_related=[3, 4])
+    for (collection, rkey), (record, _) in pds.records.items():
+        path = lexicons.joinpath(*collection.split(".")).with_suffix(".json")
+        schema = json.loads(path.read_text())["defs"]["main"]["record"]
+        assert record["$type"] == collection
+        assert set(schema["required"]) <= set(record), rkey
+        assert set(record) - {"$type"} <= set(schema["properties"]), rkey
