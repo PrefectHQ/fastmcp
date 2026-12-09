@@ -528,6 +528,55 @@ def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         return resolve_root_ref(schema)
 
 
+def _is_local_ref_pointer(ref: Any) -> bool:
+    return (
+        isinstance(ref, str)
+        and ref.startswith("#")
+        and ref != "#"
+        and not any(character in ref for character in "\t\r\n")
+    )
+
+
+def _dereference_sibling_value(
+    value: Any,
+    schema: dict[str, Any],
+    visited: set[str],
+) -> Any:
+    """Resolve local $ref pointers inside restored sibling keywords."""
+    if isinstance(value, dict):
+        if "$ref" in value:
+            ref = value["$ref"]
+            if _is_local_ref_pointer(ref):
+                if ref in visited:
+                    raise _CannotInline(f"Circular reference in sibling: {ref}")
+                target = _resolve_local_ref(schema, ref)
+                next_visited = visited | {ref}
+                resolved_target = _dereference_sibling_value(
+                    target, schema, next_visited
+                )
+                sub_siblings = {
+                    k: _dereference_sibling_value(v, schema, next_visited)
+                    for k, v in value.items()
+                    if k not in ("$ref", "$defs", "definitions")
+                }
+                if isinstance(resolved_target, dict):
+                    merged = dict(resolved_target)
+                    merged.update(sub_siblings)
+                    return merged
+                if sub_siblings:
+                    raise _CannotInline(
+                        f"Cannot merge sibling keywords into non-object ref target: {ref}"
+                    )
+                return resolved_target
+        return {
+            k: _dereference_sibling_value(v, schema, visited)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_dereference_sibling_value(item, schema, visited) for item in value]
+    return value
+
+
 def _merge_ref_siblings(
     original: Any,
     dereferenced: Any,
@@ -560,22 +609,28 @@ def _merge_ref_siblings(
 
             # Process the definition jsonref inlined here for its nested siblings.
             # Prevent infinite recursion on circular references.
-            if (
-                isinstance(ref, str)
-                and ref.startswith("#/$defs/")
-                and ref not in visited
-            ):
-                dereferenced = _merge_ref_siblings(
-                    _resolve_local_ref(schema, ref),
-                    dereferenced,
-                    schema,
-                    visited | {ref},
-                )
+            if _is_local_ref_pointer(ref) and ref not in visited:
+                try:
+                    target = _resolve_local_ref(schema, ref)
+                except _CannotInline:
+                    target = None
+                if target is not None and target is not original:
+                    dereferenced = _merge_ref_siblings(
+                        target,
+                        dereferenced,
+                        schema,
+                        visited | {ref},
+                    )
 
             if siblings:
+                next_visited = visited | {ref} if isinstance(ref, str) else visited
+                resolved_siblings = {
+                    k: _dereference_sibling_value(v, schema, next_visited)
+                    for k, v in siblings.items()
+                }
                 # Merge local siblings, which take precedence
                 merged = dict(dereferenced)
-                merged.update(siblings)
+                merged.update(resolved_siblings)
                 return merged
             return dereferenced
 

@@ -281,6 +281,67 @@ class TestDereferenceRefs:
         assert country["default"] == "US"
         assert "$defs" not in result
 
+    def test_preserves_nested_siblings_under_definitions(self):
+        """Test that nested siblings under #/definitions/ are preserved (#7165)."""
+        schema = {
+            "definitions": {
+                "Country": {"type": "string", "enum": ["US", "UK"]},
+                "Address": {
+                    "type": "object",
+                    "properties": {
+                        "country": {"$ref": "#/definitions/Country", "default": "US"},
+                    },
+                },
+            },
+            "type": "object",
+            "properties": {"home": {"$ref": "#/definitions/Address"}},
+        }
+        result = dereference_refs(schema)
+        country = result["properties"]["home"]["properties"]["country"]
+        assert country["type"] == "string"
+        assert country["enum"] == ["US", "UK"]
+        assert country["default"] == "US"
+
+    def test_resolves_refs_inside_sibling_keywords(self):
+        """Test that local $ref pointers inside sibling keywords are resolved (#7165)."""
+        schema = {
+            "$defs": {
+                "Base": {"type": "object", "properties": {"id": {"type": "string"}}},
+                "Tag": {"type": "string", "enum": ["a", "b"]},
+            },
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": "#/$defs/Base",
+                    "additionalProperties": {"$ref": "#/$defs/Tag"},
+                }
+            },
+        }
+        result = dereference_refs(schema)
+        assert "$defs" not in result
+        assert result["properties"]["item"]["additionalProperties"] == {
+            "type": "string",
+            "enum": ["a", "b"],
+        }
+
+    def test_cyclic_ref_in_sibling_falls_back_cleanly(self):
+        """A cyclic $ref inside a sibling keyword falls back to resolve_root_ref."""
+        schema = {
+            "$defs": {
+                "Node": {"type": "object", "properties": {"name": {"type": "string"}}},
+                "Loop": {"$ref": "#/$defs/Loop"},
+            },
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": "#/$defs/Node",
+                    "additionalProperties": {"$ref": "#/$defs/Loop"},
+                }
+            },
+        }
+        result = dereference_refs(schema)
+        assert "$defs" in result
+
     def test_strips_discriminator_mapping_after_inlining(self):
         """Discriminator.mapping refs dangle after $defs are inlined (#3679)."""
         schema = {
