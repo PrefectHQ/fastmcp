@@ -85,7 +85,7 @@ def latest_review(github: GitHub, number: int, reviewer: str) -> dict | None:
         for review in github.pages(f"repos/{REPOSITORY}/pulls/{number}/reviews")
         if review.get("user", {}).get("login") == reviewer
     ]
-    return max(reviews, key=lambda review: review["id"], default=None)
+    return max(reviews, key=lambda review: review["id"]) if reviews else None
 
 
 def reviewed_at(github: GitHub, number: int, reviewer: str) -> str | None:
