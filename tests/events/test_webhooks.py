@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+import gzip
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -666,6 +668,69 @@ async def test_a_non_ascii_echo_fails_verification():
                 client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
             )
     assert caught.value.error.code == CALLBACK_ENDPOINT_ERROR
+
+
+@functools.cache
+def gzip_bomb() -> bytes:
+    return gzip.compress(b'{"challenge": "' + b" " * (16 * 1024 * 1024))
+
+
+class GzipBomb(Receiver):
+    """Answers with 16 MiB that gzip squeezes into about 16 KB."""
+
+    def __init__(self, *, deliveries_only: bool = False) -> None:
+        super().__init__()
+        self.deliveries_only = deliveries_only
+        self.sent = 0
+        bomb = gzip_bomb()
+        self.chunks = [bomb[i : i + 256] for i in range(0, len(bomb), 256)]
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        response = super().__call__(request)
+        if self.deliveries_only and "type" in self.messages[-1][1]:
+            return response
+
+        async def stream():
+            for chunk in self.chunks:
+                self.sent += 1
+                yield chunk
+
+        return httpx2.Response(
+            200, content=stream(), headers={"content-encoding": "gzip"}
+        )
+
+
+async def test_a_compressed_answer_is_read_only_up_to_the_cap():
+    receiver = GzipBomb()
+    receiver.secrets.append(new_webhook_secret())
+    server, _ = make_server(MockedDelivery(receiver))
+    async with connect(server) as client:
+        with pytest.raises(MCPError) as caught:
+            await subscribe_webhook(
+                client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+            )
+    assert caught.value.error.data == {"reason": "challenge_failed"}
+    assert receiver.sent < len(receiver.chunks) // 10
+
+
+async def test_a_large_answer_to_a_delivery_still_accepts_it():
+    receiver = GzipBomb(deliveries_only=True)
+    receiver.secrets.append(new_webhook_secret())
+    server, events = make_server(MockedDelivery(receiver))
+    async with connect(server) as client:
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+        await events.deliver_webhooks()
+        await events.deliver_webhooks()
+        refreshed = await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    assert [e["eventId"] for e in receiver.events] == ["a"]
+    assert refreshed.delivery_status is not None
+    assert refreshed.delivery_status.last_error is None
+    assert receiver.sent < len(receiver.chunks) // 10
 
 
 async def test_server_with_a_sender_starts_and_stops():
