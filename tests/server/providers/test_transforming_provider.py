@@ -4,6 +4,7 @@ import mcp_types
 import pytest
 
 from fastmcp import FastMCP
+from fastmcp.apps import AppConfig
 from fastmcp.client import Client
 from fastmcp.prompts import Message, PromptResult
 from fastmcp.server import create_proxy
@@ -191,6 +192,78 @@ class TestNamespaceTransform:
         assert transformed.content == [
             mcp_types.ResourceLink(name="data", uri="resource://ns/data")
         ]
+
+    async def test_namespace_rewrites_ui_resource_uri_and_reads_resource(self):
+        """A tool's meta.ui.resourceUri is namespaced on mount, nested mount, and proxy mount."""
+        weather = FastMCP("weather")
+
+        @weather.resource("ui://weather/view.html")
+        def view() -> str:
+            return "<html>forecast</html>"
+
+        @weather.tool(app=AppConfig(resource_uri="ui://weather/view.html"))
+        def forecast() -> str:
+            return "sunny"
+
+        # Single namespaced mount
+        main = FastMCP("main")
+        main.mount(weather, namespace="wx")
+
+        async with Client(main) as client:
+            tools = await client.list_tools()
+            uri = tools[0].meta["ui"]["resourceUri"]
+            assert uri == "ui://wx/weather/view.html"
+            contents = await client.read_resource(uri)
+            assert contents[0].text == "<html>forecast</html>"
+
+        # Original tool metadata on child server is unmutated
+        original = await weather.get_tool("forecast")
+        assert original is not None
+        assert original.meta["ui"]["resourceUri"] == "ui://weather/view.html"
+
+        # Direct get_tool on parent server also transforms meta.ui.resourceUri
+        namespaced = await main.get_tool("wx_forecast")
+        assert namespaced is not None
+        assert namespaced.meta["ui"]["resourceUri"] == "ui://wx/weather/view.html"
+
+        # Nested namespaced mount
+        outer = FastMCP("outer")
+        outer.mount(main, namespace="edge")
+        async with Client(outer) as client:
+            tools = await client.list_tools()
+            uri = tools[0].meta["ui"]["resourceUri"]
+            assert uri == "ui://edge/wx/weather/view.html"
+            contents = await client.read_resource(uri)
+            assert contents[0].text == "<html>forecast</html>"
+
+        # Proxy namespaced mount
+        proxy_main = FastMCP("proxy_main")
+        proxy_main.mount(create_proxy(weather), namespace="wx")
+        async with Client(proxy_main) as client:
+            tools = await client.list_tools()
+            uri = tools[0].meta["ui"]["resourceUri"]
+            assert uri == "ui://wx/weather/view.html"
+            contents = await client.read_resource(uri)
+            assert contents[0].text == "<html>forecast</html>"
+
+    async def test_namespace_preserves_prefab_renderer_ui_resource_uri(self):
+        """Prefab tools (app=True) keep their synthesized ui://prefab/ URI on mount."""
+        pytest.importorskip("prefab_ui")
+        weather = FastMCP("weather")
+
+        @weather.tool(app=True)
+        def forecast() -> str:
+            return "sunny"
+
+        main = FastMCP("main")
+        main.mount(weather, namespace="wx")
+
+        async with Client(main) as client:
+            tools = await client.list_tools()
+            uri = tools[0].meta["ui"]["resourceUri"]
+            assert uri.startswith("ui://prefab/renderer/")
+            contents = await client.read_resource(uri)
+            assert len(contents) > 0
 
 
 class TestToolTransformRenames:

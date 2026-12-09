@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import mcp_types
 
@@ -26,6 +26,19 @@ if TYPE_CHECKING:
 
 # Pattern for matching URIs: protocol://path
 _URI_PATTERN = re.compile(r"^([^:]+://)(.*?)$")
+
+# Prefab renderer URIs are synthesized at the outermost server (placeholder) or
+# resolved globally by content/tool hash, so mounting under a namespace must
+# leave them unprefixed.
+_PREFAB_RENDERER_PLACEHOLDER_URI = "ui://prefab/renderer.html"
+_PREFAB_RENDERER_PREFIXES = ("ui://prefab/renderer/", "ui://prefab/tool/")
+
+
+def _is_prefab_renderer_uri(uri: str) -> bool:
+    """Return True for framework-synthesized Prefab renderer URIs."""
+    return uri == _PREFAB_RENDERER_PLACEHOLDER_URI or uri.startswith(
+        _PREFAB_RENDERER_PREFIXES
+    )
 
 
 class Namespace(Transform):
@@ -137,18 +150,40 @@ class Namespace(Transform):
             return result
         return result.model_copy(update={"messages": messages})
 
+    def _transform_tool_meta(
+        self, meta: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """Project custom MCP App UI resource URIs into this namespace."""
+        if not meta:
+            return meta
+        ui = meta.get("ui")
+        if not isinstance(ui, dict):
+            return meta
+        resource_uri = ui.get("resourceUri")
+        if not isinstance(resource_uri, str) or _is_prefab_renderer_uri(resource_uri):
+            return meta
+        transformed_uri = self._transform_uri(resource_uri)
+        if transformed_uri == resource_uri:
+            return meta
+        return {**meta, "ui": {**ui, "resourceUri": transformed_uri}}
+
+    def _transform_tool(self, tool: Tool, name: str) -> Tool:
+        """Apply namespace name, UI resource URI, and result transforms to a tool."""
+        update: dict[str, Any] = {"name": name}
+        meta = self._transform_tool_meta(tool.meta)
+        if meta is not tool.meta:
+            update["meta"] = meta
+        return tool.model_copy(update=update)._with_result_transform(
+            self._transform_tool_result
+        )
+
     # -------------------------------------------------------------------------
     # Tools
     # -------------------------------------------------------------------------
 
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
         """Prefix tool names with namespace."""
-        return [
-            t.model_copy(
-                update={"name": self._transform_name(t.name)}
-            )._with_result_transform(self._transform_tool_result)
-            for t in tools
-        ]
+        return [self._transform_tool(t, self._transform_name(t.name)) for t in tools]
 
     async def get_tool(
         self, name: str, call_next: GetToolNext, *, version: VersionSpec | None = None
@@ -159,9 +194,7 @@ class Namespace(Transform):
             return None
         tool = await call_next(original, version=version)
         if tool:
-            return tool.model_copy(update={"name": name})._with_result_transform(
-                self._transform_tool_result
-            )
+            return self._transform_tool(tool, name)
         return None
 
     # -------------------------------------------------------------------------
