@@ -161,6 +161,28 @@ def test_what_github_shows_now_beats_an_old_next_step_record():
     assert queue.GROUPS["bot-issues"][0] == "follows"
 
 
+def test_an_issue_assigned_to_a_maintainer_with_nothing_open_stays_theirs():
+    items = [row(1, asg=["boss"]), row(2, asg=["guest"])]
+    steps = {n: {"line": "Should we?", "at": None} for n in (1, 2)}
+    groups = queue.classify(items, steps, {}, {"boss"})
+    assert groups[1][0] == "decision"
+    assert groups[2][0] == "assigned"
+
+
+def test_maintainer_logins_reads_repo_permission(monkeypatch):
+    permissions = {"boss": "admin", "helper": "write", "guest": "read"}
+
+    def fake_gh(path):
+        login = path.split("/")[-2]
+        if login == "ghost":
+            raise queue.subprocess.CalledProcessError(1, "gh")
+        return {"permission": permissions[login]}
+
+    monkeypatch.setattr(queue, "gh", fake_gh)
+    items = [row(1, asg=["boss", "guest"]), row(2, asg=["helper", "ghost"])]
+    assert queue.maintainer_logins(items) == {"boss", "helper", "ghost"}
+
+
 def test_since_holds_while_the_group_holds_and_resets_when_it_changes():
     items = [row(1), row(2)]
     previous = {

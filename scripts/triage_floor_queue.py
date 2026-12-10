@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -301,21 +302,44 @@ def next_steps() -> dict[int, dict]:
         offset += 200
 
 
+def maintainer_logins(open_items: list[dict]) -> set[str]:
+    """Which of the open issues' assignees can write to the repo.
+
+    A login whose permission can't be read counts as a maintainer, so an
+    unknown never moves an issue off the maintainer's list.
+    """
+    logins = {login for row in open_items if not row["pr"] for login in row["asg"]}
+    out = set()
+    for login in sorted(logins):
+        try:
+            permission = gh(f"repos/{REPO}/collaborators/{login}/permission")
+        except subprocess.CalledProcessError:
+            out.add(login)
+            continue
+        if permission.get("permission") in {"admin", "maintain", "write"}:
+            out.add(login)
+    return out
+
+
 def classify(
     open_items: list[dict],
     steps: dict[int, dict],
     details: dict[int, dict],
+    maintainers: set[str] = frozenset(),
 ) -> dict[int, tuple[str, str | None]]:
     """{number: (group, wait start or None)} for every open item.
 
     What is true on GitHub right now wins over an issue's next-step record,
     which can be days old: an issue with an open PR that closes it follows
     that PR, and an issue assigned to someone other than a maintainer waits
-    on them, whatever the record last said.
+    on them, whatever the record last said. `maintainers` holds the logins
+    that can write to the repo (see `maintainer_logins`).
     """
     open_prs = {row["n"] for row in open_items if row["pr"]}
     linked = {n for row in open_items if row["pr"] for n in row.get("links", ())}
-    maintainers = {row["a"] for row in open_items if row["as"] in MAINTAINERS}
+    maintainers = set(maintainers) | {
+        row["a"] for row in open_items if row["as"] in MAINTAINERS
+    }
     out: dict[int, tuple[str, str | None]] = {}
     for row in open_items:
         n = row["n"]
@@ -435,7 +459,7 @@ def main() -> int:
         and row["as"] not in MAINTAINERS
         and GATE_LABEL not in row["labels"]
     }
-    groups = classify(open_items, steps, details)
+    groups = classify(open_items, steps, details, maintainer_logins(open_items))
     pds = os.environ.get("ATPROTO_PDS", "")
     did = args.did
     token = None
