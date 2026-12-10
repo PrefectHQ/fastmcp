@@ -84,7 +84,7 @@ deployments:
           - prefect==3.8.2
           - fastapi==0.141.1
           - PyJWT[crypto]==2.15.1
-          - turbopuffer==3.1.0
+          - turbopuffer==3.2.2
           - fastmcp==4.2.4
         compute_profile: medium
         timeout: 7500
@@ -249,6 +249,6 @@ deployments:
         pip_packages:
           - prefect==3.8.2
           - fastapi==0.141.1
-          - turbopuffer==3.1.0
+          - turbopuffer==3.2.2
         compute_profile: small
         timeout: 1800
