@@ -19,7 +19,7 @@ from pydantic import AnyUrl, ConfigDict, Field, ValidationError
 from fastmcp.resources.base import Resource, ResourceContent, ResourceResult
 from fastmcp.server.dependencies import get_context
 from fastmcp.server.providers.base import Provider
-from fastmcp.skills._routing import _may_read, _resolve_read
+from fastmcp.skills._routing import _listed_reads, _may_read, _resolve_read
 from fastmcp.skills.models import MCPSkill
 from fastmcp.skills.skill import (
     Skill,
@@ -147,10 +147,16 @@ class SkillManifestProvider(Provider):
     async def _list_skill_entries(
         self, context: ServerRequestContext[Any, Any]
     ) -> Sequence[MCPSkill]:
+        manifests = await self._request_manifests()
+        server = get_context().fastmcp
+        # One listing per request, shared by every skill provider on the server.
+        listed = await _once_per_request(
+            server, "listed_reads", lambda: _listed_reads(server)
+        )
         return [
             manifest.to_mcp_skill(path)
-            for path, manifest in (await self._request_manifests()).items()
-            if await self._is_served(path, manifest)
+            for path, manifest in manifests.items()
+            if await self._is_served(path, manifest, listed)
         ]
 
     async def _get_skill_entry(
@@ -161,16 +167,31 @@ class SkillManifestProvider(Provider):
                 return manifest.to_mcp_skill(path)
         return None
 
-    async def _is_served(self, path: str, manifest: SkillManifest) -> bool:
-        """Advertise a skill only when this caller can read every file as listed."""
+    async def _is_served(
+        self,
+        path: str,
+        manifest: SkillManifest,
+        listed: Mapping[str, Resource] | None = None,
+    ) -> bool:
+        """Advertise a skill only when this caller can read every file as listed.
+
+        `listed` is one resource listing shared by a whole `skills/list`, so
+        most files cost a map lookup instead of a read resolution. A file
+        missing from it is resolved as a read would resolve it.
+        """
         server = get_context().fastmcp
         for file_path, file in manifest.files.items():
             uri = _file_uri(path, file_path)
-            served = await _resolve_read(server, uri)
+            served = None if listed is None else listed.get(uri)
+            # A listed resource is read at its own URI; anything else may be
+            # respelled or forwarded, so the access check resolves it first.
+            canonical = served is not None
+            if served is None:
+                served = await _resolve_read(server, uri)
             if not (
                 isinstance(served, SkillFileResource)
                 and served.file == file
-                and await _may_read(server, uri)
+                and await _may_read(server, uri, canonical=canonical)
             ):
                 return False
         return True
