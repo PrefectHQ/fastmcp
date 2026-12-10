@@ -346,3 +346,15 @@ func TestTheCustomHeaderToolDeclaresItsHeader(t *testing.T) {
 		t.Fatalf("schema %s, result %s", schema, describe(res.Content))
 	}
 }
+
+func TestPromptArgumentsComplete(t *testing.T) {
+	t.Parallel()
+	c := fastmcptest.Connect(t, conformance.New())
+	ref := &mcp.CompleteReference{Type: "ref/prompt", Name: "test_prompt_with_arguments"}
+
+	res, err := c.Complete(t.Context(), ref, "arg1", "test", nil)
+
+	if err != nil || strings.Join(res.Completion.Values, ",") != "test-one,test-two" {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+}

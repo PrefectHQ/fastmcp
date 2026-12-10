@@ -84,6 +84,13 @@ type Server struct {
 	// middleware is the chain the dispatcher runs around its routing, the
 	// first layer outermost. It is empty until middleware is added.
 	middleware []dispatchWrapper
+	// completion answers the completion requests that no completer in
+	// completers does, and is nil without WithCompletion.
+	completion CompletionHandler
+	completers map[completerKey]CompleteFunc
+	// sentinelMu serializes the add and remove of a list-changed
+	// placeholder.
+	sentinelMu sync.Mutex
 }
 
 // componentKey names a registered component: its kind, such as "tool",
@@ -122,6 +129,7 @@ func New(name string, opts ...ServerOption) *Server {
 		advertised: map[string]advertisedTemplate{},
 		skills:     map[string]*skills.Skill{},
 		methods:    map[string]string{},
+		completers: map[completerKey]CompleteFunc{},
 		running:    &running{},
 		life:       make(chan struct{}, 1),
 		changes:    newChangeBus(),
@@ -144,7 +152,7 @@ func New(name string, opts ...ServerOption) *Server {
 	// to advertise.
 	s.caps = &mcp.ServerCapabilities{
 		Tools:     &mcp.ToolCapabilities{ListChanged: true},
-		Resources: &mcp.ResourceCapabilities{ListChanged: true},
+		Resources: &mcp.ResourceCapabilities{ListChanged: true, Subscribe: true},
 		Prompts:   &mcp.PromptCapabilities{ListChanged: true},
 		// 2026-07-28 deprecates logging, but clients still read log
 		// notifications, and Logger sends them.
@@ -156,15 +164,15 @@ func New(name string, opts ...ServerOption) *Server {
 		PageSize:                  sdkPageSize,
 		Capabilities:              s.caps,
 		SupportedProtocolVersions: []string{protocolVersion},
-		// Nil until completion is configured, and the SDK advertises the
-		// completions capability only when it is set.
-		CompletionHandler: s.completionHandler(),
+		SubscribeHandler:          acceptSubscription,
+		UnsubscribeHandler:        endSubscription,
 	}
 	if cfg.cache != nil {
 		cache := *cfg.cache
 		sdkOpts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { *c = cache }
 	}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: name, Version: cfg.version}, sdkOpts)
+	s.changes.listen(s.notifyListeners)
 	// One dispatcher, inside the count of running handlers, so the port
 	// owns the order of everything that runs around a request.
 	s.mcp.AddReceivingMiddleware(s.running.track, s.dispatch)
@@ -178,6 +186,9 @@ func New(name string, opts ...ServerOption) *Server {
 // it logs a warning, because the SDK replaces the earlier component without
 // a word. This matches Python FastMCP's default, on_duplicate="warn".
 func (s *Server) register(kind, key string) {
+	if key == listChangedSentinel {
+		panic(fmt.Sprintf("fastmcp: %s %q is reserved for list-changed notifications", kind, key))
+	}
 	k := componentKey{kind, key}
 	s.mu.Lock()
 	duplicate := s.registered[k]

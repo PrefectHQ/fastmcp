@@ -1,6 +1,7 @@
 package fastmcp
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -36,8 +37,9 @@ var changeKinds = map[string]changeSet{
 // the same answer a lagged broadcast receiver gives ("everything may have
 // changed"), but without losing which lists did not change.
 type changeBus struct {
-	mu   sync.Mutex
-	subs map[*changeSubscription]struct{}
+	mu        sync.Mutex
+	subs      map[*changeSubscription]struct{}
+	listeners []func(changeSet)
 }
 
 func newChangeBus() *changeBus {
@@ -47,7 +49,6 @@ func newChangeBus() *changeBus {
 // publish records that the lists in set changed.
 func (b *changeBus) publish(set changeSet) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	for sub := range b.subs {
 		sub.pending.Or(uint32(set))
 		select {
@@ -55,6 +56,21 @@ func (b *changeBus) publish(set changeSet) {
 		default:
 		}
 	}
+	listeners := slices.Clone(b.listeners)
+	b.mu.Unlock()
+	for _, l := range listeners {
+		l(set)
+	}
+}
+
+// listen registers l to run in the publisher's goroutine, after the
+// subscribers have their change, each time something is published. Unlike
+// a subscriber, a listener needs no goroutine or close, so it suits work
+// that is cheap and must not outlive the server.
+func (b *changeBus) listen(l func(changeSet)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.listeners = append(b.listeners, l)
 }
 
 // subscribe returns a subscription that receives every change published

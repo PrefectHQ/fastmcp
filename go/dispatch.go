@@ -90,6 +90,8 @@ func (s *Server) route(ctx context.Context, method string, req mcp.Request, next
 		return s.readResource(ctx, r, next)
 	case *mcp.GetPromptRequest:
 		return s.getPrompt(ctx, r, next)
+	case *mcp.CompleteRequest:
+		return s.complete(ctx, r, next)
 	}
 	return next(ctx, method, req)
 }

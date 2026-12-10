@@ -89,11 +89,28 @@ func TestConnectRefusesBothSamplingHandlers(t *testing.T) {
 	}
 }
 
+// withoutSubscriptions returns a transport to an SDK server that does not
+// advertise resource subscriptions.
+func withoutSubscriptions() mcp.Transport {
+	s := mcp.NewServer(&mcp.Implementation{Name: "plain", Version: "1"}, &mcp.ServerOptions{
+		SupportedProtocolVersions: []string{"2026-07-28"},
+	})
+	serverEnd, clientEnd := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), serverEnd, nil); err != nil {
+		panic(err)
+	}
+	return clientEnd
+}
+
 func TestSubscribeFailsWhenTheServerCannotSubscribe(t *testing.T) {
 	t.Parallel()
-	c := connect(t, fastmcp.New("plain"))
+	c, err := client.Connect(t.Context(), withoutSubscriptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
 
-	err := c.Subscribe(t.Context(), "test://a")
+	err = c.Subscribe(t.Context(), "test://a")
 
 	if err == nil {
 		t.Fatal("Subscribe succeeded against a server that does not advertise resources.subscribe")

@@ -184,6 +184,52 @@ it runs.
 The server does not validate a provider tool's arguments against its input
 schema, and does not check its `Mcp-Param-*` headers; the provider does.
 
+## Changing what the server serves
+
+Components can be added and removed while the server is serving.
+`AddTool`, `AddResource`, `AddResourceTemplate`, `AddPrompt`, and
+`AddProvider` add them, and `RemoveTool`, `RemoveResource`,
+`RemoveResourceTemplate`, and `RemovePrompt` remove one that was added
+through this package and report whether there was one. A resource template
+is removed by the template string it was registered with. A component added
+directly through `MCP()` is removed with the SDK's own `Remove*` methods.
+
+```go
+func ExampleServer_RemovePrompt() {
+	s := fastmcp.New("prompts")
+	fastmcp.AddPrompt(s, "greet", plainPrompt)
+
+	fmt.Println(s.RemovePrompt("greet"), s.RemovePrompt("greet"))
+	// Output: true false
+}
+```
+
+A client that opened a `subscriptions/listen` stream for list changes, which
+the client package does when it has a `WithToolListChanged`,
+`WithPromptListChanged`, or `WithResourceListChanged` handler, receives
+`notifications/tools/list_changed`, `.../prompts/list_changed`, or
+`.../resources/list_changed` after each of those calls. The SDK waits 10
+milliseconds before it sends one, so changes made close together produce
+one notification. Adding a provider notifies for every list.
+
+What a provider serves can change without the server hearing of it, such as
+when the upstream server of a proxy adds a tool. The provider, or the code
+that watches the upstream, calls `NotifyToolsChanged`,
+`NotifyPromptsChanged`, or `NotifyResourcesChanged` on the server, as
+Python FastMCP's `notify_tools_changed` and its siblings do. The server
+makes the SDK send the notification by adding and removing a placeholder
+component named `fastmcp.list-changed`, which no list shows and no call can
+reach, so the SDK keeps sending the notifications over its own listen
+streams, with their keep-alives.
+
+A client subscribes to one resource's updates with `Client.Subscribe`,
+which opens a listen stream for that URI; the server advertises
+`resources.subscribe` and accepts any URI. When the resource's content changes, call
+`NotifyResourceUpdated(ctx, uri)`. It matches the URI exactly, so pass it as
+clients see it, and it sends `notifications/resources/updated` to the
+clients subscribed to that URI. It returns no error when nobody is
+subscribed.
+
 ## After the request
 
 A handler normally reads its request from the context the server passes

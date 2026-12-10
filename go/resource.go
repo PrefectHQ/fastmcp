@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -34,6 +35,9 @@ func AddResource[Out any](s *Server, uri string,
 	fn func(context.Context) (Out, error), opts ...ResourceOption,
 ) {
 	cfg := newResourceConfig(opts)
+	if len(cfg.completers) > 0 {
+		panic(fmt.Sprintf("fastmcp: resource %q has no parameters to complete; use a resource template", uri))
+	}
 	convert, mimeType := contentsFor[Out](uri, cfg.mimeType)
 	s.register("resource", uri)
 	// Deferred, so subscribers hear of the change once the SDK has it.

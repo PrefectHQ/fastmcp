@@ -348,6 +348,47 @@ func ExampleAddResourceTemplate_path() {
 }
 ```
 
+### Completing parameters
+
+`fastmcp.Complete` also completes a template's variables, so a client can
+suggest values as the user fills in a URI. The reference a client sends is
+the template as it was registered, and the function receives the values of
+the other variables that the user has already chosen:
+
+```go
+func ExampleCompleteOption() {
+	s := fastmcp.New("repos")
+	repos := map[string][]string{"prefecthq": {"fastmcp", "prefect"}, "python": {"cpython"}}
+	fastmcp.AddResourceTemplate(s, "github://{owner}/{repo}", func(context.Context, struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+	},
+	) (string, error) {
+		return "README", nil
+	}, fastmcp.Complete("repo", func(_ context.Context, _ string, resolved map[string]string) ([]string, error) {
+		// The owner the user already chose narrows the repositories.
+		return repos[resolved["owner"]], nil
+	}))
+
+	c, err := client.Connect(context.Background(), s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	ref := &mcp.CompleteReference{Type: "ref/resource", URI: "github://{owner}/{repo}"}
+	res, err := c.Complete(context.Background(), ref, "repo", "", map[string]string{"owner": "prefecthq"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.Completion.Values)
+	_ = c.Close()
+	// Output: [fastmcp prefect]
+}
+```
+
+[Prompts](prompts.md#completion) describes the server-wide handler and the
+100-value limit, which apply here too. `Complete` on a fixed resource
+panics, because a fixed resource has no parameters.
+
 ### The path traversal screen
 
 The last read in that example was refused. A template variable often ends
