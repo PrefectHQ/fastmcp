@@ -18,39 +18,128 @@ cargo install --locked cargo-nextest cargo-llvm-cov cargo-deny cargo-hack typos-
 ```
 
 and [actionlint](https://github.com/rhysd/actionlint) for the workflow files.
-CI installs the versions pinned in `.github/workflows/ci.yml`.
+CI installs the versions pinned in `.github/workflows/ci.yml`.  The
+conformance suite needs [Node.js](https://nodejs.org) with `npx`, and the
+interop tests need [uv](https://docs.astral.sh/uv/).
+
+## Layout
+
+- `crates/fastmcp-rs/`: the library, whose package is `fastmcp-rs` and
+  whose library is `fastmcp`.  Its `tests/` directory has one file per
+  domain, such as `tools.rs` and `skills.rs`.
+- `crates/fastmcp-rs-macros/`: `#[tool]`, `#[resource]`, and `#[prompt]`.
+- `crates/fastmcp-rs-testserver/`: an unpublished server that the
+  subprocess tests run over stdio and HTTP.
+- `crates/fastmcp-rs-renamed/`: an unpublished crate that uses the macros
+  through a renamed dependency.
+- `examples/`: the `kitchen_sink` and `unit_converter` example servers,
+  with their tests.
+- `conformance/` and `interop/`: the servers and fixtures for the two
+  checks in [Conformance and interop](#conformance-and-interop).
+- `docs/` and `skills/fastmcp-server/`: the user guide and the agent skill.
 
 ## Checks
 
-`just check` runs every check that CI runs, and each CI job runs one of the
-recipes below, so a passing `just check` means a passing CI run on Linux.
+`just check` runs every check that CI runs except conformance and interop,
+and each CI job runs one of the recipes below, so a passing `just check`
+means a passing CI run on Linux for every other job.  `just` with no
+arguments lists the recipes.
 
-| Recipe            | What it checks                                                     |
-| ----------------- | ------------------------------------------------------------------ |
-| `just fmt-check`  | Formatting, with rustfmt.  `just fmt` fixes it.                    |
-| `just lint`       | Clippy on every target, with warnings as errors.                   |
-| `just test`       | Tests with nextest, then the doctests, which nextest does not run. |
-| `just features`   | Every combination of the crate's features builds, with cargo-hack. |
-| `just doc`        | The API docs build with no rustdoc warnings.                       |
-| `just deny`       | Dependency licenses, advisories, duplicate versions, and sources.  |
-| `just spell`      | Spelling, with typos.                                              |
-| `just actionlint` | The GitHub Actions workflows.                                      |
-| `just msrv`       | The workspace builds with the minimum supported Rust version.      |
-| `just cov`        | Line coverage is 100%.  `just cov-html` opens a report.            |
+| Recipe             | What it checks                                                        |
+| ------------------ | --------------------------------------------------------------------- |
+| `just fmt-check`   | Formatting, with rustfmt.  `just fmt` fixes it.                       |
+| `just lint`        | Clippy on every target, with warnings as errors.                      |
+| `just test`        | Tests with nextest, then the doctests, which nextest does not run.    |
+| `just features`    | Every combination of the crate's features builds, with cargo-hack.    |
+| `just doc`         | The API docs build with no rustdoc warnings.                          |
+| `just deny`        | Dependency licenses, advisories, duplicate versions, and sources.     |
+| `just spell`       | Spelling, with typos.                                                 |
+| `just actionlint`  | The GitHub Actions workflows.                                         |
+| `just msrv`        | The workspace builds with the minimum supported Rust version.         |
+| `just cov`         | Line coverage is 100%.  `just cov-html` opens a report.               |
+| `just conformance` | The MCP conformance suite passes, apart from the expected failures.   |
+| `just interop`     | Skills round-trip with Python FastMCP in both directions.             |
 
 CI runs the tests on Linux, macOS, and Windows, and the other checks on Linux.
 
+## Conformance and interop
+
+These two checks need tools outside Rust and network access, so
+`just check` leaves them out.  CI runs each as its own job.  Run them when
+you change protocol behavior or skills.
+
+`just conformance` builds the server in `conformance/src/bin/server.rs` and
+runs the official
+[MCP conformance suite](https://github.com/modelcontextprotocol/conformance)
+against it with `scripts/conformance.sh`, scoring only the scenarios that
+protocol version 2026-07-28 requires.  npx downloads the suite at the
+version pinned as `conformance_version` in the justfile.
+`conformance/expected-failures.yml` lists each scenario the server is
+expected to fail, with the reason.  The suite fails the run when a listed
+scenario passes, so when you add the API a scenario needs, remove its entry
+in the same change.  The conformance server uses only the fastmcp-rs API.
+
+`just interop` runs the ignored tests in
+`crates/fastmcp-rs/tests/interop_skills_python.rs`.  They check that
+fastmcp-rs and Python FastMCP read each other's skills byte for byte, in
+both directions.  uv installs the Python FastMCP version pinned in
+`interop/skills_python.py`.
+
 ## Tests
 
-Every change comes with tests, and every line must stay covered: `just cov`
-fails when even one line is missed.  Nextest never retries a failed test, so
-a flaky test fails CI until it is fixed.
+Every change comes with tests.  Write the failing test first, then the code
+that passes it.  Test through the public API where you can: the in-memory
+client, `Client::connect(&server)`, runs a real client against a server
+with no process or port.  Prefer rstest `#[case]` tables over loops, and
+real values over mocks.  No test sleeps or binds a fixed port; a socket
+test binds port 0.  Nextest never retries a failed test, so a flaky test
+fails CI until it is fixed.
 
 Procedural macros run inside the compiler, where tests and coverage cannot
 reach them.  Keep each `#[proc_macro_attribute]` in
 `crates/fastmcp-rs-macros/src/lib.rs` a one-line call to an expansion
 function that takes and returns `proc_macro2::TokenStream`, and unit-test the
-expansion function.  The coverage run excludes that `lib.rs`.
+expansion function.
+
+## Coverage
+
+`just cov` fails when even one line is missed, and its threshold stays at
+100%.  The only exclusions are whole files, in the justfile's
+`coverage_ignore`: the macros crate's `lib.rs`, `examples/`, and
+`conformance/`.  There is no way to exclude a single line, so do not widen
+`coverage_ignore` to get a change through.  The gate can fail while its
+list of uncovered lines is empty, because it also counts functions and
+closures that never ran.  These rules keep every line reachable:
+
+1. A closure that never runs is a missed line, even when the rest of its
+   line ran.  `.map_err(|e| ..)`, `.ok_or_else(|| ..)`, and `.then(|| ..)`
+   on a path no test takes all count.  Convert errors with `?` and a `From`
+   impl, pass a named function that a test does reach
+   (`.map_err(connect_error)`), use `then_some(..)`, or pass a function item
+   such as `drop` instead of `|_| {}`.
+2. Lines after a `?` count only when some test gets past it.  When the
+   success path cannot run in the build that runs the function, keep the
+   code that follows the `?` on the `?`'s own line, within rustfmt's width,
+   or in a small `macro_rules!` whose arms stay on the calling line.
+3. The library's unit tests and its integration tests compile it
+   separately, and coverage does not add the two builds together for a
+   function.  If a function's unit tests run it, they must cover every line
+   of it; an integration test does not fill the gaps.  A table of cases in
+   the file's `tests` module is the usual way.
+4. One instantiation of a generic function must cover all of it.  Move a
+   branch that does not depend on the type parameter into a non-generic
+   helper that takes the computed value.
+5. A `tracing` line counts only when a subscriber is installed.  Unit tests
+   capture events with `server::logs::Logs::capture()` and assert the
+   message.  Keep each `tracing::warn!(..)` on one line.
+6. A handler that a test registers must run.  A tool registered and never
+   called, or a test-only `ServerHandler` method, is a missed function.
+
+A child process writes its coverage profile only when it exits normally.
+The testserver returns from `main` when its standard input closes, so a
+test that starts it over stdio ends with `client.close().await`, and a test
+that starts it over HTTP closes its standard input and waits for it to
+exit.  Dropping a stdio client kills the server and loses its profile.
 
 ## Documentation
 

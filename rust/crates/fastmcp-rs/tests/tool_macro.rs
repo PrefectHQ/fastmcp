@@ -358,6 +358,32 @@ async fn other_tool_shapes_run_through_the_client(
     client.close().await.unwrap();
 }
 
+/// Panic on a blocking thread.
+#[expect(
+    clippy::panic,
+    reason = "the test checks that a panic on a blocking thread is masked"
+)]
+#[tool(blocking)]
+fn panic_blocking() -> String {
+    panic!("the secret is 42")
+}
+
+#[tokio::test]
+async fn a_panic_in_a_blocking_tool_is_masked() {
+    let client = connect(&FastMCP::new("s").tools(tools![panic_blocking])).await;
+
+    let error = client
+        .call_tool("panic_blocking", json!({}))
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, ClientError::Tool(e) if e.message() == "the tool failed with an unexpected error"),
+        "{error:?}"
+    );
+    client.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn name_and_description_override_the_function() {
     let tool = listed(&FastMCP::new("s").tools(tools![double_blocking]), "double").await;

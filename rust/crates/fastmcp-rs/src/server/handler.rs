@@ -110,7 +110,8 @@ macro_rules! paged {
 
 /// A cacheable result with the server's cache hints.  It is a macro, not a
 /// closure or a function, so that the success path counts as covered by the
-/// line that calls it even while the registries are placeholders.
+/// line that calls it, as rule 2 of the coverage rules in CONTRIBUTING.md
+/// describes.
 macro_rules! hinted {
     ($result:expr, $hints:expr) => {
         match $result {

@@ -100,13 +100,28 @@ too, a `String` is one text block, and `ToolResult` builds any other result
 by hand. A bare struct or `Vec` does not compile as a result: wrap it in
 `Json`.
 Arguments are deserialized before the function runs, and a call with a
-missing argument or an unknown enum value fails without running it. A
-parameter of type `Context` or `State<T>` is filled in by the server and
-left out of the schema; mark a parameter `#[arg]` when its own type happens
-to be named `Context` or `State`. Arguments must be owned types, and a
-function that does not consume one trips clippy's pedantic
+missing argument or an unknown enum value fails without running it, with a
+message that names the argument, such as `invalid arguments: "value" is
+required`. A parameter of type `Context` or `State<T>` is filled in by the
+server and left out of the schema; mark a parameter `#[arg]` when its own
+type happens to be named `Context` or `State`. Arguments must be owned
+types, and a function that does not consume one trips clippy's pedantic
 `needless_pass_by_value`; silence it on the function with
 `#[expect(clippy::needless_pass_by_value, reason = "...")]`.
+
+A `Context` parameter gives the handler its request:
+`ctx.info(message).await` and its siblings log to the client,
+`ctx.log(LogLevel::Notice, message).await` logs at any level with
+`fastmcp::LogLevel`, `ctx.report_progress(done, total).await` reports
+progress, and `ctx.http_headers()` returns the HTTP request's headers as a
+`fastmcp::http::HeaderMap`, or `None` over stdio and in memory. Read
+`docs/context.md`.
+
+The macros find the library through the `fastmcp-rs` dependency in the
+package's `Cargo.toml`, under whatever name it has there. A package that
+reaches fastmcp through another crate that re-exports it names the path
+with `crate`, as in `#[tool(crate = "my_sdk::fastmcp")]`; `#[resource]` and
+`#[prompt]` take the same argument.
 
 ## Errors
 
@@ -117,12 +132,14 @@ a result with `isError: true` and that text. Any other error converts into a
 `FastMCP::mask_error_details(true)` the client sees only `the tool failed
 with an unexpected error`, while the server logs the real error with
 `tracing`. A panic in a handler is caught and reported with the same masked
-message. `ToolError::protocol(ProtocolError::invalid_params(..))` answers
-with a JSON-RPC error instead of a result; use it only when the caller broke
+message, on a `#[tool(blocking)]` thread too. A `ProtocolError`, such as
+`ProtocolError::invalid_params(..)`, answers with a JSON-RPC error instead
+of a result, and it converts with `?` or `ToolError::protocol`; masking
+does not hide its code, message, or data. Use it only when the caller broke
 the protocol contract.
 
 ```rust
-use fastmcp::{FastMCP, client::{Client, ClientError}, tool, tools, tools::ToolError};
+use fastmcp::{FastMCP, ProtocolError, client::{Client, ClientError}, tool, tools, tools::ToolError};
 use serde_json::json;
 
 /// Read a number from text.
@@ -130,6 +147,9 @@ use serde_json::json;
 fn parse_count(text: String) -> Result<i64, ToolError> {
     if text.is_empty() {
         return Err(ToolError::new("text must not be empty"));
+    }
+    if text.len() > 20 {
+        Err(ProtocolError::invalid_params("text is longer than 20 bytes"))?;
     }
     Ok(text.parse::<i64>()?)
 }
@@ -143,11 +163,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let empty = client.call_tool("parse_count", json!({ "text": "" })).await;
     let invalid = client.call_tool("parse_count", json!({ "text": "ten" })).await;
+    let long = client.call_tool("parse_count", json!({ "text": "1".repeat(21) })).await;
+    let missing = client.call_tool("parse_count", json!({})).await;
 
     assert!(matches!(empty, Err(ClientError::Tool(e)) if e.message() == "text must not be empty"));
     assert!(matches!(
         invalid,
         Err(ClientError::Tool(e)) if e.message() == "the tool failed with an unexpected error"
+    ));
+    assert!(matches!(long, Err(ClientError::Protocol(e)) if e.code() == -32602));
+    assert!(matches!(
+        missing,
+        Err(ClientError::Tool(e)) if e.message() == r#"invalid arguments: "text" is required"#
     ));
     client.close().await?;
     Ok(())
@@ -156,7 +183,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 A resource handler returns `ResourceError::not_found(..)` for a URI that
 matches its template but names nothing, and a prompt handler returns
-`PromptError::new(..)`.
+`PromptError::new(..)`. A template value is checked after percent-decoding,
+and the read fails with invalid-params when the value climbs out with
+`..`, is an absolute path such as `/etc` or `C:\x`, holds a NUL byte, or,
+for a `{name}` variable, holds a `/`. These are Python FastMCP's checks;
+`#[resource(.., allow_traversal = ["var"])]` exempts a variable that
+legitimately holds such text. Read `docs/resources.md`.
 
 ## Protocol
 
@@ -170,11 +202,14 @@ Ask the user for input with `ctx.elicit::<T>(key, message)?`. The first call
 ends the round with an input-required result; the client answers and calls
 the tool again, and the handler runs from the top, so code before `elicit`
 runs once per round. `ctx.set_request_state(&value)` carries values to the
-next round, signed but not encrypted. Elicitation works in tools only, and a
-client that did not declare the elicitation capability gets a tool error
-instead of a question. Give every replica the same key of at least 32 bytes
-in `FASTMCP_REQUEST_STATE_KEY`, or with `FastMCP::request_state_key`. Read
-`docs/protocol.md` and `docs/elicitation.md`.
+next round, signed but not encrypted. Elicitation works in tools only. A
+client that did not declare the elicitation capability gets JSON-RPC error
+`-32021` with `{"requiredCapabilities": {"elicitation": {}}}` in its data
+instead of a question, so a tool that can do without the answer checks
+`ctx.client_capabilities().elicitation` first. Give every replica the same
+key of at least 32 bytes in `FASTMCP_REQUEST_STATE_KEY`, or with
+`FastMCP::request_state_key`. Read `docs/protocol.md` and
+`docs/elicitation.md`.
 
 ## Testing
 
@@ -215,17 +250,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 In a test, the same body goes in a `#[tokio::test] async fn`. A
-`tokio::process::Command` target runs the server as a subprocess over stdio,
-and an `http://` URL connects over Streamable HTTP with the `http-client`
-feature. See `docs/testing.md`.
+`tokio::process::Command` or `std::process::Command` target runs the server
+as a subprocess over stdio, and an `http://` URL connects over Streamable
+HTTP with the `http-client` feature. A request waits as long as the server
+takes unless `Client::builder().timeout(limit)` sets a limit, past which it
+fails with `ClientError::Timeout`; `init_timeout(limit)` limits `connect`.
+See `docs/testing.md` and `docs/client.md`.
 
 ## Skills
 
 Build a skill with `Skill::new(name, description, instructions)` and
 `.file(path, bytes)`, or read one with `Skill::from_directory`, whose
 directory name must match the `name` in its `SKILL.md`. Serve it with
-`FastMCP::skill`. The client reads it back with `list_skills` and
-`read_skill`, which checks each file's size and digest:
+`FastMCP::skill`. `skills/list` returns skills sorted by the URI of their
+`SKILL.md`, as Python FastMCP does. The client reads a skill back with
+`list_skills` and `read_skill`, which checks each file's size and digest:
 
 ```rust
 use fastmcp::{FastMCP, client::Client, skills::Skill};
@@ -255,5 +294,10 @@ Read `docs/skills.md`.
 ## Running
 
 `FastMCP::run` serves stdio, or Streamable HTTP when `FASTMCP_TRANSPORT=http`,
-on `127.0.0.1:8000` at `/mcp` by default. `http_service()` returns a tower
-service to mount in an existing axum or hyper server. Read `docs/running.md`.
+on `127.0.0.1:8000` at `/mcp` by default. Over HTTP it stops on Ctrl-C, or
+on SIGTERM on Unix, and waits for the calls in flight to finish; `serve_http` takes a
+bound listener and a shutdown future instead, and installs no signal
+handler. `http_service()` returns a tower service to mount in an existing
+axum or hyper server. On a loopback bind the server checks `Host` and
+`Origin` against DNS rebinding as Python FastMCP does. Read
+`docs/running.md`.

@@ -150,9 +150,9 @@ impl HttpConfig {
 /// | `FASTMCP_HOST` | bind host | `127.0.0.1` |
 /// | `FASTMCP_PORT` | bind port | `8000` |
 /// | `FASTMCP_STREAMABLE_HTTP_PATH` | endpoint path | `/mcp` |
-/// | `FASTMCP_HTTP_ALLOWED_HOSTS` | JSON array of hosts | loopback names on a loopback bind |
-/// | `FASTMCP_HTTP_ALLOWED_ORIGINS` | JSON array of origins | loopback origins on a loopback bind |
-/// | `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto` | `auto` on a loopback bind |
+/// | `FASTMCP_HTTP_ALLOWED_HOSTS` | JSON array of hosts to allow besides the loopback names and the bind host | none |
+/// | `FASTMCP_HTTP_ALLOWED_ORIGINS` | JSON array of browser origins to allow besides the server's own | none |
+/// | `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto` | `auto`: on for a loopback bind or a list, off otherwise |
 ///
 /// An empty variable counts as unset.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -48,6 +48,7 @@
 //! - [`transport`]: the settings and HTTP service that serve a server.
 //! - `client`: a client for any server that speaks MCP 2026-07-28.
 //! - [`protocol`]: the `rmcp` protocol types that this API exposes.
+//! - `http`: the `http` crate, whose `HeaderMap` [`Context`] returns.
 //!
 //! # Features
 //!
@@ -55,7 +56,7 @@
 //! | --- | --- | --- |
 //! | `macros` | yes | `#[tool]`, `#[resource]`, and `#[prompt]` |
 //! | `client` | yes | `client::Client`, in memory and over a subprocess's stdio |
-//! | `http-server` | yes | `FastMCP::run_http`, `FastMCP::serve_http`, and `FastMCP::http_service` |
+//! | `http-server` | yes | `FastMCP::run`, `FastMCP::run_http`, `FastMCP::serve_http`, `FastMCP::http_service`, and `Context::http_headers` |
 //! | `http-client` | no | URL targets for the client, over reqwest with rustls |
 //!
 //! # Protocol
@@ -107,6 +108,11 @@ pub use fastmcp_rs_macros::{prompt, resource, tool};
 pub use server::{FastMCP, State};
 pub use tools::Json;
 
+/// The `http` crate, at the version whose types this API uses, such as the
+/// `http::HeaderMap` that [`Context::http_headers`] returns.
+#[cfg(feature = "http-server")]
+pub use http;
+
 /// A parameter type that fastmcp fills in when it calls a tool, resource,
 /// or prompt, instead of reading it from the request's arguments.
 ///
@@ -153,13 +159,23 @@ pub mod __private {
 
     /// Runs a `#[tool(blocking)]` function on tokio's blocking thread pool.
     ///
+    /// A panic in the function is raised again on the calling task, so the
+    /// tool's panic guard reports it with the masked message, as it does a
+    /// panic in any other handler.  Returning the `JoinError` instead would
+    /// send the panic's message to the client.
+    ///
     /// # Errors
     ///
-    /// Returns an unexpected tool error when the function panics.
+    /// Never returns an error; the `Result` is the type the macro's
+    /// expansion uses for every handler.
     pub async fn spawn_blocking<T: Send + 'static>(
         f: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, ToolError> {
-        Ok(tokio::task::spawn_blocking(f).await?)
+        tokio::task::spawn_blocking(f).await.map_err(resume_panic)
+    }
+
+    fn resume_panic(error: tokio::task::JoinError) -> ToolError {
+        std::panic::resume_unwind(error.into_panic())
     }
 
     #[cfg(test)]
