@@ -3,11 +3,14 @@ package conformance_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/prefectlabs/fastmcp-go/client"
@@ -145,7 +148,9 @@ var answers = map[string]map[string]any{
 
 func answering(action string) client.Option {
 	return client.WithElicitation(func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		return &mcp.ElicitResult{Action: action, Content: answers[req.Params.Message]}, nil
+		// A copy, because the SDK fills defaults into the content in place,
+		// and parallel tests answer with the same map.
+		return &mcp.ElicitResult{Action: action, Content: maps.Clone(answers[req.Params.Message])}, nil
 	})
 }
 
@@ -169,6 +174,70 @@ func TestInputRequiredToolsCompleteWithAnswers(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// sampling makes a client answer sampling requests, which also makes it
+// declare the sampling capability. The scenarios test sampling, which
+// 2026-07-28 deprecates.
+//
+//nolint:staticcheck // SA1019: see above
+func sampling() client.Option {
+	return func(o *mcp.ClientOptions) {
+		o.CreateMessageHandler = func(context.Context, *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
+			return &mcp.CreateMessageResult{Model: "test", Role: "assistant", Content: &mcp.TextContent{Text: "Hi"}}, nil
+		}
+	}
+}
+
+func TestToolsAskOnlyForDeclaredCapabilities(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		tool string
+		opts []client.Option
+		want string
+	}{
+		"missing capability, declared": {
+			"test_missing_capability",
+			[]client.Option{sampling()},
+			"text: Client declared the sampling capability; tool executed.",
+		},
+		"sampling only": {
+			"test_input_required_result_capabilities",
+			[]client.Option{sampling()},
+			"text: Capability-aware input requests fulfilled",
+		},
+		"elicitation only": {
+			"test_input_required_result_capabilities",
+			[]client.Option{answering("accept")},
+			"text: Capability-aware input requests fulfilled",
+		},
+		"neither": {
+			"test_input_required_result_capabilities", nil,
+			"text: No declared client capability supports an in-band input request",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := fastmcptest.Connect(t, conformance.New(), tc.opts...)
+
+			if got := callTool(t, c, tc.tool); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMissingCapabilityIsRefused(t *testing.T) {
+	t.Parallel()
+	c := fastmcptest.Connect(t, conformance.New())
+
+	_, err := c.CallToolRaw(t.Context(), "test_missing_capability", map[string]any{})
+
+	rpcErr, ok := errors.AsType[*jsonrpc.Error](err)
+	if !ok || rpcErr.Code != mcp.CodeMissingRequiredClientCapabilities || string(rpcErr.Data) != `{"requiredCapabilities":{"sampling":{}}}` {
+		t.Fatalf("got %v", err)
 	}
 }
 

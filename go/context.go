@@ -141,3 +141,18 @@ func State[T any](ctx context.Context, key string) (T, bool) {
 	}
 	return value, true
 }
+
+// ClientCapabilities returns the capabilities the client declared with the
+// request being handled. A handler reads it to ask only for input the
+// client can give: a round that asks for input the client did not declare
+// a capability for fails with the protocol's missing-capability error.
+//
+// ClientCapabilities never returns nil. Outside a request, and when the
+// client declared none, it returns an empty value.
+func ClientCapabilities(ctx context.Context) *mcp.ClientCapabilities {
+	r, ok := requestFrom(ctx)
+	if !ok {
+		return &mcp.ClientCapabilities{}
+	}
+	return r.capabilities()
+}

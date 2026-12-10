@@ -1,6 +1,8 @@
 package skills
 
 import (
+	"cmp"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -53,6 +55,36 @@ type GetResult struct {
 	mcp.ResultBase
 	mcp.Cacheable
 	Skill Entry `json:"skill"`
+}
+
+// MarshalJSON sends the fields 2026-07-28 requires on every result: a
+// resultType of "complete", a cacheScope, which is Python FastMCP's default
+// of "private" when none is set, and a skills array even when it is empty.
+func (r ListResult) MarshalJSON() ([]byte, error) {
+	// fields has ListResult's fields but not this method, so marshaling
+	// it does not recurse, and embedding it marshals its fields inline.
+	type fields ListResult
+	r.CacheScope = cmp.Or(r.CacheScope, "private")
+	if r.Skills == nil {
+		r.Skills = []Entry{}
+	}
+	return json.Marshal(struct {
+		fields
+		ResultType string `json:"resultType"`
+	}{fields(r), "complete"})
+}
+
+// MarshalJSON sends the fields 2026-07-28 requires on every result: a
+// resultType of "complete" and a cacheScope, which is Python FastMCP's
+// default of "private" when none is set.
+func (r GetResult) MarshalJSON() ([]byte, error) {
+	// fields has GetResult's fields but not this method; see ListResult.
+	type fields GetResult
+	r.CacheScope = cmp.Or(r.CacheScope, "private")
+	return json.Marshal(struct {
+		fields
+		ResultType string `json:"resultType"`
+	}{fields(r), "complete"})
 }
 
 // FileURI returns the skill:// URI of file in the skill served at

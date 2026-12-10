@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/prefectlabs/fastmcp-go/client"
@@ -17,16 +19,42 @@ import (
 // the parent's would take t.Setenv, which parallel tests cannot call.
 var serveFlag = flag.Bool("fastmcp.serve", false, "serve the integration server on stdio, then run no tests")
 
+// crashFlag turns the test binary into a server that fails on start, and
+// connectCrashingFlag into a client of one, so that a test can read what
+// reaches the client's standard error.
+var (
+	crashFlag           = flag.Bool("fastmcp.crash", false, "write to standard error and exit 1, then run no tests")
+	connectCrashingFlag = flag.Bool("fastmcp.connect-crashing", false, "connect to a server started with -fastmcp.crash, then run no tests")
+)
+
+// crashMessage is what a server started with -fastmcp.crash writes.
+const crashMessage = "fastmcp test server: missing DATABASE_URL"
+
 func TestMain(m *testing.M) {
 	flag.Parse()
-	if *serveFlag {
+	switch {
+	case *crashFlag:
+		fmt.Fprintln(os.Stderr, crashMessage)
+		os.Exit(1)
+	case *connectCrashingFlag:
+		exe, _ := os.Executable()
+		_, err := client.Connect(context.Background(), client.Command(exe, "-fastmcp.crash", "-test.run=^$"))
+		fmt.Println("connect:", err)
+		os.Exit(0)
+	case *serveFlag:
 		if err := integrationServer().Run(context.Background()); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		// m.Run prints its summary to standard output, which the client
-		// still reads as JSON-RPC.
-		os.Stdout = os.Stderr
+		// still reads as JSON-RPC, and a warning to standard error, which
+		// reaches the parent's, where go test would read it as its own.
+		devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Stdout, os.Stderr = devNull, devNull
 	}
 	// In the child, m.Run runs no tests, but under -cover it writes the
 	// child's coverage counters to the parent's coverage directory, where
@@ -85,4 +113,21 @@ func TestCommandDeliversLogsAndProgressFromAChildProcess(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 	checkReported(t, r)
+}
+
+func TestCommandPassesTheServerStderrThrough(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr strings.Builder
+	cmd := exec.CommandContext(t.Context(), exe, "-fastmcp.connect-crashing", "-test.run=^$") //nolint:gosec // G204: the test binary itself
+	cmd.Stderr = &stderr
+
+	out, err := cmd.Output()
+
+	if err != nil || !strings.HasPrefix(string(out), "connect: ") || !strings.Contains(stderr.String(), crashMessage) {
+		t.Fatalf("stdout %q, stderr %q, %v", out, stderr.String(), err)
+	}
 }

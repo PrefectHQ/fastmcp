@@ -145,17 +145,24 @@ func recovered(f func()) (r any) {
 func TestNewPanicsOnShortStateKey(t *testing.T) {
 	t.Parallel()
 	short := strings.Repeat("k", 31)
-	cases := map[string]fastmcp.ServerOption{
-		"option":      fastmcp.WithStateKey([]byte(short)),
-		"environment": fastmcp.WithEnv(func(string) string { return short }),
+	cases := map[string]struct {
+		opt  fastmcp.ServerOption
+		want string
+	}{
+		"option":      {fastmcp.WithStateKey([]byte(short)), "fastmcp: the request state secret is 31 bytes; it must be at least 32"},
+		"environment": {fastmcp.WithEnv(func(string) string { return short }), "fastmcp: the request state secret is 31 bytes; it must be at least 32"},
+		// The common mistake WithStateKey([]byte(os.Getenv("KEY"))) with the
+		// variable unset must not give each replica its own random key.
+		"empty option": {fastmcp.WithStateKey([]byte{}), "fastmcp: the request state secret is 0 bytes; it must be at least 32"},
+		"nil option":   {fastmcp.WithStateKey(nil), "fastmcp: the request state secret is 0 bytes; it must be at least 32"},
 	}
-	for name, opt := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got := recovered(func() { fastmcp.New("s", opt) })
+			got := recovered(func() { fastmcp.New("s", withRandomStateKey(), tc.opt) })
 
-			if got != "fastmcp: the request state secret is 31 bytes; it must be at least 32" {
+			if got != tc.want {
 				t.Fatalf("got %v", got)
 			}
 		})

@@ -20,7 +20,7 @@ func addRoundTool(s *Server, name string, handler func(context.Context, *request
 	s.mcp.AddTool(&mcp.Tool{Name: name, InputSchema: &jsonschema.Schema{Type: "object"}},
 		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			b := binding{Method: "tools/call", Name: req.Params.Name, Args: req.Params.Arguments}
-			ctx, r, err := s.begin(ctx, req, b, req.Params.InputResponses, req.Params.RequestState)
+			ctx, r, err := begin(ctx, s, req, b, req.Params.InputResponses, req.Params.RequestState)
 			if err != nil {
 				return nil, err
 			}
@@ -147,7 +147,7 @@ func TestFreezeFlag(t *testing.T) {
 // session behind it.
 func newRequest(t *testing.T, s *Server, req *mcp.CallToolRequest) *request {
 	t.Helper()
-	_, r, err := s.begin(t.Context(), req, binding{Method: "tools/call", Name: "t"}, req.Params.InputResponses, "")
+	_, r, err := begin(t.Context(), s, req, binding{Method: "tools/call", Name: "t"}, req.Params.InputResponses, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestRequestFromFindsTheValueBeginInstalled(t *testing.T) {
 	s := New("s")
 	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}}
 
-	ctx, want, err := s.begin(t.Context(), req, binding{}, nil, "")
+	ctx, want, err := begin(t.Context(), s, req, binding{}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,18 +314,21 @@ func TestFinish(t *testing.T) {
 	rpcErr := &jsonrpc.Error{Code: 1, Message: "custom"}
 	shown := Errorf("query must not be empty")
 	masked := []ServerOption{WithMaskErrorDetails(), WithLogger(slog.New(slog.DiscardHandler))}
+	maskedTool := errors.New("Error calling tool 't'")
+	wrappedRPC := fmt.Errorf("wrapped: %w", rpcErr)
 	cases := map[string]struct {
 		opts []ServerOption
 		err  error
 		want error
 	}{
 		"nil":                           {nil, nil, nil},
-		"json-rpc error":                {nil, fmt.Errorf("wrapped: %w", rpcErr), rpcErr},
+		"json-rpc error":                {masked, rpcErr, rpcErr},
+		"wrapped json-rpc error":        {nil, wrappedRPC, wrappedRPC},
+		"wrapped json-rpc error masked": {masked, wrappedRPC, maskedTool},
 		"plain error":                   {nil, errSecret, errSecret},
-		"plain error masked":            {masked, errSecret, errMasked},
+		"plain error masked":            {masked, errSecret, maskedTool},
 		"fastmcp error masked":          {masked, shown, shown},
 		"wrapped fastmcp error masked":  {masked, fmt.Errorf("db: %w", shown), shown},
-		"wrapped fastmcp error visible": {nil, fmt.Errorf("db: %w", shown), nil},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -334,14 +337,22 @@ func TestFinish(t *testing.T) {
 
 			requests, state, err := r.finish(tc.err)
 
-			want := tc.want
-			if want == nil {
-				want = tc.err
-			}
-			if requests != nil || state != "" || err != want { //nolint:errorlint // the exact error value is the outcome
+			if requests != nil || state != "" || fmt.Sprint(err) != fmt.Sprint(tc.want) {
 				t.Fatalf("got %v, %q, %v", requests, state, err)
 			}
 		})
+	}
+}
+
+func TestInputRequestToAClientThatDeclaredNothing(t *testing.T) {
+	t.Parallel()
+	r := newRequest(t, New("s"), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}})
+
+	_, _, err := r.finish(NeedInput(ask("a")))
+
+	rpcErr, ok := errors.AsType[*jsonrpc.Error](err)
+	if !ok || rpcErr.Code != mcp.CodeMissingRequiredClientCapabilities {
+		t.Fatalf("got %v", err)
 	}
 }
 

@@ -26,6 +26,7 @@ type runConfig struct {
 	reader          io.ReadCloser
 	writer          io.WriteCloser
 	shutdownTimeout time.Duration
+	handlerOpts     []HandlerOption
 }
 
 // HTTP makes [Server.Run] serve Streamable HTTP on addr, such as
@@ -51,13 +52,23 @@ func WithIO(r io.ReadCloser, w io.WriteCloser) RunOption {
 
 // ShutdownTimeout sets how long [Server.Run] waits for HTTP requests in
 // progress to finish after its context ends. Requests still running then
-// are cut off. The default is 5 seconds.
+// are cut off: their connections close and their handlers' contexts end.
+// Run still waits for each handler to return, so a handler that ignores
+// its context delays Run's return. The default is 5 seconds.
 func ShutdownTimeout(d time.Duration) RunOption {
 	return func(c *runConfig) { c.shutdownTimeout = d }
 }
 
+// WithHandlerOptions makes [Server.Run] build its HTTP handler with opts,
+// as [Server.Handler] does. Over stdio it has no effect.
+func WithHandlerOptions(opts ...HandlerOption) RunOption {
+	return func(c *runConfig) { c.handlerOpts = append(c.handlerOpts, opts...) }
+}
+
 // Run serves the server until ctx ends, and returns nil when it stops for
-// that reason. Run installs no signal handler; pass a context from
+// that reason. Run does not return while any handler of the server is still
+// running, so a program may close what its handlers use once Run returns;
+// it logs a message when it has to wait for one. Run installs no signal handler; pass a context from
 // [os/signal.NotifyContext] to stop on an interrupt.
 //
 // Run serves stdio on standard input and output by default, and returns
@@ -93,6 +104,7 @@ func (s *Server) Run(ctx context.Context, opts ...RunOption) error {
 
 func (s *Server) runStdio(ctx context.Context, cfg runConfig) error {
 	err := s.MCP().Run(ctx, &mcp.IOTransport{Reader: cfg.reader, Writer: cfg.writer})
+	s.waitForHandlers()
 	// The SDK returns the context's error when ctx ends, which is how a
 	// caller asks Run to stop, not a failure.
 	if err != nil && !errors.Is(err, ctx.Err()) {
@@ -110,7 +122,7 @@ func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error 
 			return fmt.Errorf("fastmcp: %w", err)
 		}
 	}
-	h := s.Handler()
+	h := s.Handler(cfg.handlerOpts...)
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// An exact comparison, because a ServeMux pattern would panic
@@ -148,9 +160,11 @@ func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error 
 	defer cancel()
 	err := srv.Shutdown(shutdownCtx)
 	// Shutdown waits for requests in progress but does not end them, so
-	// Close cuts off any still running at the timeout, and Run does not
-	// return while they run on.
+	// Close cuts off the connections of any still running at the timeout.
 	_ = srv.Close()
+	// Closing a connection cancels its handler's context but does not stop
+	// a handler that ignores it, and Run must not return while one runs.
+	s.waitForHandlers()
 	// Receiving from served means Serve does not outlive Run.
 	if err = errors.Join(err, <-served); err != nil {
 		return fmt.Errorf("fastmcp: shutting down HTTP: %w", err)

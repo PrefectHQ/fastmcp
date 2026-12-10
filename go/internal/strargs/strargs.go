@@ -25,6 +25,8 @@ import (
 type Field struct {
 	Name, Description string
 	Required          bool
+	// Index is the field's index sequence, for reflect.Value.FieldByIndex.
+	Index []int
 }
 
 // Fields lists the arguments of struct T in field order.
@@ -62,7 +64,7 @@ func Decode[T any](values map[string]string) (T, error) {
 			}
 			continue
 		}
-		if err := decodeValue(v.FieldByIndex(f.index), s); err != nil {
+		if err := decodeValue(v.FieldByIndex(f.Index), s); err != nil {
 			return out, fmt.Errorf("argument %q: %w", f.Name, err)
 		}
 	}
@@ -74,7 +76,6 @@ func Decode[T any](values map[string]string) (T, error) {
 
 type field struct {
 	Field
-	index        []int
 	hasDefault   bool
 	defaultValue string
 }
@@ -99,8 +100,7 @@ func fieldsOf(t reflect.Type) ([]field, error) {
 			continue
 		}
 		f := field{
-			Field: Field{Name: name, Description: sf.Tag.Get("jsonschema")},
-			index: sf.Index,
+			Field: Field{Name: name, Description: sf.Tag.Get("jsonschema"), Index: sf.Index},
 		}
 		f.defaultValue, f.hasDefault = sf.Tag.Lookup("default")
 		f.Required = !f.hasDefault && !slices.Contains(options, "omitempty") && !slices.Contains(options, "omitzero")

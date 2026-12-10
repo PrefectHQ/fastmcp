@@ -26,6 +26,10 @@ import (
 // is sent as it is, and must not set RequestState; use SetState to keep
 // values across rounds.
 //
+// A handler error is a JSON-RPC error, whose message [WithMaskErrorDetails]
+// hides unless the error wraps an [*Error]. A panic in fn is such an error
+// too, and the server logs it with its stack.
+//
 // AddPrompt panics when Args is not a struct, a default tag does not decode,
 // or Out is any other type.
 func AddPrompt[Args, Out any](s *Server, name string,
@@ -54,21 +58,23 @@ func AddPrompt[Args, Out any](s *Server, name string,
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
 		b := binding{Method: "prompts/get", Name: name, Args: req.Params.Arguments}
-		ctx, r, err := s.begin(ctx, req, b, req.Params.InputResponses, req.Params.RequestState)
+		ctx, r, err := begin(ctx, s, req, b, req.Params.InputResponses, req.Params.RequestState)
 		if err != nil {
 			return nil, err
 		}
-		out, err := fn(ctx, args)
+		res, err := protect(r, func() (*mcp.GetPromptResult, error) {
+			out, fnErr := fn(ctx, args)
+			if fnErr != nil {
+				return nil, fnErr
+			}
+			return convert(out)
+		})
 		requests, state, err := r.finish(err)
 		if err != nil {
 			return nil, err
 		}
-		if requests != nil {
+		if state != "" {
 			return &mcp.GetPromptResult{InputRequests: requests, RequestState: state}, nil
-		}
-		res, err := convert(out)
-		if err != nil {
-			return nil, s.visible(err)
 		}
 		return res, nil
 	})

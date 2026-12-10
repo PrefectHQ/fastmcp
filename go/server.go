@@ -43,6 +43,8 @@ type Server struct {
 	sealer    stateSealer
 	randomKey bool
 
+	running *running
+
 	// serving is set once anything can send requests to the server.
 	serving atomic.Bool
 
@@ -53,10 +55,13 @@ type Server struct {
 	// package, so that registering a second one under the same key can
 	// warn before the SDK replaces the first.
 	registered map[componentKey]bool
-	// advertised maps the SDK form of each {name*} template, such as
-	// "files/{+path}", to the template the SDK lists and the form its
-	// author wrote. Re-registering a template replaces its entry.
+	// advertised maps the SDK form of each template whose author wrote
+	// another, such as "git://{git%2Dref}", to the template the SDK lists
+	// and the form its author wrote. Re-registering a template replaces its
+	// entry.
 	advertised map[string]advertisedTemplate
+	// routes holds the resource templates in registration order.
+	routes []*templateRoute
 	// skills holds the served skills by name.
 	skills map[string]*skills.Skill
 }
@@ -70,6 +75,8 @@ type componentKey struct{ kind, key string }
 //
 // New panics when the request state secret from [WithStateKey] or the
 // FASTMCP_REQUEST_STATE_KEY environment variable is shorter than 32 bytes.
+// An empty environment variable counts as unset, but an empty secret given
+// to WithStateKey does not.
 func New(name string, opts ...ServerOption) *Server {
 	cfg := serverConfig{
 		version:  Version(),
@@ -87,12 +94,13 @@ func New(name string, opts ...ServerOption) *Server {
 		registered: map[componentKey]bool{},
 		advertised: map[string]advertisedTemplate{},
 		skills:     map[string]*skills.Skill{},
+		running:    newRunning(),
 	}
 	secret := cfg.stateKey
-	if secret == nil {
+	if !cfg.stateKeySet {
 		secret = []byte(cfg.env(stateKeyEnv))
 	}
-	if len(secret) == 0 {
+	if !cfg.stateKeySet && len(secret) == 0 {
 		secret = make([]byte, minStateKeyLen)
 		must.Value(rand.Read(secret))
 		s.randomKey = true
@@ -124,7 +132,7 @@ func New(name string, opts ...ServerOption) *Server {
 		sdkOpts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { *c = cache }
 	}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: name, Version: cfg.version}, sdkOpts)
-	s.mcp.AddReceivingMiddleware(s.advertiseTemplates)
+	s.mcp.AddReceivingMiddleware(s.running.track, s.advertiseTemplates, s.routeTemplates)
 	return s
 }
 
@@ -139,6 +147,16 @@ func (s *Server) register(kind, key string) {
 	s.mu.Unlock()
 	if duplicate {
 		s.logger().Warn("fastmcp: replacing a component registered under the same key", "kind", kind, "key", key)
+	}
+}
+
+// unregister forgets the keys of components that were removed, so that
+// registering one again does not warn.
+func (s *Server) unregister(kind string, keys ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, key := range keys {
+		delete(s.registered, componentKey{kind, key})
 	}
 }
 
@@ -172,7 +190,11 @@ func (t inMemory) Connect(ctx context.Context) (mcp.Connection, error) {
 
 // markServing records that requests may now reach the server, after which
 // AddSkill panics because the SDK reads the capabilities without a lock.
-func (s *Server) markServing() { s.serving.Store(true) }
+func (s *Server) markServing() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.serving.Store(true)
+}
 
 func (s *Server) getenv(key string) string { return s.cfg.env(key) }
 

@@ -90,6 +90,69 @@ func TestHandlerServesStatelessHTTP(t *testing.T) {
 	}
 }
 
+// postStatus posts a tools/list request to url with header and returns the
+// response status.
+func postStatus(t *testing.T, client *http.Client, url string, header http.Header) int {
+	t.Helper()
+	body := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header = header
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+// inspector is what a browser sends for the MCP Inspector served from
+// another localhost port.
+var inspector = http.Header{"Origin": {"http://localhost:6274"}, "Sec-Fetch-Site": {"same-site"}}
+
+func TestHandlerAcceptsTrustedOrigin(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("web", withTestStateKey())
+	web := httptest.NewServer(s.Handler(fastmcp.TrustedOrigins("http://localhost:6274")))
+	t.Cleanup(web.Close)
+
+	got := postStatus(t, web.Client(), web.URL, inspector)
+
+	// The request passed the origin check; the SDK refuses it for its
+	// missing MCP headers.
+	if got == http.StatusForbidden {
+		t.Fatalf("status %d", got)
+	}
+}
+
+func TestRunAcceptsTrustedOrigin(t *testing.T) {
+	t.Parallel()
+	logs := newLogRecorder()
+	s := fastmcp.New("web", withTestStateKey(), logs.logger())
+	ln := listen(t)
+	done := runInBackground(t.Context(), s, fastmcp.WithListener(ln),
+		fastmcp.WithHandlerOptions(fastmcp.TrustedOrigins("http://localhost:6274")))
+
+	got := postStatus(t, http.DefaultClient, logs.servingURL(t, done), inspector)
+
+	if got == http.StatusForbidden {
+		t.Fatalf("status %d", got)
+	}
+}
+
+func TestTrustedOriginsPanicsOnAnInvalidOrigin(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("web", withTestStateKey())
+
+	got := recovered(func() { s.Handler(fastmcp.TrustedOrigins("localhost:6274/path")) })
+
+	if got != `fastmcp: trusted origin "localhost:6274/path": invalid origin "localhost:6274/path": host is required` {
+		t.Fatalf("got %v", got)
+	}
+}
+
 func TestHandlerRefusesCrossOriginPost(t *testing.T) {
 	t.Parallel()
 	cases := map[string]http.Header{

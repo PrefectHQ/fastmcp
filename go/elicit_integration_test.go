@@ -3,6 +3,7 @@ package fastmcp_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -44,7 +45,9 @@ func answerAda() client.Option {
 		"Greet Ada?":     {"yes": true},
 	}
 	return client.WithElicitation(func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		return &mcp.ElicitResult{Action: "accept", Content: answers[req.Params.Message]}, nil
+		// A copy, because the SDK fills defaults into the content in place,
+		// and parallel calls on one client answer with the same map.
+		return &mcp.ElicitResult{Action: "accept", Content: maps.Clone(answers[req.Params.Message])}, nil
 	})
 }
 
@@ -71,7 +74,7 @@ func TestElicitationRunsEveryRoundOnEveryTransport(t *testing.T) {
 	}
 }
 
-func TestElicitationFailsWithoutAnElicitationHandler(t *testing.T) {
+func TestElicitationNeedsTheClientCapability(t *testing.T) {
 	t.Parallel()
 	for _, component := range componentCalls {
 		for _, tr := range fastmcptest.Transports() {
@@ -81,7 +84,7 @@ func TestElicitationFailsWithoutAnElicitationHandler(t *testing.T) {
 
 				_, err := component.call(t.Context(), c, "greet")
 
-				if err == nil || !strings.Contains(err.Error(), "client does not support elicitation") {
+				if err == nil || !strings.Contains(err.Error(), "the request needs the client's elicitation capability") {
 					t.Fatalf("got %v", err)
 				}
 			})

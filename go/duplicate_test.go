@@ -150,8 +150,8 @@ func TestSameNameInDifferentKindsIsNotADuplicate(t *testing.T) {
 func TestTemplateReplacedThroughMCPIsListedAsTheSDKHasIt(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("dup")
-	fastmcp.AddResourceTemplate(s, "files://{id*}", says[noteParams]("ours"))
-	s.MCP().AddResourceTemplate(&mcp.ResourceTemplate{Name: "raw", URITemplate: "files://{+id}"},
+	fastmcp.AddResourceTemplate(s, "git://{git-ref}", says[gitParams]("ours"))
+	s.MCP().AddResourceTemplate(&mcp.ResourceTemplate{Name: "raw", URITemplate: "git://{git%2Dref}"},
 		func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 			return &mcp.ReadResourceResult{}, nil
 		})
@@ -161,7 +161,7 @@ func TestTemplateReplacedThroughMCPIsListedAsTheSDKHasIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(list.ResourceTemplates) != 1 || list.ResourceTemplates[0].URITemplate != "files://{+id}" {
+	if len(list.ResourceTemplates) != 1 || list.ResourceTemplates[0].URITemplate != "git://{git%2Dref}" {
 		t.Fatalf("templates %+v", list.ResourceTemplates[0])
 	}
 }

@@ -18,6 +18,7 @@ type serverConfig struct {
 	instructions string
 	maskErrors   bool
 	stateKey     []byte
+	stateKeySet  bool
 	stateTTL     time.Duration
 	pageSize     int
 	cache        *mcp.Cacheable
@@ -48,10 +49,17 @@ func WithMaskErrorDetails() ServerOption {
 // between rounds of an input-required call. It must be at least 32 bytes.
 // Every replica of a server behind one URL needs the same secret, because
 // a retry can reach any of them. Without this option the server reads the
-// FASTMCP_REQUEST_STATE_KEY environment variable, and without that it uses
-// a random secret for the life of the process.
+// FASTMCP_REQUEST_STATE_KEY environment variable, and without that, or when
+// that variable is empty, it uses a random secret for the life of the
+// process.
+//
+// The secret should be random bytes, such as the output of
+// "openssl rand 32"; a passphrase of 32 characters has far less entropy
+// than 32 random bytes. [New] panics when the secret given here is shorter
+// than 32 bytes, an empty or nil one included, so that a key read from an
+// unset variable does not silently become a random one.
 func WithStateKey(secret []byte) ServerOption {
-	return func(c *serverConfig) { c.stateKey = slices.Clone(secret) }
+	return func(c *serverConfig) { c.stateKey, c.stateKeySet = slices.Clone(secret), true }
 }
 
 // WithStateTTL sets how long sealed request state stays valid after the

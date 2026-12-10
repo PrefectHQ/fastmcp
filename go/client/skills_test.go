@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -268,7 +269,7 @@ func TestReadSkillRefusesWhatTheEntryDoesNotPromise(t *testing.T) {
 				s.entry.Resources = make([]skills.Resource, 513)
 				s.contents = nil
 			},
-			"lists 513 files and 0 bytes; a skill may have at most 512 files",
+			"lists 513 files; a skill may have at most 512",
 		},
 		"too many bytes": {
 			func(s *servedSkill) {
@@ -276,7 +277,25 @@ func TestReadSkillRefusesWhatTheEntryDoesNotPromise(t *testing.T) {
 				s.entry.Resources[1].Size = 16*1024*1024 + 1
 				s.contents = nil
 			},
-			"lists 2 files and 16777217 bytes",
+			"lists more than 16777216 bytes; a skill may have at most 16777216",
+		},
+		"sizes whose sum overflows": {
+			func(s *servedSkill) {
+				s.entry.Resources[0].Size = math.MaxInt64
+				s.entry.Resources[1].Size = math.MaxInt64
+				s.contents = nil
+			},
+			"lists more than 16777216 bytes; a skill may have at most 16777216",
+		},
+		"file larger than its entry lists": {
+			func(s *servedSkill) {
+				skillMD := s.entry.Resources[0].URI
+				s.contents[skillMD][0].Text += "and more"
+				// The read stops at the first file, so the missing second
+				// one is never asked for.
+				delete(s.contents, notes)
+			},
+			`skill file "skill://small/SKILL.md" is`,
 		},
 		"two content blocks": {
 			func(s *servedSkill) { s.contents[notes] = append(s.contents[notes], s.contents[notes][0]) },

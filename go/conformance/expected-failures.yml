@@ -15,14 +15,6 @@
 # listed.
 
 server:
-  # A server must answer -32021 when a request needs a client capability
-  # that the client did not declare. 0.1.0 has no API that tells a handler
-  # which capabilities the client declared, so the server has no
-  # test_missing_capability tool.
-  - server-stateless:sep-2575-server-rejects-undeclared-capability
-  # The same check over HTTP, which expects status 400 for -32021. It needs
-  # the test_missing_capability tool, for the reason above.
-  - server-stateless:sep-2575-missing-capability-http-400
   # 0.1.0 has no completion API, so the server answers completion/complete
   # with method not found.
   - completion-complete
@@ -37,7 +29,3 @@ server:
   # The scenario asks for an elicitation, a sampling result, and the roots
   # in one round. 0.1.0 returns only elicitation answers to a handler.
   - input-required-result-multiple-input-requests
-  # The tool must ask only for inputs the client declared capabilities for.
-  # 0.1.0 has no API that tells a handler which capabilities the client
-  # declared.
-  - input-required-result-capability-check

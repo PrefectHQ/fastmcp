@@ -46,7 +46,7 @@ func TestToolErrorsReadTheSameOnEveryTransport(t *testing.T) {
 		tool string
 		want string
 	}{
-		{"hidden", "internal error; the server logged the details"},
+		{"hidden", "Error calling tool 'hidden'"},
 		{"shown", "query must not be empty"},
 	}
 	for _, tt := range tests {
@@ -76,7 +76,7 @@ var requestCalls = []struct {
 	{"hidden resource error", func(ctx context.Context, c *client.Client) error {
 		_, err := c.ReadResource(ctx, "fail://hidden")
 		return err
-	}, jsonrpc.CodeInternalError, "internal error; the server logged the details"},
+	}, jsonrpc.CodeInternalError, "Error reading resource 'fail://hidden'"},
 	{"shown resource error", func(ctx context.Context, c *client.Client) error {
 		_, err := c.ReadResource(ctx, "fail://shown")
 		return err

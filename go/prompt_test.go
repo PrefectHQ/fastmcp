@@ -188,7 +188,7 @@ func TestPromptErrors(t *testing.T) {
 		want string
 	}{
 		"plain":                 {nil, errors.New("no notes"), "no notes"},
-		"plain, masked":         {[]fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()}, errors.New("no notes"), "internal error; the server logged the details"},
+		"plain, masked":         {[]fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()}, errors.New("no notes"), "Error rendering prompt 'fail'"},
 		"fastmcp error, masked": {[]fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()}, fastmcp.Errorf("no notes"), "no notes"},
 	}
 	for name, tc := range cases {

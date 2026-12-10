@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
@@ -40,6 +41,7 @@ func New(opts ...fastmcp.ServerOption) *fastmcp.Server {
 	addNotifyingTools(s)
 	addListChangeTools(s)
 	addInputTools(s)
+	addCapabilityTools(s)
 	addResources(s)
 	addPrompts(s)
 	return s
@@ -197,6 +199,61 @@ func addInputTools(s *fastmcp.Server) {
 			return fmt.Sprintf("Multi-round complete: %s likes %s", name.Value.Name, color.Value.Color), nil
 		},
 		fastmcp.Description("Asks two questions in two rounds before it completes"))
+}
+
+// greeting asks the client's model for a short greeting. The scenarios test
+// sampling, which 2026-07-28 deprecates.
+//
+//nolint:staticcheck // SA1019: see above
+func greeting() *mcp.CreateMessageParams {
+	return &mcp.CreateMessageParams{
+		Messages:  []*mcp.SamplingMessage{{Role: "user", Content: fastmcp.Text("Generate a short greeting")}},
+		MaxTokens: 50,
+	}
+}
+
+// addCapabilityTools adds the tools of the scenarios that check the server
+// asks a client only for input it declared a capability for (SEP-2322 and
+// SEP-2575).
+func addCapabilityTools(s *fastmcp.Server) {
+	fastmcp.AddTool(s, "test_missing_capability",
+		func(ctx context.Context, _ none) (string, error) {
+			if fastmcp.ClientCapabilities(ctx).Sampling != nil { //nolint:staticcheck // SA1019: the scenario tests sampling
+				return "Client declared the sampling capability; tool executed.", nil
+			}
+			// fastmcp refuses to send this request to a client that did
+			// not declare sampling, with the error the scenario expects.
+			return "", fastmcp.NeedInput(mcp.InputRequestMap{"greeting": greeting()})
+		},
+		fastmcp.Description("Requires the sampling client capability; used to verify MissingRequiredClientCapabilityError (-32021) (SEP-2575)"))
+	fastmcp.AddTool(s, "test_input_required_result_capabilities",
+		func(ctx context.Context, _ none) (string, error) {
+			if asked, _ := fastmcp.State[bool](ctx, "asked"); asked {
+				return "Capability-aware input requests fulfilled", nil
+			}
+			caps := fastmcp.ClientCapabilities(ctx)
+			requests := mcp.InputRequestMap{}
+			if caps.Elicitation != nil {
+				requests["user_name"] = &mcp.ElicitParams{
+					Mode:    "form",
+					Message: "What is your name?",
+					RequestedSchema: &jsonschema.Schema{
+						Type:       "object",
+						Properties: map[string]*jsonschema.Schema{"name": {Type: "string"}},
+					},
+				}
+			}
+			if caps.Sampling != nil { //nolint:staticcheck // SA1019: the scenario tests sampling
+				requests["greeting"] = greeting()
+			}
+			if len(requests) == 0 {
+				return "No declared client capability supports an in-band input request", nil
+			}
+			// A bool always marshals, so SetState cannot fail.
+			_ = fastmcp.SetState(ctx, "asked", true)
+			return "", fastmcp.NeedInput(requests)
+		},
+		fastmcp.Description("Asks only for the input the client declared capabilities for"))
 }
 
 func confirm(ctx context.Context, _ none) (string, error) {

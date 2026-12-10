@@ -34,14 +34,14 @@ jobs:
             echo "::error::tag $TAG is not a semantic version like v1.2.3 or v1.2.3-rc.1"
             exit 1
           fi
-      - name: Check Version() matches the tag
+      - name: Check version.go matches the tag
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          got="$(go run ./examples/version)"
-          want="fastmcp ${TAG#v}"
+          got="$(sed -n 's/^const version = "\(.*\)"$/\1/p' version.go)"
+          want="${TAG#v}"
           if [[ "$got" != "$want" ]]; then
-            echo "::error::examples/version printed '$got'; expected '$want'. Update version.go before tagging."
+            echo "::error::version.go sets version to '$got'; expected '$want'. Update version.go before tagging."
             exit 1
           fi
       - name: Check CHANGELOG.md has a section for the tag
