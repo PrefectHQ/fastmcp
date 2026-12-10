@@ -229,3 +229,17 @@ client = Client(
 Advertise only what you genuinely support: the advertisement asserts wire compatibility, and claiming an extension you have not implemented invites the server to use a feature you cannot answer. For anything behavioral, construct the real extension instead.
 
 Claimed result shapes are a modern-protocol feature and stay inert on a legacy connection, so an extension-aware client is still safe to point at an older server.
+
+## Packaging an extension
+
+FastMCP's own extensions follow one shape, and a third-party extension that follows it will feel familiar to users. A package ships a `ServerExtension` subclass, a `ClientExtension` subclass, and client helpers as plain functions that take a `Client` as their first argument, with an `_mcp`-suffixed variant that returns the raw protocol result the way `Client.list_tools_mcp()` does. Users turn the server half on with `add_extension()` unless the extension is safe to [register automatically](#provider-extensions), and the extension defines whatever marker its components need, as a decorator on the extension or an option on a component.
+
+| | Tasks | Events | Skills |
+| --- | --- | --- | --- |
+| Package | `fastmcp-tasks` | `fastmcp-events` | built in |
+| Server half | `TasksExtension`, added with `add_extension()` | `EventsExtension`, added with `add_extension()` | `SkillsExtension`, registered by any skill provider |
+| Marking components | `task=True` on a tool | `@events.event(...)` on a model | add a skill provider |
+| Client half | `TasksClientExtension`, enabled on import | `EventsClientExtension` | `SkillsClientExtension` |
+| Client helpers | `call_tool_task(client, ...)` | `list_events(client)`, `subscribe_events(client, ...)` | `client.list_skills()`, `client.read_skill(...)` |
+
+Skills is the one exception on the client side. It ships inside FastMCP, so its helpers are `Client` methods rather than functions in a separate package. An extension in its own package can't add methods to `Client` without FastMCP knowing about it, which is why the rest use functions.
