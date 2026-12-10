@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field
 
 from fastmcp import Client, FastMCP
 from fastmcp.client.mixins.tools import _hydration_covers_payload, _json_text_decodes_to
@@ -763,3 +763,81 @@ class TestHydrationGuardIntentionalDecodes:
         # Microsecond precision survives the round trip intact.
         assert result.data.ts.year == 2024
         assert result.data.ts.microsecond == 123456
+
+    async def test_noncanonical_format_strings_still_hydrate(self):
+        mcp = FastMCP()
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "ident": {"type": "string", "format": "uuid"},
+                "dur": {"type": "string", "format": "duration"},
+                "at": {"type": "string", "format": "time"},
+                "url": {"type": "string", "format": "uri"},
+            },
+            "required": ["ident", "dur", "at", "url"],
+        }
+
+        def get_value() -> dict[str, Any]:
+            return {
+                "ident": "550E8400-E29B-41D4-A716-446655440000",
+                "dur": "PT60S",
+                "at": "12:34:56+00:00",
+                "url": "https://example.com",
+            }
+
+        mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("get_value")
+
+        assert not isinstance(result.data, dict)
+        assert isinstance(result.data.ident, UUID)
+        assert result.data.ident == UUID("550e8400-e29b-41d4-a716-446655440000")
+        assert isinstance(result.data.dur, timedelta)
+        assert result.data.dur == timedelta(seconds=60)
+        assert isinstance(result.data.at, time)
+        assert result.data.at.hour == 12
+        assert isinstance(result.data.url, AnyUrl)
+        assert str(result.data.url) == "https://example.com/"
+
+    def test_format_normalization_requires_declared_format(self):
+        plain_string = {"type": "string"}
+        assert (
+            _hydration_covers_payload(
+                "https://example.com/",
+                "https://example.com",
+                [plain_string],
+                plain_string,
+            )
+            is False
+        )
+        assert (
+            _hydration_covers_payload(
+                "PT1M",
+                "PT60S",
+                [plain_string],
+                plain_string,
+            )
+            is False
+        )
+        assert (
+            _hydration_covers_payload(
+                "550e8400-e29b-41d4-a716-446655440000",
+                "550E8400-E29B-41D4-A716-446655440000",
+                [plain_string],
+                plain_string,
+            )
+            is False
+        )
+        # Sub-microsecond time truncation must still be rejected even with format: time.
+        time_schema = {"type": "string", "format": "time"}
+        assert (
+            _hydration_covers_payload(
+                "12:34:56.123456Z",
+                "12:34:56.1234567+00:00",
+                [time_schema],
+                time_schema,
+            )
+            is False
+        )

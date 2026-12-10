@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 import mcp_types
 from mcp.client.caching import CacheMode
 from opentelemetry.trace import Status, StatusCode
+from pydantic import TypeAdapter, ValidationError
 
 if TYPE_CHECKING:
     from fastmcp.client.client import CallToolResult, Client
@@ -19,7 +20,7 @@ from fastmcp.client.progress import ProgressHandler
 from fastmcp.client.telemetry import client_span
 from fastmcp.exceptions import ToolError
 from fastmcp.telemetry import inject_trace_context
-from fastmcp.utilities.json_schema_type import json_schema_to_type_adapter
+from fastmcp.utilities.json_schema_type import FORMAT_TYPES, json_schema_to_type_adapter
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.timeout import normalize_timeout_to_seconds
 
@@ -126,6 +127,49 @@ def _branch_matches_wire(branch: Any, original: Any) -> bool:
         if isinstance(enum, list) and original[key] not in enum:
             return False
     return True
+
+
+_NORMALIZABLE_FORMATS = frozenset({"time", "duration", "uuid", "uri", "email"})
+_FORMAT_ADAPTERS: dict[str, TypeAdapter[Any]] = {}
+
+
+def _schema_formats(schemas: list[Any], root: Any, original: Any) -> set[str]:
+    """Formats declared by wire-compatible branches at this schema position."""
+    formats: set[str] = set()
+    for node in schemas:
+        for branch in _schema_branches(node, root):
+            if not isinstance(branch, dict):
+                continue
+            if not _branch_matches_wire(branch, original):
+                continue
+            fmt = branch.get("format")
+            if isinstance(fmt, str):
+                formats.add(fmt)
+    return formats
+
+
+def _format_values_equal(original: Any, dumped: Any, formats: set[str]) -> bool:
+    """True when `original` and `dumped` are equivalent spellings of a
+    schema-declared string format (time, duration, uuid, uri, email)."""
+    if not (isinstance(original, str) and isinstance(dumped, str)):
+        return False
+    for fmt in formats:
+        if fmt not in _NORMALIZABLE_FORMATS:
+            continue
+        if fmt == "time" and (
+            re.search(r"\.\d{7,}", original) or re.search(r"\.\d{7,}", dumped)
+        ):
+            continue
+        adapter = _FORMAT_ADAPTERS.get(fmt)
+        if adapter is None:
+            adapter = TypeAdapter(FORMAT_TYPES[fmt])
+            _FORMAT_ADAPTERS[fmt] = adapter
+        try:
+            if adapter.validate_python(original) == adapter.validate_python(dumped):
+                return True
+        except (ValidationError, ValueError, TypeError):
+            continue
+    return False
 
 
 def _node_asks_json_text(node: Any, root: Any, original: Any = None) -> bool:
@@ -285,6 +329,10 @@ def _hydration_covers_payload(
         )
     if original == dumped:
         return True
+    if schemas and root is not None:
+        formats = _schema_formats(schemas, root, original)
+        if formats and _format_values_equal(original, dumped, formats):
+            return True
     # Same instant, different spelling: "+00:00" and "Z".
     left = _parse_iso_instant(original)
     right = _parse_iso_instant(dumped)
