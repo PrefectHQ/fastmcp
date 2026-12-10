@@ -1,0 +1,142 @@
+package fastmcp
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"log/slog"
+	"os"
+	"sync/atomic"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/prefectlabs/fastmcp-go/internal/must"
+)
+
+// protocolVersion is the one MCP protocol version this server speaks.
+const protocolVersion = "2026-07-28"
+
+// stateKeyEnv names the environment variable that holds the request state
+// secret when [WithStateKey] is not given.
+const stateKeyEnv = "FASTMCP_REQUEST_STATE_KEY"
+
+// minStateKeyLen is the shortest request state secret New accepts, in
+// bytes. HKDF cannot add entropy, so a shorter secret would make a weaker
+// AES-256 key.
+const minStateKeyLen = 32
+
+// A Server is an MCP server. Build one with [New], register tools,
+// resources, and prompts on it, then serve it.
+type Server struct {
+	name string
+	cfg  serverConfig
+	mcp  *mcp.Server
+
+	// caps is the capabilities value the SDK server copies on every
+	// request. AddSkill adds an extension to it, which is only safe before
+	// the server starts serving.
+	caps *mcp.ServerCapabilities
+
+	sealer    stateSealer
+	randomKey bool
+
+	// serving is set once anything can send requests to the server.
+	serving atomic.Bool
+}
+
+// New returns a server with the given name, which clients see in the
+// discover result and which sealed request state is bound to.
+//
+// New panics when the request state secret from [WithStateKey] or the
+// FASTMCP_REQUEST_STATE_KEY environment variable is shorter than 32 bytes.
+func New(name string, opts ...ServerOption) *Server {
+	cfg := serverConfig{
+		version:  Version(),
+		stateTTL: 10 * time.Minute,
+		logger:   slog.Default(),
+		env:      os.Getenv,
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+
+	s := &Server{name: name, cfg: cfg}
+	secret := cfg.stateKey
+	if secret == nil {
+		secret = []byte(cfg.env(stateKeyEnv))
+	}
+	if len(secret) == 0 {
+		secret = make([]byte, minStateKeyLen)
+		must.Value(rand.Read(secret))
+		s.randomKey = true
+	}
+	if len(secret) < minStateKeyLen {
+		panic(fmt.Sprintf("fastmcp: the request state secret is %d bytes; it must be at least %d", len(secret), minStateKeyLen))
+	}
+	s.sealer = newStateSealer(secret)
+
+	// Explicit capabilities, because a nil value lets the SDK choose what
+	// to advertise.
+	s.caps = &mcp.ServerCapabilities{
+		Tools:     &mcp.ToolCapabilities{ListChanged: true},
+		Resources: &mcp.ResourceCapabilities{ListChanged: true},
+		Prompts:   &mcp.PromptCapabilities{ListChanged: true},
+		// 2026-07-28 deprecates logging, but clients still read log
+		// notifications, and Logger sends them.
+		Logging: &mcp.LoggingCapabilities{}, //nolint:staticcheck // SA1019: see above
+
+	}
+	sdkOpts := &mcp.ServerOptions{
+		Instructions:              cfg.instructions,
+		PageSize:                  cfg.pageSize,
+		Capabilities:              s.caps,
+		SupportedProtocolVersions: []string{protocolVersion},
+	}
+	if cfg.cache != nil {
+		cache := *cfg.cache
+		sdkOpts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { *c = cache }
+	}
+	s.mcp = mcp.NewServer(&mcp.Implementation{Name: name, Version: cfg.version}, sdkOpts)
+	return s
+}
+
+// MCP returns the SDK server, for anything this package does not wrap.
+//
+// Calling MCP counts as starting to serve, because the caller can connect
+// the SDK server to a transport directly.
+func (s *Server) MCP() *mcp.Server {
+	s.markServing()
+	return s.mcp
+}
+
+// InMemory returns a transport that connects a client to this server
+// within the process. Each call of the transport's Connect method starts a
+// new session.
+func (s *Server) InMemory() mcp.Transport {
+	s.markServing()
+	return inMemory{s.mcp}
+}
+
+type inMemory struct{ server *mcp.Server }
+
+// Connect connects the server to one end of an in-memory pipe and returns
+// the other end. The session ends when the client closes its end, not when
+// ctx ends, because ctx only bounds connecting.
+func (t inMemory) Connect(ctx context.Context) (mcp.Connection, error) {
+	serverEnd, clientEnd := mcp.NewInMemoryTransports()
+	must.Value(t.server.Connect(context.WithoutCancel(ctx), serverEnd, nil))
+	return clientEnd.Connect(ctx)
+}
+
+// markServing records that requests may now reach the server, after which
+// AddSkill panics because the SDK reads the capabilities without a lock.
+func (s *Server) markServing() { s.serving.Store(true) }
+
+func (s *Server) getenv(key string) string { return s.cfg.env(key) }
+
+// randomStateKey reports whether the request state secret is random for
+// this process. Another process cannot unseal state sealed with it.
+func (s *Server) randomStateKey() bool { return s.randomKey }
+
+func (s *Server) logger() *slog.Logger { return s.cfg.logger }
