@@ -2,14 +2,12 @@
 
 Triage holds whatever it isn't sure of, but a wrong write still costs a reporter
 their issue, and until now a wrong call was found only when someone happened to
-look. This flow gathers what automation did on GitHub lately (labels that start a
-closing clock, and items it closed), the automated writes a person later undid, and
-every open item whose clock is still running. It hands them to the `audit` agent
-role, which judges each against the issue itself and writes a short report. The
-flow posts the report to Slack. Nothing here writes to GitHub.
-
-The agent plan comes from `fastmcp_triage_config.audit` ({"flow_id", "version_id"});
-without it the flow does nothing.
+look. The audit plan's `gather` code node collects what automation did on GitHub
+lately (labels that start a closing clock, and items it closed), the automated
+writes a person later undid, and every open item whose clock is still running. It hands them to the `audit` agent
+role, which judges each against the issue itself and writes a short report, and the
+`deliver` code node keeps the report and posts it to Slack. Nothing here writes to
+GitHub. The plan is built in `agentic_code_nodes.py`.
 """
 
 from __future__ import annotations
@@ -17,18 +15,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
-from uuid import UUID
+from uuid import uuid4
 
-from prefect import flow, get_run_logger
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
-from prefect.context import FlowRunContext
 from prefect.events import emit_event
-from prefect.variables import Variable
 
 from flows.agentic_github import GitHub
-from flows.agentic_labels import CONFIG_VARIABLE, DUPLICATE_LABEL, MRE_LABEL
-from flows.agentic_stack_runtime import AgentPlan, judge, secret_sync
+from flows.agentic_labels import DUPLICATE_LABEL, MRE_LABEL
+from flows.agentic_stack_plans import Audit
+from flows.agentic_stack_runtime import secret_sync
 from flows.agentic_sweep import SWEEP_LABEL
 
 REPOSITORY = "PrefectHQ/fastmcp"
@@ -203,69 +199,46 @@ def gather(read: GitHub, now: datetime, hours: int) -> dict:
     }
 
 
-def post(text: str, owner: UUID) -> None:
+def post(text: str) -> None:
     emit_event(
         event="fastmcp.triage.outcome",
         # The Slack automation (fastmcp-triage-outcome) matches fastmcp.triage.intake.*
-        resource={"prefect.resource.id": f"fastmcp.triage.intake.audit-{owner}"},
+        resource={"prefect.resource.id": f"fastmcp.triage.intake.audit-{uuid4()}"},
         payload={"text": text},
     )
 
 
-def retain(report: dict, owner: UUID) -> None:
+def retain(report: dict) -> None:
     with get_client(sync_client=True) as client:
         client.create_artifact(
-            ArtifactCreate(
-                key=REPORT_KEY,
-                flow_run_id=owner,
-                type="fastmcp-triage-audit",
-                data=report,
-            )
+            ArtifactCreate(key=REPORT_KEY, type="fastmcp-triage-audit", data=report)
         )
 
 
-def audit_plan(raw: object) -> AgentPlan | None:
-    value = raw.get("audit") if isinstance(raw, dict) else None
-    return AgentPlan.model_validate(value) if isinstance(value, dict) else None
-
-
-@flow(name="fastmcp-triage-audit", timeout_seconds=900)
-def audit(hours: int = 26) -> dict:
-    logger = get_run_logger()
-    plan = audit_plan(Variable.get(CONFIG_VARIABLE, default={}))
-    if plan is None:
-        logger.info("No audit plan configured; nothing to do")
-        return {"posted": False, "why": "no audit plan configured"}
-    context = FlowRunContext.get()
-    assert context is not None and context.flow_run is not None
-    owner = context.flow_run.id
+def gather_context(hours: int) -> dict:
+    """The gather code node: the writes, reversals and clocks the auditor judges."""
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
-    state: dict = {"now": now.isoformat(), **gather(read, now, hours)}
-    result, run_id = judge(
-        "audit", plan, {}, state, owner, now + timedelta(minutes=12), f"audit-{owner}"
-    )
-    logger.info(
-        "Audit agent (%s): %d mistakes, post=%s; %s",
-        run_id,
-        len(result["mistakes"]),
-        result["post"],
-        result["why"],
-    )
+    return {"context": {"now": now.isoformat(), **gather(read, now, hours)}}
+
+
+def deliver(decision: dict) -> dict:
+    """The deliver code node: keep the report, and post it when the auditor says so."""
+    result = Audit.model_validate(decision)
     retain(
         {
-            "at": now.isoformat(),
-            "mistakes": result["mistakes"],
-            "reversals": state["reversals"],
-            "why": result["why"],
-        },
-        owner,
+            "at": datetime.now(UTC).isoformat(),
+            "mistakes": [mistake.model_dump() for mistake in result.mistakes],
+            "why": result.why,
+        }
     )
-    if result["post"] and result["text"].strip():
-        post(result["text"], owner)
+    posted = result.post and bool(result.text.strip())
+    if posted:
+        post(result.text)
     return {
-        "posted": bool(result["post"]),
-        "mistakes": [mistake["number"] for mistake in result["mistakes"]],
-        "reversals": [item["number"] for item in state["reversals"]],
-        "why": result["why"],
+        "delivery": {
+            "posted": posted,
+            "mistakes": [mistake.number for mistake in result.mistakes],
+            "why": result.why,
+        }
     }
