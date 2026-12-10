@@ -35,9 +35,13 @@ http-client = [
     "client",
     "rmcp/transport-streamable-http-client-reqwest",
     "rmcp/reqwest",
+    "dep:http",
 ]
 # store::testing, the checks every key-value store passes.
 testing = []
+# The client takes rmcp's OAuth client, for servers that need a token from a
+# flow or one that expires.
+client-auth = ["http-client", "rmcp/auth", "dep:reqwest"]
 
 [dependencies]
 fastmcp-rs-macros = { workspace = true, optional = true }
@@ -67,6 +71,7 @@ tower-service = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The store crates depend on this one; they are here for the examples in

@@ -260,8 +260,11 @@ that does not match. A server that does not advertise the skills extension
 answers these methods with a method-not-found error, which the client
 returns as `ClientError::Protocol`.
 
-To install a skill that a client read, write each of its files under a
-directory named for the skill, which `Skill::from_directory` reads back:
+To install a skill that a client read, `Skill::write_dir` writes it to a
+new directory named for the skill inside a parent you choose, creating the
+parent if it is missing, and returns the directory, which
+`Skill::from_directory` reads back. It never writes over a directory that
+exists, and when a file cannot be written it removes the directory it made:
 
 ```rust
 use fastmcp::skills::Skill;
@@ -271,14 +274,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .file("checklist.md", "- Tests pass\n")?;
 
     let root = tempfile::tempdir()?;
-    let dir = root.path().join(review.name());
-    for (path, content) in review.files() {
-        let file = dir.join(path);
-        std::fs::create_dir_all(file.parent().unwrap_or(&dir))?;
-        std::fs::write(file, content)?;
-    }
+    let dir = review.write_dir(root.path().join("skills"))?;
 
+    assert_eq!(dir, root.path().join("skills").join("review"));
     assert_eq!(Skill::from_directory(&dir)?, review);
+    assert!(review.write_dir(root.path().join("skills")).is_err());
     Ok(())
 }
 ```

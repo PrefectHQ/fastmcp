@@ -1,12 +1,12 @@
 //! Reading a skill from a directory, as the Python port's
-//! `Skill.from_directory` does.
+//! `Skill.from_directory` does, and writing one to a directory.
 
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    fs::{self, File},
-    io::Read,
-    path::Path,
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Read, Write},
+    path::{Path, PathBuf},
 };
 
 use super::{Limits, Skill, SkillError};
@@ -86,6 +86,62 @@ fn utf8_name(name: OsString) -> Result<String, SkillError> {
     })
 }
 
+/// Writes `skill` to the new directory `parent/<name>`, creating `parent`
+/// when it is missing, and returns that directory.  It refuses a directory
+/// that exists, so a skill never overwrites another, and it removes the
+/// directory again when a file cannot be written.
+pub(crate) fn write(skill: &Skill, parent: &Path) -> Result<PathBuf, SkillError> {
+    let root = parent.join(skill.name());
+    fs::create_dir_all(parent).at(parent)?;
+    match fs::create_dir(&root) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            return Err(SkillError::new(format!(
+                "{} already exists",
+                root.display()
+            )));
+        }
+        created => created.at(&root)?,
+    }
+    match write_files(skill, &root) {
+        Ok(()) => Ok(root),
+        Err(error) => {
+            // The write error is the one to report, not a failure to clean up.
+            drop(fs::remove_dir_all(&root));
+            Err(error)
+        }
+    }
+}
+
+/// Names the path an I/O error is about, which the error does not.
+trait At<T> {
+    fn at(self, path: &Path) -> Result<T, SkillError>;
+}
+
+impl<T> At<T> for std::io::Result<T> {
+    fn at(self, path: &Path) -> Result<T, SkillError> {
+        self.map_err(|error| SkillError::new(format!("{}: {error}", path.display())))
+    }
+}
+
+/// Each file is created new, so a name that two files share on a
+/// case-insensitive file system is an error and not a silent overwrite.
+fn write_files(skill: &Skill, root: &Path) -> Result<(), SkillError> {
+    for (path, content) in skill.files() {
+        let target = path
+            .split('/')
+            .fold(root.to_owned(), |dir, part| dir.join(part));
+        let directory = target.parent().unwrap_or(root);
+        fs::create_dir_all(directory).at(directory)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .at(&target)?;
+        file.write_all(content).at(&target)?;
+    }
+    Ok(())
+}
+
 /// The bytes read so far.
 fn total(files: &BTreeMap<String, Vec<u8>>) -> u64 {
     files.values().map(|content| content.len() as u64).sum()
@@ -97,7 +153,7 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::{read, utf8_name};
+    use super::{read, utf8_name, write};
     use crate::skills::{Limits, SkillError};
 
     const SKILL_MD: &str = "---\nname: triage\ndescription: Sort bugs.\n---\nBody\n";
@@ -279,6 +335,82 @@ mod tests {
         assert_eq!(
             read(&root, Limits::DEFAULT),
             Err(SkillError::new("skill contains a non-regular file: sock"))
+        );
+    }
+
+    fn skill_with_files() -> crate::skills::Skill {
+        crate::skills::Skill::from_files([
+            ("SKILL.md", SKILL_MD.as_bytes().to_vec()),
+            ("ref/routing.md", b"Route.\r\n".to_vec()),
+            ("data.bin", vec![0, 255, 13, 10]),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn a_written_skill_reads_back_the_same() {
+        let temp = TempDir::new().unwrap();
+        let skill = skill_with_files();
+
+        let root = write(&skill, &temp.path().join("skills")).unwrap();
+
+        assert_eq!(
+            (root.clone(), read(&root, Limits::DEFAULT)),
+            (temp.path().join("skills").join("triage"), Ok(skill))
+        );
+    }
+
+    #[test]
+    fn a_skill_is_not_written_over_a_directory_that_exists() {
+        let (temp, root) = skill_dir("triage", &[("keep.md", "mine")]);
+
+        let error = write(&skill_with_files(), temp.path()).unwrap_err();
+
+        assert_eq!(
+            (
+                error.to_string(),
+                fs::read_to_string(root.join("keep.md")).unwrap()
+            ),
+            (
+                format!("{} already exists", root.display()),
+                "mine".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn a_parent_that_is_a_file_is_an_error() {
+        let (temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
+        let parent = root.join("SKILL.md");
+
+        let error = write(&skill_with_files(), &parent).unwrap_err();
+
+        let cause = fs::create_dir_all(&parent).unwrap_err();
+        assert_eq!(error.to_string(), format!("{}: {cause}", parent.display()));
+        drop(temp);
+    }
+
+    /// A name past the 255 bytes every common file system allows, for a file
+    /// and for a directory.
+    #[rstest::rstest]
+    #[case::a_file(("x".repeat(300), "too long".to_owned()))]
+    #[case::a_directory((format!("{}/file.md", "x".repeat(300)), "too deep".to_owned()))]
+    fn a_skill_that_cannot_be_written_leaves_no_directory(#[case] file: (String, String)) {
+        let temp = TempDir::new().unwrap();
+        let skill = skill_with_files().file(file.0, file.1).unwrap();
+
+        let result = write(&skill, temp.path());
+
+        let named = temp.path().join("triage").join("x".repeat(300));
+        assert_eq!(
+            (
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .starts_with(&format!("{}: ", named.display())),
+                temp.path().join("triage").exists()
+            ),
+            (true, false)
         );
     }
 }

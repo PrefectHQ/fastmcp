@@ -1,6 +1,6 @@
 ---
 title: Client
-description: Connect to an MCP server from Rust, call its tools, read its resources, and render its prompts.
+description: Connect to an MCP server from Rust, call its tools, read its resources, render its prompts, answer its requests, and authenticate over HTTP.
 ---
 
 The `fastmcp::client` module connects to any MCP server that speaks protocol
@@ -55,7 +55,10 @@ By default a request waits as long as the server takes. `ClientBuilder`
 sets two limits, and a request or connection that goes past one fails with
 `ClientError::Timeout`:
 
-- `timeout(limit)` applies to each request, such as `call_tool`.
+- `timeout(limit)` applies to each round trip to the server. A call that
+  the server answers with input requests, such as an elicitation, makes
+  several round trips, and the time your handlers take between them does
+  not count, so a handler that waits for a person never trips the limit.
 - `init_timeout(limit)` applies to `connect`, which includes starting a
   program and its first answer.
 
@@ -124,6 +127,99 @@ async fn main() {
 
     stop.send(()).unwrap();
     serving.await.unwrap().unwrap();
+}
+```
+
+### Authenticate and set headers
+
+`bearer_token` sends `Authorization: Bearer <token>` with every request,
+and `header` sends any other header. Both go only to the server's own
+origin: the HTTP client follows a redirect only within that origin, so a
+server that redirects elsewhere gets an error and never sees the token. A
+server that needs a token answers a client without one with
+`ClientError::Connect`, whose message says `Auth required`.
+
+```rust
+use fastmcp::{Context, FastMCP, client::Client, tool, tools, transport::HttpConfig};
+use tokio::{net::TcpListener, sync::oneshot};
+
+/// Report the Authorization and X-Team headers of the request.
+#[tool]
+fn who(ctx: Context) -> String {
+    let headers = ctx.snapshot().http_headers.unwrap_or_default();
+    let find = |name: &str| headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
+    format!("{:?} {:?}", find("authorization"), find("x-team"))
+}
+
+#[tokio::main]
+async fn main() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let (stop, stopped) = oneshot::channel::<()>();
+    let shutdown = async move { drop(stopped.await) };
+    let serving = tokio::spawn(async move {
+        FastMCP::new("headers")
+            .tools(tools![who])
+            .serve_http(listener, HttpConfig::default(), shutdown)
+            .await
+    });
+
+    let client = Client::builder()
+        .bearer_token("s3cret")
+        .header("X-Team", "core")
+        .connect(url.as_str())
+        .await
+        .unwrap();
+    let result = client.call_tool("who", serde_json::json!({})).await.unwrap();
+    assert_eq!(result.text(), Some(r#"Some("Bearer s3cret") Some("core")"#));
+    client.close().await.unwrap();
+
+    stop.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+}
+```
+
+The protocol owns `Accept`, `Content-Type`, `Last-Event-Id`, and every
+header that starts with `Mcp-`. Naming one in `header`, a name or value
+that is not a valid header, or more than one credential (`bearer_token`,
+an `Authorization` header, an `auth_header` in `http_config`, or `oauth`)
+makes `connect` return `ClientError::Config`, so a request never carries
+two `Authorization` headers.
+
+`http_config` starts from rmcp's `StreamableHttpClientTransportConfig`,
+for its retry policy, size limits, and other settings. The target's URL
+replaces the configuration's `uri`, and `bearer_token` and `header` add to
+its `auth_header` and `custom_headers`.
+
+For a token that expires or comes from an OAuth flow, turn on the
+`client-auth` feature, which turns on rmcp's `auth` feature. fastmcp-rs
+runs no OAuth flow and opens no browser: you build and authorize rmcp's
+`AuthorizationManager`, as rmcp's documentation describes, and pass it to
+`oauth`. rmcp then asks the manager for a token on each request, refreshes
+it when the server rejects it, and sends an unauthenticated request when
+there is no token yet, so the server's 401 challenge is what starts a flow.
+The `fastmcp::client::oauth` module names the rmcp types that run the flow,
+such as `AuthorizationManager` and `OAuthState`. The client sends requests
+with an HTTP client that follows only same-origin redirects that keep the
+method, so custom headers and the request never go to another origin.
+
+```rust no_run
+use fastmcp::client::{
+    Client, ClientError,
+    oauth::AuthorizationManager,
+};
+
+#[tokio::main]
+async fn main() -> Result<(), ClientError> {
+    let url = "https://example.com/mcp";
+    let manager = AuthorizationManager::new(url).await.unwrap();
+    // Run rmcp's authorization flow with `manager` here, or load a stored
+    // token into it, before connecting.
+    let client = Client::builder()
+        .oauth(manager)
+        .connect(url)
+        .await?;
+    client.close().await
 }
 ```
 
@@ -380,9 +476,9 @@ does not have, are `ClientError::Protocol` with code -32602.
 ## Answer the server
 
 A server can ask the client for input in the middle of a tool call, and
-send log messages and progress while it works. `Client::builder()` returns
-a `ClientBuilder` that takes a callback for each, and its `connect` takes
-the same targets as `Client::connect`.
+send log messages, progress, and change notifications while it works.
+`Client::builder()` returns a `ClientBuilder` that takes a handler for each,
+and its `connect` takes the same targets as `Client::connect`.
 
 ### Elicitation
 
@@ -392,9 +488,15 @@ callback once for each question, sends the answers back, and calls the tool
 again, for up to 10 rounds. `call_tool` returns the final result, so the
 rounds are invisible to your code.
 
-The client declares the elicitation capability only when it has this
-callback. Without it, the server does not ask, and the tool call fails with
-a tool error that names the missing capability.
+`on_elicitation` answers form requests, and the client declares
+`elicitation.form` when it has this callback. `on_url_elicitation` answers
+URL requests, in which the server asks the client to open a URL for the
+person; it gets an `ElicitRequestParams::UrlElicitationParams`, and the
+client declares `elicitation.url` when it has the callback. A client with
+neither callback declares no elicitation capability. A server asks only in
+a mode the client declared: it fails the call with a tool error that names
+the missing capability, such as `elicitation.url`. A request in a mode the
+client has no callback for, which a server sent anyway, is declined.
 
 ```rust
 use fastmcp::{
@@ -498,12 +600,259 @@ The 2026-07-28 revision deprecates logging, and rmcp marks
 Code that names the type gets a deprecation warning; silence it with
 `#[expect(deprecated, reason = "...")]` on that item.
 
+### Sampling
+
+A server can ask the client for a model completion in the middle of a call.
+`on_sampling` takes the handler that asks your model, and the client
+declares the sampling capability only when it has one. The handler
+returns the completion, or a `ProtocolError` that the server receives as a
+JSON-RPC error. `on_sampling_with_tools` is the same for a handler that
+supports the tools and tool choice of a sampling request, and declares
+the sampling tools capability; the last of the two that you call is the one
+used. The 2026-07-28 revision deprecates sampling, and rmcp marks its types
+deprecated, so code that names them needs `#[expect(deprecated, reason =
+"...")]`.
+
+```rust no_run
+#![expect(deprecated, reason = "sampling is deprecated in 2026-07-28")]
+
+use fastmcp::{
+    ProtocolError,
+    client::{Client, ClientError},
+    protocol::{
+        CreateMessageRequestParams, CreateMessageResult, Role, SamplingMessage,
+        SamplingMessageContentBlock,
+    },
+};
+
+async fn model(request: CreateMessageRequestParams) -> Result<CreateMessageResult, ProtocolError> {
+    // Send request.messages to a model here.
+    let reply = format!("{} messages received", request.messages.len());
+    let message = SamplingMessage::new(Role::Assistant, SamplingMessageContentBlock::text(reply));
+    Ok(CreateMessageResult::new(message, "my-model".to_owned()))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), ClientError> {
+    let client = Client::builder()
+        .on_sampling(model)
+        .connect("http://localhost:8000/mcp")
+        .await?;
+    client.close().await
+}
+```
+
+### Roots
+
+`roots` gives the client the filesystem roots to offer a server that asks
+for them, and declares the roots capability. The 2026-07-28 revision
+removed the roots list-changed notification, and the client declares none:
+a server asks for the roots in each request that needs them, so a change
+takes effect on the server's next request. `add_roots` adds roots, or
+replaces those with the same URI, and `remove_roots` removes them by URI.
+Neither sends anything. The protocol requires each root to be a `file://`
+URI: `connect` returns `ClientError::Config` for a root given to `roots`
+that is not, and `add_roots` returns it and adds none of its roots.
+
+```rust no_run
+#![expect(deprecated, reason = "roots are deprecated in 2026-07-28")]
+
+use fastmcp::{
+    client::{Client, ClientError},
+    protocol::Root,
+};
+
+#[tokio::main]
+async fn main() -> Result<(), ClientError> {
+    let client = Client::builder()
+        .roots([Root::new("file:///home/ada/project").with_name("project")])
+        .connect("http://localhost:8000/mcp")
+        .await?;
+
+    client.add_roots([Root::new("file:///home/ada/notes")])?;
+    client.remove_roots(&["file:///home/ada/project"]);
+
+    client.close().await
+}
+```
+
+### Concurrent handlers
+
+rmcp runs the client's handlers on tasks of their own. A server that sends
+several input requests in one result, and calls that run in parallel, make
+the client call the elicitation, sampling, and notification handlers from
+several tasks at once. A handler that asks a single user, or uses a
+resource that one caller at a time may use, must serialize itself.
+
+### List changes and subscriptions
+
+In protocol version 2026-07-28 a server sends list-changed and
+resource-update notifications on a `subscriptions/listen` stream that the
+client opens. `on_tool_list_changed`, `on_prompt_list_changed`, and
+`on_resource_list_changed` take a callback with no arguments. When the
+server declares `listChanged` for a kind you have a callback for,
+`connect` opens one stream for those kinds. It fails if the server refuses
+the stream, with the server's error, and if the server acknowledges less
+than the client asked for, with `ClientError::Subscribe`, because a
+callback that can never be called is a mistake worth hearing about. A kind
+the server does not announce, and a kind you have no callback for, is not
+asked for. A callback typically fetches the list again.
+
+When the server ends a stream later, such as when it restarts or a proxy
+times the stream out, the client logs a warning and opens the stream again
+with the same filter. It waits 500 ms before the first attempt and doubles
+the wait after each failed attempt, up to 30 s, and stops after 8 failed
+attempts in a row, with a warning.
+
+`subscribe` asks for updates to one resource and returns once the server
+accepts. The client calls the `on_resource_updated` callback with each
+update, until `unsubscribe` or `close`. `subscribe` returns
+`ClientError::Subscribe` when the server does not declare
+`resources.subscribe`, when the client has no `on_resource_updated`
+callback, and when the server does not accept the URI.
+
+```rust no_run
+use fastmcp::client::{Client, ClientError};
+
+#[tokio::main]
+async fn main() -> Result<(), ClientError> {
+    let client = Client::builder()
+        .on_tool_list_changed(|| println!("the tool list changed"))
+        .on_resource_updated(|update| println!("{} changed", update.uri))
+        .connect("http://localhost:8000/mcp")
+        .await?;
+
+    client.subscribe("notes://today").await?;
+    client.unsubscribe("notes://today");
+
+    client.close().await
+}
+```
+
+## Complete arguments
+
+`complete` asks a server for completions of a prompt or resource template
+argument. It takes a `Reference` that names the prompt or template, the
+argument, its value so far, and the values already chosen for the other
+arguments, and returns rmcp's `CompletionInfo`. A server that does not
+serve completion answers with method-not-found.
+
+```rust no_run
+use std::collections::HashMap;
+
+use fastmcp::client::{Client, ClientError};
+use fastmcp::protocol::Reference;
+
+#[tokio::main]
+async fn main() -> Result<(), ClientError> {
+    let client = Client::connect("http://localhost:8000/mcp").await?;
+
+    let chosen = HashMap::from([("language".to_owned(), "rust".to_owned())]);
+    let completion = client
+        .complete(Reference::for_prompt("review"), "reviewer", "ad", chosen)
+        .await?;
+    println!("{:?}", completion.values);
+
+    client.close().await
+}
+```
+
+## Raw access
+
+`client.peer()` returns rmcp's `Peer`, for a request this client has no
+method for. What you send through it does not get the client's `timeout`
+or the `_meta` of its extensions.
+
+```rust
+use fastmcp::{FastMCP, client::Client};
+
+#[tokio::main]
+async fn main() {
+    let client = Client::connect(&FastMCP::new("notes")).await.unwrap();
+
+    let tools = client.peer().list_all_tools().await.unwrap();
+
+    assert!(tools.is_empty());
+    client.close().await.unwrap();
+}
+```
+
+## Extensions
+
+An extension is a protocol extension that the client opts into, such as
+`io.modelcontextprotocol/tasks`. `ClientBuilder::extension` takes a type
+that implements `ClientExtension`. The client declares each extension, with
+its settings, under `capabilities.extensions`, and adds the extension's
+`request_meta` to every `tools/call`, `resources/read`, `prompts/get`, and
+`completion/complete` request, which is where an extension puts a trace
+context. Every method but `identifier` has a default, so a method added
+later does not break an extension. An extension that sends requests of its
+own does so through `client.peer()`.
+
+```rust
+use fastmcp::{
+    Context, FastMCP,
+    client::{Client, ClientExtension},
+    protocol::JsonObject,
+    tool, tools,
+};
+use serde_json::{Value, json};
+
+struct Audit {
+    actor: &'static str,
+}
+
+impl ClientExtension for Audit {
+    fn identifier(&self) -> &str {
+        "acme/audit"
+    }
+
+    fn settings(&self) -> JsonObject {
+        let Value::Object(settings) = json!({ "level": "full" }) else {
+            unreachable!()
+        };
+        settings
+    }
+
+    fn request_meta(&self, _method: &str) -> JsonObject {
+        let Value::Object(meta) = json!({ "acme/actor": self.actor }) else {
+            unreachable!()
+        };
+        meta
+    }
+}
+
+/// Report who the request says is acting.
+#[tool]
+fn whoami(ctx: Context) -> String {
+    ctx.meta().get("acme/actor").and_then(Value::as_str).unwrap_or("nobody").to_owned()
+}
+
+#[tokio::main]
+async fn main() {
+    let server = FastMCP::new("notes").tools(tools![whoami]);
+    let client = Client::builder()
+        .extension(Audit { actor: "ada" })
+        .connect(&server)
+        .await
+        .unwrap();
+
+    let result = client.call_tool("whoami", json!({})).await.unwrap();
+
+    assert_eq!(result.text(), Some("ada"));
+    client.close().await.unwrap();
+}
+```
+
 ## Skills
 
 `list_skills`, `get_skill`, and `read_skill` read the skills a server
 serves under the `io.modelcontextprotocol/skills` extension. `read_skill`
 checks every file against the size and digest the server promised and
-returns a `fastmcp::skills::Skill`. [Skills](skills.md) covers them.
+returns a `fastmcp::skills::Skill`. `Skill::write_dir` writes a skill you
+read to a new directory named for it, which `Skill::from_directory` reads
+back, and refuses a directory that already exists. [Skills](skills.md)
+covers them.
 
 ## Errors
 
@@ -520,6 +869,8 @@ Every client method returns `Result<_, ClientError>`:
 | `Spawn` | The program of a `Command` target could not be started. |
 | `Skill` | A skill read from the server is not valid. |
 | `Timeout` | The server did not answer within the `timeout` or `init_timeout` the builder set. |
+| `Config` | A setting is not valid: a header the protocol owns, a bad header name or value, more than one credential, or a root that is not a `file://` URI. |
+| `Subscribe` | `subscribe` cannot work (the server does not declare `resources.subscribe`, the client has no `on_resource_updated` callback, or the server did not accept the URI), or `connect` found that the server acknowledged fewer list changes than the client asked for. |
 
 `ClientError` is `#[non_exhaustive]`, so a `match` on it needs a `_` arm.
 

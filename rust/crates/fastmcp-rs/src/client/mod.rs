@@ -4,10 +4,21 @@
 //! in memory, a `tokio::process::Command` or `std::process::Command` to run
 //! over stdio, or, with the `http-client` feature, an `http(s)://` URL.
 
+mod answer;
+mod builder;
+mod complete;
+mod extension;
 mod handlers;
 #[cfg(feature = "http-client")]
 mod http;
+mod listen;
+mod mrtr;
+#[cfg(feature = "client-auth")]
+pub mod oauth;
+#[cfg(test)]
+mod probe;
 mod result;
+mod roots;
 mod skills;
 mod stdio;
 
@@ -27,8 +38,10 @@ use serde_json::Value;
 use tokio::task::JoinHandle;
 
 pub(crate) use self::handlers::Handlers;
+use self::listen::Listeners;
 pub use self::{
-    handlers::ClientBuilder,
+    builder::ClientBuilder,
+    extension::ClientExtension,
     result::{ToolCallError, ToolCallResult},
 };
 use crate::{Error, FastMCP, ProtocolError, protocol};
@@ -65,7 +78,18 @@ pub enum ClientError {
     /// [`ClientBuilder::timeout`] or [`ClientBuilder::init_timeout`] set.
     #[error("the server did not answer within {0:?}")]
     Timeout(Duration),
+    /// The client's settings are not valid, such as a header name that the
+    /// protocol reserves.
+    #[error("invalid client settings: {0}")]
+    Config(String),
+    /// The client cannot subscribe to a resource.
+    #[error("cannot subscribe: {0}")]
+    Subscribe(String),
 }
+
+/// The prefix of the `_meta` keys that belong to the protocol and the client,
+/// which an extension cannot set.
+const RESERVED_META_PREFIX: &str = "io.modelcontextprotocol/";
 
 /// What a target needs to open a connection.
 #[derive(Debug, Default)]
@@ -73,6 +97,8 @@ pub struct ConnectOptions {
     handlers: Handlers,
     stderr: Option<Stdio>,
     timeout: Option<Duration>,
+    #[cfg(feature = "http-client")]
+    http: http::HttpOptions,
 }
 
 /// Waits for `call`, for at most `limit` when there is one.
@@ -118,6 +144,8 @@ pub struct Connection {
     info: protocol::ServerPeerInfo,
     log_level: Option<protocol::LoggingLevel>,
     timeout: Option<Duration>,
+    handlers: Handlers,
+    listeners: Listeners,
 }
 
 impl Connection {
@@ -136,6 +164,9 @@ impl Connection {
         T: IntoTransport<rmcp::RoleClient, E, A>,
         E: std::error::Error + Send + Sync + 'static,
     {
+        if let Some(message) = options.handlers.roots().invalid() {
+            return Err(ClientError::Config(message.to_owned()));
+        }
         let log_level = options
             .handlers
             .wants_logs()
@@ -143,6 +174,7 @@ impl Connection {
         let lifecycle = ClientLifecycleMode::Discover {
             preferred_versions: vec![ProtocolVersion::V_2026_07_28],
         };
+        let handlers = options.handlers.clone();
         let service = options
             .handlers
             .serve_with_lifecycle(transport, lifecycle)
@@ -155,7 +187,13 @@ impl Connection {
             info,
             log_level,
             timeout: options.timeout,
+            handlers,
+            listeners: Listeners::default(),
         })
+    }
+
+    pub(crate) fn roots(&self) -> &roots::Roots {
+        self.handlers.roots()
     }
 
     pub(crate) fn service(&self) -> &RunningService<rmcp::RoleClient, Handlers> {
@@ -173,15 +211,25 @@ impl Connection {
         }))
     }
 
-    /// The `_meta` that every request from this connection carries.
-    pub(crate) fn request_meta(&self) -> Option<RequestMetaObject> {
-        let level = self.log_level?;
+    /// The `_meta` for a request with this `method`: the log level the
+    /// client asks for, and what each extension adds.
+    pub(crate) fn request_meta(&self, method: &str) -> Option<RequestMetaObject> {
         let mut meta = RequestMetaObject::new();
-        meta.set_log_level(level);
-        Some(meta)
+        if let Some(level) = self.log_level {
+            meta.set_log_level(level);
+        }
+        for extension in self.handlers.extensions() {
+            for (key, value) in extension.request_meta(method) {
+                if !key.starts_with(RESERVED_META_PREFIX) {
+                    meta.insert(key, value);
+                }
+            }
+        }
+        (!meta.is_empty()).then_some(meta)
     }
 
     async fn close(mut self) -> Result<(), ClientError> {
+        self.listeners.stop().await;
         let closed = self.service.close().await;
         closed.map_err(connect_error)?;
         // An in-memory server stops when the client closes its end of the
@@ -282,6 +330,14 @@ impl Client {
         &self.connection.info.capabilities
     }
 
+    /// The connection's rmcp peer, for anything this client does not wrap:
+    /// a request this crate has no method for, or a custom request of an
+    /// extension.  What it sends bypasses the client's `timeout` and the
+    /// `_meta` of its extensions.
+    pub fn peer(&self) -> &rmcp::service::Peer<rmcp::RoleClient> {
+        self.connection.service().peer()
+    }
+
     /// Every tool the server lists, following cursors to the end.
     ///
     /// # Errors
@@ -325,9 +381,8 @@ impl Client {
     ) -> Result<protocol::CallToolResult, ClientError> {
         let mut params = CallToolRequestParams::new(name.to_owned())
             .with_arguments(serde_json::from_value(arguments)?);
-        params.meta = self.connection.request_meta();
-        let service = self.connection().service();
-        self.connection.request(service.call_tool(params)).await
+        params.meta = self.connection.request_meta("tools/call");
+        self.connection.drive(params).await
     }
 
     /// Every resource the server lists, following cursors to the end.
@@ -365,9 +420,8 @@ impl Client {
         uri: &str,
     ) -> Result<protocol::ReadResourceResult, ClientError> {
         let mut params = ReadResourceRequestParams::new(uri);
-        params.meta = self.connection.request_meta();
-        let service = self.connection().service();
-        self.connection.request(service.read_resource(params)).await
+        params.meta = self.connection.request_meta("resources/read");
+        self.connection.drive(params).await
     }
 
     /// Every prompt the server lists, following cursors to the end.
@@ -393,9 +447,8 @@ impl Client {
     ) -> Result<protocol::GetPromptResult, ClientError> {
         let mut params =
             GetPromptRequestParams::new(name).with_arguments(serde_json::from_value(arguments)?);
-        params.meta = self.connection.request_meta();
-        let service = self.connection().service();
-        self.connection.request(service.get_prompt(params)).await
+        params.meta = self.connection.request_meta("prompts/get");
+        self.connection.drive(params).await
     }
 
     /// Closes the connection.  For a server in memory or a child process,
@@ -681,6 +734,16 @@ mod tests {
         ) -> impl Future<Output = Result<Connection, ClientError>> + Send {
             std::future::pending()
         }
+    }
+
+    #[tokio::test]
+    async fn the_peer_sends_requests_the_client_has_no_method_for() {
+        let client = Client::connect(&waiting_server()).await.unwrap();
+
+        let tools = client.peer().list_all_tools().await.unwrap();
+
+        assert_eq!(tools.len(), 2);
+        client.close().await.unwrap();
     }
 
     #[tokio::test]

@@ -521,7 +521,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_client_declares_form_mode_only() {
+    async fn a_client_with_a_form_handler_declares_form_mode_only() {
         let tool = Tool::new("caps", |ctx: Context, _: Args| async move {
             json!(ctx.client_capabilities().elicitation).to_string()
         });
@@ -532,7 +532,7 @@ mod tests {
 
         let result = client.call_tool("caps", json!({})).await.unwrap();
 
-        assert_eq!(result.text(), Some("{}"));
+        assert_eq!(result.text(), Some(r#"{"form":{}}"#));
         client.close().await.unwrap();
     }
 

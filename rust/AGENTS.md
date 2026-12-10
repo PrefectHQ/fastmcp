@@ -46,6 +46,8 @@ the API as `fastmcp::protocol`.
   `scripts/conformance.sh` runs the suite.
 - `interop/skills_python.py`: the Python FastMCP peer for
   `crates/fastmcp-rs/tests/interop_skills_python.rs`.
+  `interop/client_python_server.py` is the Python server for
+  `crates/fastmcp-rs/tests/interop_client_python.rs`.
 - `docs/`: the user guide, flat Markdown pages indexed by `docs/llms.txt`.
   `crates/fastmcp-rs/src/doc_examples.rs` includes each page and the
   README, so every `rust` block is a doctest: a complete program with its
