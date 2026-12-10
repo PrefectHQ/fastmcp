@@ -705,6 +705,13 @@ class CodeMode(CatalogTransform):
             return self._get_execute_tool()
         return await call_next(name, version=version)
 
+    def _meta_tool_names(self) -> set[str]:
+        """Names CodeMode serves itself, which shadow backend tools."""
+        return {
+            *(tool.name for tool in self._build_discovery_tools()),
+            self.execute_tool_name,
+        }
+
     def _build_execute_description(self) -> str:
         if self.execute_description is not None:
             return self.execute_description
@@ -749,6 +756,14 @@ class CodeMode(CatalogTransform):
                 tool = transform._find_tool(tool_name, backend_tools)
                 if tool is None:
                     raise NotFoundError(f"Unknown tool: {tool_name}")
+                if tool.name in transform._meta_tool_names():
+                    raise ToolError(
+                        f"call_tool({tool_name!r}) can't reach the backend tool "
+                        f"{tool.name!r}: CodeMode's own {tool.name!r} tool uses "
+                        "that name. Rename the backend tool, or give CodeMode's "
+                        "tool another name (Search(name=...), "
+                        "GetSchemas(name=...), or execute_tool_name=...)."
+                    )
 
                 try:
                     result = await ctx.fastmcp.call_tool(tool.name, params)

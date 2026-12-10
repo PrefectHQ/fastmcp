@@ -595,6 +595,72 @@ async def test_code_mode_shadows_colliding_tool_names() -> None:
     assert _unwrap_result(result) == {"result": "pong"}
 
 
+@pytest.mark.parametrize(
+    ("name", "params"),
+    [
+        ("search", {"query": "invoices"}),
+        ("get_schema", {"tools": ["search"]}),
+        ("execute", {"sql": "SELECT 1"}),
+    ],
+)
+async def test_code_mode_call_tool_names_meta_tool_clash(
+    name: str, params: dict[str, Any]
+) -> None:
+    """call_tool on a backend tool shadowed by a meta-tool names the clash."""
+    mcp = FastMCP("CodeMode Clash")
+
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    def get_schema(tools: list[str]) -> str:
+        return f"schemas:{tools}"
+
+    def execute(sql: str) -> str:
+        return f"rows:{sql}"
+
+    backends = {"search": search, "get_schema": get_schema, "execute": execute}
+    mcp.tool(backends[name])
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+
+    code = f"return await call_tool({name!r}, {params!r})"
+    with pytest.raises(
+        ToolError, match=rf"CodeMode's own '{name}' tool uses that name"
+    ):
+        await _run_tool(mcp, "execute", {"code": code})
+
+
+async def test_code_mode_call_tool_reaches_backend_after_meta_tool_rename() -> None:
+    """Renaming CodeMode's tools frees the name for the backend tool."""
+    mcp = FastMCP("CodeMode Renamed")
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    @mcp.tool
+    def execute(sql: str) -> str:
+        return f"rows:{sql}"
+
+    mcp.add_transform(
+        CodeMode(
+            sandbox_provider=_UnsafeTestSandboxProvider(),
+            discovery_tools=[Search(name="find_tools"), GetSchemas()],
+            execute_tool_name="run_code",
+        )
+    )
+
+    code = (
+        "docs = await call_tool('search', {'query': 'invoices'})\n"
+        "rows = await call_tool('execute', {'sql': 'SELECT 1'})\n"
+        "return [docs, rows]"
+    )
+    result = await _run_tool(mcp, "run_code", {"code": code})
+    assert _unwrap_result(result) == [
+        {"result": "docs:invoices"},
+        {"result": "rows:SELECT 1"},
+    ]
+
+
 # ---------------------------------------------------------------------------
 # get_tool pass-through
 # ---------------------------------------------------------------------------
