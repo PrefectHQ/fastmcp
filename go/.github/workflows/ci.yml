@@ -19,9 +19,11 @@ env:
   GOTOOLCHAIN: local
 
 # Each job runs a Makefile target, so `make check` reproduces CI locally.
-# The test matrix is the exception; see its step for why. The conformance
-# and interop jobs need Node and uv, so `make check` leaves them out; run
-# `make conformance` and `make interop` for those.
+# Every Go target runs in each module the Makefile's MODULES lists. The test
+# matrix is the exception; see its step for why. The conformance, interop,
+# and build-pinned jobs need Node, uv, or the network, so `make check` leaves
+# them out; run `make conformance`, `make interop`, and `make build-pinned`
+# for those.
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -45,6 +47,7 @@ jobs:
         with:
           go-version: 1.27.x
           cache-dependency-path: "**/go.sum"
+      - run: make modules-check
       - run: make build
 
   test:
@@ -65,9 +68,21 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           cache-dependency-path: "**/go.sum"
-      # Windows runners have no make, so this repeats TEST_FLAGS from the
-      # Makefile. Keep the two in step.
-      - run: go test -race -shuffle=on -count=1 ./...
+      # Windows runners have no make, so this repeats MODULES and
+      # TEST_FLAGS from the Makefile. `make modules-check`, in the build
+      # job, fails when this list and MODULES differ. `./...` never
+      # crosses into a nested module, so the step runs once per module and
+      # stops at the first that fails.
+      - name: go test, in every module
+        shell: bash
+        env:
+          GOWORK: "off"
+        run: |
+          set -euo pipefail
+          for mod in . oauth otel openapi store/redis; do
+            echo "==> $mod"
+            (cd "$mod" && go test -race -shuffle=on -count=1 ./...)
+          done
 
   cover:
     runs-on: ubuntu-latest
@@ -80,6 +95,20 @@ jobs:
           go-version: 1.27.x
           cache-dependency-path: "**/go.sum"
       - run: make cover
+
+  # Builds each nested module against the root version its go.mod
+  # requires, as a consumer would, with its replace directive dropped.
+  build-pinned:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          cache-dependency-path: "**/go.sum"
+      - run: make build-pinned
 
   vuln:
     runs-on: ubuntu-latest

@@ -24,8 +24,15 @@ back. Run `make help` to list the targets. The ones you will use most:
 - `make cover` fails when total statement coverage of the library packages
   is below `COVER_MIN` in the Makefile, which is 100%: every statement needs
   a test that runs it. Code in `examples/` is left out of the total.
-- `make tidy-check` fails when either `go.mod` is untidy; `make tidy` fixes
+- `make tidy-check` fails when any `go.mod` is untidy; `make tidy` fixes
   it.
+
+The repository has several modules, which `MODULES` in the Makefile lists:
+the root and the nested modules `oauth`, `otel`, `openapi`, and
+`store/redis`. `./...` never crosses into a nested module, so each Go target
+runs once per module, with `GOWORK=off`, and coverage is gated per module.
+`make modules-check` fails when a directory with a `go.mod` is missing from
+`MODULES` or from the test loop in `ci.yml`.
 
 CI (`.github/workflows/ci.yml`) runs each of these as its own job, and also
 runs the tests on Linux, macOS, and Windows with Go 1.26 and 1.27.
@@ -47,6 +54,12 @@ runs the tests on Linux, macOS, and Windows with Go 1.26 and 1.27.
 - `conformance/` and `interop/` hold the conformance suite's expected
   failures and the Python skills interop tests; CONTRIBUTING.md explains
   how to run them.
+- `auth`, `auth/ssrf`, `tasks`, `events`, `store/file`, and
+  `store/encrypted` are packages of the root module, and `oauth`,
+  `oauth/providers`, `otel`, `openapi`, and `store/redis` are packages of
+  nested modules, each with its own `go.mod` and a `replace` directive that
+  points at the root in this checkout. Several hold only a `doc.go` until
+  the work that fills them lands.
 - `tools/go.mod` is a separate module that pins golangci-lint, govulncheck,
   and actionlint with `tool` directives. Run them as
   `go tool -modfile=tools/go.mod <tool>`. They live in their own module so

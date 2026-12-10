@@ -36,9 +36,18 @@ type Server struct {
 	mcp  *mcp.Server
 
 	// caps is the capabilities value the SDK server copies on every
-	// request. AddSkill adds an extension to it, which is only safe before
-	// the server starts serving.
+	// request. Extensions add to it, which is only safe before the server
+	// starts serving.
 	caps *mcp.ServerCapabilities
+
+	// changes tells subscribers which component lists changed.
+	changes *changeBus
+
+	// life is the lock that serializes Start and Shutdown, held by
+	// sending to it. It guards started, the extensions and providers whose
+	// lifespan is running, which is nil when none is.
+	life    chan struct{}
+	started []lifespanPart
 
 	sealer    stateSealer
 	randomKey bool
@@ -64,6 +73,17 @@ type Server struct {
 	routes []*templateRoute
 	// skills holds the served skills by name.
 	skills map[string]*skills.Skill
+	// providers serve components outside the SDK's registry, in the order
+	// they were added.
+	providers []Provider
+	// extensions are the registered extensions in registration order, and
+	// methods maps each custom method to the identifier of the extension
+	// that serves it.
+	extensions []registeredExtension
+	methods    map[string]string
+	// middleware is the chain the dispatcher runs around its routing, the
+	// first layer outermost. It is empty until middleware is added.
+	middleware []dispatchWrapper
 }
 
 // componentKey names a registered component: its kind, such as "tool",
@@ -76,7 +96,9 @@ type componentKey struct{ kind, key string }
 // New panics when the request state secret from [WithStateKey] or the
 // FASTMCP_REQUEST_STATE_KEY environment variable is shorter than 32 bytes.
 // An empty environment variable counts as unset, but an empty secret given
-// to WithStateKey does not.
+// to WithStateKey does not. It also panics when [WithPageSize] is given a
+// negative size, and when an extension from [WithExtension] cannot be
+// registered.
 func New(name string, opts ...ServerOption) *Server {
 	cfg := serverConfig{
 		version:  Version(),
@@ -87,6 +109,11 @@ func New(name string, opts ...ServerOption) *Server {
 	for _, o := range opts {
 		o(&cfg)
 	}
+	// The dispatcher pages lists itself, so a negative size would
+	// otherwise surface as a panic on the first list request.
+	if cfg.pageSize < 0 {
+		panic(fmt.Sprintf("fastmcp: page size %d is negative", cfg.pageSize))
+	}
 
 	s := &Server{
 		name:       name,
@@ -94,7 +121,10 @@ func New(name string, opts ...ServerOption) *Server {
 		registered: map[componentKey]bool{},
 		advertised: map[string]advertisedTemplate{},
 		skills:     map[string]*skills.Skill{},
-		running:    newRunning(),
+		methods:    map[string]string{},
+		running:    &running{},
+		life:       make(chan struct{}, 1),
+		changes:    newChangeBus(),
 	}
 	secret := cfg.stateKey
 	if !cfg.stateKeySet {
@@ -123,16 +153,24 @@ func New(name string, opts ...ServerOption) *Server {
 	}
 	sdkOpts := &mcp.ServerOptions{
 		Instructions:              cfg.instructions,
-		PageSize:                  cfg.pageSize,
+		PageSize:                  sdkPageSize,
 		Capabilities:              s.caps,
 		SupportedProtocolVersions: []string{protocolVersion},
+		// Nil until completion is configured, and the SDK advertises the
+		// completions capability only when it is set.
+		CompletionHandler: s.completionHandler(),
 	}
 	if cfg.cache != nil {
 		cache := *cfg.cache
 		sdkOpts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { *c = cache }
 	}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: name, Version: cfg.version}, sdkOpts)
-	s.mcp.AddReceivingMiddleware(s.running.track, s.advertiseTemplates, s.routeTemplates)
+	// One dispatcher, inside the count of running handlers, so the port
+	// owns the order of everything that runs around a request.
+	s.mcp.AddReceivingMiddleware(s.running.track, s.dispatch)
+	for _, setup := range cfg.setup {
+		setup(s)
+	}
 	return s
 }
 
@@ -150,14 +188,20 @@ func (s *Server) register(kind, key string) {
 	}
 }
 
+// changed tells the change bus that the list a component of kind appears
+// in changed. Callers call it after the SDK's registry has the change, so
+// a subscriber that lists in response sees it.
+func (s *Server) changed(kind string) { s.changes.publish(changeKinds[kind]) }
+
 // unregister forgets the keys of components that were removed, so that
 // registering one again does not warn.
 func (s *Server) unregister(kind string, keys ...string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, key := range keys {
 		delete(s.registered, componentKey{kind, key})
 	}
+	s.mu.Unlock()
+	s.changed(kind)
 }
 
 // MCP returns the SDK server, for anything this package does not wrap.
@@ -171,7 +215,9 @@ func (s *Server) MCP() *mcp.Server {
 
 // InMemory returns a transport that connects a client to this server
 // within the process. Each call of the transport's Connect method starts a
-// new session.
+// new session. Like [Server.Handler], it does not run the lifespans of the
+// server's extensions and providers; call [Server.Start] and
+// [Server.Shutdown] around it.
 func (s *Server) InMemory() mcp.Transport {
 	s.markServing()
 	return inMemory{s.mcp}

@@ -46,6 +46,8 @@ func AddPrompt[Args, Out any](s *Server, name string,
 		arguments[i] = &mcp.PromptArgument{Name: f.Name, Description: f.Description, Required: f.Required}
 	}
 	s.register("prompt", name)
+	// Deferred, so subscribers hear of the change once the SDK has it.
+	defer s.changed("prompt")
 	s.mcp.AddPrompt(&mcp.Prompt{
 		Name:        name,
 		Title:       cfg.title,

@@ -24,6 +24,10 @@ type serverConfig struct {
 	cache        *mcp.Cacheable
 	logger       *slog.Logger
 	env          func(string) string
+	// setup runs, in order, on the new server once New has built it, for
+	// options that act on the server rather than configure it, such as
+	// WithExtension.
+	setup []func(*Server)
 }
 
 // WithVersion sets the server version that clients see in the discover
@@ -68,8 +72,10 @@ func WithStateTTL(ttl time.Duration) ServerOption {
 	return func(c *serverConfig) { c.stateTTL = ttl }
 }
 
-// WithPageSize sets the most items one page of a list result holds. The
-// default is the SDK's [mcp.DefaultPageSize].
+// WithPageSize sets the most items one page of a list result holds, for
+// the tools, resources, resource templates, and prompts lists and for
+// skills/list. The default, and the size 0 sets, is the SDK's
+// [mcp.DefaultPageSize]. [New] panics when n is negative.
 func WithPageSize(n int) ServerOption {
 	return func(c *serverConfig) { c.pageSize = n }
 }

@@ -36,6 +36,8 @@ func AddResource[Out any](s *Server, uri string,
 	cfg := newResourceConfig(opts)
 	convert, mimeType := contentsFor[Out](uri, cfg.mimeType)
 	s.register("resource", uri)
+	// Deferred, so subscribers hear of the change once the SDK has it.
+	defer s.changed("resource")
 	s.mcp.AddResource(&mcp.Resource{
 		URI:         uri,
 		Name:        uri,

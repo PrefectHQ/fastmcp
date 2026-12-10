@@ -114,6 +114,11 @@ func HostOriginProtection(enabled bool) HandlerOption {
 // When the server has a random request state secret, Handler logs a
 // warning, because another replica behind the same URL could not unseal the
 // state this one sends.
+//
+// Handler does not run the lifespans of the server's extensions and
+// providers, because it cannot tell when serving ends. Call [Server.Start]
+// before the HTTP server starts and [Server.Shutdown] after it shuts down;
+// [Server.Run] does both.
 func (s *Server) Handler(opts ...HandlerOption) http.Handler {
 	return s.handler(newHandlerConfig(opts))
 }

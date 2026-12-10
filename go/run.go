@@ -89,8 +89,15 @@ func WithHandlerOptions(opts ...HandlerOption) RunOption {
 //     non-loopback bind with no list leaves the Host check off.
 //
 // The options [HTTP], [WithListener], and [WithIO] override the transport
-// and address from the environment. Over HTTP, Run serves [Server.Handler]
-// at the endpoint path and answers 404 Not Found for every other path.
+// and address from the environment.
+//
+// Over HTTP, Run serves [Server.Handler] at the endpoint path and answers
+// 404 Not Found for every other path.
+//
+// Run calls [Server.Start] before it serves, and returns its error without
+// serving when an extension or provider fails to start. Once serving stops and every
+// handler has returned, it calls [Server.Shutdown] and returns that error
+// too.
 func (s *Server) Run(ctx context.Context, opts ...RunOption) error {
 	cfg := runConfig{
 		transport:       s.getenv("FASTMCP_TRANSPORT"),
@@ -102,13 +109,33 @@ func (s *Server) Run(ctx context.Context, opts ...RunOption) error {
 	for _, o := range opts {
 		o(&cfg)
 	}
+	// release closes what the caller handed Run, for when Run returns
+	// before it serves.
+	var serve func() error
+	var release func()
 	switch cfg.transport {
 	case "", "stdio":
-		return s.runStdio(ctx, cfg)
+		serve = func() error { return s.runStdio(ctx, cfg) }
+		release = func() { _, _ = cfg.reader.Close(), cfg.writer.Close() }
 	case "http", "streamable-http":
-		return s.runHTTP(ctx, cfg, cmp.Or(s.getenv("FASTMCP_STREAMABLE_HTTP_PATH"), "/mcp"))
+		path := cmp.Or(s.getenv("FASTMCP_STREAMABLE_HTTP_PATH"), "/mcp")
+		serve = func() error { return s.runHTTP(ctx, cfg, path) }
+		release = func() {
+			if cfg.listener != nil {
+				_ = cfg.listener.Close()
+			}
+		}
+	default:
+		return fmt.Errorf(`fastmcp: FASTMCP_TRANSPORT is %q; want "stdio", "http", or "streamable-http"`, cfg.transport)
 	}
-	return fmt.Errorf(`fastmcp: FASTMCP_TRANSPORT is %q; want "stdio", "http", or "streamable-http"`, cfg.transport)
+	if err := s.Start(ctx); err != nil {
+		release()
+		return err
+	}
+	err := serve()
+	// Shutdown waits for the handlers before it stops the extensions and
+	// providers they may use; ctx has ended by now, so stopping needs a live context.
+	return errors.Join(err, s.Shutdown(context.WithoutCancel(ctx)))
 }
 
 // listenerHost returns the host ln listens on.
@@ -122,7 +149,9 @@ func listenerHost(ln net.Listener) string {
 
 func (s *Server) runStdio(ctx context.Context, cfg runConfig) error {
 	err := s.MCP().Run(ctx, newStdioCalls().transport(cfg.reader, cfg.writer))
-	s.waitForHandlers()
+	// The context never ends, so the wait returns only once the handlers
+	// have, and never fails.
+	_ = s.waitForHandlers(context.WithoutCancel(ctx))
 	// The SDK returns the context's error when ctx ends, which is how a
 	// caller asks Run to stop, not a failure.
 	if err != nil && !errors.Is(err, ctx.Err()) {
@@ -196,7 +225,8 @@ func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error 
 	_ = srv.Close()
 	// Closing a connection cancels its handler's context but does not stop
 	// a handler that ignores it, and Run must not return while one runs.
-	s.waitForHandlers()
+	// The context never ends, so the wait never fails.
+	_ = s.waitForHandlers(context.WithoutCancel(ctx))
 	// Receiving from served means Serve does not outlive Run.
 	if err = errors.Join(err, <-served); err != nil {
 		return fmt.Errorf("fastmcp: shutting down HTTP: %w", err)

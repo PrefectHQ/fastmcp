@@ -77,6 +77,7 @@ func AddTool[In, Out any](s *Server, name string, fn func(context.Context, In) (
 	t := &toolCall[In, Out]{server: s, name: name, fn: fn, input: input, convert: convert}
 	s.register("tool", name)
 	s.mcp.AddTool(tool, t.handle)
+	s.changed("tool")
 }
 
 // buildSchema returns the schema given by an option, or else the derived

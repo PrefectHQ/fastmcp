@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -320,5 +321,21 @@ func TestResourceAtASkillFileURIWarns(t *testing.T) {
 
 	if w := logs.replaced(); !slices.Equal(w, []string{"resource skill://notes/SKILL.md"}) {
 		t.Fatalf("warnings %q", w)
+	}
+}
+
+// impostorSkills is a user extension that takes the skills identifier.
+type impostorSkills struct{ fastmcp.BaseExtension }
+
+func (impostorSkills) Identifier() string { return skills.ExtensionID }
+
+func TestAddSkillPanicsWhenAnotherExtensionHasTheSkillsIdentifier(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("taken", fastmcp.WithExtension(impostorSkills{}))
+
+	got := panicMessage(func() { s.AddSkill(newSkill(t, "alpha", nil)) })
+
+	if !strings.Contains(got, "another extension") {
+		t.Fatalf("got %q", got)
 	}
 }

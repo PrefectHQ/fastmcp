@@ -15,20 +15,29 @@ Nothing is installed outside the repository.
 `make check` runs every check that CI runs. Run it before you open a pull
 request. `make help` lists each target.
 
+The repository holds several Go modules: the root module and the nested
+modules `oauth`, `otel`, `openapi`, and `store/redis`, each with its own
+`go.mod`. `go test ./...` never crosses into a nested module, so each Go
+target below runs once in every module that `MODULES` in the Makefile lists,
+and stops at the first that fails. Coverage is gated per module: a root
+package that only a nested module's tests reach does not count toward the
+root's coverage.
+
 | Target | What it does |
 | --- | --- |
 | `make fmt` | Formats Go code with gofumpt and goimports. |
 | `make lint` | Runs golangci-lint with `.golangci.yml`, and fails on unformatted code. |
 | `make build` | Builds and vets every package, including `examples/`. |
 | `make test` | Runs the tests with `-race -shuffle=on -count=1`. |
-| `make cover` | Runs the tests with coverage and fails unless every statement in the library packages is covered. |
-| `make vuln` | Runs govulncheck on the code that the module's packages can reach. |
-| `make tidy-check` | Fails if `go.mod`/`go.sum` or `tools/go.mod`/`tools/go.sum` are untidy. |
+| `make cover` | Runs the tests with coverage and fails unless every statement in each module's library packages is covered. |
+| `make vuln` | Runs govulncheck on the code that each module's packages can reach. |
+| `make tidy-check` | Fails if any module's `go.mod`/`go.sum` or `tools/go.mod`/`tools/go.sum` are untidy. |
 | `make actionlint` | Lints the GitHub Actions workflows. |
 | `make spell` | Checks spelling with typos. Add a word that typos flags wrongly to `_typos.toml`. |
 
 CI also runs the tests on Linux, macOS, and Windows with both supported Go
-releases.
+releases, and `make build-pinned`, which builds each nested module against
+the root version its `go.mod` requires instead of the root in the checkout.
 
 ## Conformance and interop
 
@@ -110,5 +119,8 @@ Each dependency becomes a requirement of every program that imports this
 module. Run `make tidy` after you add or remove one. Renovate opens pull
 requests to update dependencies, tools, and pinned GitHub Actions.
 
-To develop this module next to a local checkout of another module, create a
-`go.work` file. It is ignored by git, so it stays on your machine.
+Each nested module reaches the root module in this checkout through a
+`replace` directive in its `go.mod`, which stays committed; consumers ignore
+it. To develop next to a local checkout of another module, create a
+`go.work` file. It is ignored by git, so it stays on your machine, and the
+Makefile sets `GOWORK=off`, so `make check` does not see it.

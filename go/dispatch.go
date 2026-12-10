@@ -1,0 +1,389 @@
+package fastmcp
+
+import (
+	"cmp"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// sdkPageSize is the page size the SDK server is built with. The
+// dispatcher pages every list itself, after merging in the providers'
+// components, so it asks the SDK for everything in one page. It fits in a
+// 32-bit int, because the SDK adds one to it.
+const sdkPageSize = 1 << 30
+
+// listChangedSentinel is the name of the component that list-changed
+// notifications add and remove to make the SDK notify its listeners. No
+// list shows it.
+const listChangedSentinel = "fastmcp.list-changed"
+
+// A dispatchWrapper is one layer of the middleware chain around the
+// dispatcher's routing.
+type dispatchWrapper func(next mcp.MethodHandler) mcp.MethodHandler
+
+// dispatch is the one receiving middleware the server installs in the SDK,
+// inside the count of running handlers. It puts the request in the
+// context, runs the middleware chain, and then routes the request: the
+// list methods merge in the providers, tools/call runs the extensions'
+// interceptors, and calls, reads, and gets go to the providers when the
+// server serves nothing by their name or URI.
+//
+// Python FastMCP runs middleware first-added-first, and go-sdk runs
+// whatever AddReceivingMiddleware added last first, so the server keeps
+// its own ordered chain here instead of adding each layer to the SDK.
+//
+// A list request goes through the chain without its cursor, and the chain
+// returns the whole merged list, which dispatch pages afterward, as Python
+// FastMCP does. A middleware layer that filters a list or adds to it then
+// works on every component, not on one page.
+func (s *Server) dispatch(next mcp.MethodHandler) mcp.MethodHandler {
+	route := func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		return s.route(ctx, method, req, next)
+	}
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		ctx = withRequest(ctx, &request{server: s, src: newLiveSource(req)})
+		s.mu.Lock()
+		chain := slices.Clone(s.middleware)
+		s.mu.Unlock()
+		h := route
+		for _, wrap := range slices.Backward(chain) {
+			h = wrap(h)
+		}
+		paged, req, cursor := pagerOf(req)
+		res, err := h(ctx, method, req)
+		if err != nil || paged == nil {
+			return res, err
+		}
+		return paged.page(res, cursor, s.pageSize())
+	}
+}
+
+// addMiddleware appends a layer to the middleware chain. The first layer
+// added runs first.
+func (s *Server) addMiddleware(wrap dispatchWrapper) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.middleware = append(s.middleware, wrap)
+}
+
+// route sends one request to where it is handled.
+func (s *Server) route(ctx context.Context, method string, req mcp.Request, next mcp.MethodHandler) (mcp.Result, error) {
+	switch r := req.(type) {
+	case *mcp.ListToolsRequest:
+		return toolLister.list(ctx, s, r, next)
+	case *mcp.ListResourcesRequest:
+		return resourceLister.list(ctx, s, r, next)
+	case *mcp.ListResourceTemplatesRequest:
+		return templateLister.list(ctx, s, r, s.advertiseTemplates(next))
+	case *mcp.ListPromptsRequest:
+		return promptLister.list(ctx, s, r, next)
+	case *mcp.CallToolRequest:
+		return s.interceptToolCall(s.callTool(next))(ctx, r)
+	case *mcp.ReadResourceRequest:
+		return s.readResource(ctx, r, next)
+	case *mcp.GetPromptRequest:
+		return s.getPrompt(ctx, r, next)
+	}
+	return next(ctx, method, req)
+}
+
+// callTool returns the end of the tools/call chain. The SDK's registry
+// comes first: it holds the server's own tools and any added directly
+// through [Server.MCP], and the tools list puts them first too. A name the
+// SDK does not know goes to the first provider that serves it, and a name
+// nobody serves gets the SDK's "unknown tool" error.
+func (s *Server) callTool(next mcp.MethodHandler) ToolCallHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error) {
+		res, err := next(ctx, "tools/call", req)
+		if !sdkRefused(err, jsonrpc.CodeInvalidParams, fmt.Sprintf("unknown tool %q", req.Params.Name)) {
+			return res, err
+		}
+		for _, p := range s.currentProviders() {
+			if provided, ok, providedErr := p.CallTool(ctx, req); ok {
+				return provided, providedErr
+			}
+		}
+		return nil, err
+	}
+}
+
+// readResource reads from the server's own fixed resource at the URI, then
+// its templates in registration order, then the SDK's registry, which
+// holds resources and templates added directly through [Server.MCP], and
+// last the providers in order. A URI nobody serves gets the SDK's
+// "resource not found" error.
+//
+// The SDK's own template matcher is not used for the server's templates,
+// because it tries templates in sorted order, stops at the first it
+// matches, and refuses a {name} value with a query, a fragment, or a
+// character outside RFC 3986's unreserved set.
+//
+// The SDK refuses a resources/read without params before any middleware
+// runs, so req.Params is set here, as it is for tools/call and prompts/get.
+func (s *Server) readResource(ctx context.Context, req *mcp.ReadResourceRequest, next mcp.MethodHandler) (mcp.Result, error) {
+	uri := req.Params.URI
+	s.mu.Lock()
+	fixed := s.registered[componentKey{"resource", uri}]
+	routes := slices.Clone(s.routes)
+	s.mu.Unlock()
+	if fixed {
+		return next(ctx, "resources/read", req)
+	}
+	for _, route := range routes {
+		if res, matched, err := route.read(ctx, req); matched {
+			return s.completeRead(res, err, uri, route.mimeType)
+		}
+	}
+	res, err := next(ctx, "resources/read", req)
+	if !sdkRefused(err, jsonrpc.CodeInvalidParams, "Resource not found") {
+		return res, err
+	}
+	for _, p := range s.currentProviders() {
+		if provided, ok, providedErr := p.ReadResource(ctx, req); ok {
+			return s.completeRead(provided, providedErr, uri, "")
+		}
+	}
+	return nil, err
+}
+
+// getPrompt renders the prompt from the SDK's registry, which holds the
+// server's own prompts and any added directly through [Server.MCP], and
+// otherwise from the first provider that serves it. A name nobody serves
+// gets the SDK's "unknown prompt" error.
+func (s *Server) getPrompt(ctx context.Context, req *mcp.GetPromptRequest, next mcp.MethodHandler) (mcp.Result, error) {
+	res, err := next(ctx, "prompts/get", req)
+	if !sdkRefused(err, jsonrpc.CodeInvalidParams, fmt.Sprintf("unknown prompt %q", req.Params.Name)) {
+		return res, err
+	}
+	for _, p := range s.currentProviders() {
+		if provided, ok, providedErr := p.GetPrompt(ctx, req); ok {
+			return provided, providedErr
+		}
+	}
+	return nil, err
+}
+
+// sdkRefused reports whether err is the error the SDK returns for a name
+// or URI its registry does not hold. The SDK has no lookup method, so
+// asking it to serve the request and matching its refusal is the only way
+// to know. When an SDK upgrade changes one of these errors, no provider is
+// reached, and TestCallsGoToTheServerThenTheFirstProvider fails.
+func sdkRefused(err error, code int64, message string) bool {
+	rpcErr, ok := errors.AsType[*jsonrpc.Error](err)
+	return ok && rpcErr.Code == code && rpcErr.Message == message
+}
+
+// A lister merges one list method's SDK result with the providers' lists,
+// and pages the list the middleware chain returns.
+type lister[P mcp.Params, R mcp.Result, T any] struct {
+	method string
+	// stripCursor returns a copy of params without its cursor, which the
+	// SDK cannot read, and the cursor.
+	stripCursor func(P) (P, string)
+	// items and nextCursor point into a result.
+	items      func(R) *[]T
+	nextCursor func(R) *string
+	key        func(T) string
+	provided   func(context.Context, Provider) ([]T, error)
+}
+
+// list returns the SDK's list merged with every provider's, whole.
+func (l lister[P, R, T]) list(ctx context.Context, s *Server, req *mcp.ServerRequest[P], next mcp.MethodHandler) (mcp.Result, error) {
+	res, err := next(ctx, l.method, req)
+	if err != nil {
+		return nil, err
+	}
+	list, _ := res.(R)
+	lists := [][]T{*l.items(list)}
+	for _, p := range s.currentProviders() {
+		items, listErr := l.provided(ctx, p)
+		if listErr != nil {
+			// Python FastMCP's default: one failing provider does not take
+			// the whole list down.
+			s.logger().Warn("fastmcp: a provider failed to list its components; leaving them out", "method", l.method, "error", listErr)
+			continue
+		}
+		lists = append(lists, items)
+	}
+	*l.items(list) = merge(lists, l.key)
+	return list, nil
+}
+
+// A pager pages the list that the middleware chain returns for one list
+// method.
+type pager interface {
+	page(res mcp.Result, cursor string, size int) (mcp.Result, error)
+}
+
+// pagerOf returns the pager for req's list method, a copy of req without
+// its cursor, and the cursor. When req is not a list request, it returns a
+// nil pager and req itself.
+func pagerOf(req mcp.Request) (pager, mcp.Request, string) {
+	switch r := req.(type) {
+	case *mcp.ListToolsRequest:
+		return toolLister.withoutCursor(r)
+	case *mcp.ListResourcesRequest:
+		return resourceLister.withoutCursor(r)
+	case *mcp.ListResourceTemplatesRequest:
+		return templateLister.withoutCursor(r)
+	case *mcp.ListPromptsRequest:
+		return promptLister.withoutCursor(r)
+	}
+	return nil, req, ""
+}
+
+func (l lister[P, R, T]) withoutCursor(req *mcp.ServerRequest[P]) (pager, mcp.Request, string) {
+	r := *req
+	var cursor string
+	r.Params, cursor = l.stripCursor(req.Params)
+	return l, &r, cursor
+}
+
+// page sorts the list in res by key, since a middleware layer may have
+// added to it out of order, and cuts the page after cursor from it. A
+// result of another type, which a middleware layer returned in place of
+// the list, goes out as it is.
+func (l lister[P, R, T]) page(res mcp.Result, cursor string, size int) (mcp.Result, error) {
+	list, ok := res.(R)
+	if !ok {
+		return res, nil
+	}
+	items := *l.items(list)
+	slices.SortStableFunc(items, func(a, b T) int { return cmp.Compare(l.key(a), l.key(b)) })
+	page, after, err := pageOf(items, l.key, cursor, size)
+	if err != nil {
+		return nil, err
+	}
+	*l.items(list), *l.nextCursor(list) = page, after
+	return list, nil
+}
+
+// merge returns the items of every list, keeping the first item of each
+// key and leaving out the list-changed sentinel, sorted by key. It never
+// returns nil, because a list result needs an array, not null.
+func merge[T any](lists [][]T, key func(T) string) []T {
+	seen := map[string]bool{listChangedSentinel: true}
+	out := []T{}
+	for _, list := range lists {
+		for _, item := range list {
+			if k := key(item); !seen[k] {
+				seen[k] = true
+				out = append(out, item)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b T) int { return cmp.Compare(key(a), key(b)) })
+	return out
+}
+
+// pageOf returns the page of sorted items that follows cursor, at most
+// size of them, and the cursor of the next page, or "" when this page is
+// the last. The cursor is the last key of the previous page, JSON-encoded
+// so that an empty key still makes a cursor that is not empty, and then
+// base64-encoded so that clients treat it as opaque. Paging by key, not by
+// position, means an item added between two pages does not shift the next
+// page.
+func pageOf[T any](items []T, key func(T) string, cursor string, size int) ([]T, string, error) {
+	start := 0
+	if cursor != "" {
+		var after string
+		raw, err := base64.RawURLEncoding.DecodeString(cursor)
+		if err == nil {
+			err = json.Unmarshal(raw, &after)
+		}
+		if err != nil {
+			return nil, "", &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "invalid cursor"}
+		}
+		start, _ = slices.BinarySearchFunc(items, after, func(item T, k string) int {
+			// Items equal to after sort before it, so the search lands on
+			// the first item past it.
+			return cmp.Or(cmp.Compare(key(item), k), -1)
+		})
+	}
+	items = items[start:]
+	if len(items) <= size {
+		return items, "", nil
+	}
+	last, _ := json.Marshal(key(items[size-1]))
+	return items[:size], base64.RawURLEncoding.EncodeToString(last), nil
+}
+
+// pageSize returns the most items one page of a list holds.
+func (s *Server) pageSize() int { return cmp.Or(s.cfg.pageSize, mcp.DefaultPageSize) }
+
+var toolLister = lister[*mcp.ListToolsParams, *mcp.ListToolsResult, *mcp.Tool]{
+	method: "tools/list",
+	stripCursor: func(p *mcp.ListToolsParams) (*mcp.ListToolsParams, string) {
+		c := mcp.ListToolsParams{}
+		if p != nil {
+			c = *p
+		}
+		cursor := c.Cursor
+		c.Cursor = ""
+		return &c, cursor
+	},
+	items:      func(r *mcp.ListToolsResult) *[]*mcp.Tool { return &r.Tools },
+	nextCursor: func(r *mcp.ListToolsResult) *string { return &r.NextCursor },
+	key:        func(t *mcp.Tool) string { return t.Name },
+	provided:   func(ctx context.Context, p Provider) ([]*mcp.Tool, error) { return p.ListTools(ctx) },
+}
+
+var resourceLister = lister[*mcp.ListResourcesParams, *mcp.ListResourcesResult, *mcp.Resource]{
+	method: "resources/list",
+	stripCursor: func(p *mcp.ListResourcesParams) (*mcp.ListResourcesParams, string) {
+		c := mcp.ListResourcesParams{}
+		if p != nil {
+			c = *p
+		}
+		cursor := c.Cursor
+		c.Cursor = ""
+		return &c, cursor
+	},
+	items:      func(r *mcp.ListResourcesResult) *[]*mcp.Resource { return &r.Resources },
+	nextCursor: func(r *mcp.ListResourcesResult) *string { return &r.NextCursor },
+	key:        func(r *mcp.Resource) string { return r.URI },
+	provided:   func(ctx context.Context, p Provider) ([]*mcp.Resource, error) { return p.ListResources(ctx) },
+}
+
+var templateLister = lister[*mcp.ListResourceTemplatesParams, *mcp.ListResourceTemplatesResult, *mcp.ResourceTemplate]{
+	method: "resources/templates/list",
+	stripCursor: func(p *mcp.ListResourceTemplatesParams) (*mcp.ListResourceTemplatesParams, string) {
+		c := mcp.ListResourceTemplatesParams{}
+		if p != nil {
+			c = *p
+		}
+		cursor := c.Cursor
+		c.Cursor = ""
+		return &c, cursor
+	},
+	items:      func(r *mcp.ListResourceTemplatesResult) *[]*mcp.ResourceTemplate { return &r.ResourceTemplates },
+	nextCursor: func(r *mcp.ListResourceTemplatesResult) *string { return &r.NextCursor },
+	key:        func(t *mcp.ResourceTemplate) string { return t.URITemplate },
+	provided: func(ctx context.Context, p Provider) ([]*mcp.ResourceTemplate, error) {
+		return p.ListResourceTemplates(ctx)
+	},
+}
+
+var promptLister = lister[*mcp.ListPromptsParams, *mcp.ListPromptsResult, *mcp.Prompt]{
+	method: "prompts/list",
+	stripCursor: func(p *mcp.ListPromptsParams) (*mcp.ListPromptsParams, string) {
+		c := mcp.ListPromptsParams{}
+		if p != nil {
+			c = *p
+		}
+		cursor := c.Cursor
+		c.Cursor = ""
+		return &c, cursor
+	},
+	items:      func(r *mcp.ListPromptsResult) *[]*mcp.Prompt { return &r.Prompts },
+	nextCursor: func(r *mcp.ListPromptsResult) *string { return &r.NextCursor },
+	key:        func(p *mcp.Prompt) string { return p.Name },
+	provided:   func(ctx context.Context, p Provider) ([]*mcp.Prompt, error) { return p.ListPrompts(ctx) },
+}

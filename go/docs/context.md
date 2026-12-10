@@ -23,6 +23,10 @@ request it is handling into that context, and these functions read it:
 | `fastmcp.AllHeaders(ctx)` | Returns a copy of every HTTP header of the request, credentials included. |
 | `fastmcp.SetState` and `fastmcp.State` | Keep values between the rounds of a call that asks for input. [Elicitation](elicitation.md) covers them. |
 
+Work that runs after its request has ended, such as a background task,
+reads the request from a snapshot instead; [Extending](extending.md#after-the-request)
+covers `Snapshot` and `Detach`.
+
 Outside a request, as in a unit test that calls a handler function
 directly, each function does nothing: `Logger` discards every record,
 `Progress` sends nothing, `RequestID` returns `""`, `Headers` and `AllHeaders` return nil,

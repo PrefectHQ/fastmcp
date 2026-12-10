@@ -1,24 +1,48 @@
 # Every CI job runs one of these targets. `make check` runs all of them
-# except `conformance` and `interop`, which need Node and uv, so `make check`
-# passing locally means the other CI jobs pass too. The test matrix in
-# .github/workflows/ci.yml runs `go test` with TEST_FLAGS directly, because
-# the Windows runners have no make.
+# except `conformance`, `interop`, and `build-pinned`, which need Node, uv,
+# or the network, so `make check` passing locally means the other CI jobs
+# pass too. The test matrix in .github/workflows/ci.yml runs `go test` with
+# TEST_FLAGS in a bash loop over MODULES directly, because the Windows
+# runners have no make.
 
 SHELL := bash
 .SHELLFLAGS := -euo pipefail -c
 .DEFAULT_GOAL := help
 
+# The modules in this repository, as directories. `go ... ./...` never
+# crosses into a nested module, even with a go.work file, so every Go target
+# runs once in each of these directories and stops at the first that fails.
+# The test step in .github/workflows/ci.yml repeats this list, and
+# `make modules-check` fails when the two differ or when a go.mod outside
+# tools/ is missing from it. tools/ is a module too, but holds only tool
+# pins.
+MODULES := . oauth otel openapi store/redis
+NESTED_MODULES := $(filter-out .,$(MODULES))
+
+# Each nested module reaches the root through a replace directive, not a
+# go.work file. Turning workspaces off makes a local run see what CI sees,
+# so a developer's go.work cannot hide a broken replace.
+export GOWORK := off
+
+# each runs the shell commands in $(1) in every module directory, printing
+# the module before its output.
+each = for mod in $(MODULES); do echo "==> $$mod"; (cd "$$mod" && $(1)); done
+
 # Go-based tools are pinned in tools/go.mod. A separate module keeps their
 # dependencies out of the requirements that consumers of this library see.
-TOOL := go tool -modfile=tools/go.mod
+# The path is absolute so that the tools run from inside nested modules.
+TOOL := go tool -modfile=$(CURDIR)/tools/go.mod
 
 TEST_FLAGS := -race -shuffle=on -count=1
 
-# Minimum total statement coverage, in percent, across library packages.
+# Minimum total statement coverage, in percent, across library packages,
+# gated separately in each module. A module with no statements yet, such as
+# a package skeleton, passes.
 COVER_MIN := 100
+# Each module writes its profile to this file in its own directory.
 COVER_PROFILE := coverage.out
 
-# Packages left out of the coverage total, as directories under the module
+# Packages left out of the coverage total, as directories under a module
 # root; each covers its subdirectories too. Every entry needs a reason here
 # and a reviewer's approval.
 #   examples: runnable programs that document the API. They are built and
@@ -31,7 +55,10 @@ COVER_EXCLUDE := examples internal/conformance/cmd
 MODULE := github.com/prefectlabs/fastmcp-go
 empty :=
 space := $(empty) $(empty)
-COVER_EXCLUDE_RE := ^$(MODULE)/($(subst $(space),|,$(strip $(COVER_EXCLUDE))))(/|$$)
+comma := ,
+# COVER_EXCLUDE as an alternation; each module's own path is put in front
+# of it when its packages are listed.
+COVER_EXCLUDE_ALT := ($(subst $(space),|,$(strip $(COVER_EXCLUDE))))(/|$$)
 
 # typos is a Rust binary, so it cannot be a Go tool. It is downloaded into
 # .bin/ at this version.
@@ -52,34 +79,50 @@ help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
 .PHONY: check
-check: lint build test cover vuln tidy-check actionlint spell ## Run every check CI runs
+check: modules-check lint build test cover vuln tidy-check actionlint spell ## Run every check CI runs
+
+.PHONY: modules-check
+modules-check: ## Fail unless MODULES and the CI test loop list every module
+	@# A module missing from MODULES is skipped by every target, and the
+	@# root's ./... skips it too, so nothing would build or test it.
+	@found=$$(find . \( -path './.*' -o -path ./tools -o -name node_modules \) -prune -o -name go.mod -print \
+		| sed -E 's|^\./||; s|/?go\.mod$$||; s|^$$|.|' | sort | paste -sd' ' -); \
+	listed=$$(printf '%s\n' $(MODULES) | sort | paste -sd' ' -); \
+	ci=$$(sed -n -E 's/^ *for mod in (.*); do$$/\1/p' .github/workflows/ci.yml | tr ' ' '\n' | sort | paste -sd' ' -); \
+	if [ "$$found" != "$$listed" ] || [ "$$ci" != "$$listed" ]; then \
+		echo "modules with a go.mod: $$found"; \
+		echo "MODULES in the Makefile: $$listed"; \
+		echo "modules in the ci.yml test loop: $$ci"; \
+		exit 1; \
+	fi
 
 .PHONY: fmt
-fmt: ## Format Go code with gofumpt and goimports
-	$(TOOL) golangci-lint fmt ./...
+fmt: ## Format Go code with gofumpt and goimports, in every module
+	$(call each,$(TOOL) golangci-lint fmt ./...)
 
 .PHONY: lint
-lint: ## Run golangci-lint and fail on unformatted code
-	$(TOOL) golangci-lint run ./...
-	$(TOOL) golangci-lint fmt --diff ./...
+lint: ## Run golangci-lint and fail on unformatted code, in every module
+	$(call each,$(TOOL) golangci-lint run ./... && $(TOOL) golangci-lint fmt --diff ./...)
 
 .PHONY: build
-build: ## Build and vet every package, including examples
-	go build ./...
-	go vet ./...
+build: ## Build and vet every package of every module, including examples
+	$(call each,go build ./... && go vet ./...)
 
 .PHONY: test
-test: ## Run tests with the race detector in random order
-	go test $(TEST_FLAGS) ./...
+test: ## Run tests with the race detector in random order, in every module
+	$(call each,go test $(TEST_FLAGS) ./...)
 
 .PHONY: cover
-cover: ## Run tests with coverage and fail below COVER_MIN
+cover: ## Run tests with coverage and fail below COVER_MIN in any module
 	@# -coverpkg instruments every library package in every test binary, so
 	@# a test in one package counts toward the packages it drives, and a
 	@# package with no tests counts as uncovered instead of being skipped.
-	pkgs=$$(go list ./... | grep -v -E '$(COVER_EXCLUDE_RE)' | paste -sd, -); \
-	go test $(TEST_FLAGS) -covermode=atomic -coverpkg="$$pkgs" -coverprofile=$(COVER_PROFILE) ./...
-	@$(MAKE) --no-print-directory cover-gate
+	@# Coverage is per module: a root package that only a nested module's
+	@# tests reach does not count toward the root's gate.
+	$(call each,mod_path=$$(go list -m); \
+		pkgs=$$(go list ./... | { grep -v -E "^$$mod_path/$(COVER_EXCLUDE_ALT)" || true; } | paste -sd$(comma) -); \
+		go test $(TEST_FLAGS) -covermode=atomic -coverpkg="$$pkgs" -coverprofile=$(COVER_PROFILE) ./... && \
+		$(MAKE) --no-print-directory -f $(CURDIR)/Makefile cover-gate COVER_MODULE="$$mod_path")
 
 .PHONY: cover-gate
 cover-gate: ## Fail if the coverage in COVER_PROFILE is below COVER_MIN
@@ -87,33 +130,50 @@ cover-gate: ## Fail if the coverage in COVER_PROFILE is below COVER_MIN
 	@# because `go tool cover -func` rounds its total to one decimal place
 	@# and would report 99.95% as 100.0%. The packages in
 	@# COVER_EXCLUDE are not instrumented, so they are not in the profile.
-	@awk -v min="$(COVER_MIN)" ' \
+	@# A module with no statements, such as a skeleton of doc.go files,
+	@# passes, and the line says so.
+	@awk -v min="$(COVER_MIN)" -v mod="$(or $(COVER_MODULE),$(MODULE))" ' \
 		NR == 1 { next } \
 		{ stmts[$$1] = $$2; if ($$3 > 0) hit[$$1] = 1 } \
 		END { \
 			for (b in stmts) { total += stmts[b]; if (b in hit) covered += stmts[b] } \
-			if (total == 0) { print "no statements in the coverage profile"; exit 1 } \
-			printf "total coverage: %d of %d statements (%.3f%%, minimum %s%%)\n", covered, total, 100 * covered / total, min; \
-			if (covered * 100 < min * total) { print "coverage is below the minimum"; exit 1 } \
+			if (total == 0) { printf "%s: total coverage: 0 of 0 statements (no code yet)\n", mod; exit 0 } \
+			printf "%s: total coverage: %d of %d statements (%.3f%%, minimum %s%%)\n", mod, covered, total, 100 * covered / total, min; \
+			if (covered * 100 < min * total) { print mod ": coverage is below the minimum"; exit 1 } \
 		}' $(COVER_PROFILE)
 
 .PHONY: cover-html
-cover-html: cover ## Open the coverage report in a browser
+cover-html: cover ## Open the root module's coverage report in a browser
 	go tool cover -html=$(COVER_PROFILE)
 
 .PHONY: vuln
-vuln: ## Scan for known vulnerabilities in reachable code
-	$(TOOL) govulncheck ./...
+vuln: ## Scan for known vulnerabilities in reachable code, in every module
+	$(call each,$(TOOL) govulncheck ./...)
 
 .PHONY: tidy
-tidy: ## Tidy both go.mod files
-	go mod tidy
+tidy: ## Tidy the go.mod file of every module and of tools/
+	$(call each,go mod tidy)
 	cd tools && go mod tidy
 
 .PHONY: tidy-check
-tidy-check: ## Fail if either go.mod or go.sum is untidy
-	go mod tidy -diff
+tidy-check: ## Fail if the go.mod or go.sum of any module or of tools/ is untidy
+	$(call each,go mod tidy -diff)
 	cd tools && go mod tidy -diff
+
+# Each nested module's replace directive points at the root in this
+# checkout, so the other targets build it against the root as it is now.
+# Consumers ignore replace directives and get the root version the nested
+# go.mod requires. This target builds a copy of each nested module with its
+# replace dropped, so the requirement is checked as consumers see it. It
+# downloads modules, so `check` does not run it; CI runs it as its own job.
+.PHONY: build-pinned
+build-pinned: ## Build each nested module against the root version it requires
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	for mod in $(NESTED_MODULES); do \
+		echo "==> $$mod (root as required)"; \
+		mkdir -p "$$tmp/$$mod"; cp -R "$$mod/." "$$tmp/$$mod"; \
+		(cd "$$tmp/$$mod" && go mod edit -dropreplace=$(MODULE) && GOFLAGS=-mod=mod go build ./...); \
+	done
 
 .PHONY: actionlint
 actionlint: ## Lint the GitHub Actions workflows
@@ -165,4 +225,5 @@ interop: ## Run the skills interop tests against Python FastMCP (needs uv)
 
 .PHONY: clean
 clean: ## Remove build and coverage output
-	rm -rf .bin $(COVER_PROFILE)
+	rm -rf .bin
+	$(call each,rm -f $(COVER_PROFILE))

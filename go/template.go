@@ -102,12 +102,13 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 		s.advertised[tmpl.sdkForm] = advertisedTemplate{registered, uriTemplate}
 	}
 	s.mu.Unlock()
-	// The SDK lists the template, but routeTemplates reads it. The SDK
-	// calls this handler only for a URI that its own matcher accepts and
-	// every template refused.
+	// The SDK lists the template, but the dispatcher's readResource reads
+	// it. The SDK calls this handler only for a URI that its own matcher
+	// accepts and every template and provider refused.
 	s.mcp.AddResourceTemplate(registered, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		return nil, mcp.ResourceNotFoundError(req.Params.URI)
 	})
+	s.changed("resource template")
 }
 
 // A templateRoute reads the resources of one template.
@@ -128,34 +129,6 @@ func (s *Server) addRoute(route *templateRoute) {
 		return
 	}
 	s.routes[i] = route
-}
-
-// routeTemplates sends each resources/read for a URI that no fixed resource
-// has to the first template that matches it, in registration order. The
-// SDK's own matcher is not used, because it tries templates in sorted
-// order, stops at the first it matches, and refuses a {name} value with a
-// query, a fragment, or a character outside RFC 3986's unreserved set.
-func (s *Server) routeTemplates(next mcp.MethodHandler) mcp.MethodHandler {
-	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		read, ok := req.(*mcp.ReadResourceRequest)
-		if method != "resources/read" || !ok || read.Params == nil {
-			return next(ctx, method, req)
-		}
-		uri := read.Params.URI
-		s.mu.Lock()
-		fixed := s.registered[componentKey{"resource", uri}]
-		routes := slices.Clone(s.routes)
-		s.mu.Unlock()
-		for _, route := range routes {
-			if fixed {
-				break
-			}
-			if res, matched, err := route.read(ctx, read); matched {
-				return s.completeRead(res, err, uri, route.mimeType)
-			}
-		}
-		return next(ctx, method, req)
-	}
 }
 
 // completeRead does to a template's result what the SDK does to the result

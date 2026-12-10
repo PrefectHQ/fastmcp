@@ -1,0 +1,89 @@
+package fastmcp
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+// changeSet names the component lists that changed, as a bit set, so that
+// any number of changes between two reads merge into one value.
+type changeSet uint32
+
+const (
+	toolsChanged changeSet = 1 << iota
+	resourcesChanged
+	promptsChanged
+
+	everythingChanged = toolsChanged | resourcesChanged | promptsChanged
+)
+
+// changeKinds maps the kind a component is registered under to the list it
+// appears in.
+var changeKinds = map[string]changeSet{
+	"tool":              toolsChanged,
+	"resource":          resourcesChanged,
+	"resource template": resourcesChanged,
+	"skill":             resourcesChanged,
+	"prompt":            promptsChanged,
+}
+
+// changeBus tells subscribers which component lists changed. It is the
+// seam that list-changed notifications and mounted servers read.
+//
+// A subscriber never lags: publish merges the change into each
+// subscriber's pending set and signals it without blocking, so a slow
+// reader sees one signal for many changes and reads their union. That is
+// the same answer a lagged broadcast receiver gives ("everything may have
+// changed"), but without losing which lists did not change.
+type changeBus struct {
+	mu   sync.Mutex
+	subs map[*changeSubscription]struct{}
+}
+
+func newChangeBus() *changeBus {
+	return &changeBus{subs: map[*changeSubscription]struct{}{}}
+}
+
+// publish records that the lists in set changed.
+func (b *changeBus) publish(set changeSet) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for sub := range b.subs {
+		sub.pending.Or(uint32(set))
+		select {
+		case sub.signal <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// subscribe returns a subscription that receives every change published
+// from now until it is closed.
+func (b *changeBus) subscribe() *changeSubscription {
+	sub := &changeSubscription{bus: b, signal: make(chan struct{}, 1)}
+	b.mu.Lock()
+	b.subs[sub] = struct{}{}
+	b.mu.Unlock()
+	return sub
+}
+
+// changeSubscription is one subscriber's view of a changeBus.
+type changeSubscription struct {
+	bus     *changeBus
+	signal  chan struct{}
+	pending atomic.Uint32
+}
+
+// ready returns a channel that receives a value when changes are pending.
+func (s *changeSubscription) ready() <-chan struct{} { return s.signal }
+
+// take returns the changes published since the last take, and clears them.
+func (s *changeSubscription) take() changeSet { return changeSet(s.pending.Swap(0)) }
+
+// close stops the subscription. Changes published after it returns are
+// not recorded.
+func (s *changeSubscription) close() {
+	s.bus.mu.Lock()
+	defer s.bus.mu.Unlock()
+	delete(s.bus.subs, s)
+}
