@@ -340,6 +340,8 @@ name = "fastmcp-rs-conformance"
 version = "0.1.0"
 dependencies = [
  "fastmcp-rs",
+ "schemars",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",

@@ -1,3 +1,300 @@
-//! The server the conformance suite runs against.
+//! The server the MCP conformance suite (`@modelcontextprotocol/conformance`)
+//! runs against.  The suite calls tools, resources, and prompts by name, so
+//! the names and texts here follow the suite's own example server.
+//!
+//! Everything is registered through the fastmcp public API.  A scenario that
+//! 0.1.0 has no API for is listed in `conformance/expected-failures.yml` with
+//! its reason, and has no handler here.
+//!
+//! It serves the transport `FASTMCP_TRANSPORT` selects and logs to standard
+//! error, where `scripts/conformance.sh` reads the `listening on` line to
+//! learn the port.
 
-fn main() {}
+use std::time::Duration;
+
+use fastmcp::{
+    Context, Error, FastMCP, Json,
+    elicitation::Elicitation,
+    prompt, prompts,
+    prompts::{Arguments, Message, Prompt, PromptError, PromptResult},
+    protocol::{CacheScope, ResourceContents, Role},
+    resource, resources, tool, tools,
+    tools::{Audio, Content, Image, ToolError, ToolResult},
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// The suite's own fixtures: a 1x1 red PNG and a WAV file of silence.
+const IMAGE_PNG: &[u8] = include_bytes!("../../testdata/image.png");
+const AUDIO_WAV: &[u8] = include_bytes!("../../testdata/audio.wav");
+
+/// A text resource block at `uri`.  `fastmcp::tools::File` puts its block
+/// under `file:///`, and the suite checks for these `test://` URIs.
+fn embedded_text(uri: &str, text: &str) -> Content {
+    Content::resource(ResourceContents::text(text, uri).with_mime_type("text/plain"))
+}
+
+/// Tests simple text content response
+#[tool]
+fn test_simple_text() -> &'static str {
+    "This is a simple text response for testing."
+}
+
+/// Tests image content response
+#[tool]
+fn test_image_content() -> Image {
+    Image::new(IMAGE_PNG, "image/png")
+}
+
+/// Tests audio content response
+#[tool]
+fn test_audio_content() -> Audio {
+    Audio::new(AUDIO_WAV, "audio/wav")
+}
+
+/// Tests embedded resource content response
+#[tool]
+fn test_embedded_resource() -> Content {
+    embedded_text("test://embedded-resource", "This is an embedded resource")
+}
+
+/// Tests response with multiple content types (text, image, resource)
+#[tool]
+fn test_multiple_content_types() -> ToolResult {
+    ToolResult::new([
+        Content::text("This is text content"),
+        Image::new(IMAGE_PNG, "image/png").into(),
+        embedded_text(
+            "test://embedded-in-multiple",
+            "This is an embedded resource",
+        ),
+    ])
+}
+
+/// Tests error response handling
+#[tool]
+fn test_error_handling() -> Result<String, ToolError> {
+    Err(ToolError::new(
+        "This tool intentionally returns an error for testing",
+    ))
+}
+
+/// Tests tool that emits log messages during execution
+#[tool]
+async fn test_tool_with_logging(ctx: &Context) -> &'static str {
+    ctx.info("Tool execution started").await;
+    ctx.info("Tool processing data").await;
+    ctx.info("Tool execution completed").await;
+    "Tool with logging executed successfully"
+}
+
+/// Emits a log message, which the client receives only when it set a log
+/// level
+#[tool]
+async fn test_logging_tool(ctx: &Context) -> &'static str {
+    ctx.info("test_logging_tool executed").await;
+    "Log attempted; the client receives it only when it asked for a log level."
+}
+
+/// Sends progress at 0, 50, and 100 of 100.
+async fn send_progress(ctx: &Context) {
+    for step in [0.0, 50.0, 100.0] {
+        ctx.report_progress(step, Some(100.0)).await;
+    }
+}
+
+/// Tests tool that reports progress notifications
+#[tool]
+async fn test_tool_with_progress(ctx: &Context) -> &'static str {
+    send_progress(ctx).await;
+    "Progress reported"
+}
+
+/// Streams progress notifications while a call is in flight
+#[tool]
+async fn test_streaming_elicitation(ctx: &Context) -> &'static str {
+    send_progress(ctx).await;
+    "Streamed progress notifications"
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+struct NameForm {
+    name: String,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+struct ColorForm {
+    color: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ConfirmForm {
+    #[expect(
+        dead_code,
+        reason = "the suite answers with it, but the tool reads only the action"
+    )]
+    #[serde(default)]
+    ok: bool,
+}
+
+/// The value of an accepted answer, or an empty one when the user declined
+/// or cancelled.
+fn accepted<T: Default>(answer: Elicitation<T>) -> T {
+    match answer {
+        Elicitation::Accept(value) => value,
+        Elicitation::Decline | Elicitation::Cancel => T::default(),
+    }
+}
+
+/// Asks for the caller's name with an input-required result
+#[tool]
+fn test_input_required_result_elicitation(ctx: &Context) -> Result<String, ToolError> {
+    let form = accepted(ctx.elicit::<NameForm>("user_name", "What is your name?")?);
+    Ok(format!("Hello, {}!", form.name))
+}
+
+/// Asks for confirmation, and says whether the client confirmed.
+fn confirm(ctx: &Context) -> Result<&'static str, ToolError> {
+    Ok(
+        match ctx.elicit::<ConfirmForm>("confirm", "Please confirm")? {
+            Elicitation::Accept(_) => "state-ok: requestState received and confirmation accepted",
+            Elicitation::Decline | Elicitation::Cancel => "not confirmed",
+        },
+    )
+}
+
+/// Asks for confirmation and carries request state between rounds
+#[tool]
+fn test_input_required_result_request_state(ctx: &Context) -> Result<&'static str, ToolError> {
+    confirm(ctx)
+}
+
+/// Refuses a retry whose request state was changed
+#[tool]
+fn test_input_required_result_tampered_state(ctx: &Context) -> Result<&'static str, ToolError> {
+    confirm(ctx)
+}
+
+/// Asks two questions in two rounds before it completes
+#[tool]
+fn test_input_required_result_multi_round(ctx: &Context) -> Result<String, ToolError> {
+    let name = accepted(ctx.elicit::<NameForm>("step1", "Step 1: What is your name?")?);
+    let color = accepted(ctx.elicit::<ColorForm>("step2", "Step 2: What is your favorite color?")?);
+    Ok(format!(
+        "Multi-round complete: {} likes {}",
+        name.name, color.color
+    ))
+}
+
+/// A static text resource for testing
+#[resource("test://static-text", mime_type = "text/plain")]
+fn static_text() -> &'static str {
+    "This is the content of the static text resource."
+}
+
+/// A static binary resource (image) for testing
+#[resource("test://static-binary", mime_type = "image/png")]
+fn static_binary() -> Vec<u8> {
+    IMAGE_PNG.to_vec()
+}
+
+/// A resource template with parameter substitution
+#[resource("test://template/{id}/data", mime_type = "application/json")]
+fn template_data(id: String) -> Json<Value> {
+    let data = format!("Data for ID: {id}");
+    Json(json!({
+        "id": Value::String(id),
+        "templateTest": true,
+        "data": data,
+    }))
+}
+
+/// A simple prompt without arguments
+#[prompt(title = "Simple Test Prompt")]
+fn test_simple_prompt() -> &'static str {
+    "This is a simple prompt for testing."
+}
+
+/// A prompt with required arguments
+#[prompt(title = "Prompt With Arguments")]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "prompt arguments are owned values, read from the request"
+)]
+fn test_prompt_with_arguments(
+    /// First test argument
+    arg1: String,
+    /// Second test argument
+    arg2: String,
+) -> String {
+    format!("Prompt with arguments: arg1='{arg1}', arg2='{arg2}'")
+}
+
+/// A prompt that includes image content
+#[prompt(title = "Prompt With Image")]
+fn test_prompt_with_image() -> Vec<Message> {
+    vec![
+        Message::new(Role::User, Image::new(IMAGE_PNG, "image/png").into()),
+        Message::user("Please analyze the image above."),
+    ]
+}
+
+/// The suite names this prompt's argument `resourceUri`, which is not a
+/// snake-case Rust parameter name, so the prompt is built with
+/// `Prompt::new` instead of `#[prompt]`.
+fn test_prompt_with_embedded_resource() -> Prompt {
+    Prompt::new(
+        "test_prompt_with_embedded_resource",
+        |_: Context, arguments: Arguments| async move {
+            let uri: String = arguments.get("resourceUri")?;
+            Ok::<_, PromptError>(PromptResult::new([
+                Message::new(
+                    Role::User,
+                    embedded_text(&uri, "Embedded resource content for testing."),
+                ),
+                Message::user("Please process the embedded resource above."),
+            ]))
+        },
+    )
+    .title("Prompt With Embedded Resource")
+    .description("A prompt that includes an embedded resource")
+    .argument::<String>("resourceUri", Some("URI of the resource to embed"))
+}
+
+fn server() -> FastMCP {
+    FastMCP::new("mcp-conformance-test-server")
+        .cache(Duration::from_secs(60), CacheScope::Public)
+        .tools(tools![
+            test_simple_text,
+            test_image_content,
+            test_audio_content,
+            test_embedded_resource,
+            test_multiple_content_types,
+            test_error_handling,
+            test_tool_with_logging,
+            test_logging_tool,
+            test_tool_with_progress,
+            test_streaming_elicitation,
+            test_input_required_result_elicitation,
+            test_input_required_result_request_state,
+            test_input_required_result_tampered_state,
+            test_input_required_result_multi_round,
+        ])
+        .resources(resources![static_text, static_binary, template_data])
+        .prompts(prompts![
+            test_simple_prompt,
+            test_prompt_with_arguments,
+            test_prompt_with_image,
+        ])
+        .prompt(test_prompt_with_embedded_resource())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Error> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .init();
+    server().run().await
+}

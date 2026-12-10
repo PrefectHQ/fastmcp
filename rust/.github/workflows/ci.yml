@@ -159,12 +159,48 @@ jobs:
           tool: just@${{ env.JUST_VERSION }},actionlint@${{ env.ACTIONLINT_VERSION }}
       - run: just actionlint
 
+  # Needs Node for the conformance suite, which npx downloads at the version
+  # pinned in the justfile.
+  conformance:
+    name: Conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: just conformance
+
+  # Needs uv, which installs the Python FastMCP version pinned in
+  # interop/skills_python.py.
+  interop:
+    name: Python skills interop
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.5
+      - run: just interop
+
   # Branch protection requires only this job, so adding or renaming a job
   # above does not mean editing the repository settings.
   ci-ok:
     name: CI passed
     if: always()
-    needs: [fmt, lint, test, msrv, features, doc, deny, coverage, spell, actionlint]
+    needs: [fmt, lint, test, msrv, features, doc, deny, coverage, spell, actionlint, conformance, interop]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any required job failed or was cancelled

@@ -1,7 +1,13 @@
-# Every CI job runs one of these recipes, so `just check` runs exactly what
-# CI runs.  Run `just` to list the recipes.
+# Every CI job runs one of these recipes.  `just check` runs all of them
+# except `conformance` and `interop`, which need Node, uv, and network
+# access, so `just check` passing locally means the other CI jobs pass too.
+# Run `just` to list the recipes.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# The MCP conformance suite that `just conformance` runs with npx.
+# renovate: datasource=npm depName=@modelcontextprotocol/conformance
+conformance_version := "0.2.0-alpha.12"
 
 # The minimum line coverage, in percent, that `just cov` accepts.
 # cargo-llvm-cov compares the unrounded percentage, so one missed line fails.
@@ -75,3 +81,19 @@ msrv:
     msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
     rustup toolchain install "$msrv" --profile minimal --no-self-update
     cargo +"$msrv" check --workspace --all-targets --all-features --locked
+
+# Run the MCP conformance suite for 2026-07-28 against the conformance
+# server, allowing the failures in conformance/expected-failures.yml.  Needs
+# Node and network access.
+conformance:
+    cargo build --package fastmcp-rs-conformance --bin server --locked
+    scripts/conformance.sh "${CARGO_TARGET_DIR:-target}/debug/server" \
+        @modelcontextprotocol/conformance@{{ conformance_version }} \
+        conformance/expected-failures.yml
+
+# Run the skills interop tests against Python FastMCP, in both directions.
+# Needs uv and network access: uv installs the FastMCP version pinned in
+# interop/skills_python.py.
+interop:
+    cargo test --package fastmcp-rs --test interop_skills_python --all-features --locked \
+        -- --ignored
