@@ -7,6 +7,7 @@
 mod args;
 mod content;
 pub(crate) mod error;
+mod header;
 mod result;
 pub(crate) mod schema;
 
@@ -249,8 +250,21 @@ impl Registry {
         self.tools.iter().find(|tool| tool.name() == name)
     }
 
+    pub(crate) fn definition(&self, name: &str) -> Option<protocol::Tool> {
+        self.get(name).map(|tool| tool.definition.clone())
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.tools.is_empty()
+    }
+
+    /// The name of the first tool whose `x-mcp-header` annotations are not
+    /// valid, with the reason.
+    pub(crate) fn invalid_header(&self) -> Option<(String, String)> {
+        self.tools.iter().find_map(|tool| {
+            let reason = header::check(&tool.definition.input_schema).err()?;
+            Some((tool.name().to_owned(), reason))
+        })
     }
 
     pub(crate) fn list(&self) -> Vec<protocol::Tool> {

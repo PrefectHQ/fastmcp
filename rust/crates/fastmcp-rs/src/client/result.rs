@@ -47,18 +47,25 @@ impl ToolCallResult {
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[error("{message}")]
 pub struct ToolCallError {
+    tool: String,
     message: String,
     result: Box<protocol::CallToolResult>,
 }
 
 impl ToolCallError {
-    pub(crate) fn new(result: protocol::CallToolResult) -> Self {
+    pub(crate) fn new(tool: &str, result: protocol::CallToolResult) -> Self {
         let text = result.content.iter().filter_map(|block| block.as_text());
         let message = text.map(|t| t.text.as_str()).collect::<Vec<_>>().join("\n");
         Self {
+            tool: tool.to_owned(),
             message,
             result: Box::new(result),
         }
+    }
+
+    /// The name of the tool that failed.
+    pub fn tool(&self) -> &str {
+        &self.tool
     }
 
     /// The error's text: the result's text blocks, one per line.
@@ -69,5 +76,26 @@ impl ToolCallError {
     /// The whole result as the protocol defines it.
     pub fn raw(&self) -> &protocol::CallToolResult {
         &self.result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ToolCallError;
+    use crate::{protocol::CallToolResult, tools::Content};
+
+    fn failed() -> ToolCallError {
+        let blocks = vec![Content::text("first"), Content::text("second")];
+        ToolCallError::new("forecast", CallToolResult::error(blocks))
+    }
+
+    #[test]
+    fn the_error_names_the_tool() {
+        assert_eq!(failed().tool(), "forecast");
+    }
+
+    #[test]
+    fn the_message_has_every_text_block_on_its_own_line() {
+        assert_eq!(failed().message(), "first\nsecond");
     }
 }

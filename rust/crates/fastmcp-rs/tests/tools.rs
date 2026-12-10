@@ -159,10 +159,7 @@ async fn each_return_type_becomes_a_result(
 async fn a_full_result_keeps_its_meta() {
     let result = call(returning("t", full_result())).await;
 
-    assert_eq!(
-        serde_json::to_value(result.meta).unwrap(),
-        json!({ "k": "v" })
-    );
+    assert_eq!(serde_json::to_value(result.meta).unwrap()["k"], "v");
 }
 
 #[rstest]
@@ -258,7 +255,7 @@ async fn tool_errors_are_error_results(
     let error = client.call_tool("t", json!({})).await.unwrap_err();
 
     assert!(
-        matches!(&error, ClientError::Tool(e) if e.message() == message && e.raw().is_error == Some(true)),
+        matches!(&error, ClientError::Tool(e) if e.tool() == "t" && e.message() == message && e.raw().is_error == Some(true)),
         "{error:?}"
     );
     client.close().await.unwrap();

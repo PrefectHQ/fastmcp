@@ -247,7 +247,10 @@ async fn a_result_has_full_control_of_its_contents() {
                 { "uri": "page://a", "mimeType": "image/png", "blob": "AAE=" },
                 { "uri": "page://a", "mimeType": "text/html", "text": "x", "_meta": { "k": 1 } },
             ]),
-            json!({ "k": 1 })
+            json!({
+                "k": 1,
+                "io.modelcontextprotocol/serverInfo": { "name": "s", "version": fastmcp::version() },
+            })
         )
     );
     client.close().await.unwrap();

@@ -20,7 +20,7 @@ use tokio::{
 use tower::ServiceExt;
 
 use super::{
-    HttpService, UNPROTECTED_WARNING, endpoint, guard,
+    HttpService, LocalAddress, UNLISTED_WARNING, endpoint, guard,
     guard::{Guard, Mode},
 };
 use crate::{
@@ -182,6 +182,65 @@ async fn initialize_gets_the_unsupported_version_error() {
     assert!(body.contains(r#""supported":["2026-07-28"]"#), "{body}");
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct Regional {
+    #[expect(dead_code, reason = "only the schema and the headers use it")]
+    #[schemars(extend("x-mcp-header" = "Region"))]
+    region: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Ratio {
+    #[expect(dead_code, reason = "only the schema uses it")]
+    #[schemars(extend("x-mcp-header" = "Ratio"))]
+    ratio: f64,
+}
+
+#[tokio::test]
+async fn a_server_with_a_number_in_a_header_does_not_start() {
+    let tool = Tool::new("ratio", |_: Context, _: Ratio| async { 0 });
+
+    let error = FastMCP::new("s").tool(tool).http_service().unwrap_err();
+
+    assert!(
+        matches!(&error, Error::InvalidTool { tool, reason } if tool == "ratio" && reason.contains("string, integer, or boolean")),
+        "{error}"
+    );
+}
+
+fn call_regional(headers: &[(&str, &str)]) -> Request<Body> {
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"_meta": meta(), "name": "regional", "arguments": {"region": "eu"}},
+    });
+    let base = [
+        ("mcp-protocol-version", "2026-07-28"),
+        ("mcp-method", "tools/call"),
+        ("mcp-name", "regional"),
+    ];
+    let headers: Vec<_> = base.iter().chain(headers).copied().collect();
+    post("localhost", &body, &headers)
+}
+
+#[rstest]
+#[case::missing(&[], StatusCode::BAD_REQUEST)]
+#[case::mismatched(&[("mcp-param-region", "us")], StatusCode::BAD_REQUEST)]
+#[case::matching(&[("mcp-param-region", "eu")], StatusCode::OK)]
+#[tokio::test]
+async fn a_tool_that_annotates_a_header_has_it_checked(
+    #[case] headers: &[(&str, &str)],
+    #[case] expected: StatusCode,
+) {
+    let tool = Tool::new("regional", |_: Context, _: Regional| async { 0 });
+    let service = FastMCP::new("s").tool(tool).http_service().unwrap();
+
+    let (status, body) = send(service, call_regional(headers)).await;
+
+    assert_eq!(status, expected, "{body}");
+}
+
 #[tokio::test]
 async fn the_service_mounts_in_an_axum_router() {
     let service = server().http_service().unwrap();
@@ -286,15 +345,201 @@ fn the_checks_follow_the_bind_and_the_allowlists(
 }
 
 #[test]
-fn a_non_loopback_bind_without_an_allowlist_is_unprotected_and_warns() {
+fn a_non_loopback_bind_without_an_allowlist_checks_only_the_origin_and_warns() {
     let (logs, _guard) = Logs::capture();
 
     let guard = guard(&HttpConfig::default(), "0.0.0.0");
 
     assert_eq!(
         (guard, logs.messages()),
-        (None, vec![UNPROTECTED_WARNING.to_owned()])
+        (
+            Some(checks(Mode::OriginOnly, "0.0.0.0")),
+            vec![UNLISTED_WARNING.to_owned()]
+        )
     );
+}
+
+#[rstest]
+#[case::same_origin("api.example.com", Some("https://api.example.com"), StatusCode::OK)]
+#[case::same_origin_with_port(
+    "api.example.com:8000",
+    Some("http://api.example.com:8000"),
+    StatusCode::OK
+)]
+#[case::other_origin("api.example.com", Some("https://evil.example"), StatusCode::FORBIDDEN)]
+#[case::other_port(
+    "api.example.com:8000",
+    Some("http://api.example.com:9000"),
+    StatusCode::FORBIDDEN
+)]
+#[case::default_port_spelled_out(
+    "api.example.com:443",
+    Some("https://api.example.com"),
+    StatusCode::OK
+)]
+#[case::host_in_other_case("API.example.com", Some("https://api.EXAMPLE.com"), StatusCode::OK)]
+#[case::proxy_rewrote_host("backend:8000", Some("https://api.example.com"), StatusCode::FORBIDDEN)]
+#[case::no_origin("api.example.com", None, StatusCode::OK)]
+#[tokio::test]
+async fn an_unlisted_non_loopback_server_requires_the_origin_to_match_the_host(
+    #[case] host: &str,
+    #[case] origin: Option<&str>,
+    #[case] expected: StatusCode,
+) {
+    let service = server()
+        .http_service_with(&HttpConfig::default().host("0.0.0.0"))
+        .unwrap();
+
+    assert_eq!(status(service, list_tools(host, origin)).await, expected);
+}
+
+#[tokio::test]
+async fn turning_protection_off_allows_a_foreign_origin() {
+    let config = HttpConfig::default()
+        .host("0.0.0.0")
+        .host_origin_protection(false);
+    let service = server().http_service_with(&config).unwrap();
+    let request = list_tools("api.example.com", Some("https://evil.example"));
+
+    assert_eq!(status(service, request).await, StatusCode::OK);
+}
+
+/// The status line of the response to a `tools/list` POST sent to `address`
+/// over a new connection, with `host` as its `Host` header.
+async fn raw_status(address: std::net::SocketAddr, host: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let body = list_tools_body().to_string();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nMcp-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/list\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response.lines().next().unwrap().to_owned()
+}
+
+/// Serves `server()` on every interface with `config`, sends one request
+/// over loopback with `host` as its `Host`, and returns the status line.
+async fn loopback_status(config: HttpConfig, host: &str) -> String {
+    let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(async move {
+        let shutdown = async move { drop(stopped.await) };
+        server().serve_http(listener, config, shutdown).await
+    });
+
+    let line = raw_status(([127, 0, 0, 1], port).into(), host).await;
+    stop.send(()).unwrap();
+
+    assert!(serving.await.unwrap().is_ok());
+    line
+}
+
+fn auto() -> HttpConfig {
+    HttpConfig {
+        host_origin_protection: Some(Protection::Auto),
+        ..HttpConfig::default().host("0.0.0.0")
+    }
+}
+
+#[rstest]
+#[case::auto_other_host(auto(), "evil.example", "HTTP/1.1 421 Misdirected Request")]
+#[case::auto_loopback_host(auto(), "localhost", "HTTP/1.1 200 OK")]
+#[case::listed_other_host(
+    HttpConfig::default().host("0.0.0.0").allowed_hosts(["api.example.com"]),
+    "evil.example",
+    "HTTP/1.1 421 Misdirected Request"
+)]
+// Python installs no guard for a non-loopback bind with no settings, so a
+// proxy on the same machine that forwards the public Host is served.
+#[case::unset_public_host(
+    HttpConfig::default().host("0.0.0.0"),
+    "api.example.com",
+    "HTTP/1.1 200 OK"
+)]
+#[tokio::test]
+async fn a_loopback_connection_to_a_wildcard_bind_is_checked_when_asked(
+    #[case] config: HttpConfig,
+    #[case] host: &str,
+    #[case] expected: &str,
+) {
+    assert_eq!(loopback_status(config, host).await, expected);
+}
+
+/// A request with no `Host` header, as HTTP/2 sends, whose URI has the
+/// authority.
+fn without_host_header(authority: &str, origin: Option<&str>) -> Request<Body> {
+    let mut builder = Request::post(format!("http://{authority}/mcp"))
+        .header("accept", "application/json, text/event-stream")
+        .header("content-type", "application/json")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/list");
+    if let Some(origin) = origin {
+        builder = builder.header("origin", origin);
+    }
+    builder
+        .body(Body::from(list_tools_body().to_string()))
+        .unwrap()
+}
+
+#[rstest]
+#[case::own_origin(
+    HttpConfig::default().host("0.0.0.0"),
+    "api.example.com",
+    Some("https://api.example.com"),
+    StatusCode::OK
+)]
+#[case::other_origin(
+    HttpConfig::default().host("0.0.0.0"),
+    "api.example.com",
+    Some("https://evil.example"),
+    StatusCode::FORBIDDEN
+)]
+#[case::loopback_bind_other_host(
+    HttpConfig::default(),
+    "evil.example",
+    None,
+    StatusCode::MISDIRECTED_REQUEST
+)]
+#[case::loopback_bind_loopback_host(HttpConfig::default(), "localhost:8000", None, StatusCode::OK)]
+#[tokio::test]
+async fn the_uri_authority_stands_in_for_a_missing_host_header(
+    #[case] config: HttpConfig,
+    #[case] authority: &str,
+    #[case] origin: Option<&str>,
+    #[case] expected: StatusCode,
+) {
+    let service = server().http_service_with(&config).unwrap();
+
+    let request = without_host_header(authority, origin);
+
+    assert_eq!(status(service, request).await, expected);
+}
+
+#[tokio::test]
+async fn a_mounted_service_checks_loopback_connections_when_served_with_the_local_address() {
+    let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let service = server().http_service_with(&auto()).unwrap();
+    let app = Router::new()
+        .nest_service("/mcp", service)
+        .into_make_service_with_connect_info::<LocalAddress>();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(async move {
+        let shutdown = async move { drop(stopped.await) };
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown)
+            .await
+    });
+
+    let line = raw_status(([127, 0, 0, 1], port).into(), "evil.example").await;
+    stop.send(()).unwrap();
+
+    assert_eq!(line, "HTTP/1.1 421 Misdirected Request");
+    assert!(serving.await.unwrap().is_ok());
 }
 
 async fn listener() -> TcpListener {
@@ -462,4 +707,73 @@ async fn a_handler_has_no_http_headers_in_memory() {
     client.close().await.unwrap();
 
     assert_eq!(result.unwrap().text(), Some("none"));
+}
+
+/// A tool that says whether the request had the header `name`, as seen by
+/// `http_headers` or, when `all` is true, by `all_http_headers`.
+fn sees_header(all: bool) -> FastMCP {
+    server().tool(Tool::new("has", move |ctx: Context, n: Named| async move {
+        let headers = if all {
+            ctx.all_http_headers()
+        } else {
+            ctx.http_headers()
+        };
+        headers.is_some_and(|headers| headers.contains_key(n.name.as_str()))
+    }))
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Named {
+    name: String,
+}
+
+async fn header_seen(all: bool, name: &str) -> bool {
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "has", "arguments": {"name": name}, "_meta": meta()},
+    });
+    let headers = [
+        ("mcp-protocol-version", "2026-07-28"),
+        ("mcp-method", "tools/call"),
+        ("mcp-name", "has"),
+        ("authorization", "Bearer secret"),
+        ("cookie", "session=secret"),
+        ("proxy-authorization", "Basic secret"),
+        ("connection", "keep-alive"),
+        ("x-tenant", "acme"),
+    ];
+    let service = sees_header(all).http_service().unwrap();
+
+    let (_, body) = send(service, post("localhost", &body, &headers)).await;
+
+    body.contains(r#""text":"true""#)
+}
+
+#[rstest]
+#[case::authorization("authorization", false)]
+#[case::cookie("cookie", false)]
+#[case::proxy_authorization("proxy-authorization", false)]
+#[case::connection("connection", false)]
+#[case::host("host", false)]
+#[case::content_type("content-type", false)]
+#[case::other_headers("x-tenant", true)]
+#[tokio::test]
+async fn http_headers_leaves_out_credentials_and_hop_by_hop_headers(
+    #[case] name: &str,
+    #[case] present: bool,
+) {
+    assert_eq!(header_seen(false, name).await, present);
+}
+
+#[rstest]
+#[case::authorization("authorization")]
+#[case::cookie("cookie")]
+#[case::proxy_authorization("proxy-authorization")]
+#[case::connection("connection")]
+#[case::other_headers("x-tenant")]
+#[tokio::test]
+async fn all_http_headers_keeps_every_header(#[case] name: &str) {
+    assert!(header_seen(true, name).await);
 }

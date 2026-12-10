@@ -17,7 +17,7 @@ use rmcp::{
     service::RequestContext,
 };
 
-use super::{Frozen, ServerInner, pagination::paginate};
+use super::{Frozen, ServerInner, identity::Identified, pagination::paginate};
 use crate::{
     Context, ProtocolError,
     context::{Incoming, RequestKind},
@@ -88,6 +88,13 @@ impl Handler {
     }
 }
 
+impl Handler {
+    /// `result` with the server's name and version in its `_meta`.
+    fn identified<R: Identified>(&self, result: R) -> R {
+        result.identify(&self.frozen.info.server_info)
+    }
+}
+
 struct Page<T> {
     items: Vec<T>,
     next_cursor: Option<String>,
@@ -97,13 +104,13 @@ struct Page<T> {
 
 /// Fills a paginated result type from a [`Page`].
 macro_rules! paged {
-    ($result:ident, $page:expr) => {
+    ($handler:expr, $result:ident, $page:expr) => {
         $page.map_err(ErrorData::from).map(|page| {
             let mut result = $result::with_all_items(page.items);
             result.next_cursor = page.next_cursor;
             result.ttl_ms = page.ttl_ms;
             result.cache_scope = page.cache_scope;
-            result
+            $handler.identified(result)
         })
     };
 }
@@ -147,6 +154,9 @@ pub(crate) fn server_config(inner: &ServerInner) -> ServerConfig {
     capabilities.resources = (!inner.resources.is_empty() || !inner.skills.is_empty())
         .then(ResourcesCapability::default);
     capabilities.prompts = (!inner.prompts.is_empty()).then(PromptsCapability::default);
+    // Any handler can send `notifications/message` through its `Context`,
+    // and the spec requires a server that does to declare `logging`.
+    capabilities.logging = Some(JsonObject::new());
     let skills =
         (!inner.skills.is_empty()).then_some((SKILLS_EXTENSION_ID.to_owned(), JsonObject::new()));
     // A template's URI stands in for the resources it serves, so that a
@@ -195,9 +205,17 @@ impl ServerHandler for Handler {
         _: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
         ready(paged!(
+            self,
             ListToolsResult,
             self.page(self.frozen.inner.tools.list(), request.as_ref())
         ))
+    }
+
+    /// The definition of `name`, which rmcp's HTTP transport reads to
+    /// validate `Mcp-Param-*` headers against the tool's `x-mcp-header`
+    /// annotations.  Without it rmcp skips that validation.
+    fn get_tool(&self, name: &str) -> Option<protocol::Tool> {
+        self.frozen.inner.tools.definition(name)
     }
 
     async fn call_tool(
@@ -218,7 +236,8 @@ impl ServerHandler for Handler {
                 request_state: request.request_state,
             },
         );
-        Ok(drive(&ctx, |ctx| tool.call(ctx, arguments.clone())).await?)
+        let response = drive(&ctx, |ctx| tool.call(ctx, arguments.clone())).await?;
+        Ok(self.identified(response))
     }
 
     fn list_resources(
@@ -233,6 +252,7 @@ impl ServerHandler for Handler {
         resources.retain(|resource| !inner.skills.serves(&resource.uri));
         resources.extend(inner.skills.resources());
         ready(paged!(
+            self,
             ListResourcesResult,
             self.page(resources, request.as_ref())
         ))
@@ -245,6 +265,7 @@ impl ServerHandler for Handler {
     ) -> impl Future<Output = Result<ListResourceTemplatesResult, ErrorData>> + Send + '_ {
         let templates = self.frozen.inner.resources.list_templates();
         ready(paged!(
+            self,
             ListResourceTemplatesResult,
             self.page(templates, request.as_ref())
         ))
@@ -272,7 +293,8 @@ impl ServerHandler for Handler {
             inner.resources.read(&request.uri, ctx).await
         };
         let hints = self.hints();
-        Ok(ReadResourceResponse::Complete(hinted!(result, hints)?))
+        let result = hinted!(result, hints)?;
+        Ok(self.identified(ReadResourceResponse::Complete(result)))
     }
 
     fn list_prompts(
@@ -281,6 +303,7 @@ impl ServerHandler for Handler {
         _: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListPromptsResult, ErrorData>> + Send + '_ {
         ready(paged!(
+            self,
             ListPromptsResult,
             self.page(self.frozen.inner.prompts.list(), request.as_ref())
         ))
@@ -306,7 +329,7 @@ impl ServerHandler for Handler {
             .inner
             .prompts
             .get(&request.name, request.arguments, ctx);
-        Ok(GetPromptResponse::Complete(result.await?))
+        Ok(self.identified(GetPromptResponse::Complete(result.await?)))
     }
 
     fn list_skills(
@@ -315,6 +338,7 @@ impl ServerHandler for Handler {
         _: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListSkillsResult, ErrorData>> + Send + '_ {
         ready(paged!(
+            self,
             ListSkillsResult,
             self.page(self.frozen.inner.skills.list(), request.as_ref())
         ))
@@ -326,7 +350,8 @@ impl ServerHandler for Handler {
         _: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<GetSkillResult, ErrorData>> + Send + '_ {
         let (result, hints) = (self.frozen.inner.skills.get(&request.uri), self.hints());
-        ready(hinted!(result, hints).map_err(Into::into))
+        let result = hinted!(result, hints).map(|result| self.identified(result));
+        ready(result.map_err(Into::into))
     }
 }
 

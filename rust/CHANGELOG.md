@@ -26,7 +26,9 @@ with axum, http, http-body-util, bytes, and tower-service for the
   `request_state_key`, `request_state_keys` for rotation, and
   `request_state_ttl`.  A server that registers a component needing a
   `State<T>` it was never given fails with `Error::MissingState` before it
-  serves a request.
+  serves a request.  The server declares the `logging` capability, because
+  any handler can send log messages, and puts its name and version in the
+  `_meta` of every result, under `io.modelcontextprotocol/serverInfo`.
 - Tools from functions with `#[tool]` or from closures with `Tool::new`,
   registered with `tools![..]`.  The input schema comes from the parameter
   types through schemars, with descriptions from doc comments, defaults,
@@ -36,7 +38,12 @@ with axum, http, http-body-util, bytes, and tower-service for the
   runs, and a bad argument is reported by name, such as
   `invalid arguments: "a" must be an integer, not a string`, or
   `invalid arguments: "extra" is not in the schema` for an argument the
-  schema does not name.
+  schema does not name.  A parameter marked
+  `#[schemars(extend("x-mcp-header" = "Region"))]` makes the HTTP transport
+  require a matching `Mcp-Param-Region` header on each call, and answer a
+  missing or mismatched one with HTTP 400.  The property must be a string,
+  integer, or boolean, and the name a unique HTTP token, or the server
+  fails to start with `Error::InvalidTool`.
   `#[tool(blocking)]` runs a function on tokio's blocking thread pool.
 - Tool results: a `String` is text, a number or a bool is structured
   content, `Json<T>` sends `T` as structured content with an output schema,
@@ -68,10 +75,14 @@ with axum, http, http-body-util, bytes, and tower-service for the
   `skills/get` under the `io.modelcontextprotocol/skills` extension, and
   sends other `skill://` reads to the server's own resources.
 - `Context`, injected into handlers: `debug`, `info`, `warning`, `error`,
-  and `log` with a `LogLevel`; `report_progress`; the request ID and
+  and `log` with a `LogLevel`; `report_progress` with an optional message;
+  the request ID and
   protocol version; cancellation, which `is_cancelled` and `cancelled`
   also report when an HTTP server shuts down; request-scoped values with
-  `insert` and `get`; `http_headers`; and `client_capabilities`.
+  `insert` and `get`; `http_headers`, which leaves out `authorization`,
+  `cookie`, `proxy-authorization`, and the other headers that Python
+  FastMCP's `get_http_headers` strips, and `all_http_headers`, which
+  returns every header; and `client_capabilities`.
 - Elicitation from tools with `ctx.elicit`, over the 2026-07-28
   input-required round trip, and `InputRequired` for other input
   requests.  The form comes from the answer type's schema: its fields can
@@ -83,7 +94,9 @@ with axum, http, http-body-util, bytes, and tower-service for the
   travel in a `requestState` sealed to the server, tool, arguments, and an
   expiry, with a key from `FASTMCP_REQUEST_STATE_KEY` or from code.  Asking
   a client for input it did not declare a capability for fails with the
-  JSON-RPC error -32021, which names the missing capability.
+  JSON-RPC error -32021, which names the missing capability.  The check
+  covers the elicitation mode: a URL request needs `elicitation.url`, and
+  a form needs `elicitation.form` or an empty `elicitation` object.
 - MCP Apps, low level: a tool's `ui` link to a `ui://` resource, the
   `text/html;profile=mcp-app` MIME type as the default for `ui://`
   resources, and the `io.modelcontextprotocol/ui` extension.
@@ -97,12 +110,23 @@ with axum, http, http-body-util, bytes, and tower-service for the
   handlers of calls in flight see cancellation, each call still gets its
   handler's result, and both `run` and `serve_http` return once every
   call has it.  The server checks `Host` and `Origin`
-  against DNS rebinding with Python FastMCP's rules, on a loopback bind and
-  wherever an allowlist is configured.
+  against DNS rebinding with Python FastMCP's rules.  On a loopback bind or
+  with an allowlist, the checks follow the address each connection arrives
+  on, so a loopback connection to a server bound to `0.0.0.0` is checked;
+  `LocalAddress` gives a mounted `HttpService` the same view.  A
+  non-loopback bind with no setting installs no `Host` check, as in Python
+  FastMCP, so a same-host proxy that forwards the public `Host` is served.
+  A request whose `Origin` no other rule covers must name its own `Host`,
+  by host and port, or get 403.  That follows the spec's MUST to validate
+  `Origin` rather than Python FastMCP, which checks nothing there.  Over
+  HTTP/2, which has no `Host` header, the URI's authority stands in for
+  it.  `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION=off` turns every check off.
 - `client::Client`, which connects in memory, to a program over stdio with
   a tokio or std `Command`, or to a URL with the opt-in `http-client`
   feature.  It lists and calls tools, with `data::<T>()` to decode a result
-  and `call_tool_raw` for the raw one, reads resources, gets prompts, and
+  and `call_tool_raw` for the raw one, `ClientError::Tool` with the failed
+  tool's name from `ToolCallError::tool` and every text block of the error
+  in `message`, reads resources, gets prompts, and
   lists, gets, and reads skills, checking each file's size and digest.
   `Client::builder()` adds handlers for elicitation, progress, and logs,
   request and connect timeouts, and where a program's standard error goes.

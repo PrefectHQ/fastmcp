@@ -52,13 +52,17 @@ pub(crate) enum Protection {
 /// Where and how to serve Streamable HTTP.
 ///
 /// The defaults are `127.0.0.1:8000` and the path `/mcp`.  Host and Origin
-/// checks are on for a loopback bind and off for any other bind unless an
+/// checks are on for a connection that arrives on a loopback address, even
+/// when the server binds every interface, and for any connection when an
 /// allowlist is given; [`host_origin_protection`](Self::host_origin_protection)
 /// turns them on or off explicitly.  The checks follow the Python
 /// `FastMCP`'s rules: the loopback names `localhost`, `127.0.0.1`, and `::1`
 /// and the bind host are always allowed, the allowlists add to them, and a
 /// browser request from the server's own origin passes unless only origins
-/// are listed.
+/// are listed.  Where Python checks nothing, on a non-loopback connection
+/// with no allowlist, this server requires a request's `Origin` to have the
+/// same host and port as its `Host`, because the MCP spec says a server
+/// MUST validate `Origin`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpConfig {
     pub(crate) host: String,
@@ -152,7 +156,7 @@ impl HttpConfig {
 /// | `FASTMCP_STREAMABLE_HTTP_PATH` | endpoint path | `/mcp` |
 /// | `FASTMCP_HTTP_ALLOWED_HOSTS` | JSON array of hosts to allow besides the loopback names and the bind host | none |
 /// | `FASTMCP_HTTP_ALLOWED_ORIGINS` | JSON array of browser origins to allow besides the server's own | none |
-/// | `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto` | `auto`: on for a loopback bind or a list, off otherwise |
+/// | `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto` | `auto`: the checks that the connection and the lists call for |
 ///
 /// An empty variable counts as unset.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

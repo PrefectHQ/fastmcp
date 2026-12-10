@@ -1,6 +1,7 @@
 //! The server object, [`FastMCP`], and how it is frozen and served.
 
 pub(crate) mod handler;
+pub(crate) mod identity;
 #[cfg(test)]
 pub(crate) mod logs;
 pub(crate) mod pagination;
@@ -194,6 +195,7 @@ impl FastMCP {
     /// Validates state requirements and resolves the request-state codec.
     pub(crate) fn freeze(&self, over_http: bool) -> Result<Frozen, Error> {
         self.check_state()?;
+        self.check_headers()?;
         let configured = self.inner.options.request_state_keys.clone();
         let configured = configured.or_else(env_keys);
         if over_http && configured.is_none() {
@@ -206,6 +208,13 @@ impl FastMCP {
             codec: Arc::new(codec(keys)?),
             info: Arc::new(handler::server_config(&self.inner)),
             shutdown: CancellationToken::new(),
+        })
+    }
+
+    fn check_headers(&self) -> Result<(), Error> {
+        let invalid = self.inner.tools.invalid_header();
+        invalid.map_or(Ok(()), |(tool, reason)| {
+            Err(Error::InvalidTool { tool, reason })
         })
     }
 

@@ -6,6 +6,7 @@ use std::{
     convert::Infallible,
     fmt,
     future::Future,
+    net::IpAddr,
     sync::Arc,
     task::{Context as TaskContext, Poll},
 };
@@ -13,9 +14,10 @@ use std::{
 use axum::{
     Router,
     body::{Body, HttpBody},
-    extract::Request,
+    extract::{ConnectInfo, Request, connect_info::Connected},
     http::StatusCode,
     response::{IntoResponse, Response},
+    serve::IncomingStream,
 };
 use bytes::Bytes;
 use futures::future::BoxFuture;
@@ -31,9 +33,9 @@ use self::guard::{Guard, Mode, is_loopback};
 use super::{HttpConfig, settings::Protection};
 use crate::{Error, FastMCP, server::handler::Handler};
 
-/// Logged when Host and Origin checks are off because of where the server
-/// binds, rather than because the configuration turned them off.
-const UNPROTECTED_WARNING: &str = "Host and Origin checks are off because the server binds a non-loopback address and has no allowlist; set allowed hosts and origins to turn them on";
+/// Logged when the server binds a non-loopback address with no settings,
+/// so that it checks only that an `Origin` names the request's own `Host`.
+const UNLISTED_WARNING: &str = "Host is not checked on any connection, and an Origin must match the request's Host, because the server binds a non-loopback address and has no allowlist; set allowed hosts or origins, or turn protection on or to auto, to check Host by the address each connection arrives on";
 
 /// A server's MCP endpoint as a tower service, to mount in an axum or tower
 /// application, for example with
@@ -64,12 +66,24 @@ impl HttpService {
         B::Error: fmt::Display,
     {
         let scheme = request.uri().scheme_str().unwrap_or("http");
+        let local = request.extensions().get::<ConnectInfo<LocalAddress>>();
+        let local = local.and_then(|info| info.0.0);
+        let host = request_host(&request);
         let guard = self.guard.as_deref();
-        match guard.and_then(|guard| guard.refusal(request.headers(), scheme)) {
+        match guard.and_then(|guard| guard.refusal(host, request.headers(), scheme, local)) {
             Some((status, reason)) => refusal(status, reason),
             None => self.inner.handle(request).await,
         }
     }
+}
+
+/// The host the request is for: its `Host` header, or the authority of its
+/// URI when it has none, as an HTTP/2 request does.
+fn request_host<B>(request: &http::Request<B>) -> &str {
+    let header = request.headers().get(http::header::HOST);
+    let header = header.and_then(|value| value.to_str().ok());
+    let authority = request.uri().authority().map(http::uri::Authority::as_str);
+    header.or(authority).unwrap_or_default()
 }
 
 fn refusal(status: StatusCode, reason: &'static str) -> http::Response<BoxBody<Bytes, Infallible>> {
@@ -99,22 +113,41 @@ where
     }
 }
 
+/// The address a connection arrived on, which the Host and Origin checks
+/// read to tell a loopback connection to a server bound to every interface
+/// from the others.
+///
+/// [`FastMCP::serve_http`] supplies it.  An application that mounts
+/// [`HttpService`] itself supplies it by serving its router with
+/// `into_make_service_with_connect_info::<LocalAddress>()`; without it the
+/// service decides from the host in its [`HttpConfig`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalAddress(pub Option<IpAddr>);
+
+impl Connected<IncomingStream<'_, TcpListener>> for LocalAddress {
+    fn connect_info(stream: IncomingStream<'_, TcpListener>) -> Self {
+        Self(stream.io().local_addr().ok().map(|address| address.ip()))
+    }
+}
+
 /// The Host and Origin checks for a server bound to `bind`, or `None` when
 /// they are off.
 ///
-/// An explicit setting wins.  Otherwise the checks are on for a loopback
-/// bind or when an allowlist is given, which matches the Python `FastMCP`'s
-/// `run` on a loopback bind.
+/// An explicit setting wins.  Otherwise a loopback bind or an allowlist
+/// gives the checks of Python `FastMCP`'s `auto` mode, which follow the
+/// connection.  A non-loopback bind with neither checks only that an
+/// `Origin` names the request's own `Host`.  That last rule is the spec's
+/// `Origin` requirement; Python `FastMCP` installs no guard there.
 fn guard(config: &HttpConfig, bind: &str) -> Option<Guard> {
     let listed = config.allowed_hosts.is_some() || config.allowed_origins.is_some();
     let mode = match config.host_origin_protection {
         Some(Protection::On) => Mode::Strict,
-        Some(Protection::Auto) => Mode::Auto,
         Some(Protection::Off) => return None,
+        Some(Protection::Auto) => Mode::Auto,
         None if listed || is_loopback(bind) => Mode::Auto,
         None => {
-            tracing::warn!("{UNPROTECTED_WARNING}");
-            return None;
+            tracing::warn!("{UNLISTED_WARNING}");
+            Mode::OriginOnly
         }
     };
     Some(Guard {
@@ -143,6 +176,11 @@ impl FastMCP {
     /// Origin checks that `config` gives for a server bound to its host.
     /// The service answers at any path; `config`'s port and path are not
     /// used.
+    ///
+    /// The checks that depend on loopback follow the address each connection
+    /// arrives on when the application serves its router with
+    /// `into_make_service_with_connect_info::<LocalAddress>()`, and
+    /// otherwise follow `config`'s host.  See [`LocalAddress`].
     ///
     /// # Errors
     ///
@@ -208,7 +246,7 @@ impl FastMCP {
     ///
     /// It logs `listening on http://<address><path>` when it starts.  The
     /// endpoint is `config`'s path, and every other path is 404.  The Host
-    /// and Origin checks follow the listener's address, as
+    /// and Origin checks follow the address each connection arrives on, as
     /// [`HttpConfig`] describes; `config`'s host and port are not used.
     ///
     /// # Errors
@@ -236,6 +274,7 @@ impl FastMCP {
             shutdown.await;
             token.cancel();
         };
+        let app = app.into_make_service_with_connect_info::<LocalAddress>();
         axum::serve(listener, app)
             .with_graceful_shutdown(stopped)
             .await?;

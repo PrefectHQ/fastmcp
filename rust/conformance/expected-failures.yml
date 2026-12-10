@@ -33,3 +33,8 @@ server:
   # for input, so the server has no test_input_required_result_prompt
   # prompt.
   - input-required-result-non-tool-request:sep-2322-non-tool-incomplete
+  # The scenario warns that a SKILL.md resource's name SHOULD be the
+  # frontmatter name.  fastmcp-rs names every skill file `{skill}/{path}`,
+  # as Python FastMCP does, so the ports list the same names; changing
+  # one port would break that.
+  - sep-2640-skills-manifest:sep-2640-skillmd-metadata-name

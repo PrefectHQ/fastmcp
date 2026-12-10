@@ -59,7 +59,7 @@ async fn forecast(
     units: Units,
 ) -> Result<Json<Forecast>, ToolError> {
     ctx.info(format!("looking up {city}")).await;
-    ctx.report_progress(1.0, Some(2.0)).await;
+    ctx.report_progress(1.0, Some(2.0), Some("halfway")).await;
     if city.is_empty() {
         return Err(ToolError::new("city must not be empty"));
     }

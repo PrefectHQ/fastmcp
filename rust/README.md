@@ -36,7 +36,7 @@ later, and schemars must be version 1.
 | --- | --- | --- |
 | `macros` | yes | `#[tool]`, `#[resource]`, and `#[prompt]` |
 | `client` | yes | `client::Client`, in memory and over a program's stdio |
-| `http-server` | yes | `run`, `run_http`, `serve_http`, `http_service`, and `Context::http_headers` |
+| `http-server` | yes | `run`, `run_http`, `serve_http`, `http_service`, `Context::http_headers`, and `Context::all_http_headers` |
 | `http-client` | no | URL targets for the client, over reqwest with rustls |
 
 ## A tool from a function

@@ -1,5 +1,7 @@
 //! The per-request [`Context`] that handlers receive.
 
+#[cfg(feature = "http-server")]
+mod headers;
 mod logging;
 mod progress;
 
@@ -49,6 +51,10 @@ struct Inner {
     state: StateMap,
     values: Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>,
     round: Mutex<Round>,
+    /// The request's HTTP headers without credentials, filtered on the
+    /// first call to [`Context::http_headers`].
+    #[cfg(feature = "http-server")]
+    http_headers: std::sync::OnceLock<Option<http::HeaderMap>>,
 }
 
 /// The kind of component a request calls.
@@ -91,6 +97,8 @@ impl Context {
                 state: server.state.clone(),
                 values: Mutex::default(),
                 round: Mutex::default(),
+                #[cfg(feature = "http-server")]
+                http_headers: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -150,8 +158,27 @@ impl Context {
 
     /// The HTTP headers of the request, when it came over HTTP, and `None`
     /// over stdio and in memory.
+    ///
+    /// The map leaves out `authorization`, `cookie`, `proxy-authorization`,
+    /// and the other headers that the Python library's `get_http_headers`
+    /// strips, so that a handler that forwards headers to another service
+    /// does not pass on the caller's credentials.  [`Context::all_http_headers`]
+    /// returns every header.
     #[cfg(feature = "http-server")]
     pub fn http_headers(&self) -> Option<&http::HeaderMap> {
+        let headers = self.inner.http_headers.get_or_init(|| {
+            let parts = self.inner.request.extensions.get::<http::request::Parts>();
+            parts.map(|parts| headers::forwardable(&parts.headers))
+        });
+        headers.as_ref()
+    }
+
+    /// Every HTTP header of the request, credentials included, when it came
+    /// over HTTP, and `None` over stdio and in memory.  Use it when the
+    /// handler needs the caller's own credentials, such as to pass them to
+    /// an upstream server that trusts the same identity provider.
+    #[cfg(feature = "http-server")]
+    pub fn all_http_headers(&self) -> Option<&http::HeaderMap> {
         let parts = self.inner.request.extensions.get::<http::request::Parts>();
         parts.map(|parts| &parts.headers)
     }

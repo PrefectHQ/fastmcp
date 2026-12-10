@@ -244,8 +244,9 @@ async fn main() {
 ```
 
 A tool that fails returns a result with `isError` set, and `call_tool`
-turns that into `ClientError::Tool`. Its `ToolCallError` has the error's
-text in `message()` and the whole result in `raw()`. Arguments that do not
+turns that into `ClientError::Tool`. Its `ToolCallError` has the failed
+tool's name in `tool()`, the error's text in `message()` (every text block,
+one per line), and the whole result in `raw()`. Arguments that do not
 match the tool's input schema fail the same way, with a message that
 starts `invalid arguments:`. `call_tool_raw` skips the check, and returns a
 failed result as `Ok`:
@@ -468,7 +469,7 @@ use tokio::sync::mpsc;
 #[tool]
 async fn export_notes(ctx: Context) -> &'static str {
     ctx.info("exporting").await;
-    ctx.report_progress(1.0, Some(1.0)).await;
+    ctx.report_progress(1.0, Some(1.0), None).await;
     "exported"
 }
 
