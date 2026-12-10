@@ -88,9 +88,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: require-issue-link-${{ github.event.pull_request.number || 'sweep' }}
+      # A re-run gets its own group. Re-runs of several earlier runs are
+      # requested together, and in one shared group GitHub would cancel every
+      # pending one but the last, leaving the cancelled ones red.
+      group: require-issue-link-${{ github.event.pull_request.number || 'sweep' }}${{ github.run_attempt != '1' && format('-rerun-{0}', github.run_id) || '' }}
       cancel-in-progress: false
     permissions:
+      # Re-runs earlier failed runs of this check once the PR passes.
+      actions: write
       issues: write
       pull-requests: write
 
@@ -119,6 +124,36 @@ jobs:
                 return;
               }
               await fn();
+            }
+
+            // A PR shows one check entry per run of this workflow, so after a
+            // later run passes, an earlier failed run still shows red (#6778).
+            // Once the PR passes, re-run every failed run on its head commit;
+            // each re-run reads the PR fresh and passes. Runs are filtered
+            // here, not with the API's status filter, which together with
+            // head_sha returned nothing for #7116's failed run.
+            async function rerunFailedRuns(headSha, skipRunId) {
+              if (!headSha) return;
+              let runs;
+              try {
+                runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+                  owner, repo, workflow_id: 'require-issue-link.yml', head_sha: headSha, per_page: 100,
+                });
+              } catch (e) {
+                core.warning(`Could not list require-issue-link runs for ${headSha}: ${e.message}`);
+                return;
+              }
+              for (const run of runs) {
+                if (run.id === skipRunId || run.status !== 'completed') continue;
+                if (!['failure', 'timed_out', 'cancelled'].includes(run.conclusion)) continue;
+                try {
+                  await mutate(`re-run failed require-issue-link run ${run.id}`, () =>
+                    github.rest.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: run.id }),
+                  );
+                } catch (e) {
+                  core.warning(`Could not re-run require-issue-link run ${run.id}: ${e.message}`);
+                }
+              }
             }
 
             // Maintainer check for the override gestures (reopening a gated
@@ -216,8 +251,13 @@ jobs:
               }
               if (errors.length) core.setFailed(`Sweep could not check: ${errors.join('; ')}`);
             } else {
+              // Read the PR fresh: a re-run carries its event's original
+              // payload, whose body, state and labels may be out of date.
+              const { data: pr } = await github.rest.pulls.get({
+                owner, repo, pull_number: context.payload.pull_request.number,
+              });
               await checkPullRequest({
-                pr: context.payload.pull_request,
+                pr,
                 action: context.payload.action,
                 sender: context.payload.sender?.login,
               });
@@ -293,6 +333,7 @@ jobs:
                   });
                 }
                 await minimizeStaleComment();
+                await rerunFailedRuns(pr.head?.sha, context.runId);
               }
 
               async function applyBypass(reason) {
@@ -721,28 +762,35 @@ jobs:
                 core.warning(`Could not minimize stale comment on PR #${prNumber}: ${e.message}`);
               }
 
+              // Every failed run on the head commit shows red until it is
+              // re-run; re-running only the newest one left #6778 red. Runs
+              // are filtered here rather than with the API's status filter,
+              // which with head_sha missed #7116's failed run.
+              let runs;
               try {
                 const { data: pr } = await github.rest.pulls.get({
                   owner, repo, pull_number: prNumber,
                 });
-                const { data: runs } = await github.rest.actions.listWorkflowRuns({
-                  owner,
-                  repo,
-                  workflow_id: 'require-issue-link.yml',
-                  head_sha: pr.head.sha,
-                  status: 'failure',
-                  per_page: 1,
+                runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+                  owner, repo, workflow_id: 'require-issue-link.yml', head_sha: pr.head.sha, per_page: 100,
                 });
-                if (runs.workflow_runs.length === 0) {
-                  console.log(`No failed require-issue-link runs found for PR #${prNumber}`);
-                  continue;
-                }
-                await mutate(`re-run failed require-issue-link run for PR #${prNumber}`, () =>
-                  github.rest.actions.reRunWorkflowFailedJobs({
-                    owner, repo, run_id: runs.workflow_runs[0].id,
-                  }),
-                );
               } catch (e) {
-                core.warning(`Could not re-run require-issue-link for PR #${prNumber}: ${e.message}`);
+                core.warning(`Could not list require-issue-link runs for PR #${prNumber}: ${e.message}`);
+                continue;
+              }
+              const failed = runs.filter(run =>
+                run.status === 'completed' && ['failure', 'timed_out', 'cancelled'].includes(run.conclusion));
+              if (failed.length === 0) {
+                console.log(`No failed require-issue-link runs found for PR #${prNumber}`);
+                continue;
+              }
+              for (const run of failed) {
+                try {
+                  await mutate(`re-run failed require-issue-link run ${run.id} for PR #${prNumber}`, () =>
+                    github.rest.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: run.id }),
+                  );
+                } catch (e) {
+                  core.warning(`Could not re-run require-issue-link run ${run.id} for PR #${prNumber}: ${e.message}`);
+                }
               }
             }

@@ -39,8 +39,10 @@ async function run(job, options = {}) {
   };
   const context = {
     repo: { owner: "PrefectHQ", repo: "fastmcp" },
+    runId: 1,
     payload: {
-      pull_request: pr,
+      // A re-run carries the original event's payload, which may be stale.
+      pull_request: options.stalePayload ? { ...pr, body: "No link" } : pr,
       action: "opened",
       sender: { login: "contributor" },
       issue: { number: 42 },
@@ -102,9 +104,12 @@ async function run(job, options = {}) {
         },
       },
       actions: {
-        listWorkflowRuns: async () => ({
-          data: { workflow_runs: [{ id: 7 }] },
-        }),
+        // Read through paginate, which yields the runs themselves.
+        listWorkflowRuns: async () =>
+          options.runs ?? [
+            { id: 1, status: "completed", conclusion: "failure" },
+            { id: 7, status: "completed", conclusion: "failure" },
+          ],
         reRunWorkflowFailedJobs: record("rerun"),
       },
     },
@@ -196,6 +201,37 @@ test("assignment reopens a closed PR and reruns the check", async () => {
     "open",
   );
   assert(result.calls.some((c) => c.name === "rerun"));
+});
+
+const reruns = (result) =>
+  result.calls.filter((c) => c.name === "rerun").map((c) => c.args.run_id);
+
+test("assignment re-runs every failed run on the head commit", async () => {
+  const result = await run(assign, {
+    runs: [
+      { id: 7, status: "completed", conclusion: "failure" },
+      { id: 6, status: "completed", conclusion: "success" },
+      { id: 5, status: "completed", conclusion: "failure" },
+      { id: 4, status: "in_progress", conclusion: null },
+    ],
+  });
+  assert.deepEqual(reruns(result), [7, 5]);
+});
+
+test("a passing check re-runs the PR's other failed runs", async () => {
+  const result = await run(check, { assigned: true });
+  assert.deepEqual(reruns(result), [7]);
+});
+
+test("a failing check re-runs nothing", async () => {
+  const result = await run(check);
+  assert.deepEqual(reruns(result), []);
+});
+
+test("a re-run checks the PR as it is now, not its old payload", async () => {
+  const result = await run(check, { assigned: true, stalePayload: true });
+  assert.equal(result.failures.length, 0);
+  assert(!result.calls.some((c) => c.name === "updatePR"));
 });
 
 test("assignment does not change PRs for another issue", async () => {
