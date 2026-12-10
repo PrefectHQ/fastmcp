@@ -131,10 +131,6 @@ func readResource[Out any](ctx context.Context, s *Server, req *mcp.ReadResource
 		}
 		return convert(out, uri, mimeType)
 	})
-	// ErrNotFound is checked before finish, because masking would hide it.
-	if errors.Is(err, ErrNotFound) {
-		return nil, mcp.ResourceNotFoundError(uri)
-	}
 	requests, state, err := r.finish(err)
 	if err != nil {
 		return nil, err

@@ -96,12 +96,10 @@ func begin[P mcp.Params](ctx context.Context, s *Server, req *mcp.ServerRequest[
 //     the handler built it for the client.
 //   - an error that wraps a missing-capability *jsonrpc.Error: returns that
 //     error, because the protocol requires its code on the wire.
-//   - anything else: returns r.visible(err). An error that wraps any other
-//     *jsonrpc.Error, such as one an upstream MCP server sent, is masked
-//     like any other error.
-//
-// A caller sends a *jsonrpc.Error that finish returns as a protocol error,
-// and any other error as the component's own kind of failure.
+//   - anything else: returns err in a *failure, which the dispatcher turns
+//     into what the client sees after the middleware has seen it. An error
+//     that wraps any other *jsonrpc.Error, such as one an upstream MCP
+//     server sent, is masked like any other error.
 func (r *request) finish(err error) (mcp.InputRequestMap, string, error) {
 	if err == nil {
 		return nil, "", nil
@@ -115,7 +113,7 @@ func (r *request) finish(err error) (mcp.InputRequestMap, string, error) {
 	if rpcErr, ok := errors.AsType[*jsonrpc.Error](err); ok && rpcErr.Code == mcp.CodeMissingRequiredClientCapabilities {
 		return nil, "", rpcErr
 	}
-	return nil, "", r.visible(err)
+	return nil, "", &failure{call: r.call, err: err}
 }
 
 // askFor returns requests and a sealed state that holds the earlier

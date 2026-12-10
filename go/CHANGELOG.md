@@ -193,6 +193,31 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   keep the first of each name or URI, sort by it, and page the merged list
   with `WithPageSize`. A provider can be added while the server is
   serving.
+- Middleware, as Python FastMCP's `Middleware`: the `Middleware` interface
+  with the hooks `OnMessage`, `OnRequest`, `OnNotification`,
+  `OnDiscover`, `OnCallTool`, `OnReadResource`, `OnGetPrompt`,
+  `OnListTools`, `OnListResources`, `OnListResourceTemplates`,
+  `OnListPrompts`, `OnComplete`, and `CheckResourceAccess`;
+  `BaseMiddleware` to embed; `CallNext`; and `WithMiddleware` and
+  `Server.AddMiddleware`. The middleware added first runs first, and list
+  hooks see the whole list before the server pages it. `OnCallTool`
+  returns an `mcp.Result`, so an extension's own result, such as a task's,
+  passes through. A tool, resource, or prompt that fails or panics reaches
+  middleware as an error that wraps the handler's own, and the server
+  turns it into the tool error or JSON-RPC error after the middleware,
+  masking it there.
+- Errors from middleware, providers, and custom methods reach the client
+  as Python FastMCP sends them: an `*Error` on `tools/call` is a tool
+  error, `ErrNotFound` on `resources/read` is the protocol's
+  resource-not-found error, and a panic is an internal error that the
+  server logs with its stack. `WithMaskErrorDetails` now also hides the
+  message of such an error unless it wraps an `*Error`, showing
+  `Internal server error`; an error that wraps a `*jsonrpc.Error`, such as
+  the SDK's -32602 for a prompt's missing argument, keeps its code.
+- `LookupTool`, `LookupPrompt`, `LookupResource`, and
+  `LookupResourceTemplate`, which return the component a request resolves
+  to, with its tags, from a middleware hook, a handler, or anywhere else
+  in a request.
 - `New` panics when `WithPageSize` is given a negative size.
 - Dynamic registration and notifications: `RemoveTool`, `RemovePrompt`,
   `RemoveResource`, and `RemoveResourceTemplate` on the server, which

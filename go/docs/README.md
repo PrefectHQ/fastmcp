@@ -16,6 +16,8 @@ Servers:
 - [Elicitation](elicitation.md)
 - [Apps](apps.md)
 - [Running](running.md)
+- [Authorization](auth.md)
+- [Middleware](middleware.md)
 - [Extending](extending.md)
 - [Storage](storage.md)
 

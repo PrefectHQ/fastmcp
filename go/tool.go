@@ -40,8 +40,10 @@ import (
 // error that is a *jsonrpc.Error, not one that wraps it, is sent as that
 // JSON-RPC error; a wrapped one, such as an upstream server's error, is a
 // tool error that masking hides. A panic in fn is a tool error too, and the
-// server logs it with its stack. An error from [NeedInput], or a [*ToolResult] with InputRequests set, asks
-// the client for input.
+// server logs it with its stack. [Middleware] sees the error or panic as an
+// error, and [errors.Is] and [errors.As] reach what fn returned; the server
+// makes the tool error after the middleware. An error from [NeedInput], or
+// a [*ToolResult] with InputRequests set, asks the client for input.
 //
 // AddTool panics when a schema cannot be built from In or Out, when the
 // input schema's type is not "object", or when a schema given with
@@ -157,27 +159,25 @@ type toolCall[In, Out any] struct {
 }
 
 func (t *toolCall[In, Out]) handle(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	b := binding{Method: "tools/call", Name: t.name}
 	args, err := t.decode(req.Params.Arguments)
 	if err != nil {
-		// The message describes the caller's mistake, so masking does not
-		// hide it, and the model can correct the call.
-		return errorResult(err), nil
+		// The message describes the caller's mistake, so it is an *Error,
+		// which masking does not hide, and the model can correct the call.
+		return nil, &failure{call: b, err: &Error{err: err}}
 	}
-	b := binding{Method: "tools/call", Name: t.name, Args: args}
+	b.Args = args
 	ctx, r, err := begin(ctx, t.server, req, b, req.Params.InputResponses, req.Params.RequestState)
 	if err != nil {
 		return nil, err
 	}
 
 	res, err := protect(r, func() (*ToolResult, error) { return t.run(ctx, args) })
+	// A failure goes out as an error, so that middleware sees it; the
+	// dispatcher turns it into a tool error after the middleware.
 	requests, state, err := r.finish(err)
-	// finish returns a *jsonrpc.Error only when it must reach the client as
-	// a protocol error; anything else is a tool error.
-	if rpcErr, ok := err.(*jsonrpc.Error); ok { //nolint:errorlint // see above
-		return nil, rpcErr
-	}
 	if err != nil {
-		return errorResult(err), nil
+		return nil, err
 	}
 	// finish seals a state for every input request, so a state means this
 	// round asks for input; the SDK refuses content alongside it.

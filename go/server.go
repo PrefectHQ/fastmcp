@@ -92,6 +92,10 @@ type Server struct {
 	// sentinelMu serializes the add and remove of a list-changed
 	// placeholder.
 	sentinelMu sync.Mutex
+	// middlewares are the values added with AddMiddleware, in the order
+	// added, for code that asks every middleware something outside the
+	// chain, such as checkResourceAccess.
+	middlewares []Middleware
 }
 
 // componentKey names a registered component: its kind, such as "tool",

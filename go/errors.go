@@ -3,6 +3,8 @@ package fastmcp
 import (
 	"errors"
 	"fmt"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
 
 // An Error is a handler error whose message the client always sees, even
@@ -30,21 +32,38 @@ func (e *Error) Unwrap() error { return e.err }
 // resource-not-found error.
 var ErrNotFound = errors.New("not found")
 
-// visible returns the error a client may see for err. With masking off,
-// that is err. With masking on, it is the [*Error] that err wraps, so a
-// message added by wrapping it is hidden too, or else a message that names
-// only the call; the server logs err in that case so the details are not
-// lost.
-func (r *request) visible(err error) error {
-	if !r.server.cfg.maskErrors {
+// A failure is a component handler's error or panic, with the call it
+// failed. Middleware sees it and, through Unwrap, its cause; the dispatcher
+// decides what the client sees, after the middleware, with visible.
+type failure struct {
+	call binding
+	err  error
+}
+
+func (f *failure) Error() string { return f.err.Error() }
+
+func (f *failure) Unwrap() error { return f.err }
+
+// visible returns the error a client may see for err, which wraps f when a
+// handler failed and is nil when it did not. With masking off, that is err.
+// With masking on, it is the [*Error] that err wraps, so a message added by
+// wrapping it is hidden too, or else a message that names only the call,
+// or "Internal server error" when there is no call to name; the server
+// logs err in those cases so the details are not lost.
+func (s *Server) visible(f *failure, err error) error {
+	if !s.cfg.maskErrors {
 		return err
 	}
 	if shown, ok := errors.AsType[*Error](err); ok {
 		return shown
 	}
-	r.server.logger().Error("handler error hidden from the client",
-		"method", r.call.Method, "name", r.call.Name, "error", err)
-	return maskedError(r.call)
+	if f == nil {
+		s.logger().Error("fastmcp: an error hidden from the client", "error", err)
+		return &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "Internal server error"}
+	}
+	s.logger().Error("handler error hidden from the client",
+		"method", f.call.Method, "name", f.call.Name, "error", err)
+	return maskedError(f.call)
 }
 
 // maskedError returns the message Python FastMCP sends in place of a hidden

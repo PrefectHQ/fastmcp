@@ -194,6 +194,24 @@ is allowed with `fastmcp.AllowedHosts`, `fastmcp.AllowedOrigins` (both take
 2.18.0 speaks only 2025 revisions, and the server refuses it. Read
 `docs/running.md`.
 
+## Middleware
+
+Write middleware as a type that embeds `fastmcp.BaseMiddleware` and
+overrides only the hooks it needs, such as `OnCallTool` or `OnListTools`,
+and add it with `fastmcp.WithMiddleware` or `s.AddMiddleware`. The first
+added runs first, as in Python. `OnCallTool` returns an `mcp.Result`, not
+an `*mcp.CallToolResult`, because an extension may answer with its own
+result type; check the type before reading it. List hooks see the whole
+list before the server pages it, and the server pages a copy, so a hook
+that caches a list can return it each time. A failed or panicking tool,
+resource, or prompt reaches middleware as an error, before masking, and
+`errors.Is` reaches the handler's own error, so middleware can retry it.
+Anywhere in a request, `fastmcp.LookupTool(ctx, name)` and its siblings
+return the component a request resolves to, with its tags in
+`_meta.fastmcp.tags`.
+Return a `fastmcp.Errorf` error from `OnCallTool` to send a tool error.
+Read `docs/middleware.md`.
+
 ## Authorization
 
 Protect an HTTP server with `fastmcp.WithAuth(provider)` in `New`, as

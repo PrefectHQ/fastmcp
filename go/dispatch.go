@@ -39,6 +39,10 @@ type dispatchWrapper func(next mcp.MethodHandler) mcp.MethodHandler
 // whatever AddReceivingMiddleware added last first, so the server keeps
 // its own ordered chain here instead of adding each layer to the SDK.
 //
+// What the chain returns goes through atBoundary, which turns a panic
+// into an error and an error into what Python FastMCP sends for it, with
+// or without middleware.
+//
 // A list request goes through the chain without its cursor, and the chain
 // returns the whole merged list, which dispatch pages afterward, as Python
 // FastMCP does. A middleware layer that filters a list or adds to it then
@@ -49,19 +53,14 @@ func (s *Server) dispatch(next mcp.MethodHandler) mcp.MethodHandler {
 	}
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		ctx = withRequest(ctx, &request{server: s, src: newLiveSource(req)})
-		s.mu.Lock()
-		chain := slices.Clone(s.middleware)
-		s.mu.Unlock()
-		h := route
-		for _, wrap := range slices.Backward(chain) {
-			h = wrap(h)
-		}
 		paged, req, cursor := pagerOf(req)
-		res, err := h(ctx, method, req)
-		if err != nil || paged == nil {
-			return res, err
-		}
-		return paged.page(res, cursor, s.pageSize())
+		return s.atBoundary(method, req, func() (mcp.Result, error) {
+			res, err := s.serveChain(ctx, method, req, route)
+			if err != nil || paged == nil {
+				return res, err
+			}
+			return paged.page(res, cursor, s.pageSize())
+		})
 	}
 }
 
@@ -101,8 +100,12 @@ func (s *Server) route(ctx context.Context, method string, req mcp.Request, next
 // through [Server.MCP], and the tools list puts them first too. A name the
 // SDK does not know goes to the first provider that serves it, and a name
 // nobody serves gets the SDK's "unknown tool" error.
+//
+// A call on a context from [Detach], which an extension makes after the
+// request has ended or in place of it, has no boundary after it to turn
+// an error into what the client sees, so callTool does that itself.
 func (s *Server) callTool(next mcp.MethodHandler) ToolCallHandler {
-	return func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error) {
+	call := func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error) {
 		res, err := next(ctx, "tools/call", req)
 		if !sdkRefused(err, jsonrpc.CodeInvalidParams, fmt.Sprintf("unknown tool %q", req.Params.Name)) {
 			return res, err
@@ -113,6 +116,15 @@ func (s *Server) callTool(next mcp.MethodHandler) ToolCallHandler {
 			}
 		}
 		return nil, err
+	}
+	return func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error) {
+		res, err := call(ctx, req)
+		if r, ok := requestFrom(ctx); ok && err != nil {
+			if _, detached := r.src.(detachedSource); detached {
+				return s.chainError(req, err)
+			}
+		}
+		return res, err
 	}
 }
 
@@ -192,6 +204,7 @@ type lister[P mcp.Params, R mcp.Result, T any] struct {
 	// items and nextCursor point into a result.
 	items      func(R) *[]T
 	nextCursor func(R) *string
+	clone      func(R) R
 	key        func(T) string
 	provided   func(context.Context, Provider) ([]T, error)
 }
@@ -248,8 +261,10 @@ func (l lister[P, R, T]) withoutCursor(req *mcp.ServerRequest[P]) (pager, mcp.Re
 	return l, &r, cursor
 }
 
-// page sorts the list in res by key, since a middleware layer may have
-// added to it out of order, and cuts the page after cursor from it. A
+// page returns a copy of the list in res, sorted by key, since a
+// middleware layer may have added to it out of order, and cut to the page
+// after cursor. It copies the result and its items because a middleware
+// layer may return the same list to every request, as a cache does. A
 // result of another type, which a middleware layer returned in place of
 // the list, goes out as it is.
 func (l lister[P, R, T]) page(res mcp.Result, cursor string, size int) (mcp.Result, error) {
@@ -257,14 +272,30 @@ func (l lister[P, R, T]) page(res mcp.Result, cursor string, size int) (mcp.Resu
 	if !ok {
 		return res, nil
 	}
-	items := *l.items(list)
+	// A nil list from a typed hook is refused in the chain; this one came
+	// from OnMessage, OnRequest, or the routing.
+	if isNilResult(list) {
+		return nil, noResult(l.method)
+	}
+	items := slices.Clone(*l.items(list))
 	slices.SortStableFunc(items, func(a, b T) int { return cmp.Compare(l.key(a), l.key(b)) })
 	page, after, err := pageOf(items, l.key, cursor, size)
 	if err != nil {
 		return nil, err
 	}
-	*l.items(list), *l.nextCursor(list) = page, after
-	return list, nil
+	if page == nil {
+		// A list result needs an array, not null.
+		page = []T{}
+	}
+	out := l.clone(list)
+	*l.items(out), *l.nextCursor(out) = page, after
+	return out, nil
+}
+
+// shallowCopy returns a copy of *r that shares its fields' values.
+func shallowCopy[S any](r *S) *S {
+	c := *r
+	return &c
 }
 
 // merge returns the items of every list, keeping the first item of each
@@ -331,6 +362,7 @@ var toolLister = lister[*mcp.ListToolsParams, *mcp.ListToolsResult, *mcp.Tool]{
 		c.Cursor = ""
 		return &c, cursor
 	},
+	clone:      shallowCopy[mcp.ListToolsResult],
 	items:      func(r *mcp.ListToolsResult) *[]*mcp.Tool { return &r.Tools },
 	nextCursor: func(r *mcp.ListToolsResult) *string { return &r.NextCursor },
 	key:        func(t *mcp.Tool) string { return t.Name },
@@ -348,6 +380,7 @@ var resourceLister = lister[*mcp.ListResourcesParams, *mcp.ListResourcesResult, 
 		c.Cursor = ""
 		return &c, cursor
 	},
+	clone:      shallowCopy[mcp.ListResourcesResult],
 	items:      func(r *mcp.ListResourcesResult) *[]*mcp.Resource { return &r.Resources },
 	nextCursor: func(r *mcp.ListResourcesResult) *string { return &r.NextCursor },
 	key:        func(r *mcp.Resource) string { return r.URI },
@@ -365,6 +398,7 @@ var templateLister = lister[*mcp.ListResourceTemplatesParams, *mcp.ListResourceT
 		c.Cursor = ""
 		return &c, cursor
 	},
+	clone:      shallowCopy[mcp.ListResourceTemplatesResult],
 	items:      func(r *mcp.ListResourceTemplatesResult) *[]*mcp.ResourceTemplate { return &r.ResourceTemplates },
 	nextCursor: func(r *mcp.ListResourceTemplatesResult) *string { return &r.NextCursor },
 	key:        func(t *mcp.ResourceTemplate) string { return t.URITemplate },
@@ -384,6 +418,7 @@ var promptLister = lister[*mcp.ListPromptsParams, *mcp.ListPromptsResult, *mcp.P
 		c.Cursor = ""
 		return &c, cursor
 	},
+	clone:      shallowCopy[mcp.ListPromptsResult],
 	items:      func(r *mcp.ListPromptsResult) *[]*mcp.Prompt { return &r.Prompts },
 	nextCursor: func(r *mcp.ListPromptsResult) *string { return &r.NextCursor },
 	key:        func(p *mcp.Prompt) string { return p.Name },
