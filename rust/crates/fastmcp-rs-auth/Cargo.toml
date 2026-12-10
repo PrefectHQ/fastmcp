@@ -9,16 +9,42 @@ authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-# Unpublished until its workstream gives it code.
-publish = false
 
 [lib]
 name = "fastmcp_auth"
 
+[features]
+# RsaKeyPair and FakeIdp, for tests and local development.
+testing = ["dep:aws-lc-rs"]
+
 [dependencies]
-fastmcp-rs.workspace = true
+fastmcp-rs = { workspace = true, features = ["http-server"] }
 jsonwebtoken.workspace = true
 reqwest.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "net"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+base64.workspace = true
+axum.workspace = true
+http.workspace = true
+aws-lc-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+fastmcp-rs = { workspace = true, features = ["http-server", "http-client"] }
+tokio = { workspace = true, features = ["macros", "process", "rt", "rt-multi-thread", "test-util"] }
+rstest.workspace = true
+tower.workspace = true
+http-body-util.workspace = true
+rcgen.workspace = true
+tokio-rustls.workspace = true
+tracing-subscriber.workspace = true
+
+[[test]]
+name = "idp"
+required-features = ["testing"]
 
 [lints]
 workspace = true

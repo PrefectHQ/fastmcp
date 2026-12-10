@@ -18,5 +18,11 @@ name = "fastmcp_jwt_backends"
 [dependencies]
 jsonwebtoken = { workspace = true, features = ["rust_crypto", "aws_lc_rs"] }
 
+[dev-dependencies]
+fastmcp-rs = { workspace = true, features = ["http-server"] }
+fastmcp-rs-auth.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
 [lints]
 workspace = true

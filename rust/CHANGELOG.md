@@ -196,6 +196,51 @@ the `client-auth` feature.
   also gains `method`, `kind` (a `RequestKind`), `server`, `meta`, `peer`,
   and `access_token` (an `AccessToken` that an HTTP authentication layer
   puts in the request's extensions).
+- Bearer token authentication over HTTP, the resource-server side of MCP
+  authorization ([docs/auth.md](docs/auth.md)).  `FastMCP::auth` takes an
+  `fastmcp::auth::AuthProvider`, and the HTTP transport then answers a
+  request without a bearer token with 401 and a `WWW-Authenticate`
+  challenge naming the scopes and the protected resource metadata URL, a
+  refused token with 401 `invalid_token`, a token without a required
+  scope with 403 `insufficient_scope`, and a provider that cannot tell
+  with 500, each byte for byte as Python FastMCP answers.  Scopes in the
+  challenge are written as quoted strings with `"` and `\` escaped.  The
+  provider's routes are served from the root; reads of a route made with
+  `AuthRoute::public`, such as the metadata, skip the check that an
+  `Origin` names the `Host`, and every other request to a provider route
+  gets the endpoint's checks.  `FastMCP::auth_routes(&config)` serves the
+  routes, behind the same checks, for an application that mounts
+  `http_service_with(&config)`; two routes at one path, or a path axum
+  would read as a pattern, are `Error::InvalidAuthRoute`.  Methods other
+  than POST and DELETE on the endpoint get 405 before the token check, as
+  in Python.  `AccessToken` gains
+  `subject` and `original_client_id`.
+- The `fastmcp-rs-auth` crate (`fastmcp_auth`), the port of Python
+  FastMCP's resource-server providers: `JwtVerifier` on `jsonwebtoken`
+  with its own key set cache (one-hour TTL, a refetch on an unknown `kid`
+  at most every 30 seconds, one fetch at a time that a client hanging up
+  does not cancel and that every waiting token shares), verification
+  with `aws-lc-rs` that leaves `jsonwebtoken`'s process provider to the
+  application, and a `timeout` on every key set, metadata, and
+  introspection fetch whatever the client,
+  `IntrospectionTokenVerifier` with an optional cache,
+  `RemoteAuthProvider` with RFC 9728 metadata and optional forwarding of
+  RFC 8414 authorization server metadata, `MultiAuth` with Python's source
+  IDs and qualified client IDs, and `StaticTokenVerifier` and
+  `DebugTokenVerifier`.  A verifier without an audience accepts any
+  audience, as in Python, and logs a warning when it is built, because the
+  MCP spec requires the check.  `fastmcp_auth::ssrf` fetches URLs from
+  untrusted input: https only, every resolved address checked again at
+  connect time, no redirects or proxies, and caps on the body, the header
+  count, and time.  The `testing` feature adds `RsaKeyPair` and
+  `FakeIdp`, a fake identity provider with key rotation, introspection,
+  and faults.  The tests replay about 180 JWT, 46 introspection, 9
+  `MultiAuth`, and 33 HTTP cases that Python FastMCP 4.2.8 judged, written
+  by `interop/jwt_vectors.py`.  ES512 and Ed448 are not supported.  Where
+  Python accepts more, this crate refuses on purpose: introspection
+  counts `active` only when it is `true`, the SSRF fetcher refuses
+  `fec0::/10`, a list or object client ID is refused, and a failed
+  metadata forward answers 500 without the upstream error.
 - `FastMCP::on_request_span`, which sees each request's `tracing` span
   before the request runs in it, for a telemetry bridge.
 - `fastmcp::protocol`, the rmcp protocol types this API uses,

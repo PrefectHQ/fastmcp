@@ -20,8 +20,17 @@ pub struct AccessToken {
     pub expires_at: Option<i64>,
     /// The resource the token was issued for (RFC 8707).
     pub resource: Option<String>,
+    /// The resource owner, the token's `sub`, which is unique only per
+    /// issuer.
+    #[serde(default)]
+    pub subject: Option<String>,
     /// Every claim of the token, for a JWT, or of its introspection.
     pub claims: JsonObject,
+    /// The client ID before a provider that composes others, such as
+    /// `fastmcp_auth::MultiAuth`, qualified it with the source that verified
+    /// the token.
+    #[serde(default)]
+    pub original_client_id: Option<String>,
 }
 
 // Written by hand so that the token never reaches a log.
@@ -33,14 +42,16 @@ impl std::fmt::Debug for AccessToken {
             .field("scopes", &self.scopes)
             .field("expires_at", &self.expires_at)
             .field("resource", &self.resource)
+            .field("subject", &self.subject)
             .field("claims", &self.claims)
+            .field("original_client_id", &self.original_client_id)
             .finish()
     }
 }
 
 impl AccessToken {
     /// A token for `client_id` that grants `scopes`, with no expiry,
-    /// resource, or claims.
+    /// resource, subject, or claims.
     pub fn new(
         token: impl Into<String>,
         client_id: impl Into<String>,
@@ -52,7 +63,9 @@ impl AccessToken {
             scopes: scopes.into_iter().collect(),
             expires_at: None,
             resource: None,
+            subject: None,
             claims: JsonObject::new(),
+            original_client_id: None,
         }
     }
 }

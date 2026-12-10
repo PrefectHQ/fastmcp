@@ -1,0 +1,4 @@
+[files]
+# Python FastMCP's verdicts, written by interop/jwt_vectors.py and
+# interop/ip_vectors.py: base64url tokens and IPv6 addresses, not prose.
+extend-exclude = ["crates/fastmcp-rs-auth/tests/golden/"]

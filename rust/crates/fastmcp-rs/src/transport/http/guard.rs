@@ -63,6 +63,33 @@ impl Guard {
         scheme: &str,
         local: Option<IpAddr>,
     ) -> Option<Refusal> {
+        self.refusal_with(host, headers, scheme, local, true)
+    }
+
+    /// The refusal of Python `FastMCP`'s checks alone, without the spec's
+    /// check that an `Origin` names the `Host` where Python checks no
+    /// `Origin`.  The authorization routes use it, because Python's guard is
+    /// middleware around the whole app, so a browser client on another
+    /// origin reads the protected resource metadata wherever Python lets
+    /// it, while the MCP endpoint keeps the spec's check.
+    pub(crate) fn python_refusal(
+        &self,
+        host: &str,
+        headers: &HeaderMap,
+        scheme: &str,
+        local: Option<IpAddr>,
+    ) -> Option<Refusal> {
+        self.refusal_with(host, headers, scheme, local, false)
+    }
+
+    fn refusal_with(
+        &self,
+        host: &str,
+        headers: &HeaderMap,
+        scheme: &str,
+        local: Option<IpAddr>,
+        spec_origin: bool,
+    ) -> Option<Refusal> {
         let loopback = local.map_or_else(
             || is_loopback(&self.bind),
             |ip| ip.to_canonical().is_loopback(),
@@ -77,7 +104,7 @@ impl Guard {
             if self.checks_origin(host, loopback) {
                 !self.origin_allowed(origin, host, scheme, loopback)
             } else {
-                !names_host(origin, host)
+                spec_origin && !names_host(origin, host)
             }
         });
         refused.then_some(ORIGIN_REFUSED)

@@ -1,0 +1,584 @@
+{
+  "generated_with": "fastmcp 4.2.8",
+  "cases": [
+    {
+      "provider": "verifier",
+      "request": "no authorization",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {},
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer scope=\"read\""
+        },
+        "body": ""
+      }
+    },
+    {
+      "provider": "verifier",
+      "request": "basic",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "Basic dXNlcjpwYXNz"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer scope=\"read\""
+        },
+        "body": ""
+      }
+    },
+    {
+      "provider": "verifier",
+      "request": "bearer without a token",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "Bearer"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer scope=\"read\""
+        },
+        "body": ""
+      }
+    },
+    {
+      "provider": "verifier",
+      "request": "unknown token",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "Bearer nope"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\", scope=\"read\""
+        },
+        "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\"}"
+      }
+    },
+    {
+      "provider": "verifier",
+      "request": "expired token",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "Bearer stale"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\", scope=\"read\""
+        },
+        "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\"}"
+      }
+    },
+    {
+      "provider": "verifier",
+      "request": "narrow token",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "Bearer narrow"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\", scope=\"read\""
+        },
+        "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\"}"
+      }
+    },
+    {
+      "provider": "verifier",
+      "request": "query token",
+      "method": "POST",
+      "target": "/mcp?access_token=good",
+      "headers": {},
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer scope=\"read\""
+        },
+        "body": ""
+      }
+    },
+    {
+      "provider": "verifier without scopes",
+      "request": "no authorization",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {},
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer"
+        },
+        "body": ""
+      }
+    },
+    {
+      "provider": "verifier without scopes",
+      "request": "unknown token",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "Bearer nope"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\""
+        },
+        "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\"}"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "no authorization",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {},
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer scope=\"read\", resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource/mcp\""
+        },
+        "body": ""
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "unknown token",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "Bearer nope"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\", scope=\"read\", resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource/mcp\""
+        },
+        "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\"}"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "narrow token",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "Bearer narrow"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\", scope=\"read\", resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource/mcp\""
+        },
+        "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\"}"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata",
+      "method": "GET",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {},
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=3600",
+          "content-type": "application/json",
+          "vary": "Origin"
+        },
+        "body": "{\"resource\":\"https://api.example.com/mcp\",\"authorization_servers\":[\"https://auth.example.com\"],\"scopes_supported\":[\"read\"],\"bearer_methods_supported\":[\"header\"],\"resource_name\":\"Notes API\",\"resource_documentation\":\"https://docs.example.com/notes\"}"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata cors",
+      "method": "GET",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {
+        "origin": "https://app.example.com"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=3600",
+          "content-type": "application/json",
+          "access-control-allow-origin": "*",
+          "vary": "Origin"
+        },
+        "body": "{\"resource\":\"https://api.example.com/mcp\",\"authorization_servers\":[\"https://auth.example.com\"],\"scopes_supported\":[\"read\"],\"bearer_methods_supported\":[\"header\"],\"resource_name\":\"Notes API\",\"resource_documentation\":\"https://docs.example.com/notes\"}"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata preflight",
+      "method": "OPTIONS",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {
+        "origin": "https://app.example.com",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "mcp-protocol-version"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, OPTIONS",
+          "access-control-max-age": "600",
+          "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "body": "OK"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata preflight for post",
+      "method": "OPTIONS",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {
+        "origin": "https://app.example.com",
+        "access-control-request-method": "POST"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, OPTIONS",
+          "access-control-max-age": "600",
+          "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "body": "Disallowed CORS method"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata preflight for a header",
+      "method": "OPTIONS",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {
+        "origin": "https://app.example.com",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "authorization"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, OPTIONS",
+          "access-control-max-age": "600",
+          "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "body": "Disallowed CORS headers"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata options",
+      "method": "OPTIONS",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {},
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=3600",
+          "content-type": "application/json",
+          "vary": "Origin"
+        },
+        "body": "{\"resource\":\"https://api.example.com/mcp\",\"authorization_servers\":[\"https://auth.example.com\"],\"scopes_supported\":[\"read\"],\"bearer_methods_supported\":[\"header\"],\"resource_name\":\"Notes API\",\"resource_documentation\":\"https://docs.example.com/notes\"}"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata post",
+      "method": "POST",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {},
+      "response": {
+        "status": 405,
+        "headers": {
+          "allow": "GET, HEAD, OPTIONS",
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "body": "Method Not Allowed"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata head",
+      "method": "HEAD",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {},
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=3600",
+          "content-type": "application/json",
+          "vary": "Origin"
+        },
+        "body": "{\"resource\":\"https://api.example.com/mcp\",\"authorization_servers\":[\"https://auth.example.com\"],\"scopes_supported\":[\"read\"],\"bearer_methods_supported\":[\"header\"],\"resource_name\":\"Notes API\",\"resource_documentation\":\"https://docs.example.com/notes\"}"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata preflight without origin",
+      "method": "OPTIONS",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {
+        "access-control-request-method": "GET"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=3600",
+          "content-type": "application/json",
+          "vary": "Origin"
+        },
+        "body": "{\"resource\":\"https://api.example.com/mcp\",\"authorization_servers\":[\"https://auth.example.com\"],\"scopes_supported\":[\"read\"],\"bearer_methods_supported\":[\"header\"],\"resource_name\":\"Notes API\",\"resource_documentation\":\"https://docs.example.com/notes\"}"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata preflight, private network",
+      "method": "OPTIONS",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {
+        "origin": "https://app.example.com",
+        "access-control-request-method": "GET",
+        "access-control-request-private-network": "true"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, OPTIONS",
+          "access-control-max-age": "600",
+          "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "body": "Disallowed CORS private-network"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata preflight, every failure",
+      "method": "OPTIONS",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {
+        "origin": "https://app.example.com",
+        "access-control-request-method": "get",
+        "access-control-request-headers": "mcp-protocol-version, x-other",
+        "access-control-request-private-network": "false"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, OPTIONS",
+          "access-control-max-age": "600",
+          "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "body": "Disallowed CORS method, headers, private-network"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata preflight, spaced headers",
+      "method": "OPTIONS",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {
+        "origin": "https://app.example.com",
+        "access-control-request-method": "OPTIONS",
+        "access-control-request-headers": " Content-Type ,MCP-Protocol-Version"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, OPTIONS",
+          "access-control-max-age": "600",
+          "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "body": "OK"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "metadata preflight, empty headers",
+      "method": "OPTIONS",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {
+        "origin": "null",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": ""
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network",
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, OPTIONS",
+          "access-control-max-age": "600",
+          "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "body": "Disallowed CORS headers"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "bearer with two spaces",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "Bearer  good"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\", scope=\"read\", resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource/mcp\""
+        },
+        "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\"}"
+      }
+    },
+    {
+      "provider": "remote",
+      "request": "bearer in capitals",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "BEARER narrow"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\", scope=\"read\", resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource/mcp\""
+        },
+        "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\"}"
+      }
+    },
+    {
+      "provider": "remote with scope check",
+      "request": "no authorization",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {},
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer scope=\"api://notes/read api://notes/write\", resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource/v1/mcp\""
+        },
+        "body": ""
+      }
+    },
+    {
+      "provider": "remote with scope check",
+      "request": "unknown token",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "Bearer nope"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\", scope=\"api://notes/read api://notes/write\", resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource/v1/mcp\""
+        },
+        "body": "{\"error\": \"invalid_token\", \"error_description\": \"Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register and obtain new tokens.\"}"
+      }
+    },
+    {
+      "provider": "remote with scope check",
+      "request": "lower-case scheme",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {
+        "authorization": "bearer narrow"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer error=\"insufficient_scope\", error_description=\"Required scope: read\", scope=\"api://notes/read api://notes/write\", resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource/v1/mcp\""
+        },
+        "body": "{\"error\": \"insufficient_scope\", \"error_description\": \"Required scope: read\"}"
+      }
+    },
+    {
+      "provider": "remote with scope check",
+      "request": "metadata v1",
+      "method": "GET",
+      "target": "/.well-known/oauth-protected-resource/v1/mcp",
+      "headers": {},
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=3600",
+          "content-type": "application/json",
+          "vary": "Origin"
+        },
+        "body": "{\"resource\":\"https://api.example.com/v1/mcp\",\"authorization_servers\":[\"https://auth.example.com/tenant/\"],\"scopes_supported\":[\"read\",\"write\",\"admin\"],\"bearer_methods_supported\":[\"header\"]}"
+      }
+    },
+    {
+      "provider": "remote at the root",
+      "request": "no authorization",
+      "method": "POST",
+      "target": "/mcp",
+      "headers": {},
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer resource_metadata=\"http://localhost:8000/.well-known/oauth-protected-resource/mcp\""
+        },
+        "body": ""
+      }
+    },
+    {
+      "provider": "remote at the root",
+      "request": "metadata at the root",
+      "method": "GET",
+      "target": "/.well-known/oauth-protected-resource/mcp",
+      "headers": {},
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=3600",
+          "content-type": "application/json",
+          "vary": "Origin"
+        },
+        "body": "{\"resource\":\"http://localhost:8000/mcp\",\"authorization_servers\":[\"https://auth.example.com\"],\"scopes_supported\":[],\"bearer_methods_supported\":[\"header\"]}"
+      }
+    }
+  ]
+}

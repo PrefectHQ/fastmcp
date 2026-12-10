@@ -54,6 +54,8 @@
 //!   call.
 //! - [`apps`]: the identifiers for MCP Apps pages.
 //! - [`transport`]: the settings and HTTP service that serve a server.
+//! - `auth`: bearer token authorization for HTTP, which the
+//!   `fastmcp-rs-auth` crate's providers plug into.
 //! - `client`: a client for any server that speaks MCP 2026-07-28.
 //! - [`protocol`]: the `rmcp` protocol types that this API exposes.
 //! - `http`: the `http` crate, whose `HeaderMap` [`Context`] returns.
@@ -64,7 +66,7 @@
 //! | --- | --- | --- |
 //! | `macros` | yes | `#[tool]`, `#[resource]`, and `#[prompt]` |
 //! | `client` | yes | `client::Client`, in memory and over a subprocess's stdio |
-//! | `http-server` | yes | `FastMCP::run`, `FastMCP::run_http`, `FastMCP::serve_http`, `FastMCP::http_service`, `Context::http_headers`, and `Context::all_http_headers` |
+//! | `http-server` | yes | `FastMCP::run`, `FastMCP::run_http`, `FastMCP::serve_http`, `FastMCP::http_service`, `FastMCP::auth`, the `auth` module, `Context::http_headers`, and `Context::all_http_headers` |
 //! | `http-client` | no | URL targets for the client, over reqwest with rustls |
 //! | `testing` | no | `store::testing`, the checks every key-value store passes |
 //!
@@ -93,6 +95,8 @@ extern crate self as fastmcp;
 pub use rmcp::model as protocol;
 
 pub mod apps;
+#[cfg(feature = "http-server")]
+pub mod auth;
 #[cfg(feature = "client")]
 pub mod client;
 mod context;
