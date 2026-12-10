@@ -10,6 +10,8 @@
 
 use proc_macro::TokenStream;
 
+mod crate_path;
+mod params;
 mod prompt;
 mod resource;
 mod tool;
