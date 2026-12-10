@@ -24,7 +24,10 @@ import urllib.request
 from datetime import UTC, datetime, timedelta
 
 REPO = "PrefectHQ/fastmcp"
-NSID = "io.prefect.fastmcp.floor"
+# The triage account can serve more than one repository: every record names its
+# `repo`, and the keyed records (snapshot, day) start their rkey with REPO_KEY.
+REPO_KEY = REPO.lower().replace("/", ".")
+NSID = "io.prefect.triage.floor"
 GATE_LABEL = "missing-issue-link"
 SNAPSHOT_EVENTS = {
     "issues",
@@ -79,6 +82,7 @@ def to_event(name: str, payload: dict, now: datetime) -> dict | None:
     thing = payload.get("pull_request") or payload.get("issue") or {}
     base = {
         "$type": f"{NSID}.event",
+        "repo": REPO,
         "number": thing.get("number"),
         "title": (thing.get("title") or "")[:300],
         "pr": bool(payload.get("pull_request") or thing.get("pull_request")),
@@ -194,6 +198,7 @@ def to_ci(payload: dict) -> tuple[str, dict] | None:
         return None
     record = {
         "$type": f"{NSID}.ci",
+        "repo": REPO,
         "workflow": (run.get("name") or "")[:100],
         "status": run["status"],
         "conclusion": run.get("conclusion"),
@@ -264,6 +269,7 @@ def to_run(body: dict) -> tuple[str, dict] | None:
         return None
     record = {
         "$type": f"{NSID}.run",
+        "repo": REPO,
         "flow": flow,
         "state": state.lower(),
         "numbers": item_numbers(body.get("params")),
@@ -301,6 +307,7 @@ def to_stage(body: dict) -> tuple[str, dict] | None:
         return None
     record = {
         "$type": f"{NSID}.event",
+        "repo": REPO,
         "kind": "stage",
         "number": number,
         "stage": payload["stage"],
@@ -324,17 +331,34 @@ def gh(path: str, *, paginate: bool = False, timeout: int = 60):
     return [x for page in value for x in page] if paginate else value
 
 
+# a PR's auto-close references to issues in this repo, the same forms the
+# issue-link gate accepts
+CLOSES = re.compile(
+    r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*"
+    r"(?:https://github\.com/PrefectHQ/fastmcp/issues/|PrefectHQ/fastmcp#|#)(\d+)\b",
+    re.IGNORECASE,
+)
+
+
 def slim(item: dict) -> dict:
     labels = [label["name"] for label in item.get("labels", [])]
+    is_pr = "pull_request" in item
+    links = (
+        sorted({int(n) for n in CLOSES.findall(item.get("body") or "")})[:5]
+        if is_pr
+        else []
+    )
     return {
         "n": item["number"],
         "t": (item.get("title") or "")[:200],
-        "pr": "pull_request" in item,
+        "pr": is_pr,
         "draft": bool(item.get("draft")),
         "bot": is_bot(item.get("user")),
         "a": (item.get("user") or {}).get("login", ""),
         "as": item.get("author_association", ""),
         "labels": labels[:8],
+        "asg": [(u or {}).get("login", "") for u in item.get("assignees") or []][:3],
+        "links": links,
         "created": item["created_at"],
         "updated": item["updated_at"],
     }
@@ -495,7 +519,7 @@ def put_snapshot(
         current = xrpc_get(
             pds,
             "com.atproto.repo.getRecord",
-            {"repo": did, "collection": f"{NSID}.snapshot", "rkey": "self"},
+            {"repo": did, "collection": f"{NSID}.snapshot", "rkey": REPO_KEY},
         )
         previous = current["value"] if current else None
         if previous and previous.get("updatedAt", "") >= snap["updatedAt"]:
@@ -503,7 +527,7 @@ def put_snapshot(
         body = {
             "repo": did,
             "collection": f"{NSID}.snapshot",
-            "rkey": "self",
+            "rkey": REPO_KEY,
             "record": snap,
             "validate": False,
         }
@@ -529,7 +553,7 @@ def put_day(pds: str, did: str, token: str, record: dict, moved: dict | None) ->
         current = xrpc_get(
             pds,
             "com.atproto.repo.getRecord",
-            {"repo": did, "collection": f"{NSID}.day", "rkey": record["day"]},
+            {"repo": did, "collection": f"{NSID}.day", "rkey": day_rkey(record)},
         )
         stored = (current or {}).get("value", {})
         old = stored.get("flow", {})
@@ -543,7 +567,7 @@ def put_day(pds: str, did: str, token: str, record: dict, moved: dict | None) ->
         body = {
             "repo": did,
             "collection": f"{NSID}.day",
-            "rkey": record["day"],
+            "rkey": day_rkey(record),
             # an older run that finishes last keeps the newer counts and only
             # adds its movements
             "record": {
@@ -565,10 +589,15 @@ def put_day(pds: str, did: str, token: str, record: dict, moved: dict | None) ->
                 raise
 
 
+def day_rkey(record: dict) -> str:
+    return f"{REPO_KEY}:{record['day']}"
+
+
 def day_record(snap: dict, now: datetime) -> dict:
     day = now.strftime("%Y-%m-%d")
     return {
         "$type": f"{NSID}.day",
+        "repo": REPO,
         "day": day,
         **day_counts(snap["open"], now),
         **day_totals(day),

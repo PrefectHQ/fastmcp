@@ -6,6 +6,40 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.8" description="December 9, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.8: You Shall Not Passthrough"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.8"
+cta="Read the release notes"
+>
+This patch fixes a long list of smaller bugs across the CLI, sampling, events, auth and proxies. Server discovery now finds Claude Code's shared project configuration, merges global Cursor servers into workspace discovery, skips unreadable JSON configs and lists each server under the file it came from. `fastmcp list` and `fastmcp call` resolve `file.py:object` specs as files, stateless stdio servers answer clients that skip the handshake, `Client.new()` clones get their own HTTP session, and stdio clients can set `keep_alive` on the `Client` itself. When `AuthMiddleware` hides a component's highest version from a caller, a call that names no version now runs the version that caller's list shows instead of being refused.
+
+Thanks to our 14 contributors, including 11 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 3.4.13" description="December 4, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.13: Spelling Bee"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.13"
+cta="Read the release notes"
+>
+This release backports one fix to the 3.x line. Resource reads through a mount or proxy now resolve other spellings of a URI, such as `docs://reports/q%33`, to the URI the template forwards before authorization, so that resource's visibility, `auth` and `AuthMiddleware` rules apply. All 3.x users who mount or proxy servers with gated resources are encouraged to upgrade. Thanks to our 2 contributors, including 1 first-time contributor.
+</Card>
+</Update>
+
+<Update label="FastMCP 4.2.7" description="December 4, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.7: Hooked on a Feeling"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7"
+cta="Read the release notes"
+>
+Events can now come from streams outside the server and go out to webhooks. `@events.source` registers a long-lived listener, such as a websocket to a firehose, that the server runs once however many clients subscribe, restarts from its last saved position when it fails, and runs on one replica at a time when replicas share an event log; on hosts that can't keep work running between requests, pass `EventsExtension(sources=False)` and run them in a worker with `events.run_sources()`. A client can also subscribe with an `https` URL and a secret, and the server POSTs each event there, signed with Standard Webhooks, which works on stateless hosts. Fixes cover OAuthProxy refresh token revocation races, skills listed through a proxy, generate-cli labels, parameter names and skill names, OpenAPI schema ordering, cookies and explicit nulls, resource links in a mounted server's prompt results, literal `$ref` values in tool schema defaults, and elicitation responses, which are now sent under the schema's property names. `http_app()` now accepts `max_request_body_size`.
+
+Thanks to our 23 contributors, including 14 first-time contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.7a3" description="December 2, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.7a3: Consider the Source"

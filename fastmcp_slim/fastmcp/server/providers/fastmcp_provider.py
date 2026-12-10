@@ -328,6 +328,7 @@ class FastMCPProviderResourceTemplate(ResourceTemplate):
             original_uri=original_uri,
             uri=AnyUrl(uri),
             name=self.name,
+            version=self.version,
             description=self.description,
             mime_type=self.mime_type,
             tags=self.tags,

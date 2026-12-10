@@ -12,6 +12,7 @@ from flows.agentic_vouch import (
     VOUCH,
     Graph,
     MemoryStore,
+    SpaceStore,
     VouchConfig,
     affiliation_changes,
     assess,
@@ -421,3 +422,14 @@ def test_maintainers_can_vouch_for_a_while():
         expires=NOW + timedelta(days=7),
     )
     assert record["expiresAt"] == "2026-11-30T00:00:00.000Z"
+
+
+def test_space_uses_the_at_space_uri_form():
+    config = VouchConfig(
+        mode="on",
+        pds="https://pds.example",
+        authority="did:plc:abc",
+        handle="x.example",
+    )
+    store = SpaceStore(config, password=lambda: "pw")
+    assert store.space == "at:space/did:plc:abc/io.prefect.fastmcp.contributors/self"

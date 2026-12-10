@@ -196,8 +196,9 @@ class TestToolFunctionSource:
             },
         )
         source = _tool_function_source(tool)
-        assert "timeout: Annotated[int" in source
-        assert "= 30" in source
+        assert "timeout: Annotated[int | None" in source
+        assert "show_default=lambda _: '30'" in source
+        assert "= None" in source
 
     def test_no_params(self):
         tool = mcp_types.Tool(
@@ -355,10 +356,9 @@ class TestToolFunctionSource:
             },
         )
         source = _tool_function_source(tool)
-        # Default should be JSON string, not Python dict
-        # pydantic_core.to_json produces compact JSON
-        assert '= \'{"timeout":30,"retry":true}\'' in source
-        # Should parse safely even with default
+        # The default is shown in help only; omitted options are not sent.
+        assert 'show_default=lambda _: \'{"timeout":30,"retry":true}\'' in source
+        assert "= None" in source
         assert "isinstance(_arguments['options'], str)" in source
         compile(source, "<test>", "exec")
 

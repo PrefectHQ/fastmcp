@@ -1,0 +1,109 @@
+---
+title: "RunOptions"
+---
+
+Defined in: [server/FastMCP.ts:255](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L255)
+
+## Properties
+
+### health?
+
+```ts
+health?: boolean | HealthOptions;
+```
+
+Defined in: [server/FastMCP.ts:283](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L283)
+
+Health endpoint on the HTTP listener `run()` starts — for Kubernetes
+liveness/readiness probes and load-balancer checks. Off unless supplied:
+`true` (or any object) enables it with defaults `path: '/healthz'`,
+`status: 200`, `body: 'ok'` (`text/plain`); `enabled: false` (or `false`)
+forces it off. Served before MCP auth, CORS, and the DNS-rebinding
+guards, so probes need no credentials and may send a pod-IP Host header.
+Sugar over `customRoute()` — registering your own route on the same path
+is a startup error. Ignored on stdio (a malformed value still aborts
+startup, like `stateless`) and never served through `fetch()`.
+
+***
+
+### host?
+
+```ts
+host?: string;
+```
+
+Defined in: [server/FastMCP.ts:258](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L258)
+
+***
+
+### path?
+
+```ts
+path?: string;
+```
+
+Defined in: [server/FastMCP.ts:259](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L259)
+
+***
+
+### port?
+
+```ts
+port?: number;
+```
+
+Defined in: [server/FastMCP.ts:257](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L257)
+
+***
+
+### stateless?
+
+```ts
+stateless?: boolean;
+```
+
+Defined in: [server/FastMCP.ts:271](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L271)
+
+Serve the legacy (2025-era) HTTP transport statelessly: a fresh server and
+transport per request, no session registry, incoming `mcp-session-id`
+ignored, and no session id issued. Use this behind a load balancer or on
+serverless compute where consecutive requests reach different instances.
+
+Falls back to the `FASTMCP_STATELESS_HTTP` environment variable, then to
+`false`. A valid value is ignored for the stdio transport, but a malformed
+one still aborts stdio startup, deliberately. The modern (2026-07-28) era
+is already stateless and is unaffected.
+
+***
+
+### stdin?
+
+```ts
+stdin?: Readable;
+```
+
+Defined in: [server/FastMCP.ts:285](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L285)
+
+Custom stdin stream for the stdio transport. Defaults to process.stdin.
+
+***
+
+### stdout?
+
+```ts
+stdout?: Writable;
+```
+
+Defined in: [server/FastMCP.ts:287](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L287)
+
+Custom stdout stream for the stdio transport. Defaults to process.stdout.
+
+***
+
+### transport?
+
+```ts
+transport?: "stdio" | "http";
+```
+
+Defined in: [server/FastMCP.ts:256](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L256)

@@ -103,6 +103,13 @@ def _parse_mcp_servers(
             continue
 
         normalized = _normalize_server_entry(entry)
+        if source == "gemini" and "url" in normalized and "transport" not in normalized:
+            normalized = {
+                **normalized,
+                "transport": "http"
+                if "httpUrl" in entry and "url" not in entry
+                else "sse",
+            }
         try:
             config = MCPConfig.from_dict({"mcpServers": {name: normalized}})
         except Exception as exc:
@@ -132,6 +139,9 @@ def _parse_mcp_config(path: Path, source: str) -> list[DiscoveredServer]:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         logger.debug("Could not read %s: %s", path, exc)
+        return []
+    except UnicodeDecodeError as exc:
+        logger.warning("Invalid UTF-8 in %s: %s", path, exc)
         return []
 
     try:
@@ -164,21 +174,22 @@ def _scan_claude_desktop() -> list[DiscoveredServer]:
 
 
 def _scan_claude_code(start_dir: Path) -> list[DiscoveredServer]:
-    """Scan ``~/.claude.json`` for global and project-scoped MCP servers."""
+    """Scan Claude Code's user, shared project, and local MCP server scopes."""
+    shared_results = _parse_mcp_config(start_dir.resolve() / ".mcp.json", "claude-code")
     path = Path.home() / ".claude.json"
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
-        return []
+        return shared_results
 
     try:
         data: dict[str, Any] = json.loads(text)
     except json.JSONDecodeError as exc:
         logger.warning("Invalid JSON in %s: %s", path, exc)
-        return []
+        return shared_results
 
     if not isinstance(data, dict):
-        return []
+        return shared_results
 
     global_results: list[DiscoveredServer] = []
     project_results: list[DiscoveredServer] = []
@@ -223,13 +234,15 @@ def _scan_claude_code(start_dir: Path) -> list[DiscoveredServer]:
                         )
                     )
 
-    # Claude Code's project-local entries override same-name user entries.
-    # Returning both under the same qualified name makes the CLI ambiguous and
-    # would otherwise select the lower-priority user definition.
+    # Local entries override shared project entries, which override user entries.
     project_names = {server.name for server in project_results}
-    return [
-        server for server in global_results if server.name not in project_names
-    ] + project_results
+    shared_names = {server.name for server in shared_results}
+    overridden_names = project_names | shared_names
+    return (
+        [server for server in global_results if server.name not in overridden_names]
+        + [server for server in shared_results if server.name not in project_names]
+        + project_results
+    )
 
 
 def _is_same_project_dir(stored: str, resolved_start: Path) -> bool:
@@ -241,14 +254,24 @@ def _is_same_project_dir(stored: str, resolved_start: Path) -> bool:
 
 
 def _scan_cursor_workspace(start_dir: Path) -> list[DiscoveredServer]:
-    """Walk up from *start_dir* looking for ``.cursor/mcp.json``."""
+    """Merge global Cursor servers with the nearest workspace configuration."""
     current = start_dir.resolve()
     home = Path.home().resolve()
+    global_path = home / ".cursor" / "mcp.json"
+    global_results = _parse_mcp_config(global_path, "cursor")
 
     while True:
         candidate = current / ".cursor" / "mcp.json"
         if candidate.is_file():
-            return _parse_mcp_config(candidate, "cursor")
+            if candidate == global_path:
+                return global_results
+            workspace_results = _parse_mcp_config(candidate, "cursor")
+            workspace_names = {server.name for server in workspace_results}
+            return [
+                server
+                for server in global_results
+                if server.name not in workspace_names
+            ] + workspace_results
 
         parent = current.parent
         # Stop at filesystem root or home directory
@@ -256,7 +279,7 @@ def _scan_cursor_workspace(start_dir: Path) -> list[DiscoveredServer]:
             break
         current = parent
 
-    return []
+    return global_results
 
 
 def _scan_project_mcp_json(start_dir: Path) -> list[DiscoveredServer]:

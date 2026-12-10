@@ -340,6 +340,7 @@ class GitHubProvider(OAuthProxy):
         http_client: httpx2.AsyncClient | None = None,
         enable_cimd: bool = True,
         identity_assertion: IdentityAssertion | None = None,
+        client_registration_ttl_seconds: int | None = None,
     ):
         """Initialize GitHub OAuth provider.
 
@@ -391,6 +392,9 @@ class GitHubProvider(OAuthProxy):
                 treat a token as expired, refreshing early to avoid races. Defaults to 0.
             identity_assertion: Beta. Optional SEP-990 ID-JAG configuration for
                 identity-bound token exchange. Disabled by default.
+            client_registration_ttl_seconds: How long a dynamically registered client is
+                kept before it expires. Defaults to None (never expires). See `OAuthProxy`
+                for details.
         """
         required_scopes_final = (
             parse_scopes(required_scopes) if required_scopes is not None else ["user"]
@@ -425,6 +429,7 @@ class GitHubProvider(OAuthProxy):
             token_expiry_threshold_seconds=token_expiry_threshold_seconds,
             enable_cimd=enable_cimd,
             identity_assertion=identity_assertion,
+            client_registration_ttl_seconds=client_registration_ttl_seconds,
         )
 
         logger.debug(

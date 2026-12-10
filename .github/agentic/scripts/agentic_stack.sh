@@ -17,8 +17,8 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize cloud-triage-sweep cloud-triage-memory-sync cloud-triage-digest cloud-triage-follow-through cloud-triage-audit contributor-vouch cloud-pr-review)
-# Runs that must finish before a deploy. The sweep, memory sync, digest and audit are short and
+DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize cloud-triage-sweep cloud-triage-memory-sync cloud-triage-digest cloud-triage-follow-through cloud-triage-audit cloud-triage-health contributor-vouch cloud-pr-review)
+# Runs that must finish before a deploy. The sweep, memory sync, digest, audit and health check are short and
 # always have a scheduled run queued, so they are registered but never waited on.
 DRAIN=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize)
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
@@ -84,9 +84,9 @@ case "${1:-}" in
     git cat-file -e "$current^{commit}" 2>/dev/null || {
       echo "Live source $current is not in this checkout; fetch full history" >&2; exit 1;
     }
-    # The connected triage plan isn't committed as JSON: it's built from these modules.
-    git diff --quiet "$current" "$revision" -- 'workflows/*.plan.json' workflows/stack-models.json \
-      flows/agentic_stack_plans.py flows/agentic_triage_plan.py || {
+    # Compare built plans, not their sources: a change to a runtime-only part of the
+    # plan modules (an output validator) leaves every plan the same.
+    git diff --quiet "$current" "$revision" -- 'workflows/*.plan.json' workflows/stack-models.json || {
       echo "Execution plans changed since $current; publish them and update the automations' plan versions by hand" >&2; exit 1;
     }
     validate

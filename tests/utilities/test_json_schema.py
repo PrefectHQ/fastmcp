@@ -1436,6 +1436,82 @@ class TestDereferenceRefsRemoteRefSafety:
         assert "$defs" not in result
 
 
+class TestDereferenceRefsLiteralRefs:
+    """A `$ref` key inside literal data is a value, not a reference."""
+
+    @pytest.mark.parametrize("ref", ["https://example.com/customer.json", "#/$defs/A"])
+    def test_literal_ref_is_kept_and_real_refs_are_processed(self, ref: str):
+        literal = {"$ref": ref}
+        config = {
+            "type": "object",
+            "default": literal,
+            "enum": [literal],
+            "examples": [{"properties": literal}],
+        }
+        schema = {
+            "$defs": {"A": {"type": "string", "default": literal}},
+            "type": "object",
+            "properties": {
+                "config": config,
+                "a": {"$ref": "#/$defs/A"},
+                "b": {"$ref": "#/$defs/A"},
+                "remote": {"$ref": "https://example.com/r.json", "description": "r"},
+            },
+        }
+        original = copy.deepcopy(schema)
+
+        result = dereference_refs(schema)
+
+        assert result == {
+            "type": "object",
+            "properties": {
+                "config": config,
+                "a": {"type": "string", "default": literal},
+                "b": {"type": "string", "default": literal},
+                "remote": {"description": "r"},
+            },
+        }
+        assert schema == original
+
+    def test_ref_into_literal_data_keeps_defs(self):
+        literal = {"$ref": "#/$defs/Text"}
+        schema = {
+            "$defs": {"Text": {"type": "string"}},
+            "type": "object",
+            "properties": {
+                "a": {"type": "object", "default": literal},
+                "b": {"$ref": "#/properties/a/default"},
+                "remote": {"$ref": "https://example.com/r.json", "description": "r"},
+            },
+        }
+
+        result = dereference_refs(copy.deepcopy(schema))
+
+        assert result == {
+            "$defs": {"Text": {"type": "string"}},
+            "type": "object",
+            "properties": {
+                "a": {"type": "object", "default": literal},
+                "b": {"$ref": "#/properties/a/default"},
+                "remote": {"description": "r"},
+            },
+        }
+
+    def test_property_named_like_a_literal_keyword_is_inlined(self):
+        schema = {
+            "$defs": {"A": {"type": "string"}},
+            "type": "object",
+            "properties": {"default": {"$ref": "#/$defs/A"}},
+        }
+
+        result = dereference_refs(schema)
+
+        assert result == {
+            "type": "object",
+            "properties": {"default": {"type": "string"}},
+        }
+
+
 def _ref_alias_chain(hops: int) -> dict[str, Any]:
     defs: dict[str, Any] = {
         f"D{i}": {"$ref": f"#/$defs/D{i + 1}"} for i in range(hops - 1)

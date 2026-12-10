@@ -122,3 +122,27 @@ def test_completed_agent_waits_for_declared_output_without_restarting(
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+def test_a_later_caller_does_not_inherit_a_failed_agent_run():
+    """A PR review that hit a model error must be retryable on the same head.
+
+    Cloud returns the existing run for a repeated idempotency key, so a key
+    shared across callers handed every retry the same failed run.
+    """
+    from flows.agentic_stack_runtime import run_key
+
+    first, second = uuid4(), uuid4()
+    parameters = {"instructions": {}, "context": {"pr": 7139}}
+    name = "pr-7139-" + "a" * 12
+    assert run_key(first, name, parameters) == run_key(first, name, parameters)
+    assert run_key(first, name, parameters) != run_key(second, name, parameters)
+    assert run_key(first, name, parameters) != run_key(first, name, {"other": 1})
+
+
+def test_intake_tool_downloads_outlast_a_short_github_outage():
+    # A 504 from GitHub's release downloads lasted past 17 seconds of retries on
+    # 12-10 and failed a whole intake run.
+    from flows.agentic_stack_runtime import intake_tools
+
+    assert sum(intake_tools.retry_delay_seconds) >= 60

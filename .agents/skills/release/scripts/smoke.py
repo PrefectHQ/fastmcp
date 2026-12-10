@@ -79,6 +79,10 @@ SERVER = textwrap.dedent("""
                 requested_schema={"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"]}))})
         return f"{ctx.input_responses['n'].action}:{ctx.input_responses['n'].content['value']}"
     @mcp.tool
+    def whoami() -> str:
+        from fastmcp.server.dependencies import get_http_headers
+        return get_http_headers(include_all=True).get("authorization", "none")
+    @mcp.tool
     async def grow() -> str:
         @mcp.tool(name="grown")
         def _g() -> str: return "g"
@@ -89,6 +93,11 @@ SERVER = textwrap.dedent("""
         if len(sys.argv) > 1 and sys.argv[1] == "proxy":
             from fastmcp.server import create_proxy
             create_proxy(sys.argv[2]).run(transport="http", port=int(sys.argv[3]), show_banner=False, log_level="warning")
+        elif len(sys.argv) > 1 and sys.argv[1] == "authproxy":
+            from fastmcp.server import create_proxy
+            from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+            auth = StaticTokenVerifier(tokens={"proxy-token": {"client_id": "c", "scopes": []}})
+            create_proxy(sys.argv[2], auth=auth).run(transport="http", port=int(sys.argv[3]), show_banner=False, log_level="warning")
         elif len(sys.argv) > 1:
             mcp.run(transport="http", port=int(sys.argv[1]), show_banner=False, log_level="warning")
         else:
@@ -832,6 +841,83 @@ def authlib_probe():
 
 
 record("PROBE", "#6794 authlib no longer a dependency", authlib_probe)
+
+
+# ---- PROBES added for 4.2.8 -------------------------------------------------
+def token_passthrough():
+    from fastmcp import Client
+
+    bport, pport = free_port(), free_port()
+    b = start(str(bport))
+    p = start("authproxy", f"http://127.0.0.1:{bport}/mcp", str(pport))
+
+    async def go():
+        async with Client(f"http://127.0.0.1:{pport}/mcp", auth="proxy-token") as c:
+            return (await c.call_tool("whoami", {})).data
+
+    try:
+        return f"backend saw authorization: {asyncio.run(go())}"
+    finally:
+        for proc in (p, b):
+            proc.terminate()
+            proc.wait(5)
+
+
+record("PROBE", "#7156 authenticated proxy forwards client token", token_passthrough)
+
+
+async def disabled_meta():
+    from fastmcp import Client, FastMCP
+    from fastmcp.tools.function_tool import FunctionTool
+
+    try:
+        from fastmcp.tools.function_tool import ToolMeta
+    except ImportError:
+        from fastmcp.tools import ToolMeta
+
+    def canary() -> str:
+        return "alive"
+
+    mcp = FastMCP("meta")
+    mcp.add_tool(
+        FunctionTool.from_function(
+            canary, metadata=ToolMeta(name="canary", enabled=False)
+        )
+    )
+    async with Client(mcp) as c:
+        names = [t.name for t in await c.list_tools()]
+    return f"listed: {names}"
+
+
+record("PROBE", "#7098 ToolMeta(enabled=False)", disabled_meta)
+
+
+async def auth_listed_version():
+    from fastmcp import Client, FastMCP
+    from fastmcp.server.auth import restrict_tag
+    from fastmcp.server.middleware import AuthMiddleware
+
+    mcp = FastMCP(
+        "versions",
+        middleware=[AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"]))],
+    )
+
+    @mcp.tool(name="calc", version="1")
+    def calc_v1() -> str:
+        return "v1"
+
+    @mcp.tool(name="calc", version="2", tags={"admin"})
+    def calc_v2() -> str:
+        return "v2"
+
+    async with Client(mcp) as c:
+        listed = [t.name for t in await c.list_tools()]
+        result = await c.call_tool("calc", {}, raise_on_error=False)
+        out = result.data if not result.is_error else f"error: {result.content[0].text}"
+    return f"listed: {listed}; unversioned call: {out}"
+
+
+record("PROBE", "#7139 AuthMiddleware hides highest version", auth_listed_version)
 
 print(f"fastmcp {FASTMCP_VERSION}")
 for kind, name, outcome in results:

@@ -24,14 +24,28 @@ def _get_forwardable_http_headers() -> dict[str, str]:
 
     MCP transport and routing headers describe one HTTP hop and must be
     regenerated for the new connection. `Last-Event-ID` likewise belongs to
-    the inbound connection's event stream. Other headers, including
-    authorization and custom proxy headers, are preserved.
+    the inbound connection's event stream. `Authorization` is kept only when
+    this server didn't authenticate the request: a token this server
+    accepted was issued for it, and MCP servers must not pass such a token
+    through. Other headers, including custom proxy headers, are preserved.
     """
+    authenticated = _request_authenticated()
     return {
         name: value
         for name, value in get_http_headers(include={"authorization"}).items()
-        if not name.startswith("mcp-") and name != "last-event-id"
+        if not name.startswith("mcp-")
+        and name != "last-event-id"
+        and not (authenticated and name == "authorization")
     }
+
+
+def _request_authenticated() -> bool:
+    """Whether this server's auth accepted a token for the current request."""
+    try:
+        from fastmcp.server.dependencies import get_access_token
+    except ImportError:
+        return False
+    return get_access_token() is not None
 
 
 def get_http_headers(
