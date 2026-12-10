@@ -205,6 +205,34 @@ send. It refuses cross-origin browser requests, and it refuses a request
 that reaches a loopback address with a `Host` header that is not a loopback
 name, which is what a DNS rebinding attack sends.
 
+A browser client served from another origin, such as the MCP Inspector on
+`http://localhost:6274`, is cross-origin too. `fastmcp.TrustedOrigins`
+lets the origins you name through, and `fastmcp.WithHandlerOptions` passes
+it to the handler `Run` builds:
+
+```go
+func ExampleWithHandlerOptions() {
+	s := fastmcp.New("notes")
+	ctx, stop := context.WithCancel(context.Background())
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Run(ctx, fastmcp.WithListener(ln),
+			fastmcp.WithHandlerOptions(fastmcp.TrustedOrigins("http://localhost:6274")))
+	}()
+
+	fmt.Println(originStatus("http://"+ln.Addr().String()+"/mcp", "http://localhost:6274"))
+	stop()
+	fmt.Println(<-done)
+	// Output:
+	// allowed
+	// <nil>
+}
+```
+
 Three options override the environment. `fastmcp.HTTP` serves HTTP on an
 address. With port 0 the system picks a free port, and `Run` logs the URL
 it serves, which this example reads from the log:
@@ -282,7 +310,11 @@ When the context ends, `Run` stops accepting requests and waits for the
 ones in progress. `fastmcp.ShutdownTimeout` sets how long it waits; the
 default is 5 seconds. Requests still running then are cut off, their
 handlers' contexts end, and `Run` returns an error that wraps
-`context.DeadlineExceeded`:
+`context.DeadlineExceeded`. `Run` does not return while any handler is
+still running, so once it returns, the program can close what its handlers
+use, such as a database. A handler that ignores its context delays `Run`
+until it returns, and `Run` logs `fastmcp: waiting for handlers to return`
+while it waits:
 
 ```go
 func ExampleShutdownTimeout() {
@@ -321,8 +353,8 @@ func ExampleShutdownTimeout() {
 
 When the server is one part of a larger program, mount `Handler` on your
 own mux instead of calling `Run`. It applies the same cross-origin and
-`Host` checks. Your program then owns the listener, TLS, middleware, and
-shutdown:
+`Host` checks, and takes the same options, such as `TrustedOrigins`. Your
+program then owns the listener, TLS, middleware, and shutdown:
 
 ```go
 func ExampleServer_Handler() {
@@ -387,8 +419,14 @@ the server makes a random secret for the life of the process.
 A random secret is fine for one process. Behind a load balancer it is not:
 the retry can reach a replica that did not seal the state, and that replica
 cannot open it. Give every replica the same secret of at least 32 bytes,
-with `fastmcp.WithStateKey` or the environment variable. `New` panics on a
-shorter secret. `Handler` logs a warning when the secret is random.
+with `fastmcp.WithStateKey` or the environment variable. Use random bytes,
+such as the output of `openssl rand -hex 32`: a 32-character passphrase has
+far less entropy than 32 random bytes. `New` panics on a shorter secret.
+That includes an empty one given to `WithStateKey`, so
+`WithStateKey([]byte(os.Getenv("MY_KEY")))` with the variable unset fails at
+start instead of giving each replica its own random secret. An empty
+`FASTMCP_REQUEST_STATE_KEY` counts as unset. `Handler` logs a warning when
+the secret is random.
 
 This example puts two replicas behind a handler that sends requests to them
 in turn, so the retry reaches the other replica:

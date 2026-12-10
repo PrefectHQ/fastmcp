@@ -252,3 +252,38 @@ func ExampleNeedInput() {
 	// asked: Where should the newsletter go?
 	// subscribed ada@example.com <nil>
 }
+
+func ExampleClientCapabilities() {
+	s := fastmcp.New("deployer")
+	fastmcp.AddTool(s, "deploy", func(ctx context.Context, _ struct{}) (string, error) {
+		// Ask for approval only from a client that can answer; deploy to
+		// staging otherwise.
+		if fastmcp.ClientCapabilities(ctx).Elicitation == nil {
+			return "deployed to staging", nil
+		}
+		approval, err := fastmcp.Elicit[DeployApproval](ctx, "approval", "Deploy to production?")
+		if err != nil {
+			return "", err
+		}
+		if !approval.Value.Approve {
+			return "deployed to staging", nil
+		}
+		return "deployed to production", nil
+	})
+
+	ctx := context.Background()
+	approve := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"approve": true}}, nil
+	}
+	for _, opts := range [][]client.Option{nil, {client.WithElicitation(approve)}} {
+		c, err := client.Connect(ctx, s.InMemory(), opts...)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(client.CallToolAs[string](ctx, c, "deploy", nil))
+		_ = c.Close()
+	}
+	// Output:
+	// deployed to staging <nil>
+	// deployed to production <nil>
+}

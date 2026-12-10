@@ -174,3 +174,24 @@ func ExampleShutdownTimeout() {
 	_ = c.Close()
 	// Output: true
 }
+
+func ExampleWithHandlerOptions() {
+	s := fastmcp.New("notes")
+	ctx, stop := context.WithCancel(context.Background())
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Run(ctx, fastmcp.WithListener(ln),
+			fastmcp.WithHandlerOptions(fastmcp.TrustedOrigins("http://localhost:6274")))
+	}()
+
+	fmt.Println(originStatus("http://"+ln.Addr().String()+"/mcp", "http://localhost:6274"))
+	stop()
+	fmt.Println(<-done)
+	// Output:
+	// allowed
+	// <nil>
+}

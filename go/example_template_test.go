@@ -97,3 +97,32 @@ func ExampleExemptParams() {
 	_ = c.Close()
 	// Output: reading /etc/hosts
 }
+
+type GitRef struct {
+	Ref string `json:"git-ref"`
+}
+
+func ExampleAddResourceTemplate_matching() {
+	s := fastmcp.New("repo")
+	fastmcp.AddResourceTemplate(s, "git://{git-ref}", func(_ context.Context, p GitRef) (string, error) {
+		return "ref " + p.Ref, nil
+	})
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, uri := range []string{"git://main", "git://main?depth=1#top", "git://café"} {
+		res, err := c.ReadResource(ctx, uri)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(res.Contents[0].Text)
+	}
+	_ = c.Close()
+	// Output:
+	// ref main
+	// ref main
+	// ref café
+}

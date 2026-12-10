@@ -22,6 +22,11 @@ A few other parts of the revision show up in this library:
 - A call that needs the user's input ends with an input-required result,
   and the client calls again with the answers. [Elicitation](elicitation.md)
   covers how a handler asks.
+- A client declares its capabilities with every request, and the server
+  must not ask it for input it did not declare. FastMCP refuses such a
+  round with the missing-capability error, code -32021;
+  `fastmcp.ClientCapabilities` returns what the client declared. See
+  [Clients that cannot answer](elicitation.md#clients-that-cannot-answer).
 - Results carry `ttlMs` and `cacheScope` hints, which
   `fastmcp.WithCache` sets; see [Running](running.md#caching-and-pagination).
 - The revision deprecates server logging, but clients still read log

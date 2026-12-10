@@ -168,9 +168,27 @@ bytes, and SHA-256 digest, so a client can check what it reads:
 }
 ```
 
+Both results carry `"resultType": "complete"` and the cache fields, as
+Python FastMCP's do. `skills.ListResult` and `skills.GetResult` send them
+even when you marshal one yourself, with Python's default `cacheScope` of
+`"private"` when none is set:
+
+```go
+func ExampleListResult_MarshalJSON() {
+	out, err := json.Marshal(skills.ListResult{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(string(out))
+	// Output: {"ttlMs":0,"cacheScope":"private","skills":[],"resultType":"complete"}
+}
+```
+
 The server also serves a `skill://<name>/_manifest` resource, which lists the
 files in the JSON that Python FastMCP's client reads. `Skill.Manifest`
-returns those bytes.
+returns those bytes. A resource you add later at one of a skill's URIs
+replaces that file, and the server logs a warning, as for any component
+registered twice.
 
 ## Read skills with the client
 
@@ -201,8 +219,9 @@ func ExampleClient_ListSkills() {
 
 `c.ReadSkill` reads every file of a skill and returns it as a
 `*skills.Skill`. It checks the entry's file count and total size against the
-limits before it reads any file, and fails when a file does not have the size
-and digest the entry promised:
+limits before it reads any file, stops as soon as a file it reads is larger
+than the entry promised, and fails when a file does not have the size and
+digest the entry promised:
 
 ```go
 func ExampleClient_ReadSkill() {
