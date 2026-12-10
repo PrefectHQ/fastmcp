@@ -83,14 +83,14 @@ class _ProxiedSkills:
     async def _listed(self) -> list[MCPSkill]:
         # skills/list asks for identities and entries separately; one backend
         # call per request answers both.
-        state = get_context()._request_state
+        state = get_context()._request_values
         key = f"_fastmcp_proxied_skills:{id(self._provider)}"
         if key not in state:
             state[key] = await self._list_backend()
         return state[key]
 
     async def _fetched(self, uri: str) -> MCPSkill | None:
-        state = get_context()._request_state
+        state = get_context()._request_values
         key = f"_fastmcp_proxied_skill:{id(self._provider)}:{uri}"
         if key not in state:
             state[key] = await self._get_backend(uri)
