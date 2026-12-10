@@ -20,9 +20,6 @@
 # scenario:check.
 
 server:
-  # 0.1.0 has no completion API, so the server answers completion/complete
-  # with method not found.
-  - completion-complete:completion-complete
   # A tool can ask for a sampling result with fastmcp.NeedInput, but 0.1.0
   # has no API that returns the client's sampling answer to the handler on
   # the retry.

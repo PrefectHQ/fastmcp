@@ -123,7 +123,8 @@ package. A subscriber holds a pending bit set (`toolsChanged`,
 reads one signal for many changes and their union, so it never lags and
 never loses which lists stayed the same. Every `Add*` function, `AddSkill`,
 and `unregister` publish after go-sdk has the change; `AddProvider`
-publishes every list. Workstream 7 subscribes to send list-changed
+publishes every list. Workstream 7 registers a synchronous listener
+(`changeBus.listen`, not a subscriber) that makes go-sdk send list-changed
 notifications; workstream 14 forwards a child's changes to its parent.
 
 ## Extensions
@@ -182,11 +183,15 @@ persists snapshots stores them as carefully as tokens.
 
 ## Completion
 
-`completionHandler` (`completion.go`) returns the handler `New` passes as
-`ServerOptions.CompletionHandler`. It returns nil now, which keeps
-`completions` out of the discover result. Completion (workstream 8) fills
-it in from its own file; the request still runs through the middleware
-chain.
+`completion/complete` is answered in `route` (`completion.go`), not by
+go-sdk's `CompletionHandler`. go-sdk advertises `completions` whenever its
+handler is set and reads the handler only when the server is built, so a
+completer added later could not turn the capability on. The server sets
+`caps.Completions` itself, when `WithCompletion` or the first `Complete`
+option is given, and without it the request goes on to go-sdk, which
+answers method not found. A reference to a prompt or template the server
+does not serve is refused with -32602 before any handler runs. The request
+runs through the middleware chain first.
 
 ## Modules
 

@@ -253,12 +253,14 @@ type resourceConfig struct {
 	tags                         []string
 	meta                         map[string]any
 	exempt                       []string
+	completers                   map[string]CompleteFunc
 }
 
 type promptConfig struct {
 	description, title string
 	tags               []string
 	meta               map[string]any
+	completers         map[string]CompleteFunc
 }
 
 func newToolConfig(opts []ToolOption) toolConfig {

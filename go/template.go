@@ -93,6 +93,7 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 			return res, true, err
 		},
 	}
+	s.addCompleters("resource template", uriTemplate, cfg.completers, tmpl.vars)
 	s.register("resource template", uriTemplate)
 	s.mu.Lock()
 	s.addRoute(route)

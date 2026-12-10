@@ -45,6 +45,11 @@ func AddPrompt[Args, Out any](s *Server, name string,
 	for i, f := range fields {
 		arguments[i] = &mcp.PromptArgument{Name: f.Name, Description: f.Description, Required: f.Required}
 	}
+	valid := make([]string, len(fields))
+	for i, f := range fields {
+		valid[i] = f.Name
+	}
+	s.addCompleters("prompt", name, cfg.completers, valid)
 	s.register("prompt", name)
 	// Deferred, so subscribers hear of the change once the SDK has it.
 	defer s.changed("prompt")

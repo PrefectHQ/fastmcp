@@ -170,6 +170,19 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   with `WithPageSize`. A provider can be added while the server is
   serving.
 - `New` panics when `WithPageSize` is given a negative size.
+- Dynamic registration and notifications: `RemoveTool`, `RemovePrompt`,
+  `RemoveResource`, and `RemoveResourceTemplate` on the server, which
+  report whether the component existed, and `NotifyToolsChanged`,
+  `NotifyPromptsChanged`, `NotifyResourcesChanged`, and
+  `NotifyResourceUpdated`, as Python FastMCP's `notify_*` methods. The
+  server sends list-changed notifications on its own when a component or
+  provider is added or removed, through the SDK's `subscriptions/listen`
+  streams, and advertises `resources.subscribe`.
+- Argument completion, as Python FastMCP's `@mcp.completion`:
+  `WithCompletion` for a server-wide `CompletionHandler`, and
+  `Complete(arg, fn)` as an option of `AddPrompt` and `AddResourceTemplate`
+  for one argument. A response holds at most 100 values, and the server
+  advertises the `completions` capability only when something completes.
 - `Snapshot`, `Detach`, `RequestSnapshot`, and `RequestSink`, which let
   work that runs after its request has ended, such as a background task,
   read the request's ID, headers, and client capabilities, and send its

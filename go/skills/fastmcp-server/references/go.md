@@ -127,6 +127,21 @@ serving. `AddSkill` panics after the first call of `Handler`, `Run`,
 `InMemory`, or `MCP`. `Skill.Files` returns an `iter.Seq2` of path and
 bytes in path order, not a map. Read `docs/skills.md`.
 
+## Completion, removal, and notifications
+
+`fastmcp.Complete("arg", fn)` is an option of `AddPrompt` and
+`AddResourceTemplate` that completes one argument; `fn` receives the typed
+value and the other chosen arguments and returns at most 100 candidates.
+`fastmcp.WithCompletion` sets a server-wide handler for the rest. The
+server advertises `completions` only when one exists, so `Complete` panics
+when it would add the capability after serving starts. `s.RemoveTool`,
+`RemovePrompt`, `RemoveResource`, and `RemoveResourceTemplate` remove what
+this package added, and the server sends list-changed on its own.
+`s.NotifyToolsChanged`, `NotifyPromptsChanged`, `NotifyResourcesChanged`,
+and `NotifyResourceUpdated(ctx, uri)` cover changes the server cannot see,
+such as a provider's upstream. Read `docs/prompts.md` and
+`docs/extending.md`.
+
 ## Storage
 
 Server-side state, such as OAuth registrations and tokens, goes in a

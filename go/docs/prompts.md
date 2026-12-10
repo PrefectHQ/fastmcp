@@ -182,6 +182,109 @@ func ExamplePromptResult() {
 }
 ```
 
+## Completion
+
+A client can ask the server to complete a prompt argument while the user
+types. `fastmcp.Complete` names an argument of the prompt's argument struct
+and gives a function that returns the candidates for what the user has
+typed so far. Filter by the value, so that the list narrows as the user
+types:
+
+```go
+type poemArgs struct {
+	Theme string `json:"theme"`
+}
+
+func writePoem(_ context.Context, a poemArgs) (string, error) { return "A poem about " + a.Theme, nil }
+
+var themes = []string{"nature", "night", "love", "adventure"}
+
+// themesStartingWith lists the themes that begin with value.
+func themesStartingWith(_ context.Context, value string, _ map[string]string) ([]string, error) {
+	var out []string
+	for _, theme := range themes {
+		if strings.HasPrefix(theme, value) {
+			out = append(out, theme)
+		}
+	}
+	return out, nil
+}
+```
+
+```go
+func ExampleComplete() {
+	s := fastmcp.New("poems")
+	fastmcp.AddPrompt(s, "write_poem", writePoem, fastmcp.Complete("theme", themesStartingWith))
+
+	c, err := client.Connect(context.Background(), s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	ref := &mcp.CompleteReference{Type: "ref/prompt", Name: "write_poem"}
+	res, err := c.Complete(context.Background(), ref, "theme", "n", nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.Completion.Values)
+	_ = c.Close()
+	// Output: [nature night]
+}
+```
+
+The function also receives the values of the other arguments that the user
+has already chosen, which is nil when there are none.
+
+A server that answers completion for many prompts in one place sets a
+server-wide handler with `fastmcp.WithCompletion`, as Python FastMCP's
+`@mcp.completion` does. The handler receives a `CompletionRequest` with the
+reference (a prompt, by name, or a resource template, by its URI), the
+argument name and value, and the resolved arguments, and returns a
+`Completion`, or nil for no candidates. It answers every request that no
+`Complete` option answers:
+
+```go
+func ExampleWithCompletion() {
+	s := fastmcp.New("poems", fastmcp.WithCompletion(func(_ context.Context, req *fastmcp.CompletionRequest) (*fastmcp.Completion, error) {
+		if req.Ref.Name == "write_poem" && req.Argument == "theme" {
+			values, _ := themesStartingWith(context.Background(), req.Value, nil)
+			return &fastmcp.Completion{Values: values}, nil
+		}
+		return nil, nil
+	}))
+	fastmcp.AddPrompt(s, "write_poem", writePoem)
+
+	c, err := client.Connect(context.Background(), s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	ref := &mcp.CompleteReference{Type: "ref/prompt", Name: "write_poem"}
+	res, err := c.Complete(context.Background(), ref, "theme", "a", nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.Completion.Values)
+	_ = c.Close()
+	// Output: [adventure]
+}
+```
+
+A response holds at most 100 values. When a function returns more, the
+server sends the first 100, sets `total` to the number returned, and sets
+`hasMore`. A handler that fetched only part of a larger set returns a
+`Completion` with its own `Total` and `HasMore`.
+
+A server advertises the `completions` capability only when it has a handler
+or a `Complete` option, which is why `Complete` panics when it would add
+the capability after the server has started serving. A request that names a prompt
+or template the server does not serve is refused with a -32602 error, as
+the specification advises, before any handler runs, so a handler cannot be
+used to probe for components. Python FastMCP answers such a request with an
+empty list. A panic in a function or handler is sent to the client as an
+error and logged, as a panic in a tool is. Completion runs inside the
+server's middleware chain, and it is not filtered by a prompt's
+visibility, so a function that computes candidates a caller should not see
+checks the caller itself.
+
 ## Options
 
 `fastmcp.Description`, `fastmcp.Title`, `fastmcp.Tags`, and `fastmcp.Meta`

@@ -9,7 +9,6 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
 	"github.com/prefectlabs/fastmcp-go/client"
 )
 
@@ -214,7 +213,7 @@ func ExampleClient_Complete() {
 
 func ExampleErrSubscribeUnsupported() {
 	ctx := context.Background()
-	c, err := client.Connect(ctx, fastmcp.New("notes").InMemory())
+	c, err := client.Connect(ctx, withoutSubscriptions())
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -328,7 +328,10 @@ func addPrompts(s *fastmcp.Server) {
 			return fmt.Sprintf("Prompt with arguments: arg1='%s', arg2='%s'", a.Arg1, a.Arg2), nil
 		},
 		fastmcp.Title("Prompt With Arguments"),
-		fastmcp.Description("A prompt with required arguments"))
+		fastmcp.Description("A prompt with required arguments"),
+		fastmcp.Complete("arg1", func(_ context.Context, value string, _ map[string]string) ([]string, error) {
+			return []string{value + "-one", value + "-two"}, nil
+		}))
 	fastmcp.AddPrompt(s, "test_prompt_with_embedded_resource",
 		func(_ context.Context, a embedArgs) ([]*mcp.PromptMessage, error) {
 			return []*mcp.PromptMessage{
