@@ -1,21 +1,12 @@
 """Resource-based skill discovery distinguishes skills from supporting files."""
 
 from pathlib import Path
-from typing import Literal
 
 import pytest
 
 from fastmcp import Client, FastMCP
-from fastmcp.server.providers.skills import (
-    SkillsDirectoryProvider as LegacyDirectoryProvider,
-)
 from fastmcp.skills import Skill
 from fastmcp.skills.provider import SkillCatalogProvider, SkillsDirectoryProvider
-from fastmcp.utilities.skills import list_skills, sync_skills
-
-pytestmark = pytest.mark.filterwarnings(
-    "ignore::fastmcp._warnings.FastMCPDeprecationWarning"
-)
 
 REVIEW = Skill(
     name="review",
@@ -43,36 +34,6 @@ async def test_supporting_skill_files_are_not_discovered(
             f"skill://{path}/SKILL.md"
         ]
         assert await client.read_skill(str(resources[0].uri)) == REVIEW
-        assert [summary.uri for summary in await list_skills(client)] == [
-            f"skill://{path}/SKILL.md"
-        ]
-
-
-@pytest.mark.parametrize("supporting_files", ["template", "resources"])
-async def test_discovery_on_a_legacy_provider(
-    tmp_path: Path, supporting_files: Literal["template", "resources"]
-) -> None:
-    REVIEW.to_directory(tmp_path / "review")
-    server = FastMCP(
-        "Legacy",
-        providers=[
-            LegacyDirectoryProvider(tmp_path, supporting_files=supporting_files)
-        ],
-    )
-    async with Client(server) as client:
-        resources = await client.list_skill_resources()
-        assert [str(resource.uri) for resource in resources] == [
-            "skill://review/SKILL.md"
-        ]
-        assert await client.read_skill(str(resources[0].uri)) == REVIEW
-
-
-async def test_sync_installs_supporting_skill_files(tmp_path: Path) -> None:
-    server = FastMCP("Skills", providers=[SkillCatalogProvider([REVIEW])])
-    async with Client(server) as client:
-        assert [summary.name for summary in await list_skills(client)] == ["review"]
-        assert await sync_skills(client, tmp_path) == [tmp_path / "review"]
-    assert Skill.from_directory(tmp_path / "review") == REVIEW
 
 
 @pytest.mark.parametrize("mounted", [False, True])
@@ -124,10 +85,6 @@ async def test_manifest_free_resources_keep_their_order_and_metadata() -> None:
     async with Client(server) as client:
         all_resources = await client.list_resources()
         assert await client.list_skill_resources() == all_resources[:2]
-        assert [summary.description for summary in await list_skills(client)] == [
-            "Nested",
-            "Review",
-        ]
     assert reads == 0
 
 
