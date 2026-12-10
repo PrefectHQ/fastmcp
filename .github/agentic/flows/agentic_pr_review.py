@@ -21,8 +21,11 @@ The agent plan and App come from `fastmcp_triage_config.pr_review`
 
 from __future__ import annotations
 
+import http.client
 import re
 import tempfile
+import time
+import urllib.error
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -116,6 +119,35 @@ def writer(github: GitHub, login: str) -> bool:
         return can_write(github.request, login)
     except (OSError, ValueError):
         return False
+
+
+def transient(error: Exception) -> bool:
+    """A GitHub failure worth trying again: a server error or a lost connection."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    # A dropped connection (RemoteDisconnected, resets, timeouts) is an OSError or
+    # an http.client.HTTPException.
+    return isinstance(error, (OSError, http.client.HTTPException))
+
+
+def with_retries(
+    publish: Callable[[], dict],
+    delays: tuple[float, ...] = (5, 15, 40),
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """Publish, retrying GitHub server errors (#7217 and #7218 lost reviews to a 500).
+
+    `post_review` adopts a review GitHub accepted but whose response was lost, so
+    trying again never posts it twice.
+    """
+    for delay in delays:
+        try:
+            return publish()
+        except (OSError, http.client.HTTPException) as error:
+            if not transient(error):
+                raise
+            sleep(delay)
+    return publish()
 
 
 def latest_review(github: GitHub, number: int, reviewer: str) -> dict | None:
@@ -274,14 +306,16 @@ def pr_review(number: int, catch_up: bool = False) -> dict:
             )
             guard: Callable[[], None] = lambda: None  # noqa: E731
             try:
-                receipt = post_review(
-                    github,
-                    number,
-                    head,
-                    base,
-                    reviewer,
-                    review_text(number, head, base, result),
-                    guard,
+                receipt = with_retries(
+                    lambda: post_review(
+                        github,
+                        number,
+                        head,
+                        base,
+                        reviewer,
+                        review_text(number, head, base, result),
+                        guard,
+                    )
                 )
             except EvidenceChanged as error:
                 # A new head gets its own run from its synchronize event.

@@ -116,6 +116,50 @@ def test_a_failed_write_access_lookup_counts_as_no_access():
     assert pr_review.writer(Broken(), "someone") is False
 
 
+def test_a_review_that_github_fails_to_accept_is_posted_again():
+    import urllib.error
+
+    calls = []
+
+    def publish():
+        calls.append(1)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError("u", 500, "Internal Server Error", {}, None)
+        return {"review_id": 1}
+
+    assert pr_review.with_retries(publish, sleep=lambda _: None) == {"review_id": 1}
+    assert len(calls) == 3
+
+
+def test_a_dropped_connection_while_posting_is_retried():
+    import http.client
+
+    calls = []
+
+    def publish():
+        calls.append(1)
+        if len(calls) == 1:
+            raise http.client.RemoteDisconnected("closed without response")
+        return {"review_id": 1}
+
+    assert pr_review.with_retries(publish, sleep=lambda _: None) == {"review_id": 1}
+    assert len(calls) == 2
+
+
+def test_a_rejected_review_is_not_retried():
+    import urllib.error
+
+    calls = []
+
+    def publish():
+        calls.append(1)
+        raise urllib.error.HTTPError("u", 422, "Unprocessable", {}, None)
+
+    with pytest.raises(urllib.error.HTTPError):
+        pr_review.with_retries(publish, sleep=lambda _: None)
+    assert len(calls) == 1
+
+
 def test_backports_are_judged_by_mains_skills():
     assert pr_review.skills_revision(pr()) == BASE
     backport = pr(base={"sha": BASE, "ref": "release/3.x"})
