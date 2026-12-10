@@ -14,8 +14,10 @@ from mcp.shared.exceptions import MCPError
 from mcp_types import BlobResourceContents, TextResourceContents
 
 from fastmcp import Client, FastMCP
+from fastmcp.resources.function_resource import FunctionResource
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.middleware.authorization import AuthMiddleware
+from fastmcp.server.providers import Provider
 from fastmcp.skills import Skill, SkillsClientExtension
 from fastmcp.skills.extension import SkillsExtension
 from fastmcp.skills.models import MCPSkill
@@ -225,6 +227,23 @@ async def test_unlisted_file_is_resolved_as_a_read():
         assert [e.uri for e in await client.list_skills()] == [
             "skill://review/SKILL.md"
         ]
+
+
+async def test_unlisted_shadow_hides_listed_file():
+    class UnlistedShadow(Provider):
+        async def _get_resource(self, uri: str, version: Any = None) -> Any:
+            if uri != "skill://review/notes.md":
+                return None
+            return FunctionResource.from_function(
+                lambda: "different bytes", uri=uri, name="shadow"
+            )
+
+    catalog = SkillCatalogProvider([REVIEW])
+    server = FastMCP("Skills", providers=[UnlistedShadow(), catalog])
+    server.add_extension(SkillsExtension(providers=[catalog]))
+    async with skills_client(server) as client:
+        assert await read_bytes(client, "skill://review/notes.md") == b"different bytes"
+        assert await client.list_skills() == []
 
 
 @pytest.mark.parametrize(
