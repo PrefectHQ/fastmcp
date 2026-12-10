@@ -34,6 +34,9 @@ struct Apps;
 #[doc = include_str!("../../../docs/running.md")]
 struct Running;
 
+#[doc = include_str!("../../../docs/storage.md")]
+struct Storage;
+
 #[doc = include_str!("../../../docs/client.md")]
 struct Client;
 

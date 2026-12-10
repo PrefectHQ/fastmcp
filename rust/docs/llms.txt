@@ -14,6 +14,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Context](context.md): Log to the client, report progress, read the request's ID, share values within a request, and notice when the client cancels.
 - [Elicitation](elicitation.md): Ask the user for input in the middle of a tool call, and keep values between rounds.
 - [Apps](apps.md): Link a tool to an HTML page that an MCP Apps host shows alongside the tool's result.
+- [Storage](storage.md): Keep server state in a key-value store, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP writes.
 - [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own axum application.
 
 ## Clients and testing

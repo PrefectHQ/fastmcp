@@ -36,6 +36,8 @@ http-client = [
     "rmcp/transport-streamable-http-client-reqwest",
     "rmcp/reqwest",
 ]
+# store::testing, the checks every key-value store passes.
+testing = []
 
 [dependencies]
 fastmcp-rs-macros = { workspace = true, optional = true }
@@ -67,6 +69,11 @@ http-body-util = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The store crates depend on this one; they are here for the examples in
+# docs/storage.md.  A path alone keeps them out of the published manifest.
+fastmcp-rs-store-encrypted = { path = "../fastmcp-rs-store-encrypted" }
+fastmcp-rs-store-file = { path = "../fastmcp-rs-store-file" }
+fastmcp-rs-store-redis = { path = "../fastmcp-rs-store-redis" }
 rstest.workspace = true
 insta.workspace = true
 tower.workspace = true

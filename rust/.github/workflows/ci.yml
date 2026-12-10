@@ -126,6 +126,20 @@ jobs:
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
+    # The Redis store's tests run against this Redis.  The test job's Linux
+    # leg starts one with docker through scripts/with-redis.sh instead,
+    # because a matrix job that also runs on macOS and Windows cannot have
+    # a service container.
+    services:
+      redis:
+        image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 1s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,6 +148,8 @@ jobs:
         with:
           tools: just@${{ env.JUST_VERSION }},cargo-nextest@${{ env.NEXTEST_VERSION }},cargo-llvm-cov@${{ env.LLVM_COV_VERSION }}
       - run: just cov
+        env:
+          FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
 
   spell:
     name: Spelling
@@ -184,12 +200,26 @@ jobs:
           node-version: 24
       - run: just conformance
 
-  # Needs uv, which installs the Python FastMCP version pinned in
-  # interop/skills_python.py.
+  # Needs uv, which installs the Python FastMCP versions pinned in
+  # interop/skills_python.py and interop/store_python.py.
   interop:
-    name: Python skills interop
+    name: Python interop
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The Redis store's tests run against this Redis.  The test job's Linux
+    # leg starts one with docker through scripts/with-redis.sh instead,
+    # because a matrix job that also runs on macOS and Windows cannot have
+    # a service container.
+    services:
+      redis:
+        image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 1s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -202,8 +232,10 @@ jobs:
           version: 0.13.5
           # The script pins its dependencies inline, so its contents key the
           # uv cache; the default globs match no file in this repository.
-          cache-dependency-glob: interop/skills_python.py
+          cache-dependency-glob: interop/*_python.py
       - run: just interop
+        env:
+          FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
 
   # Branch protection requires only this job, so adding or renaming a job
   # above does not mean editing the repository settings.

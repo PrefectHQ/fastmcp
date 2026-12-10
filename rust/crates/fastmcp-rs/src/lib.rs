@@ -48,6 +48,8 @@
 //!   shares, for adding components while it serves.
 //! - [`extension`]: server extensions, which add capabilities, request
 //!   methods, a `tools/call` interceptor, and a lifespan.
+//! - [`store`]: the key-value store a server keeps its own state in, and
+//!   an in-memory implementation.
 //! - [`elicitation`]: asking the user for input in the middle of a tool
 //!   call.
 //! - [`apps`]: the identifiers for MCP Apps pages.
@@ -64,6 +66,7 @@
 //! | `client` | yes | `client::Client`, in memory and over a subprocess's stdio |
 //! | `http-server` | yes | `FastMCP::run`, `FastMCP::run_http`, `FastMCP::serve_http`, `FastMCP::http_service`, `Context::http_headers`, and `Context::all_http_headers` |
 //! | `http-client` | no | URL targets for the client, over reqwest with rustls |
+//! | `testing` | no | `store::testing`, the checks every key-value store passes |
 //!
 //! # Protocol
 //!
@@ -100,6 +103,7 @@ pub mod prompts;
 pub mod resources;
 mod server;
 pub mod skills;
+pub mod store;
 pub mod tools;
 pub mod transport;
 
