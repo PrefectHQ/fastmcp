@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -8,16 +7,25 @@ import flows.agentic_digest as digest
 from flows.agentic_stack_plans import OUTPUTS, STANDALONE_ROLES, Digest
 
 
-def test_digest_plan_reads_the_config_key():
-    flow_id, version_id = uuid4(), uuid4()
-    plan = digest.digest_plan(
-        {"digest": {"flow_id": str(flow_id), "version_id": str(version_id)}}
-    )
-    assert plan is not None
-    assert (plan.flow_id, plan.version_id) == (flow_id, version_id)
-    assert digest.digest_plan({}) is None
-    assert digest.digest_plan({"digest": "nope"}) is None
-    assert digest.digest_plan(None) is None
+@pytest.mark.parametrize(
+    ("decision", "posted"),
+    [
+        ({"post": True, "text": "Review #1", "why": "it waits"}, ["Review #1"]),
+        ({"post": True, "text": "  ", "why": "nothing to say"}, []),
+        ({"post": False, "text": "", "why": "quiet day"}, []),
+    ],
+)
+def test_deliver_posts_only_what_the_agent_wrote(monkeypatch, decision, posted):
+    sent = []
+    monkeypatch.setattr(digest, "post", sent.append)
+    delivery = digest.deliver(decision)["delivery"]
+    assert sent == posted
+    assert delivery == {"posted": bool(posted), "why": decision["why"]}
+
+
+def test_deliver_refuses_a_decision_outside_the_schema():
+    with pytest.raises(ValidationError):
+        digest.deliver({"post": True, "text": "x"})
 
 
 def test_waiting_reads_the_triage_queue_and_drops_pull_requests():

@@ -224,6 +224,9 @@ OUTPUTS = {
 }
 # Roles that run outside an intake and need no repository checkout.
 STANDALONE_ROLES = frozenset({"digest", "audit", "pr_review"})
+# Roles whose agent node runs inside a scheduled code-node plan
+# (agentic_code_nodes.py) rather than a plan file of its own.
+CODE_PLAN_ROLES = frozenset({"digest", "audit"})
 # The model each role runs on, by its entry in stack-models.json.
 MODEL_ROLES = {
     "assess": "triage",
@@ -619,5 +622,7 @@ if __name__ == "__main__":
     arguments = parser.parse_args()
     directory = Path(__file__).resolve().parents[1] / "workflows"
     for role, plan in build_plans(directory, arguments.tier).items():
+        if role in CODE_PLAN_ROLES:
+            continue
         name = f"fastmcp-stack-{role}{plan_suffix(arguments.tier)}.plan.json"
         (directory / name).write_text(json.dumps(plan, indent=2) + "\n")
