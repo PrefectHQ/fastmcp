@@ -57,7 +57,7 @@ func TestToolErrorsReadTheSameOnEveryTransport(t *testing.T) {
 
 				_, err := c.CallTool(t.Context(), tt.tool, nil)
 
-				toolErr, ok := errors.AsType[*client.ToolError](err)
+				toolErr, ok := errors.AsType[*client.ToolCallError](err)
 				if !ok || toolErr.Message != tt.want {
 					t.Fatalf("got %v, want a tool error %q", err, tt.want)
 				}

@@ -19,12 +19,13 @@ request it is handling into that context, and these functions read it:
 | `fastmcp.Logger(ctx)` | Returns a `*slog.Logger` whose records go to the client. |
 | `fastmcp.Progress(ctx, progress, total, message)` | Sends a progress notification. |
 | `fastmcp.RequestID(ctx)` | Returns the JSON-RPC ID of the request. |
-| `fastmcp.Headers(ctx)` | Returns the HTTP headers of the request. |
+| `fastmcp.Headers(ctx)` | Returns a copy of the HTTP headers of the request, without credentials. |
+| `fastmcp.AllHeaders(ctx)` | Returns a copy of every HTTP header of the request, credentials included. |
 | `fastmcp.SetState` and `fastmcp.State` | Keep values between the rounds of a call that asks for input. [Elicitation](elicitation.md) covers them. |
 
 Outside a request, as in a unit test that calls a handler function
 directly, each function does nothing: `Logger` discards every record,
-`Progress` sends nothing, `RequestID` returns `""`, `Headers` returns nil,
+`Progress` sends nothing, `RequestID` returns `""`, `Headers` and `AllHeaders` return nil,
 and `State` finds nothing. A handler can call them unconditionally.
 
 ## Logging
@@ -204,6 +205,52 @@ func ExampleHeaders() {
 	fmt.Println(client.CallToolAs[string](ctx, c, "tenant", nil))
 	_ = c.Close()
 	// Output: tenant acme <nil>
+}
+```
+
+`Headers` leaves out what is unsafe to pass on to another service, so a
+handler that forwards `Headers(ctx)` to a downstream call does not leak the
+caller's credentials: `Authorization`, `Cookie`, `Proxy-Authorization`, the
+other proxy and hop-by-hop headers (`Connection`, `Transfer-Encoding`,
+`Upgrade`, `Te`, `Keep-Alive`, `Expect`, `Proxy-Authenticate`,
+`Proxy-Connection`), and `Host`, `Content-Length`, `Content-Type`,
+`Accept`, and `Mcp-Session-Id`. These are the headers Python FastMCP's
+`get_http_headers` removes by default. `AllHeaders` returns all of them,
+for a handler that has to read a credential. Both return copies, so
+changing the result does not change the request. This example sends a
+bearer token from the client:
+
+```go
+// bearerToken adds an Authorization header to every request a client sends.
+type bearerToken struct{ token string }
+
+func (h bearerToken) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+h.token)
+	return http.DefaultTransport.RoundTrip(req)
+}
+```
+
+```go
+func ExampleAllHeaders() {
+	s := fastmcp.New("contacts")
+	fastmcp.AddTool(s, "credential", func(ctx context.Context, _ struct{}) (string, error) {
+		return fmt.Sprintf("Headers: %q, AllHeaders: %q",
+			fastmcp.Headers(ctx).Get("Authorization"), fastmcp.AllHeaders(ctx).Get("Authorization")), nil
+	})
+	web := httptest.NewServer(s.Handler())
+	defer web.Close()
+
+	ctx := context.Background()
+	httpClient := &http.Client{Transport: bearerToken{token: "s3cret"}}
+	c, err := client.Connect(ctx, client.HTTP(web.URL, client.WithHTTPClient(httpClient)))
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(client.CallToolAs[string](ctx, c, "credential", nil))
+	_ = c.Close()
+	// Output: Headers: "", AllHeaders: "Bearer s3cret" <nil>
 }
 ```
 

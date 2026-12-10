@@ -41,7 +41,9 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   masked error, and the server logs it with its stack, so one bad request
   does not end the process.
 - Request context: `Logger`, `Progress`, `RequestID`, `Headers`, and
-  `ClientCapabilities`.
+  `ClientCapabilities`. `Headers` returns a copy without `Authorization`,
+  `Cookie`, `Proxy-Authorization`, and the other credential and hop-by-hop
+  headers that Python FastMCP's `get_http_headers` removes.
 - Elicitation by input-required result with `fastmcp.Elicit` and
   `fastmcp.NeedInput`, with round state that `SetState` and `State` carry
   between rounds, sealed with a key from `WithStateKey` or
@@ -49,17 +51,49 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   than 32 bytes, an empty one included. The server refuses to send an input
   request that needs a client capability the client did not declare, with
   the protocol's missing-capability error (-32021), and refuses
-  `NeedInput` with no requests.
-- MCP Apps, low level: `fastmcp.UI` and `fastmcp.MIMETypeApp`.
+  `NeedInput` with no requests. An elicitation request in URL mode needs the
+  client's `elicitation.url`, and one in form mode needs `elicitation.form`
+  or an empty `elicitation` object, as the spec requires.
+- MCP Apps, low level: `fastmcp.UI` and `fastmcp.MIMETypeApp`. A resource or
+  template at a `ui://` URI is served as `text/html;profile=mcp-app` unless
+  `MIMEType` says otherwise.
 - `Server.Run` over stdio or Streamable HTTP, chosen by option or by the
   `FASTMCP_TRANSPORT`, `FASTMCP_HOST`, `FASTMCP_PORT`, and
   `FASTMCP_STREAMABLE_HTTP_PATH` environment variables, and
-  `Server.Handler` for an existing mux. HTTP is stateless and refuses
-  cross-origin browser requests except from the origins
-  `TrustedOrigins` names; `WithHandlerOptions` passes it to `Run`. `Run`
+  `Server.Handler` for an existing mux. HTTP is stateless. `WithHandlerOptions`
+  passes handler options to `Run`. `Run`
   does not return while a handler still runs. Over stdio, when the client
   closes its end, `Run` first answers every request it read before then,
   which the Go SDK alone does not.
+- Host and Origin checks on HTTP, with the rules of Python FastMCP and
+  fastmcp-rs, so a web page cannot reach a local server through DNS
+  rebinding. The address each connection arrived at decides, so a server
+  bound to `0.0.0.0` still checks the connections that arrive on loopback.
+  `AllowedHosts`, `AllowedOrigins`, and `HostOriginProtection` configure
+  them, with `*` patterns for hosts and origins. `Run` also reads
+  `FASTMCP_HTTP_ALLOWED_HOSTS` and `FASTMCP_HTTP_ALLOWED_ORIGINS` as JSON
+  arrays of strings and `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` as `true`,
+  `false`, or `auto`, and returns an error for a value it cannot read. A
+  request whose Host is not allowed gets 421, and one whose Origin is not
+  allowed gets 403. Python's rules let a loopback origin reach a loopback
+  server on any port, so a page served from `http://localhost:6274` needs
+  no listing, unlike with the removed `TrustedOrigins`. Where Python skips
+  the Origin check, on a connection that is not loopback with no list, this
+  server follows the spec's requirement to validate Origin on every
+  connection: an Origin must have the same host and port as the Host header,
+  or the request gets 403. `HostOriginProtection(false)` turns every check
+  off. Behind a proxy that terminates TLS, list your own https origin with
+  `AllowedOrigins`.
+- The `mcpheader` struct tag, which sets `x-mcp-header` on a tool argument
+  so that Streamable HTTP clients send it in an `Mcp-Param-*` header and the
+  server validates that header. It refuses a property that is not a string,
+  integer, or boolean, a name that is not an HTTP field name, a name
+  another property repeats, and a property inside a slice or map.
+- `AllHeaders`, which returns every header of the request, credentials
+  included.
+- `ToolCallError`, which `Client.CallTool` and `CallToolAs` return for a
+  result with `isError` set. Its `Message` joins every text block, one per
+  line.
 - The `client` package: `client.Connect` over memory, a command's stdio, or
   Streamable HTTP; every list, read, and get method; `CallToolAs`; the
   skills methods; and handlers for elicitation, logging, and progress. The

@@ -33,6 +33,11 @@ func tools(t *testing.T) *client.Client {
 	addTool(s, "empty", returns(&mcp.CallToolResult{}))
 	addTool(s, "fails", returns(&mcp.CallToolResult{IsError: true, Content: text("query must not be empty")}))
 	addTool(s, "fails-image", returns(&mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.ImageContent{Data: []byte{1}, MIMEType: "image/png"}}}))
+	addTool(s, "fails-twice", returns(&mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "first problem"}, &mcp.TextContent{Text: "second problem"}}}))
+	addTool(s, "fails-mixed", returns(&mcp.CallToolResult{IsError: true, Content: []mcp.Content{
+		&mcp.ImageContent{Data: []byte{1}, MIMEType: "image/png"}, &mcp.TextContent{Text: "after the image"},
+		&mcp.TextContent{Text: "and more"},
+	}}))
 	addTool(s, "echo", func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return &mcp.CallToolResult{Content: text(string(req.Params.Arguments))}, nil
 	})
@@ -83,6 +88,8 @@ func TestCallToolReturnsAToolErrorWhenIsErrorIsSet(t *testing.T) {
 		want string
 	}{
 		{"fails", "query must not be empty"},
+		{"fails-twice", "first problem\nsecond problem"},
+		{"fails-mixed", "after the image\nand more"},
 		{"fails-image", `tool "fails-image" returned an error`},
 	}
 	for _, tc := range cases {
@@ -91,7 +98,7 @@ func TestCallToolReturnsAToolErrorWhenIsErrorIsSet(t *testing.T) {
 
 			_, err := tools(t).CallTool(t.Context(), tc.tool, nil)
 
-			var toolErr *client.ToolError
+			var toolErr *client.ToolCallError
 			if !errors.As(err, &toolErr) || toolErr.Error() != tc.want || toolErr.Tool != tc.tool || !toolErr.Result.IsError {
 				t.Fatalf("got %v", err)
 			}

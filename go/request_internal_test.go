@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -356,9 +357,82 @@ func TestInputRequestToAClientThatDeclaredNothing(t *testing.T) {
 	}
 }
 
+func TestNeedInputRefusesANilRequest(t *testing.T) {
+	t.Parallel()
+	cases := map[string]mcp.InputRequest{
+		"nil interface": nil,
+		"typed nil":     (*mcp.ElicitParams)(nil),
+	}
+	for name, nilRequest := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRequest(t, New("s"), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}})
+
+			_, _, err := r.finish(NeedInput(mcp.InputRequestMap{"a": nilRequest}))
+
+			rpcErr, ok := errors.AsType[*jsonrpc.Error](err)
+			if !ok || rpcErr.Code != jsonrpc.CodeInternalError || !strings.Contains(rpcErr.Message, `input request "a" is nil`) {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
+
 func TestNeedInputMessage(t *testing.T) {
 	t.Parallel()
 	if got := NeedInput(ask("a")).Error(); got != "fastmcp: the handler needs 1 inputs from the client" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestElicitationModeNeedsItsCapability(t *testing.T) {
+	t.Parallel()
+	form := &mcp.ElicitParams{Mode: "form", Message: "m"}
+	unmarked := &mcp.ElicitParams{Message: "m"}
+	url := &mcp.ElicitParams{Mode: "url", Message: "m", URL: "https://example.com", ElicitationID: "e"}
+	inferredURL := &mcp.ElicitParams{Message: "m", URL: "https://example.com", ElicitationID: "e"}
+	formOnly := &mcp.ElicitationCapabilities{Form: &mcp.FormElicitationCapabilities{}}
+	urlOnly := &mcp.ElicitationCapabilities{URL: &mcp.URLElicitationCapabilities{}}
+	both := &mcp.ElicitationCapabilities{Form: &mcp.FormElicitationCapabilities{}, URL: &mcp.URLElicitationCapabilities{}}
+	cases := map[string]struct {
+		declared *mcp.ElicitationCapabilities
+		ask      mcp.InputRequest
+		wantData string // empty means the request may go out
+	}{
+		"form to an empty elicitation object": {&mcp.ElicitationCapabilities{}, form, ""},
+		"unmarked to an empty object":         {&mcp.ElicitationCapabilities{}, unmarked, ""},
+		"url to an empty elicitation object":  {&mcp.ElicitationCapabilities{}, url, `{"requiredCapabilities":{"elicitation":{"url":{}}}}`},
+		"form to form":                        {formOnly, form, ""},
+		"unmarked to form":                    {formOnly, unmarked, ""},
+		"url to form only":                    {formOnly, url, `{"requiredCapabilities":{"elicitation":{"url":{}}}}`},
+		"form to url only":                    {urlOnly, form, `{"requiredCapabilities":{"elicitation":{"form":{}}}}`},
+		"unmarked to url only":                {urlOnly, unmarked, `{"requiredCapabilities":{"elicitation":{"form":{}}}}`},
+		"url to url":                          {urlOnly, url, ""},
+		"url inferred from its fields":        {urlOnly, inferredURL, ""},
+		"inferred url to form only":           {formOnly, inferredURL, `{"requiredCapabilities":{"elicitation":{"url":{}}}}`},
+		"form to both":                        {both, form, ""},
+		"url to both":                         {both, url, ""},
+		"form to no elicitation":              {nil, form, `{"requiredCapabilities":{"elicitation":{}}}`},
+		"url to no elicitation":               {nil, url, `{"requiredCapabilities":{"elicitation":{"url":{}}}}`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRequest(t, New("s"), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}})
+			r.caps = &mcp.ClientCapabilities{Elicitation: tc.declared}
+
+			err := r.checkCapabilities(mcp.InputRequestMap{"a": tc.ask})
+
+			if tc.wantData == "" {
+				if err != nil {
+					t.Fatalf("got %v", err)
+				}
+				return
+			}
+			rpcErr, ok := errors.AsType[*jsonrpc.Error](err)
+			if !ok || rpcErr.Code != mcp.CodeMissingRequiredClientCapabilities || string(rpcErr.Data) != tc.wantData {
+				t.Fatalf("got %v, data %s", err, rpcErr.Data)
+			}
+		})
 	}
 }

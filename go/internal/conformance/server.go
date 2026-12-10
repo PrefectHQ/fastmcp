@@ -44,6 +44,7 @@ func New(opts ...fastmcp.ServerOption) *fastmcp.Server {
 	addCapabilityTools(s)
 	addResources(s)
 	addPrompts(s)
+	addSkills(s)
 	return s
 }
 

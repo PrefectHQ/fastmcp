@@ -172,6 +172,14 @@ These environment variables select HTTP instead:
 | `FASTMCP_HOST` | The address HTTP listens on | `127.0.0.1` |
 | `FASTMCP_PORT` | The port HTTP listens on | `8000` |
 | `FASTMCP_STREAMABLE_HTTP_PATH` | The MCP endpoint | `/mcp` |
+| `FASTMCP_HTTP_ALLOWED_HOSTS` | A JSON array of hosts to allow besides the loopback names and the bind host | none |
+| `FASTMCP_HTTP_ALLOWED_ORIGINS` | A JSON array of browser origins to allow besides the server's own | none |
+| `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto`, in any case | `auto`: the checks above |
+
+An empty variable counts as unset. A value that does not parse, such as
+`FASTMCP_HTTP_ALLOWED_HOSTS=example.com` without the JSON brackets, is an
+error that `Run` returns before it serves anything. The last three
+variables are the `Host` and `Origin` checks that [HTTP](#http) describes.
 
 So the same binary serves HTTP when you start it like this:
 
@@ -219,15 +227,44 @@ the server as a subprocess and talks to it over stdio. The MCP Inspector
 2.18.0 speaks only the 2025 revisions, so this server refuses it over both
 transports; [Protocol](protocol.md) explains the refusal.
 
-The handler refuses two kinds of request that a web page in a browser can
-send. It refuses cross-origin browser requests, and it refuses a request
-that reaches a loopback address with a `Host` header that is not a loopback
-name, which is what a DNS rebinding attack sends.
+The handler checks the `Host` and `Origin` headers, with the rules of
+Python FastMCP, so that a web page in a browser cannot reach a local server
+through DNS rebinding. A request whose `Host` is not allowed gets 421
+Misdirected Request, and one whose `Origin` is not allowed gets 403.
 
-A client that runs in a web page served from another origin, such as
-`http://localhost:6274`, is cross-origin too. `fastmcp.TrustedOrigins`
-lets the origins you name through, and `fastmcp.WithHandlerOptions` passes
-it to the handler `Run` builds:
+- The names `localhost`, `127.0.0.1`, and `::1`, and the address a
+  connection arrived at, are always allowed hosts. A port in the header is
+  ignored.
+- The address of each connection decides, not the address the server
+  binds. A server bound to `0.0.0.0` still checks the connections that
+  arrive on a loopback address, which is how DNS rebinding reaches it. The
+  `Host` check runs for those connections and when you give a list of
+  hosts. For a connection on any other address with no list, it is off,
+  and `Run` logs a warning when the server binds such an address.
+- A browser request from the server's own origin passes, and so does one
+  from a loopback origin to a loopback host. Any other origin has to be in
+  the list.
+- The spec says a server must validate `Origin` on every connection, which
+  Python FastMCP does not do on a non-loopback bind. This server does:
+  when no origins are listed, a request with an `Origin` header must have
+  an Origin whose host and port equal its `Host`, and gets 403 otherwise.
+  Requests without an `Origin` pass. Only `HostOriginProtection(false)`
+  turns this off too.
+- The server sees the scheme of its own connection. Behind a proxy that
+  terminates TLS, a page at `https://mcp.example.com` sends an `Origin`
+  that says `https`, so list your own origin, `AllowedOrigins("https://mcp.example.com")`.
+
+`fastmcp.AllowedHosts` and `fastmcp.AllowedOrigins` add to what is allowed.
+Both take patterns, where `*` matches any run of characters, so
+`*.example.com` allows every subdomain. An origin pattern without a port
+means the scheme's default port, and `http://localhost:*` allows any port.
+Giving a list, even an empty one, turns the full checks on.
+`fastmcp.HostOriginProtection` turns them on for every request with `true`,
+or off with `false`. Off leaves the server open to DNS rebinding, so use it
+only behind a proxy that makes the same checks.
+`fastmcp.WithHandlerOptions` passes these options to the handler `Run`
+builds. A web page at `https://app.example.com`, for example, needs its
+origin listed:
 
 ```go
 func ExampleWithHandlerOptions() {
@@ -240,10 +277,10 @@ func ExampleWithHandlerOptions() {
 	done := make(chan error, 1)
 	go func() {
 		done <- s.Run(ctx, fastmcp.WithListener(ln),
-			fastmcp.WithHandlerOptions(fastmcp.TrustedOrigins("http://localhost:6274")))
+			fastmcp.WithHandlerOptions(fastmcp.AllowedOrigins("https://app.example.com")))
 	}()
 
-	fmt.Println(originStatus("http://"+ln.Addr().String()+"/mcp", "http://localhost:6274"))
+	fmt.Println(originStatus("http://"+ln.Addr().String()+"/mcp", "https://app.example.com"))
 	stop()
 	fmt.Println(<-done)
 	// Output:
@@ -371,8 +408,11 @@ func ExampleShutdownTimeout() {
 ### Inside your own HTTP server
 
 When the server is one part of a larger program, mount `Handler` on your
-own mux instead of calling `Run`. It applies the same cross-origin and
-`Host` checks, and takes the same options, such as `TrustedOrigins`. Your
+own mux instead of calling `Run`. It applies the same `Host` and `Origin`
+checks, and takes the same options, such as `AllowedOrigins`. It decides
+whether the checks run from the address each connection arrived at, since
+it does not know what the server binds, and it reads none of the
+environment variables above. Your
 program then owns the listener, TLS, middleware, and shutdown:
 
 ```go

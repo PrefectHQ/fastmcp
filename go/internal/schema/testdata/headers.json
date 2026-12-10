@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "properties": {
+    "region": {
+      "type": "string",
+      "x-mcp-header": "Region"
+    },
+    "count": {
+      "type": "integer",
+      "x-mcp-header": "Count"
+    },
+    "dry": {
+      "type": "boolean",
+      "x-mcp-header": "Dry-Run"
+    },
+    "query": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "region",
+    "query"
+  ],
+  "additionalProperties": false
+}

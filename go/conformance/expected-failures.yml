@@ -12,20 +12,29 @@
 # The suite also runs scenarios that 2026-07-28 does not score (the tasks
 # extension, json-schema-2020-12, and http-custom-header-server-validation).
 # Their results are reported but cannot fail the run, so they are not
-# listed.
+# listed. The skills scenarios are not part of the 2026-07-28 requirements
+# either, but conformance/run.sh names each of them, so they are scored and
+# can appear here.
+#
+# An entry is a scenario, or a scenario and one of its checks as
+# scenario:check.
 
 server:
   # 0.1.0 has no completion API, so the server answers completion/complete
   # with method not found.
-  - completion-complete
+  - completion-complete:completion-complete
   # A tool can ask for a sampling result with fastmcp.NeedInput, but 0.1.0
   # has no API that returns the client's sampling answer to the handler on
   # the retry.
-  - input-required-result-basic-sampling
+  - input-required-result-basic-sampling:sep-2322-sampling-incomplete
   # A tool can ask for the client's roots with fastmcp.NeedInput, but 0.1.0
   # has no API that returns the client's roots/list answer to the handler on
   # the retry.
-  - input-required-result-basic-list-roots
+  - input-required-result-basic-list-roots:sep-2322-list-roots-incomplete
   # The scenario asks for an elicitation, a sampling result, and the roots
   # in one round. 0.1.0 returns only elicitation answers to a handler.
-  - input-required-result-multiple-input-requests
+  - input-required-result-multiple-input-requests:sep-2322-multiple-inputs-incomplete
+  # AddSkill names the SKILL.md resource "<skill>/SKILL.md", as Python
+  # FastMCP does, and the check wants it to be the frontmatter name alone.
+  # The three ports match Python here, so this changes with Python.
+  - sep-2640-skills-manifest:sep-2640-skillmd-metadata-name

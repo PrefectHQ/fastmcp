@@ -56,7 +56,7 @@ func TestGreetRefusesAnEmptyName(t *testing.T) {
 
 	_, err := c.CallTool(t.Context(), "greet", GreetArgs{})
 
-	var toolErr *client.ToolError
+	var toolErr *client.ToolCallError
 	if !errors.As(err, &toolErr) || toolErr.Message != "name must not be empty" {
 		t.Fatalf("got %v", err)
 	}

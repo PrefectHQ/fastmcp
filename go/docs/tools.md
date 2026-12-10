@@ -70,6 +70,7 @@ property, and its struct tags set the rest:
 | `jsonschema:"..."` | The property's description, which the model reads. |
 | `default:"..."` | The default value, which also makes the property optional. |
 | `enum:"a,b,c"` | The allowed values. |
+| `mcpheader:"Region"` | Sets the property's `x-mcp-header`, so the property's value also travels in an `Mcp-Param-Region` HTTP header. |
 
 ```go
 type SearchNotesArgs struct {
@@ -159,7 +160,7 @@ func ExampleAddTool_validation() {
 		log.Fatal(err)
 	}
 	_, err = c.CallTool(ctx, "search_notes", map[string]any{"query": "hi", "sort": "random"})
-	var toolErr *client.ToolError
+	var toolErr *client.ToolCallError
 	fmt.Println(errors.As(err, &toolErr))
 	fmt.Println(toolErr.Message)
 	_ = c.Close()
@@ -168,6 +169,68 @@ func ExampleAddTool_validation() {
 	// invalid arguments: "sort" must be one of [newest oldest]
 }
 ```
+
+### Arguments in HTTP headers
+
+A property with an `mcpheader` tag gets the `x-mcp-header` keyword in the
+tool's input schema. Over Streamable HTTP, a client that reads the keyword
+sends the argument's value in an `Mcp-Param-<name>` header as well as in
+the body, which lets a gateway route on it without parsing the body. The
+server checks that the header is there and matches the argument, and
+refuses the request with 400 Bad Request when it does not.
+
+```go
+type RolloutArgs struct {
+	Region string `json:"region" jsonschema:"Where to deploy" mcpheader:"Region"`
+	Image  string `json:"image" jsonschema:"What to deploy"`
+}
+```
+
+The schema a client lists carries the keyword on that property:
+
+```go
+func ExampleAddTool_header() {
+	s := fastmcp.New("deployer")
+	fastmcp.AddTool(s, "deploy", func(_ context.Context, a RolloutArgs) (string, error) {
+		return "deployed " + a.Image + " to " + a.Region, nil
+	})
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	tools, err := c.ListTools(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	schema, err := json.Marshal(tools[0].InputSchema)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var parsed struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(schema, &parsed); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(string(parsed.Properties["region"]))
+	_ = c.Close()
+	// Output: {"description":"Where to deploy","type":"string","x-mcp-header":"Region"}
+}
+```
+
+The protocol puts limits on the keyword, and `AddTool` panics when a tag
+breaks one, because clients drop a tool whose schema breaks them. The
+property must be a string, an integer, or a boolean, so a `float64` or a
+pointer is refused. The name must be an HTTP field name made of ASCII
+letters, digits, and the symbols `!#$%&'*+-.^_`|~`, and no two properties
+may use the same name, ignoring case. The property cannot be inside a
+slice or map. A property in a nested struct is allowed. A schema you pass
+with `fastmcp.InputSchema` can carry `x-mcp-header` in its own `Extra`
+field, and the server does not check it for these limits. Do not put
+secrets in these properties, because header values are visible to network
+intermediaries.
 
 ## Return values
 
@@ -619,4 +682,6 @@ built from the argument or result type, if the input schema's type is not
 `object`, or if a schema given with `fastmcp.InputSchema` or
 `fastmcp.OutputSchema` does not resolve. A `default` tag that does not
 decode into its field, or a default that its `enum` tag does not allow,
-makes the schema fail to build. The panic message names the tool.
+makes the schema fail to build, and so does an `mcpheader` tag that breaks
+the limits in [Arguments in HTTP headers](#arguments-in-http-headers). The
+panic message names the tool.

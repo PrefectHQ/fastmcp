@@ -82,6 +82,8 @@ func TestForMatchesGolden(t *testing.T) {
 		{"defaults", schema.For[defaults]},
 		{"enums", schema.For[enums]},
 		{"nested", schema.For[nested]},
+		{"headers", schema.For[headers]},
+		{"headers_in_group", schema.For[headersInGroup]},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -115,6 +117,65 @@ func assertGolden(t *testing.T, name string, s *jsonschema.Schema) {
 	if string(got) != string(want) {
 		t.Errorf("schema for %s differs from %s\ngot:\n%s\nwant:\n%s", name, path, got, want)
 	}
+}
+
+type headers struct {
+	Region string `json:"region" mcpheader:"Region"`
+	Count  int    `json:"count,omitempty" mcpheader:"Count"`
+	Dry    bool   `json:"dry,omitempty" mcpheader:"Dry-Run"`
+	Query  string `json:"query"`
+}
+
+type headersInGroup struct {
+	Limits struct {
+		Zone string `json:"zone" mcpheader:"Zone"`
+	} `json:"limits"`
+	Tenant string `json:"tenant" mcpheader:"Tenant"`
+}
+
+type headerOnNumber struct {
+	Ratio float64 `json:"ratio" mcpheader:"Ratio"`
+}
+
+type headerOnObject struct {
+	Page page `json:"page" mcpheader:"Page"`
+}
+
+type headerOnPointer struct {
+	Region *string `json:"region" mcpheader:"Region"`
+}
+
+type headerOnAny struct {
+	Value any `json:"value" mcpheader:"Value"`
+}
+
+type headerEmpty struct {
+	Region string `json:"region" mcpheader:""`
+}
+
+type headerNotAToken struct {
+	Region string `json:"region" mcpheader:"Reg ion"`
+}
+
+type headerNonASCII struct {
+	Region string `json:"region" mcpheader:"Región"`
+}
+
+type headerDuplicate struct {
+	A string `json:"a" mcpheader:"Region"`
+	B string `json:"b" mcpheader:"region"`
+}
+
+type headerInSlice struct {
+	Items []headerItem `json:"items"`
+}
+
+type headerInMap struct {
+	Items map[string]headerItem `json:"items"`
+}
+
+type headerItem struct {
+	Zone string `json:"zone" mcpheader:"Zone"`
 }
 
 type unsupported struct {
@@ -186,6 +247,56 @@ func TestForRejectsBadTags(t *testing.T) {
 			"default inside a map value",
 			schema.For[defaultInMap],
 			"field page.Size: a default inside an array item or map value is not applied, so it is not allowed",
+		},
+		{
+			"header on a number",
+			schema.For[headerOnNumber],
+			`field headerOnNumber.Ratio: mcpheader needs a string, integer, or boolean property, not number`,
+		},
+		{
+			"header on a property with no type",
+			schema.For[headerOnAny],
+			`field headerOnAny.Value: mcpheader needs a string, integer, or boolean property, and this property has no single type`,
+		},
+		{
+			"header on an object",
+			schema.For[headerOnObject],
+			`field headerOnObject.Page: mcpheader needs a string, integer, or boolean property, not object`,
+		},
+		{
+			"header on a pointer",
+			schema.For[headerOnPointer],
+			`field headerOnPointer.Region: mcpheader needs a string, integer, or boolean property, not ["null","string"]`,
+		},
+		{
+			"empty header name",
+			schema.For[headerEmpty],
+			`field headerEmpty.Region: mcpheader name "" is not an HTTP field-name token`,
+		},
+		{
+			"header name with a space",
+			schema.For[headerNotAToken],
+			`field headerNotAToken.Region: mcpheader name "Reg ion" is not an HTTP field-name token`,
+		},
+		{
+			"header name that is not ASCII",
+			schema.For[headerNonASCII],
+			`field headerNonASCII.Region: mcpheader name "Región" is not an HTTP field-name token`,
+		},
+		{
+			"duplicate header names",
+			schema.For[headerDuplicate],
+			`field headerDuplicate.B: mcpheader name "region" repeats "Region" from another property, and names are compared without case`,
+		},
+		{
+			"header inside a slice element",
+			schema.For[headerInSlice],
+			"field headerItem.Zone: mcpheader is not allowed inside an array item or map value",
+		},
+		{
+			"header inside a map value",
+			schema.For[headerInMap],
+			"field headerItem.Zone: mcpheader is not allowed inside an array item or map value",
 		},
 	}
 	for _, tc := range cases {

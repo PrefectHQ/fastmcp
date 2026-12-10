@@ -48,7 +48,7 @@ func TestSearchNotesRejectsEmptyQuery(t *testing.T) {
 
 	_, err := c.CallTool(t.Context(), "search_notes", map[string]any{"query": ""})
 
-	var toolErr *client.ToolError
+	var toolErr *client.ToolCallError
 	if !errors.As(err, &toolErr) || toolErr.Message != "query must not be empty" {
 		t.Fatalf("got %v", err)
 	}

@@ -18,7 +18,7 @@ func TestContextFunctionsDoNothingOutsideARequest(t *testing.T) {
 	setErr := fastmcp.SetState(ctx, "k", 1)
 	_, stateOK := fastmcp.State[int](ctx, "k")
 
-	if fastmcp.RequestID(ctx) != "" || fastmcp.Headers(ctx) != nil || setErr != nil || stateOK {
+	if fastmcp.RequestID(ctx) != "" || fastmcp.Headers(ctx) != nil || fastmcp.AllHeaders(ctx) != nil || setErr != nil || stateOK {
 		t.Fatalf("got id %q, headers %v, set error %v, state found %v",
 			fastmcp.RequestID(ctx), fastmcp.Headers(ctx), setErr, stateOK)
 	}

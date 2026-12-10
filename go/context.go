@@ -92,14 +92,53 @@ func RequestID(ctx context.Context) string {
 	return r.id()
 }
 
-// Headers returns the HTTP headers of the request being handled. It returns
-// nil on stdio, in memory, and outside a request.
+// Headers returns a copy of the HTTP headers of the request being handled,
+// without the credential and connection-level headers that are unsafe to
+// forward to another service: Authorization, Cookie, Proxy-Authorization,
+// the other proxy and hop-by-hop headers, and Host, Content-Length,
+// Content-Type, Accept, and Mcp-Session-Id. This is the set Python
+// FastMCP's get_http_headers removes. [AllHeaders] returns all of them.
+// Headers returns nil on stdio, in memory, and outside a request.
 func Headers(ctx context.Context) http.Header {
+	header := AllHeaders(ctx)
+	for name := range header {
+		if _, withheld := withheldHeaders[name]; withheld {
+			delete(header, name)
+		}
+	}
+	return header
+}
+
+// AllHeaders returns a copy of every HTTP header of the request being
+// handled, including Authorization and Cookie. Use it only where the
+// handler must see a credential, and do not forward what it returns.
+// AllHeaders returns nil on stdio, in memory, and outside a request.
+func AllHeaders(ctx context.Context) http.Header {
 	r, ok := requestFrom(ctx)
 	if !ok {
 		return nil
 	}
-	return r.header()
+	return r.header().Clone()
+}
+
+// withheldHeaders are the headers [Headers] leaves out, by canonical name.
+var withheldHeaders = map[string]struct{}{
+	"Host":                {},
+	"Content-Length":      {},
+	"Content-Type":        {},
+	"Connection":          {},
+	"Transfer-Encoding":   {},
+	"Upgrade":             {},
+	"Te":                  {},
+	"Keep-Alive":          {},
+	"Expect":              {},
+	"Accept":              {},
+	"Authorization":       {},
+	"Cookie":              {},
+	"Proxy-Authenticate":  {},
+	"Proxy-Authorization": {},
+	"Proxy-Connection":    {},
+	"Mcp-Session-Id":      {},
 }
 
 // SetState stores value under key for the next round of this call. When

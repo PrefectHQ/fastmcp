@@ -131,6 +131,36 @@ func ExampleHeaders() {
 	// Output: tenant acme <nil>
 }
 
+// bearerToken adds an Authorization header to every request a client sends.
+type bearerToken struct{ token string }
+
+func (h bearerToken) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+h.token)
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+func ExampleAllHeaders() {
+	s := fastmcp.New("contacts")
+	fastmcp.AddTool(s, "credential", func(ctx context.Context, _ struct{}) (string, error) {
+		return fmt.Sprintf("Headers: %q, AllHeaders: %q",
+			fastmcp.Headers(ctx).Get("Authorization"), fastmcp.AllHeaders(ctx).Get("Authorization")), nil
+	})
+	web := httptest.NewServer(s.Handler())
+	defer web.Close()
+
+	ctx := context.Background()
+	httpClient := &http.Client{Transport: bearerToken{token: "s3cret"}}
+	c, err := client.Connect(ctx, client.HTTP(web.URL, client.WithHTTPClient(httpClient)))
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(client.CallToolAs[string](ctx, c, "credential", nil))
+	_ = c.Close()
+	// Output: Headers: "", AllHeaders: "Bearer s3cret" <nil>
+}
+
 type MergeApproval struct {
 	Merge bool `json:"merge" jsonschema:"Merge the duplicate contacts"`
 }
