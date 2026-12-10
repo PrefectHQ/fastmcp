@@ -1,0 +1,129 @@
+package fastmcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// MIMETypeApp is the MIME type of an MCP Apps UI resource, the HTML page
+// that a tool links to with [UI].
+const MIMETypeApp = "text/html;profile=mcp-app"
+
+// AddResource registers a resource at uri, whose contents fn returns. The
+// URI is also the resource's name.
+//
+// Out decides what the client reads. A string is text, with MIME type
+// text/plain. A []byte is a blob, with MIME type application/octet-stream.
+// An [*mcp.ReadResourceResult] is sent as it is, and must not set
+// RequestState; use SetState to keep values across rounds. Any other type
+// is sent as its JSON encoding, with MIME type application/json. [MIMEType]
+// replaces the default MIME type.
+//
+// A handler error that wraps [ErrNotFound] answers the read with the
+// protocol's resource-not-found error. Any other error is a JSON-RPC
+// error, whose message [WithMaskErrorDetails] hides unless the error wraps
+// an [*Error].
+func AddResource[Out any](s *Server, uri string,
+	fn func(context.Context) (Out, error), opts ...ResourceOption,
+) {
+	cfg := newResourceConfig(opts)
+	convert, mimeType := contentsFor[Out](cfg.mimeType)
+	s.mcp.AddResource(&mcp.Resource{
+		URI:         uri,
+		Name:        uri,
+		Title:       cfg.title,
+		Description: cfg.description,
+		MIMEType:    mimeType,
+		Meta:        cfg.wireMeta(),
+	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return readResource(ctx, s, req, mimeType, convert, fn)
+	})
+}
+
+// toContents turns a handler's value into resource contents.
+type toContents[Out any] func(v Out, uri, mimeType string) (*mcp.ReadResourceResult, error)
+
+// contentsFor picks the conversion for Out once, at registration,
+// and returns it with the MIME type that clients see: the one from the
+// MIMEType option, or else the default for Out.
+func contentsFor[Out any](mimeType string) (toContents[Out], string) {
+	var zero Out
+	var convert toContents[Out]
+	var fallback string
+	switch any(zero).(type) {
+	case string:
+		fallback = "text/plain"
+		convert = func(v Out, uri, mimeType string) (*mcp.ReadResourceResult, error) {
+			text, _ := any(v).(string)
+			return contents(&mcp.ResourceContents{URI: uri, MIMEType: mimeType, Text: text}), nil
+		}
+	case []byte:
+		fallback = "application/octet-stream"
+		convert = func(v Out, uri, mimeType string) (*mcp.ReadResourceResult, error) {
+			blob, _ := any(v).([]byte)
+			return contents(&mcp.ResourceContents{URI: uri, MIMEType: mimeType, Blob: blob}), nil
+		}
+	case *mcp.ReadResourceResult:
+		convert = func(v Out, _, _ string) (*mcp.ReadResourceResult, error) {
+			res, _ := any(v).(*mcp.ReadResourceResult)
+			if res != nil && res.RequestState != "" {
+				return nil, errRawRequestState
+			}
+			return res, nil
+		}
+	default:
+		fallback = "application/json"
+		convert = func(v Out, uri, mimeType string) (*mcp.ReadResourceResult, error) {
+			text, err := json.Marshal(v)
+			if err != nil {
+				return nil, err
+			}
+			return contents(&mcp.ResourceContents{URI: uri, MIMEType: mimeType, Text: string(text)}), nil
+		}
+	}
+	if mimeType == "" {
+		mimeType = fallback
+	}
+	return convert, mimeType
+}
+
+func contents(c *mcp.ResourceContents) *mcp.ReadResourceResult {
+	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{c}}
+}
+
+// errRawRequestState refuses a raw result that sets RequestState, because
+// every requestState the server sends must be sealed.
+var errRawRequestState = errors.New("fastmcp: a handler result set RequestState; use fastmcp.SetState to keep values across rounds")
+
+// readResource runs one round of a resource handler, for fixed resources
+// and templates alike.
+func readResource[Out any](ctx context.Context, s *Server, req *mcp.ReadResourceRequest, mimeType string,
+	convert toContents[Out], fn func(context.Context) (Out, error),
+) (*mcp.ReadResourceResult, error) {
+	uri := req.Params.URI
+	b := binding{Method: "resources/read", Name: uri}
+	ctx, r, err := s.begin(ctx, req, b, req.Params.InputResponses, req.Params.RequestState)
+	if err != nil {
+		return nil, err
+	}
+	out, err := fn(ctx)
+	// ErrNotFound is checked before finish, because masking would hide it.
+	if errors.Is(err, ErrNotFound) {
+		return nil, mcp.ResourceNotFoundError(uri)
+	}
+	requests, state, err := r.finish(err)
+	if err != nil {
+		return nil, err
+	}
+	if requests != nil {
+		return &mcp.ReadResourceResult{InputRequests: requests, RequestState: state}, nil
+	}
+	res, err := convert(out, uri, mimeType)
+	if err != nil {
+		return nil, s.visible(err)
+	}
+	return res, nil
+}
