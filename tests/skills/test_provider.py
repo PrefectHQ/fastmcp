@@ -176,6 +176,57 @@ async def test_shadowed_file_hides_skill():
         assert await client.list_skills() == []
 
 
+async def test_disabled_shadow_still_hides_skill():
+    server = serve(SkillCatalogProvider([REVIEW]))
+
+    @server.resource("skill://review/notes.md")
+    def shadow() -> str:
+        return "different bytes"
+
+    server.disable(names={"shadow"})
+    async with skills_client(server) as client:
+        assert await client.list_skills() == []
+
+
+async def test_list_skills_resolves_files_from_one_listing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    provider = SkillCatalogProvider([REVIEW, DEPLOY])
+    server = serve(provider)
+    lookup = server._lookup_resource
+    list_resources = provider._list_resources
+    calls: list[str] = []
+
+    async def counting_lookup(uri: str, version: Any = None) -> Any:
+        calls.append(f"lookup {uri}")
+        return await lookup(uri, version)
+
+    async def counting_list() -> Any:
+        calls.append("list")
+        return await list_resources()
+
+    monkeypatch.setattr(server, "_lookup_resource", counting_lookup)
+    monkeypatch.setattr(provider, "_list_resources", counting_list)
+    async with skills_client(server) as client:
+        assert len(await client.list_skills()) == 2
+        calls.clear()
+        assert len(await client.list_skills()) == 2
+    assert calls == ["list"]
+
+
+async def test_unlisted_file_is_resolved_as_a_read():
+    class UnlistedNotes(SkillCatalogProvider):
+        async def _list_resources(self):
+            resources = await super()._list_resources()
+            return [r for r in resources if not str(r.uri).endswith("/notes.md")]
+
+    server = serve(UnlistedNotes([REVIEW]))
+    async with skills_client(server) as client:
+        assert [e.uri for e in await client.list_skills()] == [
+            "skill://review/SKILL.md"
+        ]
+
+
 @pytest.mark.parametrize(
     "skills, message",
     [
