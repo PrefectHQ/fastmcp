@@ -528,6 +528,26 @@ def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         return resolve_root_ref(schema)
 
 
+def _resolve_sibling_refs(
+    siblings: dict[str, Any], schema: dict[str, Any]
+) -> dict[str, Any]:
+    """Resolve local `$ref` values inside sibling keywords of a `$ref` node.
+
+    The siblings are copied into the result as they are, so a sibling such as
+    `additionalProperties: {"$ref": "#/$defs/Tag"}` would otherwise keep a
+    pointer to a definition that `dereference_refs` removes. The siblings are
+    resolved against the root's definitions, which keeps the pointers valid.
+    Failures fall back to the caller's partial resolution.
+    """
+    wrapper = {key: schema[key] for key in ("$defs", "definitions") if key in schema}
+    wrapper.update(siblings)
+    resolved = replace_refs(wrapper, proxies=False, lazy_load=False)
+    resolved_siblings = {key: resolved[key] for key in siblings}
+    if _needs_ref_merge(siblings):
+        resolved_siblings = _merge_ref_siblings(siblings, resolved_siblings, wrapper)
+    return resolved_siblings
+
+
 def _merge_ref_siblings(
     original: Any,
     dereferenced: Any,
@@ -560,11 +580,7 @@ def _merge_ref_siblings(
 
             # Process the definition jsonref inlined here for its nested siblings.
             # Prevent infinite recursion on circular references.
-            if (
-                isinstance(ref, str)
-                and ref.startswith("#/$defs/")
-                and ref not in visited
-            ):
+            if isinstance(ref, str) and ref.startswith("#") and ref not in visited:
                 dereferenced = _merge_ref_siblings(
                     _resolve_local_ref(schema, ref),
                     dereferenced,
@@ -573,6 +589,9 @@ def _merge_ref_siblings(
                 )
 
             if siblings:
+                # Siblings are copied back verbatim, so resolve any local
+                # $ref they contain against the same definitions.
+                siblings = _resolve_sibling_refs(siblings, schema)
                 # Merge local siblings, which take precedence
                 merged = dict(dereferenced)
                 merged.update(siblings)

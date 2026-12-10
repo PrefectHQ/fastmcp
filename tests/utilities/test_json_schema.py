@@ -1526,3 +1526,26 @@ class TestIsObjectSchemaRefChains:
 
     def test_long_alias_chain_is_bounded(self):
         assert is_object_schema(_ref_alias_chain(40)) is False
+
+
+class TestDereferenceRefsSiblingRefs:
+    def test_sibling_keyword_ref_is_resolved(self):
+        """A `$ref` inside a sibling keyword must not dangle once `$defs` is removed."""
+        schema = {
+            "$defs": {
+                "Base": {"type": "object", "properties": {"id": {"type": "string"}}},
+                "Tag": {"type": "string", "enum": ["a", "b"]},
+            },
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": "#/$defs/Base",
+                    "additionalProperties": {"$ref": "#/$defs/Tag"},
+                }
+            },
+        }
+        result = dereference_refs(schema)
+
+        assert "$defs" not in result
+        item = result["properties"]["item"]
+        assert item["additionalProperties"] == {"type": "string", "enum": ["a", "b"]}
