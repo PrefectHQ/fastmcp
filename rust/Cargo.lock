@@ -377,6 +377,7 @@ name = "fastmcp-rs-testserver"
 version = "0.1.0"
 dependencies = [
  "fastmcp-rs",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
