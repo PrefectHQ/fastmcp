@@ -51,10 +51,10 @@ push.Scope  ->  running.track  ->  dispatch  ->  [middleware chain]  ->  route  
   custom methods, not only in tools, resources, and prompts.
 - The middleware chain is `Server.middleware`, a slice of
   `dispatchWrapper` (`func(mcp.MethodHandler) mcp.MethodHandler`), first
-  added outermost, empty today. Middleware (workstream 6) appends with
-  `s.addMiddleware` from its own file and exposes `WithMiddleware` through
-  `serverConfig.setup`, which `New` runs after it builds the server, so
-  neither needs `server.go` or `option.go`.
+  added outermost, one layer per middleware added with `AddMiddleware`.
+  `dispatch` runs it through `serveChain` inside `atBoundary`, which
+  translates errors and recovers panics; [middleware.md](middleware.md)
+  describes both.
 - For the four list methods, `dispatch` takes the cursor off the request
   before the chain runs, and pages the result after the chain returns
   (below), so middleware sees and edits the whole list.
@@ -82,7 +82,7 @@ chain sees that list, and `dispatch` pages what the chain returns, as
 Python's `_apply_pagination` runs after its list middleware. A layer that
 filters (auth, workstream 15; visibility, workstream 22) or injects
 (workstream 17) therefore works on every component, and pages never come
-back short with a `nextCursor`. `dispatch` sorts the list again, stably,
+back short with a `nextCursor`. `dispatch` sorts a copy of the list, stably,
 before it pages, because a layer may append out of order. A result of
 another type, which a layer returned in place of the list, goes out
 unpaged.

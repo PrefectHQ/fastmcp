@@ -54,7 +54,11 @@ type Extension interface {
 
 // A ToolCallHandler runs a tools/call: the rest of the interceptors, then
 // the tool. The result is an [*mcp.CallToolResult] or another result type
-// an extension defines, such as a task's.
+// an extension defines, such as a task's. A tool that fails or panics
+// returns an error, which the server turns into a tool error after the
+// middleware. On a context from [Detach], nothing follows the call to do
+// that, so the handler returns the tool error itself, masked as the
+// server masks errors.
 type ToolCallHandler func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error)
 
 // BaseExtension implements every method of [Extension] except Identifier,

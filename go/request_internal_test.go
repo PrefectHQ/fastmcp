@@ -312,8 +312,9 @@ func TestFinish(t *testing.T) {
 	rpcErr := &jsonrpc.Error{Code: 1, Message: "custom"}
 	shown := Errorf("query must not be empty")
 	masked := []ServerOption{WithMaskErrorDetails(), WithLogger(slog.New(slog.DiscardHandler))}
-	maskedTool := errors.New("Error calling tool 't'")
 	wrappedRPC := fmt.Errorf("wrapped: %w", rpcErr)
+	wrappedShown := fmt.Errorf("db: %w", shown)
+	// finish does not mask: the dispatcher masks after the middleware.
 	cases := map[string]struct {
 		opts []ServerOption
 		err  error
@@ -322,11 +323,11 @@ func TestFinish(t *testing.T) {
 		"nil":                           {nil, nil, nil},
 		"json-rpc error":                {masked, rpcErr, rpcErr},
 		"wrapped json-rpc error":        {nil, wrappedRPC, wrappedRPC},
-		"wrapped json-rpc error masked": {masked, wrappedRPC, maskedTool},
+		"wrapped json-rpc error masked": {masked, wrappedRPC, wrappedRPC},
 		"plain error":                   {nil, errSecret, errSecret},
-		"plain error masked":            {masked, errSecret, maskedTool},
+		"plain error masked":            {masked, errSecret, errSecret},
 		"fastmcp error masked":          {masked, shown, shown},
-		"wrapped fastmcp error masked":  {masked, fmt.Errorf("db: %w", shown), shown},
+		"wrapped fastmcp error masked":  {masked, wrappedShown, wrappedShown},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
