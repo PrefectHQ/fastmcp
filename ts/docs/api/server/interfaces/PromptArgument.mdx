@@ -1,0 +1,52 @@
+---
+title: "PromptArgument"
+---
+
+Defined in: [server/prompt.ts:6](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/prompt.ts#L6)
+
+## Properties
+
+### complete?
+
+```ts
+complete?: CompleteCallback;
+```
+
+Defined in: [server/prompt.ts:17](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/prompt.ts#L17)
+
+Autocompletion callback for this argument. When set, a `completion/complete`
+request for `{ ref: { type: 'ref/prompt', name }, argument: { name, value } }`
+routes here. Not advertised in `prompts/list` — the client discovers it by
+calling `completion/complete`.
+
+***
+
+### description?
+
+```ts
+description?: string;
+```
+
+Defined in: [server/prompt.ts:8](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/prompt.ts#L8)
+
+***
+
+### name
+
+```ts
+name: string;
+```
+
+Defined in: [server/prompt.ts:7](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/prompt.ts#L7)
+
+***
+
+### required?
+
+```ts
+required?: boolean;
+```
+
+Defined in: [server/prompt.ts:10](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/prompt.ts#L10)
+
+When true, the client must supply this argument. Defaults to false.

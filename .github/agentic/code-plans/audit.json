@@ -1,0 +1,452 @@
+{
+  "flow": "fastmcp-stack-audit",
+  "schedules": [
+    {
+      "name": "daily",
+      "schedule": {
+        "cron": "0 7 * * *",
+        "timezone": "America/Chicago"
+      },
+      "parameters": {
+        "hours": 26
+      }
+    }
+  ],
+  "plan": {
+    "schema_version": "0.5",
+    "kind": "ExecutionPlan",
+    "inputs": {
+      "hours": {
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "required": true
+      }
+    },
+    "nodes": {
+      "gather": {
+        "kind": "CodeNode",
+        "label": "gather",
+        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\"]\n# ///\n\"\"\"Runs flows.agentic_audit.gather_context from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    context: dict\n\n\ndef main(hours) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        members = [m for m in archive.getmembers() if \"/.github/agentic/\" in m.name]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.agentic_audit\")\n    return module.gather_context(hours=hours)\n",
+        "inputs": {
+          "hours": {
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "outputs": {
+          "context": {
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        "runtime": {
+          "env": {
+            "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581",
+            "PREFECT_API_KEY": {
+              "$ref": {
+                "block_document_id": "5ba21768-79e0-456f-bd8c-f27598e148be"
+              }
+            }
+          },
+          "timeout_seconds": 600
+        },
+        "orchestration": {
+          "output_selection": "exactly_one",
+          "evaluate_when": "all_required_inputs_produced",
+          "on_failure": {
+            "retry": {
+              "max_attempts": 1
+            }
+          },
+          "limits": {
+            "max_activations": 1,
+            "max_concurrent": 1
+          }
+        }
+      },
+      "audit": {
+        "kind": "AgentNode",
+        "model": {
+          "connection_id": "7d556f44-6880-5d80-90c5-7b273a13afbd",
+          "id": "gpt-6.1-sol",
+          "effort": "medium"
+        },
+        "objective": "You look for mistakes the fastmcp triage automation made on GitHub, and report them.\nYou change nothing: a maintainer reads your report and decides.\n\ncontext.writes lists what automation (the triage app, the sweep, the repository's\ncloser workflows) did to issues and PRs recently: labels added, comments posted, items\nclosed. context.reversals lists automated writes a person later undid; each one is a\nknown mistake, so say what it was. context.clocks lists open items carrying a label\nthat closes them on a timer (needs MRE, potential-duplicate, sweep:close). Each item\ncomes with its title, body, labels and recent human comments.\n\nFor each automated write and each running clock, ask whether a careful maintainer who\nread the whole issue would have done the same. Count it as a mistake when it acts on\nsomething the issue doesn't support: asking for a reproducer the report already has,\nor one the reporter can't give; treating a maintainer or a confirmed bug as a stale or\nunverified report; calling something a duplicate of an issue about a different\nproblem; closing work someone is still doing. Judge from the issue, not from the label.\nLeave out writes you agree with and ones you can't judge from what you have; say in\nwhy how many you checked.\n\nFor each mistake give the number, the write, why it's wrong in one or two sentences,\nand the undo (remove a label, reopen). Then write a short Slack message (mrkdwn,\nunder about 12 lines) to the maintainer: mistakes first, linked as\n<https://github.com/PrefectHQ/fastmcp/issues/N|#N>, then a one-line count of reversals\nand checks. Return post false with an empty text when you found nothing and there were\nno reversals.\n\nYou have read-only triage_memory search and read tools over fastmcp's past issues, PRs\nand human comments. Use them when an item's history changes what he should do (it was\ndecided before, it duplicates something, it keeps coming back), not to pad the message.",
+        "inputs": {
+          "context": {
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        "outputs": {
+          "result": {
+            "schema": {
+              "$defs": {
+                "Mistake": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "number": {
+                      "title": "Number",
+                      "type": "integer"
+                    },
+                    "write": {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "title": "Write",
+                      "type": "string"
+                    },
+                    "why": {
+                      "maxLength": 1000,
+                      "minLength": 1,
+                      "title": "Why",
+                      "type": "string"
+                    },
+                    "undo": {
+                      "maxLength": 300,
+                      "minLength": 1,
+                      "title": "Undo",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "number",
+                    "write",
+                    "why",
+                    "undo"
+                  ],
+                  "title": "Mistake",
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "description": "Automated GitHub writes that look wrong, and what the auditor tells Slack.",
+              "properties": {
+                "mistakes": {
+                  "items": {
+                    "$ref": "#/$defs/Mistake"
+                  },
+                  "maxItems": 30,
+                  "title": "Mistakes",
+                  "type": "array"
+                },
+                "post": {
+                  "title": "Post",
+                  "type": "boolean"
+                },
+                "text": {
+                  "maxLength": 3000,
+                  "title": "Text",
+                  "type": "string"
+                },
+                "why": {
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "title": "Why",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mistakes",
+                "post",
+                "text",
+                "why"
+              ],
+              "title": "Audit",
+              "type": "object"
+            }
+          }
+        },
+        "mcp": {
+          "mcpServers": {
+            "triage_memory": {
+              "type": "http",
+              "url": "https://fastmcp-oss-triage-memory.fastmcp.app/mcp",
+              "headers": {
+                "Authorization": {
+                  "$ref": {
+                    "block_document_id": "2bcc6295-de4c-4c67-9da0-8d76afd78d71"
+                  }
+                }
+              },
+              "tools": [
+                "search",
+                "read"
+              ]
+            }
+          }
+        },
+        "orchestration": {
+          "output_selection": "exactly_one",
+          "evaluate_when": "all_required_inputs_produced",
+          "on_failure": {
+            "retry": {
+              "max_attempts": 1
+            }
+          },
+          "limits": {
+            "max_activations": 1,
+            "max_concurrent": 1
+          }
+        }
+      },
+      "deliver": {
+        "kind": "CodeNode",
+        "label": "deliver",
+        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\"]\n# ///\n\"\"\"Runs flows.agentic_audit.deliver from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    delivery: dict\n\n\ndef main(decision) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        members = [m for m in archive.getmembers() if \"/.github/agentic/\" in m.name]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.agentic_audit\")\n    return module.deliver(decision=decision)\n",
+        "inputs": {
+          "decision": {
+            "schema": {
+              "$defs": {
+                "Mistake": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "number": {
+                      "title": "Number",
+                      "type": "integer"
+                    },
+                    "write": {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "title": "Write",
+                      "type": "string"
+                    },
+                    "why": {
+                      "maxLength": 1000,
+                      "minLength": 1,
+                      "title": "Why",
+                      "type": "string"
+                    },
+                    "undo": {
+                      "maxLength": 300,
+                      "minLength": 1,
+                      "title": "Undo",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "number",
+                    "write",
+                    "why",
+                    "undo"
+                  ],
+                  "title": "Mistake",
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "description": "Automated GitHub writes that look wrong, and what the auditor tells Slack.",
+              "properties": {
+                "mistakes": {
+                  "items": {
+                    "$ref": "#/$defs/Mistake"
+                  },
+                  "maxItems": 30,
+                  "title": "Mistakes",
+                  "type": "array"
+                },
+                "post": {
+                  "title": "Post",
+                  "type": "boolean"
+                },
+                "text": {
+                  "maxLength": 3000,
+                  "title": "Text",
+                  "type": "string"
+                },
+                "why": {
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "title": "Why",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mistakes",
+                "post",
+                "text",
+                "why"
+              ],
+              "title": "Audit",
+              "type": "object"
+            }
+          }
+        },
+        "outputs": {
+          "delivery": {
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        "runtime": {
+          "env": {
+            "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581",
+            "PREFECT_API_KEY": {
+              "$ref": {
+                "block_document_id": "5ba21768-79e0-456f-bd8c-f27598e148be"
+              }
+            }
+          },
+          "timeout_seconds": 300
+        },
+        "orchestration": {
+          "output_selection": "exactly_one",
+          "evaluate_when": "all_required_inputs_produced",
+          "on_failure": {
+            "retry": {
+              "max_attempts": 1
+            }
+          },
+          "limits": {
+            "max_activations": 1,
+            "max_concurrent": 1
+          }
+        }
+      }
+    },
+    "edges": [
+      {
+        "id": "gather.hours",
+        "from": {
+          "type": "plan_input",
+          "input": "hours"
+        },
+        "to": {
+          "node": "gather",
+          "input": "hours"
+        }
+      },
+      {
+        "id": "audit.context",
+        "from": {
+          "type": "node_output",
+          "node": "gather",
+          "output": "context"
+        },
+        "to": {
+          "node": "audit",
+          "input": "context"
+        }
+      },
+      {
+        "id": "deliver.decision",
+        "from": {
+          "type": "node_output",
+          "node": "audit",
+          "output": "result"
+        },
+        "to": {
+          "node": "deliver",
+          "input": "decision"
+        }
+      }
+    ],
+    "outputs": {
+      "result": {
+        "fields": {
+          "decision": {
+            "schema": {
+              "$defs": {
+                "Mistake": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "number": {
+                      "title": "Number",
+                      "type": "integer"
+                    },
+                    "write": {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "title": "Write",
+                      "type": "string"
+                    },
+                    "why": {
+                      "maxLength": 1000,
+                      "minLength": 1,
+                      "title": "Why",
+                      "type": "string"
+                    },
+                    "undo": {
+                      "maxLength": 300,
+                      "minLength": 1,
+                      "title": "Undo",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "number",
+                    "write",
+                    "why",
+                    "undo"
+                  ],
+                  "title": "Mistake",
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "description": "Automated GitHub writes that look wrong, and what the auditor tells Slack.",
+              "properties": {
+                "mistakes": {
+                  "items": {
+                    "$ref": "#/$defs/Mistake"
+                  },
+                  "maxItems": 30,
+                  "title": "Mistakes",
+                  "type": "array"
+                },
+                "post": {
+                  "title": "Post",
+                  "type": "boolean"
+                },
+                "text": {
+                  "maxLength": 3000,
+                  "title": "Text",
+                  "type": "string"
+                },
+                "why": {
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "title": "Why",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mistakes",
+                "post",
+                "text",
+                "why"
+              ],
+              "title": "Audit",
+              "type": "object"
+            },
+            "source": {
+              "type": "node_output",
+              "node": "audit",
+              "output": "result"
+            }
+          },
+          "delivery": {
+            "schema": {
+              "type": "object"
+            },
+            "source": {
+              "type": "node_output",
+              "node": "deliver",
+              "output": "delivery"
+            }
+          }
+        },
+        "required": [
+          "decision",
+          "delivery"
+        ]
+      }
+    }
+  }
+}

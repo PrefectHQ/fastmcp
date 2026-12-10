@@ -154,6 +154,21 @@ def sender_burst(config: Intake, read: Callable[[str], object] = github) -> dict
         return None
 
 
+def hold_burst(config: Intake, runtime: Runtime, owner: UUID) -> None:
+    """Hold a burst's issues instead of dropping them.
+
+    `needs:triage` makes each one a debt on GitHub, where the digest lists it and
+    the hourly follow-through pass triages it a few at a time. Follow-through
+    starts intake without a sender, so the burst guard doesn't stop it there.
+    """
+    write_labels(
+        owner,
+        config.scope() + "-admission",
+        runtime,
+        lambda: admission_labels(config.issues, live_item, first_time, cleared),
+    )
+
+
 def admit(
     config: Intake,
     runtime: Runtime,
@@ -513,6 +528,7 @@ def triage_intake(
                     },
                     payload={"text": burst_line(found)},
                 )
+            hold_burst(config, runtime, current.id)
             return Completed(
                 data={"skipped": "burst", **found},
                 message=f"Skipped: {config.sender} opened {found['count']} items",

@@ -1,0 +1,17 @@
+---
+title: "RootsValue"
+---
+
+```ts
+type RootsValue = 
+  | RootInput[]
+  | (() => 
+  | RootInput[]
+  | Promise<RootInput[]>);
+```
+
+Defined in: [client/options.ts:35](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/options.ts#L35)
+
+Static list of roots, or an async callback invoked on each roots/list request.
+URI strings are normalised to file:// URIs automatically; relative paths are
+resolved against process.cwd().

@@ -9,7 +9,8 @@ Two record kinds, both append-only with TID keys, so every reversal stays:
 
 - `io.prefect.fastmcp.contributors.vouch`: subject (GitHub id and login), kind
   (vouch, denounce, or retract to withdraw an earlier edge), by (a maintainer's
-  login, or "triage"), reason, evidence, createdAt. The newest record per
+  login, or "triage"), reason, evidence, createdAt, and an optional expiresAt
+  after which a maintainer's vouch no longer counts. The newest record per
   (by, subject) is that edge's current state. Same fields as tangled's record
   plus `by`, so the vouch half can be published later as a plain copy.
 - `io.prefect.fastmcp.contributors.affiliation`: subject, org, source (a public
@@ -100,6 +101,7 @@ def vouch_record(
     reason: str = "",
     evidence: Iterable[int] = (),
     merged: Iterable[int] | None = None,
+    expires: datetime | None = None,
 ) -> dict:
     numbers = sorted(set(evidence))
     record = {
@@ -112,6 +114,10 @@ def vouch_record(
     }
     if reason:
         record["reason"] = reason[:MAX_REASON]
+    if expires is not None:
+        if expires <= now:
+            raise ValueError("a vouch can't expire before it is made")
+        record["expiresAt"] = stamp(expires)
     if merged is not None:
         # Every merged PR counted so far, so a late or out-of-order merge is
         # still told apart from one already counted. Private; dropped on export.
@@ -193,21 +199,29 @@ class Graph:
             return None
         return max(_parse(r["observedAt"]) for r in person.affiliations.values())
 
-    def standing(self, login: str, orgs: Mapping[str, str] | None = None) -> dict:
+    def standing(
+        self,
+        login: str,
+        orgs: Mapping[str, str] | None = None,
+        now: datetime | None = None,
+        person_id: int | None = None,
+    ) -> dict:
         """What the graph says about `login`, for an agent or a maintainer.
+
+        Given `person_id` (the GitHub account id), only that account counts,
+        whatever login it or anyone else has had; the issue-link gate asks
+        this way so a reused login never inherits someone else's vouch.
 
         denounced: a maintainer's current edge is a denounce; it outweighs any
         vouch. vouched: some current edge is a vouch. unknown: nothing current.
+        A vouch past its expiresAt is not current. `until` is when the last
+        current vouch runs out, or None when one of them never does.
         Write access is not stored here; callers check it live.
         """
-        person = self.find(login)
+        person = self.find(login) if person_id is None else self.people.get(person_id)
         if person is None:
             return {"login": login, "standing": "unknown", "vouched_by": [], "orgs": []}
-        current = {
-            by: edge
-            for by, edge in person.edges.items()
-            if edge["kind"] not in ("retract", "hold")
-        }
+        current = current_edges(person, now or datetime.now(UTC))
         denounced = [by for by, e in current.items() if e["kind"] == "denounce"]
         vouched = [by for by, e in current.items() if e["kind"] == "vouch"]
         standing = "denounced" if denounced else "vouched" if vouched else "unknown"
@@ -223,9 +237,11 @@ class Graph:
             ),
             key=lambda row: TIERS.index(row["tier"]),
         )
+        ends = [str(current[by].get("expiresAt") or "") for by in vouched]
         return {
             "login": person.login,
             "standing": standing,
+            "until": max(ends) if ends and all(ends) else None,
             "vouched_by": sorted(vouched),
             "denounced_by": sorted(denounced),
             "merged_prs": len(merged.get("merged", merged.get("evidence", [])))
@@ -241,6 +257,21 @@ class Graph:
             if person.edges.get(TRIAGE, {}).get("kind") == "hold"
             else None,
         }
+
+
+def lapsed(edge: dict, now: datetime) -> bool:
+    """Whether a vouch has run past its expiresAt."""
+    ends = edge.get("expiresAt")
+    return bool(ends) and _parse(ends) <= now
+
+
+def current_edges(person: Person, now: datetime) -> dict[str, dict]:
+    """The edges that count right now: no retracts, holds or lapsed vouches."""
+    return {
+        by: edge
+        for by, edge in person.edges.items()
+        if edge["kind"] not in ("retract", "hold") and not lapsed(edge, now)
+    }
 
 
 def _reversals(history: list[dict]) -> int:
@@ -509,7 +540,7 @@ class SpaceStore:
             raise PdsError("vouch config needs pds, authority and handle")
         self.config = config
         self.base = config.pds.rstrip("/") + "/xrpc/"
-        self.space = f"at://{config.authority}/space/{SPACE_TYPE}/self"
+        self.space = f"at:space/{config.authority}/{SPACE_TYPE}/self"
         self._password = password
         self._client = client or httpx.Client(timeout=20)
         self._token: str | None = None
@@ -524,23 +555,43 @@ class SpaceStore:
             self._token = response.json()["accessJwt"]
         return {"Authorization": f"Bearer {self._token}"}
 
+    def _call(
+        self,
+        verb: str,
+        method: str,
+        params: dict | None = None,
+        json: dict | None = None,
+    ) -> httpx.Response:
+        """One XRPC call as the owner, signing in again once if the token ran out.
+
+        Access tokens last minutes to hours; a long-lived process (the graph
+        page) outlives many of them.
+        """
+        for attempt in range(2):
+            response = self._client.request(
+                verb, self.base + method, headers=self._auth(), params=params, json=json
+            )
+            if attempt == 0 and _expired(response):
+                self._token = None
+                continue
+            return response
+        return response
+
     def ensure_space(self) -> None:
         """Create the space if it isn't there: private, members only."""
-        response = self._client.get(
-            self.base + "com.atproto.space.getSpace",
-            params={"space": self.space},
-            headers=self._auth(),
+        response = self._call(
+            "GET", "com.atproto.space.getSpace", params={"space": self.space}
         )
         if response.status_code == 200:
             return
-        response = self._client.post(
-            self.base + "com.atproto.space.createSpace",
+        response = self._call(
+            "POST",
+            "com.atproto.space.createSpace",
             json={
                 "spaceType": SPACE_TYPE,
                 "skey": "self",
                 "policy": {"$type": "com.atproto.memberspace.policy"},
             },
-            headers=self._auth(),
         )
         _check(response, "space.createSpace")
 
@@ -557,10 +608,8 @@ class SpaceStore:
                 }
                 if cursor:
                     params["cursor"] = cursor
-                response = self._client.get(
-                    self.base + "com.atproto.space.listRecords",
-                    params=params,
-                    headers=self._auth(),
+                response = self._call(
+                    "GET", "com.atproto.space.listRecords", params=params
                 )
                 _check(response, "space.listRecords")
                 body = response.json()
@@ -574,8 +623,9 @@ class SpaceStore:
 
     def append(self, collection: str, record: dict) -> str:
         rkey = tid()
-        response = self._client.post(
-            self.base + "com.atproto.space.createRecord",
+        response = self._call(
+            "POST",
+            "com.atproto.space.createRecord",
             json={
                 "space": self.space,
                 "repo": self.config.authority,
@@ -583,10 +633,20 @@ class SpaceStore:
                 "rkey": rkey,
                 "record": {**record, "$type": collection},
             },
-            headers=self._auth(),
         )
         _check(response, "space.createRecord")
         return rkey
+
+
+def _expired(response: httpx.Response) -> bool:
+    """Whether the PDS refused the call because the access token ran out."""
+    if response.status_code not in (400, 401):
+        return False
+    try:
+        error = response.json().get("error")
+    except ValueError:
+        return response.status_code == 401
+    return response.status_code == 401 or error in ("ExpiredToken", "InvalidToken")
 
 
 def _check(response: httpx.Response, method: str) -> None:

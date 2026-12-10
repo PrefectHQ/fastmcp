@@ -31,6 +31,7 @@ from fastmcp.utilities.openapi.director import (
     _missing_path_arguments,
     _prepare_parameter_map,
 )
+from fastmcp.utilities.openapi.schemas import _json_body_accepts_extra_properties
 from fastmcp.utilities.tasks import TaskConfig
 
 if TYPE_CHECKING:
@@ -269,9 +270,12 @@ class OpenAPITool(Tool):
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         """Execute the HTTP request using RequestDirector."""
         _, parameter_map = _prepare_parameter_map(self._route)
-        # The director drops arguments outside its parameter map; strict
-        # servers reject them instead, using the same key set.
-        if _strict_input_validation():
+        # The director drops arguments outside its parameter map unless the
+        # JSON body accepts extra fields; strict servers reject them instead,
+        # using the same key set.
+        if _strict_input_validation() and not _json_body_accepts_extra_properties(
+            self._route
+        ):
             accepted = {*self.parameters.get("properties", {}), *parameter_map}
             if unknown := sorted(arguments.keys() - accepted):
                 raise ValidationError(
@@ -291,7 +295,9 @@ class OpenAPITool(Tool):
         # not HTTP failures, so we catch them separately.
         try:
             base_url = str(self._client.base_url) or "http://localhost"
-            directed_request = self._director.build(self._route, arguments, base_url)
+            directed_request = self._director.build(
+                self._route, arguments, base_url, client_cookies=self._client.cookies
+            )
 
             # Rebuild through the configured client so its default headers are
             # merged with the directed headers taking priority.
@@ -390,7 +396,9 @@ class OpenAPIResource(Resource):
     async def read(self) -> ResourceResult:
         """Fetch the resource data by making an HTTP request."""
         base_url = str(self._client.base_url) or "http://localhost"
-        directed_request = self._director.build(self._route, self._arguments, base_url)
+        directed_request = self._director.build(
+            self._route, self._arguments, base_url, client_cookies=self._client.cookies
+        )
         # Build through the configured client so its defaults are applied.
         request = self._client.build_request(
             method=directed_request.method,

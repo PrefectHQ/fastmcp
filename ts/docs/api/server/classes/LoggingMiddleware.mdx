@@ -1,0 +1,64 @@
+---
+title: "LoggingMiddleware"
+---
+
+Defined in: [server/middleware.ts:105](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L105)
+
+Logs every request with method, outcome, and elapsed time.
+
+Output resolution, in order: an explicit `emit` (unchanged legacy behavior,
+`[fastmcp]`-prefixed strings); the server's framework logger when attached
+via FastMCPOptions.middleware or `use()`; a plain stderr write. The default
+was `console.log` before v-next, which corrupted the stdio protocol stream.
+
+## Implements
+
+- [`Middleware`](/api/server/interfaces/Middleware)
+
+## Constructors
+
+### Constructor
+
+```ts
+new LoggingMiddleware(emit?): LoggingMiddleware;
+```
+
+Defined in: [server/middleware.ts:108](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L108)
+
+#### Parameters
+
+##### emit?
+
+(`msg`) => `void`
+
+#### Returns
+
+`LoggingMiddleware`
+
+## Methods
+
+### onRequest()
+
+```ts
+onRequest(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:141](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L141)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+#### Implementation of
+
+[`Middleware`](/api/server/interfaces/Middleware).[`onRequest`](/api/server/interfaces/Middleware#onrequest)
