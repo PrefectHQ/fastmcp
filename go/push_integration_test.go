@@ -299,19 +299,30 @@ func TestACancelledCallGetsNoResponseOverStdioAndInMemory(t *testing.T) {
 	}
 }
 
-// stallServer has a tool, stall, that pushes twice at once to a client
-// that is not reading, and reports how the push that waits for the other
-// ended, and when, on gaveUp.
+// stallServer has a tool, stall, that pushes to a client that is not
+// reading until a push fails, and reports that failure on gaveUp.  Each
+// new push starts while the one before it may still be writing, so once
+// the client stops taking messages, one push blocks in its write and the
+// next waits for the stream.  The client's reader can take messages off
+// the transport before the test reads them (go-sdk's in-memory client
+// decodes one ahead when encoding/json is the v1 implementation, and none
+// under jsonv2), so the pushes that complete first are not counted.
 func stallServer(gaveUp chan<- error, opts ...fastmcp.ServerOption) *fastmcp.Server {
 	s := fastmcp.New("stall", append([]fastmcp.ServerOption{withTestStateKey(), quiet()}, opts...)...)
 	fastmcp.AddTool(s, "stall", func(ctx context.Context, _ struct{}) (string, error) {
 		p, _ := push.From(ctx)
-		ended := make(chan error, 2)
-		for i := range 2 {
-			go func() { ended <- p.Notify(ctx, "notifications/test", map[string]int{"n": i}) }()
+		ended := make(chan error)
+		pushN := func(n int) {
+			go func() { ended <- p.Notify(ctx, "notifications/test", map[string]int{"n": n}) }()
 		}
-		gaveUp <- <-ended
-		return "stalled", <-ended
+		pushN(0)
+		for n := 1; ; n++ {
+			pushN(n)
+			if err := <-ended; err != nil {
+				gaveUp <- err
+				return "stalled", <-ended
+			}
+		}
 	})
 	return s
 }
