@@ -25,6 +25,7 @@ print(json.dumps({name: job['steps'][0]['with']['script'] for name, job in workf
     { cwd: repoRoot, encoding: "utf8" },
   ),
 );
+const NOW = "2026-12-11T00:00:00Z";
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 async function run(job, options = {}) {
   const calls = [];
@@ -107,8 +108,8 @@ async function run(job, options = {}) {
         // Read through paginate, which yields the runs themselves.
         listWorkflowRuns: async () =>
           options.runs ?? [
-            { id: 1, status: "completed", conclusion: "failure" },
-            { id: 7, status: "completed", conclusion: "failure" },
+            { id: 1, status: "completed", conclusion: "failure", created_at: NOW },
+            { id: 7, status: "completed", conclusion: "failure", created_at: NOW },
           ],
         reRunWorkflowFailedJobs: record("rerun"),
       },
@@ -203,16 +204,25 @@ test("assignment reopens a closed PR and reruns the check", async () => {
   assert(result.calls.some((c) => c.name === "rerun"));
 });
 
+test("runs from before the fresh read are not re-run", async () => {
+  const old = "2026-12-01T00:00:00Z";
+  const runs = [
+    { id: 7, status: "completed", conclusion: "failure", created_at: old },
+  ];
+  assert.deepEqual(reruns(await run(assign, { runs })), []);
+  assert.deepEqual(reruns(await run(check, { assigned: true, runs })), []);
+});
+
 const reruns = (result) =>
   result.calls.filter((c) => c.name === "rerun").map((c) => c.args.run_id);
 
 test("assignment re-runs every failed run on the head commit", async () => {
   const result = await run(assign, {
     runs: [
-      { id: 7, status: "completed", conclusion: "failure" },
-      { id: 6, status: "completed", conclusion: "success" },
-      { id: 5, status: "completed", conclusion: "failure" },
-      { id: 4, status: "in_progress", conclusion: null },
+      { id: 7, status: "completed", conclusion: "failure", created_at: NOW },
+      { id: 6, status: "completed", conclusion: "success", created_at: NOW },
+      { id: 5, status: "completed", conclusion: "failure", created_at: NOW },
+      { id: 4, status: "in_progress", conclusion: null, created_at: NOW },
     ],
   });
   assert.deepEqual(reruns(result), [7, 5]);

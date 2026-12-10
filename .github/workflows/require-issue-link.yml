@@ -132,6 +132,10 @@ jobs:
             // each re-run reads the PR fresh and passes. Runs are filtered
             // here, not with the API's status filter, which together with
             // head_sha returned nothing for #7116's failed run.
+            // Runs made before this workflow read the PR fresh check their
+            // event's old payload. Re-running one whose old body had no issue
+            // link would close the PR again, so only later runs are re-run.
+            const FRESH_READ_SINCE = '2026-12-10T17:00:00Z';
             async function rerunFailedRuns(headSha, skipRunId) {
               if (!headSha) return;
               let runs;
@@ -145,6 +149,7 @@ jobs:
               }
               for (const run of runs) {
                 if (run.id === skipRunId || run.status !== 'completed') continue;
+                if (Date.parse(run.created_at) < Date.parse(FRESH_READ_SINCE)) continue;
                 if (!['failure', 'timed_out', 'cancelled'].includes(run.conclusion)) continue;
                 try {
                   await mutate(`re-run failed require-issue-link run ${run.id}`, () =>
@@ -778,8 +783,15 @@ jobs:
                 core.warning(`Could not list require-issue-link runs for PR #${prNumber}: ${e.message}`);
                 continue;
               }
+              // Runs made before the check read the PR fresh check their
+              // event's old payload; re-running one whose old body had no
+              // issue link would close the PR again (see FRESH_READ_SINCE in
+              // the check job). Only later runs are re-run here.
+              const FRESH_READ_SINCE = '2026-12-10T17:00:00Z';
               const failed = runs.filter(run =>
-                run.status === 'completed' && ['failure', 'timed_out', 'cancelled'].includes(run.conclusion));
+                run.status === 'completed' &&
+                ['failure', 'timed_out', 'cancelled'].includes(run.conclusion) &&
+                Date.parse(run.created_at) >= Date.parse(FRESH_READ_SINCE));
               if (failed.length === 0) {
                 console.log(`No failed require-issue-link runs found for PR #${prNumber}`);
                 continue;
