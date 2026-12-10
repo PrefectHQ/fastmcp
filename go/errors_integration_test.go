@@ -92,7 +92,7 @@ var requestCalls = []struct {
 	{"bad prompt argument", func(ctx context.Context, c *client.Client) error {
 		_, err := c.GetPrompt(ctx, "count", map[string]string{"count": "many"})
 		return err
-	}, jsonrpc.CodeInvalidParams, `argument "count": invalid character 'm' looking for beginning of value`},
+	}, jsonrpc.CodeInvalidParams, `invalid arguments: "count" must be an integer, not "many"`},
 }
 
 func TestRequestErrorsCarryTheSameCodeOnEveryTransport(t *testing.T) {

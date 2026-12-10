@@ -69,7 +69,11 @@ or it has a `default` tag.
 Clients send every prompt argument as a string. A `string` field takes the
 value as it is, and any other field decodes it as JSON, so `"2"` is the
 number 2 in an `int` field. A value that does not decode is an
-invalid-params error.
+invalid-params error that names the argument and the JSON it needs, such
+as `invalid arguments: "depth" must be an integer, not "deep"`; for a sized
+integer such as `int8` it gives the range too. A field that implements
+`encoding.TextUnmarshaler`, such as a `time.Time`, reports its own error
+after the argument's name.
 
 ```go
 func ExampleAddPrompt_arguments() {
@@ -94,7 +98,7 @@ func ExampleAddPrompt_arguments() {
 	// Output:
 	// topic required=true: What to review
 	// depth required=false: How many passes to make, 1 to 3
-	// calling "prompts/get": argument "depth": invalid character 'd' looking for beginning of value
+	// calling "prompts/get": invalid arguments: "depth" must be an integer, not "deep"
 }
 ```
 

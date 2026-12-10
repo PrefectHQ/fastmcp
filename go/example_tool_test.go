@@ -151,7 +151,7 @@ func ExampleAddTool_validation() {
 	_ = c.Close()
 	// Output:
 	// true
-	// validating root: validating /properties/sort: enum: random does not equal any of: [newest oldest]
+	// invalid arguments: "sort" must be one of [newest oldest]
 }
 
 type GreetArgs struct {
@@ -225,7 +225,7 @@ func ExampleInputSchema() {
 	_ = c.Close()
 	// Output:
 	// tagged 7 with urgent <nil>
-	// validating root: validating /properties/tag: pattern: "URGENT" does not match regular expression "^[a-z]+$"
+	// invalid arguments: "tag" must match the regular expression "^[a-z]+$"
 }
 
 func ExampleOutputSchema() {

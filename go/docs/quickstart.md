@@ -22,6 +22,31 @@ The module is pre-release, and its API can change in any release before
 v1.0.0. It speaks only MCP protocol version 2026-07-28; [Protocol](protocol.md)
 explains what that means for the clients you connect.
 
+### Import paths
+
+The examples in these docs leave out their `import` blocks. These are the
+packages they use:
+
+| Package | Import path | What it holds |
+| --- | --- | --- |
+| `fastmcp` | `github.com/prefectlabs/fastmcp-go` | The server |
+| `client` | `github.com/prefectlabs/fastmcp-go/client` | The client |
+| `fastmcptest` | `github.com/prefectlabs/fastmcp-go/fastmcptest` | The test kit |
+| `skills` | `github.com/prefectlabs/fastmcp-go/skills` | Agent Skills |
+| `mcp` | `github.com/modelcontextprotocol/go-sdk/mcp` | The Go SDK's protocol types, such as `mcp.CallToolResult` |
+| `jsonschema` | `github.com/google/jsonschema-go/jsonschema` | `jsonschema.Schema`, for a schema you write yourself |
+
+The root package's name is `fastmcp`, and the module path ends in
+`fastmcp-go`, so name the import:
+
+```text
+fastmcp "github.com/prefectlabs/fastmcp-go"
+```
+
+When your code imports `mcp` or `jsonschema`, run `go mod tidy`. It adds
+the Go SDK and `jsonschema-go` to your `go.mod` at the versions this module
+requires.
+
 ## Write a server
 
 This program is the whole server. It is `examples/unit-converter` in the
@@ -37,6 +62,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"syscall"
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
 )
@@ -76,7 +102,7 @@ func newServer() *fastmcp.Server {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := newServer().Run(ctx)
 	stop()
 	if err != nil {
@@ -98,8 +124,10 @@ Four things happen here:
   `fastmcp.AddTool`. The name `convert_length` is what the model calls, and
   `fastmcp.Description` is what tells the model when to call it.
   `fastmcp.ReadOnly` marks the tool as one that changes nothing.
-- `main` runs the server until an interrupt. `Run` serves stdio, which is
-  how a desktop MCP host starts a local server as a subprocess.
+- `main` runs the server until Ctrl-C or SIGTERM, the signal a container
+  runtime sends to stop a process. Either one ends the context, and `Run`
+  waits for calls in progress before it returns. `Run` serves stdio, which
+  is how a desktop MCP host starts a local server as a subprocess.
 
 Keeping construction in `newServer` lets the tests build the same server
 that `main` runs.
@@ -158,6 +186,24 @@ listens on `127.0.0.1:8000` and answers at `/mcp`:
 
 ```sh
 FASTMCP_TRANSPORT=http go run ./examples/unit-converter
+```
+
+To call the tool from a terminal, use the `fastmcp` command from Python
+FastMCP 4.2.8 or later, which speaks 2026-07-28. With the server above
+running, `uvx` runs the command without installing it:
+
+```sh
+uvx fastmcp list http://127.0.0.1:8000/mcp
+uvx fastmcp call http://127.0.0.1:8000/mcp convert_length value=1 from=mi to=km
+```
+
+The call prints the structured result:
+
+```json
+{
+  "value": 1.609344,
+  "unit": "km"
+}
 ```
 
 [Running](running.md) lists every environment variable and option, and shows

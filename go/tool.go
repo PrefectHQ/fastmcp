@@ -187,15 +187,20 @@ func (t *toolCall[In, Out]) handle(ctx context.Context, req *mcp.CallToolRequest
 }
 
 // decode fills defaults, validates, and decodes the arguments into In.
+// The error says the arguments are at fault, because the model reads it
+// to correct its call.
 func (t *toolCall[In, Out]) decode(raw json.RawMessage) (In, error) {
 	var args In
 	applied, err := t.input.Apply(raw)
 	if err == nil {
-		// Validation passes values that In cannot hold, such as 300 for
-		// an int8, so decoding can still fail.
+		// A hand-written input schema can pass values that In cannot hold,
+		// so decoding can still fail.
 		err = json.Unmarshal(applied, &args)
 	}
-	return args, err
+	if err != nil {
+		return args, fmt.Errorf("invalid arguments: %w", err)
+	}
+	return args, nil
 }
 
 // run calls the handler and converts its result. A result that asks for

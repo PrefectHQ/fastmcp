@@ -137,8 +137,16 @@ the struct does not have is refused.
 
 Before your function runs, the arguments get their defaults and are
 validated against the schema. A call that fails validation never reaches
-your function: the client gets a tool error whose text is the validator's
-message, so the model can see what to fix and call again.
+your function: the client gets a tool error that starts with
+`invalid arguments:` and names the argument and what is wrong with it, such
+as `"count" must be an integer, not a string`, `"item" is required`, or
+`"extra" is not in the schema`. The model reads that text to fix its call.
+A nested property is named by its path, such as `"page.size"`, and an item
+of an array by `[]`, as in `"ids[]"`. A failure of a schema keyword other
+than `type`, `required`, `additionalProperties`, `enum`, `pattern`,
+`minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minLength`,
+or `maxLength` keeps the validator's own wording after the argument's
+name.
 
 ```go
 func ExampleAddTool_validation() {
@@ -157,7 +165,7 @@ func ExampleAddTool_validation() {
 	_ = c.Close()
 	// Output:
 	// true
-	// validating root: validating /properties/sort: enum: random does not equal any of: [newest oldest]
+	// invalid arguments: "sort" must be one of [newest oldest]
 }
 ```
 
@@ -594,7 +602,7 @@ func ExampleInputSchema() {
 	_ = c.Close()
 	// Output:
 	// tagged 7 with urgent <nil>
-	// validating root: validating /properties/tag: pattern: "URGENT" does not match regular expression "^[a-z]+$"
+	// invalid arguments: "tag" must match the regular expression "^[a-z]+$"
 }
 ```
 

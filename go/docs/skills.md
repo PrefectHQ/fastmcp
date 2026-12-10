@@ -76,6 +76,22 @@ func ExampleNew() {
 }
 ```
 
+`Files` returns an `iter.Seq2[string, []byte]`, not a map. It yields each
+file's path and a copy of its bytes, sorted by path, and `SKILL.md` is one
+of the files. To look up one file by path, collect the iterator into a map
+with `maps.Collect`:
+
+```go
+func ExampleSkill_Files_lookup() {
+	s := skills.Must(skills.New("review", "Review a pull request.", "Read the diff first.\n",
+		map[string][]byte{"checklist.md": []byte("- Tests pass\n")}))
+	// Files is an iterator, so collect it into a map to look up one path.
+	files := maps.Collect(s.Files())
+	fmt.Printf("%q\n", files["checklist.md"])
+	// Output: "- Tests pass\n"
+}
+```
+
 ### Must
 
 Each constructor returns an error, and `skills.Must` turns that error into a
@@ -290,6 +306,40 @@ func ExampleSkill_WriteDir() {
 ```
 
 ## Interoperability
+
+Python FastMCP's client sends `skills/list` and `skills/get` only when the
+client opts into the skills extension. Without it, `list_skills`,
+`get_skill`, and `read_skill` raise
+`RuntimeError: This client did not opt into the Skills extension`. Pass
+`SkillsClientExtension` when you build the client:
+
+```python
+import asyncio
+
+from fastmcp import Client
+from fastmcp.skills.client import SkillsClientExtension
+
+
+async def main() -> None:
+    async with Client("http://127.0.0.1:8000/mcp", extensions=[SkillsClientExtension()]) as client:
+        for entry in await client.list_skills():
+            print(entry.uri)
+        skill = await client.read_skill("skill://issue-triage/SKILL.md")
+        print(skill)
+
+
+asyncio.run(main())
+```
+
+Against `examples/kitchen-sink` served over HTTP, it prints:
+
+```text
+skill://issue-triage/SKILL.md
+Skill(name='issue-triage', files=2)
+```
+
+The `fastmcp list --skills` command opts in for you.
+
 
 The repository's interop tests serve a skill from Go and read it with Python
 FastMCP's client, and the other way around, over stdio. The fixtures cover a

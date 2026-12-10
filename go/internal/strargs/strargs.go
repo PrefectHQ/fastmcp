@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -64,14 +65,68 @@ func Decode[T any](values map[string]string) (T, error) {
 			}
 			continue
 		}
-		if err := decodeValue(v.FieldByIndex(f.Index), s); err != nil {
-			return out, fmt.Errorf("argument %q: %w", f.Name, err)
+		dst := v.FieldByIndex(f.Index)
+		if err := decodeValue(dst, s); err != nil {
+			return out, argumentError(f.Name, dst.Type(), s, err)
 		}
 	}
-	if len(missing) > 0 {
-		return out, fmt.Errorf("missing required arguments: %s", strings.Join(missing, ", "))
+	switch len(missing) {
+	case 0:
+		return out, nil
+	case 1:
+		return out, fmt.Errorf("invalid arguments: %q is required", missing[0])
 	}
-	return out, nil
+	quoted := make([]string, len(missing))
+	for i, m := range missing {
+		quoted[i] = strconv.Quote(m)
+	}
+	return out, fmt.Errorf("invalid arguments: %s are required", strings.Join(quoted, ", "))
+}
+
+// argumentError describes why the value s of argument name did not decode
+// into a field of type t. The model that sent s reads it, so a value that
+// is not the JSON the field needs gets the type it should have been
+// instead of the JSON decoder's message.
+func argumentError(name string, t reflect.Type, s string, err error) error {
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
+		return fmt.Errorf("invalid arguments: %q must be %s, not %q", name, expected(t), s)
+	}
+	return fmt.Errorf("invalid arguments: %q: %w", name, err)
+}
+
+// expected names the JSON value a field of type t decodes from. A sized
+// integer includes its range, because a value outside it fails to decode
+// as well.
+func expected(t reflect.Type) string {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Int64:
+		return "an integer"
+	case reflect.Int8, reflect.Int16, reflect.Int32:
+		limit := int64(1) << (t.Bits() - 1)
+		return fmt.Sprintf("an integer from %d to %d", -limit, limit-1)
+	case reflect.Uint, reflect.Uint64, reflect.Uintptr:
+		return "an integer of at least 0"
+	case reflect.Uint8, reflect.Uint16, reflect.Uint32:
+		return fmt.Sprintf("an integer from 0 to %d", uint64(1)<<t.Bits()-1)
+	case reflect.Float32, reflect.Float64:
+		return "a number"
+	case reflect.Bool:
+		return "true or false"
+	case reflect.Slice, reflect.Array:
+		return "a JSON array"
+	case reflect.Map, reflect.Struct:
+		return "a JSON object"
+	case reflect.Interface, reflect.String, reflect.Pointer, reflect.Complex64, reflect.Complex128,
+		reflect.Chan, reflect.Func, reflect.UnsafePointer, reflect.Invalid:
+	}
+	// An interface field takes any JSON value. The other kinds do not
+	// decode from JSON at all or, like strings, never reach the decoder.
+	return "JSON"
 }
 
 type field struct {

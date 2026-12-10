@@ -33,33 +33,55 @@ func ExampleServer_Handler() {
 	// Output: notes
 }
 
-func ExampleServer_Handler_olderClient() {
-	web := httptest.NewServer(fastmcp.New("notes").Handler())
-	defer web.Close()
-
-	ctx := context.Background()
+// postInitialize sends url the initialize request that a client of
+// revision 2025-11-25 opens with, adding header to the request, and returns
+// the response status and body.
+func postInitialize(url string, header map[string]string) (status, body string) {
 	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{` +
 		`"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"old-client","version":"1.0.0"}}}`
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, web.URL, strings.NewReader(initialize))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, strings.NewReader(initialize))
 	if err != nil {
 		panic(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		panic(err)
 	}
-	body, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(resp.Status)
-	fmt.Println(string(body))
+	return resp.Status, strings.TrimSpace(string(data))
+}
+
+func ExampleServer_Handler_olderClient() {
+	web := httptest.NewServer(fastmcp.New("notes").Handler())
+	defer web.Close()
+
+	status, body := postInitialize(web.URL, nil)
+	fmt.Println(status)
+	fmt.Println(body)
 	// Output:
 	// 400 Bad Request
 	// {"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"legacy protocol version requests are not supported by this server","data":{"supported":["2026-07-28"],"requested":""}}}
+}
+
+func ExampleServer_Handler_olderClientHeader() {
+	web := httptest.NewServer(fastmcp.New("notes").Handler())
+	defer web.Close()
+
+	status, body := postInitialize(web.URL, map[string]string{"MCP-Protocol-Version": "2025-11-25"})
+	fmt.Println(status)
+	fmt.Println(body)
+	// Output:
+	// 400 Bad Request
+	// Bad Request: Unsupported protocol version (supported versions: 2026-07-28)
 }
 
 // originStatus posts to url as a browser page served from origin would,

@@ -2,6 +2,7 @@ package skills_test
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/prefectlabs/fastmcp-go/skills"
 )
@@ -45,6 +46,15 @@ func ExampleSkill_Files() {
 	// Output:
 	// SKILL.md 78
 	// checklists/go.md 16
+}
+
+func ExampleSkill_Files_lookup() {
+	s := skills.Must(skills.New("review", "Review a pull request.", "Read the diff first.\n",
+		map[string][]byte{"checklist.md": []byte("- Tests pass\n")}))
+	// Files is an iterator, so collect it into a map to look up one path.
+	files := maps.Collect(s.Files())
+	fmt.Printf("%q\n", files["checklist.md"])
+	// Output: "- Tests pass\n"
 }
 
 func ExampleSkill_Entry() {

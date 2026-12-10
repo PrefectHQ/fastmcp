@@ -75,7 +75,7 @@ func TestInputSchemaOptionValidatesArguments(t *testing.T) {
 
 	res := callTool(t, cs, "search", map[string]any{"query": ""})
 
-	want := `validating root: validating /properties/query: minLength: "" contains 0 Unicode code points, fewer than 1`
+	want := `invalid arguments: "query" must be at least 1 characters long`
 	if got := errorText(t, res); got != want {
 		t.Fatalf("got %q", got)
 	}
