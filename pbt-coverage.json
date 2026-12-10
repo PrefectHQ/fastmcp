@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-10T12:39:23+00:00",
- "source_commit": "039ca250b5d3425256758462cbc773b55637fb80",
+ "generated_at": "2026-12-10T16:20:49+00:00",
+ "source_commit": "9332a3e4a24e8c61c9fef6fe7df9469b24931557",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -4418,6 +4418,31 @@
     "tests/pbt/test_middleware.py::test_token_bucket_admits_no_more_than_burst_plus_rate",
     "tests/pbt/test_openapi.py::test_openapi_tool_sends_described_request"
    ]
+  },
+  {
+   "module": "fastmcp.tools.feedback",
+   "path": "fastmcp_slim/fastmcp/tools/feedback.py",
+   "public": true,
+   "statements": 9,
+   "hit": 0,
+   "functions": 2,
+   "functions_hit": 0,
+   "symbols": [
+    {
+     "name": "FeedbackReport",
+     "kind": "class",
+     "statements": 0,
+     "hit": 0
+    },
+    {
+     "name": "create_feedback_tool",
+     "kind": "function",
+     "statements": 9,
+     "hit": 0
+    }
+   ],
+   "tests": 0,
+   "test_ids": []
   },
   {
    "module": "fastmcp.tools.function_parsing",
