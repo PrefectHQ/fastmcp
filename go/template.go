@@ -1,0 +1,272 @@
+package fastmcp
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/prefectlabs/fastmcp-go/internal/strargs"
+)
+
+// AddResourceTemplate registers a family of resources whose URIs match
+// uriTemplate. The template may use two kinds of variable: {name} matches
+// one path segment, and {name*} matches one or more segments, including the
+// slashes between them. Each variable binds to the field of Params whose
+// json name it is, and its value is percent-decoded before fn sees it.
+//
+// A variable whose value contains a ".." segment that climbs above its
+// start, starts with "/" or "\", names a drive such as "C:", or contains a
+// NUL byte is refused, and the client gets the resource-not-found error.
+// [ExemptParams] turns that check off for the named variables.
+//
+// Clients list the template exactly as it is written here.
+//
+// AddResourceTemplate panics when the template uses any other RFC 6570
+// expression, such as {+name} or {?a,b}, names a variable twice, has a
+// variable with no field in Params or a field with no variable, or when
+// [ExemptParams] names a variable the template does not have. Out is
+// converted as in [AddResource].
+func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
+	fn func(context.Context, Params) (Out, error), opts ...ResourceOption,
+) {
+	cfg := newResourceConfig(opts)
+	tmpl, err := parseTemplate(uriTemplate)
+	if err != nil {
+		panic(fmt.Sprintf("fastmcp: resource template %q: %v", uriTemplate, err))
+	}
+	fields, err := strargs.Fields[Params]()
+	if err != nil {
+		panic(fmt.Sprintf("fastmcp: resource template %q: %v", uriTemplate, err))
+	}
+	if err := tmpl.bind(fields, cfg.exempt); err != nil {
+		panic(fmt.Sprintf("fastmcp: resource template %q: %v", uriTemplate, err))
+	}
+	convert, mimeType := contentsFor[Out](cfg.mimeType)
+
+	registered := &mcp.ResourceTemplate{
+		Name:        uriTemplate,
+		Title:       cfg.title,
+		Description: cfg.description,
+		MIMEType:    mimeType,
+		URITemplate: tmpl.sdkForm,
+		Meta:        cfg.wireMeta(),
+	}
+	s.mcp.AddResourceTemplate(registered, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		uri := req.Params.URI
+		values, ok := tmpl.match(uri)
+		if !ok {
+			return nil, mcp.ResourceNotFoundError(uri)
+		}
+		params, err := strargs.Decode[Params](values)
+		if err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		return readResource(ctx, s, req, mimeType, convert, func(ctx context.Context) (Out, error) {
+			return fn(ctx, params)
+		})
+	})
+	if tmpl.sdkForm != uriTemplate {
+		s.mcp.AddReceivingMiddleware(advertiseAs(registered, uriTemplate))
+	}
+}
+
+// advertiseAs makes resources/templates/list show the template the author
+// wrote in place of the {+name} form the SDK matches with. It finds the
+// template by pointer, because the SDK lists the value it was given.
+func advertiseAs(registered *mcp.ResourceTemplate, authored string) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			res, err := next(ctx, method, req)
+			if list, ok := res.(*mcp.ListResourceTemplatesResult); ok {
+				for i, t := range list.ResourceTemplates {
+					if t == registered {
+						shown := *t
+						shown.URITemplate = authored
+						list.ResourceTemplates[i] = &shown
+					}
+				}
+			}
+			return res, err
+		}
+	}
+}
+
+// uriTemplate is a parsed resource template.
+type uriTemplate struct {
+	// sdkForm is the template registered with the SDK, with each {name*}
+	// written as {+name} so that the SDK's matcher lets slashes through.
+	sdkForm string
+	// pattern extracts the raw values, one group per variable in order.
+	// The SDK's own matcher is not used for this because it loses
+	// variables.
+	pattern *regexp.Regexp
+	vars    []string
+	// screened lists the variables the traversal screen checks.
+	screened []string
+	// hasQuery and hasFragment record a literal "?" or "#" in the
+	// template, which makes the query or fragment part of the match.
+	hasQuery, hasFragment bool
+}
+
+var (
+	templateExpr = regexp.MustCompile(`\{([^{}]*)\}`)
+	templateVar  = regexp.MustCompile(`^([A-Za-z0-9_]+)(\*?)$`)
+)
+
+func parseTemplate(raw string) (*uriTemplate, error) {
+	t := &uriTemplate{}
+	var pattern, sdkForm strings.Builder
+	last := 0
+	for _, loc := range templateExpr.FindAllStringSubmatchIndex(raw, -1) {
+		if err := t.addLiteral(raw[last:loc[0]], &pattern, &sdkForm); err != nil {
+			return nil, err
+		}
+
+		expr := raw[loc[2]:loc[3]]
+		m := templateVar.FindStringSubmatch(expr)
+		if m == nil {
+			return nil, fmt.Errorf("{%s} is not supported; write {name} or {name*}", expr)
+		}
+		name, wildcard := m[1], m[2] == "*"
+		if slices.Contains(t.vars, name) {
+			return nil, fmt.Errorf("variable %q appears twice", name)
+		}
+		t.vars = append(t.vars, name)
+		if wildcard {
+			pattern.WriteString("(.+)")
+			sdkForm.WriteString("{+" + name + "}")
+		} else {
+			pattern.WriteString("([^/]+)")
+			sdkForm.WriteString("{" + name + "}")
+		}
+		last = loc[1]
+	}
+	if err := t.addLiteral(raw[last:], &pattern, &sdkForm); err != nil {
+		return nil, err
+	}
+	t.pattern = regexp.MustCompile("^" + pattern.String() + "$")
+	t.sdkForm = sdkForm.String()
+	return t, nil
+}
+
+// addLiteral appends literal template text, which must match itself.
+func (t *uriTemplate) addLiteral(literal string, pattern, sdkForm *strings.Builder) error {
+	if strings.ContainsAny(literal, "{}") {
+		return fmt.Errorf("unbalanced brace in %q", literal)
+	}
+	pattern.WriteString(regexp.QuoteMeta(literal))
+	sdkForm.WriteString(literal)
+	t.hasQuery = t.hasQuery || strings.Contains(literal, "?")
+	t.hasFragment = t.hasFragment || strings.Contains(literal, "#")
+	return nil
+}
+
+// bind checks that the variables and the fields of Params are the same
+// names, and records which variables the traversal screen checks.
+func (t *uriTemplate) bind(fields []strargs.Field, exempt []string) error {
+	for _, f := range fields {
+		if !slices.Contains(t.vars, f.Name) {
+			return fmt.Errorf("field %q has no variable", f.Name)
+		}
+	}
+	for _, v := range t.vars {
+		if !slices.ContainsFunc(fields, func(f strargs.Field) bool { return f.Name == v }) {
+			return fmt.Errorf("variable %q has no field", v)
+		}
+	}
+	for _, name := range exempt {
+		if !slices.Contains(t.vars, name) {
+			return fmt.Errorf("ExemptParams names %q, which is not a variable", name)
+		}
+	}
+	t.screened = slices.DeleteFunc(slices.Clone(t.vars), func(v string) bool { return slices.Contains(exempt, v) })
+	return nil
+}
+
+// match returns the percent-decoded value of each variable, and false when
+// uri does not match or a screened value fails the traversal screen. As in
+// Python FastMCP, the fragment and query are not part of the match unless
+// the template writes a literal "#" or "?".
+func (t *uriTemplate) match(uri string) (map[string]string, bool) {
+	if !t.hasFragment {
+		uri, _, _ = strings.Cut(uri, "#")
+	}
+	if !t.hasQuery {
+		uri, _, _ = strings.Cut(uri, "?")
+	}
+	m := t.pattern.FindStringSubmatch(uri)
+	if m == nil {
+		return nil, false
+	}
+	values := make(map[string]string, len(t.vars))
+	for i, name := range t.vars {
+		values[name] = unquote(m[i+1])
+	}
+	for _, name := range t.screened {
+		if unsafePath(values[name]) {
+			return nil, false
+		}
+	}
+	return values, true
+}
+
+// unquote decodes each %XX escape and leaves a "%" that does not start one
+// as it is, as Python's urllib.parse.unquote does.
+func unquote(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if decoded, err := hex.DecodeString(s[i+1 : i+3]); err == nil {
+				b.Write(decoded)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// unsafePath applies Python FastMCP's three traversal checks: a NUL byte,
+// a ".." segment that climbs above where the value starts, and an
+// absolute path. Both "/" and "\" separate segments, because a value can
+// reach a Windows path.
+func unsafePath(v string) bool {
+	if strings.ContainsRune(v, 0) {
+		return true
+	}
+	depth := 0
+	for part := range strings.SplitSeq(strings.ReplaceAll(v, `\`, "/"), "/") {
+		switch part {
+		case "..":
+			depth--
+			if depth < 0 {
+				return true
+			}
+		case "", ".":
+		default:
+			depth++
+		}
+	}
+	return isAbsolutePath(v)
+}
+
+// isAbsolutePath reports a POSIX absolute path, a Windows root-relative or
+// UNC path, or a Windows drive path such as "C:\x" or "C:x". A value like
+// "x:y" counts as a drive path too, which is what ExemptParams is for.
+func isAbsolutePath(v string) bool {
+	if strings.HasPrefix(v, "/") || strings.HasPrefix(v, `\`) {
+		return true
+	}
+	return len(v) >= 2 && v[1] == ':' && isASCIILetter(v[0])
+}
+
+func isASCIILetter(c byte) bool {
+	return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+}

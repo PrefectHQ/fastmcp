@@ -1,0 +1,208 @@
+package fastmcp_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	fastmcp "github.com/prefectlabs/fastmcp-go"
+)
+
+// returns builds a resource handler that returns v and err.
+func returns[Out any](v Out, err error) func(context.Context) (Out, error) {
+	return func(context.Context) (Out, error) { return v, err }
+}
+
+func readContents(t *testing.T, s *fastmcp.Server, uri string) *mcp.ResourceContents {
+	t.Helper()
+	res, err := connect(t, s).ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Contents[0]
+}
+
+func readError(t *testing.T, s *fastmcp.Server, uri string) *jsonrpc.Error {
+	t.Helper()
+	_, err := connect(t, s).ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+	rpcErr, ok := errors.AsType[*jsonrpc.Error](err)
+	if !ok {
+		t.Fatalf("got %v, want a JSON-RPC error", err)
+	}
+	return rpcErr
+}
+
+func TestResourceReturnsText(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("r")
+	fastmcp.AddResource(s, "config://greeting", returns("hello", nil))
+
+	got := readContents(t, s, "config://greeting")
+
+	if got.Text != "hello" || got.MIMEType != "text/plain" || got.URI != "config://greeting" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestResourceReturnsBlob(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("r")
+	fastmcp.AddResource(s, "data://raw", returns([]byte{0, 1, 2}, nil))
+
+	got := readContents(t, s, "data://raw")
+
+	if string(got.Blob) != "\x00\x01\x02" || got.MIMEType != "application/octet-stream" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestResourceReturnsJSON(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("r")
+	fastmcp.AddResource(s, "config://settings", returns(map[string]string{"theme": "dark"}, nil))
+
+	got := readContents(t, s, "config://settings")
+
+	if got.Text != `{"theme":"dark"}` || got.MIMEType != "application/json" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestResourceMIMETypeOptionReplacesTheDefault(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("r")
+	fastmcp.AddResource(s, "note://readme", returns("# Hi", nil), fastmcp.MIMEType("text/markdown"))
+
+	got := readContents(t, s, "note://readme")
+
+	if got.MIMEType != "text/markdown" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestResourceServesAnApp(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("r")
+	fastmcp.AddResource(s, "ui://notes/chart", returns("<!doctype html>", nil), fastmcp.MIMEType(fastmcp.MIMETypeApp))
+
+	got := readContents(t, s, "ui://notes/chart")
+
+	if got.MIMEType != "text/html;profile=mcp-app" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestResourceResultPassesThrough(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("r")
+	raw := &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+		{URI: "multi://a", Text: "a"}, {URI: "multi://b", Text: "b"},
+	}}
+	fastmcp.AddResource(s, "multi://all", returns(raw, nil))
+
+	res, err := connect(t, s).ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "multi://all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(res.Contents) != 2 || res.Contents[1].Text != "b" {
+		t.Fatalf("got %+v", res.Contents)
+	}
+}
+
+func TestResourceResultWithRequestStateIsRefused(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("r")
+	fastmcp.AddResource(s, "raw://state", returns(&mcp.ReadResourceResult{RequestState: "unsealed"}, nil))
+
+	got := readError(t, s, "raw://state")
+
+	if got.Code != jsonrpc.CodeInternalError {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestResourceThatFailsToMarshalIsAnError(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("r")
+	fastmcp.AddResource(s, "num://nan", returns(math.NaN(), nil))
+
+	got := readError(t, s, "num://nan")
+
+	if got.Message != "json: unsupported value: NaN" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestResourceIsListedWithItsOptions(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("r")
+	fastmcp.AddResource(s, "config://settings", returns(1, nil),
+		fastmcp.Title("Settings"), fastmcp.Description("All settings"), fastmcp.Tags("config"))
+
+	res, err := connect(t, s).ListResources(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := res.Resources[0]
+	want := fmt.Sprint(map[string]any{"tags": []any{"config"}})
+	if got.Name != "config://settings" || got.Title != "Settings" || got.Description != "All settings" ||
+		got.MIMEType != "application/json" || fmt.Sprint(got.Meta["fastmcp"]) != want {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestResourceErrors(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		opts        []fastmcp.ServerOption
+		err         error
+		wantCode    int64
+		wantMessage string
+	}{
+		"not found": {
+			err: fmt.Errorf("note 7: %w", fastmcp.ErrNotFound), wantCode: jsonrpc.CodeInvalidParams,
+			wantMessage: "Resource not found",
+		},
+		"not found, masked": {
+			opts: []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
+			err:  fastmcp.ErrNotFound, wantCode: jsonrpc.CodeInvalidParams, wantMessage: "Resource not found",
+		},
+		"plain": {
+			err: errors.New("disk on fire"), wantCode: jsonrpc.CodeInternalError, wantMessage: "disk on fire",
+		},
+		"plain, masked": {
+			opts: []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
+			err:  errors.New("disk on fire"), wantCode: jsonrpc.CodeInternalError,
+			wantMessage: "internal error; the server logged the details",
+		},
+		"fastmcp error, masked": {
+			opts: []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
+			err:  fastmcp.Errorf("no access"), wantCode: jsonrpc.CodeInternalError, wantMessage: "no access",
+		},
+		"JSON-RPC error": {
+			err:      &jsonrpc.Error{Code: -32001, Message: "custom"},
+			wantCode: -32001, wantMessage: "custom",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("r", append(tc.opts, fastmcp.WithLogger(slog.New(slog.DiscardHandler)))...)
+			fastmcp.AddResource(s, "fail://x", returns("", tc.err))
+
+			got := readError(t, s, "fail://x")
+
+			if got.Code != tc.wantCode || got.Message != tc.wantMessage {
+				t.Fatalf("got %d %q", got.Code, got.Message)
+			}
+		})
+	}
+}
