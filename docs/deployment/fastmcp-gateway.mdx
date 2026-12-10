@@ -104,9 +104,29 @@ The configuration screen lets you specify:
 - **Server name**: A unique name for your server. This determines your server's URL.
 - **Description**: A brief description of what your server does.
 - **Entrypoint**: The Python file containing your FastMCP server (e.g., `main.py`). This field has the same syntax as the `fastmcp run` command—use `main.py:mcp` to specify a specific object in the file.
+- **Requirements**: The `requirements.txt` or `pyproject.toml` file that lists your server's dependencies.
 - **Authentication**: When enabled, only authenticated users in your organization can connect. FastMCP Gateway handles OAuth authentication for you.
 
 FastMCP Gateway will automatically detect your server's Python dependencies from either a `requirements.txt` or `pyproject.toml` file.
+
+#### Servers in a subdirectory
+
+If your server lives in a subdirectory of the repository, such as one project in a monorepo, set both **Requirements** and **Entrypoint** explicitly. Both paths are relative to the repository root.
+
+```text
+my-repo/
+├── pyproject.toml              # another project's dependencies
+└── metrics_mcp/
+    ├── pyproject.toml          # the server's dependencies
+    └── src/
+        └── metrics_mcp/
+            └── hosted.py       # defines `mcp = FastMCP(...)`
+```
+
+For this layout, use:
+
+- **Requirements**: `metrics_mcp/pyproject.toml`
+- **Entrypoint**: `metrics_mcp/src/metrics_mcp/hosted.py:mcp`
 
 ### Step 3: Deploy and Connect
 
