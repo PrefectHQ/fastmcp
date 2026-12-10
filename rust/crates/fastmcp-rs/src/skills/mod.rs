@@ -343,11 +343,16 @@ mod tests {
         assert_eq!(result, expected);
     }
 
+    /// The expected error comes from the OS, because each OS words "not
+    /// found" differently.
     #[test]
     fn from_directory_reports_a_missing_directory() {
-        let error = Skill::from_directory("/nonexistent/skill").unwrap_err();
+        let missing = "/nonexistent/skill";
 
-        assert!(error.to_string().contains("No such file or directory"));
+        assert_eq!(
+            Skill::from_directory(missing),
+            Err(SkillError::from(std::fs::metadata(missing).unwrap_err()))
+        );
     }
 
     #[test]
