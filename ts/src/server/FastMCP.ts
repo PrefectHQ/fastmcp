@@ -2641,8 +2641,15 @@ export class FastMCP {
 
     this._unregisterProtectedResourceRoute()
     if (this._httpServer) {
+      // Sessions and handlers are closed above, so any connection still open
+      // only keeps close() waiting: a custom route that never responds, or a
+      // keep-alive socket that Node does not count as idle (Node
+      // 27.0.0-alpha.0.3.0 keeps one open after a proxy client's last request).
+      // http.Server#close() alone waits on such a connection forever.
+      const httpServer = this._httpServer
       await new Promise<void>((resolve, reject) => {
-        this._httpServer!.close((err) => (err != null ? reject(err) : resolve()))
+        httpServer.close((err) => (err != null ? reject(err) : resolve()))
+        httpServer.closeAllConnections()
       })
       this._httpServer = null
     }

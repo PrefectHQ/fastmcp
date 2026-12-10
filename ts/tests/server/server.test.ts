@@ -32,6 +32,26 @@ describe('Server', () => {
 
     afterEach(async () => { await close?.() })
 
+    it('close() does not wait for a client connection that is still open', async () => {
+      const mcp = new FastMCP({ name: 'test-server' })
+      let requestReceived!: () => void
+      const received = new Promise<void>((resolve) => { requestReceived = resolve })
+      // A handler that never answers keeps its connection open, so
+      // http.Server#close() alone waits on that connection forever.
+      mcp.customRoute({ path: '/stuck' }, () => {
+        requestReceived()
+        return new Promise<Response>(() => {})
+      })
+      await mcp.run({ transport: 'http', port: 0 })
+      close = async () => {}
+
+      const request = fetch(`http://127.0.0.1:${mcp.address!.port}/stuck`).catch((err: unknown) => err)
+      await received
+
+      await mcp.close()
+      expect(await request).toBeInstanceOf(TypeError)
+    }, 5000)
+
     it('runs over stdio', async () => {
       const mcp = new FastMCP({ name: 'test-server' })
       const stdin = new PassThrough()
