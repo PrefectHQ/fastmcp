@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-10T22:26:05+00:00",
- "source_commit": "ef6cadee0df5376133de14745ccd846d98e140ed",
+ "generated_at": "2026-12-10T22:28:24+00:00",
+ "source_commit": "eee0638020317aeabb158cbf215d9b7758dba8db",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -1563,15 +1563,15 @@
    "module": "fastmcp.experimental.transforms.code_mode",
    "path": "fastmcp_slim/fastmcp/experimental/transforms/code_mode.py",
    "public": true,
-   "statements": 234,
+   "statements": 251,
    "hit": 0,
-   "functions": 36,
+   "functions": 38,
    "functions_hit": 0,
    "symbols": [
     {
      "name": "CodeMode",
      "kind": "class",
-     "statements": 58,
+     "statements": 75,
      "hit": 0
     },
     {
@@ -3804,7 +3804,7 @@
    "module": "fastmcp.server.server",
    "path": "fastmcp_slim/fastmcp/server/server.py",
    "public": true,
-   "statements": 689,
+   "statements": 690,
    "hit": 437,
    "functions": 94,
    "functions_hit": 64,
@@ -3812,7 +3812,7 @@
     {
      "name": "FastMCP",
      "kind": "class",
-     "statements": 606,
+     "statements": 607,
      "hit": 380
     },
     {
@@ -4215,9 +4215,9 @@
    "module": "fastmcp.skills._routing",
    "path": "fastmcp_slim/fastmcp/skills/_routing.py",
    "public": false,
-   "statements": 9,
+   "statements": 26,
    "hit": 0,
-   "functions": 2,
+   "functions": 4,
    "functions_hit": 0,
    "symbols": [],
    "tests": 0,
@@ -4294,7 +4294,7 @@
    "module": "fastmcp.skills.provider",
    "path": "fastmcp_slim/fastmcp/skills/provider.py",
    "public": true,
-   "statements": 182,
+   "statements": 188,
    "hit": 0,
    "functions": 40,
    "functions_hit": 0,
@@ -4314,7 +4314,7 @@
     {
      "name": "SkillManifestProvider",
      "kind": "class",
-     "statements": 40,
+     "statements": 46,
      "hit": 0
     },
     {
@@ -5010,8 +5010,8 @@
    "module": "fastmcp.utilities.openapi.director",
    "path": "fastmcp_slim/fastmcp/utilities/openapi/director.py",
    "public": false,
-   "statements": 384,
-   "hit": 203,
+   "statements": 389,
+   "hit": 205,
    "functions": 26,
    "functions_hit": 16,
    "symbols": [],
@@ -5086,10 +5086,10 @@
    "module": "fastmcp.utilities.openapi.schemas",
    "path": "fastmcp_slim/fastmcp/utilities/openapi/schemas.py",
    "public": false,
-   "statements": 457,
-   "hit": 132,
-   "functions": 20,
-   "functions_hit": 8,
+   "statements": 479,
+   "hit": 147,
+   "functions": 21,
+   "functions_hit": 9,
    "symbols": [],
    "tests": 2,
    "test_ids": [
