@@ -1,12 +1,78 @@
 //! A Rust port of [FastMCP](https://github.com/PrefectHQ/fastmcp), the
 //! framework for building [Model Context Protocol](https://modelcontextprotocol.io)
-//! servers and clients.
+//! servers and clients, built on `rmcp`, the official MCP Rust SDK.
 //!
-//! This crate is pre-release.  Its public API is being designed and will
-//! change without notice until the first tagged release.
+//! An MCP server gives a model operations it can call (tools), content it
+//! can read by URI (resources), and message templates it can use (prompts).
+//! fastmcp builds those from ordinary functions: mark a function with
+//! [`#[tool]`](macro@tool), register it on a [`FastMCP`] server, and fastmcp
+//! derives the input schema from the parameter types, checks each call's
+//! arguments against it, and turns the return value into the result the
+//! client receives.
+//!
+//! ```rust
+//! use fastmcp::{FastMCP, client::Client, tool, tools};
+//! use serde_json::json;
+//!
+//! /// Add two numbers.
+//! #[tool]
+//! fn add(a: i64, b: i64) -> i64 {
+//!     a + b
+//! }
+//!
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let mcp = FastMCP::new("Calculator").tools(tools![add]);
+//!
+//!     let client = Client::connect(&mcp).await?;
+//!     let sum = client.call_tool("add", json!({ "a": 2, "b": 3 })).await?;
+//!     assert_eq!(sum.data::<i64>()?, 5);
+//!     client.close().await?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! A program serves the same server with [`FastMCP::run`], which reads the
+//! `FASTMCP_*` environment variables and serves stdio or Streamable HTTP.
+//!
+//! # Modules
+//!
+//! - [`tools`](mod@tools), [`resources`](mod@resources), [`prompts`](mod@prompts), and [`skills`]: the components
+//!   a server offers, each with a builder for code that does not use the
+//!   attribute macros.
+//! - [`Context`]: what a handler receives about its request, for logging,
+//!   progress, cancellation, and request-scoped values.
+//! - [`elicitation`]: asking the user for input in the middle of a tool
+//!   call.
+//! - [`apps`]: the identifiers for MCP Apps pages.
+//! - [`transport`]: the settings and HTTP service that serve a server.
+//! - `client`: a client for any server that speaks MCP 2026-07-28.
+//! - [`protocol`]: the `rmcp` protocol types that this API exposes.
+//!
+//! # Features
+//!
+//! | Feature | Default | Adds |
+//! | --- | --- | --- |
+//! | `macros` | yes | `#[tool]`, `#[resource]`, and `#[prompt]` |
+//! | `client` | yes | `client::Client`, in memory and over a subprocess's stdio |
+//! | `http-server` | yes | `FastMCP::run_http`, `FastMCP::serve_http`, and `FastMCP::http_service` |
+//! | `http-client` | no | URL targets for the client, over reqwest with rustls |
+//!
+//! # Protocol
 //!
 //! fastmcp speaks only MCP 2026-07-28, the stateless revision of the
-//! protocol, as server and as client.
+//! protocol, as server and as client.  A client that starts with
+//! `initialize` gets an "Unsupported protocol version" error, and the
+//! client returns an error when a server does not offer 2026-07-28.
+//!
+//! # Guide
+//!
+//! The user guide is the `docs/` directory of the repository, starting with
+//! `docs/quickstart.md`, and every Rust example in it is compiled as a
+//! doctest of this crate.
+//!
+//! This crate is pre-release, and its API can change in any release before
+//! 1.0.0.
 
 // The macros expand to paths that start with `::fastmcp`, and this lets those
 // paths resolve inside this crate's own tests, doctests, and examples.

@@ -16,7 +16,36 @@ mod prompt;
 mod resource;
 mod tool;
 
-/// Registers a function as an MCP tool.
+/// Turns a function into an MCP tool.
+///
+/// The function keeps its name and signature, so other code can still call
+/// it, and the macro adds a type of the same name that `tools![name]`
+/// registers.  The tool's name is the function's name, its description is
+/// the doc comment, and each parameter's doc comment describes that
+/// argument in the input schema, which schemars builds from the parameter
+/// types.  A parameter of type `Context`, `&Context`, or `State<T>` is
+/// filled in by fastmcp instead of read from the arguments; mark a
+/// parameter `#[arg]` to make a type with one of those names an argument.
+/// `#[serde(..)]` and `#[schemars(..)]` on a parameter apply to that field
+/// of the arguments.
+///
+/// The function may be `async` and may return any type that implements
+/// `fastmcp::tools::IntoToolResult`, or a `Result` of one with an error that
+/// converts into `fastmcp::tools::ToolError`.
+///
+/// Arguments, all optional:
+///
+/// - `name = ".."`, `description = ".."`, and `title = ".."` replace the
+///   defaults.
+/// - `tags = ["..", ..]` adds tags, sent as `_meta.fastmcp.tags`.
+/// - `read_only`, `destructive`, `idempotent`, and `open_world` set the
+///   annotations of the same names.
+/// - `ui = "ui://.."` links the tool to an MCP Apps page.
+/// - `blocking` runs a synchronous function on tokio's blocking thread pool.
+/// - `crate = ".."` names the path to the `fastmcp` crate, when the macro
+///   cannot find it in `Cargo.toml`.
+///
+/// `docs/tools.md` in the repository has examples of each.
 #[proc_macro_attribute]
 pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
     tool::expand(attr.into(), item.into())
@@ -24,7 +53,27 @@ pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Registers a function as an MCP resource or resource template.
+/// Turns a function into an MCP resource, or into a resource template when
+/// its URI has variables.
+///
+/// The first argument is the URI.  A `{name}` variable matches one path
+/// segment and a `{name*}` variable matches the rest of the URI, `/`
+/// included; each variable must be a parameter of the function, parsed from
+/// the URI with `FromStr`.  Each value is percent-decoded and then screened
+/// for path traversal: a value whose `..` segments climb above its start is
+/// rejected, and so is a `{name}` value that contains `/`, unless the
+/// variable is listed in `allow_traversal`.  `Context`, `&Context`, and `State<T>` parameters are
+/// filled in by fastmcp.  The function may be `async` and may return any
+/// type that implements `fastmcp::resources::IntoResourceResult`, or a
+/// `Result` of one.  Register it with `resources![name]`.
+///
+/// Arguments after the URI, all optional: `name = ".."`,
+/// `description = ".."`, `title = ".."`, `mime_type = ".."`,
+/// `tags = ["..", ..]`, `allow_traversal = ["variable", ..]`, and
+/// `crate = ".."`.  The default name is the function's name and the default
+/// description is its doc comment.
+///
+/// `docs/resources.md` in the repository has examples of each.
 #[proc_macro_attribute]
 pub fn resource(attr: TokenStream, item: TokenStream) -> TokenStream {
     resource::expand(attr.into(), item.into())
@@ -32,7 +81,21 @@ pub fn resource(attr: TokenStream, item: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Registers a function as an MCP prompt.
+/// Turns a function into an MCP prompt.
+///
+/// Each parameter is a prompt argument, described by its doc comment; an
+/// `Option<T>` parameter is optional.  `Context`, `&Context`, and
+/// `State<T>` parameters are filled in by fastmcp.  The function may be
+/// `async` and may return any type that implements
+/// `fastmcp::prompts::IntoPromptResult`, such as a `Vec<Message>`, or a
+/// `Result` of one.  Register it with `prompts![name]`.
+///
+/// Arguments, all optional: `name = ".."`, `description = ".."`,
+/// `title = ".."`, `tags = ["..", ..]`, and `crate = ".."`.  The default
+/// name is the function's name and the default description is its doc
+/// comment.
+///
+/// `docs/prompts.md` in the repository has examples of each.
 #[proc_macro_attribute]
 pub fn prompt(attr: TokenStream, item: TokenStream) -> TokenStream {
     prompt::expand(attr.into(), item.into())

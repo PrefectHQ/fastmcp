@@ -1,0 +1,290 @@
+---
+title: Context
+description: Log to the client, report progress, read the request's ID, share values within a request, and notice when the client cancels.
+---
+
+A handler sometimes needs more than its arguments. A long import should
+tell the user how far it has got, a tool should log what it did where the
+client can see it, and a slow call should stop when the client gives up on
+it. In fastmcp-rs, each of these is a method on `fastmcp::Context`.
+
+A [tool](tools.md), [resource](resources.md), or [prompt](prompts.md)
+receives a `Context` by taking a parameter of that type. The macros
+recognize the type by its name, fill it in for every request, and leave it
+out of the tool's input schema. Clones of a `Context` share the same
+request.
+
+| Method | What it does |
+| --- | --- |
+| `ctx.debug`, `ctx.info`, `ctx.warning`, `ctx.error`, `ctx.log` | Send a log message to the client. |
+| `ctx.report_progress(progress, total)` | Send a progress notification. |
+| `ctx.request_id()` | Returns the JSON-RPC ID of the request. |
+| `ctx.protocol_version()` | Returns the protocol version of the request, which is always 2026-07-28 in 0.1.0. |
+| `ctx.insert(value)` and `ctx.get::<T>()` | Keep a value for the rest of the request. |
+| `ctx.state::<T>()` | Returns the server's state value of type `T`. |
+| `ctx.is_cancelled()` and `ctx.cancelled()` | Tell the handler that the client cancelled the request. |
+| `ctx.elicit`, `ctx.set_request_state`, and `ctx.request_state` | Ask the user for input, and keep values between the rounds of that call. [Elicitation](elicitation.md) covers them. |
+
+## Logging
+
+`ctx.info` and its siblings send a `notifications/message` notification to
+the client, with the message as its data. Each one is `async`, so `.await`
+it:
+
+```rust
+use fastmcp::{Context, FastMCP, client::Client, tool, tools};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+/// Import contacts from another system.
+#[tool]
+async fn import_contacts(ctx: Context, source: String) -> String {
+    ctx.info(format!("importing contacts from {source}")).await;
+    "imported 3 contacts".to_owned()
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("contacts").tools(tools![import_contacts]);
+    let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
+    let client = Client::builder()
+        .on_log(move |message| {
+            let _ = tx.send(message.data);
+        })
+        .connect(&mcp)
+        .await?;
+
+    client.call_tool("import_contacts", json!({ "source": "crm" })).await?;
+
+    assert_eq!(rx.recv().await, Some(json!("importing contacts from crm")));
+    client.close().await?;
+    Ok(())
+}
+```
+
+The client decides whether it wants log messages, and from which level, on
+each request: it sets the `io.modelcontextprotocol/logLevel` key in the
+request's `_meta`. A message below that level is dropped, and a client that
+sends no level receives nothing. The fastmcp-rs client asks for every level
+when you give it a log handler with `Client::builder().on_log(..)`, and for
+none otherwise. Notifications arrive on their own task, so the example
+reads them from a channel instead of checking right after the call.
+
+`ctx.log(level, message)` sends a message at any of the protocol's eight
+levels, including `notice`, `critical`, `alert`, and `emergency`, which have
+no method of their own. MCP 2026-07-28 deprecates logging (SEP-2577), and
+rmcp marks `fastmcp::protocol::LoggingLevel` as deprecated, so code that
+names the type needs `#[expect(deprecated, reason = "...")]`. The four
+methods by level do not name it.
+
+A message that cannot be sent, because the connection has closed, is
+logged with `tracing` on the server and does not fail the handler. The
+server's own messages, such as that one, go to whatever `tracing`
+subscriber your program installs; fastmcp-rs installs none.
+
+## Progress
+
+`ctx.report_progress(progress, total)` reports how far a long operation has
+got. Pass the amount done and, when you know it, the total:
+
+```rust
+use fastmcp::{Context, FastMCP, client::Client, tool, tools};
+use serde_json::json;
+use tokio::sync::mpsc;
+
+async fn sync_page(_page: &str) {}
+
+/// Sync contacts from every page of the address book.
+#[tool]
+async fn sync_contacts(ctx: Context) -> String {
+    let pages = ["A-H", "I-P", "Q-Z"];
+    for (done, page) in (1u32..).zip(pages) {
+        sync_page(page).await;
+        ctx.report_progress(f64::from(done), Some(3.0)).await;
+    }
+    "synced".to_owned()
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("contacts").tools(tools![sync_contacts]);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let client = Client::builder()
+        .on_progress(move |p| {
+            let _ = tx.send((p.progress, p.total));
+        })
+        .connect(&mcp)
+        .await?;
+
+    client.call_tool("sync_contacts", json!({})).await?;
+
+    let mut received = Vec::new();
+    rx.recv_many(&mut received, 3).await;
+    assert_eq!(received, [(1.0, Some(3.0)), (2.0, Some(3.0)), (3.0, Some(3.0))]);
+    client.close().await?;
+    Ok(())
+}
+```
+
+A client asks for progress by sending a progress token with its request.
+When there is no token, `report_progress` does nothing, so a handler can
+report progress without checking. The fastmcp-rs client sends a token with
+every request; `on_progress` decides only whether it does anything with the
+notifications. Progress is advisory: a notification that cannot be sent is
+logged with `tracing` and does not fail the handler.
+
+## Request ID
+
+`ctx.request_id()` returns the JSON-RPC ID of the request being handled.
+Put it in your own logs to match a server-side record to the call a client
+made:
+
+```rust
+use fastmcp::{Context, FastMCP, client::Client, tool, tools};
+use serde_json::json;
+
+/// Say which request this is.
+#[tool]
+fn whoami(ctx: Context) -> String {
+    format!("request {}", ctx.request_id())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect(&FastMCP::new("contacts").tools(tools![whoami])).await?;
+
+    let result = client.call_tool("whoami", json!({})).await?;
+
+    assert_eq!(result.text(), Some("request 1"));
+    client.close().await?;
+    Ok(())
+}
+```
+
+## Values for one request
+
+`ctx.insert(value)` stores a value for the rest of the request, keyed by its
+type, and `ctx.get::<T>()` returns a clone of it. Every clone of the
+`Context` sees the same values, so a handler can pass its context to helper
+functions and let them share what one of them computed. A second value of
+the same type replaces the first. Use a type of your own, such as a newtype,
+so two parts of a program do not overwrite each other's `String`:
+
+```rust
+use fastmcp::{Context, FastMCP, client::Client, tool, tools};
+use serde_json::json;
+
+#[derive(Clone)]
+struct Tenant(String);
+
+fn resolve_tenant(ctx: &Context, account: &str) {
+    ctx.insert(Tenant(format!("tenant-of-{account}")));
+}
+
+fn audit_line(ctx: &Context) -> String {
+    let tenant = ctx.get::<Tenant>().map_or_else(|| "unknown".to_owned(), |t| t.0);
+    format!("exported for {tenant}")
+}
+
+/// Export an account's contacts.
+#[tool]
+fn export_contacts(ctx: Context, account: String) -> String {
+    resolve_tenant(&ctx, &account);
+    audit_line(&ctx)
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect(&FastMCP::new("contacts").tools(tools![export_contacts])).await?;
+
+    let result = client.call_tool("export_contacts", json!({ "account": "acme" })).await?;
+
+    assert_eq!(result.text(), Some("exported for tenant-of-acme"));
+    client.close().await?;
+    Ok(())
+}
+```
+
+These values last only as long as the request. To keep a value across the
+rounds of a call that asks the user for input, use
+`ctx.set_request_state`, described in [Elicitation](elicitation.md).
+
+## Server state
+
+`FastMCP::state(value)` registers one value of each type for the whole
+server, such as a database pool or an HTTP client. A handler reads it with
+a `State<T>` parameter, which [Tools](tools.md) describes, or with
+`ctx.state::<T>()`, which returns a clone of the value or `None` when the
+server has none. The parameter is the better choice when the handler cannot
+work without the value: the server checks that every `State<T>` parameter
+has a registered value before it serves any request, and refuses to start
+with `Error::MissingState` otherwise. `ctx.state` is for a value the handler
+can do without:
+
+```rust
+use fastmcp::{Context, FastMCP, client::Client, tool, tools};
+use serde_json::json;
+
+#[derive(Clone)]
+struct Greeting(&'static str);
+
+/// Greet someone, in the server's greeting when it has one.
+#[tool]
+fn greet(ctx: Context, name: String) -> String {
+    let greeting = ctx.state::<Greeting>().map_or("Hello", |g| g.0);
+    format!("{greeting}, {name}!")
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("greeter").state(Greeting("Ahoy")).tools(tools![greet]);
+    let client = Client::connect(&mcp).await?;
+
+    let result = client.call_tool("greet", json!({ "name": "Ferris" })).await?;
+
+    assert_eq!(result.text(), Some("Ahoy, Ferris!"));
+    client.close().await?;
+    Ok(())
+}
+```
+
+## Cancellation
+
+A client can cancel a request it no longer needs, and the connection can
+close while a handler is still running. `ctx.is_cancelled()` reports
+whether either has happened, and `ctx.cancelled()` is a future that
+completes when one does. Race it against slow work with `tokio::select!` to
+stop early:
+
+```rust
+use fastmcp::{Context, FastMCP, client::Client, tool, tools, tools::ToolError};
+use serde_json::json;
+
+async fn fetch_report() -> String {
+    "42 rows".to_owned()
+}
+
+/// Build the monthly report.
+#[tool]
+async fn monthly_report(ctx: Context) -> Result<String, ToolError> {
+    tokio::select! {
+        report = fetch_report() => Ok(report),
+        () = ctx.cancelled() => Err(ToolError::new("the client cancelled the report")),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect(&FastMCP::new("reports").tools(tools![monthly_report])).await?;
+
+    let result = client.call_tool("monthly_report", json!({})).await?;
+
+    assert_eq!(result.text(), Some("42 rows"));
+    client.close().await?;
+    Ok(())
+}
+```
+
+The server does not abort a handler when its request is cancelled; the
+handler decides when to stop. A handler that ignores cancellation runs to
+the end, and the server drops its result.

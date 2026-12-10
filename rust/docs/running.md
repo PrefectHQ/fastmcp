@@ -1,0 +1,519 @@
+---
+title: Running
+description: Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own axum application.
+---
+
+A server is only useful once a client can reach it. Desktop hosts usually
+start a server as a subprocess and talk to it over standard input and
+output. Remote and shared servers listen on HTTP. fastmcp-rs serves both
+from the same `FastMCP` value, and lets the environment pick between them,
+so one binary works in both places.
+
+## The server object
+
+`FastMCP::new` returns a server with a name and no components. The name is
+what clients see in the `server/discover` result, and the server binds the
+request state it seals to that name (see [Request state](#request-state)).
+Builder methods configure the rest, and each one takes and returns the
+server by value:
+
+| Method | What it sets |
+| --- | --- |
+| `instructions` | Text that tells a model how to use the server. |
+| `version` | The version clients see. The default is the fastmcp-rs version. |
+| `state` | A value that handlers read with a `State<T>` parameter; see [Tools](tools.md). |
+| `mask_error_details` | Hides the text of unexpected tool errors from clients; see [Tools](tools.md). |
+| `list_page_size` | The most items in one page of a list result. |
+| `cache` | The cache lifetime and scope that results advertise. |
+| `request_state_key`, `request_state_keys`, `request_state_ttl` | How request state is sealed; see [Request state](#request-state). |
+| `tool`, `tools`, `resource`, `resources`, `prompt`, `prompts`, `skill`, `skills` | The components. |
+
+A component registered under a name that is already taken replaces the
+earlier one, and the server logs a warning through `tracing`.
+
+Put the construction in one function, often called `server`, so that `main`
+serves the same server that your tests connect to in memory:
+
+```rust
+use fastmcp::{FastMCP, client::Client, tool, tools};
+use serde_json::json;
+
+/// Book a meeting room.
+#[tool]
+fn book_room(
+    /// The room to book.
+    room: String,
+    /// How long, in hours.
+    hours: Option<u32>,
+) -> String {
+    format!("booked {room} for {} hours", hours.unwrap_or(1))
+}
+
+fn server() -> FastMCP {
+    FastMCP::new("bookings")
+        .version("1.4.0")
+        .instructions("Check availability before you book a room.")
+        .tools(tools![book_room])
+}
+
+#[tokio::main]
+async fn main() {
+    let client = Client::connect(&server()).await.unwrap();
+
+    let info = client.server_info().unwrap();
+    assert_eq!((info.name.as_str(), info.version.as_str()), ("bookings", "1.4.0"));
+    assert_eq!(client.instructions(), Some("Check availability before you book a room."));
+
+    let result = client.call_tool("book_room", json!({ "room": "Ada" })).await.unwrap();
+    assert_eq!(result.text(), Some("booked Ada for 1 hours"));
+    client.close().await.unwrap();
+}
+```
+
+`Client::connect(&server)` serves a copy of the server in memory, which is
+what [Testing](testing.md) uses. The server is frozen when it starts to
+serve: changing the `FastMCP` value afterwards does not change a server
+that is already serving.
+
+### Checks before serving
+
+Every way of serving checks the server first. When a tool, resource, or
+prompt takes a `State<T>` parameter and no `T` was registered with
+`state`, serving fails before any request with `Error::MissingState`,
+which names the component and the type. A request-state key shorter than
+32 bytes fails the same way with `Error::RequestStateKey`.
+
+### The server's own log
+
+fastmcp-rs reports its own events through the
+[`tracing`](https://docs.rs/tracing) crate: a component replacing another
+of the same name, the address HTTP listens on, and a warning when the Host
+and Origin checks are off or request state is sealed with a random key. It
+installs no subscriber, so these events go nowhere until your program
+installs one. To send log messages to the client instead, use the
+`Context` log methods in a handler; see [Context](context.md).
+
+When the server runs over stdio, standard output carries the protocol, so
+nothing else may write to it. Point the subscriber at standard error, for
+example with `tracing_subscriber::fmt().with_writer(std::io::stderr).init()`
+from the `tracing-subscriber` crate.
+
+## Serving with run
+
+`run` serves the transport that the environment selects, and stdio when
+nothing is set. This is the whole `main` of a server:
+
+```rust no_run
+use fastmcp::{FastMCP, tool, tools};
+
+/// Book a meeting room.
+#[tool]
+fn book_room(room: String) -> String {
+    format!("booked {room}")
+}
+
+#[tokio::main]
+async fn main() -> Result<(), fastmcp::Error> {
+    FastMCP::new("bookings").tools(tools![book_room]).run().await
+}
+```
+
+Over stdio, `run` returns `Ok(())` when the client closes standard input.
+Over HTTP, it serves until the future is dropped. These environment
+variables select and configure the transport, and an empty variable counts
+as unset:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `FASTMCP_TRANSPORT` | `stdio`, `http`, or `streamable-http` | `stdio` |
+| `FASTMCP_HOST` | The address HTTP binds | `127.0.0.1` |
+| `FASTMCP_PORT` | The port HTTP binds | `8000` |
+| `FASTMCP_STREAMABLE_HTTP_PATH` | The MCP endpoint, starting with `/` | `/mcp` |
+| `FASTMCP_HTTP_ALLOWED_HOSTS` | A JSON array of allowed `Host` values | loopback names on a loopback bind |
+| `FASTMCP_HTTP_ALLOWED_ORIGINS` | A JSON array of allowed browser origins | loopback origins on a loopback bind |
+| `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true` or `false`, to force the Host and Origin checks on or off | on for a loopback bind |
+
+So the same binary serves HTTP when you start it like this:
+
+```sh
+FASTMCP_TRANSPORT=http FASTMCP_PORT=9000 ./bookings
+```
+
+A value that cannot be read makes `run` return `Error::Settings` before it
+serves anything. `Settings::from_env` reads the same variables, and
+`Settings::from_lookup` reads them through a function you pass, which is
+how this example tries a value without changing the process environment:
+
+```rust
+use fastmcp::transport::{Settings, Transport};
+
+fn main() {
+    let http = Settings::from_lookup(|name| match name {
+        "FASTMCP_TRANSPORT" => Some("http".to_owned()),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(http.transport, Transport::Http);
+
+    let error = Settings::from_lookup(|name| match name {
+        "FASTMCP_TRANSPORT" => Some("sse".to_owned()),
+        _ => None,
+    })
+    .unwrap_err();
+    assert_eq!(error.variable(), "FASTMCP_TRANSPORT");
+    assert_eq!(
+        error.to_string(),
+        r#"FASTMCP_TRANSPORT is "sse", but it must be stdio, http, or streamable-http"#
+    );
+}
+```
+
+`run` needs the `http-server` feature, which is on by default. Without it,
+call `run_stdio`.
+
+## HTTP
+
+`run_http` binds an address and serves stateless Streamable HTTP at the
+endpoint path, answering 404 Not Found on every other path. Each request
+stands alone, with no session to keep, so any replica can answer any
+request. `HttpConfig` holds the address and the checks, and its default is
+`127.0.0.1:8000` at `/mcp`:
+
+```rust no_run
+use fastmcp::{FastMCP, transport::HttpConfig};
+
+#[tokio::main]
+async fn main() -> Result<(), fastmcp::Error> {
+    let config = HttpConfig::default().host("0.0.0.0").port(9000).path("/api/mcp");
+    FastMCP::new("bookings").run_http(config).await
+}
+```
+
+The default address is the loopback interface, so a server you start on
+your laptop is not reachable from the network. Bind `0.0.0.0` to listen on
+every interface, for example in a container.
+
+### Host and Origin checks
+
+A web page in a browser can send requests to a server on your machine. Two
+checks stop that: the server refuses a request whose `Host` header is not
+on its list, which is what a DNS rebinding attack sends, and a request from
+a browser origin that is not on its list. Each refusal is 403 Forbidden.
+
+On a loopback bind the checks are on, and the lists hold the loopback
+names (`localhost`, `127.0.0.1`, `::1`) and the `http` and `https` origins
+on them at any port. On any other bind the checks are off, because the
+server cannot know the names it is reached by, and fastmcp-rs logs a
+warning. `HttpConfig` changes this:
+
+- `allowed_hosts` lists the `Host` values to accept, as `host` or
+  `host:port`, and turns the checks on.
+- `allowed_origins` lists the browser origins to accept, such as
+  `https://app.example.com:443` or `http://localhost:*`, and turns the
+  checks on.
+- `host_origin_protection(false)` turns the checks off and
+  `host_origin_protection(true)` turns them on, whatever the bind and the
+  lists. Without a list, the loopback list applies.
+
+A server reached by a public name, or called from a web application on
+another origin, needs those names listed:
+
+```rust no_run
+use fastmcp::{FastMCP, transport::HttpConfig};
+
+#[tokio::main]
+async fn main() -> Result<(), fastmcp::Error> {
+    let config = HttpConfig::default()
+        .host("0.0.0.0")
+        .allowed_hosts(["mcp.example.com"])
+        .allowed_origins(["https://app.example.com"]);
+    FastMCP::new("bookings").run_http(config).await
+}
+```
+
+### Shutting down
+
+`run_http` serves until you drop its future. `serve_http` serves on a
+listener you bound yourself until a shutdown future you pass resolves. It
+then stops accepting connections, ends the responses of requests in
+flight, and returns `Ok(())` once the open connections close. fastmcp-rs
+installs no signal handler, so pass a future that resolves on the signal
+you want, such as `tokio::signal::ctrl_c()` (from tokio's `signal`
+feature).
+
+Binding port 0 lets the operating system pick a free port, which
+`serve_http` logs as `listening on http://<address><path>`. This example
+reads the address from the listener, connects a client over HTTP, and then
+shuts the server down:
+
+```rust
+use fastmcp::{FastMCP, client::Client, transport::HttpConfig};
+use tokio::{net::TcpListener, sync::oneshot};
+
+#[tokio::main]
+async fn main() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let (stop, stopped) = oneshot::channel::<()>();
+    let shutdown = async move { drop(stopped.await) };
+    let serving = tokio::spawn(async move {
+        FastMCP::new("bookings")
+            .serve_http(listener, HttpConfig::default(), shutdown)
+            .await
+    });
+
+    let client = Client::connect(url.as_str()).await.unwrap();
+    assert_eq!(client.server_info().unwrap().name, "bookings");
+    client.close().await.unwrap();
+
+    stop.send(()).unwrap();
+    assert!(serving.await.unwrap().is_ok());
+}
+```
+
+The client's URL target needs the `http-client` feature; see
+[Client](client.md). `serve_http` takes the endpoint path from `config`
+and the Host and Origin checks from the listener's address; it does not use
+`config`'s host and port.
+
+### Inside your own axum application
+
+When the MCP server is one part of a larger program, mount
+`http_service()` in your own router instead of calling `run_http`. It
+returns an `HttpService`, a tower service that answers MCP at whatever path
+you mount it on. Your program then owns the listener, TLS, middleware, and
+shutdown:
+
+```rust
+use axum::{Router, routing::get};
+use fastmcp::{FastMCP, client::Client};
+use tokio::{net::TcpListener, sync::oneshot};
+
+#[tokio::main]
+async fn main() {
+    let app = Router::new()
+        .nest_service("/mcp", FastMCP::new("bookings").http_service().unwrap())
+        .route("/healthz", get(|| async { "ok" }));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move { drop(stopped.await) })
+            .await
+    });
+
+    let client = Client::connect(url.as_str()).await.unwrap();
+    assert_eq!(client.server_info().unwrap().name, "bookings");
+    client.close().await.unwrap();
+
+    stop.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+}
+```
+
+`http_service()` has the Host and Origin checks off, for a server behind a
+proxy or inside an application that does its own checks.
+`http_service_with(&config)` applies the checks that `config` gives for a
+server bound to `config`'s host, and ignores its port and path:
+
+```rust
+use fastmcp::{FastMCP, transport::HttpConfig};
+
+fn main() {
+    let config = HttpConfig::default().allowed_hosts(["mcp.example.com"]);
+    let service = FastMCP::new("bookings").http_service_with(&config).unwrap();
+    let _app: axum::Router = axum::Router::new().nest_service("/mcp", service);
+}
+```
+
+## Stdio
+
+`run_stdio` serves standard input and output, and returns `Ok(())` when the
+client closes standard input. It is what `run` does when no variable is
+set, and it needs no feature. `serve_io` serves any reader and writer pair,
+such as the two ends of a pipe:
+
+```rust no_run
+use fastmcp::FastMCP;
+
+#[tokio::main]
+async fn main() -> Result<(), fastmcp::Error> {
+    let server = FastMCP::new("bookings");
+    server.serve_io(tokio::io::stdin(), tokio::io::stdout()).await
+}
+```
+
+## Request state
+
+A tool that asks for input, as described in [Elicitation](elicitation.md),
+sends the client a sealed request state, which the client sends back with
+its answers. The server seals that state with a key and binds it to the
+server's name, the tool, and the call's arguments, so the client can read
+it but cannot change it or replay it against another call.
+
+The key comes from `request_state_key`, or else from the
+`FASTMCP_REQUEST_STATE_KEY` environment variable, read as UTF-8 bytes.
+With neither, the server makes a random key for the life of the process,
+and logs a warning when it serves HTTP.
+
+A random key is fine for one process. Behind a load balancer it is not: the
+next round of a call can reach a replica that did not seal the state, and
+that replica cannot open it. Give every replica the same key of at least 32
+bytes. Use random bytes, such as the output of `openssl rand -hex 32`,
+because a 32-character passphrase has far less entropy. A shorter key,
+including an empty `FASTMCP_REQUEST_STATE_KEY`, fails at serve time with
+`Error::RequestStateKey`.
+
+This example puts two replicas behind an axum handler that sends requests
+to them in turn, so the second round of the call reaches the other replica:
+
+```rust
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+use axum::{Router, extract::Request, response::IntoResponse};
+use fastmcp::{
+    Context, FastMCP,
+    client::Client,
+    elicitation::Elicitation,
+    protocol::{ElicitResult, ElicitationAction},
+    tool, tools,
+    tools::ToolError,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::json;
+use tokio::{net::TcpListener, sync::oneshot};
+use tower::ServiceExt;
+
+#[derive(Deserialize, JsonSchema)]
+struct Approval {
+    approve: bool,
+}
+
+/// Refund an order after the user approves.
+#[tool]
+fn refund(ctx: Context) -> Result<String, ToolError> {
+    match ctx.elicit::<Approval>("approve", "Refund the order?")? {
+        Elicitation::Accept(Approval { approve }) => Ok(format!("refunded: {approve}")),
+        _ => Ok("not refunded".to_owned()),
+    }
+}
+
+/// One replica of the server.  Every replica gets the same key.
+fn replica(key: &str) -> FastMCP {
+    FastMCP::new("checkout")
+        .request_state_key(key)
+        .tools(tools![refund])
+}
+
+#[tokio::main]
+async fn main() {
+    let key = "in production, 32 random bytes from a secret store";
+    let replicas = [
+        replica(key).http_service().unwrap(),
+        replica(key).http_service().unwrap(),
+    ];
+    let next = Arc::new(AtomicUsize::new(0));
+    let balancer = Router::new().fallback(move |request: Request| {
+        let replica = replicas[next.fetch_add(1, Ordering::Relaxed) % 2].clone();
+        async move { replica.oneshot(request).await.into_response() }
+    });
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(async move {
+        axum::serve(listener, balancer)
+            .with_graceful_shutdown(async move { drop(stopped.await) })
+            .await
+    });
+
+    let client = Client::builder()
+        .on_elicitation(|_| async {
+            let mut answer = ElicitResult::new(ElicitationAction::Accept);
+            answer.content = Some(json!({ "approve": true }));
+            answer
+        })
+        .connect(url.as_str())
+        .await
+        .unwrap();
+    let result = client.call_tool("refund", json!({})).await.unwrap();
+    assert_eq!(result.text(), Some("refunded: true"));
+    client.close().await.unwrap();
+
+    stop.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+}
+```
+
+To rotate the key, pass the new key and the keys it replaces to
+`request_state_keys(current, previous)`. The server seals with the current
+key and opens state sealed with any of them, so calls in progress during a
+rollout still complete. Remove the old key once the state it sealed has
+expired.
+
+`request_state_ttl` sets how long sealed state stays valid; the default is
+10 minutes. A user who takes longer to answer gets the invalid-params error
+`Invalid or expired requestState`, and the client has to start the call
+again.
+
+## Caching and pagination
+
+`cache(ttl, scope)` sets the `ttlMs` and `cacheScope` hints that
+2026-07-28 results carry on the list methods and `resources/read`. A client
+may reuse such a result until the time runs out. Use
+`CacheScope::Public` when every caller gets the same answer, and
+`CacheScope::Private` when the answer depends on the caller. Without
+`cache`, results carry a TTL of zero and a private scope, which tells
+clients not to reuse them:
+
+```rust
+use std::time::Duration;
+
+use fastmcp::{FastMCP, protocol::CacheScope};
+
+fn main() {
+    let _server = FastMCP::new("bookings").cache(Duration::from_secs(300), CacheScope::Public);
+}
+```
+
+`list_page_size` sets how many items one page of a list result holds. The
+fastmcp-rs client's list methods follow the cursors and return every item:
+
+```rust
+use fastmcp::{FastMCP, client::Client, tool, tools};
+
+/// Book the Ada room.
+#[tool]
+fn book_ada() -> &'static str {
+    "booked Ada"
+}
+
+/// Book the Grace room.
+#[tool]
+fn book_grace() -> &'static str {
+    "booked Grace"
+}
+
+/// Book the Hedy room.
+#[tool]
+fn book_hedy() -> &'static str {
+    "booked Hedy"
+}
+
+#[tokio::main]
+async fn main() {
+    let server = FastMCP::new("bookings")
+        .list_page_size(2)
+        .tools(tools![book_ada, book_grace, book_hedy]);
+    let client = Client::connect(&server).await.unwrap();
+
+    assert_eq!(client.list_tools().await.unwrap().len(), 3);
+    client.close().await.unwrap();
+}
+```

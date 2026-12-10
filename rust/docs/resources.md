@@ -1,0 +1,403 @@
+---
+title: Resources
+description: Serve content that clients read by URI, from fixed resources and URI templates.
+---
+
+A resource is content that a client reads by URI: a configuration file, a
+user's profile, a page of documentation. The client decides when to read it,
+usually to put it in the model's context, and the server runs the Rust
+function behind the URI and returns the contents. Use a resource for data
+that a client fetches. For an operation the model decides to run, use a
+[tool](tools.md).
+
+A resource has a fixed URI such as `config://app`. A resource template has
+variables, such as `users://{id}/profile`, and serves every URI that
+matches.
+
+## Fixed resources
+
+`#[resource("uri")]` turns a function into a resource, and `resources![..]`
+collects resources for `FastMCP::resources`. The function's doc comment is
+the description clients list, and its name is the resource's name.
+
+```rust
+use fastmcp::{FastMCP, Json, client::Client, resource, resources};
+use serde_json::{Value, json};
+
+/// The service configuration.
+#[resource("config://app")]
+fn config() -> Json<Value> {
+    Json(json!({ "region": "eu", "replicas": 3 }))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("Config").resources(resources![config]);
+    let client = Client::connect(&mcp).await?;
+
+    let result = client.read_resource("config://app").await?;
+    assert_eq!(
+        serde_json::to_value(&result.contents)?,
+        json!([{
+            "uri": "config://app",
+            "mimeType": "application/json",
+            "text": r#"{"region":"eu","replicas":3}"#
+        }])
+    );
+    client.close().await?;
+    Ok(())
+}
+```
+
+Like `#[tool]`, `#[resource]` keeps the function callable and adds a hidden
+struct of the same name, so the same rules about name collisions and the
+`dead_code` warning apply ([Tools](tools.md#registering-a-tool) explains
+them).
+
+## Return values
+
+The return type decides the contents and their default MIME type:
+
+| Return type | Contents | Default MIME type |
+| --- | --- | --- |
+| `String` or `&'static str` | text | `text/plain` |
+| `Vec<u8>` | a blob, sent base64-encoded | `application/octet-stream` |
+| `Json<T>` | `T` serialized as JSON text | `application/json` |
+| `ResourceResult` | the contents you build | per item, as below |
+
+A function can also return a `Result` of one of these with an error type
+that converts into `ResourceError`; [Errors](#errors) covers that.
+
+`mime_type = "..."` in the attribute replaces the default. A `ui://` URI
+defaults to `text/html;profile=mcp-app`, the MIME type of an
+[MCP Apps](apps.md) page.
+
+`ResourceResult` holds several items, each a `ResourceContent` built with
+`ResourceContent::text` or `ResourceContent::blob`. An item without its own
+MIME type takes the resource's, and failing that, the default for text or
+bytes. Each item and the result can carry `_meta`.
+
+```rust
+use fastmcp::{
+    FastMCP, client::Client, resource, resources,
+    resources::{ResourceContent, ResourceResult},
+};
+use serde_json::json;
+
+/// The home page and its logo.
+#[resource("site://home", mime_type = "text/html")]
+fn home() -> ResourceResult {
+    ResourceResult::new([
+        ResourceContent::text("<h1>Welcome</h1>"),
+        ResourceContent::blob(vec![0x89, 0x50, 0x4e, 0x47]).mime_type("image/png"),
+    ])
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect(&FastMCP::new("Site").resources(resources![home])).await?;
+
+    let result = client.read_resource("site://home").await?;
+    assert_eq!(
+        serde_json::to_value(&result.contents)?,
+        json!([
+            { "uri": "site://home", "mimeType": "text/html", "text": "<h1>Welcome</h1>" },
+            { "uri": "site://home", "mimeType": "image/png", "blob": "iVBORw==" }
+        ])
+    );
+    client.close().await?;
+    Ok(())
+}
+```
+
+## What clients list
+
+`resources/list` returns each fixed resource with its URI, name, MIME type,
+and the optional title, description, and tags. Arguments to
+`#[resource(..)]` set them:
+
+| Argument | Effect |
+| --- | --- |
+| `name = "..."` | The name, in place of the function's name. |
+| `description = "..."` | The description, in place of the doc comment. |
+| `title = "..."` | A human-readable title for clients to show. |
+| `mime_type = "..."` | The MIME type, in place of the default for the return type. |
+| `tags = ["a", "b"]` | Tags, sent in `_meta.fastmcp.tags`. |
+| `allow_traversal = ["var"]` | Exempts template variables from the [traversal screen](#the-path-traversal-screen). |
+| `crate = "..."` | The path to fastmcp, when your crate renames the dependency. |
+
+```rust
+use fastmcp::{FastMCP, client::Client, resource, resources};
+use serde_json::json;
+
+/// Release notes for the current version.
+#[resource("docs://changelog", name = "changelog", title = "Changelog", mime_type = "text/markdown", tags = ["docs"])]
+fn release_notes() -> &'static str {
+    "# 1.2.3\n\nFaster startup.\n"
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect(&FastMCP::new("Docs").resources(resources![release_notes])).await?;
+
+    let listed = client.list_resources().await?;
+    assert_eq!(
+        serde_json::to_value(&listed)?,
+        json!([{
+            "uri": "docs://changelog",
+            "name": "changelog",
+            "title": "Changelog",
+            "description": "Release notes for the current version.",
+            "mimeType": "text/markdown",
+            "_meta": { "fastmcp": { "tags": ["docs"] } }
+        }])
+    );
+    client.close().await?;
+    Ok(())
+}
+```
+
+Templates are listed separately, by `resources/templates/list`, with the
+template as you wrote it in `uriTemplate`.
+
+Registering a second resource with the same URI replaces the first, and the
+server logs a warning through `tracing`.
+
+## Resource templates
+
+A URI with variables in braces is a template. Each variable needs a function
+parameter of the same name, and the attribute fails to compile when one is
+missing or when a parameter matches no variable. A `-` in a variable's name
+becomes `_` in the parameter's name, so `{git-ref}` binds `git_ref`.
+
+Two forms of variable are supported:
+
+- `{name}` matches one path segment: any text up to the next `/`.
+- `{name*}` matches the rest of the path, across `/`.
+
+Query expressions such as `{?limit}` are not supported, and a template that
+uses one fails to compile.
+
+Values are percent-decoded, then parsed into the parameter's type with
+`FromStr`. A `String` takes the value as it is, and `u32` and other types
+parse it. A value that does not parse is an invalid-params error naming the
+variable, so a read of `users://abc/profile` fails before the function runs.
+
+```rust
+use fastmcp::{FastMCP, client::{Client, ClientError}, resource, resources};
+use serde_json::json;
+
+/// One user's profile.
+#[resource("users://{id}/profile")]
+fn user_profile(id: u32) -> String {
+    format!("user {id}")
+}
+
+/// A file under the docs root.
+#[resource("files://{path*}")]
+fn file(path: String) -> String {
+    format!("contents of {path}")
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("Users").resources(resources![user_profile, file]);
+    let client = Client::connect(&mcp).await?;
+
+    let templates = client.list_resource_templates().await?;
+    let listed: Vec<&str> = templates.iter().map(|t| t.uri_template.as_str()).collect();
+    assert_eq!(listed, ["users://{id}/profile", "files://{path*}"]);
+
+    let result = client.read_resource("users://7/profile").await?;
+    assert_eq!(serde_json::to_value(&result.contents)?[0]["text"], "user 7");
+
+    let result = client.read_resource("files://guides/setup.md").await?;
+    assert_eq!(
+        serde_json::to_value(&result.contents)?[0]["text"],
+        "contents of guides/setup.md"
+    );
+
+    let error = client.read_resource("users://abc/profile").await.unwrap_err();
+    assert!(matches!(&error, ClientError::Protocol(e) if e.code() == -32602));
+    client.close().await?;
+    Ok(())
+}
+```
+
+A read goes to the first resource that serves the URI: a fixed resource
+with that exact URI, else the first template that matches it, in the order
+they were registered. A URI that nothing serves is a resource-not-found
+error, `unknown resource: <uri>`.
+
+Unless the template itself contains a `?` or `#`, a URI's query and
+fragment are removed before matching, so `users://7/profile?fields=name`
+reads the same resource as `users://7/profile`. The contents still carry the
+URI as the client sent it.
+
+### The path traversal screen
+
+Template values often name files or keys under a root, and a value such as
+`../../etc/passwd` would climb out of it. Before the function runs, each
+value is checked after percent-decoding, and the read fails with an
+invalid-params error when:
+
+- the value has a `..` segment that climbs above where the value starts;
+  `a/../b` stays inside and passes, and `../b` does not;
+- a `{name}` value contains a `/`, which only a `{name*}` value may hold,
+  such as `%2F` in `notes://a%2Fb`.
+
+When a variable legitimately holds such text, such as a Git ref, exempt it
+with `allow_traversal`:
+
+```rust
+use fastmcp::{FastMCP, client::{Client, ClientError}, resource, resources};
+
+/// A file in the docs tree.
+#[resource("docs://{path*}")]
+fn doc(path: String) -> String {
+    format!("doc {path}")
+}
+
+/// A branch or tag of a repository.
+#[resource("git://{repo}/{git-ref}", allow_traversal = ["git-ref"])]
+fn git_ref(repo: String, git_ref: String) -> String {
+    format!("{repo} at {git_ref}")
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("Files").resources(resources![doc, git_ref]);
+    let client = Client::connect(&mcp).await?;
+
+    let error = client.read_resource("docs://../secret").await.unwrap_err();
+    assert!(matches!(&error, ClientError::Protocol(e) if e.code() == -32602));
+
+    let result = client.read_resource("git://app/..%2Fmain").await?;
+    assert_eq!(serde_json::to_value(&result.contents)?[0]["text"], "app at ../main");
+    client.close().await?;
+    Ok(())
+}
+```
+
+The screen guards against the common mistake; a function that opens files
+should still check the final path against its root.
+
+## Context and state
+
+A resource function can take `ctx: Context` or `ctx: &Context` and
+`State<T>` parameters, as a tool can ([Tools](tools.md#context-and-state)).
+Elicitation is for tools only: `ctx.elicit` in a resource returns an error.
+
+## Errors
+
+A resource has no error result of its own, so a failed read is a JSON-RPC
+error, which `Client::read_resource` returns as `ClientError::Protocol`.
+`ResourceError` makes one whose message the client sees:
+
+| Constructor | JSON-RPC error |
+| --- | --- |
+| `ResourceError::not_found(message)` | resource not found, -32602 |
+| `ResourceError::invalid_params(message)` | invalid params, -32602 |
+| `ResourceError::new(message)` | internal error, -32603 |
+| `ResourceError::protocol(error)` | the `ProtocolError` you give |
+
+MCP 2026-07-28 sends resource-not-found with the invalid-params code,
+-32602, so a client tells the two apart by the message.
+
+Any other error type that implements `std::error::Error` converts into a
+`ResourceError` with `?`, as an unexpected error, sent as an internal
+error. With `mask_error_details(true)` on the server, the client sees
+`the resource failed with an unexpected error` in place of its message, and
+the server logs the original through `tracing`.
+
+```rust
+use fastmcp::{FastMCP, client::{Client, ClientError}, resource, resources, resources::ResourceError};
+
+/// One user's profile.
+#[resource("users://{id}/profile")]
+async fn user_profile(id: u32) -> Result<String, ResourceError> {
+    if id == 0 {
+        return Err(ResourceError::not_found("no user has id 0"));
+    }
+    let file = std::fs::read_to_string(format!("/nonexistent/users/{id}"))?;
+    Ok(file)
+}
+
+async fn error_message(client: &Client, uri: &str) -> String {
+    match client.read_resource(uri).await {
+        Err(ClientError::Protocol(error)) => error.message().to_owned(),
+        other => format!("unexpected: {other:?}"),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("Users")
+        .mask_error_details(true)
+        .resources(resources![user_profile]);
+    let client = Client::connect(&mcp).await?;
+
+    let error = client.read_resource("users://0/profile").await.unwrap_err();
+    assert!(
+        matches!(&error, ClientError::Protocol(e) if e.code() == -32602 && e.message() == "no user has id 0")
+    );
+    assert_eq!(
+        error_message(&client, "users://7/profile").await,
+        "the resource failed with an unexpected error"
+    );
+    client.close().await?;
+    Ok(())
+}
+```
+
+A function that panics does not stop the server; the client gets an
+internal error with the masked message.
+
+## Resources without macros
+
+`Resource::new` builds a resource from a URI and a closure that takes the
+`Context` and the template's `Params`. `params.get("id")` returns the decoded
+text of a variable, and `params.parse::<u32>("id")` parses it, with the same
+invalid-params error as the attribute. `Resource::new` returns a
+`TemplateError` for a URI it cannot parse, such as one with `{?limit}`.
+Builder methods set `name`, `title`, `description`, `mime_type`, `tags`,
+`meta`, and `allow_traversal`. Without `name`, the resource is named after
+its URI.
+
+```rust
+use fastmcp::{
+    Context, FastMCP, client::Client,
+    resources::{Params, Resource, ResourceError},
+};
+use serde_json::json;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let item = Resource::new("items://{id}", |_: Context, params: Params| async move {
+        let id: u32 = params.parse("id")?;
+        Ok::<_, ResourceError>(format!("item {id}"))
+    })?
+    .name("item")
+    .description("One item.");
+    let client = Client::connect(&FastMCP::new("Items").resource(item)).await?;
+
+    let templates = client.list_resource_templates().await?;
+    assert_eq!(
+        serde_json::to_value(&templates)?,
+        json!([{
+            "uriTemplate": "items://{id}",
+            "name": "item",
+            "description": "One item.",
+            "mimeType": "text/plain"
+        }])
+    );
+    let result = client.read_resource("items://3").await?;
+    assert_eq!(serde_json::to_value(&result.contents)?[0]["text"], "item 3");
+    client.close().await?;
+    Ok(())
+}
+```
+
+`resources::of::<config>()` returns the `Resource` of a `#[resource]`
+function, for builder calls such as `meta` that the attribute has no
+argument for.

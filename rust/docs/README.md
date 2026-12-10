@@ -1,8 +1,32 @@
-# docs
+# Documentation
 
-The user documentation for fastmcp-rs will live here: guides, tutorials, and
-reference pages for building MCP servers and clients in Rust.  The
-documentation site generator has not been chosen yet.
+The user guide for fastmcp-rs. Start with the [quickstart](quickstart.md).
+The API reference comes from the crate's doc comments; build it with
+`just doc` in this repository, or `cargo doc --open -p fastmcp-rs` in a
+project that depends on it. [llms.txt](llms.txt) lists the same pages for
+coding agents.
 
-API reference documentation comes from the doc comments in the crates and is
-built with `just doc`.
+Servers:
+
+- [Quickstart](quickstart.md)
+- [Tools](tools.md)
+- [Resources](resources.md)
+- [Prompts](prompts.md)
+- [Skills](skills.md)
+- [Context](context.md)
+- [Elicitation](elicitation.md)
+- [Apps](apps.md)
+- [Running](running.md)
+
+Clients and testing:
+
+- [Client](client.md)
+- [Testing](testing.md)
+
+Concepts:
+
+- [Protocol](protocol.md)
+
+Every Rust block in these pages is a complete program.
+`crates/fastmcp-rs/src/doc_examples.rs` includes each page, so `just test`
+compiles every block and runs every block not marked `no_run`.

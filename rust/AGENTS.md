@@ -3,22 +3,39 @@
 Rust port of [FastMCP](https://github.com/PrefectHQ/fastmcp), the framework for
 building Model Context Protocol servers and clients.  The TypeScript port,
 [fastmcp-ts](https://github.com/PrefectHQ/fastmcp-ts), is the other sibling.
-The library is pre-release and its API is being designed; the crates hold
-placeholders until that design lands.
+The library is pre-release: 0.1.0 has servers with tools, resources,
+templates, prompts, skills, elicitation, and MCP Apps pages, and a client,
+all on [rmcp](https://github.com/modelcontextprotocol/rust-sdk) and all
+speaking only MCP 2026-07-28.
 
 ## Layout
 
 - `crates/fastmcp-rs/`: the main library.  The package is `fastmcp-rs` and
   the library is `fastmcp`, so code writes `use fastmcp::...`.  It re-exports
   the macros.
+  Each component kind has a module (`tools/`, `resources/`, `prompts/`,
+  `skills/`, `elicitation/`), next to `server/`, `client/`, and
+  `transport/`.
 - `crates/fastmcp-rs-macros/`: the procedural macros.  `src/lib.rs` holds
   only `#[proc_macro_attribute]` entry points; each calls an expansion
   function in its own module.
+- `crates/fastmcp-rs-testserver/`: an unpublished server binary that the
+  stdio and HTTP subprocess tests run.
+- `crates/fastmcp-rs-renamed/`: an unpublished crate that depends on
+  fastmcp-rs under another name, to prove the macros find the crate path.
 - `examples/`: the unpublished `fastmcp-rs-examples` package.  Each example
-  is an `[[example]]` target in `examples/Cargo.toml`; run one with
+  is an `[[example]]` target in `examples/Cargo.toml` with `test = true`, a
+  `server()` function, and tests through the client; run one with
   `cargo run -p fastmcp-rs-examples --example <name>`.
-- `docs/`: user documentation, not yet written.  `skills/`: agent skills for
-  library users, not yet written.
+- `docs/`: the user guide, flat Markdown pages indexed by `docs/llms.txt`.
+  `crates/fastmcp-rs/src/doc_examples.rs` includes each page, so every
+  `rust` block is a doctest: a complete program with its imports and no
+  hidden lines, marked `no_run` when it starts a server.  A new page needs
+  an item there and a line in `llms.txt`.
+- `skills/fastmcp-server/`: the agent skill for library users, the Python
+  repository's text with a Rust row.  `references/rust.md` is compiled the
+  same way through `src/skill_examples.rs`, and `tests/skill_docs.rs` loads
+  the directory with `Skill::from_directory`.
 
 Shared package metadata, dependency versions, and lints live in the root
 `Cargo.toml` under `[workspace.package]`, `[workspace.dependencies]`, and
@@ -33,6 +50,7 @@ just fmt         # format
 just lint        # clippy, warnings are errors
 just test        # nextest, then doctests
 just cov         # coverage, fails on any uncovered line
+just features    # cargo hack check over every combination of features
 just doc         # rustdoc, warnings are errors
 just deny        # cargo-deny: licenses, advisories, bans, sources
 just spell       # typos
@@ -49,6 +67,8 @@ runs it.
 - Write the failing test first.  Unit tests go in a `tests` module at the
   bottom of the file they test; tests of the public API go in the crate's
   `tests/` directory.  Doc examples are tests too, and `just test` runs them.
+- A feature isn't done until it is documented: change the page in `docs/`
+  that covers it, and `CHANGELOG.md`, in the same change.
 - Line coverage stays at 100%.  Do not lower the threshold in the justfile
   or widen the coverage exclusions to get a change through.
 - Test a macro through its expansion function, which takes and returns
