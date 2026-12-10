@@ -1,0 +1,24 @@
+[package]
+name = "fastmcp-rs-renamed"
+description = "A package that depends on fastmcp-rs under another name, to test the macros' crate path."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+# The macros read this key from the manifest to find the library, so the
+# expansion here must reach it as `::fm`.
+fm = { package = "fastmcp-rs", path = "../fastmcp-rs" }
+tokio = { workspace = true, features = ["macros", "rt"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true
