@@ -1,17 +1,26 @@
 //! The per-request [`Context`] that handlers receive.
 
+mod access_token;
 #[cfg(feature = "http-server")]
 mod headers;
+mod kind;
 mod logging;
 mod progress;
+mod sink;
+mod snapshot;
 
+pub use access_token::AccessToken;
+pub use kind::RequestKind;
 pub use logging::LogLevel;
+pub use sink::ContextSink;
+pub use snapshot::RequestSnapshot;
 
 use std::{
     any::{Any, TypeId},
+    borrow::Cow,
     collections::HashMap,
     fmt::Write,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, LazyLock, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -20,97 +29,269 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
+use self::sink::DynSink;
 use crate::{
+    Error,
     elicitation::{Round, state::Codec},
     protocol,
-    server::{Frozen, state::StateMap},
+    server::{Frozen, ServerHandle},
 };
 
 /// What a handler knows about the request it is serving, and how it talks
 /// back to the client.
 ///
 /// A tool, resource, or prompt handler receives one by taking a `Context`
-/// parameter.  Clones share the same request.
+/// parameter, and so do middleware, extension methods, and interceptors.
+/// Clones share the same request.
+///
+/// A context serves a live request, or a [detached](Context::detached) one:
+/// a snapshot of a request that a background task restores after the
+/// request has had its response.  A detached context reads the request's
+/// details from the snapshot, and sends log messages and progress to a
+/// [`ContextSink`] instead of the client.
 #[derive(Clone)]
 pub struct Context {
     inner: Arc<Inner>,
 }
 
 struct Inner {
-    request: RequestContext<RoleServer>,
+    source: Source,
+    server: ServerHandle,
     shutdown: CancellationToken,
     kind: RequestKind,
+    method: Cow<'static, str>,
     component: String,
     server_name: String,
     arguments_digest: String,
     codec: Arc<Codec>,
-    request_state_ttl: Duration,
-    mask_error_details: bool,
     input_responses: Option<protocol::InputResponses>,
     request_state: Option<String>,
-    state: StateMap,
-    values: Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>,
+    /// Shared with the contexts made from this one for the same request, so
+    /// a value a middleware stores reaches the handler.
+    values: Arc<Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>>,
     round: Mutex<Round>,
     /// The request's HTTP headers without credentials, filtered on the
     /// first call to [`Context::http_headers`].
     #[cfg(feature = "http-server")]
     http_headers: std::sync::OnceLock<Option<http::HeaderMap>>,
+    /// Every header of a detached request, built from its snapshot on the
+    /// first call to [`Context::all_http_headers`].
+    #[cfg(feature = "http-server")]
+    all_http_headers: std::sync::OnceLock<Option<http::HeaderMap>>,
 }
 
-/// The kind of component a request calls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RequestKind {
-    Tool,
-    Resource,
-    Prompt,
+/// Where a context reads its request from and sends its notifications.
+#[derive(Clone)]
+enum Source {
+    /// A request the server is answering now, whose peer reaches the client.
+    Live(RequestContext<RoleServer>),
+    /// A request that has had its response, restored from a snapshot.
+    Detached {
+        snapshot: Arc<RequestSnapshot>,
+        sink: Arc<dyn DynSink>,
+        cancel: CancellationToken,
+    },
 }
 
 /// The parts of a request that a [`Context`] keeps.
 pub(crate) struct Incoming<'a> {
-    pub(crate) kind: RequestKind,
+    pub(crate) method: Cow<'static, str>,
     pub(crate) component: &'a str,
     pub(crate) arguments: Option<&'a protocol::JsonObject>,
     pub(crate) input_responses: Option<protocol::InputResponses>,
     pub(crate) request_state: Option<String>,
 }
 
+impl<'a> Incoming<'a> {
+    /// A request for `method` that names no component.
+    pub(crate) fn method(method: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            method: method.into(),
+            component: "",
+            arguments: None,
+            input_responses: None,
+            request_state: None,
+        }
+    }
+
+    /// The request names `component`, with `arguments`.
+    pub(crate) fn on(
+        mut self,
+        component: &'a str,
+        arguments: Option<&'a protocol::JsonObject>,
+    ) -> Self {
+        self.component = component;
+        self.arguments = arguments;
+        self
+    }
+
+    /// The request carries the answers to earlier input requests.
+    pub(crate) fn answering(
+        mut self,
+        input_responses: Option<protocol::InputResponses>,
+        request_state: Option<String>,
+    ) -> Self {
+        self.input_responses = input_responses;
+        self.request_state = request_state;
+        self
+    }
+}
+
 impl Context {
+    /// The context of a live request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::RequestStateKey`] when the server's request-state
+    /// key cannot be used.
     pub(crate) fn new(
         context: RequestContext<RoleServer>,
         frozen: &Frozen,
         request: Incoming<'_>,
-    ) -> Self {
-        let server = &frozen.inner;
+    ) -> Result<Self, Error> {
+        let parts = Parts {
+            server: frozen.server.clone(),
+            shutdown: frozen.shutdown.clone(),
+            codec: frozen.server.codec()?,
+            values: Arc::default(),
+        };
+        Ok(Self::build(Source::Live(context), parts, request))
+    }
+
+    /// A context for a request that has had its response, restored from
+    /// `snapshot`: a background task runs a tool with one.  Log messages
+    /// and progress go to `sink`, and [`Context::cancelled`] returns when
+    /// `cancel` is cancelled.
+    ///
+    /// The context starts as the snapshot's request.  Running a tool with
+    /// it through [`ToolCallNext::run`](crate::extension::ToolCallNext::run)
+    /// or [`ServerHandle::call_tool`] makes it the context of that call,
+    /// with the call's arguments and input answers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::RequestStateKey`] when the server's request-state
+    /// key cannot be used.
+    pub fn detached(
+        server: &ServerHandle,
+        snapshot: RequestSnapshot,
+        sink: impl ContextSink,
+        cancel: CancellationToken,
+    ) -> Result<Self, Error> {
+        let parts = Parts {
+            server: server.clone(),
+            shutdown: CancellationToken::new(),
+            codec: server.codec()?,
+            values: Arc::default(),
+        };
+        let method = Cow::Owned(snapshot.method.clone());
+        let source = Source::Detached {
+            snapshot: Arc::new(snapshot),
+            sink: Arc::new(sink),
+            cancel,
+        };
+        Ok(Self::build(source, parts, Incoming::method(method)))
+    }
+
+    fn build(source: Source, parts: Parts, request: Incoming<'_>) -> Self {
+        let server_name = parts.server.name();
         Self {
             inner: Arc::new(Inner {
-                request: context,
-                shutdown: frozen.shutdown.clone(),
-                kind: request.kind,
+                source,
+                server: parts.server,
+                shutdown: parts.shutdown,
+                kind: RequestKind::of(&request.method),
+                method: request.method,
                 component: request.component.to_owned(),
-                server_name: server.name.clone(),
+                server_name,
                 arguments_digest: arguments_digest(request.arguments),
-                codec: Arc::clone(&frozen.codec),
-                request_state_ttl: server.options.request_state_ttl,
-                mask_error_details: server.options.mask_error_details,
+                codec: parts.codec,
                 input_responses: request.input_responses,
                 request_state: request.request_state,
-                state: server.state.clone(),
-                values: Mutex::default(),
+                values: parts.values,
                 round: Mutex::default(),
                 #[cfg(feature = "http-server")]
                 http_headers: std::sync::OnceLock::new(),
+                #[cfg(feature = "http-server")]
+                all_http_headers: std::sync::OnceLock::new(),
             }),
         }
     }
 
+    /// This request's context for one call: `request`'s component,
+    /// arguments, and input answers, with everything else from this one.
+    /// Values stored with [`Context::insert`] are shared with it.
+    pub(crate) fn for_call(&self, request: Incoming<'_>) -> Self {
+        let inner = &self.inner;
+        let parts = Parts {
+            server: inner.server.clone(),
+            shutdown: inner.shutdown.clone(),
+            codec: Arc::clone(&inner.codec),
+            values: Arc::clone(&inner.values),
+        };
+        Self::build(inner.source.clone(), parts, request)
+    }
+
     /// The JSON-RPC id of the request.
     pub fn request_id(&self) -> protocol::RequestId {
-        self.inner.request.id.clone()
+        match &self.inner.source {
+            Source::Live(request) => request.id.clone(),
+            Source::Detached { snapshot, .. } => snapshot.request_id.clone(),
+        }
+    }
+
+    /// The JSON-RPC method of the request, such as `tools/call`.
+    pub fn method(&self) -> &str {
+        &self.inner.method
+    }
+
+    /// The kind of request, from its method.
+    pub fn kind(&self) -> RequestKind {
+        self.inner.kind
+    }
+
+    /// The server that is answering the request, whose live registry a
+    /// handler can read and change.
+    pub fn server(&self) -> &ServerHandle {
+        &self.inner.server
     }
 
     /// The protocol version the request was made with.
     pub fn protocol_version(&self) -> protocol::ProtocolVersion {
-        (self.inner.request.protocol_version()).unwrap_or(protocol::ProtocolVersion::V_2026_07_28)
+        let version = match &self.inner.source {
+            Source::Live(request) => request.protocol_version(),
+            Source::Detached { snapshot, .. } => snapshot.meta.protocol_version(),
+        };
+        version.unwrap_or(protocol::ProtocolVersion::V_2026_07_28)
+    }
+
+    /// The capabilities the client declared with this request, or none when
+    /// it declared none.  A handler reads them to ask only for input the
+    /// client can give, such as sampling when `sampling` is set.
+    pub fn client_capabilities(&self) -> protocol::ClientCapabilities {
+        let capabilities = match &self.inner.source {
+            Source::Live(request) => request.client_capabilities(),
+            Source::Detached { snapshot, .. } => snapshot.meta.client_capabilities(),
+        };
+        capabilities.unwrap_or_default()
+    }
+
+    /// The request's `_meta`.
+    pub fn meta(&self) -> &protocol::RequestMetaObject {
+        match &self.inner.source {
+            Source::Live(request) => &request.meta,
+            Source::Detached { snapshot, .. } => &snapshot.meta,
+        }
+    }
+
+    /// The peer that reaches the client, for a live request, to send it
+    /// what [`Context`] has no method for, such as an extension's
+    /// notifications.  `None` for a detached context.
+    pub fn peer(&self) -> Option<&rmcp::Peer<RoleServer>> {
+        match &self.inner.source {
+            Source::Live(request) => Some(&request.peer),
+            Source::Detached { .. } => None,
+        }
     }
 
     /// Stores a value for the rest of this request, where any clone of this
@@ -138,21 +319,30 @@ impl Context {
     /// A clone of the server's state value of type `T`, registered with
     /// [`FastMCP::state`](crate::FastMCP::state).
     pub fn state<T: Clone + 'static>(&self) -> Option<T> {
-        self.inner.state.get()
+        let shared = self.inner.server.read().state.get::<T>()?;
+        shared.downcast_ref::<T>().cloned()
     }
 
     /// Whether the client has cancelled this request, or the server is
     /// shutting down.
     pub fn is_cancelled(&self) -> bool {
-        self.inner.request.ct.is_cancelled() || self.inner.shutdown.is_cancelled()
+        self.request_token().is_cancelled() || self.inner.shutdown.is_cancelled()
     }
 
     /// Waits until the client cancels this request, the connection closes,
-    /// or the server starts to shut down.
+    /// or the server starts to shut down.  For a detached context, until
+    /// the token it was made with is cancelled.
     pub async fn cancelled(&self) {
         tokio::select! {
-            () = self.inner.request.ct.cancelled() => {}
+            () = self.request_token().cancelled() => {}
             () = self.inner.shutdown.cancelled() => {}
+        }
+    }
+
+    fn request_token(&self) -> &CancellationToken {
+        match &self.inner.source {
+            Source::Live(request) => &request.ct,
+            Source::Detached { cancel, .. } => cancel,
         }
     }
 
@@ -167,8 +357,8 @@ impl Context {
     #[cfg(feature = "http-server")]
     pub fn http_headers(&self) -> Option<&http::HeaderMap> {
         let headers = self.inner.http_headers.get_or_init(|| {
-            let parts = self.inner.request.extensions.get::<http::request::Parts>();
-            parts.map(|parts| headers::forwardable(&parts.headers))
+            let all = self.all_http_headers();
+            all.map(headers::forwardable)
         });
         headers.as_ref()
     }
@@ -179,16 +369,31 @@ impl Context {
     /// an upstream server that trusts the same identity provider.
     #[cfg(feature = "http-server")]
     pub fn all_http_headers(&self) -> Option<&http::HeaderMap> {
-        let parts = self.inner.request.extensions.get::<http::request::Parts>();
-        parts.map(|parts| &parts.headers)
+        match &self.inner.source {
+            Source::Live(request) => {
+                let parts = request.extensions.get::<http::request::Parts>();
+                parts.map(|parts| &parts.headers)
+            }
+            Source::Detached { snapshot, .. } => {
+                let headers = self.inner.all_http_headers.get_or_init(|| {
+                    let pairs = snapshot.http_headers.as_deref();
+                    pairs.map(headers::from_pairs)
+                });
+                headers.as_ref()
+            }
+        }
     }
 
-    pub(crate) fn peer(&self) -> &rmcp::Peer<RoleServer> {
-        &self.inner.request.peer
+    /// The live peer, or the sink of a detached context.
+    fn output(&self) -> Output<'_> {
+        match &self.inner.source {
+            Source::Live(request) => Output::Peer(&request.peer),
+            Source::Detached { sink, .. } => Output::Sink(sink.as_ref()),
+        }
     }
 
     pub(crate) fn progress_token(&self) -> Option<protocol::ProgressToken> {
-        self.inner.request.meta.get_progress_token()
+        self.meta().get_progress_token()
     }
 
     /// The level the request's `_meta` asked for.
@@ -197,18 +402,7 @@ impl Context {
         reason = "2026-07-28 deprecates logging, which fastmcp still offers"
     )]
     pub(crate) fn log_level(&self) -> Option<protocol::LoggingLevel> {
-        self.inner.request.meta.log_level()
-    }
-
-    /// The capabilities the client declared with this request, or none when
-    /// it declared none.  A handler reads them to ask only for input the
-    /// client can give, such as sampling when `sampling` is set.
-    pub fn client_capabilities(&self) -> protocol::ClientCapabilities {
-        self.inner.request.client_capabilities().unwrap_or_default()
-    }
-
-    pub(crate) fn kind(&self) -> RequestKind {
-        self.inner.kind
+        self.meta().log_level()
     }
 
     /// The tool name, resource URI, or prompt name the request calls.
@@ -230,11 +424,11 @@ impl Context {
     }
 
     pub(crate) fn request_state_ttl(&self) -> Duration {
-        self.inner.request_state_ttl
+        self.inner.server.read().options.request_state_ttl
     }
 
     pub(crate) fn mask_error_details(&self) -> bool {
-        self.inner.mask_error_details
+        self.inner.server.read().options.mask_error_details
     }
 
     pub(crate) fn raw_input_responses(&self) -> Option<&protocol::InputResponses> {
@@ -252,19 +446,43 @@ impl Context {
     }
 }
 
+/// What a context is made from besides its request.
+struct Parts {
+    server: ServerHandle,
+    shutdown: CancellationToken,
+    codec: Arc<Codec>,
+    values: Arc<Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>>,
+}
+
+/// Where a context's log messages and progress go.
+enum Output<'a> {
+    Peer(&'a rmcp::Peer<RoleServer>),
+    Sink(&'a dyn DynSink),
+}
+
 impl std::fmt::Debug for Context {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Context")
-            .field("request_id", &self.inner.request.id)
-            .field("kind", &self.inner.kind)
+            .field("request_id", &self.request_id())
+            .field("method", &self.inner.method)
             .field("component", &self.inner.component)
             .finish_non_exhaustive()
     }
 }
 
+/// The digest of no arguments, which most requests have.
+static EMPTY_DIGEST: LazyLock<String> =
+    LazyLock::new(|| digest(&Value::Object(serde_json::Map::default())));
+
 fn arguments_digest(arguments: Option<&protocol::JsonObject>) -> String {
-    let arguments = Value::Object(arguments.cloned().unwrap_or_default());
-    let digest = Sha256::digest(sorted(arguments).to_string());
+    match arguments {
+        Some(arguments) => digest(&Value::Object(arguments.clone())),
+        None => EMPTY_DIGEST.clone(),
+    }
+}
+
+fn digest(arguments: &Value) -> String {
+    let digest = Sha256::digest(sorted(arguments.clone()).to_string());
     digest.iter().fold(String::new(), |mut hex, byte| {
         let _ = write!(hex, "{byte:02x}");
         hex
@@ -286,66 +504,4 @@ fn sorted(value: Value) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use rmcp::{
-        model::{CallToolRequest, CallToolRequestParams, ClientRequest},
-        service::PeerRequestOptions,
-    };
-    use schemars::JsonSchema;
-    use serde::Deserialize;
-    use serde_json::json;
-    use tokio::sync::mpsc;
-
-    use super::{Context, arguments_digest, sorted};
-    use crate::{FastMCP, client::Client, protocol::JsonObject, tools::Tool};
-
-    #[derive(Deserialize, JsonSchema)]
-    struct Empty {}
-
-    #[tokio::test]
-    async fn cancelled_returns_when_the_client_cancels_the_request() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let tool = Tool::new("wait", move |ctx: Context, _: Empty| {
-            let tx = tx.clone();
-            async move {
-                tx.send("started").unwrap();
-                ctx.cancelled().await;
-                tx.send("cancelled").unwrap();
-            }
-        });
-        let client = Client::connect(&FastMCP::new("s").tool(tool))
-            .await
-            .unwrap();
-        let params = CallToolRequestParams::new("wait").with_arguments(JsonObject::new());
-        let request = ClientRequest::CallToolRequest(CallToolRequest::new(params));
-        let peer = client.connection().service().peer();
-        let handle = peer
-            .send_cancellable_request(request, PeerRequestOptions::no_options())
-            .await
-            .unwrap();
-
-        let started = rx.recv().await;
-        handle.cancel(None).await.unwrap();
-
-        assert_eq!(
-            (started, rx.recv().await),
-            (Some("started"), Some("cancelled"))
-        );
-        client.close().await.unwrap();
-    }
-
-    #[test]
-    fn sorted_orders_keys_at_every_depth() {
-        let value = sorted(json!({ "b": [{ "d": 1, "c": 2 }], "a": 3 }));
-
-        assert_eq!(value.to_string(), r#"{"a":3,"b":[{"c":2,"d":1}]}"#);
-    }
-
-    #[test]
-    fn missing_arguments_digest_as_an_empty_object() {
-        assert_eq!(
-            arguments_digest(None),
-            "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
-        );
-    }
-}
+mod tests;

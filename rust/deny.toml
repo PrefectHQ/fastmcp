@@ -20,9 +20,14 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    # xxhash-rust, through redis (docket-rs and the Redis store).
+    "BSL-1.0",
     "CDLA-Permissive-2.0",
     "ISC",
     "MIT",
+    # fernet, the stored-token cipher, built on RustCrypto (no OpenSSL).
+    # File-level copyleft: using it unmodified puts no terms on this code.
+    "MPL-2.0",
     "Unicode-3.0",
     "Zlib",
 ]

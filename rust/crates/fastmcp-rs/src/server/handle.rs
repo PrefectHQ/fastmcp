@@ -1,0 +1,299 @@
+//! The live registry that every copy of a server shares, and
+//! [`ServerHandle`], which changes it while the server runs.
+
+use std::sync::{
+    Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+    atomic::{AtomicBool, Ordering},
+};
+
+use rmcp::model::ServerConfig;
+
+use super::{
+    Options,
+    changes::{ChangeBus, Changed, Changes},
+    lifespan::Lifespan,
+    state::{StateMap, StateRequirement},
+};
+use crate::{
+    Error,
+    elicitation::state::{Codec, codec, key_from_env},
+    extension::Extensions,
+    prompts::Prompt,
+    resources::Resource,
+    tools::Tool,
+};
+
+/// Everything a server serves and how it serves it.  One lock guards it,
+/// and every handle, copy of [`FastMCP`](crate::FastMCP), and handler of
+/// the server reads and writes the same one.
+#[derive(Debug)]
+pub(crate) struct Components {
+    pub(crate) name: String,
+    pub(crate) instructions: Option<String>,
+    pub(crate) version: Option<String>,
+    pub(crate) tools: crate::tools::Registry,
+    pub(crate) resources: crate::resources::Registry,
+    pub(crate) prompts: crate::prompts::Registry,
+    pub(crate) skills: crate::skills::Registry,
+    pub(crate) state: StateMap,
+    pub(crate) options: Options,
+    pub(crate) extensions: Extensions,
+    pub(crate) span_hooks: super::span::SpanHooks,
+    /// How many changes the components have had.  A value computed from
+    /// them is cached with the generation it was computed from, and is
+    /// used only while the generation is the same.
+    pub(crate) generation: u64,
+}
+
+impl Components {
+    /// The first component that needs a `State<T>` the server does not
+    /// have.
+    pub(crate) fn missing_state(&self) -> Result<(), Error> {
+        let requirements = (self.tools.required_state().into_iter())
+            .chain(self.resources.required_state())
+            .chain(self.prompts.required_state());
+        self.check_state(requirements)
+    }
+
+    fn check_state(
+        &self,
+        requirements: impl IntoIterator<Item = StateRequirement>,
+    ) -> Result<(), Error> {
+        let mut requirements = requirements.into_iter();
+        let missing = requirements.find(|requirement| !self.state.contains(requirement.type_id));
+        missing.map_or(Ok(()), |requirement| {
+            Err(Error::MissingState {
+                component: requirement.component,
+                type_name: requirement.type_name,
+            })
+        })
+    }
+}
+
+/// A value computed from the components, with the generation of the
+/// components it was computed from.
+#[derive(Debug)]
+struct Cached<T>(RwLock<Option<(u64, Arc<T>)>>);
+
+impl<T> Default for Cached<T> {
+    fn default() -> Self {
+        Self(RwLock::default())
+    }
+}
+
+impl<T> Cached<T> {
+    /// The value, when it was computed from components of `generation`.
+    fn get(&self, generation: u64) -> Option<Arc<T>> {
+        let slot = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let current = slot.as_ref().filter(|(cached, _)| *cached == generation);
+        current.map(|(_, value)| Arc::clone(value))
+    }
+
+    /// Caches `value`, computed from components of `generation`, and
+    /// returns it.
+    fn store(&self, generation: u64, value: T) -> Arc<T> {
+        let value = Arc::new(value);
+        let mut slot = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        *slot = Some((generation, Arc::clone(&value)));
+        value
+    }
+}
+
+/// The parts of a server that outlive any one request or connection.
+#[derive(Debug)]
+pub(crate) struct Shared {
+    pub(super) components: RwLock<Components>,
+    /// What `server/discover` reports, computed from the components the
+    /// first time a request asks after a change.
+    info: Cached<ServerConfig>,
+    /// The codec for the request-state key the options name, computed the
+    /// first time a request asks after a change.
+    codec: Cached<Codec>,
+    changes: ChangeBus,
+    pub(crate) lifespan: Lifespan,
+    /// Set the first time the server is served or its lifespan starts.
+    /// From then on a builder checks a change before it makes it, and the
+    /// extensions are fixed.
+    serving: AtomicBool,
+    /// The request-state key the server uses when none is configured.  It
+    /// is made once per server, so every copy of the server seals and opens
+    /// with the same key.
+    random_keys: (Vec<u8>, Vec<Vec<u8>>),
+}
+
+/// A handle to a running server's live registry.
+///
+/// Every copy of a [`FastMCP`](crate::FastMCP) and every handle to it share
+/// one registry, so a component added through a handle is listed and
+/// callable by every client of every transport that serves the server,
+/// including requests already in flight that list after the change.  Get
+/// one with [`FastMCP::handle`](crate::FastMCP::handle), or from a request's
+/// [`Context::server`](crate::Context::server).
+#[derive(Clone, Debug)]
+pub struct ServerHandle {
+    pub(crate) shared: Arc<Shared>,
+}
+
+impl ServerHandle {
+    pub(crate) fn new(components: Components) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                components: RwLock::new(components),
+                info: Cached::default(),
+                codec: Cached::default(),
+                changes: ChangeBus::default(),
+                lifespan: Lifespan::default(),
+                serving: AtomicBool::new(false),
+                random_keys: (rand::random::<[u8; 32]>().to_vec(), Vec::new()),
+            }),
+        }
+    }
+
+    /// The server's name.
+    pub fn name(&self) -> String {
+        self.read().name.clone()
+    }
+
+    /// Registers a tool on the running server.  A tool with the same name
+    /// replaces the earlier one.  Clients see it on their next list.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidTool`] when the tool's `x-mcp-header`
+    /// annotations are not valid, and [`Error::MissingState`] when it needs
+    /// a `State<T>` the server does not have.  The server is unchanged then.
+    pub fn add_tool(&self, tool: Tool) -> Result<(), Error> {
+        tool.check_header()?;
+        self.read().check_state(tool.required_state())?;
+        self.update(Changed::TOOLS, |components| components.tools.add(tool));
+        Ok(())
+    }
+
+    /// Registers a resource or resource template on the running server.  One
+    /// with the same URI replaces the earlier one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::MissingState`] when the resource needs a `State<T>`
+    /// the server does not have.  The server is unchanged then.
+    pub fn add_resource(&self, resource: Resource) -> Result<(), Error> {
+        self.read().check_state(resource.required_state())?;
+        self.update(Changed::RESOURCES, |components| {
+            components.resources.add(resource);
+        });
+        Ok(())
+    }
+
+    /// Registers a prompt on the running server.  A prompt with the same
+    /// name replaces the earlier one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::MissingState`] when the prompt needs a `State<T>`
+    /// the server does not have.  The server is unchanged then.
+    pub fn add_prompt(&self, prompt: Prompt) -> Result<(), Error> {
+        self.read().check_state(prompt.required_state())?;
+        self.update(Changed::PROMPTS, |components| {
+            components.prompts.add(prompt);
+        });
+        Ok(())
+    }
+
+    /// Whether the server has been served or started.
+    pub(crate) fn serving(&self) -> bool {
+        self.shared.serving.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn mark_serving(&self) {
+        self.shared.serving.store(true, Ordering::Release);
+    }
+
+    /// The server's extensions, cloned out of the registry, so that the
+    /// caller calls them without holding its lock.
+    pub(crate) fn extensions(&self) -> Extensions {
+        self.read().extensions.clone()
+    }
+
+    /// A receiver for the server's changes from now on: which of its lists
+    /// changed each time a component is added or replaced.
+    pub fn subscribe(&self) -> Changes {
+        self.shared.changes.subscribe()
+    }
+
+    pub(crate) fn read(&self) -> RwLockReadGuard<'_, Components> {
+        self.shared
+            .components
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, Components> {
+        self.shared
+            .components
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes the components, then tells subscribers which lists changed.
+    /// The capabilities are computed again on the next request.
+    pub(crate) fn update<R>(
+        &self,
+        changed: Changed,
+        change: impl FnOnce(&mut Components) -> R,
+    ) -> R {
+        let result = {
+            let mut components = self.write();
+            components.generation += 1;
+            change(&mut components)
+        };
+        self.shared.changes.publish(changed);
+        result
+    }
+
+    /// What the server tells clients about itself, computed from the
+    /// components as they are now.
+    ///
+    /// The extensions' settings are user code, so they are read without the
+    /// registry's lock, and the components can change meanwhile.  The
+    /// result is cached under the generation read before the settings, so
+    /// a result that a change overtook is never used again.
+    pub(crate) fn info(&self) -> Arc<ServerConfig> {
+        let (generation, extensions) = {
+            let components = self.read();
+            (components.generation, components.extensions.clone())
+        };
+        if let Some(info) = self.shared.info.get(generation) {
+            return info;
+        }
+        let settings = extensions.settings();
+        let info = super::capabilities::server_config(&self.read(), settings);
+        self.shared.info.store(generation, info)
+    }
+
+    /// The configured request-state keys, from the server or from
+    /// `FASTMCP_REQUEST_STATE_KEY`, or `None` when neither sets one.
+    pub(crate) fn configured_keys(&self) -> Option<(Vec<u8>, Vec<Vec<u8>>)> {
+        let configured = self.read().options.request_state_keys.clone();
+        configured.or_else(|| Some((key_from_env()?, Vec::new())))
+    }
+
+    /// The codec that seals and opens `requestState` with the server's key.
+    /// Live and detached requests both use it, so a key set while the
+    /// server serves applies to both.
+    pub(crate) fn codec(&self) -> Result<Arc<Codec>, Error> {
+        let (generation, configured) = {
+            let components = self.read();
+            let keys = components.options.request_state_keys.clone();
+            (components.generation, keys)
+        };
+        if let Some(codec) = self.shared.codec.get(generation) {
+            return Ok(codec);
+        }
+        let keys = configured.or_else(|| Some((key_from_env()?, Vec::new())));
+        let codec = codec(keys.unwrap_or_else(|| self.shared.random_keys.clone()))?;
+        Ok(self.shared.codec.store(generation, codec))
+    }
+}
+
+#[cfg(test)]
+mod tests;

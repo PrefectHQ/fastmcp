@@ -1,0 +1,160 @@
+//! How a request travels from rmcp to the code that answers it.
+//!
+//! Each [`ServerHandler`](rmcp::ServerHandler) method in `handler.rs` is one
+//! line: it wraps its request in an [`Operation`] and passes it to
+//! [`Handler::dispatch`].  Dispatch builds the request's [`Context`] and its
+//! span, and runs the operation through the middleware chain ([`chain`]),
+//! whose last step is the operation's own [`answer`](Operation::answer):
+//! the terminal function in the operation's domain module.
+//!
+//! rmcp offers no other place to see typed requests: its HTTP service
+//! needs `S: ServerHandler`, and its blanket `Service` impl for every
+//! `ServerHandler` rules out a wrapper that sees the raw requests.
+
+use std::{borrow::Cow, panic::AssertUnwindSafe};
+
+use futures::FutureExt;
+use rmcp::{ErrorData, RoleServer, service::RequestContext};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use tracing::Instrument;
+
+use super::{Options, handler::Handler, identity::Identified};
+use crate::{
+    Context, ProtocolError,
+    context::Incoming,
+    protocol::{CustomRequest, CustomResult},
+};
+
+#[cfg(test)]
+mod tests;
+
+/// Runs `operation` through the middleware chain and then answers it.  The
+/// chain is empty, so each request goes straight to its terminal function.
+async fn chain<O: Operation>(operation: O, ctx: Context) -> Result<O::Output, ProtocolError> {
+    operation.answer(ctx).await
+}
+
+/// One request the server answers.
+pub(crate) trait Operation: Send + Sized + 'static {
+    /// The result the request gets.
+    type Output: Identified + Send;
+
+    /// The request as its [`Context`] records it.
+    fn incoming(&self) -> Incoming<'_>;
+
+    /// The cursor of a list request.  A list is paged after the middleware
+    /// chain, as Python `FastMCP` pages it, so that middleware that filters
+    /// or adds items sees the whole list.
+    fn cursor(&self) -> Option<String> {
+        None
+    }
+
+    /// The page of `output` that `cursor` names, with the server's cache
+    /// hints.  Only a list has pages; any other result is returned as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns invalid params (-32602) for a cursor that is not valid.
+    fn page(
+        output: Self::Output,
+        cursor: Option<&str>,
+        options: &Options,
+    ) -> Result<Self::Output, ProtocolError> {
+        let _ = (cursor, options);
+        Ok(output)
+    }
+
+    /// Answers the request: the terminal function at the end of the
+    /// middleware chain.
+    fn answer(
+        self,
+        ctx: Context,
+    ) -> impl Future<Output = Result<Self::Output, ProtocolError>> + Send;
+}
+
+impl Handler {
+    /// Answers `operation`: builds its context and span, runs it through
+    /// the middleware chain, pages a list, and names the server in the
+    /// result's `_meta`.
+    ///
+    /// A panic in user code that runs here, such as a span hook, a
+    /// middleware, or an extension's interceptor, is an internal error
+    /// (-32603).  Without that, the request's task would end with no
+    /// response, and the client would wait for one forever.
+    pub(crate) async fn dispatch<O: Operation>(
+        &self,
+        operation: O,
+        context: RequestContext<RoleServer>,
+    ) -> Result<O::Output, ErrorData> {
+        let cursor = operation.cursor();
+        let ctx = Context::new(context, self.frozen(), operation.incoming());
+        let ctx = ctx.map_err(|error| ProtocolError::internal(error.to_string()))?;
+        let answer = async {
+            let span = super::span::request_span(&ctx);
+            chain(operation, ctx.clone()).instrument(span).await
+        };
+        let output = AssertUnwindSafe(answer).catch_unwind().await;
+        let output = output.unwrap_or_else(|_| Err(panicked()))?;
+        let output = O::page(output, cursor.as_deref(), &ctx.server().read().options)?;
+        Ok(output.identify(&self.frozen().server.info().server_info))
+    }
+
+    /// Answers a request that rmcp parses into a typed request but that an
+    /// extension serves, such as `tasks/get`: the parameters go to the
+    /// extension method of that name as JSON, and its JSON result comes back
+    /// as `R`.
+    pub(crate) async fn extension_request<P: Serialize, R: DeserializeOwned>(
+        &self,
+        method: &'static str,
+        params: P,
+        context: RequestContext<RoleServer>,
+    ) -> Result<R, ErrorData> {
+        let request = ExtensionRequest {
+            method: Cow::Borrowed(method),
+            params: serde_json::to_value(params).ok(),
+        };
+        let result = self.dispatch(request, context).await?;
+        Ok(serde_json::from_value(result.0).map_err(|e| invalid_result(&e))?)
+    }
+}
+
+/// The error a request gets when the code answering it panics.
+fn panicked() -> ProtocolError {
+    ProtocolError::internal("the server panicked while answering the request")
+}
+
+/// The error when an extension answers a typed method with JSON that is
+/// not that method's result.
+fn invalid_result(error: &serde_json::Error) -> ProtocolError {
+    ProtocolError::internal(format!("an extension's result is not valid: {error}"))
+}
+
+/// A request that an extension serves, by method name.
+pub(crate) struct ExtensionRequest {
+    method: Cow<'static, str>,
+    params: Option<Value>,
+}
+
+impl From<CustomRequest> for ExtensionRequest {
+    fn from(request: CustomRequest) -> Self {
+        Self {
+            method: Cow::Owned(request.method),
+            params: request.params,
+        }
+    }
+}
+
+impl Operation for ExtensionRequest {
+    type Output = CustomResult;
+
+    fn incoming(&self) -> Incoming<'_> {
+        Incoming::method(self.method.clone())
+    }
+
+    async fn answer(self, ctx: Context) -> Result<CustomResult, ProtocolError> {
+        let method = ctx.server().extensions().method(&self.method);
+        let method = method.ok_or_else(|| ProtocolError::method_not_found(&self.method))?;
+        Ok(CustomResult(method.call(ctx, self.params).await?))
+    }
+}

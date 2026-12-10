@@ -20,7 +20,7 @@ use tokio::sync::mpsc;
 use crate::{
     Context, FastMCP,
     client::{ClientBuilder, ClientError, ConnectOptions, ConnectTarget, Connection},
-    context::{Incoming, RequestKind},
+    context::Incoming,
     tools::Tool,
 };
 
@@ -62,14 +62,8 @@ impl ServerHandler for Raw {
     ) -> Result<CallToolResponse, ErrorData> {
         let bare = RequestContext::new(context.id.clone(), context.peer.clone());
         let frozen = FastMCP::new("raw").freeze(false).unwrap();
-        let incoming = Incoming {
-            kind: RequestKind::Resource,
-            component: "raw://resource",
-            arguments: None,
-            input_responses: None,
-            request_state: None,
-        };
-        let text = (self.body)(Context::new(bare, &frozen, incoming)).await;
+        let incoming = Incoming::method("resources/read").on("raw://resource", None);
+        let text = (self.body)(Context::new(bare, &frozen, incoming).unwrap()).await;
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
     }
 }

@@ -99,7 +99,7 @@ impl Context {
     /// The client's verified answer to the question `key`, if it has
     /// answered.
     fn elicitation_answer(&self, key: &str) -> Result<Option<ElicitResult>, ToolError> {
-        if self.kind() != RequestKind::Tool {
+        if self.kind() != RequestKind::CallTool {
             return Err(ToolError::new(TOOLS_ONLY));
         }
         let Some(answer) = round(self).answers.get(key).cloned() else {

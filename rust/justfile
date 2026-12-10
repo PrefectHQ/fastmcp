@@ -54,9 +54,10 @@ cov-html:
     cargo llvm-cov nextest --workspace --all-features --locked \
         --ignore-filename-regex '{{ coverage_ignore }}' --html --open
 
-# Check that fastmcp-rs builds with every combination of its features.
+# Check that fastmcp-rs builds with each feature alone and with every pair
+# of features.  The full powerset grows twice as long with each feature.
 features:
-    cargo hack check --package fastmcp-rs --feature-powerset --locked
+    cargo hack check --package fastmcp-rs --feature-powerset --depth 2 --locked
 
 # Build the API docs, failing on any rustdoc warning.
 doc:

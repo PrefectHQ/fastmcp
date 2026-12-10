@@ -8,8 +8,10 @@ mod args;
 mod content;
 pub(crate) mod error;
 mod header;
+mod registry;
 mod result;
 pub(crate) mod schema;
+pub(crate) mod serve;
 
 use std::{panic::AssertUnwindSafe, sync::Arc};
 
@@ -18,6 +20,7 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+pub(crate) use self::registry::Registry;
 pub use self::{
     args::ToolArgument,
     content::{Audio, Content, File, Image},
@@ -188,6 +191,23 @@ impl Tool {
         &self.definition.name
     }
 
+    pub(crate) fn definition(&self) -> &protocol::Tool {
+        &self.definition
+    }
+
+    pub(crate) fn required_state(&self) -> Vec<StateRequirement> {
+        self.state.clone()
+    }
+
+    /// An error when the tool's `x-mcp-header` annotations are not valid.
+    pub(crate) fn check_header(&self) -> Result<(), crate::Error> {
+        let checked = header::check(&self.definition.input_schema);
+        checked.map_err(|reason| crate::Error::InvalidTool {
+            tool: self.name().to_owned(),
+            reason,
+        })
+    }
+
     pub(crate) fn call(
         &self,
         ctx: Context,
@@ -229,57 +249,6 @@ pub(crate) fn merge(
         base.insert(key, merged);
     }
     base
-}
-
-/// The tools a server serves, in registration order.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Registry {
-    tools: Vec<Tool>,
-}
-
-impl Registry {
-    pub(crate) fn add(&mut self, tool: Tool) {
-        if let Some(index) = self.tools.iter().position(|t| t.name() == tool.name()) {
-            tracing::warn!(tool = tool.name(), "replacing a tool registered earlier");
-            self.tools.remove(index);
-        }
-        self.tools.push(tool);
-    }
-
-    pub(crate) fn get(&self, name: &str) -> Option<&Tool> {
-        self.tools.iter().find(|tool| tool.name() == name)
-    }
-
-    pub(crate) fn definition(&self, name: &str) -> Option<protocol::Tool> {
-        self.get(name).map(|tool| tool.definition.clone())
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.tools.is_empty()
-    }
-
-    /// The name of the first tool whose `x-mcp-header` annotations are not
-    /// valid, with the reason.
-    pub(crate) fn invalid_header(&self) -> Option<(String, String)> {
-        self.tools.iter().find_map(|tool| {
-            let reason = header::check(&tool.definition.input_schema).err()?;
-            Some((tool.name().to_owned(), reason))
-        })
-    }
-
-    pub(crate) fn list(&self) -> Vec<protocol::Tool> {
-        self.tools
-            .iter()
-            .map(|tool| tool.definition.clone())
-            .collect()
-    }
-
-    pub(crate) fn required_state(&self) -> Vec<StateRequirement> {
-        self.tools
-            .iter()
-            .flat_map(|tool| tool.state.clone())
-            .collect()
-    }
 }
 
 #[cfg(test)]

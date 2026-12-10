@@ -217,7 +217,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let templates = client.list_resource_templates().await?;
     let listed: Vec<&str> = templates.iter().map(|t| t.uri_template.as_str()).collect();
-    assert_eq!(listed, ["users://{id}/profile", "files://{path*}"]);
+    assert_eq!(listed, ["files://{path*}", "users://{id}/profile"]);
 
     let result = client.read_resource("users://7/profile").await?;
     assert_eq!(serde_json::to_value(&result.contents)?[0]["text"], "user 7");

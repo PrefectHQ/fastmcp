@@ -5,41 +5,37 @@
 //! `io.modelcontextprotocol/serverInfo` in the `_meta` of every result.
 
 use rmcp::model::{
-    CallToolResponse, GetPromptResponse, GetSkillResult, Implementation, ListPromptsResult,
-    ListResourceTemplatesResult, ListResourcesResult, ListSkillsResult, ListToolsResult,
-    MetaObject, ReadResourceResponse,
+    CallToolResponse, CustomResult, GetPromptResponse, GetSkillResult, Implementation,
+    ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, ListSkillsResult,
+    ListToolsResult, MetaObject, ReadResourceResponse,
 };
-use serde_json::to_value;
+use serde_json::{Value, to_value};
 
 /// The `_meta` key that holds the server's identity.
 const SERVER_INFO_KEY: &str = "io.modelcontextprotocol/serverInfo";
 
-/// A result with a `_meta` that the server can write its identity into.
+/// A result that the server can write its identity into.
 pub(crate) trait Identified {
-    /// The result's `_meta`, or `None` for a kind of result that has none.
-    fn meta(&mut self) -> Option<&mut Option<MetaObject>>;
+    /// Adds `server` under `io.modelcontextprotocol/serverInfo` in the
+    /// result's `_meta`, keeping any other `_meta` entries.  A kind of
+    /// result that has no `_meta` is left as it is.
+    #[must_use]
+    fn identify(self, server: &Implementation) -> Self;
+}
 
-    /// Adds `server` under `io.modelcontextprotocol/serverInfo`, keeping any
-    /// other `_meta` entries.
-    fn identify(mut self, server: &Implementation) -> Self
-    where
-        Self: Sized,
-    {
-        if let Some(meta) = self.meta() {
-            let value = to_value(server).unwrap_or_default();
-            meta.get_or_insert_default()
-                .insert(SERVER_INFO_KEY.to_owned(), value);
-        }
-        self
-    }
+fn insert(meta: &mut Option<MetaObject>, server: &Implementation) {
+    let value = to_value(server).unwrap_or_default();
+    meta.get_or_insert_default()
+        .insert(SERVER_INFO_KEY.to_owned(), value);
 }
 
 /// Implements [`Identified`] for results whose `_meta` is the `meta` field.
 macro_rules! with_meta_field {
     ($($result:ty),*) => {$(
         impl Identified for $result {
-            fn meta(&mut self) -> Option<&mut Option<MetaObject>> {
-                Some(&mut self.meta)
+            fn identify(mut self, server: &Implementation) -> Self {
+                insert(&mut self.meta, server);
+                self
             }
         }
     )*};
@@ -61,18 +57,34 @@ with_meta_field!(
 macro_rules! with_meta_in_variants {
     ($($response:ty),*) => {$(
         impl Identified for $response {
-            fn meta(&mut self) -> Option<&mut Option<MetaObject>> {
-                match self {
-                    Self::Complete(result) => Some(&mut result.meta),
-                    Self::InputRequired(result) => Some(&mut result.meta),
-                    _ => None,
+            fn identify(mut self, server: &Implementation) -> Self {
+                match &mut self {
+                    Self::Complete(result) => insert(&mut result.meta, server),
+                    Self::InputRequired(result) => insert(&mut result.meta, server),
+                    _ => {}
                 }
+                self
             }
         }
     )*};
 }
 
 with_meta_in_variants!(CallToolResponse, GetPromptResponse, ReadResourceResponse);
+
+/// An extension's result is JSON, so its identity goes in the `_meta` of
+/// the result when it is an object.  A `_meta` that is not an object is
+/// replaced, since the protocol allows only an object there.
+impl Identified for CustomResult {
+    fn identify(mut self, server: &Implementation) -> Self {
+        if let Value::Object(result) = &mut self.0 {
+            let meta = result.remove("_meta").map(serde_json::from_value);
+            let mut meta: Option<MetaObject> = meta.and_then(Result::ok);
+            insert(&mut meta, server);
+            result.insert("_meta".to_owned(), to_value(meta).unwrap_or_default());
+        }
+        self
+    }
+}
 
 #[cfg(test)]
 mod tests {

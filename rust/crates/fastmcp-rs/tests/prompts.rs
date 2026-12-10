@@ -79,21 +79,6 @@ async fn prompts_list_their_arguments_from_the_signature() {
     insta::assert_json_snapshot!(prompts, @r#"
     [
       {
-        "name": "review_code",
-        "description": "Ask for a code review.",
-        "arguments": [
-          {
-            "name": "code",
-            "description": "The code to review.",
-            "required": true
-          },
-          {
-            "name": "language",
-            "required": false
-          }
-        ]
-      },
-      {
         "name": "greet",
         "title": "Greeting",
         "description": "Greet someone a number of times.",
@@ -120,6 +105,21 @@ async fn prompts_list_their_arguments_from_the_signature() {
             ]
           }
         }
+      },
+      {
+        "name": "review_code",
+        "description": "Ask for a code review.",
+        "arguments": [
+          {
+            "name": "code",
+            "description": "The code to review.",
+            "required": true
+          },
+          {
+            "name": "language",
+            "required": false
+          }
+        ]
       },
       {
         "name": "total",

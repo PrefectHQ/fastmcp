@@ -127,7 +127,7 @@ async fn fixed_resources_are_listed() {
 }
 
 #[tokio::test]
-async fn templates_are_listed_as_written() {
+async fn templates_are_listed_as_written_in_uri_template_order() {
     let client = connect(&server()).await;
 
     let templates = client.list_resource_templates().await.unwrap();
@@ -138,10 +138,10 @@ async fn templates_are_listed_as_written() {
             .map(|t| (t.uri_template.as_str(), t.mime_type.as_deref()))
             .collect::<Vec<_>>(),
         [
-            ("users://{id}/profile", Some("text/plain")),
             ("docs://{path*}", Some("application/octet-stream")),
-            ("notes://{id}", Some("text/plain")),
             ("git://{repo}/{git-ref}", Some("text/plain")),
+            ("notes://{id}", Some("text/plain")),
+            ("users://{id}/profile", Some("text/plain")),
         ]
     );
     client.close().await.unwrap();

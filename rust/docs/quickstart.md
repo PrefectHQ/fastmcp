@@ -12,7 +12,7 @@ tool, tests it, and runs it.
 
 ## Install
 
-fastmcp-rs needs Rust 1.88 or later. It is not published to crates.io, so
+fastmcp-rs needs Rust 1.99 or later. It is not published to crates.io, so
 add it from the Git repository, along with the crates your own code uses:
 tokio to run the server, serde and schemars to describe your types, and
 serde_json for the tests.

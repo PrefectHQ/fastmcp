@@ -1,0 +1,63 @@
+//! Where a detached [`Context`](crate::Context) sends its log messages and
+//! progress.
+
+use futures::{FutureExt, future::BoxFuture};
+use serde_json::Value;
+
+use super::LogLevel;
+
+/// Receives the log messages and progress of a
+/// [detached](crate::Context::detached) context, whose request has no client
+/// waiting on it: a background task records progress in its task store, for
+/// example.  Both methods default to dropping what they receive, and `()`
+/// is a sink that drops everything.
+///
+/// Methods that return a future are written as `async fn` in an
+/// implementation.
+pub trait ContextSink: Send + Sync + 'static {
+    /// A log message at `level` that the request's `_meta` asked for.
+    fn log(&self, level: LogLevel, data: Value) -> impl Future<Output = ()> + Send {
+        let _ = (level, data);
+        std::future::ready(())
+    }
+
+    /// Progress the handler reported: `progress` out of `total`, when the
+    /// total is known, with an optional message.
+    fn progress(
+        &self,
+        progress: f64,
+        total: Option<f64>,
+        message: Option<String>,
+    ) -> impl Future<Output = ()> + Send {
+        let _ = (progress, total, message);
+        std::future::ready(())
+    }
+}
+
+impl ContextSink for () {}
+
+/// The object-safe form of [`ContextSink`] that a context stores.
+pub(super) trait DynSink: Send + Sync {
+    fn log(&self, level: LogLevel, data: Value) -> BoxFuture<'_, ()>;
+    fn progress(
+        &self,
+        progress: f64,
+        total: Option<f64>,
+        message: Option<String>,
+    ) -> BoxFuture<'_, ()>;
+}
+
+impl<S: ContextSink> DynSink for S {
+    fn log(&self, level: LogLevel, data: Value) -> BoxFuture<'_, ()> {
+        ContextSink::log(self, level, data).boxed()
+    }
+
+    fn progress(
+        &self,
+        progress: f64,
+        total: Option<f64>,
+        message: Option<String>,
+    ) -> BoxFuture<'_, ()> {
+        ContextSink::progress(self, progress, total, message).boxed()
+    }
+}
