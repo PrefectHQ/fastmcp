@@ -8,6 +8,7 @@ classes that forward execution to remote servers.
 from __future__ import annotations
 
 import base64
+import importlib.util
 import inspect
 import json
 import time
@@ -1038,6 +1039,7 @@ class ProxyProvider(Provider):
         *,
         identity: ProxyIdentity = "proxy",
         skills: bool = False,
+        events: bool = False,
     ):
         """Initialize a ProxyProvider.
 
@@ -1055,11 +1057,20 @@ class ProxyProvider(Provider):
             skills: Forward the backend's Skills discovery (`skills/list` and
                 `skills/get`). Registers `SkillsExtension` on the server
                 this provider is added to.
+            events: Forward the backend's Events (`events/list` and
+                `events/poll`). Registers `EventsProxyExtension` from the
+                `fastmcp-events` package on the server this provider is
+                added to.
         """
         super().__init__()
         self.client_factory = client_factory
         self.identity = identity
         self._skills = skills
+        if events and importlib.util.find_spec("fastmcp_events") is None:
+            raise ImportError(
+                'Forwarding events requires fastmcp-events: pip install "fastmcp[events]"'
+            )
+        self._events = events
         self._cache_ttl = cache_ttl if cache_ttl is not None else _DEFAULT_CACHE_TTL
         self._tools_cache: _CacheEntry[Tool] | None = None
         self._resources_cache: _CacheEntry[Resource] | None = None
@@ -1092,11 +1103,16 @@ class ProxyProvider(Provider):
         self._prompts_generation += 1
 
     def required_extensions(self) -> Sequence[ServerExtension]:
-        if not self._skills:
-            return ()
-        from fastmcp.skills.extension import SkillsExtension
+        extensions: list[ServerExtension] = []
+        if self._skills:
+            from fastmcp.skills.extension import SkillsExtension
 
-        return (SkillsExtension(),)
+            extensions.append(SkillsExtension())
+        if self._events:
+            from fastmcp_events.proxy import EventsProxyExtension
+
+            extensions.append(EventsProxyExtension(self.client_factory))
+        return extensions
 
     async def _get_client(self) -> Client:
         """Gets a client instance by calling the sync or async factory."""
