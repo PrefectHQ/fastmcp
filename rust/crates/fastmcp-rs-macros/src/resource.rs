@@ -14,15 +14,11 @@ use syn::parse::{ParseStream, Parser};
 
 use crate::crate_path;
 use crate::params::{self, Param, ParamKind};
+use crate::uri_template::{self, Part};
 
 const UNKNOWN_ARGUMENT: &str = "unknown #[resource] argument; expected name, description, \
      title, mime_type, tags, allow_traversal, or crate";
 const DUPLICATE_ARGUMENT: &str = "this #[resource] argument is given more than once";
-const UNOPENED: &str = "a `}` has no matching `{`";
-const UNCLOSED: &str = "a `{` has no matching `}`";
-const UNSUPPORTED: &str = "a variable must be {name} or {name*}, with a name of letters, \
-     digits, `_`, and `-`; query expressions such as {?a,b} are not supported";
-const REPEATED: &str = "a variable appears more than once";
 
 /// Expands `#[resource]`.
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
@@ -30,9 +26,10 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let uri = (|input: ParseStream<'_>| options.parse(input)).parse2(attr)?;
     let mut function: syn::ItemFn = syn::parse2(item)?;
     let krate = crate_path::resolve(options.krate.as_ref())?;
-    let template = parse_template(&uri.value())
+    let template = uri_template::parse(&uri.value())
         .map_err(|reason| syn::Error::new(uri.span(), format!("invalid URI template: {reason}")))?;
     let params = params::parse_params(&mut function.sig)?;
+    params::reject_field_attributes(&params)?;
     let variables = variables(template.as_deref());
     let bindings = bindings(&params, &variables, &uri)?;
     check_exempt(options.allow_traversal.as_deref(), &variables)?;
@@ -136,70 +133,10 @@ fn strings(meta: &ParseNestedMeta<'_>) -> syn::Result<Vec<syn::LitStr>> {
     Ok(items.into_iter().collect())
 }
 
-/// One piece of a parsed URI template, mirroring the runtime's `Part`.
-#[derive(Debug, PartialEq, Eq)]
-enum Part {
-    Literal(String),
-    Variable { name: String, path: bool },
-}
-
-/// The template's parts, or `None` for a fixed URI.  This follows the
-/// runtime's parser in `resources/template.rs`, which `Resource::new` uses.
-fn parse_template(source: &str) -> Result<Option<Vec<Part>>, &'static str> {
-    if !source.contains('{') {
-        return Ok(None);
-    }
-    let mut parts = Vec::new();
-    let mut rest = source;
-    while let Some(start) = rest.find(['{', '}']) {
-        if rest[start..].starts_with('}') {
-            return Err(UNOPENED);
-        }
-        let end = start + rest[start..].find('}').ok_or(UNCLOSED)?;
-        literal(&mut parts, &rest[..start]);
-        parts.push(variable(&rest[start + 1..end])?);
-        rest = &rest[end + 1..];
-    }
-    literal(&mut parts, rest);
-    let mut names = variables(Some(&parts));
-    names.sort_unstable();
-    let count = names.len();
-    names.dedup();
-    if names.len() < count {
-        return Err(REPEATED);
-    }
-    Ok(Some(parts))
-}
-
-fn literal(parts: &mut Vec<Part>, text: &str) {
-    if !text.is_empty() {
-        parts.push(Part::Literal(text.to_owned()));
-    }
-}
-
-fn variable(expression: &str) -> Result<Part, &'static str> {
-    let (name, path) = match expression.strip_suffix('*') {
-        Some(name) => (name, true),
-        None => (expression, false),
-    };
-    let valid = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    if name.is_empty() || !name.chars().all(valid) {
-        return Err(UNSUPPORTED);
-    }
-    Ok(Part::Variable {
-        name: name.to_owned(),
-        path,
-    })
-}
-
 /// The template's variable names, in order.
 fn variables(parts: Option<&[Part]>) -> Vec<String> {
-    let parts = parts.unwrap_or_default().iter();
-    let names = parts.filter_map(|part| match part {
-        Part::Variable { name, .. } => Some(name.clone()),
-        Part::Literal(_) => None,
-    });
-    names.collect()
+    let names = uri_template::variables(parts.unwrap_or_default());
+    names.into_iter().map(str::to_owned).collect()
 }
 
 /// The Rust name of the parameter that receives the variable `name`: a
@@ -216,6 +153,7 @@ fn bindings(
     variables: &[String],
     uri: &syn::LitStr,
 ) -> syn::Result<Vec<(String, String)>> {
+    check_variable_names(variables, uri)?;
     let arguments: Vec<&Param> = params
         .iter()
         .filter(|param| param.kind == ParamKind::Argument)
@@ -242,6 +180,35 @@ fn bindings(
             Ok((name, variable.clone()))
         })
         .collect()
+}
+
+/// Checks that each variable can be a Rust parameter name of its own: it
+/// does not start with a digit, and no two variables differ only by `-` and
+/// `_`, which would both need the same parameter.
+fn check_variable_names(variables: &[String], uri: &syn::LitStr) -> syn::Result<()> {
+    if let Some(variable) = variables
+        .iter()
+        .find(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        let message = format!(
+            "the URI template variable `{variable}` starts with a digit, so no parameter can \
+             have its name; rename the variable"
+        );
+        return Err(syn::Error::new(uri.span(), message));
+    }
+    let mut names: Vec<(String, &String)> = variables.iter().map(|v| (rust_name(v), v)).collect();
+    names.sort();
+    match names.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+        Some(pair) => {
+            let message = format!(
+                "the URI template variables `{}` and `{}` would both need the parameter `{}`; \
+                 rename one of them",
+                pair[0].1, pair[1].1, pair[0].0
+            );
+            Err(syn::Error::new(uri.span(), message))
+        }
+        None => Ok(()),
+    }
 }
 
 /// Checks that every `allow_traversal` name is a template variable.
@@ -328,7 +295,7 @@ fn builder(
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, expand, parse_template};
+    use super::{Part, expand, uri_template};
     use proc_macro2::TokenStream;
     use quote::quote;
 
@@ -472,9 +439,27 @@ mod tests {
     }
 
     #[test]
+    fn a_template_over_the_length_limit_is_rejected() {
+        let uri = syn::LitStr::new(
+            &format!("a://{{x}}/{}", "a".repeat(8192)),
+            proc_macro2::Span::call_site(),
+        );
+
+        assert_eq!(
+            error(
+                quote!(#uri),
+                quote!(
+                    fn f(x: String) {}
+                )
+            ),
+            "invalid URI template: a template must be at most 8192 bytes long"
+        );
+    }
+
+    #[test]
     fn templates_parse_into_parts() {
         assert_eq!(
-            parse_template("a{b}c{d*}"),
+            uri_template::parse("a{b}c{d*}"),
             Ok(Some(vec![
                 Part::Literal("a".to_owned()),
                 Part::Variable {
@@ -516,6 +501,10 @@ mod tests {
         unbound_variable: ("users://{id}/{git-ref}"), (fn f(id: u32) {}), "the URI template variable `git-ref` needs a parameter named `git_ref`";
         extra_argument: ("users://{id}"), (fn f(id: u32, name: String) {}), "`name` is not a variable of the URI \"users://{id}\"";
         argument_on_fixed_uri: ("config://app"), (fn f(name: String) {}), "`name` is not a variable of the URI \"config://app\"";
+        digit_variable: ("items://{1x}"), (fn f() {}), "the URI template variable `1x` starts with a digit, so no parameter can have its name; rename the variable";
+        colliding_variables: ("x://{a-b}/{a_b}"), (fn f(a_b: String) {}), "the URI template variables `a-b` and `a_b` would both need the parameter `a_b`; rename one of them";
+        serde_on_a_parameter: ("x://{id}"), (fn f(#[serde(rename = "Id")] id: String) {}), "#[serde] and #[schemars] apply only to tool arguments; a resource or prompt argument is read by its parameter name, with no schema of its own";
+        reference_parameter: ("x://{id}"), (fn f(id: &str) {}), "an argument must be an owned type, such as String instead of &str or Vec<T> instead of &[T], because it is deserialized from the request; only the context can be borrowed, as `ctx: &Context`";
         unknown_exemption: ("docs://{path*}", allow_traversal = ["ref"]), (fn f(path: String) {}), "allow_traversal names a variable that the URI template does not have";
         exemption_not_a_list: ("docs://{path*}", allow_traversal = "path"), (fn f(path: String) {}), "expected square brackets";
     }

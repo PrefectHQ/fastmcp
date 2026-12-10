@@ -78,15 +78,19 @@ are the ones that read from text:
 | `Json<T>` | decoded as JSON into `T`, which implements `Deserialize` and `JsonSchema` |
 | `Option<T>` of any of these | optional; absent is `None` |
 
+An argument is read by its parameter name, so `#[serde]` and `#[schemars]`
+attributes, which only tools use, fail to compile on a prompt's parameters.
+
 Every other parameter is required. For a parameter that is not a `String`,
 the description the client lists ends with the JSON schema of its value,
 the way Python FastMCP writes it, so the user and the model know what to
 type.
 
 A required argument that is missing, or text that does not parse, is an
-invalid-params error that names the argument, such as
-`argument times: cannot read "many": invalid digit found in string`. The
-function does not run.
+invalid-params error that names the argument and says what it must be,
+such as `invalid arguments: "times" must be an integer from 0 to 255, not
+"many"` or `invalid arguments: "values" is required`. The function does not
+run.
 
 ```rust
 use fastmcp::{FastMCP, Json, client::{Client, ClientError}, prompt, prompts};
@@ -130,7 +134,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &error,
         ClientError::Protocol(e)
             if e.code() == -32602
-                && e.message() == "argument times: cannot read \"many\": invalid digit found in string"
+                && e.message() == r#"invalid arguments: "times" must be an integer from 0 to 255, not "many""#
     ));
     client.close().await?;
     Ok(())
@@ -202,7 +206,7 @@ Arguments to `#[prompt(..)]` set what clients see:
 | `description = "..."` | The description, in place of the doc comment. |
 | `title = "..."` | A human-readable title for clients to show. |
 | `tags = ["a", "b"]` | Tags, sent in `_meta.fastmcp.tags`. |
-| `crate = "..."` | The path to fastmcp, when your crate renames the dependency. |
+| `crate = "..."` | The path to fastmcp, when your crate renames the dependency or reaches fastmcp through another crate that re-exports it. |
 
 ```rust
 use fastmcp::{FastMCP, client::Client, prompt, prompts};
@@ -235,7 +239,9 @@ error, which `Client::get_prompt` returns as `ClientError::Protocol`.
 - `PromptError::new(message)` is an internal error with your message, which
   the client sees even when the server masks error details.
 - `PromptError::protocol(error)` sends the `ProtocolError` you give, such as
-  `ProtocolError::invalid_params` for an argument the function rejects.
+  `ProtocolError::invalid_params` for an argument the function rejects. A
+  `ProtocolError` also converts with `?` or `.into()`, and masking does not
+  hide it.
 - Any other error type that implements `std::error::Error` converts into a
   `PromptError` with `?`, as an unexpected error. With
   `mask_error_details(true)` on the server, the client sees
@@ -243,7 +249,8 @@ error, which `Client::get_prompt` returns as `ClientError::Protocol`.
   the server logs the original through `tracing`.
 
 A function that panics does not stop the server; the client gets an
-internal error with the masked message.
+internal error with the masked message. That holds for a `Prompt::new`
+handler that panics before it returns its future, too.
 
 ```rust
 use fastmcp::{

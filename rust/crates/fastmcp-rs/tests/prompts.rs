@@ -2,6 +2,7 @@
 
 #![expect(
     clippy::unwrap_used,
+    clippy::panic,
     reason = "test helpers fail the test the same way the tests do"
 )]
 
@@ -9,7 +10,7 @@ use fastmcp::{
     Context, FastMCP, Json, ProtocolError, State,
     client::{Client, ClientError},
     prompt, prompts,
-    prompts::{Message, PromptError, PromptResult},
+    prompts::{Arguments, Message, Prompt, PromptError, PromptResult},
 };
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -158,14 +159,17 @@ async fn a_prompt_reads_the_context_and_state() {
     let result = get("greet", arguments).await.unwrap();
 
     assert_eq!(
-        (&result["messages"][0]["role"], &result["description"]),
-        (&json!("assistant"), &json!("for 1"))
+        (
+            &result["messages"][0]["content"]["text"],
+            &result["description"]
+        ),
+        (&json!("Hello, Ada."), &json!("for 1"))
     );
 }
 
 #[rstest]
-#[case::missing("review_code", json!({}), "argument code: is required (-32602)")]
-#[case::unreadable("greet", json!({ "name": "Ada", "times": "many", "excited": "no" }), "argument times: cannot read \"many\": invalid digit found in string (-32602)")]
+#[case::missing("review_code", json!({}), r#"invalid arguments: "code" is required (-32602)"#)]
+#[case::unreadable("greet", json!({ "name": "Ada", "times": "many", "excited": "no" }), r#"invalid arguments: "times" must be an integer from 0 to 255, not "many" (-32602)"#)]
 #[case::returned("greet", json!({ "name": "Ada", "times": "0", "excited": "true" }), "times must be at least 1 (-32602)")]
 #[tokio::test]
 async fn bad_arguments_are_protocol_errors(
@@ -176,6 +180,42 @@ async fn bad_arguments_are_protocol_errors(
     let error = get(name, arguments).await.unwrap_err();
 
     assert_eq!(error.to_string(), message);
+}
+
+fn boom() -> Message {
+    panic!("the handler panicked")
+}
+
+fn gone() -> Result<String, PromptError> {
+    Err(ProtocolError::invalid_params("no such topic"))?;
+    Ok(String::new())
+}
+
+#[rstest]
+#[case::panic_in_the_future(
+    Prompt::new("p", |_: Context, _: Arguments| async { boom() }),
+    "the prompt failed with an unexpected error (-32603)"
+)]
+#[case::panic_before_the_future(
+    Prompt::new("p", |_: Context, _: Arguments| std::future::ready(boom())),
+    "the prompt failed with an unexpected error (-32603)"
+)]
+#[case::protocol_error_by_question_mark(
+    Prompt::new("p", |_: Context, _: Arguments| async { gone() }),
+    "no such topic (-32602)"
+)]
+#[tokio::test]
+async fn failures_reach_the_client_when_details_are_masked(
+    #[case] prompt: Prompt,
+    #[case] message: &str,
+) {
+    let mcp = FastMCP::new("s").mask_error_details(true).prompt(prompt);
+    let client = Client::connect(&mcp).await.unwrap();
+
+    let error = client.get_prompt("p", json!({})).await.unwrap_err();
+
+    assert_eq!(error.to_string(), message);
+    client.close().await.unwrap();
 }
 
 #[test]

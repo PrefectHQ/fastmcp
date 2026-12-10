@@ -12,8 +12,9 @@ const MASKED_MESSAGE: &str = "the prompt failed with an unexpected error";
 /// error, because a prompt has no error result of its own.
 ///
 /// Any [`std::error::Error`] converts into a `PromptError` with `?`, as an
-/// unexpected error whose text [`FastMCP::mask_error_details`] hides.
-/// `PromptError` does not implement `std::error::Error` itself, which is
+/// unexpected error whose text [`FastMCP::mask_error_details`] hides.  A
+/// [`ProtocolError`] converts into that JSON-RPC error, as
+/// [`PromptError::protocol`] makes.  `PromptError` does not implement `std::error::Error` itself, which is
 /// what makes that conversion possible.
 ///
 /// [`FastMCP::mask_error_details`]: crate::FastMCP::mask_error_details
@@ -46,7 +47,7 @@ impl PromptError {
     /// An argument that is missing or cannot be read.
     pub(crate) fn argument(name: &str, reason: &str) -> Self {
         Self::protocol(ProtocolError::invalid_params(format!(
-            "argument {name}: {reason}"
+            "invalid arguments: {name:?} {reason}"
         )))
     }
 
@@ -72,6 +73,14 @@ fn unexpected(error: &(dyn std::error::Error + Send + Sync), mask: bool) -> Stri
         MASKED_MESSAGE.to_owned()
     } else {
         error.to_string()
+    }
+}
+
+/// A [`ProtocolError`] reaches the client as that JSON-RPC error, whether
+/// or not the server masks error details.
+impl From<ProtocolError> for PromptError {
+    fn from(error: ProtocolError) -> Self {
+        Self::protocol(error)
     }
 }
 
@@ -129,7 +138,7 @@ mod tests {
     #[case::argument(
         PromptError::argument("n", "is missing"),
         true,
-        ProtocolError::invalid_params("argument n: is missing")
+        ProtocolError::invalid_params(r#"invalid arguments: "n" is missing"#)
     )]
     #[case::panicked(
         panicked(),

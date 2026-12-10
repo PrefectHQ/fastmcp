@@ -124,7 +124,7 @@ and the optional title, description, and tags. Arguments to
 | `mime_type = "..."` | The MIME type, in place of the default for the return type. |
 | `tags = ["a", "b"]` | Tags, sent in `_meta.fastmcp.tags`. |
 | `allow_traversal = ["var"]` | Exempts template variables from the [traversal screen](#the-path-traversal-screen). |
-| `crate = "..."` | The path to fastmcp, when your crate renames the dependency. |
+| `crate = "..."` | The path to fastmcp, when your crate renames the dependency or reaches fastmcp through another crate that re-exports it. |
 
 ```rust
 use fastmcp::{FastMCP, client::Client, resource, resources};
@@ -168,7 +168,12 @@ server logs a warning through `tracing`.
 A URI with variables in braces is a template. Each variable needs a function
 parameter of the same name, and the attribute fails to compile when one is
 missing or when a parameter matches no variable. A `-` in a variable's name
-becomes `_` in the parameter's name, so `{git-ref}` binds `git_ref`.
+becomes `_` in the parameter's name, so `{git-ref}` binds `git_ref`. Two
+variables that differ only by `-` and `_`, such as `{a-b}` and `{a_b}`, would
+need the same parameter, so the attribute rejects them, and so it does a
+variable that starts with a digit. Parameters are read from the URI by name,
+so `#[serde]` and `#[schemars]` attributes, which only tools use, fail to
+compile on a resource's parameters.
 
 Two forms of variable are supported:
 
@@ -176,7 +181,13 @@ Two forms of variable are supported:
 - `{name*}` matches the rest of the path, across `/`.
 
 Query expressions such as `{?limit}` are not supported, and a template that
-uses one fails to compile.
+uses one fails to compile. A template may be at most 8192 bytes long.
+
+Matching takes time linear in the URI's length: each template compiles to
+a regular expression, run by the `regex` crate, which does not backtrack.
+When a variable could take more or less of the URI, it takes as much as
+lets the rest of the template match, so `x://{a}-{b}` reads `x://1-2-3` as
+`a = "1-2"` and `b = "3"`.
 
 Values are percent-decoded, then parsed into the parameter's type with
 `FromStr`. A `String` takes the value as it is, and `u32` and other types
@@ -227,7 +238,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 A read goes to the first resource that serves the URI: a fixed resource
 with that exact URI, else the first template that matches it, in the order
 they were registered. A URI that nothing serves is a resource-not-found
-error, `unknown resource: <uri>`.
+error, `unknown resource: <uri>`, with the URI in the error's `data` as
+`{"uri": "<uri>"}`, as SEP-2164 asks.
 
 Unless the template itself contains a `?` or `#`, a URI's query and
 fragment are removed before matching, so `users://7/profile?fields=name`
@@ -243,11 +255,19 @@ invalid-params error when:
 
 - the value has a `..` segment that climbs above where the value starts;
   `a/../b` stays inside and passes, and `../b` does not;
+- the value is an absolute path: it starts with `/` or `\`, or with a
+  drive letter and a colon, such as `C:\Windows` or `C:x`;
+- the value contains a NUL byte, such as `%00`;
 - a `{name}` value contains a `/`, which only a `{name*}` value may hold,
   such as `%2F` in `notes://a%2Fb`.
 
-When a variable legitimately holds such text, such as a Git ref, exempt it
-with `allow_traversal`:
+These are the checks Python FastMCP applies by default. Like Python's, the
+drive check also rejects a value such as `x:y`. When a variable
+legitimately holds such text, such as a Git ref, exempt it with
+`allow_traversal`, which counts `-` and `_` in a name as the same. A name
+that is not a variable of the template fails to compile with
+`#[resource]`, and `Resource::allow_traversal` logs a warning for it
+through `tracing`:
 
 ```rust
 use fastmcp::{FastMCP, client::{Client, ClientError}, resource, resources};
@@ -300,6 +320,10 @@ error, which `Client::read_resource` returns as `ClientError::Protocol`.
 | `ResourceError::invalid_params(message)` | invalid params, -32602 |
 | `ResourceError::new(message)` | internal error, -32603 |
 | `ResourceError::protocol(error)` | the `ProtocolError` you give |
+
+A `ProtocolError` also converts with `?` or `.into()`, and the client
+receives its code, message, and data even when the server masks error
+details.
 
 MCP 2026-07-28 sends resource-not-found with the invalid-params code,
 -32602, so a client tells the two apart by the message.
@@ -359,10 +383,13 @@ internal error with the masked message.
 `Context` and the template's `Params`. `params.get("id")` returns the decoded
 text of a variable, and `params.parse::<u32>("id")` parses it, with the same
 invalid-params error as the attribute. `Resource::new` returns a
-`TemplateError` for a URI it cannot parse, such as one with `{?limit}`.
-Builder methods set `name`, `title`, `description`, `mime_type`, `tags`,
-`meta`, and `allow_traversal`. Without `name`, the resource is named after
-its URI.
+`TemplateError` for a URI it cannot parse, such as one with `{?limit}`,
+which `?` converts into `fastmcp::Error` in a function that builds the
+server. Builder methods set `name`, `title`, `description`, `mime_type`,
+`tags`, `meta`, and `allow_traversal`. `meta` merges its keys into the
+resource's `_meta`, as `Tool::meta` does, and tags are merged into the
+`fastmcp` key beside anything else it holds. Without `name`, the resource is
+named after its URI.
 
 ```rust
 use fastmcp::{

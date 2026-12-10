@@ -41,6 +41,19 @@ const UNNAMED_ARGUMENT: &str =
 const STATE_WITHOUT_TYPE: &str = "parameters named State are injected by fastmcp and need a \
      type argument, as in `State<Db>`; mark this one #[arg] to make it a tool argument";
 const ARG_WITH_ARGUMENTS: &str = "#[arg] takes no arguments";
+const ARG_REPEATED: &str = "#[arg] is given more than once";
+const UNSUPPORTED_UNSAFE: &str = "an unsafe function cannot be a tool, resource, or prompt; \
+     call it from a safe function and mark that one instead";
+const CFG_ON_PARAMETER: &str = "#[cfg] and #[cfg_attr] cannot be put on a parameter here, \
+     because the generated call would still pass the argument; put the condition on the \
+     function, or write two versions of it";
+const REFERENCE_ARGUMENT: &str = "an argument must be an owned type, such as String instead \
+     of &str or Vec<T> instead of &[T], because it is deserialized from the request; only \
+     the context can be borrowed, as `ctx: &Context`";
+const IMPL_TRAIT_ARGUMENT: &str =
+    "an argument cannot have an `impl Trait` type; name a concrete type, such as String";
+const FIELD_ATTRIBUTE: &str = "#[serde] and #[schemars] apply only to tool arguments; \
+     a resource or prompt argument is read by its parameter name, with no schema of its own";
 
 /// Reads the signature's parameters and removes doc, `#[arg]`, `#[serde]`,
 /// and `#[schemars]` attributes from it, because rustc rejects them on
@@ -49,6 +62,9 @@ const ARG_WITH_ARGUMENTS: &str = "#[arg] takes no arguments";
 pub(crate) fn parse_params(sig: &mut syn::Signature) -> syn::Result<Vec<Param>> {
     if !sig.generics.params.is_empty() || sig.generics.where_clause.is_some() {
         return Err(syn::Error::new(sig.generics.span(), UNSUPPORTED_GENERICS));
+    }
+    if let syn::Safety::Unsafe(unsafety) = sig.safety {
+        return Err(syn::Error::new(unsafety.span, UNSUPPORTED_UNSAFE));
     }
     sig.inputs
         .iter_mut()
@@ -64,14 +80,20 @@ pub(crate) fn parse_params(sig: &mut syn::Signature) -> syn::Result<Vec<Param>> 
 
 fn parse_param(index: usize, typed: &mut syn::PatType) -> syn::Result<Param> {
     let mut forced = false;
-    for attr in typed
-        .attrs
-        .iter()
-        .filter(|attr| attr.path().is_ident("arg"))
-    {
+    for attr in &typed.attrs {
+        let path = attr.path();
+        if path.is_ident("cfg") || path.is_ident("cfg_attr") {
+            return Err(syn::Error::new(attr.span(), CFG_ON_PARAMETER));
+        }
+        if !path.is_ident("arg") {
+            continue;
+        }
         attr.meta
             .require_path_only()
             .map_err(|_| syn::Error::new(attr.span(), ARG_WITH_ARGUMENTS))?;
+        if forced {
+            return Err(syn::Error::new(attr.span(), ARG_REPEATED));
+        }
         forced = true;
     }
     let docs = doc_lines(&typed.attrs);
@@ -91,6 +113,9 @@ fn parse_param(index: usize, typed: &mut syn::PatType) -> syn::Result<Param> {
     } else {
         classify(&typed.ty)
     };
+    if kind == ParamKind::Argument {
+        check_argument_type(&typed.ty)?;
+    }
     let ident = match (kind, &*typed.pat) {
         (ParamKind::Argument, syn::Pat::Ident(pat)) => pat.ident.clone(),
         (ParamKind::Argument, pat) => return Err(syn::Error::new(pat.span(), UNNAMED_ARGUMENT)),
@@ -106,6 +131,25 @@ fn parse_param(index: usize, typed: &mut syn::PatType) -> syn::Result<Param> {
         attrs,
         kind,
     })
+}
+
+/// Rejects argument types that cannot be deserialized into a value the
+/// function owns, with a message that says what to write instead.
+fn check_argument_type(ty: &syn::Type) -> syn::Result<()> {
+    match ty {
+        syn::Type::Reference(_) => Err(syn::Error::new(ty.span(), REFERENCE_ARGUMENT)),
+        syn::Type::ImplTrait(_) => Err(syn::Error::new(ty.span(), IMPL_TRAIT_ARGUMENT)),
+        _ => Ok(()),
+    }
+}
+
+/// Rejects `#[serde]` and `#[schemars]` on the parameters of a resource or
+/// prompt, which have no generated struct for the attributes to apply to.
+pub(crate) fn reject_field_attributes(params: &[Param]) -> syn::Result<()> {
+    match params.iter().find_map(|param| param.attrs.first()) {
+        Some(attr) => Err(syn::Error::new(attr.span(), FIELD_ATTRIBUTE)),
+        None => Ok(()),
+    }
 }
 
 /// Injects a parameter whose type's last path segment is `Context`, `&Context`,
@@ -243,7 +287,8 @@ pub(crate) fn state_requirements(params: &[Param]) -> TokenStream {
 #[cfg(test)]
 mod tests {
     use super::{
-        Param, ParamKind, call_args, doc_comment, inject, parse_params, state_requirements,
+        Param, ParamKind, call_args, doc_comment, inject, parse_params, reject_field_attributes,
+        state_requirements,
     };
     use proc_macro2::TokenStream;
     use quote::{ToTokens, quote};
@@ -300,10 +345,9 @@ mod tests {
     }
 
     #[test]
-    fn a_mutable_context_reference_is_not_injected() {
-        assert_eq!(
-            kinds(quote!(fn f(ctx: &mut Context))),
-            [ParamKind::Argument]
+    fn a_mutable_context_reference_is_an_argument_and_rejected() {
+        assert!(
+            error(quote!(fn f(ctx: &mut Context))).starts_with("an argument must be an owned type")
         );
     }
 
@@ -340,11 +384,11 @@ mod tests {
             #[serde(default)]
             #[schemars(length(min = 1))]
             #[arg]
-            #[cfg(test)]
+            #[allow(unused)]
             city: String
         )));
 
-        assert_eq!(render(signature), "fn f (# [cfg (test)] city : String)");
+        assert_eq!(render(signature), "fn f (# [allow (unused)] city : String)");
     }
 
     #[test]
@@ -352,7 +396,7 @@ mod tests {
         let param = &params(quote!(fn f(
             #[serde(default)]
             #[schemars(length(min = 1))]
-            #[cfg(test)]
+            #[allow(unused)]
             city: String
         )))[0];
 
@@ -423,6 +467,46 @@ mod tests {
     #[test]
     fn state_with_a_lifetime_argument_is_rejected() {
         assert!(error(quote!(fn f(state: State<'static>))).starts_with("parameters named State"));
+    }
+
+    /// One test per case: the signature and the start of the error.
+    macro_rules! rejects {
+        ($($case:ident: ($($signature:tt)*), $message:expr;)*) => {$(
+            #[test]
+            fn $case() {
+                let error = error(quote!($($signature)*));
+                assert!(error.starts_with($message), "{error}");
+            }
+        )*};
+    }
+
+    rejects! {
+        cfg_on_a_parameter: (fn f(#[cfg(any())] x: i64, y: i64)), "#[cfg] and #[cfg_attr] cannot be put on a parameter";
+        cfg_attr_on_a_parameter: (fn f(#[cfg_attr(all(), serde(default))] x: i64)), "#[cfg] and #[cfg_attr] cannot be put on a parameter";
+        cfg_on_context: (fn f(#[cfg(any())] ctx: Context)), "#[cfg] and #[cfg_attr] cannot be put on a parameter";
+        repeated_arg: (fn f(#[arg] #[arg] x: i64)), "#[arg] is given more than once";
+        unsafe_function: (unsafe fn f(x: i64)), "an unsafe function cannot be a tool";
+        str_argument: (fn f(s: &str)), "an argument must be an owned type, such as String instead of &str";
+        slice_argument: (fn f(s: &'static [u8])), "an argument must be an owned type";
+        impl_trait_argument: (fn f(s: impl Into<String>)), "an argument cannot have an `impl Trait` type";
+    }
+
+    #[test]
+    fn field_attributes_are_rejected_where_they_have_no_field() {
+        let error =
+            reject_field_attributes(&params(quote!(fn f(a: i64, #[serde(rename = "B")] b: i64))));
+
+        assert!(
+            error
+                .unwrap_err()
+                .to_string()
+                .starts_with("#[serde] and #[schemars] apply only to tool arguments")
+        );
+    }
+
+    #[test]
+    fn parameters_without_field_attributes_pass() {
+        assert!(reject_field_attributes(&params(quote!(fn f(a: i64, ctx: &Context)))).is_ok());
     }
 
     #[test]

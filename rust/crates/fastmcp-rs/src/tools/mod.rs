@@ -73,16 +73,16 @@ impl Tool {
         R: IntoToolResult,
     {
         let name = name.into();
-        let input_schema = schema::input_schema::<A>(&name);
-        let mut definition = protocol::Tool::new_with_raw(name, None, Arc::new(input_schema));
+        let input_schema = Arc::new(schema::input_schema::<A>(&name));
+        let mut definition = protocol::Tool::new_with_raw(name, None, Arc::clone(&input_schema));
         definition.output_schema = R::output_schema().map(Arc::new);
         let handler = Arc::new(handler);
         let handler: Handler = Arc::new(move |ctx, arguments| {
             let handler = Arc::clone(&handler);
+            let schema = Arc::clone(&input_schema);
             let call = async move {
-                handler(ctx, args::parse(arguments)?)
-                    .await
-                    .into_tool_result()
+                let arguments = args::parse(&Value::Object(arguments), &schema)?;
+                handler(ctx, arguments).await.into_tool_result()
             };
             AssertUnwindSafe(call).catch_unwind().map(recover).boxed()
         });
@@ -149,17 +149,19 @@ impl Tool {
 
     /// Merges the keys of a JSON object into the tool's `_meta`.  A key
     /// whose old and new values are both objects is merged in the same way.
+    /// A value that is not an object is ignored with a warning, because
+    /// `_meta` must be an object.
     #[must_use]
     pub fn meta(mut self, meta: Value) -> Tool {
-        let current = self
-            .definition
-            .meta
-            .take()
-            .map_or(Value::Null, |m| Value::Object(m.0));
-        let merged = merge(current, meta);
-        self.definition.meta = serde_json::from_value(merged)
-            .ok()
-            .map(protocol::MetaObject);
+        let Value::Object(meta) = meta else {
+            tracing::warn!(
+                tool = self.name(),
+                "ignoring _meta that is not a JSON object"
+            );
+            return self;
+        };
+        let current = self.definition.meta.take().unwrap_or_default();
+        self.definition.meta = Some(protocol::MetaObject(merge(current.0, meta)));
         self
     }
 
@@ -211,19 +213,21 @@ impl std::fmt::Debug for Tool {
     }
 }
 
-/// `patch` merged into `base`: objects merge key by key, and anything else
-/// in `patch` replaces what was there.
-fn merge(base: Value, patch: Value) -> Value {
-    match (base, patch) {
-        (Value::Object(mut base), Value::Object(patch)) => {
-            for (key, value) in patch {
-                let old = base.remove(&key).unwrap_or(Value::Null);
-                base.insert(key, merge(old, value));
-            }
-            Value::Object(base)
-        }
-        (_, patch) => patch,
+/// `patch` merged into `base` key by key: a key whose old and new values
+/// are both objects is merged the same way, and any other new value
+/// replaces the old one.  Tools and resources merge their `_meta` with it.
+pub(crate) fn merge(
+    mut base: protocol::JsonObject,
+    patch: protocol::JsonObject,
+) -> protocol::JsonObject {
+    for (key, value) in patch {
+        let merged = match (base.remove(&key), value) {
+            (Some(Value::Object(old)), Value::Object(new)) => Value::Object(merge(old, new)),
+            (_, value) => value,
+        };
+        base.insert(key, merged);
     }
+    base
 }
 
 /// The tools a server serves, in registration order.
@@ -299,11 +303,36 @@ mod tests {
         client.close().await.unwrap();
     }
 
+    fn object(value: Value) -> JsonObject {
+        serde_json::from_value(value).unwrap()
+    }
+
     #[rstest]
-    #[case::into_nothing(Value::Null, json!({ "a": 1 }), json!({ "a": 1 }))]
+    #[case::into_nothing(json!({}), json!({ "a": 1 }), json!({ "a": 1 }))]
     #[case::nested(json!({ "a": { "b": 1 }, "c": 2 }), json!({ "a": { "d": 3 } }), json!({ "a": { "b": 1, "d": 3 }, "c": 2 }))]
     #[case::replaces_a_scalar(json!({ "a": 1 }), json!({ "a": [2] }), json!({ "a": [2] }))]
+    #[case::replaces_an_object(json!({ "a": { "b": 1 } }), json!({ "a": 2 }), json!({ "a": 2 }))]
     fn merge_combines_objects(#[case] base: Value, #[case] patch: Value, #[case] merged: Value) {
-        assert_eq!(merge(base, patch), merged);
+        assert_eq!(merge(object(base), object(patch)), object(merged));
+    }
+
+    #[test]
+    fn meta_that_is_not_an_object_is_ignored_with_a_warning() {
+        let (logs, _guard) = Logs::capture();
+
+        let tool = Tool::new("t", identity)
+            .meta(json!({ "a": 1 }))
+            .meta(json!([2]));
+
+        assert_eq!(
+            (
+                json!(tool.definition.meta),
+                logs.messages().first().map(String::as_str)
+            ),
+            (
+                json!({ "a": 1 }),
+                Some("ignoring _meta that is not a JSON object")
+            )
+        );
     }
 }

@@ -5,10 +5,11 @@
 //! name, which lives in the type namespace, and implements `ToolDef` for it.
 
 use proc_macro2::{Span, TokenStream};
-use quote::quote;
+use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::meta::ParseNestedMeta;
 use syn::parse::Parser;
+use syn::spanned::Spanned;
 
 use crate::crate_path;
 use crate::params::{self, Param, ParamKind};
@@ -16,6 +17,8 @@ use crate::params::{self, Param, ParamKind};
 const UNKNOWN_ARGUMENT: &str = "unknown #[tool] argument; expected name, description, title, \
      tags, read_only, destructive, idempotent, open_world, ui, blocking, or crate";
 const DUPLICATE_ARGUMENT: &str = "this #[tool] argument is given more than once";
+const FLAG_WITH_VALUE: &str =
+    "this #[tool] argument is a flag and takes no value; write it alone to turn it on";
 const BLOCKING_ASYNC: &str =
     "#[tool(blocking)] runs a sync function on a blocking thread; remove `blocking` or `async`";
 
@@ -48,6 +51,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
         .iter()
         .filter(|param| param.kind == ParamKind::Argument)
         .map(field);
+    let assertions = assertions(&function.sig, &params, &krate);
     let inject = params::inject(&params, &krate, &ctx);
     let call = call(&function.sig, &params, &options, &krate, &ctx);
     let builder = builder(&options, description.as_deref(), &params);
@@ -61,6 +65,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
 
         impl #krate::tools::ToolDef for #ident {
             fn tool() -> #krate::tools::Tool {
+                #assertions
                 #[derive(#krate::__private::serde::Deserialize, #krate::__private::schemars::JsonSchema)]
                 #[serde(crate = #serde_path)]
                 #[schemars(crate = #schemars_path)]
@@ -105,23 +110,32 @@ impl Options {
         } else if key.is_ident("tags") {
             set(&mut self.tags, tags(meta)?, meta)
         } else if key.is_ident("read_only") {
-            set(&mut self.read_only, (), meta)
+            set(&mut self.read_only, flag(meta)?, meta)
         } else if key.is_ident("destructive") {
-            set(&mut self.destructive, (), meta)
+            set(&mut self.destructive, flag(meta)?, meta)
         } else if key.is_ident("idempotent") {
-            set(&mut self.idempotent, (), meta)
+            set(&mut self.idempotent, flag(meta)?, meta)
         } else if key.is_ident("open_world") {
-            set(&mut self.open_world, (), meta)
+            set(&mut self.open_world, flag(meta)?, meta)
         } else if key.is_ident("ui") {
             set(&mut self.ui, meta.value()?.parse()?, meta)
         } else if key.is_ident("blocking") {
-            set(&mut self.blocking, (), meta)
+            set(&mut self.blocking, flag(meta)?, meta)
         } else if key.is_ident("crate") {
             set(&mut self.krate, meta.value()?.parse()?, meta)
         } else {
             Err(meta.error(UNKNOWN_ARGUMENT))
         }
     }
+}
+
+/// Checks that a flag such as `read_only` is written alone, without a
+/// value, which is how it is turned on.
+fn flag(meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
+    if meta.input.peek(syn::Token![=]) || meta.input.peek(syn::token::Paren) {
+        return Err(meta.error(FLAG_WITH_VALUE));
+    }
+    Ok(())
 }
 
 fn set<T>(slot: &mut Option<T>, value: T, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
@@ -139,6 +153,37 @@ fn tags(meta: &ParseNestedMeta<'_>) -> syn::Result<Vec<syn::LitStr>> {
     let tags =
         content.parse_terminated(<syn::LitStr as syn::parse::Parse>::parse, syn::Token![,])?;
     Ok(tags.into_iter().collect())
+}
+
+/// Assertions that each argument type is a `ToolArgument` and the return
+/// type an `IntoToolResult`, spanned at the user's types so that the
+/// traits' messages point at the type at fault rather than at `#[tool]`.
+fn assertions(sig: &syn::Signature, params: &[Param], krate: &syn::Path) -> TokenStream {
+    let arguments: Vec<TokenStream> = params
+        .iter()
+        .filter(|param| param.kind == ParamKind::Argument)
+        .map(|param| {
+            let ty = &param.ty;
+            quote_spanned!(ty.span()=> __assert_argument::<#ty>();)
+        })
+        .collect();
+    let arguments = (!arguments.is_empty()).then(|| {
+        quote! {
+            fn __assert_argument<T: #krate::tools::ToolArgument>() {}
+            #(#arguments)*
+        }
+    });
+    let result = match &sig.output {
+        syn::ReturnType::Type(_, ty) if !matches!(**ty, syn::Type::ImplTrait(_)) => {
+            let assert = quote_spanned!(ty.span()=> __assert_result::<#ty>(););
+            Some(quote! {
+                fn __assert_result<T: #krate::tools::IntoToolResult>() {}
+                #assert
+            })
+        }
+        _ => None,
+    };
+    quote!(#arguments #result)
 }
 
 /// A field of the generated arguments struct, carrying the parameter's doc
@@ -254,6 +299,11 @@ mod tests {
 
                 impl ::fastmcp::tools::ToolDef for add {
                     fn tool() -> ::fastmcp::tools::Tool {
+                        fn __assert_argument<T: ::fastmcp::tools::ToolArgument>() {}
+                        __assert_argument::<i64>();
+                        __assert_argument::<i64>();
+                        fn __assert_result<T: ::fastmcp::tools::IntoToolResult>() {}
+                        __assert_result::<i64>();
                         #[derive(::fastmcp::__private::serde::Deserialize, ::fastmcp::__private::schemars::JsonSchema)]
                         #[serde(crate = "::fastmcp::__private::serde")]
                         #[schemars(crate = "::fastmcp::__private::schemars")]
@@ -306,6 +356,11 @@ mod tests {
 
                 impl ::fastmcp::tools::ToolDef for forecast {
                     fn tool() -> ::fastmcp::tools::Tool {
+                        fn __assert_argument<T: ::fastmcp::tools::ToolArgument>() {}
+                        __assert_argument::<String>();
+                        __assert_argument::<Units>();
+                        fn __assert_result<T: ::fastmcp::tools::IntoToolResult>() {}
+                        __assert_result::<Result<Json<Forecast>, ToolError> >();
                         #[derive(::fastmcp::__private::serde::Deserialize, ::fastmcp::__private::schemars::JsonSchema)]
                         #[serde(crate = "::fastmcp::__private::serde")]
                         #[schemars(crate = "::fastmcp::__private::schemars")]
@@ -372,6 +427,19 @@ mod tests {
                 expansion.contains("# [serde (crate = \"my::fm::__private::serde\")]"),
             ),
             (false, true, true)
+        );
+    }
+
+    #[test]
+    fn an_impl_trait_result_is_not_asserted() {
+        assert!(
+            !expanded(
+                quote!(),
+                quote!(
+                    fn add() -> impl IntoToolResult {}
+                )
+            )
+            .contains("__assert_result")
         );
     }
 
@@ -537,7 +605,20 @@ mod tests {
                     fn add() {}
                 )
             ),
-            "expected `,`"
+            "this #[tool] argument is a flag and takes no value; write it alone to turn it on"
+        );
+    }
+
+    #[test]
+    fn a_flag_takes_no_arguments() {
+        assert_eq!(
+            error(
+                quote!(blocking(true)),
+                quote!(
+                    fn add() {}
+                )
+            ),
+            "this #[tool] argument is a flag and takes no value; write it alone to turn it on"
         );
     }
 

@@ -76,7 +76,10 @@ impl Prompt {
     {
         let handler = Arc::new(handler);
         let handler: Handler = Arc::new(move |ctx, arguments| {
-            let call = handler(ctx, arguments).map(IntoPromptResult::into_prompt_result);
+            // The handler is called inside the guarded future, so a panic
+            // before it returns its future is caught as well.
+            let handler = Arc::clone(&handler);
+            let call = async move { handler(ctx, arguments).await.into_prompt_result() };
             AssertUnwindSafe(call).catch_unwind().map(recover).boxed()
         });
         Prompt {
@@ -335,7 +338,10 @@ mod tests {
 
         assert_eq!(
             protocol_error(result),
-            Some(ProtocolError::invalid_params("argument name: is required").to_string())
+            Some(
+                ProtocolError::invalid_params(r#"invalid arguments: "name" is required"#)
+                    .to_string()
+            )
         );
     }
 

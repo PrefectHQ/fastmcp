@@ -18,6 +18,9 @@ pub enum Error {
         /// The name of the missing type.
         type_name: &'static str,
     },
+    /// A resource's URI template is not valid.
+    #[error(transparent)]
+    Template(#[from] crate::resources::TemplateError),
     /// A skill is not valid.
     #[error(transparent)]
     Skill(#[from] crate::skills::SkillError),
@@ -37,6 +40,17 @@ pub enum Error {
 
 /// A JSON-RPC error, which the client sees as a failed request rather than
 /// as a tool result.
+///
+/// A handler can return one with `?` or `.into()`: [`ToolError`],
+/// [`ResourceError`], and [`PromptError`] each convert it into an error the
+/// client receives with this code, message, and data, even when the server
+/// masks error details.  For that conversion to exist next to the one from
+/// every [`std::error::Error`], `ProtocolError` does not implement
+/// `std::error::Error`.
+///
+/// [`ToolError`]: crate::tools::ToolError
+/// [`ResourceError`]: crate::resources::ResourceError
+/// [`PromptError`]: crate::prompts::PromptError
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProtocolError(ErrorData);
 
@@ -65,6 +79,14 @@ impl ProtocolError {
         Self(ErrorData::internal_error(message.into(), None))
     }
 
+    /// The error with `data`, which the client receives in the error's
+    /// `data` field.
+    #[must_use]
+    pub fn with_data(mut self, data: Value) -> Self {
+        self.0.data = Some(data);
+        self
+    }
+
     /// The JSON-RPC error code.
     pub fn code(&self) -> i32 {
         self.0.code.0
@@ -87,8 +109,6 @@ impl fmt::Display for ProtocolError {
     }
 }
 
-impl std::error::Error for ProtocolError {}
-
 impl From<ProtocolError> for ErrorData {
     fn from(error: ProtocolError) -> Self {
         error.0
@@ -104,6 +124,7 @@ impl From<ErrorData> for ProtocolError {
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use serde_json::json;
 
     use super::ProtocolError;
 
@@ -121,6 +142,13 @@ mod tests {
             (error.code(), error.message(), error.data()),
             (code, message, None)
         );
+    }
+
+    #[test]
+    fn data_is_attached() {
+        let error = ProtocolError::not_found("gone").with_data(json!({ "uri": "a://b" }));
+
+        assert_eq!(error.data(), Some(&json!({ "uri": "a://b" })));
     }
 
     #[test]

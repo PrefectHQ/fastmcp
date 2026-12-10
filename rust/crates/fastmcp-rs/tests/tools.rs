@@ -230,6 +230,12 @@ fn panicking() -> Tool {
     Tool::new("t", |_: Context, _: Empty| async { boom() })
 }
 
+/// A handler that panics before it returns its future, which a plain `fn`
+/// returning `Ready` can do and an `async` block cannot.
+fn panicking_early() -> Tool {
+    Tool::new("t", |_: Context, _: Empty| std::future::ready(boom()))
+}
+
 const MASKED: &str = "the tool failed with an unexpected error";
 
 #[rstest]
@@ -238,8 +244,9 @@ const MASKED: &str = "the tool failed with an unexpected error";
 #[case::unexpected(false, failing(unexpected), "the database is down")]
 #[case::unexpected_masked(true, failing(unexpected), MASKED)]
 #[case::question_mark(false, question_mark(), "the database is down")]
-#[case::invalid_arguments(false, needs_a_pair(), "invalid arguments: missing field `a`")]
+#[case::invalid_arguments(false, needs_a_pair(), r#"invalid arguments: "a" is required"#)]
 #[case::panic(false, panicking(), MASKED)]
+#[case::panic_before_the_future(false, panicking_early(), MASKED)]
 #[tokio::test]
 async fn tool_errors_are_error_results(
     #[case] mask: bool,
@@ -261,12 +268,21 @@ fn protocol_error() -> ToolError {
     ToolError::protocol(ProtocolError::invalid_params("no"))
 }
 
+fn protocol_error_by_question_mark() -> Tool {
+    Tool::new("t", |_: Context, _: Empty| async {
+        Err::<u8, _>(ProtocolError::invalid_params("no"))?;
+        Ok::<_, ToolError>(1)
+    })
+}
+
 #[rstest]
 #[case::protocol_error(failing(protocol_error), "t")]
+#[case::question_mark(protocol_error_by_question_mark(), "t")]
+#[case::into(failing(|| ProtocolError::invalid_params("no").into()), "t")]
 #[case::unknown_tool(add(), "missing")]
 #[tokio::test]
 async fn protocol_errors_are_json_rpc_errors(#[case] tool: Tool, #[case] name: &str) {
-    let client = connect(&FastMCP::new("s").tool(tool)).await;
+    let client = connect(&FastMCP::new("s").mask_error_details(true).tool(tool)).await;
 
     let error = client.call_tool(name, json!({})).await.unwrap_err();
 
