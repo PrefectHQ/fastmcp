@@ -1,10 +1,11 @@
 //! Serving a server over stateless Streamable HTTP.
 
+mod guard;
+
 use std::{
     convert::Infallible,
     fmt,
-    future::{Future, pending},
-    net::IpAddr,
+    future::Future,
     sync::Arc,
     task::{Context as TaskContext, Poll},
 };
@@ -18,28 +19,16 @@ use axum::{
 };
 use bytes::Bytes;
 use futures::future::BoxFuture;
-use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use rmcp::transport::{
     StreamableHttpServerConfig, StreamableHttpService,
     streamable_http_server::session::never::NeverSessionManager,
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::mpsc};
 
-use super::HttpConfig;
+use self::guard::{Guard, Mode, is_loopback};
+use super::{HttpConfig, settings::Protection};
 use crate::{Error, FastMCP, server::handler::Handler};
-
-/// The `Host` values a loopback bind accepts when no allowlist is given.
-const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
-
-/// The browser origins a loopback bind accepts when no allowlist is given.
-const LOOPBACK_ORIGINS: [&str; 6] = [
-    "http://localhost:*",
-    "http://127.0.0.1:*",
-    "http://[::1]:*",
-    "https://localhost:*",
-    "https://127.0.0.1:*",
-    "https://[::1]:*",
-];
 
 /// Logged when Host and Origin checks are off because of where the server
 /// binds, rather than because the configuration turned them off.
@@ -52,12 +41,41 @@ const UNPROTECTED_WARNING: &str = "Host and Origin checks are off because the se
 /// Every request is self-contained: there are no sessions, and the service
 /// speaks only MCP 2026-07-28.
 #[derive(Clone)]
-pub struct HttpService(StreamableHttpService<Handler, NeverSessionManager>);
+pub struct HttpService {
+    inner: StreamableHttpService<Handler, NeverSessionManager>,
+    guard: Option<Arc<Guard>>,
+}
 
 impl fmt::Debug for HttpService {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HttpService").finish_non_exhaustive()
     }
+}
+
+impl HttpService {
+    /// Answers `request`, after the Host and Origin checks.
+    async fn handle<B>(
+        &self,
+        request: http::Request<B>,
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: HttpBody + Send + 'static,
+        B::Error: fmt::Display,
+    {
+        let scheme = request.uri().scheme_str().unwrap_or("http");
+        let guard = self.guard.as_deref();
+        match guard.and_then(|guard| guard.refusal(request.headers(), scheme)) {
+            Some((status, reason)) => refusal(status, reason),
+            None => self.inner.handle(request).await,
+        }
+    }
+}
+
+fn refusal(status: StatusCode, reason: &'static str) -> http::Response<BoxBody<Bytes, Infallible>> {
+    let mut response =
+        http::Response::new(Full::new(Bytes::from_static(reason.as_bytes())).boxed());
+    *response.status_mut() = status;
+    response
 }
 
 impl<B> tower_service::Service<http::Request<B>> for HttpService
@@ -70,57 +88,40 @@ where
     type Error = Infallible;
     type Future = BoxFuture<'static, Result<Self::Response, Infallible>>;
 
-    fn poll_ready(&mut self, cx: &mut TaskContext<'_>) -> Poll<Result<(), Infallible>> {
-        tower_service::Service::<http::Request<B>>::poll_ready(&mut self.0, cx)
+    fn poll_ready(&mut self, _: &mut TaskContext<'_>) -> Poll<Result<(), Infallible>> {
+        Poll::Ready(Ok(()))
     }
 
     fn call(&mut self, request: http::Request<B>) -> Self::Future {
-        self.0.call(request)
+        let service = self.clone();
+        Box::pin(async move { Ok(service.handle(request).await) })
     }
 }
 
-/// Which `Host` and `Origin` values the service accepts.  An empty list
-/// accepts every value.
-#[derive(Debug, PartialEq, Eq)]
-struct Protection {
-    hosts: Vec<String>,
-    origins: Vec<String>,
-}
-
-/// The checks for a server whose bind address is or is not loopback.
+/// The Host and Origin checks for a server bound to `bind`, or `None` when
+/// they are off.
 ///
 /// An explicit setting wins.  Otherwise the checks are on for a loopback
-/// bind or when an allowlist is given, which matches the Python `FastMCP`.
-fn protection(config: &HttpConfig, loopback: bool) -> Protection {
+/// bind or when an allowlist is given, which matches the Python `FastMCP`'s
+/// `run` on a loopback bind.
+fn guard(config: &HttpConfig, bind: &str) -> Option<Guard> {
     let listed = config.allowed_hosts.is_some() || config.allowed_origins.is_some();
-    let enabled = config.host_origin_protection.unwrap_or(loopback || listed);
-    if config.host_origin_protection.is_none() && !enabled {
-        tracing::warn!("{UNPROTECTED_WARNING}");
-    }
-    let hosts = config.allowed_hosts.clone();
-    let origins = config.allowed_origins.clone();
-    if enabled {
-        Protection {
-            hosts: hosts.unwrap_or_else(|| owned(&LOOPBACK_HOSTS)),
-            origins: origins.unwrap_or_else(|| owned(&LOOPBACK_ORIGINS)),
+    let mode = match config.host_origin_protection {
+        Some(Protection::On) => Mode::Strict,
+        Some(Protection::Auto) => Mode::Auto,
+        Some(Protection::Off) => return None,
+        None if listed || is_loopback(bind) => Mode::Auto,
+        None => {
+            tracing::warn!("{UNPROTECTED_WARNING}");
+            return None;
         }
-    } else {
-        Protection {
-            hosts: Vec::new(),
-            origins: Vec::new(),
-        }
-    }
-}
-
-fn owned(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| (*value).to_owned()).collect()
-}
-
-/// Whether `host` names the loopback interface: `localhost` or a loopback
-/// IP address, with or without brackets.
-fn is_loopback_host(host: &str) -> bool {
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    host.eq_ignore_ascii_case("localhost") || host.parse().is_ok_and(|ip: IpAddr| ip.is_loopback())
+    };
+    Some(Guard {
+        mode,
+        hosts: config.allowed_hosts.clone(),
+        origins: config.allowed_origins.clone(),
+        bind: bind.to_owned(),
+    })
 }
 
 impl FastMCP {
@@ -134,10 +135,7 @@ impl FastMCP {
     /// never registered, and [`Error::RequestStateKey`] when the
     /// request-state key cannot be used.
     pub fn http_service(&self) -> Result<HttpService, Error> {
-        self.service(&Protection {
-            hosts: Vec::new(),
-            origins: Vec::new(),
-        })
+        self.service(None, None)
     }
 
     /// This server's MCP endpoint as a tower service, with the Host and
@@ -149,40 +147,58 @@ impl FastMCP {
     ///
     /// The errors of [`http_service`](Self::http_service).
     pub fn http_service_with(&self, config: &HttpConfig) -> Result<HttpService, Error> {
-        self.service(&protection(config, is_loopback_host(&config.host)))
+        self.service(guard(config, &config.host), None)
     }
 
-    fn service(&self, protection: &Protection) -> Result<HttpService, Error> {
+    /// The endpoint as a service.  Each handler it makes holds a clone of
+    /// `in_flight`, so its receiver sees the channel close only once every
+    /// request has finished and the service is gone.
+    fn service(
+        &self,
+        guard: Option<Guard>,
+        in_flight: Option<mpsc::Sender<()>>,
+    ) -> Result<HttpService, Error> {
         let frozen = self.freeze(true)?;
+        // rmcp's own checks are off: an empty list there allows every
+        // value, and the guard applies the Python rules instead.
         let config = StreamableHttpServerConfig::default()
             .with_legacy_session_mode(false)
             .with_stateless_protocol_metadata_required(true)
-            .with_allowed_hosts(protection.hosts.clone())
-            .with_allowed_origins(protection.origins.clone());
-        Ok(HttpService(StreamableHttpService::new(
-            move || Ok(frozen.handler()),
+            .disable_allowed_hosts()
+            .disable_allowed_origins();
+        let inner = StreamableHttpService::new(
+            move || Ok(frozen.handler().holding(in_flight.clone())),
             Arc::new(NeverSessionManager::default()),
             config,
-        )))
+        );
+        Ok(HttpService {
+            inner,
+            guard: guard.map(Arc::new),
+        })
     }
 
     /// Binds `config`'s host and port and serves this server over
-    /// Streamable HTTP until the future is dropped.
+    /// Streamable HTTP until the process receives Ctrl-C (SIGINT) or, on
+    /// Unix, SIGTERM, which is how a container runtime stops a container.
+    /// It then shuts down as [`serve_http`](Self::serve_http) does.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Io`] when the address cannot be bound, and the
-    /// errors of [`serve_http`](Self::serve_http).
+    /// Returns [`Error::Io`] when the address cannot be bound or the signal
+    /// handlers cannot be installed, and the errors of
+    /// [`serve_http`](Self::serve_http).
     pub async fn run_http(&self, config: HttpConfig) -> Result<(), Error> {
-        let address = (config.host.clone(), config.port);
-        // Binding inside the call starts the call on a line that a failed
-        // bind reaches, so the bind-failure test covers every line here.
-        self.serve_http(TcpListener::bind(address).await?, config, pending())
-            .await
+        let listener = TcpListener::bind((config.host.clone(), config.port)).await?;
+        self.serve_http(listener, config, stop_signal()?).await
     }
 
     /// Serves this server over Streamable HTTP on a bound listener until
-    /// `shutdown` resolves, then returns once the open connections close.
+    /// `shutdown` resolves, then returns once every handler has finished.
+    ///
+    /// Shutdown ends the response streams of requests in flight, and their
+    /// handlers see [`Context::cancelled`](crate::Context::cancelled); a
+    /// handler that does not watch for cancellation runs to its end, and
+    /// this waits for it.
     ///
     /// It logs `listening on http://<address><path>` when it starts.  The
     /// endpoint is `config`'s path, and every other path is 404.  The Host
@@ -200,10 +216,12 @@ impl FastMCP {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), Error> {
         let address = listener.local_addr()?;
-        let service = self.service(&protection(&config, address.ip().is_loopback()))?;
+        let (in_flight, mut finished) = mpsc::channel::<()>(1);
+        let guard = guard(&config, &address.ip().to_string());
+        let service = self.service(guard, Some(in_flight))?;
         // Cancelling rmcp's token ends the response streams of requests in
         // flight, which graceful shutdown would otherwise wait on forever.
-        let token = service.0.config.cancellation_token.clone();
+        let token = service.inner.config.cancellation_token.clone();
         let path: Arc<str> = config.path.into();
         tracing::info!("listening on http://{address}{path}");
         let app = Router::new().fallback(move |request| endpoint(service.clone(), path, request));
@@ -214,8 +232,34 @@ impl FastMCP {
         axum::serve(listener, app)
             .with_graceful_shutdown(stopped)
             .await?;
+        // The router, and with it the service's clone of the sender, is gone
+        // now, so this returns once the last handler has dropped its clone.
+        finished.recv().await;
         Ok(())
     }
+}
+
+/// A future that resolves when the process receives Ctrl-C or SIGTERM.
+/// The handlers are installed before it returns, so no signal sent after
+/// that is missed.
+#[cfg(unix)]
+fn stop_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (mut interrupt, mut terminate) = (
+        signal(SignalKind::interrupt())?,
+        signal(SignalKind::terminate())?,
+    );
+    Ok(async move {
+        tokio::select! { _ = interrupt.recv() => {}, _ = terminate.recv() => {} }
+    })
+}
+
+/// A future that resolves when the process receives Ctrl-C.
+#[cfg(not(unix))]
+fn stop_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
+    Ok(async {
+        drop(tokio::signal::ctrl_c().await);
+    })
 }
 
 /// Serves `request` when its path is exactly `path`.  The comparison is
@@ -223,7 +267,7 @@ impl FastMCP {
 /// not promise.
 async fn endpoint(service: HttpService, path: Arc<str>, request: Request<Body>) -> Response {
     if request.uri().path() == &*path {
-        service.0.handle(request).await.into_response()
+        service.handle(request).await.into_response()
     } else {
         StatusCode::NOT_FOUND.into_response()
     }

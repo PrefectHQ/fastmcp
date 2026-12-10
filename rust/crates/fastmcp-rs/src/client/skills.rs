@@ -6,7 +6,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use rmcp::model::{GetSkillRequestParams, PaginatedRequestParams};
 use serde_json::Value;
 
-use super::{Client, ClientError, service_error};
+use super::{Client, ClientError};
 use crate::{
     protocol::{self, ResourceContents, SkillResources},
     skills::{Limits, Skill, SkillError},
@@ -30,7 +30,7 @@ impl Client {
         loop {
             let params =
                 cursor.map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor)));
-            let page = service.list_skills(params).await.map_err(service_error)?;
+            let page = self.connection.request(service.list_skills(params)).await?;
             skills.extend(page.skills);
             let Some(next) = page.next_cursor else {
                 return Ok(skills);
@@ -52,8 +52,12 @@ impl Client {
     /// URI it does not serve.
     pub async fn get_skill(&self, uri: &str) -> Result<protocol::Skill, ClientError> {
         let params = GetSkillRequestParams::new(uri);
-        let result = self.connection().service().get_skill(params).await;
-        Ok(result.map_err(service_error)?.skill)
+        let service = self.connection().service();
+        Ok(self
+            .connection
+            .request(service.get_skill(params))
+            .await?
+            .skill)
     }
 
     /// Reads every file of the skill whose `SKILL.md` is at `uri`, checks
@@ -104,16 +108,28 @@ fn checked_files<'a>(
             "{uri} is a dynamic skill, which cannot be read whole"
         )));
     };
-    limits.check(files.len(), files.iter().map(|file| file.size).sum())?;
+    // The sizes come from the server, so a sum that overflows is over the
+    // limit rather than a panic or a wrapped total that passes.
+    let bytes = files
+        .iter()
+        .try_fold(0u64, |sum, file| sum.checked_add(file.size));
+    limits.check(files.len(), bytes.unwrap_or(u64::MAX))?;
     let prefix = uri.strip_suffix("SKILL.md").unwrap_or(uri);
+    let mut paths = HashSet::new();
     files
         .iter()
-        .map(|file| match file.uri.strip_prefix(prefix) {
-            Some(path) => Ok((crate::skills::wire::unquote(path), file)),
-            None => Err(SkillError::new(format!(
-                "{} is not a file of the skill {uri}",
-                file.uri
-            ))),
+        .map(|file| {
+            let path = file.uri.strip_prefix(prefix);
+            match path.and_then(crate::skills::wire::unquote) {
+                Some(path) if paths.insert(path.clone()) => Ok((path, file)),
+                Some(path) => Err(SkillError::new(format!(
+                    "{uri} lists the file {path:?} twice"
+                ))),
+                None => Err(SkillError::new(format!(
+                    "{} is not a file of the skill {uri}",
+                    file.uri
+                ))),
+            }
         })
         .collect()
 }
@@ -315,6 +331,9 @@ mod tests {
     #[case::too_many_files(entry("skill://a/SKILL.md", SkillResources::Files(vec![file("skill://a/SKILL.md", 1), file("skill://a/b", 1)])), Limits { files: 1, bytes: 10 }, "a skill may contain at most 1 files")]
     #[case::too_many_bytes(entry("skill://a/SKILL.md", SkillResources::Files(vec![file("skill://a/SKILL.md", 11)])), Limits { files: 1, bytes: 10 }, "a skill may contain at most 10 bytes")]
     #[case::outside(entry("skill://a/SKILL.md", SkillResources::Files(vec![file("skill://b/x", 1)])), Limits::DEFAULT, "skill://b/x is not a file of the skill skill://a/SKILL.md")]
+    #[case::overflowing_sizes(entry("skill://a/SKILL.md", SkillResources::Files(vec![file("skill://a/SKILL.md", u64::MAX), file("skill://a/b", 2)])), Limits::DEFAULT, "a skill may contain at most 16777216 bytes")]
+    #[case::not_utf8(entry("skill://a/SKILL.md", SkillResources::Files(vec![file("skill://a/%FF", 1)])), Limits::DEFAULT, "skill://a/%FF is not a file of the skill skill://a/SKILL.md")]
+    #[case::same_path_twice(entry("skill://a/SKILL.md", SkillResources::Files(vec![file("skill://a/x%2By", 1), file("skill://a/x%2by", 1)])), Limits::DEFAULT, "skill://a/SKILL.md lists the file \"x+y\" twice")]
     fn entries_are_checked_before_reading(
         #[case] entry: Entry,
         #[case] limits: Limits,

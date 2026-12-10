@@ -175,8 +175,10 @@ the form:`, so the client sees what was wrong. A field with
 A client declares the elicitation capability with each request when it can
 show the user a form. The fastmcp-rs client declares it only when you gave
 it an elicitation handler. The server does not send a question to a client
-that did not declare the capability: `elicit` returns a tool error that
-names the capability, and the call fails with it.
+that did not declare the capability. The call fails instead with the
+protocol's missing-capability error: JSON-RPC code -32021, with
+`{"requiredCapabilities": {"elicitation": {}}}` in its data. Over HTTP the
+response status is 400.
 
 ```rust
 use fastmcp::{
@@ -213,11 +215,112 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .unwrap_err();
 
-    assert!(matches!(error, ClientError::Tool(_)));
+    let ClientError::Protocol(error) = error else {
+        panic!("expected a protocol error, got {error}");
+    };
+    assert_eq!(error.code(), -32021);
     assert_eq!(
-        error.to_string(),
-        "the client did not declare the elicitation capability, so the tool cannot ask it for input"
+        error.data(),
+        Some(&json!({ "requiredCapabilities": { "elicitation": {} } }))
     );
+    client.close().await?;
+    Ok(())
+}
+```
+
+A tool that can do without the answer checks first.
+`ctx.client_capabilities()` returns the capabilities the client declared
+with this request, a `fastmcp::protocol::ClientCapabilities` that is empty
+when the client declared none:
+
+```rust
+use fastmcp::{
+    Context, FastMCP, client::Client, elicitation::Elicitation, tool, tools, tools::ToolError,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::json;
+
+#[derive(Deserialize, JsonSchema)]
+struct Confirm {
+    confirmed: bool,
+}
+
+/// Archive old invoices, asking first when the client can ask the user.
+#[tool]
+fn archive_invoices(ctx: Context) -> Result<String, ToolError> {
+    if ctx.client_capabilities().elicitation.is_none() {
+        return Ok("archived nothing: run this from a client that can ask me first".to_owned());
+    }
+    match ctx.elicit::<Confirm>("confirm", "Archive invoices older than a year?")? {
+        Elicitation::Accept(Confirm { confirmed: true }) => Ok("archived".to_owned()),
+        _ => Ok("archived nothing".to_owned()),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect(&FastMCP::new("billing").tools(tools![archive_invoices])).await?;
+
+    let result = client.call_tool("archive_invoices", json!({})).await?;
+
+    assert_eq!(
+        result.text(),
+        Some("archived nothing: run this from a client that can ask me first")
+    );
+    client.close().await?;
+    Ok(())
+}
+```
+
+## Asking for other input
+
+`elicit` builds an elicitation request for you. To ask for anything else
+the protocol allows, such as a sampling result, build the request from the
+types in `fastmcp::protocol` and return
+`ToolError::input_required(InputRequired::new([(key, request)]))`. The
+same capability check applies: a sampling request to a client that did not
+declare `sampling` fails the call with -32021 naming `sampling`. In 0.1.0
+a handler has no way to read the answer to such a request, so keep what it
+needs with `ctx.set_request_state` and finish on the next round. MCP
+2026-07-28 deprecates sampling and roots (SEP-2577), so code that names
+their types needs `#[expect(deprecated, reason = "...")]`:
+
+```rust
+use fastmcp::{
+    Context, FastMCP,
+    client::Client,
+    elicitation::InputRequired,
+    protocol::InputRequest,
+    tool, tools,
+    tools::ToolError,
+};
+use serde_json::json;
+
+#[expect(deprecated, reason = "2026-07-28 deprecates sampling")]
+fn greeting() -> InputRequest {
+    use fastmcp::protocol::{CreateMessageRequest, CreateMessageRequestParams, SamplingMessage};
+    let messages = vec![SamplingMessage::user_text("Write a short greeting")];
+    InputRequest::CreateMessage(CreateMessageRequest::new(CreateMessageRequestParams::new(messages, 50)))
+}
+
+/// Greet the user, with the client's model when the client offers one.
+#[tool]
+fn greet(ctx: Context) -> Result<String, ToolError> {
+    if ctx.request_state::<bool>().is_some() || ctx.client_capabilities().sampling.is_none() {
+        return Ok("Hello!".to_owned());
+    }
+    ctx.set_request_state(&true)?;
+    Err(ToolError::input_required(InputRequired::new([("greeting".to_owned(), greeting())])))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect(&FastMCP::new("greeter").tools(tools![greet])).await?;
+
+    let result = client.call_tool("greet", json!({})).await?;
+
+    assert_eq!(result.text(), Some("Hello!"));
     client.close().await?;
     Ok(())
 }
@@ -392,13 +495,32 @@ message `Invalid or expired requestState`.
 Sealing signs the state and does not encrypt it, so a client can read what
 you store. Keep secrets out of `set_request_state`.
 
+The state is not bound to the caller. fastmcp-rs 0.1.0 has no
+authentication, so it has no principal to bind to, unlike the Python MCP
+SDK, which binds state to the authenticated user. Behind middleware that
+authenticates users, one user who obtains another's `requestState` can
+replay it for the same tool and arguments until it expires, and the call
+continues with the other user's answers and stored value. When that
+matters, keep the time to live short, and have the tool check that the
+authenticated user may act on its arguments, as it would without
+elicitation.
+
+The server reads an answer whether or not it asked for it in an earlier
+round, as SEP-2322 says a server should ignore what it does not
+recognize: `elicit` reads only the key it is given, and a client that
+answers before it is asked could as well answer when asked. An answer that
+an earlier round sealed wins over a later answer under the same key, so a
+retry cannot change an answer the tool already acted on. An answer that
+is not a JSON object, as every kind of answer is, gets a JSON-RPC
+invalid-params error.
+
 Four things control sealing:
 
 - `FastMCP::request_state_key(key)` sets the key, which must be at least 32
   bytes. Every replica behind one URL needs the same key, because a retry
   can reach any of them.
 - Without that call, the server reads the key from the environment
-  variable `FASTMCP_REQUEST_STATE_KEY`.
+  variable `FASTMCP_REQUEST_STATE_KEY`. An empty variable counts as unset.
 - Without either, each process uses a random key, so state sealed by one
   process does not open in another. A server that serves HTTP logs a
   warning with `tracing` when it starts with a random key.

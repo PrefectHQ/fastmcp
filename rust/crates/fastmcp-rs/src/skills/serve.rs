@@ -40,8 +40,11 @@ impl Registry {
         self.skills.is_empty()
     }
 
+    /// Every skill's entry, sorted by URI as the Python port sorts them.
     pub(crate) fn list(&self) -> Vec<protocol::Skill> {
-        self.skills.iter().map(Skill::entry).collect()
+        let mut entries: Vec<_> = self.skills.iter().map(Skill::entry).collect();
+        entries.sort_by(|a, b| a.uri.cmp(&b.uri));
+        entries
     }
 
     pub(crate) fn get(&self, uri: &str) -> Result<protocol::GetSkillResult, ProtocolError> {
@@ -57,17 +60,20 @@ impl Registry {
         self.skills.iter().flat_map(resources).collect()
     }
 
-    pub(crate) fn read(&self, uri: &str) -> Result<protocol::ReadResourceResult, ProtocolError> {
-        let contents = self.contents(uri);
-        let contents =
-            contents.ok_or_else(|| ProtocolError::not_found(format!("unknown resource: {uri}")))?;
-        Ok(protocol::ReadResourceResult::new(vec![contents]))
+    /// The file or manifest at `uri`, or `None` when no skill serves it.
+    pub(crate) fn read(&self, uri: &str) -> Option<protocol::ReadResourceResult> {
+        Some(protocol::ReadResourceResult::new(vec![self.contents(uri)?]))
+    }
+
+    /// Whether a skill serves `uri`, as one of its files or its manifest.
+    pub(crate) fn serves(&self, uri: &str) -> bool {
+        self.contents(uri).is_some()
     }
 
     /// The contents at `uri`, found as Python's `_locate` finds them: the
     /// decoded URI names a skill and then a file in it.
     fn contents(&self, uri: &str) -> Option<protocol::ResourceContents> {
-        let decoded = wire::unquote(uri.strip_prefix("skill://")?);
+        let decoded = wire::unquote(uri.strip_prefix("skill://")?)?;
         let (skill, path) = self.skills.iter().find_map(|skill| {
             let path = decoded.strip_prefix(skill.name())?.strip_prefix('/')?;
             Some((skill, path))
@@ -190,6 +196,27 @@ mod tests {
         client.close().await.unwrap();
     }
 
+    /// Python `FastMCP` sorts `skills/list` by URI, so `a-b` comes before `a`:
+    /// `-` sorts before the `/` that ends a name.
+    #[tokio::test]
+    async fn skills_are_listed_in_uri_order() {
+        let skill = |name: &str| Skill::new(name, "d", "").unwrap();
+        let mcp = FastMCP::new("s").skills([skill("b"), skill("a"), skill("a-b")]);
+        let client = connect(&mcp).await;
+
+        let skills = client.list_skills().await.unwrap();
+
+        assert_eq!(
+            skills.iter().map(|s| s.uri.as_str()).collect::<Vec<_>>(),
+            [
+                "skill://a-b/SKILL.md",
+                "skill://a/SKILL.md",
+                "skill://b/SKILL.md"
+            ]
+        );
+        client.close().await.unwrap();
+    }
+
     #[tokio::test]
     async fn resources_list_each_file_then_the_manifest() {
         let client = connect(&FastMCP::new("s").skill(triage())).await;
@@ -252,6 +279,7 @@ mod tests {
     #[case::unknown_skill("skill://other/SKILL.md")]
     #[case::unknown_file("skill://triage/missing.md")]
     #[case::name_prefix("skill://triagex/SKILL.md")]
+    #[case::not_utf8("skill://triage/%FF")]
     #[tokio::test]
     async fn an_unknown_skill_file_is_not_found(#[case] uri: &str) {
         let client = connect(&FastMCP::new("s").skill(triage())).await;

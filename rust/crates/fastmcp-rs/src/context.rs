@@ -3,6 +3,8 @@
 mod logging;
 mod progress;
 
+pub use logging::LogLevel;
+
 use std::{
     any::{Any, TypeId},
     collections::HashMap,
@@ -138,6 +140,14 @@ impl Context {
         self.inner.request.ct.cancelled().await;
     }
 
+    /// The HTTP headers of the request, when it came over HTTP, and `None`
+    /// over stdio and in memory.
+    #[cfg(feature = "http-server")]
+    pub fn http_headers(&self) -> Option<&http::HeaderMap> {
+        let parts = self.inner.request.extensions.get::<http::request::Parts>();
+        parts.map(|parts| &parts.headers)
+    }
+
     pub(crate) fn peer(&self) -> &rmcp::Peer<RoleServer> {
         &self.inner.request.peer
     }
@@ -155,8 +165,11 @@ impl Context {
         self.inner.request.meta.log_level()
     }
 
-    pub(crate) fn client_capabilities(&self) -> Option<protocol::ClientCapabilities> {
-        self.inner.request.client_capabilities()
+    /// The capabilities the client declared with this request, or none when
+    /// it declared none.  A handler reads them to ask only for input the
+    /// client can give, such as sampling when `sampling` is set.
+    pub fn client_capabilities(&self) -> protocol::ClientCapabilities {
+        self.inner.request.client_capabilities().unwrap_or_default()
     }
 
     pub(crate) fn kind(&self) -> RequestKind {

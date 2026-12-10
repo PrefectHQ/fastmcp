@@ -32,9 +32,28 @@ const INVALID_STATE: &str = "Invalid or expired requestState";
 /// the client.  A handler returns that error as it is.  An `InputRequired`
 /// with no requests ends the round with only the sealed state, and the
 /// client calls again after a short wait.
+///
+/// A request that needs a client capability the client did not declare,
+/// such as elicitation or sampling, fails the call with JSON-RPC error
+/// -32021 instead, whose data names the capability.
 #[derive(Debug, Default)]
 pub struct InputRequired {
     requests: protocol::InputRequests,
+}
+
+impl InputRequired {
+    /// Asks the client for each request, under its key.  The client answers
+    /// and calls again, and the handler runs from the top.
+    ///
+    /// [`Context::elicit`] builds an elicitation request and reads its
+    /// answer; this constructor is for requests it does not build, such as
+    /// a sampling request.  [`Context::client_capabilities`] says which
+    /// requests the client can answer.
+    pub fn new(requests: impl IntoIterator<Item = (String, protocol::InputRequest)>) -> Self {
+        Self {
+            requests: requests.into_iter().collect(),
+        }
+    }
 }
 
 /// What the elicitation code tracks during one round of a request.
@@ -59,26 +78,79 @@ where
     *round(ctx) = begin(ctx)?;
     match complete(call(ctx.clone()).await, ctx.mask_error_details()) {
         Ok(response) => response,
-        Err(request) => Ok(input_required(ctx, request).into()),
+        Err(request) => declared(ctx, &request).map(|()| input_required(ctx, request).into()),
     }
 }
 
-/// The round a request starts: the answers and state from its sealed
-/// `requestState`, plus this request's responses to what that state asked.
-/// Responses to anything else are ignored.
+/// An error when any of `request`'s requests needs a client capability that
+/// the client did not declare, because the protocol forbids sending a
+/// client a request it cannot answer.  The requests are in key order, so the
+/// error names the same capability every time.
+fn declared(ctx: &Context, request: &InputRequired) -> Result<(), ProtocolError> {
+    let capabilities = ctx.client_capabilities();
+    let mut needs = request.requests.values();
+    let missing = needs.find_map(|request| missing(&capabilities, request));
+    missing.map_or(Ok(()), missing_capability)
+}
+
+/// The capability `request` needs, when `capabilities` does not declare it.
+fn missing(
+    capabilities: &protocol::ClientCapabilities,
+    request: &protocol::InputRequest,
+) -> Option<&'static str> {
+    let (name, declared) = match request {
+        protocol::InputRequest::CreateMessage(_) => ("sampling", capabilities.sampling.is_some()),
+        protocol::InputRequest::ListRoots(_) => ("roots", capabilities.roots.is_some()),
+        _ => ("elicitation", capabilities.elicitation.is_some()),
+    };
+    (!declared).then_some(name)
+}
+
+/// The protocol's missing-capability error (-32021) for the named client
+/// capability.
+fn missing_capability(name: &str) -> Result<(), ProtocolError> {
+    let message = format!(
+        "the request needs the client's {name} capability, which the client did not declare"
+    );
+    let data = json!({ "requiredCapabilities": { name: {} } });
+    let code = rmcp::model::ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY;
+    Err(rmcp::ErrorData::new(code, message, Some(data)).into())
+}
+
+/// The round a request starts: this request's responses, and the answers
+/// and state from its sealed `requestState`.
+///
+/// A response is read whether or not the server asked for it, as SEP-2322
+/// says a server should ignore what it does not recognize: a handler reads
+/// only the keys it asks for, and a client that answers before it is asked
+/// could as well answer when asked.  An answer sealed in an earlier round
+/// wins over a response under the same key, so a retry cannot change an
+/// answer the handler already acted on.
 fn begin(ctx: &Context) -> Result<Round, ProtocolError> {
+    let mut answers = ctx.raw_input_responses().cloned().unwrap_or_default();
+    well_formed(&answers)?;
     let Some(sealed) = ctx.raw_request_state() else {
-        return Ok(Round::default());
+        return Ok(Round {
+            answers,
+            state: None,
+        });
     };
     let opened = ctx.codec().open(sealed, &binding(ctx), state::now());
     let envelope = opened.ok_or_else(invalid_state)?;
-    let mut answers = envelope.answers;
-    let responses = ctx.raw_input_responses().into_iter().flatten();
-    let asked = responses.filter(|(key, _)| envelope.asked.contains(*key));
-    answers.extend(asked.map(|(key, value)| (key.clone(), value.clone())));
+    answers.extend(envelope.answers);
     Ok(Round {
         answers,
         state: envelope.state,
+    })
+}
+
+/// An error when a response is not an object, as every kind of answer the
+/// protocol allows is: an elicitation, sampling, or roots result.
+fn well_formed(responses: &protocol::InputResponses) -> Result<(), ProtocolError> {
+    let malformed = responses.iter().find(|(_, value)| !value.is_object());
+    malformed.map_or(Ok(()), |(key, _)| {
+        let message = format!("the input response {key} is not an object");
+        Err(ProtocolError::invalid_params(message))
     })
 }
 
@@ -93,7 +165,6 @@ fn input_required(ctx: &Context, request: InputRequired) -> protocol::InputRequi
     let round = round(ctx);
     let envelope = json!({
         "expires": state::now().saturating_add(ttl),
-        "asked": request.requests.keys().collect::<Vec<_>>(),
         "answers": round.answers,
         "state": round.state,
     });
@@ -120,9 +191,17 @@ fn round(ctx: &Context) -> MutexGuard<'_, Round> {
 }
 
 #[cfg(test)]
+#[expect(
+    deprecated,
+    reason = "2026-07-28 deprecates sampling, which the capability tests ask for"
+)]
 mod tests {
     use rmcp::{
-        model::{CallToolRequest, CallToolRequestParams, ClientRequest, ElicitResult, ErrorCode},
+        model::{
+            CallToolRequest, CallToolRequestParams, ClientRequest, CreateMessageRequest,
+            CreateMessageRequestParams, ElicitRequest, ElicitRequestParams, ElicitResult,
+            ElicitationSchema, ErrorCode, InputRequest, ListRootsRequest, SamplingMessage,
+        },
         service::ServiceError,
     };
     use rstest::rstest;
@@ -237,16 +316,94 @@ mod tests {
         client.close().await.unwrap();
     }
 
-    #[tokio::test]
-    async fn a_client_without_an_elicitation_handler_is_not_asked() {
-        let client = Client::connect(&server("s")).await.unwrap();
+    /// A tool that asks the client for `request` under the key `"input"`.
+    fn asking(request: InputRequest) -> Tool {
+        Tool::new("ask", move |_: Context, _: Args| {
+            let request = request.clone();
+            async move {
+                Err::<(), _>(ToolError::input_required(InputRequired::new([(
+                    "input".to_owned(),
+                    request,
+                )])))
+            }
+        })
+    }
 
-        let error = client.call_tool("ask", json!({})).await.unwrap_err();
+    fn sampling() -> InputRequest {
+        let params = CreateMessageRequestParams::new(vec![SamplingMessage::user_text("hi")], 50);
+        InputRequest::CreateMessage(CreateMessageRequest::new(params))
+    }
 
-        assert_eq!(
-            error.to_string(),
-            "the client did not declare the elicitation capability, so the tool cannot ask it for input"
+    fn elicitation() -> InputRequest {
+        let schema = ElicitationSchema::from_type::<Confirm>().unwrap();
+        let params = ElicitRequestParams::FormElicitationParams {
+            meta: None,
+            message: "Sure?".to_owned(),
+            requested_schema: schema,
+        };
+        InputRequest::Elicitation(ElicitRequest::new(params))
+    }
+
+    /// The error a client gets when it calls `tool`, which needs a
+    /// capability the client did not declare.
+    async fn refusal(tool: Tool) -> ServiceError {
+        let client = Client::connect(&FastMCP::new("s").tool(tool))
+            .await
+            .unwrap();
+        let error = call(&client, params("ask", json!({}))).await.unwrap_err();
+        client.close().await.unwrap();
+        error
+    }
+
+    /// Whether `error` is the missing-capability error naming `capability`.
+    fn is_missing(error: &ServiceError, capability: &str) -> bool {
+        let message = format!(
+            "the request needs the client's {capability} capability, which the client did not declare"
         );
+        let data = json!({ "requiredCapabilities": { capability: {} } });
+        matches!(error, ServiceError::McpError(e) if e.code == ErrorCode(-32021) && e.data == Some(data) && e.message == message)
+    }
+
+    #[rstest]
+    #[case::elicitation(elicitation(), "elicitation")]
+    #[case::sampling(sampling(), "sampling")]
+    #[case::roots(InputRequest::ListRoots(ListRootsRequest::default()), "roots")]
+    #[tokio::test]
+    async fn a_request_for_input_the_client_cannot_give_is_missing_capability(
+        #[case] request: InputRequest,
+        #[case] capability: &str,
+    ) {
+        let error = refusal(asking(request)).await;
+
+        assert!(is_missing(&error, capability), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn elicit_without_the_elicitation_capability_is_missing_capability() {
+        let error = refusal(ask("ask")).await;
+
+        assert!(is_missing(&error, "elicitation"), "{error:?}");
+    }
+
+    #[rstest]
+    #[case::declared(answering(ElicitationAction::Accept), true)]
+    #[case::not_declared(Client::builder(), false)]
+    #[tokio::test]
+    async fn a_handler_reads_the_capabilities_the_client_declared(
+        #[case] builder: ClientBuilder,
+        #[case] declared: bool,
+    ) {
+        let tool = Tool::new("caps", |ctx: Context, _: Args| async move {
+            ctx.client_capabilities().elicitation.is_some()
+        });
+        let client = builder
+            .connect(&FastMCP::new("s").tool(tool))
+            .await
+            .unwrap();
+
+        let result = client.call_tool("caps", json!({})).await.unwrap();
+
+        assert_eq!(result.text(), Some(declared.to_string().as_str()));
         client.close().await.unwrap();
     }
 
@@ -301,16 +458,61 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_response_the_server_did_not_ask_for_is_ignored() {
+    async fn an_answer_sent_before_the_server_asked_is_read() {
         let mcp = server("s");
         let client = connect(&mcp).await;
         let mut unsolicited = params("ask", json!({}));
-        unsolicited.input_responses =
-            Some(InputResponses::from([("confirm".to_owned(), accepted())]));
+        unsolicited.input_responses = Some(InputResponses::from([
+            ("confirm".to_owned(), accepted()),
+            ("unknown".to_owned(), json!({ "action": "accept" })),
+        ]));
 
         let result = call(&client, unsolicited).await.unwrap();
 
-        assert_eq!(result["resultType"], "input_required");
+        assert_eq!(result["content"][0]["text"], "confirmed: true");
+        client.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_not_an_object_is_invalid_params() {
+        let client = connect(&server("s")).await;
+        let mut malformed = params("ask", json!({}));
+        malformed.input_responses = Some(InputResponses::from([("confirm".to_owned(), json!(1))]));
+
+        let error = call(&client, malformed).await.unwrap_err();
+
+        assert!(
+            matches!(&error, ServiceError::McpError(e) if e.code == ErrorCode::INVALID_PARAMS && e.message == "the input response confirm is not an object"),
+            "{error:?}"
+        );
+        client.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_answer_from_an_earlier_round_cannot_be_replaced() {
+        let two = Tool::new("two", |ctx: Context, _: Args| async move {
+            let first = ctx.elicit::<Confirm>("first", "First?")?;
+            ctx.elicit::<Confirm>("second", "Second?")?;
+            Ok::<_, ToolError>(format!("{first:?}"))
+        });
+        let mcp = FastMCP::new("s").request_state_key(KEY).tool(two);
+        let client = connect(&mcp).await;
+        let mut first = params("two", json!({}));
+        first.input_responses = Some(InputResponses::from([(
+            "first".to_owned(),
+            json!({ "action": "decline" }),
+        )]));
+        let asked = call(&client, first).await.unwrap();
+        let mut second = params("two", json!({}));
+        second.request_state = Some(asked["requestState"].as_str().unwrap().to_owned());
+        second.input_responses = Some(InputResponses::from([
+            ("first".to_owned(), accepted()),
+            ("second".to_owned(), accepted()),
+        ]));
+
+        let result = call(&client, second).await.unwrap();
+
+        assert_eq!(result["content"][0]["text"], "Decline");
         client.close().await.unwrap();
     }
 

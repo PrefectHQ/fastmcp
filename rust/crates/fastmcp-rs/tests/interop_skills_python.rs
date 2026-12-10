@@ -77,8 +77,8 @@ async fn the_rust_client_reads_python_skills_across_pages() {
         .unwrap();
     client.close().await.unwrap();
 
-    let mut uris: Vec<&str> = listed.iter().map(|skill| skill.uri.as_str()).collect();
-    uris.sort_unstable();
+    // Both ports sort skills/list by URI, so the order is compared as well.
+    let uris: Vec<&str> = listed.iter().map(|skill| skill.uri.as_str()).collect();
     let files = read.files().iter().map(|(p, d)| (p.as_str(), d.as_slice()));
     assert_eq!((uris, encoded(files)), (LISTED.to_vec(), encoded(FILES)));
 }
@@ -122,8 +122,7 @@ async fn python<T: serde::de::DeserializeOwned>(args: &[&str]) -> T {
 #[tokio::test]
 #[ignore = "needs uv and network access; run with `just interop`"]
 async fn the_python_client_lists_rust_skills_across_pages() {
-    let mut listed: Vec<String> = python(&["list"]).await;
-    listed.sort_unstable();
+    let listed: Vec<String> = python(&["list"]).await;
 
     assert_eq!(listed, LISTED);
 }

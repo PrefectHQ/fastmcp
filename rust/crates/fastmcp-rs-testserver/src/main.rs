@@ -8,7 +8,11 @@
 //! carries nothing, it returns when the test closes standard input.
 
 use fastmcp::{
-    Error, FastMCP, tool, tools,
+    Error, FastMCP, prompt, prompts,
+    prompts::Message,
+    resource, resources,
+    skills::Skill,
+    tool, tools,
     transport::{Settings, Transport},
 };
 use tokio::io::AsyncReadExt;
@@ -25,10 +29,31 @@ fn echo(text: String) -> String {
     text
 }
 
-fn server() -> FastMCP {
-    FastMCP::new("testserver")
+/// The region the server runs in.
+#[resource("config://region")]
+fn region() -> String {
+    "eu-west".to_owned()
+}
+
+/// Greet someone by name.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "prompt arguments are owned values"
+)]
+#[prompt]
+fn greet(name: String) -> Vec<Message> {
+    vec![Message::user(format!("Say hello to {name}."))]
+}
+
+fn server() -> Result<FastMCP, Error> {
+    let review = Skill::new("review", "Review a pull request.", "Read the diff first.\n")?
+        .file("checklist.md", "- Tests pass\n")?;
+    Ok(FastMCP::new("testserver")
         .request_state_key("the testserver's request-state key, 32 bytes or more")
         .tools(tools![add, echo])
+        .resources(resources![region])
+        .prompts(prompts![greet])
+        .skill(review))
 }
 
 /// Reads standard input until the test closes it.
@@ -43,7 +68,7 @@ async fn main() -> Result<(), Error> {
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .init();
-    let mcp = server();
+    let mcp = server()?;
     match Settings::from_env()?.transport {
         Transport::Http => tokio::select! {
             served = mcp.run() => served,

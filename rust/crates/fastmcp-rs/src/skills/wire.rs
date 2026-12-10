@@ -25,9 +25,10 @@ fn quote(text: &str) -> String {
 }
 
 /// Decodes `%XX` escapes as Python's `urllib.parse.unquote` does: an escape
-/// that is not two hex digits stays as written, and bytes that are not UTF-8
-/// become U+FFFD.
-pub(crate) fn unquote(text: &str) -> String {
+/// that is not two hex digits stays as written.  Decoded bytes that are not
+/// UTF-8 give `None`, where Python makes them U+FFFD, because two such URIs
+/// would otherwise name the same path.
+pub(crate) fn unquote(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -43,7 +44,7 @@ pub(crate) fn unquote(text: &str) -> String {
             index += 1;
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8(out).ok()
 }
 
 /// The MIME type the Python port gives a skill file, from its extension, or
@@ -178,13 +179,13 @@ mod tests {
     }
 
     #[rstest]
-    #[case::escapes("a%20b%2Bc", "a b+c")]
-    #[case::lowercase_hex("%c3%a9", "é")]
-    #[case::not_hex("100%zz", "100%zz")]
-    #[case::short("a%2", "a%2")]
-    #[case::not_utf8("%ff", "\u{fffd}")]
-    fn unquote_decodes_as_python_does(#[case] text: &str, #[case] decoded: &str) {
-        assert_eq!(unquote(text), decoded);
+    #[case::escapes("a%20b%2Bc", Some("a b+c"))]
+    #[case::lowercase_hex("%c3%a9", Some("é"))]
+    #[case::not_hex("100%zz", Some("100%zz"))]
+    #[case::short("a%2", Some("a%2"))]
+    #[case::not_utf8("%ff", None)]
+    fn unquote_decodes_as_python_does(#[case] text: &str, #[case] decoded: Option<&str>) {
+        assert_eq!(unquote(text).as_deref(), decoded);
     }
 
     #[rstest]

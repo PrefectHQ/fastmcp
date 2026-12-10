@@ -30,6 +30,27 @@ async fn a_client_calls_tools_over_stdio() {
 }
 
 #[tokio::test]
+async fn a_client_reads_a_resource_a_prompt_and_a_skill_over_stdio() {
+    let client = Client::connect(testserver()).await.unwrap();
+
+    let region = client.read_resource("config://region").await;
+    let greeting = client.get_prompt("greet", json!({"name": "Ada"})).await;
+    let nameless = client.get_prompt("greet", json!({})).await;
+    let review = client.read_skill("skill://review/SKILL.md").await;
+    client.close().await.unwrap();
+
+    let region = serde_json::to_value(region.unwrap().contents).unwrap();
+    let greeting = serde_json::to_value(greeting.unwrap()).unwrap();
+    assert_eq!(region[0]["text"], "eu-west");
+    assert_eq!(
+        greeting["messages"][0]["content"]["text"],
+        "Say hello to Ada."
+    );
+    assert_eq!(review.unwrap().files()["checklist.md"], b"- Tests pass\n");
+    assert!(nameless.is_err());
+}
+
+#[tokio::test]
 async fn a_command_that_does_not_exist_is_a_spawn_error() {
     let command = Command::new("fastmcp-rs-testserver-that-does-not-exist");
 

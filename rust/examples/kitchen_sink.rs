@@ -282,7 +282,7 @@ mod tests {
             .map(|skill| skill.name().to_owned())
             .collect();
 
-        assert_eq!(names, ["issue-triage", "fastmcp-server"]);
+        assert_eq!(names, ["fastmcp-server", "issue-triage"]);
         Ok(client.close().await?)
     }
 }

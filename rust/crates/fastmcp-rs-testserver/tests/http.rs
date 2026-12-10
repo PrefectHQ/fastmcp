@@ -68,6 +68,29 @@ async fn a_client_calls_a_tool_over_http_and_the_server_exits_cleanly() {
 }
 
 #[tokio::test]
+async fn a_client_reads_a_resource_a_prompt_and_a_skill_over_http() {
+    let (mut child, url) = start().await;
+
+    let client = Client::connect(url.as_str()).await.unwrap();
+    let region = client.read_resource("config://region").await;
+    let greeting = client.get_prompt("greet", json!({"name": "Ada"})).await;
+    let review = client.read_skill("skill://review/SKILL.md").await;
+    client.close().await.unwrap();
+    drop(child.stdin.take());
+    let status = child.wait().await.unwrap();
+
+    let region = serde_json::to_value(region.unwrap().contents).unwrap();
+    let greeting = serde_json::to_value(greeting.unwrap()).unwrap();
+    assert_eq!(region[0]["text"], "eu-west");
+    assert_eq!(
+        greeting["messages"][0]["content"]["text"],
+        "Say hello to Ada."
+    );
+    assert_eq!(review.unwrap().files()["checklist.md"], b"- Tests pass\n");
+    assert!(status.success(), "{status}");
+}
+
+#[tokio::test]
 async fn a_string_that_is_not_an_http_url_is_an_unsupported_target() {
     let error = Client::connect("stdio://server").await.unwrap_err();
 

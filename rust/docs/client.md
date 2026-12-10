@@ -23,7 +23,7 @@ client reaches the server:
 | Target | Where the server runs | Feature |
 | --- | --- | --- |
 | `&FastMCP` | In the same process, in memory. | `client` (on by default) |
-| `tokio::process::Command` | In a program that the client starts and speaks to over its standard input and output. | `client` (on by default) |
+| `tokio::process::Command` or `std::process::Command` | In a program that the client starts and speaks to over its standard input and output. | `client` (on by default) |
 | `&str` or `String` | At a Streamable HTTP endpoint, such as `http://127.0.0.1:8000/mcp`. | `http-client` (opt in) |
 
 In memory is the quickest way to reach a server you built in the same
@@ -44,8 +44,49 @@ async fn main() {
 }
 ```
 
-`server_info` returns the server's name and version, and `instructions`
-returns its instructions, both from the `server/discover` result.
+`server_info` returns the server's name and version, `instructions`
+returns its instructions, and `server_capabilities` returns what it
+declared it serves, such as tools or the skills extension, all from the
+`server/discover` result.
+
+### Timeouts
+
+By default a request waits as long as the server takes. `ClientBuilder`
+sets two limits, and a request or connection that goes past one fails with
+`ClientError::Timeout`:
+
+- `timeout(limit)` applies to each request, such as `call_tool`.
+- `init_timeout(limit)` applies to `connect`, which includes starting a
+  program and its first answer.
+
+```rust
+use std::time::Duration;
+
+use fastmcp::{Context, FastMCP, client::{Client, ClientError}, tool, tools};
+use serde_json::json;
+
+/// Wait until the client gives up.
+#[tool]
+async fn stall(ctx: Context) {
+    ctx.cancelled().await;
+}
+
+#[tokio::main]
+async fn main() {
+    let server = FastMCP::new("slow").tools(tools![stall]);
+    let client = Client::builder()
+        .init_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_millis(100))
+        .connect(&server)
+        .await
+        .unwrap();
+
+    let error = client.call_tool("stall", json!({})).await.unwrap_err();
+
+    assert!(matches!(error, ClientError::Timeout(_)));
+    client.close().await.unwrap();
+}
+```
 
 ### Over HTTP
 
@@ -88,10 +129,13 @@ async fn main() {
 
 ### A program over stdio
 
-A `tokio::process::Command` target starts the program and speaks MCP over
-its standard input and output. Its standard error goes to your program's
-standard error. Building a `Command` needs tokio's `process` feature in your
-own `Cargo.toml`:
+A `tokio::process::Command` or `std::process::Command` target starts the
+program and speaks MCP over its standard input and output. Its standard
+error goes to your program's standard error unless
+`ClientBuilder::stderr` names another place, such as `Stdio::null()` or a
+`std::fs::File`; the command's own standard error setting is replaced.
+Building a tokio `Command` needs tokio's `process` feature in your own
+`Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -116,9 +160,29 @@ async fn main() -> Result<(), fastmcp::client::ClientError> {
 ```
 
 `client.close()` closes the program's standard input and waits for it to
-exit. Dropping the client without closing it kills the program instead. A
-program that cannot be started is `ClientError::Spawn`, with the
-`std::io::Error` from the operating system.
+exit. Dropping the client without closing it kills the program instead,
+even when the tokio runtime shuts down first. A program that cannot be
+started is `ClientError::Spawn`, with the `std::io::Error` from the
+operating system:
+
+```rust
+use std::process::{Command, Stdio};
+
+use fastmcp::client::{Client, ClientError};
+
+#[tokio::main]
+async fn main() {
+    let command = Command::new("/no/such/server");
+
+    let error = Client::builder()
+        .stderr(Stdio::null())
+        .connect(command)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, ClientError::Spawn(_)));
+}
+```
 
 ### The protocol version
 
@@ -390,9 +454,10 @@ asks for messages at every level on each request; a client without one
 gets none. The client sends a progress token with each tool call, so a
 tool's progress reaches the `on_progress` callback.
 
-The callbacks run as notifications arrive, so one can run after the call
-that caused it returns. This example passes them through a channel and
-waits for them:
+rmcp runs each callback on a new task as its notification arrives, so one
+can run after the call that caused it returns, and two notifications can
+reach their callbacks in either order. This example passes them through a
+channel and waits for them:
 
 ```rust
 use fastmcp::{Context, FastMCP, client::Client, tool, tools};
@@ -453,6 +518,7 @@ Every client method returns `Result<_, ClientError>`:
 | `UnsupportedTarget` | A string target is not an `http(s)://` URL. |
 | `Spawn` | The program of a `Command` target could not be started. |
 | `Skill` | A skill read from the server is not valid. |
+| `Timeout` | The server did not answer within the `timeout` or `init_timeout` the builder set. |
 
 `ClientError` is `#[non_exhaustive]`, so a `match` on it needs a `_` arm.
 

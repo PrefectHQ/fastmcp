@@ -6,7 +6,7 @@ pub(crate) mod logs;
 pub(crate) mod pagination;
 pub(crate) mod state;
 
-use std::{sync::Arc, time::Duration};
+use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
 use rmcp::{ServiceExt, transport::IntoTransport};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -52,7 +52,7 @@ pub(crate) struct ServerInner {
 #[derive(Clone)]
 pub(crate) struct Options {
     pub(crate) mask_error_details: bool,
-    pub(crate) list_page_size: Option<usize>,
+    pub(crate) list_page_size: Option<NonZeroUsize>,
     pub(crate) cache: Option<(Duration, protocol::CacheScope)>,
     pub(crate) request_state_keys: Option<(Vec<u8>, Vec<Vec<u8>>)>,
     pub(crate) request_state_ttl: Duration,
@@ -130,10 +130,11 @@ impl FastMCP {
         self
     }
 
-    /// Splits list results into pages of this many items.
+    /// Splits list results into pages of this many items.  A size of 0
+    /// turns paging off, so that every list is one page.
     #[must_use]
     pub fn list_page_size(mut self, size: usize) -> Self {
-        self.inner.options.list_page_size = Some(size);
+        self.inner.options.list_page_size = NonZeroUsize::new(size);
         self
     }
 
@@ -194,9 +195,11 @@ impl FastMCP {
             tracing::warn!("{RANDOM_KEY_WARNING}");
         }
         let keys = configured.unwrap_or_else(random_keys);
+        handler::warn_shadowed(&self.inner);
         Ok(Frozen {
             inner: Arc::new(self.inner.clone()),
             codec: Arc::new(codec(keys)?),
+            info: Arc::new(handler::server_config(&self.inner)),
         })
     }
 
@@ -243,6 +246,7 @@ fn random_keys() -> (Vec<u8>, Vec<Vec<u8>>) {
 pub(crate) struct Frozen {
     pub(crate) inner: Arc<ServerInner>,
     pub(crate) codec: Arc<Codec>,
+    pub(crate) info: Arc<rmcp::model::ServerConfig>,
 }
 
 impl Frozen {
@@ -269,9 +273,87 @@ fn serve_error(error: impl std::error::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{sync::Arc, time::Duration};
+
+    use schemars::JsonSchema;
+    use serde::Deserialize;
+    use serde_json::json;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt, duplex},
+        sync::{Notify, mpsc},
+    };
 
     use super::{FastMCP, RANDOM_KEY_WARNING, logs::Logs, random_keys};
+    use crate::{Context, tools::Tool};
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Empty {}
+
+    #[tokio::test]
+    async fn a_request_followed_by_the_end_of_input_still_gets_its_reply() {
+        let (started, mut waiting) = mpsc::unbounded_channel();
+        let release = Arc::new(Notify::new());
+        let held = Arc::clone(&release);
+        let wait = Tool::new("wait", move |_: Context, _: Empty| {
+            let (started, held) = (started.clone(), Arc::clone(&held));
+            async move {
+                started.send(()).unwrap();
+                held.notified().await;
+                "done"
+            }
+        });
+        let (mut input, server_input) = duplex(4096);
+        let (server_output, mut output) = duplex(4096);
+        let serving = tokio::spawn(async move {
+            FastMCP::new("s")
+                .tool(wait)
+                .serve_io(server_input, server_output)
+                .await
+        });
+        let meta = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+            "io.modelcontextprotocol/clientCapabilities": {},
+        });
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": "wait", "arguments": {}, "_meta": meta},
+        });
+
+        input
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        waiting.recv().await.unwrap();
+        drop(input);
+        release.notify_one();
+        let mut written = String::new();
+        output.read_to_string(&mut written).await.unwrap();
+
+        assert!(serving.await.unwrap().is_ok());
+        assert!(written.contains(r#""id":7"#), "{written}");
+        assert!(written.contains("done"), "{written}");
+    }
+
+    #[rstest::rstest]
+    #[case::zero_is_one_page(0, 3)]
+    #[case::paged(2, 3)]
+    #[tokio::test]
+    async fn every_page_size_lists_every_tool(#[case] size: usize, #[case] expected: usize) {
+        let tool = |name: &str| Tool::new(name, |_: Context, _: Empty| async {});
+        let mcp = FastMCP::new("s")
+            .tools([tool("a"), tool("b"), tool("c")])
+            .list_page_size(size);
+        let client = crate::client::Client::connect(&mcp).await.unwrap();
+
+        let listed = client.list_tools().await;
+        let called = client.call_tool("a", json!({})).await;
+        client.close().await.unwrap();
+
+        assert_eq!((listed.unwrap().len(), called.is_ok()), (expected, true));
+    }
 
     #[test]
     fn freezing_for_http_with_a_random_key_warns() {

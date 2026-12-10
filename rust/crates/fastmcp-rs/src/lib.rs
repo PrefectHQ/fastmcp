@@ -100,7 +100,7 @@ mod doc_examples;
 #[cfg(doctest)]
 mod skill_examples;
 
-pub use context::Context;
+pub use context::{Context, LogLevel};
 pub use error::{Error, ProtocolError};
 #[cfg(feature = "macros")]
 pub use fastmcp_rs_macros::{prompt, resource, tool};

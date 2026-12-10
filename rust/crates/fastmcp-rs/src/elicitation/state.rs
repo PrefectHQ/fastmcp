@@ -6,10 +6,7 @@
 //! binds it to the server, the method, the component, and the arguments it
 //! was sealed for.  A value that fails any check opens as nothing.
 
-use std::{
-    collections::BTreeSet,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rmcp::model::{RequestStateCodec, RequestStateError, SealOptions};
@@ -38,9 +35,6 @@ pub(crate) struct Codec(RequestStateCodec);
 pub(crate) struct Envelope {
     /// When the envelope stops opening, in Unix milliseconds.
     pub(crate) expires: u64,
-    /// The input-request keys the server sent with this envelope.  Only
-    /// responses under these keys are read on the next round.
-    pub(crate) asked: BTreeSet<String>,
     /// The verified answers from every earlier round, because a client sends
     /// only the answers to the latest round's requests.
     pub(crate) answers: InputResponses,
@@ -48,14 +42,16 @@ pub(crate) struct Envelope {
     pub(crate) state: Option<Value>,
 }
 
-/// The key from `FASTMCP_REQUEST_STATE_KEY`, when it is set.
+/// The key from `FASTMCP_REQUEST_STATE_KEY`, when it is set and not empty.
 pub(crate) fn key_from_env() -> Option<Vec<u8>> {
     key_from(|name| std::env::var(name).ok())
 }
 
-/// The key from the variable `lookup` finds, read as UTF-8 bytes.
+/// The key from the variable `lookup` finds, read as UTF-8 bytes.  An
+/// empty variable counts as unset, as every other `FASTMCP_*` variable does.
 fn key_from(lookup: impl Fn(&str) -> Option<String>) -> Option<Vec<u8>> {
-    lookup(KEY_VARIABLE).map(String::into_bytes)
+    let key = lookup(KEY_VARIABLE).filter(|value| !value.is_empty());
+    key.map(String::into_bytes)
 }
 
 /// A codec for the current key and the previous keys it still opens.
@@ -118,7 +114,7 @@ mod tests {
     }
 
     fn envelope(expires: u64) -> serde_json::Value {
-        json!({ "expires": expires, "asked": ["a"], "answers": {}, "state": 7 })
+        json!({ "expires": expires, "answers": {}, "state": 7 })
     }
 
     #[test]
@@ -132,6 +128,11 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_variable_counts_as_unset() {
+        assert_eq!(key_from(|_| Some(String::new())), None);
+    }
+
+    #[test]
     fn a_sealed_envelope_opens_with_the_same_binding() {
         let codec = sealing(KEY, &[]);
 
@@ -141,7 +142,6 @@ mod tests {
             opened,
             Some(Envelope {
                 expires: u64::MAX,
-                asked: ["a".to_owned()].into(),
                 answers: [].into(),
                 state: Some(json!(7)),
             })

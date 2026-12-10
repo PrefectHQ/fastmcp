@@ -18,10 +18,6 @@ use crate::{
 /// What `elicit` returns outside a tool.
 const TOOLS_ONLY: &str = "elicitation is only available in tools";
 
-/// What `elicit` returns when the client cannot answer.
-const NO_CAPABILITY: &str =
-    "the client did not declare the elicitation capability, so the tool cannot ask it for input";
-
 /// The client's answer to [`Context::elicit`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Elicitation<T> {
@@ -51,16 +47,17 @@ impl Context {
     /// # Errors
     ///
     /// Returns the error that ends the round when the client has not
-    /// answered yet.  Returns a tool error when the client did not declare
-    /// the elicitation capability, when the answer does not match `T`, when
-    /// `T` is not a form, and when the handler is not a tool's.
+    /// answered yet; when the client did not declare the elicitation
+    /// capability, that error fails the call with JSON-RPC error -32021
+    /// instead.  Returns a tool error when the answer does not match `T`,
+    /// when `T` is not a form, and when the handler is not a tool's.
     pub fn elicit<T: DeserializeOwned + JsonSchema>(
         &self,
         key: &str,
         message: impl Into<String>,
     ) -> Result<Elicitation<T>, ToolError> {
         let Some(answer) = self.elicitation_answer(key)? else {
-            return Err(self.request_input(
+            return Err(request_input(
                 key,
                 message.into(),
                 ElicitationSchema::from_type::<T>()?,
@@ -112,23 +109,17 @@ impl Context {
         };
         Ok(Some(serde_json::from_value(answer).map_err(mismatched)?))
     }
+}
 
-    /// The error that ends the round by asking the client `key`.
-    fn request_input(&self, key: &str, message: String, schema: ElicitationSchema) -> ToolError {
-        let capabilities = self.client_capabilities().unwrap_or_default();
-        if capabilities.elicitation.is_none() {
-            return ToolError::new(NO_CAPABILITY);
-        }
-        let params = ElicitRequestParams::FormElicitationParams {
-            meta: None,
-            message,
-            requested_schema: schema,
-        };
-        let request = InputRequest::Elicitation(ElicitRequest::new(params));
-        ToolError::input_required(InputRequired {
-            requests: [(key.to_owned(), request)].into(),
-        })
-    }
+/// The error that ends the round by asking the client `key`.
+fn request_input(key: &str, message: String, schema: ElicitationSchema) -> ToolError {
+    let params = ElicitRequestParams::FormElicitationParams {
+        meta: None,
+        message,
+        requested_schema: schema,
+    };
+    let request = InputRequest::Elicitation(ElicitRequest::new(params));
+    ToolError::input_required(InputRequired::new([(key.to_owned(), request)]))
 }
 
 /// The form a client accepted, as `T`.  An accepted answer with no content
