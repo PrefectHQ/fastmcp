@@ -245,7 +245,7 @@ def test_day_record_adds_this_runs_moves_to_the_days(monkeypatch):
     )
     moved = {"ready": {"in": 1, "out": 0}, "gate": {"in": 0, "out": 1}}
     feed.put_day("https://pds", "did:plc:x", "t", {"day": "2026-11-22"}, moved)
-    assert bodies[0]["rkey"] == "2026-11-22"
+    assert bodies[0]["rkey"] == "prefecthq.fastmcp:2026-11-22"
     assert bodies[0]["swapRecord"] == "c1"
     assert bodies[0]["record"]["flow"] == {
         "issues": {"in": 0, "out": 0},
@@ -336,3 +336,100 @@ def test_pr_events_carry_size_reviewer_assignee_and_draft():
     assert (event["kind"], event["assignee"]) == ("assigned", "nate")
     drafted = {"action": "converted_to_draft", "pull_request": pull, "sender": sender}
     assert feed.to_event("pull_request_target", drafted, NOW)["kind"] == "drafted"
+
+
+LEXICONS = Path(__file__).parents[1] / "scripts" / "lexicons"
+
+
+def lexicon(nsid: str) -> dict:
+    path = LEXICONS.joinpath(*nsid.split(".")).with_suffix(".json")
+    doc = json.loads(path.read_text())
+    assert doc["id"] == nsid
+    return doc["defs"]["main"]["record"]
+
+
+def assert_fits(record: dict) -> None:
+    """The record's $type has a lexicon, and the record stays inside it."""
+    schema = lexicon(record["$type"])
+    assert set(schema["required"]) <= set(record)
+    assert set(record) - {"$type"} <= set(schema["properties"])
+    assert record["repo"] == feed.REPO
+
+
+def test_floor_records_fit_their_lexicons():
+    sender = {"login": "jane", "type": "User"}
+    pull = {"number": 7, "title": "fix", "html_url": "u", "body": "fixes #3"}
+    events = [
+        ("pull_request", {"action": "opened", "pull_request": pull, "sender": sender}),
+        ("issues", {"action": "labeled", "issue": pull, "label": {"name": "bug"}}),
+        (
+            "issue_comment",
+            {"action": "created", "issue": pull, "comment": {"body": "hi"}},
+        ),
+        (
+            "pull_request_review",
+            {"pull_request": pull, "review": {"body": "ok", "state": "APPROVED"}},
+        ),
+        ("release", {"action": "published", "release": {"tag_name": "v1"}}),
+    ]
+    for name, payload in events:
+        assert_fits(feed.to_event(name, {**payload, "sender": sender}, NOW))
+    run = {
+        "id": 123,
+        "head_branch": "main",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "name": "Tests",
+        "updated_at": "2026-11-23T07:09:00Z",
+    }
+    assert_fits(feed.to_ci({"workflow_run": run})[1])
+    flow_run = {
+        "event": "prefect.flow-run.Running",
+        "occurred": "2026-11-23T07:35:20+00:00",
+        "id": "0b6a8d2e-1111-4222-8333-444455556666",
+        "flow": "fastmcp-triage-intake",
+        "created": "2026-11-23T07:35:12+00:00",
+    }
+    assert_fits(feed.to_run(flow_run)[1])
+    stage = {
+        "event": "fastmcp.triage.stage",
+        "id": "1c2d3e4f-1111-4222-8333-444455556666",
+        "occurred": "2026-11-24T06:00:00+00:00",
+        "payload": {"number": 1, "stage": "verify", "outcome": "fixed"},
+    }
+    assert_fits(feed.to_stage(stage)[1])
+
+
+def test_every_lexicon_is_named_for_its_path():
+    for path in LEXICONS.rglob("*.json"):
+        doc = json.loads(path.read_text())
+        assert path.relative_to(LEXICONS).with_suffix("").parts == tuple(
+            doc["id"].split(".")
+        )
+        assert doc["id"].startswith(
+            ("io.prefect.triage.floor.", "io.prefect.triage.work.")
+        )
+
+
+def test_slim_keeps_assignees_and_the_issues_a_pr_closes():
+    base = {
+        "number": 9,
+        "user": {"login": "jane", "type": "User"},
+        "labels": [],
+        "assignees": [{"login": "kim"}],
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T00:00:00Z",
+    }
+    pr = feed.slim(
+        base
+        | {
+            "pull_request": {},
+            "body": "Fixes #12, closes PrefectHQ/fastmcp#13 and "
+            "resolves https://github.com/PrefectHQ/fastmcp/issues/14; see #15",
+        }
+    )
+    assert pr["asg"] == ["kim"]
+    assert pr["links"] == [12, 13, 14]
+    issue = feed.slim(base | {"body": "fixes #12"})
+    assert issue["links"] == []

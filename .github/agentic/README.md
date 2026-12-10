@@ -6,6 +6,32 @@ project (Prefect is not a FastMCP dependency). Cloud workers fetch an immutable
 
 ## What runs
 
+| Job | Starts on | Uses a model | Writes to GitHub |
+|---|---|---|---|
+| `cloud-triage-intake` and `cloud-stack-batch` | an issue or ready PR event from someone without write access | yes (assess, reproduce, triage review) | area and `needs:triage` labels, review-app comments |
+| `cloud-pr-review` | each new head of a ready maintainer PR | yes | a comment-only review naming the head it judged |
+| `cloud-triage-follow-through` | hourly | no | nothing; it restarts intake and reviews that were dropped |
+| `cloud-triage-health` | hourly | no | nothing; Slack on weekdays |
+| `cloud-triage-digest` | 8am Chicago, plus a check every three hours | yes | nothing; Slack |
+| `cloud-triage-audit` | 7am Chicago | yes | nothing; Slack |
+| `cloud-triage-sweep` | Mondays, and daily for closes | no | closes items a maintainer labeled `sweep:close` |
+| `cloud-triage-memory-sync` | every 30 minutes | no | nothing; the search index |
+
+The GitHub Actions side is separate: the issue-link gate (`require-issue-link.yml`) closes
+outside PRs without an assigned issue and reopens them on assignment, the type labelers label
+new items, `approve-contributor-ci.yml` approves fork CI that doesn't touch `.github/`, and
+`triage-floor-feed.yml` publishes the floor.
+
+### Where every open item stands
+
+`scripts/triage_floor_queue.py` puts every open issue and PR in exactly one group that says who
+acts next, and the triage floor shows those groups with how long each item has waited. That list
+is the state of triage; the jobs above exist to move items out of it. Groups owned by triage are
+drained without a person: `repair` and `not-assessed` by follow-through re-running intake, `lost`
+(no record at all) by follow-through's backfill, and `pr-unreviewed` by follow-through starting
+the reviewer. Groups owned by a maintainer or contributor wait on that person, and the health
+check and digest say which have waited too long.
+
 Two event automations (`fastmcp-triage-on-github-issue` and `-pr`) start
 `cloud-triage-intake` when an issue changes or a ready PR that references an issue
 changes. Intake collects bounded GitHub evidence and hands a batch to
@@ -31,7 +57,10 @@ at every open issue labeled `needs:triage` and every open issue an outside PR sa
 fixes. When one has changed since triage last saw it (`fastmcp-triage-handled-<n>`, written
 by every intake), or triage never saw it, or its last run failed on older code, it starts
 the same intake an issue event would, with the issue automation's pinned parameters, at
-most three per pass, changes after a hand-off before issues it has never seen. It waits while an intake for the issue is still running and stops
+most three per pass, changes after a hand-off before issues it has never seen. The same pass
+starts `cloud-pr-review` on any ready PR head, a contributor's included, that has gone an hour
+without a review (a dropped event, a failed run, or a PR the issue-link gate reopened), two tries
+per head. It waits while an intake for the issue is still running and stops
 after three runs on the same revision; those failures already raised the intake alert. A person removing `needs:triage` clears the hand-off: triage keeps
 recording the issue's next step but never puts the label back.
 
@@ -46,10 +75,20 @@ last day, every automated write a person undid since, and every open item whose 
 running, and the `audit` agent judges each against the issue itself. Its report goes to Slack;
 it writes nothing to GitHub. The plan comes from `fastmcp_triage_config.audit`.
 
+`cloud-triage-health` (`flows/agentic_health.py`, hourly, no model) checks that nothing has
+silently stopped or dropped out of view: every scheduled job ran, no triage run failed or ended
+degraded, the issue-link gate and labelers started, every recent outside issue is labeled
+`needs:triage` or has a triage record, every hand-off has a usable next step, and no outside PR
+waits on a maintainer to approve its CI. The list is saved as the `fastmcp-triage-health`
+artifact each hour for the weekday triage check to work from. Slack hears about each new
+problem once, by name, on weekdays 8 to 5 Chicago time (night finds wait for the morning);
+cleared problems aren't posted.
+
 `cloud-pr-review` (`flows/agentic_pr_review.py`) adversarially reviews each ready maintainer PR
-at its current head, which intake skips, and posts a comment-only review from the reviewer App
+into `main` or a `release/` branch at its current head, which intake skips, and posts a comment-only review from the reviewer App
 whose marker names the head and base it judged. Contributor PRs keep their review from the issue
-lane. The reviewer's skills load from the PR's base, so a PR can't change what judges it. The
+lane. The reviewer's skills load from the PR's base (from `main` for a backport), so a PR can't
+change what judges it. The
 `fastmcp-pr-review-on-github-pr` automation starts it; the plan and App come from
 `fastmcp_triage_config.pr_review`.
 
@@ -64,7 +103,7 @@ Agents claim work through the triage MCP server (`memory_server.py`, on Horizon)
 sessions and triage runs don't step on each other: `claim_work` takes `issue:<n>`, `pr:<n>` or a
 deploy name and either refuses with who holds it or grants a fenced 30-minute lease and the item's
 context; `report_progress` renews it; `release_work` ends it with `pr`, `handed_back` (with a
-reason) or `abandoned`. Claims are public atproto records on prefect.io (`flows/agentic_work.py`),
+reason) or `abandoned`. Claims are public atproto records on fastmcp-triage.prefect.io (`flows/agentic_work.py`),
 the triage floor draws them, and the `work.activity` MCP event serves the log where fastmcp has the
 events extension. With `work.mode` "on", the stack controller claims each item the same way and
 skips items someone else holds. The server needs `WORK_ATPROTO_PASSWORD`; without it the tools
@@ -74,8 +113,9 @@ The Prefect Variable `fastmcp_triage_config` holds `github_writes` ("off", "dry_
 or per feature: `{"labels": "on", "sweep": "dry_run"}`; default "dry_run"), the sweep
 thresholds under `sweep`, `memory` (`{"mode": "on"}`; default off), and `work` (claims, `{"mode": "on"}`; default off). All are read on every run, so changing them needs no deploy.
 Writes go out as the triage GitHub App, which needs Issues: write. Under `burst`, `max_items` (default 5) and
-`window_hours` (default 24) pause triage for anyone who opens more issues and PRs than that in
-the window; Slack gets one line when they cross it.
+`window_hours` (default 24) slow triage down for anyone who opens more issues and PRs than that
+in the window: their issues get `needs:triage` without an assessment, the hourly follow-through
+pass triages them a few at a time, and Slack gets one line when they cross the limit.
 
 Intake skips events sent by anyone with write access to the repository, so
 maintainers' own edits and their agents' activity don't start triage. If the
@@ -132,25 +172,15 @@ Identical verification specs reuse the retained execution.
 
 ## Public review delivery
 
-Every selected contribution still needs fresh head/baseline verification and independent
-review. Public feedback carries an explicit `no_findings`, `findings` or `inconclusive`
-outcome and stable finding identities. Under the existing per-PR claim, delivery compares
-the latest review from the configured bot with that fresh outcome, only when intact. Equivalent
-feedback is retained as `unchanged_feedback` in `review_delivery.skipped`, with the newly
-verified revisions and a separate `previous_review` receipt at its original revisions;
-it is never counted as a newly published or current-revision GitHub review. Suppression
-still runs the evidence freshness guard. Added, resolved or materially changed findings
-produce new feedback, including changes at the same code revision. Finding ids must be
-reused for the same defect and changed when impact or the required correction changes;
-severity changes are also significant. Wording and verification transcripts are not
-feedback identities. The body hash only detects edits to previously published feedback.
-
-Legacy reviews and older pinned plans lack semantic identities and cannot authorize
-suppression; they may produce one initial structured review after deployment. Edited,
-dismissed or inconclusive reviews also cannot authorize suppression. Accepted POSTs with
-lost responses still reconcile by exact revision and body. The stored plan schema and
-objective are updated together here; publishing the plan and deploying the new source
-remain separate steps. No live workflow changes follow from this patch.
+Every public review comes from a fresh check of the PR's current head and base, and carries an
+outcome: `no_findings`, `findings` or `inconclusive`. Each finding has a stable id that stays the
+same while the defect does and changes when its impact or the fix it needs changes. Before
+posting, delivery compares the new review with the reviewer's latest one on that PR. When nothing
+changed (same findings, same outcome), it posts nothing and records the skip with the revisions
+it checked; the earlier review stays the record. A new, fixed or changed finding, or a new
+severity, posts a new review, even on the same head. Wording doesn't count as a change. Older
+reviews without finding ids, and edited, dismissed or inconclusive reviews, never justify a skip,
+and a post whose response was lost is matched afterwards by head and body.
 
 ## Deploy
 
@@ -176,9 +206,10 @@ Workflows tooling, run `agentic_stack.sh register`, and update `source_sha` and 
 plan versions in both automations right away. If the alert template changed, re-run
 `agentic_stack.sh alerts`.
 
-The connected triage plan has no committed JSON, so the guard also refuses when
-`flows/agentic_triage_plan.py` or `flows/agentic_stack_plans.py` changed. Rebuild it
-with `uv run python -m flows.agentic_triage_plan --output triage.plan.json` (add
+The connected triage plan is committed as `workflows/fastmcp-triage.plan.json`, so
+the same guard covers it; a test keeps that file in step with
+`flows/agentic_triage_plan.py`. When it changed, rebuild it with
+`uv run python -m flows.agentic_triage_plan --output triage.plan.json` (add
 `--tier` only if the live runtime uses one), diff it against the active version of
 the `runtime.triage_plan` flow, validate, publish it to that flow, and update
 `runtime.triage_plan.version_id` in both automations.

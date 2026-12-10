@@ -7,7 +7,8 @@
 # encrypted with the app password, which PR runs from forks cannot read.
 #
 # Each event's record comes from the webhook receiver (scripts/floor_receiver).
-# This workflow writes only the snapshot of open work.
+# This workflow writes the snapshot of open work and, on its schedule, the
+# queue: which group each open item is stuck in and who acts next.
 name: Triage floor feed
 
 on:
@@ -36,10 +37,12 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-          sparse-checkout: scripts/triage_floor_feed.py
+          sparse-checkout: |
+            scripts/triage_floor_feed.py
+            scripts/triage_floor_queue.py
           sparse-checkout-cone-mode: false
       - name: Restore session
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/floor-session.enc
           key: floor-session-${{ github.run_id }}
@@ -51,6 +54,9 @@ jobs:
           ATPROTO_HANDLE: ${{ vars.TRIAGE_FLOOR_ATPROTO_HANDLE }}
           ATPROTO_PDS: ${{ vars.TRIAGE_FLOOR_ATPROTO_PDS }}
           ATPROTO_PASSWORD: ${{ secrets.TRIAGE_FLOOR_ATPROTO_PASSWORD }}
+          # Only scheduled and manual runs read triage's next-step records
+          # (scripts/triage_floor_queue.py); PR and issue events never get it.
+          PREFECT_API_KEY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && secrets.PREFECT_API_KEY || '' }}
         run: |
           if [ -z "$ATPROTO_PASSWORD" ]; then echo "no credential configured; skipping"; exit 0; fi
           enc="$RUNNER_TEMP/floor-session.enc" plain="$RUNNER_TEMP/floor-session.json"
@@ -58,13 +64,19 @@ jobs:
             openssl enc -d -aes-256-cbc -pbkdf2 -pass env:ATPROTO_PASSWORD -in "$enc" -out "$plain" 2>/dev/null || rm -f "$plain"
           fi
           python3 scripts/triage_floor_feed.py --session-file "$plain"
+          queue=0
+          if [ -n "$PREFECT_API_KEY" ]; then
+            python3 scripts/triage_floor_queue.py --session-file "$plain" || queue=$?
+          fi
           if [ -f "$plain" ]; then
             openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:ATPROTO_PASSWORD -in "$plain" -out "$enc"
             rm -f "$plain"
           fi
+          exit "$queue"
       - name: Save session
-        if: steps.publish.outputs.session-changed == 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        # runs even when the queue step failed, so a refreshed session isn't lost
+        if: always() && steps.publish.outputs.session-changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/floor-session.enc
           key: floor-session-${{ github.run_id }}-${{ github.run_attempt }}

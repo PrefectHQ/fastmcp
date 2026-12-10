@@ -179,3 +179,12 @@ def test_maintainers_come_from_write_access_not_history():
         "reporter",
         True,
     )
+
+
+def test_hours_never_returns_negative_zero():
+    import math
+
+    from flows.agentic_people import _hours
+
+    hours = _hours("2026-12-01T21:42:10Z", "2026-12-01T21:42:05Z")
+    assert hours == 0.0 and math.copysign(1, hours) == 1

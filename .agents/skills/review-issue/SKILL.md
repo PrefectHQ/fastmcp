@@ -64,7 +64,7 @@ Assignment commits us to reviewing the PR, not to merging it. A gate closure is 
 gh issue edit N --repo PrefectHQ/fastmcp --add-assignee <login>
 ```
 
-Confirm the `require-issue-link` run passes and the PR reopens, then review it and follow CI and feedback with [review-pr](../review-pr/SKILL.md). If the PR's head branch was deleted, assignment cannot reopen it; the workflow asks the author for a fresh PR.
+GitHub silently drops an assignee who has no write access and has never commented on the issue, so check that the response lists the author. If it doesn't, reopen the PR instead: that is the gate's maintainer bypass and has the same effect. Confirm the `require-issue-link` run passes and the PR reopens, then review it and follow CI and feedback with [review-pr](../review-pr/SKILL.md). If the PR's head branch was deleted, assignment cannot reopen it; the workflow asks the author for a fresh PR.
 
 **Decline:** with authorization, comment on the issue with the reason and the relevant contribution-policy section. Write the body to a file first:
 

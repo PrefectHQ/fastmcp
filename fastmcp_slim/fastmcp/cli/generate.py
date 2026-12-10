@@ -17,7 +17,7 @@ import pydantic_core
 from mcp import MCPError
 from rich.console import Console
 
-from fastmcp.cli.client import _build_client, resolve_server_spec
+from fastmcp.cli.client import _build_client, _split_file_object, resolve_server_spec
 from fastmcp.client.auth.bearer import BearerAuth
 from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.transports.base import ClientTransport
@@ -316,6 +316,8 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
     json_params: list[tuple[str, str]] = []  # (prop_name, decoder)
     seen_names: dict[str, str] = {}  # safe_name -> original prop_name
 
+    base_names = {_to_python_identifier(p) for p in properties}
+
     for prop_name, prop_schema in properties.items():
         py_type, needs_json = _schema_to_python_type(prop_schema)
         help_text = prop_schema.get("description", "")
@@ -326,12 +328,18 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
             # shadow them. Cyclopts drops the trailing underscore from the flag.
             safe_name = f"{safe_name}_"
 
-        # Check for name collisions after sanitization
-        if safe_name in seen_names:
-            raise ValueError(
-                f"Parameter name collision: '{prop_name}' and '{seen_names[safe_name]}' "
-                f"both sanitize to '{safe_name}'"
-            )
+        # Disambiguate properties that sanitize to the same Python identifier
+        # (a-b/a_b, user.name/user_name) instead of aborting the whole script.
+        # A suffix must also not shadow a *different* property's base name
+        # (a-b, a_b, a_b_2 -> a_b, a_b_3, a_b_2), or cyclopts would expect a
+        # flag spelling that SKILL.md never mentions.
+        base = safe_name
+        suffix = 2
+        while safe_name in seen_names or (
+            safe_name != base and safe_name in base_names
+        ):
+            safe_name = f"{base}_{suffix}"
+            suffix += 1
         seen_names[safe_name] = prop_name
 
         # For complex types, add schema to help text. An optional string takes
@@ -351,21 +359,19 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
             annotation = f"Annotated[{py_type}, cyclopts.Parameter({flag_arg}help={help_text!r})]"
             param_lines.append(f"    {safe_name}: {annotation},")
         else:
+            # Omitted options stay omitted so the server applies its own
+            # current default; the advertised default is shown in help only.
             default = prop_schema.get("default")
+            default_arg = ""
             if default is not None:
-                # For complex types with defaults, serialize to JSON string
-                if needs_json:
-                    default_str = pydantic_core.to_json(default, fallback=str).decode()
-                    annotation = f"Annotated[{py_type}, cyclopts.Parameter({flag_arg}help={help_text!r})]"
-                    param_lines.append(
-                        f"    {safe_name}: {annotation} = {default_str!r},"
-                    )
-                else:
-                    annotation = f"Annotated[{py_type}, cyclopts.Parameter({flag_arg}help={help_text!r})]"
-                    param_lines.append(f"    {safe_name}: {annotation} = {default!r},")
-            else:
-                annotation = f"Annotated[{py_type} | None, cyclopts.Parameter({flag_arg}help={help_text!r})]"
-                param_lines.append(f"    {safe_name}: {annotation} = None,")
+                display_default = (
+                    pydantic_core.to_json(default, fallback=str).decode()
+                    if needs_json
+                    else str(default)
+                )
+                default_arg = f"show_default=lambda _: {display_default!r}, "
+            annotation = f"Annotated[{py_type} | None, cyclopts.Parameter({flag_arg}{default_arg}help={help_text!r})]"
+            param_lines.append(f"    {safe_name}: {annotation} = None,")
 
         call_args.append(f"{prop_name!r}: {safe_name}")
 
@@ -845,9 +851,9 @@ def generate_skill_content(
     tools: list[mcp_types.Tool],
 ) -> str:
     """Generate a SKILL.md file for a generated CLI script."""
-    skill_name = (
-        server_name.replace(" ", "-").lower().replace("\\", "").replace('"', "")
-    )
+    skill_name = re.sub(r"[^a-z0-9]+", "-", server_name.lower()).strip("-")
+    # Reserve four characters for the "-cli" suffix in the 64-character limit.
+    skill_name = skill_name[:60].rstrip("-") or "server"
     safe_name = server_name.replace("\\", "").replace('"', "")
     description = f"CLI for the {safe_name} MCP server. Call tools, list resources, and get prompts."
 
@@ -1021,6 +1027,10 @@ def _derive_server_name(server_spec: str) -> str:
     if server_spec.startswith(("http://", "https://")):
         parsed = urlparse(server_spec)
         return parsed.hostname or "server"
+
+    # file.py:object — use the object name, as on any platform
+    if file_object := _split_file_object(server_spec):
+        return file_object[1]
 
     # File path — use stem
     if server_spec.endswith((".py", ".js", ".json")):

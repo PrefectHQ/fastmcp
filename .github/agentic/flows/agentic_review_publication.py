@@ -7,7 +7,7 @@ from collections.abc import Callable
 from copy import deepcopy
 
 from flows.agentic_github import REPOSITORY, GitHub
-from flows.agentic_intake import HOLD
+from flows.agentic_intake import hold_reason
 from flows.agentic_review_feedback import (
     MARKER,
     attach_feedback,
@@ -120,14 +120,11 @@ def post_review(
         pr = github.request(prefix)
         if not isinstance(pr, dict) or pr.get("head", {}).get("sha") != head:
             raise EvidenceChanged("PR head changed after review")
-        text = "\n".join(
-            [pr["title"], pr.get("body") or "", *[x["name"] for x in pr["labels"]]]
-        )
         if (
             pr["state"] != "open"
             or pr.get("merged")
             or (pr["draft"] and not allow_draft)
-            or HOLD.search(text)
+            or hold_reason({**pr, "draft": False})
         ):
             raise EvidenceChanged("PR is closed, draft or explicitly held")
         if pr["user"]["login"] == reviewer:

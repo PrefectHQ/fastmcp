@@ -1,0 +1,131 @@
+{
+  "lexicon": 1,
+  "id": "io.prefect.triage.floor.snapshot",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Every open issue and PR on a repository, rewritten whenever what is open can change. Key: the repository, lowercased, with a dot for the slash.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "repo",
+          "open",
+          "updatedAt"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "GitHub repository, owner/name."
+          },
+          "open": {
+            "type": "array",
+            "items": {
+              "type": "ref",
+              "ref": "#item"
+            }
+          },
+          "week": {
+            "type": "ref",
+            "ref": "#week"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "description": "One open issue or PR.",
+      "required": [
+        "n"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "t": {
+          "type": "string",
+          "maxGraphemes": 200,
+          "maxLength": 2000
+        },
+        "pr": {
+          "type": "boolean"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "bot": {
+          "type": "boolean"
+        },
+        "a": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000
+        },
+        "as": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "maxLength": 8
+        },
+        "asg": {
+          "type": "array",
+          "description": "Logins the item is assigned to.",
+          "items": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "maxLength": 3
+        },
+        "links": {
+          "type": "array",
+          "description": "For a PR, the issues its body closes with an auto-close keyword.",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxLength": 5
+        },
+        "created": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "updated": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    },
+    "week": {
+      "type": "object",
+      "properties": {
+        "opened": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "closed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "merged": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

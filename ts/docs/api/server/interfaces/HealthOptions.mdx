@@ -1,0 +1,55 @@
+---
+title: "HealthOptions"
+---
+
+Defined in: [server/customRoutes.ts:26](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/customRoutes.ts#L26)
+
+`RunOptions.health` object form. Presence implies enabled.
+
+## Properties
+
+### body?
+
+```ts
+body?: string;
+```
+
+Defined in: [server/customRoutes.ts:34](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/customRoutes.ts#L34)
+
+Response body, served as `text/plain`. Default: `'ok'`.
+
+***
+
+### enabled?
+
+```ts
+enabled?: boolean;
+```
+
+Defined in: [server/customRoutes.ts:28](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/customRoutes.ts#L28)
+
+Force off with `false`; the object's presence already implies `true`.
+
+***
+
+### path?
+
+```ts
+path?: string;
+```
+
+Defined in: [server/customRoutes.ts:30](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/customRoutes.ts#L30)
+
+Request path of the endpoint. Default: `/healthz`.
+
+***
+
+### status?
+
+```ts
+status?: number;
+```
+
+Defined in: [server/customRoutes.ts:32](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/customRoutes.ts#L32)
+
+Response status code. Default: `200`.

@@ -1,0 +1,53 @@
+---
+title: "CallToolOptions"
+---
+
+Defined in: [client/interfaces.ts:22](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L22)
+
+## Extends
+
+- [`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+## Properties
+
+### onProgress?
+
+```ts
+onProgress?: ProgressHandler;
+```
+
+Defined in: [client/interfaces.ts:24](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L24)
+
+Per-call progress handler, overrides the client-level handler for this call.
+
+***
+
+### signal?
+
+```ts
+signal?: AbortSignal;
+```
+
+Defined in: [client/interfaces.ts:19](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L19)
+
+AbortSignal for caller-controlled cancellation.
+
+#### Inherited from
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions).[`signal`](/api/client/interfaces/RequestOptions#signal)
+
+***
+
+### timeout?
+
+```ts
+timeout?: number;
+```
+
+Defined in: [client/interfaces.ts:17](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L17)
+
+Per-request timeout in seconds. Overrides client-level defaultOptions.
+
+#### Inherited from
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions).[`timeout`](/api/client/interfaces/RequestOptions#timeout)

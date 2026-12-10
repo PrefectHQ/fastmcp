@@ -1,0 +1,55 @@
+---
+title: "OpenAISamplingAdapter"
+---
+
+Defined in: [client/sampling/openai.ts:150](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/sampling/openai.ts#L150)
+
+Implemented by all sampling adapters.
+
+## Implements
+
+- [`SamplingAdapter`](/api/client/interfaces/SamplingAdapter)
+
+## Constructors
+
+### Constructor
+
+```ts
+new OpenAISamplingAdapter(client, options?): OpenAISamplingAdapter;
+```
+
+Defined in: [client/sampling/openai.ts:154](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/sampling/openai.ts#L154)
+
+#### Parameters
+
+##### client
+
+`OpenAI`
+
+##### options?
+
+[`SamplingAdapterOptions`](/api/client/interfaces/SamplingAdapterOptions) & \{
+  `defaultModel?`: `string`;
+\}
+
+#### Returns
+
+`OpenAISamplingAdapter`
+
+## Methods
+
+### asHandler()
+
+```ts
+asHandler(): SamplingHandler;
+```
+
+Defined in: [client/sampling/openai.ts:162](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/sampling/openai.ts#L162)
+
+#### Returns
+
+[`SamplingHandler`](/api/client/type-aliases/SamplingHandler)
+
+#### Implementation of
+
+[`SamplingAdapter`](/api/client/interfaces/SamplingAdapter).[`asHandler`](/api/client/interfaces/SamplingAdapter#ashandler)

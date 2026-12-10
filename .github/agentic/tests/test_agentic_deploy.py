@@ -173,6 +173,7 @@ def test_deploy_registers_and_repins_both_automations(stack):
         "cloud-triage-follow-through",
         "cloud-pr-review",
         "cloud-triage-audit",
+        "cloud-triage-health",
         "contributor-vouch",
     }
     puts = sorted(state.glob("put-*.json"))
@@ -209,6 +210,17 @@ def test_deploy_refuses_automations_on_several_other_commits(stack):
     assert not (state / "deploy.json").exists()
 
 
+def test_deploy_proceeds_when_plan_modules_change_but_no_plan_does(stack):
+    # #7187 only touched an output validator in agentic_stack_plans.py.
+    commit, deploy, state, live = stack
+    revision = commit("flows/agentic_stack_plans.py", "# runtime-only change\n")
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    assert f"Deployed {revision} (was {live})" in result.stdout
+
+
 def test_deploy_is_a_no_op_for_the_live_commit(stack):
     _, deploy, state, live = stack
 
@@ -235,9 +247,8 @@ def test_deploy_waits_for_in_flight_runs(stack):
     "path",
     [
         "workflows/fastmcp-stack-assess.plan.json",
-        # Sources of the connected triage plan, which has no committed JSON.
-        "flows/agentic_triage_plan.py",
-        "flows/agentic_stack_plans.py",
+        "workflows/fastmcp-triage.plan.json",
+        "workflows/stack-models.json",
     ],
 )
 def test_deploy_refuses_changed_execution_plans(stack, path):
