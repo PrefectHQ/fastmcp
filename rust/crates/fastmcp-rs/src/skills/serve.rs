@@ -1,16 +1,40 @@
 //! Serving skills over `skills/list`, `skills/get`, and `skill://` resources.
+//!
+//! The skills extension advertises the capability and serves the two
+//! methods.  The files are resources, which the resources module serves.
+
+use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 use super::{Skill, wire};
-use crate::{FastMCP, ProtocolError, protocol};
+use crate::{
+    Context, FastMCP, ProtocolError,
+    extension::{Method, ServerExtension},
+    protocol::{self, GetSkillRequestParams, PaginatedRequestParams, SKILLS_EXTENSION_ID},
+    server::{
+        changes::Changed,
+        pagination::{hinted, hints, page, paged},
+    },
+};
 
 impl FastMCP {
     /// Serves a skill at `skill://<name>/`.  A skill with the same name
-    /// replaces the earlier one, files and all.
+    /// replaces the earlier one, files and all.  The first skill registers
+    /// the skills extension, so serving fails with
+    /// [`Error::InvalidExtension`](crate::Error::InvalidExtension) when
+    /// another extension has its identifier.
     #[must_use]
-    pub fn skill(mut self, skill: Skill) -> Self {
-        self.inner.skills.add(skill);
+    pub fn skill(self, skill: Skill) -> Self {
+        let handle = self.handle();
+        let first = handle.update(Changed::RESOURCES, |components| {
+            let first = components.skills.is_empty();
+            components.skills.add(skill);
+            first
+        });
+        if first {
+            self.add_extension(Arc::new(SkillsExtension), false);
+        }
         self
     }
 
@@ -21,17 +45,61 @@ impl FastMCP {
     }
 }
 
+/// The skills extension (SEP-2640): `skills/list` and `skills/get` over the
+/// server's skills.
+struct SkillsExtension;
+
+impl ServerExtension for SkillsExtension {
+    fn identifier(&self) -> &str {
+        SKILLS_EXTENSION_ID
+    }
+
+    fn methods(&self) -> Vec<Method> {
+        vec![
+            Method::new("skills/list", list),
+            Method::new("skills/get", get),
+        ]
+    }
+}
+
+/// One page of the skills, sorted by URI.
+async fn list(
+    ctx: Context,
+    request: Option<PaginatedRequestParams>,
+) -> Result<protocol::ListSkillsResult, ProtocolError> {
+    let components = ctx.server().read();
+    let cursor = request.as_ref().and_then(|r| r.cursor.as_deref());
+    let skills = components.skills.list();
+    paged!(
+        protocol::ListSkillsResult,
+        page(skills, |skill| &skill.uri, cursor, &components.options)
+    )
+}
+
+/// The entry of the skill at the request's URI.
+async fn get(
+    ctx: Context,
+    request: GetSkillRequestParams,
+) -> Result<protocol::GetSkillResult, ProtocolError> {
+    let components = ctx.server().read();
+    let result = components.skills.get(&request.uri);
+    hinted!(result, hints(&components.options))
+}
+
 /// The skills a server serves, in registration order.
+/// A replacement takes the place of the one it replaces, as a key of a
+/// Python dict does.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Registry {
     skills: Vec<Skill>,
 }
 
 impl Registry {
-    fn add(&mut self, skill: Skill) {
+    pub(crate) fn add(&mut self, skill: Skill) {
         if let Some(index) = self.skills.iter().position(|s| s.name() == skill.name()) {
             tracing::warn!(skill = skill.name(), "replacing a skill registered earlier");
-            self.skills.remove(index);
+            self.skills[index] = skill;
+            return;
         }
         self.skills.push(skill);
     }
@@ -217,8 +285,10 @@ mod tests {
         client.close().await.unwrap();
     }
 
+    /// Every list is sorted by key, so the manifest's `_` puts it between
+    /// `SKILL.md` and the lowercase file names.
     #[tokio::test]
-    async fn resources_list_each_file_then_the_manifest() {
+    async fn resources_list_the_files_and_the_manifest_in_uri_order() {
         let client = connect(&FastMCP::new("s").skill(triage())).await;
 
         let resources = client.list_resources().await.unwrap();
@@ -227,10 +297,10 @@ mod tests {
             serde_json::to_value(&resources).unwrap(),
             json!([
                 { "uri": "skill://triage/SKILL.md", "name": "triage/SKILL.md", "description": "Sort bugs.", "mimeType": "text/markdown" },
+                { "uri": "skill://triage/_manifest", "name": "triage/_manifest", "description": "File listing for triage", "mimeType": "application/json" },
                 { "uri": "skill://triage/bad.txt", "name": "triage/bad.txt", "mimeType": "text/plain" },
                 { "uri": "skill://triage/logo.png", "name": "triage/logo.png", "mimeType": "image/png" },
                 { "uri": "skill://triage/my%20notes/a%2Bb.md", "name": "triage/my notes/a+b.md", "mimeType": "text/markdown" },
-                { "uri": "skill://triage/_manifest", "name": "triage/_manifest", "description": "File listing for triage", "mimeType": "application/json" },
             ])
         );
         client.close().await.unwrap();

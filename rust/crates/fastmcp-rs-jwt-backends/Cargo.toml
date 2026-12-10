@@ -1,0 +1,22 @@
+[package]
+name = "fastmcp-rs-jwt-backends"
+description = "Checks that jsonwebtoken builds and verifies with both of its crypto backends on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# A build check for the workspace, not a library anyone uses.
+publish = false
+
+[lib]
+name = "fastmcp_jwt_backends"
+
+[dependencies]
+jsonwebtoken = { workspace = true, features = ["rust_crypto", "aws_lc_rs"] }
+
+[lints]
+workspace = true

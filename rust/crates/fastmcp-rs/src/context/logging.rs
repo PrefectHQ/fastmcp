@@ -7,6 +7,7 @@
 
 use serde_json::Value;
 
+use super::Output;
 use crate::{Context, protocol::LoggingLevel, protocol::LoggingMessageNotificationParam};
 
 /// How severe a log message is: the eight levels of RFC 5424 that MCP uses,
@@ -89,14 +90,19 @@ impl Context {
     /// The client names the least severe level it wants in each request's
     /// `_meta`, and a client that names none receives no log messages, so
     /// a message below that level is dropped.  A message that cannot be sent
-    /// is logged with `tracing` and does not fail the handler.
+    /// is logged with `tracing` and does not fail the handler.  A detached
+    /// context sends the message to its sink.
     pub async fn log(&self, level: LogLevel, message: impl Into<String>) {
         if !wanted(level, self.log_level().map(LogLevel::from_protocol)) {
             return;
         }
-        let params =
-            LoggingMessageNotificationParam::new(level.protocol(), Value::String(message.into()));
-        if let Err(error) = self.peer().notify_logging_message(params).await {
+        let data = Value::String(message.into());
+        let peer = match self.output() {
+            Output::Peer(peer) => peer,
+            Output::Sink(sink) => return sink.log(level, data).await,
+        };
+        let params = LoggingMessageNotificationParam::new(level.protocol(), data);
+        if let Err(error) = peer.notify_logging_message(params).await {
             tracing::warn!(%error, "a log message could not be sent to the client");
         }
     }
@@ -204,7 +210,11 @@ mod tests {
         let raw = Raw::new(|ctx| async move {
             ctx.error("dropped").await;
             let sent = LoggingMessageNotificationParam::new(LoggingLevel::Info, json!("sent"));
-            ctx.peer().notify_logging_message(sent).await.unwrap();
+            ctx.peer()
+                .unwrap()
+                .notify_logging_message(sent)
+                .await
+                .unwrap();
             String::new()
         });
         let (tx, mut rx) = mpsc::unbounded_channel();

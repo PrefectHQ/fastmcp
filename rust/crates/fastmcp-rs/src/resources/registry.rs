@@ -1,0 +1,65 @@
+//! The resources and templates a server serves.
+
+use serde_json::json;
+
+use super::{Params, Resource};
+use crate::{ProtocolError, protocol, server::state::StateRequirement};
+
+/// The resources and templates a server serves, in registration order.
+/// A replacement takes the place of the one it replaces, as a key of a
+/// Python dict does.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Registry {
+    resources: Vec<Resource>,
+}
+
+impl Registry {
+    pub(crate) fn add(&mut self, resource: Resource) {
+        if let Some(index) = self.resources.iter().position(|r| r.uri == resource.uri) {
+            tracing::warn!(
+                uri = resource.uri,
+                "replacing a resource registered earlier"
+            );
+            self.resources[index] = resource;
+            return;
+        }
+        self.resources.push(resource);
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.resources.is_empty()
+    }
+
+    pub(crate) fn list(&self) -> Vec<protocol::Resource> {
+        let fixed = self.resources.iter().filter(|r| r.template.is_none());
+        fixed.map(Resource::definition).collect()
+    }
+
+    pub(crate) fn list_templates(&self) -> Vec<protocol::ResourceTemplate> {
+        let templates = self.resources.iter().filter(|r| r.template.is_some());
+        templates.map(Resource::template_definition).collect()
+    }
+
+    /// The resource that serves `uri`, with its parameters: a fixed URI
+    /// that equals it, else the first template it matches, in registration
+    /// order.
+    pub(crate) fn find(&self, uri: &str) -> Result<(Resource, Params), ProtocolError> {
+        let fixed = self.resources.iter().filter(|r| r.template.is_none());
+        let templates = self.resources.iter().filter(|r| r.template.is_some());
+        let mut candidates = fixed.chain(templates);
+        let found = candidates.find_map(|r| Some((r, r.params(uri)?)));
+        let (resource, params) = found.ok_or_else(|| unknown(uri))?;
+        Ok((resource.clone(), params?))
+    }
+
+    pub(crate) fn required_state(&self) -> Vec<StateRequirement> {
+        let resources = self.resources.iter();
+        resources.flat_map(Resource::required_state).collect()
+    }
+}
+
+/// The error for a URI that no resource serves, with the URI in `data` as
+/// SEP-2164 asks.
+fn unknown(uri: &str) -> ProtocolError {
+    ProtocolError::not_found(format!("unknown resource: {uri}")).with_data(json!({ "uri": uri }))
+}

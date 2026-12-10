@@ -163,6 +163,12 @@ impl FastMCP {
     /// checks off, for mounting behind a proxy or in an application that
     /// does its own checks.
     ///
+    /// The service does not run the server's lifespan: an application that
+    /// registers extensions calls [`start`](Self::start) before it serves
+    /// and stops the [`Running`](crate::Running) after.  When it has not
+    /// started the lifespan by the first request, the service logs a
+    /// warning, once, because the extensions' `start` never ran.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::MissingState`] when a component needs state that was
@@ -236,7 +242,8 @@ impl FastMCP {
 
     /// Serves this server over Streamable HTTP on a bound listener until
     /// `shutdown` resolves, then returns once every request in flight has
-    /// its response.
+    /// its response.  The server's lifespan runs around it, as
+    /// [`FastMCP::start`] describes.
     ///
     /// At shutdown the server stops accepting connections, and the handlers
     /// of requests in flight see
@@ -251,8 +258,8 @@ impl FastMCP {
     ///
     /// # Errors
     ///
-    /// The errors of [`http_service`](Self::http_service), and
-    /// [`Error::Io`] when the listener fails.
+    /// The errors of [`http_service`](Self::http_service) and
+    /// [`start`](Self::start), and [`Error::Io`] when the listener fails.
     pub async fn serve_http(
         &self,
         listener: TcpListener,
@@ -267,6 +274,7 @@ impl FastMCP {
         // with no result.
         let token = CancellationToken::new();
         let service = self.service(guard, Some(in_flight), token.clone())?;
+        let running = self.start().await?;
         let path: Arc<str> = config.path.into();
         tracing::info!("listening on http://{address}{path}");
         let app = Router::new().fallback(move |request| endpoint(service.clone(), path, request));
@@ -275,13 +283,14 @@ impl FastMCP {
             token.cancel();
         };
         let app = app.into_make_service_with_connect_info::<LocalAddress>();
-        axum::serve(listener, app)
+        let served = axum::serve(listener, app)
             .with_graceful_shutdown(stopped)
-            .await?;
+            .await;
         // The router, and with it the service's clone of the sender, is gone
         // now, so this returns once the last handler has dropped its clone.
         finished.recv().await;
-        Ok(())
+        running.stop().await;
+        Ok(served?)
     }
 }
 

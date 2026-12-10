@@ -1,5 +1,6 @@
 //! Reporting progress to the client.
 
+use super::Output;
 use crate::{Context, protocol::ProgressNotificationParam};
 
 impl Context {
@@ -9,15 +10,21 @@ impl Context {
     ///
     /// This does nothing when the client sent no progress token with the
     /// request.  A notification that cannot be sent is logged with `tracing`
-    /// and does not fail the handler, because progress is advisory.
+    /// and does not fail the handler, because progress is advisory.  A
+    /// detached context sends all progress to its sink, token or not.
     pub async fn report_progress(&self, progress: f64, total: Option<f64>, message: Option<&str>) {
+        let message = message.map(str::to_owned);
+        let peer = match self.output() {
+            Output::Peer(peer) => peer,
+            Output::Sink(sink) => return sink.progress(progress, total, message).await,
+        };
         let Some(token) = self.progress_token() else {
             return;
         };
         let mut params = ProgressNotificationParam::new(token, progress);
         params.total = total;
-        params.message = message.map(str::to_owned);
-        if let Err(error) = self.peer().notify_progress(params).await {
+        params.message = message;
+        if let Err(error) = peer.notify_progress(params).await {
             tracing::warn!(%error, "a progress notification could not be sent to the client");
         }
     }
@@ -80,7 +87,7 @@ mod tests {
             ctx.report_progress(1.0, None, None).await;
             let token = ProgressToken(NumberOrString::Number(0));
             let sent = ProgressNotificationParam::new(token, 2.0);
-            ctx.peer().notify_progress(sent).await.unwrap();
+            ctx.peer().unwrap().notify_progress(sent).await.unwrap();
             String::new()
         });
         let (tx, mut rx) = mpsc::unbounded_channel();

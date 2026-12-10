@@ -12,7 +12,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-fastmcp-rs.workspace = true
+fastmcp-rs = { workspace = true, features = ["macros", "client", "http-server"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

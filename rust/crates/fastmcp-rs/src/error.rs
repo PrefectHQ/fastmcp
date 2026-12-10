@@ -27,6 +27,24 @@ pub enum Error {
         /// What is wrong with its annotation.
         reason: String,
     },
+    /// A server extension cannot be registered: its identifier is not
+    /// valid or repeats another's, or it serves a method that another
+    /// extension or the protocol already does.
+    #[error("extension {identifier}: {reason}")]
+    InvalidExtension {
+        /// The extension's identifier.
+        identifier: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// A server extension failed to start, so the server did not serve.
+    #[error("extension {identifier} failed to start: {source}")]
+    ExtensionStart {
+        /// The extension's identifier.
+        identifier: String,
+        /// The error its start returned.
+        source: crate::extension::StartError,
+    },
     /// A resource's URI template is not valid.
     #[error(transparent)]
     Template(#[from] crate::resources::TemplateError),

@@ -26,7 +26,7 @@ use super::{
 use crate::{
     Context, Error, FastMCP,
     client::{Client, ClientError},
-    server::logs::Logs,
+    server::{lifespan::NOT_STARTED_WARNING, logs::Logs},
     tools::Tool,
     transport::{HttpConfig, settings::Protection},
 };
@@ -776,4 +776,106 @@ async fn http_headers_leaves_out_credentials_and_hop_by_hop_headers(
 #[tokio::test]
 async fn all_http_headers_keeps_every_header(#[case] name: &str) {
     assert!(header_seen(true, name).await);
+}
+
+#[tokio::test]
+async fn serve_http_runs_the_lifespan_around_serving() {
+    let (mcp, mut received) = crate::server::lifespan::tests::recorded();
+    let (url, stop, serving) = serving(mcp).await;
+
+    let client = Client::connect(url.as_str()).await.unwrap();
+    client.close().await.unwrap();
+    stop.send(()).unwrap();
+    let served = serving.await.unwrap();
+
+    assert!(served.is_ok());
+    assert_eq!(
+        crate::server::lifespan::tests::drain(&mut received),
+        [
+            "start test.example/recorder on s",
+            "stop test.example/recorder"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn serve_http_does_not_serve_when_an_extension_fails_to_start() {
+    let (events, _received) = tokio::sync::mpsc::unbounded_channel();
+    let failing = crate::server::lifespan::tests::Recorder {
+        name: "test.example/failing",
+        fails: true,
+        events,
+    };
+
+    let served = FastMCP::new("s")
+        .extension(failing)
+        .serve_http(listener().await, HttpConfig::default(), async {})
+        .await;
+
+    assert!(matches!(served, Err(Error::ExtensionStart { .. })));
+}
+
+#[tokio::test]
+async fn an_embedded_service_shares_the_registry_and_the_lifespan() {
+    let (mcp, mut received) = crate::server::lifespan::tests::recorded();
+    let first = mcp.http_service().unwrap();
+    let second = mcp.clone().http_service().unwrap();
+    let running = mcp.start().await.unwrap();
+    mcp.handle()
+        .add_tool(Tool::new("late", |_: Context, _: Numbers| async { 0 }))
+        .unwrap();
+
+    let (_, one) = send(first, list_tools("localhost", None)).await;
+    let (_, two) = send(second, list_tools("localhost", None)).await;
+    running.stop().await;
+
+    assert!(
+        one.contains("\"late\"") && two.contains("\"late\""),
+        "{one} {two}"
+    );
+    assert_eq!(
+        crate::server::lifespan::tests::drain(&mut received),
+        [
+            "start test.example/recorder on s",
+            "stop test.example/recorder"
+        ]
+    );
+}
+
+/// An application's extension, which has nothing to start.
+struct Quiet;
+
+impl crate::extension::ServerExtension for Quiet {
+    fn identifier(&self) -> &'static str {
+        "x.test/quiet"
+    }
+}
+
+fn reviewer() -> FastMCP {
+    let skill = crate::skills::Skill::new("review", "Review a change.", "Read the diff.\n");
+    FastMCP::new("s").skill(skill.unwrap())
+}
+
+#[rstest]
+#[case::an_extension_never_started(reviewer().extension(Quiet), false, 1)]
+#[case::an_extension_started(reviewer().extension(Quiet), true, 0)]
+#[case::only_the_server_own_extension(reviewer(), false, 0)]
+#[tokio::test]
+async fn an_embedded_service_warns_once_when_its_extensions_never_started(
+    #[case] mcp: FastMCP,
+    #[case] started: bool,
+    #[case] warnings: usize,
+) {
+    let service = mcp.http_service().unwrap();
+    let running = futures::future::OptionFuture::from(started.then(|| mcp.start())).await;
+    let (logs, guard) = Logs::capture();
+
+    send(service.clone(), list_tools("localhost", None)).await;
+    send(service, list_tools("localhost", None)).await;
+    drop(guard);
+    futures::future::OptionFuture::from(running.map(|r| r.unwrap().stop())).await;
+
+    let messages = logs.messages();
+    let warned = messages.iter().filter(|m| *m == NOT_STARTED_WARNING);
+    assert_eq!(warned.count(), warnings, "{messages:?}");
 }

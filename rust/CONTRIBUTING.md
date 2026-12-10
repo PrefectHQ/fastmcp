@@ -169,9 +169,10 @@ are lint warnings.
 ## Minimum supported Rust version
 
 The minimum supported Rust version (MSRV) is the `rust-version` in
-`Cargo.toml`, currently 1.88, the first release with let chains in edition
-2024.  The resolver reads `rust-version` and locks dependency versions that
-support it.
+`Cargo.toml`, currently 1.99, which docket-rs needs; fastmcp-rs-tasks
+builds on it.  Every crate in the workspace shares the one MSRV, so CI
+checks it in one job.  The resolver reads `rust-version` and locks
+dependency versions that support it.
 
 Raise the MSRV when a language feature or a dependency needs it, not just to
 follow new releases.  A raise is a breaking change for users on older

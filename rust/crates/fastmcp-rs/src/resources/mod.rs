@@ -7,7 +7,9 @@
 //! across `/`.
 
 mod error;
+mod registry;
 mod result;
+pub(crate) mod serve;
 mod template;
 mod uri_template;
 
@@ -16,6 +18,7 @@ use std::{panic::AssertUnwindSafe, sync::Arc};
 use futures::{FutureExt, future::BoxFuture};
 use serde_json::json;
 
+pub(crate) use self::registry::Registry;
 use self::{error::MASKED_MESSAGE, template::Template};
 #[doc(hidden)]
 pub use self::{error::ParamError, uri_template::Part};
@@ -25,9 +28,9 @@ pub use self::{
     template::{Params, TemplateError},
 };
 use crate::{
-    Context, FastMCP, ProtocolError,
+    Context, FastMCP, ProtocolError, ServerHandle,
     protocol::{self, JsonObject},
-    server::state::StateRequirement,
+    server::{changes::Changed, state::StateRequirement},
     tools::merge,
 };
 
@@ -252,6 +255,25 @@ impl Resource {
     }
 }
 
+impl Resource {
+    pub(crate) fn required_state(&self) -> Vec<StateRequirement> {
+        self.state.clone()
+    }
+
+    /// Reads `uri`, which this resource serves with `params`.
+    pub(crate) async fn read(
+        &self,
+        uri: &str,
+        params: Params,
+        ctx: Context,
+    ) -> Result<protocol::ReadResourceResult, ProtocolError> {
+        let mask = ctx.mask_error_details();
+        let outcome = (self.handler)(ctx, params).await;
+        let contents = outcome.map_err(|error| error.into_protocol(mask))?;
+        Ok(contents.into_protocol(uri, self.mime_type.as_deref()))
+    }
+}
+
 /// A handler's outcome, with a panic turned into an internal error.  rmcp
 /// does not catch panics in handlers, so without this the client would wait
 /// for a response that never comes.
@@ -270,80 +292,17 @@ impl std::fmt::Debug for Resource {
     }
 }
 
-/// The resources and templates a server serves, in registration order.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Registry {
-    resources: Vec<Resource>,
-}
-
-impl Registry {
-    pub(crate) fn add(&mut self, resource: Resource) {
-        if let Some(index) = self.resources.iter().position(|r| r.uri == resource.uri) {
-            tracing::warn!(
-                uri = resource.uri,
-                "replacing a resource registered earlier"
-            );
-            self.resources.remove(index);
-        }
-        self.resources.push(resource);
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.resources.is_empty()
-    }
-
-    pub(crate) fn list(&self) -> Vec<protocol::Resource> {
-        let fixed = self.resources.iter().filter(|r| r.template.is_none());
-        fixed.map(Resource::definition).collect()
-    }
-
-    pub(crate) fn list_templates(&self) -> Vec<protocol::ResourceTemplate> {
-        let templates = self.resources.iter().filter(|r| r.template.is_some());
-        templates.map(Resource::template_definition).collect()
-    }
-
-    /// Reads `uri` from the first resource that serves it: a fixed URI that
-    /// equals it, else the first template it matches, in registration order.
-    pub(crate) async fn read(
-        &self,
-        uri: &str,
-        ctx: Context,
-    ) -> Result<protocol::ReadResourceResult, ProtocolError> {
-        let (resource, params) = self.find(uri)?;
-        let mask = ctx.mask_error_details();
-        let outcome = (resource.handler)(ctx, params).await;
-        let contents = outcome.map_err(|error| error.into_protocol(mask))?;
-        Ok(contents.into_protocol(uri, resource.mime_type.as_deref()))
-    }
-
-    fn find(&self, uri: &str) -> Result<(&Resource, Params), ProtocolError> {
-        let fixed = self.resources.iter().filter(|r| r.template.is_none());
-        let templates = self.resources.iter().filter(|r| r.template.is_some());
-        let mut candidates = fixed.chain(templates);
-        let found = candidates.find_map(|r| Some((r, r.params(uri)?)));
-        let (resource, params) = found.ok_or_else(|| unknown(uri))?;
-        Ok((resource, params?))
-    }
-
-    pub(crate) fn required_state(&self) -> Vec<StateRequirement> {
-        let resources = self.resources.iter();
-        resources.flat_map(|r| r.state.clone()).collect()
-    }
-}
-
-/// The error for a URI that no resource serves, with the URI in `data` as
-/// SEP-2164 asks.
-fn unknown(uri: &str) -> ProtocolError {
-    ProtocolError::not_found(format!("unknown resource: {uri}")).with_data(json!({ "uri": uri }))
-}
-
 impl FastMCP {
     /// Registers a resource or resource template.  One with the same URI
     /// replaces the earlier one.
     #[must_use]
-    pub fn resource(mut self, resource: Resource) -> Self {
-        self.inner.resources.add(resource);
-        self
+    pub fn resource(self, resource: Resource) -> Self {
+        let add = |handle: &ServerHandle, resource| {
+            handle.update(Changed::RESOURCES, |components| {
+                components.resources.add(resource);
+            });
+        };
+        self.register(resource, add, ServerHandle::add_resource)
     }
 
     /// Registers resources, usually from [`resources!`](crate::resources!).

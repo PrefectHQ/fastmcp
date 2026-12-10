@@ -41,7 +41,13 @@
 //!   a server offers, each with a builder for code that does not use the
 //!   attribute macros.
 //! - [`Context`]: what a handler receives about its request, for logging,
-//!   progress, cancellation, and request-scoped values.
+//!   progress, cancellation, and request-scoped values.  A
+//!   [detached](Context::detached) context restores a request for a
+//!   background task.
+//! - [`ServerHandle`]: the live registry that every clone of a server
+//!   shares, for adding components while it serves.
+//! - [`extension`]: server extensions, which add capabilities, request
+//!   methods, a `tools/call` interceptor, and a lifespan.
 //! - [`elicitation`]: asking the user for input in the middle of a tool
 //!   call.
 //! - [`apps`]: the identifiers for MCP Apps pages.
@@ -89,6 +95,7 @@ pub mod client;
 mod context;
 pub mod elicitation;
 mod error;
+pub mod extension;
 pub mod prompts;
 pub mod resources;
 mod server;
@@ -101,11 +108,14 @@ mod doc_examples;
 #[cfg(doctest)]
 mod skill_examples;
 
-pub use context::{Context, LogLevel};
+pub use context::{AccessToken, Context, ContextSink, LogLevel, RequestKind, RequestSnapshot};
 pub use error::{Error, ProtocolError};
 #[cfg(feature = "macros")]
 pub use fastmcp_rs_macros::{prompt, resource, tool};
-pub use server::{FastMCP, State};
+pub use server::{Changed, Changes, FastMCP, Running, ServerHandle, State};
+/// The token that cancels a [detached](Context::detached) context, from
+/// `tokio-util`, so that code making one needs no dependency of its own.
+pub use tokio_util::sync::CancellationToken;
 pub use tools::Json;
 
 /// The `http` crate, at the version whose types this API uses, such as the

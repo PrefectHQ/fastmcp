@@ -27,6 +27,10 @@ request.
 | `ctx.all_http_headers()` | Returns every HTTP header of the request, credentials included. |
 | `ctx.client_capabilities()` | Returns the capabilities the client declared with the request. [Elicitation](elicitation.md) uses them. |
 | `ctx.elicit`, `ctx.set_request_state`, and `ctx.request_state` | Ask the user for input, and keep values between the rounds of that call. [Elicitation](elicitation.md) covers them. |
+| `ctx.method()` and `ctx.kind()` | Return the request's method, such as `tools/call`, and its `RequestKind`. |
+| `ctx.server()` | Returns the `ServerHandle` of the server answering the request. |
+| `ctx.access_token()` | Returns the access token the request was authenticated with, when the server authenticates requests. |
+| `ctx.snapshot()` | Captures the request, so that background work can restore it as a detached context. |
 
 ## Logging
 
@@ -354,3 +358,50 @@ fn main() {
     let _server = fastmcp::FastMCP::new("tenants").tools(fastmcp::tools![whoami]);
 }
 ```
+
+## Background work
+
+A request ends when its handler returns, but an extension can keep working
+on it, as a task runner does. `ctx.snapshot()` captures what the request
+carried: its ID, method, `_meta`, HTTP headers, and access token. The
+`RequestSnapshot` serializes to JSON, so it can wait in a queue, and
+`Context::detached` restores it later as a context with no client
+connected. A detached context sends its log messages and progress to a
+`ContextSink` you give it, and its `cancelled` follows the
+`CancellationToken` you give it:
+
+```rust
+use fastmcp::{CancellationToken, Context, ContextSink, FastMCP, LogLevel, RequestSnapshot};
+use serde_json::{Value, json};
+
+/// Prints what a background handler logs.
+struct Printer;
+
+impl ContextSink for Printer {
+    async fn log(&self, level: LogLevel, data: Value) {
+        tracing::info!(?level, %data, "background log");
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let mcp = FastMCP::new("imports");
+    let snapshot: RequestSnapshot = serde_json::from_value(json!({
+        "requestId": 1,
+        "method": "tools/call",
+        "meta": { "io.modelcontextprotocol/logLevel": "info" },
+        "httpHeaders": null,
+        "accessToken": null,
+    }))
+    .unwrap();
+
+    let ctx = Context::detached(&mcp.handle(), snapshot, Printer, CancellationToken::new())
+        .unwrap();
+    ctx.info("still importing").await;
+    assert!(ctx.peer().is_none());
+}
+```
+
+The snapshot holds every header and the access token, credentials
+included, because a detached handler must see what the live one saw. Store
+it as carefully as a token.

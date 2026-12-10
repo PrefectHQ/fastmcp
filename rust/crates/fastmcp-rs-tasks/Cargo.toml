@@ -1,0 +1,35 @@
+[package]
+name = "fastmcp-rs-tasks"
+description = "Background tasks for fastmcp-rs servers, on docket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# Unpublished until its workstream gives it code.
+publish = false
+
+[lib]
+name = "fastmcp_tasks"
+
+[features]
+# Connect to rediss:// with rustls on ring.  docket's default `tls` feature
+# brings rustls with no crypto provider, so a rediss:// connection panics
+# unless some crate in the build picks one.
+tls-ring = ["docket-rs/tls-ring"]
+
+[dependencies]
+fastmcp-rs.workspace = true
+docket-rs.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

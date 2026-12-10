@@ -34,3 +34,23 @@ pub(super) fn forwardable(headers: &HeaderMap) -> HeaderMap {
     }
     kept
 }
+
+/// Each header as a name and a value, in order.  A value that is not
+/// UTF-8 is kept lossily.
+pub(super) fn to_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
+    let pairs = headers.iter().map(|(name, value)| {
+        let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+        (name.as_str().to_owned(), value)
+    });
+    pairs.collect()
+}
+
+/// The headers of a snapshot.  A name or value that is not a valid header
+/// is left out.
+pub(super) fn from_pairs(pairs: &[(String, String)]) -> HeaderMap {
+    let parsed = pairs.iter().filter_map(|(name, value)| {
+        let name = http::HeaderName::try_from(name).ok()?;
+        Some((name, http::HeaderValue::try_from(value).ok()?))
+    });
+    parsed.collect()
+}

@@ -70,10 +70,133 @@ async fn main() {
 }
 ```
 
-`Client::connect(&server)` serves a copy of the server in memory, which is
-what [Testing](testing.md) uses. The server is frozen when it starts to
-serve: changing the `FastMCP` value afterwards does not change a server
-that is already serving.
+`Client::connect(&server)` serves the server in memory, which is what
+[Testing](testing.md) uses.
+
+### Changing a server while it serves
+
+A clone of a `FastMCP` is the same server, as a Python `FastMCP` object
+is: every clone, and every transport serving any of them, shares one set
+of components and options. `handle()` returns a `ServerHandle` to that
+shared registry, which adds a component while the server serves:
+
+```rust
+use fastmcp::{Context, FastMCP, client::Client, protocol::JsonObject, tools::Tool};
+use serde_json::json;
+
+#[tokio::main]
+async fn main() {
+    let mcp = FastMCP::new("bookings");
+    let client = Client::connect(&mcp).await.unwrap();
+
+    let ping = Tool::new("ping", |_: Context, _: JsonObject| async { "pong" });
+    mcp.handle().add_tool(ping).unwrap();
+
+    let result = client.call_tool("ping", json!({})).await.unwrap();
+    assert_eq!(result.text(), Some("pong"));
+    client.close().await.unwrap();
+}
+```
+
+`add_tool`, `add_resource`, and `add_prompt` run the checks that serving
+runs: a tool with invalid `x-mcp-header` annotations, or a component that
+needs a `State<T>` the server was never given, is refused with an error.
+`subscribe()` returns a receiver of `Changed` values, one for each change
+to the lists.
+
+The builder methods change the same registry.  Before the server first
+serves, they check nothing, so a tool can be registered before the state
+it needs.  Once the server serves or has started, `tool`, `resource`,
+`prompt`, and `request_state_key` run the same checks as the handle's
+methods; a builder cannot return an error, so it logs a refused change at
+error level and leaves the server as it was.  Use the handle when the
+caller needs to see the error.
+
+### Extensions
+
+A server extension adds protocol behavior that the server advertises under
+`capabilities.extensions`: request methods by name, a wrapper around each
+`tools/call`, and work that starts with the server and stops with it.
+Implement `ServerExtension` and register it with `extension`:
+
+```rust
+use fastmcp::{
+    Context, FastMCP, ProtocolError, ServerHandle,
+    client::Client,
+    extension::{Method, ServerExtension, StartError},
+};
+use serde::Deserialize;
+
+struct Clock;
+
+#[derive(Deserialize)]
+struct Offset {
+    hours: i64,
+}
+
+impl ServerExtension for Clock {
+    fn identifier(&self) -> &str {
+        "com.example/clock"
+    }
+
+    fn methods(&self) -> Vec<Method> {
+        vec![Method::new("clock/offset", |_: Context, offset: Offset| async move {
+            Ok::<_, ProtocolError>(offset.hours * 60)
+        })]
+    }
+
+    async fn start(&self, server: ServerHandle) -> Result<(), StartError> {
+        tracing::info!(server = server.name(), "clock started");
+        Ok(())
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let mcp = FastMCP::new("bookings").extension(Clock);
+    let client = Client::connect(&mcp).await.unwrap();
+
+    let extensions = client.server_capabilities().extensions.clone().unwrap();
+    assert!(extensions.contains_key("com.example/clock"));
+    client.close().await.unwrap();
+}
+```
+
+The identifier is `{vendor-prefix}/{extension-name}`. An extension cannot
+serve a method that fastmcp answers itself, such as `tools/call`, or one
+that another extension serves, and two extensions cannot share an
+identifier; the server refuses to start with `Error::InvalidExtension`.
+The first `skill` registers the server's own skills extension, so an
+application extension with the skills identifier fails the same way. A
+request method rmcp parses itself, such as `tasks/get`, `skills/list`, or
+`resources/directory/read`, reaches the extension that names it. The
+server reads each extension's `methods` once, when it is registered.
+
+The extensions are fixed once the server serves or starts: `extension`
+called after that logs an error and registers nothing, because the
+extension's `start` would never run.
+
+Each extension's `start` runs once before the server takes requests, in
+registration order, and `stop` runs once after the last transport stops, in
+reverse order. The server waits at most 30 seconds for each `stop`. `run`, `run_stdio`, `run_http`, `serve_http`, `serve_io`,
+and an in-memory client do this themselves; when two of them serve the same
+server at once, the extensions start once and stop after both finish. When
+one `start` fails, the server stops the extensions already started and
+returns `Error::ExtensionStart` instead of serving.
+
+A caller can stop waiting for `start` or `Running::stop`, as a `select!` or
+a timeout does, without leaving the lifespan in between: a task stops the
+extensions that a cancelled `start` had started, or that a cancelled `stop`
+had not reached yet. A panic in an extension's `stop` reaches the caller of
+`Running::stop`, and a task stops the extensions after it. A panic while the server answers a
+request, in an interceptor, a span hook, or an extension's method, gets the
+client an internal error (-32603).
+
+Dropping a `Running` instead of stopping it stops the lifespan on a task of
+the current tokio runtime, without waiting. When that runtime is shutting
+down, as at the end of `#[tokio::main]` after an early return, the task
+never runs and the extensions' `stop` is not called, so stop each
+`Running` before `main` returns.
 
 ### Checks before serving
 
@@ -400,6 +523,28 @@ async fn main() {
 }
 ```
 
+`http_service()` does not start the server's extensions, because the
+application owns the serving loop. Call `start` before serving and stop the
+`Running` it returns after; `start` joins a lifespan that is already running.
+When a server with extensions gets its first request and its lifespan has
+never started, the service logs a warning, once:
+
+```rust
+use fastmcp::FastMCP;
+
+#[tokio::main]
+async fn main() {
+    let mcp = FastMCP::new("bookings");
+    let service = mcp.http_service().unwrap();
+    let running = mcp.start().await.unwrap();
+
+    let _app: axum::Router = axum::Router::new().nest_service("/mcp", service);
+    // Serve the router here.
+
+    running.stop().await;
+}
+```
+
 `http_service()` has the Host and Origin checks off, for a server behind a
 proxy or inside an application that does its own checks.
 `http_service_with(&config)` applies the checks that `config` gives for a
@@ -594,7 +739,13 @@ fn main() {
 ```
 
 `list_page_size` sets how many items one page of a list result holds. The
-fastmcp-rs client's list methods follow the cursors and return every item:
+fastmcp-rs client's list methods follow the cursors and return every item.
+
+Every list is sorted by key: tools and prompts by name, resources by URI,
+and resource templates by URI template.  A cursor names the last key of the
+page before it, so a client that is paging through a list while the server
+changes repeats nothing and skips nothing that sorts after its place.
+Python `FastMCP` lists in registration order instead.
 
 ```rust
 use fastmcp::{FastMCP, client::Client, tool, tools};

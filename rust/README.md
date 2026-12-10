@@ -29,7 +29,7 @@ cargo add schemars serde_json
 ```
 
 The package is named `fastmcp-rs` and its library is named `fastmcp`, so
-code imports it with `use fastmcp::...`.  fastmcp-rs supports Rust 1.88 and
+code imports it with `use fastmcp::...`.  fastmcp-rs supports Rust 1.99 and
 later, and schemars must be version 1.
 
 | Feature | Default | Adds |

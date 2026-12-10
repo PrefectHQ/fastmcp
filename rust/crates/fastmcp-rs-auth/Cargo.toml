@@ -1,0 +1,27 @@
+[package]
+name = "fastmcp-rs-auth"
+description = "Token verification for fastmcp-rs servers: JWT, introspection, and remote authorization servers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# Unpublished until its workstream gives it code.
+publish = false
+
+[lib]
+name = "fastmcp_auth"
+
+[dependencies]
+fastmcp-rs.workspace = true
+jsonwebtoken.workspace = true
+reqwest.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

@@ -5,9 +5,10 @@ members = ["crates/*", "conformance", "examples"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-# 1.88 is the first release with let chains in edition 2024.  See the
-# "Minimum supported Rust version" section of CONTRIBUTING.md before raising it.
-rust-version = "1.88"
+# docket-rs, which fastmcp-rs-tasks builds on, needs 1.99, and one MSRV for
+# the whole workspace keeps CI to one MSRV job.  See the "Minimum supported
+# Rust version" section of CONTRIBUTING.md before raising it.
+rust-version = "1.99"
 license = "Apache-2.0"
 authors = ["Prefect Technologies, Inc."]
 repository = "https://github.com/prefectlabs/fastmcp-rs"
@@ -15,10 +16,17 @@ keywords = ["mcp", "model-context-protocol", "llm", "ai", "agents"]
 categories = ["development-tools", "network-programming", "asynchronous"]
 
 [workspace.dependencies]
-fastmcp-rs = { path = "crates/fastmcp-rs", version = "0.1.0" }
+# Default features off, so that a companion crate turns on only the
+# features it uses, and an application that turns fastmcp-rs's defaults off
+# does not get them back through a companion crate.
+fastmcp-rs = { path = "crates/fastmcp-rs", version = "0.1.0", default-features = false }
 # The macros crate expands to code that calls into fastmcp-rs, so the two
 # always release together and fastmcp-rs pins the exact macros version.
 fastmcp-rs-macros = { path = "crates/fastmcp-rs-macros", version = "=0.1.0" }
+fastmcp-rs-auth = { path = "crates/fastmcp-rs-auth", version = "0.1.0" }
+fastmcp-rs-oauth = { path = "crates/fastmcp-rs-oauth", version = "0.1.0" }
+fastmcp-rs-store-file = { path = "crates/fastmcp-rs-store-file", version = "0.1.0" }
+fastmcp-rs-store-encrypted = { path = "crates/fastmcp-rs-store-encrypted", version = "0.1.0" }
 proc-macro2 = "1.0.107"
 proc-macro-crate = "3.5.0"
 quote = "1.0.47"
@@ -46,6 +54,34 @@ http = "1.6.0"
 http-body-util = "0.1.5"
 bytes = "1.12.2"
 tower-service = "0.3.3"
+
+# Background tasks.  The `memory` feature runs an in-process Redis (Lua 5.4,
+# built from C), so tasks work with no server and the tests run everywhere.
+docket-rs = { version = "0.7.1", features = ["memory"] }
+
+# Authentication.  jsonwebtoken and reqwest use aws-lc-rs, the provider
+# rustls already uses here; fastmcp-rs-jwt-backends checks that turning on
+# jsonwebtoken's rust_crypto beside it still builds.
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
+oauth2 = { version = "5.0.0", default-features = false }
+hkdf = "0.13.0"
+pbkdf2 = "0.13.0"
+hmac = "0.13.0"
+
+# Stores.  redis is the version docket-rs uses, so the workspace builds one.
+redis = { version = "1.8.4", default-features = false }
+# Fernet on RustCrypto, not OpenSSL, so no system library is needed.
+fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto"] }
+
+# Telemetry.
+opentelemetry = "0.33.1"
+tracing-opentelemetry = "0.34.0"
+
+# OpenAPI.  oas3's default `preserve-order` turns on serde_json's
+# `preserve_order` for the whole build, which changes the key order of every
+# JSON object fastmcp-rs writes, so it stays off.
+oas3 = { version = "0.22.0", default-features = false }
 
 # Dev dependencies.
 rstest = "0.29.1"

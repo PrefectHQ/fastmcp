@@ -153,8 +153,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         uris,
         [
             "skill://issue-triage/SKILL.md",
-            "skill://issue-triage/labels.md",
             "skill://issue-triage/_manifest",
+            "skill://issue-triage/labels.md",
         ]
     );
     client.close().await?;
@@ -170,7 +170,8 @@ earlier skill, files and all, and the server logs a warning with
 ## What clients see
 
 Each file of the skill is a resource at `skill://<name>/<path>`, listed in
-`resources/list` after the server's own resources. Both parts of the URI
+`resources/list` with the server's own resources, every resource in URI
+order. Both parts of the URI
 are percent-encoded as Python's `urllib.parse.quote(x, safe="/")` does, so
 a file named `a+b.md` in the skill `review` is at `skill://review/a%2Bb.md`.
 

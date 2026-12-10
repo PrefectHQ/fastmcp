@@ -16,8 +16,17 @@ the API as `fastmcp::protocol`.
   library is `fastmcp`, so code writes `use fastmcp::...`.  It re-exports
   the macros.  Each component kind has a module (`tools/`, `resources/`,
   `prompts/`, `skills/`, `elicitation/`), next to `server/`, `context/`,
-  `client/`, and `transport/`.  Its `tests/` directory holds one file per
-  domain, each testing through the in-memory client.
+  `extension/`, `client/`, and `transport/`.  A component module keeps its
+  registry in `registry.rs` and the operations that answer its requests in
+  `serve.rs`; `server/handler.rs` hands each request to them through
+  `server/dispatch.rs` in one line.  Its `tests/` directory holds one file
+  per domain, each testing through the in-memory client.
+- `crates/fastmcp-rs-tasks/`, `-auth/`, `-oauth/`, `-auth-providers/`,
+  `-store-file/`, `-store-redis/`, `-store-encrypted/`, `-events/`,
+  `-otel/`, `-openapi/`: the companion crates.  Each library is named
+  `fastmcp_<name>`, such as `fastmcp_tasks`.
+- `crates/fastmcp-rs-jwt-backends/`: an unpublished crate that builds
+  `jsonwebtoken` with both crypto backends on.
 - `crates/fastmcp-rs-macros/`: the procedural macros.  `src/lib.rs` holds
   only `#[proc_macro_attribute]` entry points; each calls an expansion
   function in its own module.

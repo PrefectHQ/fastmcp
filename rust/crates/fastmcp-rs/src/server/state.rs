@@ -39,8 +39,10 @@ impl StateMap {
         self.0.insert(TypeId::of::<T>(), Arc::new(value));
     }
 
-    pub(crate) fn get<T: Clone + 'static>(&self) -> Option<T> {
-        self.0.get(&TypeId::of::<T>())?.downcast_ref::<T>().cloned()
+    /// The value of type `T`, shared.  The caller clones it after it lets
+    /// go of the registry's lock, because `T`'s `Clone` is the user's code.
+    pub(crate) fn get<T: 'static>(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        self.0.get(&TypeId::of::<T>()).cloned()
     }
 
     pub(crate) fn contains(&self, type_id: TypeId) -> bool {
@@ -61,11 +63,15 @@ mod tests {
     use super::StateMap;
 
     #[test]
-    fn get_returns_a_clone_of_the_value_for_its_type() {
+    fn get_returns_the_value_for_its_type() {
         let mut map = StateMap::default();
         map.insert(7_u8);
 
-        assert_eq!((map.get::<u8>(), map.get::<u16>()), (Some(7), None));
+        let found = map
+            .get::<u8>()
+            .map(|value| value.downcast_ref::<u8>().copied());
+
+        assert_eq!((found, map.get::<u16>().is_none()), (Some(Some(7)), true));
     }
 
     #[test]

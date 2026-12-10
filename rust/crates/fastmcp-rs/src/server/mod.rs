@@ -1,13 +1,20 @@
-//! The server object, [`FastMCP`], and how it is frozen and served.
+//! The server object, [`FastMCP`], its live registry, and how it is
+//! served.
 
+mod capabilities;
+pub(crate) mod changes;
+pub(crate) mod dispatch;
+pub(crate) mod handle;
 pub(crate) mod handler;
 pub(crate) mod identity;
+pub(crate) mod lifespan;
 #[cfg(test)]
 pub(crate) mod logs;
 pub(crate) mod pagination;
+pub(crate) mod span;
 pub(crate) mod state;
 
-use std::{num::NonZeroUsize, sync::Arc, time::Duration};
+use std::{num::NonZeroUsize, time::Duration};
 
 use rmcp::{
     RoleServer, ServiceExt,
@@ -17,42 +24,50 @@ use rmcp::{
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::sync::CancellationToken;
 
-pub use self::state::State;
-use self::state::StateMap;
-use crate::{
-    Error,
-    elicitation::state::{Codec, codec, key_from_env},
-    protocol,
-    tools::Tool,
+use self::{changes::Changed as Change, handle::Components, state::StateMap};
+pub use self::{
+    changes::{Changed, Changes},
+    handle::ServerHandle,
+    lifespan::Running,
+    state::State,
 };
+use crate::{Error, protocol, tools::Tool};
 
 /// How long a sealed `requestState` stays valid unless the server says
 /// otherwise.
-const REQUEST_STATE_TTL: Duration = Duration::from_secs(10 * 60);
+const REQUEST_STATE_TTL: Duration = Duration::from_mins(10);
 
 /// Logged when an HTTP server seals `requestState` with a random key.
 const RANDOM_KEY_WARNING: &str = "no request-state key is set, so each process seals requestState with its own random key; set FASTMCP_REQUEST_STATE_KEY when more than one replica serves this server";
+
+/// Logged when a builder method called on a server that is serving refuses
+/// the change, which it cannot return as an error.
+const REFUSED_ERROR: &str =
+    "the server is serving, so the change was checked as ServerHandle checks it, and refused";
 
 /// An MCP server: a name, its components, and its options.
 ///
 /// Build one with [`FastMCP::new`] and the builder methods, then serve it or
 /// connect a [`Client`](crate::client::Client) to it in memory.
-#[derive(Clone, Debug)]
+///
+/// A clone is the same server, as a Python `FastMCP` object is: clones share
+/// the components and the options, so a tool registered on one clone is
+/// served by every other, and by every transport already serving any of
+/// them.  Change a server that is serving through its [`ServerHandle`],
+/// whose methods return the errors of their checks.  A builder method
+/// called once the server serves runs the same checks, and logs a change
+/// they refuse instead of making it.
+#[derive(Clone)]
 pub struct FastMCP {
-    pub(crate) inner: ServerInner,
+    handle: ServerHandle,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct ServerInner {
-    pub(crate) name: String,
-    pub(crate) instructions: Option<String>,
-    pub(crate) version: Option<String>,
-    pub(crate) tools: crate::tools::Registry,
-    pub(crate) resources: crate::resources::Registry,
-    pub(crate) prompts: crate::prompts::Registry,
-    pub(crate) skills: crate::skills::Registry,
-    pub(crate) state: StateMap,
-    pub(crate) options: Options,
+impl std::fmt::Debug for FastMCP {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FastMCP")
+            .field("components", &*self.handle.read())
+            .finish()
+    }
 }
 
 #[derive(Clone)]
@@ -84,7 +99,7 @@ impl FastMCP {
     /// A server with this name and no components.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
-            inner: ServerInner {
+            handle: ServerHandle::new(Components {
                 name: name.into(),
                 instructions: None,
                 version: None,
@@ -100,56 +115,87 @@ impl FastMCP {
                     request_state_keys: None,
                     request_state_ttl: REQUEST_STATE_TTL,
                 },
-            },
+                extensions: crate::extension::Extensions::default(),
+                span_hooks: span::SpanHooks::default(),
+                generation: 0,
+            }),
         }
+    }
+
+    /// A handle to this server's live registry, which every clone of the
+    /// server shares.
+    pub fn handle(&self) -> ServerHandle {
+        self.handle.clone()
+    }
+
+    /// Changes the server's options, which changes no list.
+    fn configure(self, change: impl FnOnce(&mut Components)) -> Self {
+        self.handle.update(Change::NONE, change);
+        self
+    }
+
+    /// Makes a builder's change.  Before the server first serves, `add`
+    /// makes it unchecked, because components and the state they need can
+    /// be registered in any order, and serving checks them all.  Once the
+    /// server serves, `checked` makes it with the checks that serving runs,
+    /// as [`ServerHandle`]'s methods do, and a change it refuses is logged
+    /// and dropped.
+    pub(crate) fn register<T>(
+        self,
+        item: T,
+        add: impl FnOnce(&ServerHandle, T),
+        checked: impl FnOnce(&ServerHandle, T) -> Result<(), Error>,
+    ) -> Self {
+        if !self.handle.serving() {
+            add(&self.handle, item);
+        } else if let Err(error) = checked(&self.handle, item) {
+            tracing::error!(%error, "{REFUSED_ERROR}");
+        }
+        self
     }
 
     /// Text that tells a client how to use this server.
     #[must_use]
-    pub fn instructions(mut self, text: impl Into<String>) -> Self {
-        self.inner.instructions = Some(text.into());
-        self
+    pub fn instructions(self, text: impl Into<String>) -> Self {
+        let text = text.into();
+        self.configure(|c| c.instructions = Some(text))
     }
 
     /// The server's version, sent to clients.  It defaults to this crate's
     /// version.
     #[must_use]
-    pub fn version(mut self, version: impl Into<String>) -> Self {
-        self.inner.version = Some(version.into());
-        self
+    pub fn version(self, version: impl Into<String>) -> Self {
+        let version = version.into();
+        self.configure(|c| c.version = Some(version))
     }
 
     /// Registers a value that handlers read with a `State<T>` parameter.  A
     /// second value of the same type replaces the first.
     #[must_use]
-    pub fn state<T: Clone + Send + Sync + 'static>(mut self, value: T) -> Self {
-        self.inner.state.insert(value);
-        self
+    pub fn state<T: Clone + Send + Sync + 'static>(self, value: T) -> Self {
+        self.configure(|c| c.state.insert(value))
     }
 
     /// Replaces the text of unexpected tool errors with a generic message,
     /// so that internal details do not reach the client.  Errors made with
     /// [`ToolError::new`](crate::tools::ToolError::new) keep their text.
     #[must_use]
-    pub fn mask_error_details(mut self, mask: bool) -> Self {
-        self.inner.options.mask_error_details = mask;
-        self
+    pub fn mask_error_details(self, mask: bool) -> Self {
+        self.configure(|c| c.options.mask_error_details = mask)
     }
 
     /// Splits list results into pages of this many items.  A size of 0
     /// turns paging off, so that every list is one page.
     #[must_use]
-    pub fn list_page_size(mut self, size: usize) -> Self {
-        self.inner.options.list_page_size = NonZeroUsize::new(size);
-        self
+    pub fn list_page_size(self, size: usize) -> Self {
+        self.configure(|c| c.options.list_page_size = NonZeroUsize::new(size))
     }
 
     /// Lets clients cache list and read results for `ttl`, within `scope`.
     /// Without this, results carry a TTL of zero and a private scope.
     #[must_use]
-    pub fn cache(mut self, ttl: Duration, scope: protocol::CacheScope) -> Self {
-        self.inner.options.cache = Some((ttl, scope));
-        self
+    pub fn cache(self, ttl: Duration, scope: protocol::CacheScope) -> Self {
+        self.configure(|c| c.options.cache = Some((ttl, scope)))
     }
 
     /// The key that seals `requestState`.  It must be at least 32 bytes.
@@ -162,28 +208,35 @@ impl FastMCP {
     /// state sealed before a rotation.
     #[must_use]
     pub fn request_state_keys(
-        mut self,
+        self,
         current: impl Into<Vec<u8>>,
         previous: impl IntoIterator<Item = Vec<u8>>,
     ) -> Self {
-        self.inner.options.request_state_keys =
-            Some((current.into(), previous.into_iter().collect()));
-        self
+        let keys = (current.into(), previous.into_iter().collect());
+        let set = |handle: &ServerHandle, keys| {
+            handle.update(Change::NONE, |c| c.options.request_state_keys = Some(keys));
+        };
+        self.register(keys, set, |handle, keys| {
+            crate::elicitation::state::codec(keys.clone())?;
+            set(handle, keys);
+            Ok(())
+        })
     }
 
     /// How long a sealed `requestState` stays valid.  The default is ten
     /// minutes.
     #[must_use]
-    pub fn request_state_ttl(mut self, ttl: Duration) -> Self {
-        self.inner.options.request_state_ttl = ttl;
-        self
+    pub fn request_state_ttl(self, ttl: Duration) -> Self {
+        self.configure(|c| c.options.request_state_ttl = ttl)
     }
 
     /// Registers a tool.  A tool with the same name replaces the earlier one.
     #[must_use]
-    pub fn tool(mut self, tool: Tool) -> Self {
-        self.inner.tools.add(tool);
-        self
+    pub fn tool(self, tool: Tool) -> Self {
+        let add = |handle: &ServerHandle, tool| {
+            handle.update(Change::TOOLS, |components| components.tools.add(tool));
+        };
+        self.register(tool, add, ServerHandle::add_tool)
     }
 
     /// Registers tools, usually from [`tools!`](crate::tools!).
@@ -192,53 +245,37 @@ impl FastMCP {
         tools.into_iter().fold(self, Self::tool)
     }
 
-    /// Validates state requirements and resolves the request-state codec.
+    /// Checks that the server can serve: every component's state is
+    /// registered, every tool's headers are valid, the extensions fit
+    /// together, and the request-state key can be used.
     pub(crate) fn freeze(&self, over_http: bool) -> Result<Frozen, Error> {
-        self.check_state()?;
-        self.check_headers()?;
-        let configured = self.inner.options.request_state_keys.clone();
-        let configured = configured.or_else(env_keys);
-        if over_http && configured.is_none() {
+        {
+            let components = self.handle.read();
+            components.missing_state()?;
+            components.tools.check_headers()?;
+            capabilities::warn_shadowed(&components);
+        }
+        self.handle().extensions().check()?;
+        if over_http && self.handle.configured_keys().is_none() {
             tracing::warn!("{RANDOM_KEY_WARNING}");
         }
-        let keys = configured.unwrap_or_else(random_keys);
-        handler::warn_shadowed(&self.inner);
-        Ok(Frozen {
-            inner: Arc::new(self.inner.clone()),
-            codec: Arc::new(codec(keys)?),
-            info: Arc::new(handler::server_config(&self.inner)),
+        self.handle.codec()?;
+        let frozen = Frozen {
+            server: self.handle.clone(),
             shutdown: CancellationToken::new(),
-        })
-    }
-
-    fn check_headers(&self) -> Result<(), Error> {
-        let invalid = self.inner.tools.invalid_header();
-        invalid.map_or(Ok(()), |(tool, reason)| {
-            Err(Error::InvalidTool { tool, reason })
-        })
-    }
-
-    fn check_state(&self) -> Result<(), Error> {
-        let inner = &self.inner;
-        let missing = (inner.tools.required_state().into_iter())
-            .chain(inner.resources.required_state())
-            .chain(inner.prompts.required_state())
-            .find(|requirement| !inner.state.contains(requirement.type_id));
-        missing.map_or(Ok(()), |requirement| {
-            Err(Error::MissingState {
-                component: requirement.component,
-                type_name: requirement.type_name,
-            })
-        })
+        };
+        self.handle.mark_serving();
+        Ok(frozen)
     }
 
     /// Serves this server over a byte stream, such as a pipe, until the
-    /// client closes it.
+    /// client closes it.  The server's lifespan runs around it.
     ///
     /// # Errors
     ///
     /// Returns [`Error::MissingState`] when a component needs state that was
-    /// never registered, and [`Error::Serve`] when the connection fails.
+    /// never registered, [`Error::ExtensionStart`] when an extension fails
+    /// to start, and [`Error::Serve`] when the connection fails.
     pub async fn serve_io<R, W>(&self, reader: R, writer: W) -> Result<(), Error>
     where
         R: AsyncRead + Send + Unpin + 'static,
@@ -248,38 +285,36 @@ impl FastMCP {
     }
 }
 
-fn env_keys() -> Option<(Vec<u8>, Vec<Vec<u8>>)> {
-    Some((key_from_env()?, Vec::new()))
-}
-
-fn random_keys() -> (Vec<u8>, Vec<Vec<u8>>) {
-    (rand::random::<[u8; 32]>().to_vec(), Vec::new())
-}
-
-/// A server whose components can no longer change, ready to serve.
+/// A server checked and ready to serve.  Its components still change
+/// through its [`ServerHandle`].
 #[derive(Clone, Debug)]
 pub(crate) struct Frozen {
-    pub(crate) inner: Arc<ServerInner>,
-    pub(crate) codec: Arc<Codec>,
-    pub(crate) info: Arc<rmcp::model::ServerConfig>,
+    pub(crate) server: ServerHandle,
     /// Cancelled when the server shuts down, which handlers see through
     /// [`Context::cancelled`](crate::Context::cancelled).
     pub(crate) shutdown: CancellationToken,
 }
 
 impl Frozen {
-    /// A handler for one connection or request.
+    /// A handler for one connection or request.  Every transport but an
+    /// embedded HTTP service starts the lifespan before it makes one, so
+    /// only there can the first handler find that it never started.
     pub(crate) fn handler(&self) -> handler::Handler {
+        self.server.warn_unless_started();
         handler::Handler::new(self.clone())
     }
 
-    /// Serves one connection until the client closes it.
+    /// Serves one connection until the client closes it, inside the
+    /// server's lifespan.
     pub(crate) async fn serve<T, E, A>(&self, transport: T) -> Result<(), Error>
     where
         T: IntoTransport<RoleServer, E, A>,
         E: std::error::Error + Send + Sync + 'static,
     {
-        serve_until_closed(self.handler().serve(transport).await).await
+        let running = self.server.start().await?;
+        let served = serve_until_closed(self.handler().serve(transport).await).await;
+        running.stop().await;
+        served
     }
 }
 
@@ -314,7 +349,7 @@ mod tests {
         sync::{Notify, mpsc},
     };
 
-    use super::{FastMCP, RANDOM_KEY_WARNING, logs::Logs, random_keys};
+    use super::{FastMCP, RANDOM_KEY_WARNING, logs::Logs};
     use crate::{Context, tools::Tool};
 
     #[derive(Deserialize, JsonSchema)]
@@ -429,13 +464,9 @@ mod tests {
     fn the_request_state_ttl_can_be_set() {
         let mcp = FastMCP::new("s").request_state_ttl(Duration::ZERO);
 
-        assert_eq!(mcp.inner.options.request_state_ttl, Duration::ZERO);
-    }
-
-    #[test]
-    fn random_keys_are_32_bytes_with_no_previous_keys() {
-        let (current, previous) = random_keys();
-
-        assert_eq!((current.len(), previous.len()), (32, 0));
+        assert_eq!(
+            mcp.handle().read().options.request_state_ttl,
+            Duration::ZERO
+        );
     }
 }

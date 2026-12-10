@@ -11,7 +11,7 @@ writes the entry for each release from the commit history; see
 The first release.  fastmcp-rs builds MCP servers and clients on rmcp 3.13
 and serves and speaks only MCP 2026-07-28, statelessly;
 [docs/protocol.md](docs/protocol.md) describes what older clients and
-servers see.  The minimum supported Rust version is 1.88.  Its direct
+servers see.  The minimum supported Rust version is 1.99.  Its direct
 dependencies are rmcp, tokio, tokio-util, schemars, serde, serde_json,
 thiserror, futures, tracing, sha2, base64, yaml_serde, regex, and rand,
 with axum, http, http-body-util, bytes, and tower-service for the
@@ -132,8 +132,42 @@ with axum, http, http-body-util, bytes, and tower-service for the
   request and connect timeouts, and where a program's standard error goes.
   The client returns `ClientError::UnsupportedProtocol` for a server that
   does not speak 2026-07-28.
-- `fastmcp::protocol`, the rmcp protocol types this API uses, and
-  `fastmcp::http`, the `http` crate.
+- A live registry: a clone of a `FastMCP` is the same server, sharing its
+  components and options with every clone and every transport serving one.
+  `FastMCP::handle()` returns a `ServerHandle`, whose `add_tool`,
+  `add_resource`, and `add_prompt` change a server while it serves, with
+  the same header and state checks as serving, and whose `subscribe`
+  returns `Changes`, a receiver of `Changed` values.  Once a server serves,
+  its builder methods run the same checks and log what they refuse.
+  Every list is sorted by key, and its cursor names the last key of the
+  page before, so a client paging while the server changes repeats
+  nothing.
+- Server extensions (`fastmcp::extension`), the port of Python FastMCP's
+  `ServerExtension`: `FastMCP::extension` registers a `ServerExtension`
+  that advertises settings under `capabilities.extensions`, serves request
+  methods by name with `Method::new`, including `tasks/get`,
+  `tasks/update`, and `tasks/cancel`, wraps each `tools/call` with
+  `intercept_tool_call` and `ToolCallNext`, and starts and stops with the
+  server.  `FastMCP::start` returns a `Running` for an application that
+  serves `http_service()` itself; `start` and `Running::stop` are
+  cancel-safe, and a server whose extensions never started logs a warning
+  on its first request.  Extensions are fixed once the server serves.
+  Skills are served through the seam, and `resources/directory/read`
+  reaches the extension that serves it.  A panic while answering a request
+  gets the client an internal error.
+  `Error::InvalidExtension` and `Error::ExtensionStart` report an
+  extension that cannot be served or fails to start.
+- `ServerHandle::call_tool`, which runs a tool the way a `tools/call` ends,
+  for work that outlives the request, and `Context::detached`, which
+  restores a request from a `RequestSnapshot` taken with `ctx.snapshot()`
+  and sends its log messages and progress to a `ContextSink`.  `Context`
+  also gains `method`, `kind` (a `RequestKind`), `server`, `meta`, `peer`,
+  and `access_token` (an `AccessToken` that an HTTP authentication layer
+  puts in the request's extensions).
+- `FastMCP::on_request_span`, which sees each request's `tracing` span
+  before the request runs in it, for a telemetry bridge.
+- `fastmcp::protocol`, the rmcp protocol types this API uses,
+  `fastmcp::http`, the `http` crate, and `fastmcp::CancellationToken`.
 - The user guide in `docs/`, with every Rust example compiled and run as a
   doctest.  [docs/running.md](docs/running.md) suggests the `tracing`
   filter `info,rmcp=error`, which keeps rmcp's three `info` lines per
