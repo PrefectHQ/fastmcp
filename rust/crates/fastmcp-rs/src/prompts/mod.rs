@@ -316,6 +316,7 @@ mod tests {
             result,
             json!({
                 "resultType": "complete",
+                "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "s", "version": crate::version() } },
                 "description": "Greet someone.",
                 "messages": [{ "role": "user", "content": { "type": "text", "text": "Hello, Ada!" } }],
             })

@@ -306,7 +306,7 @@ impl Client {
     ) -> Result<ToolCallResult, ClientError> {
         let result = self.call_tool_raw(name, arguments).await?;
         match result.is_error {
-            Some(true) => Err(ClientError::Tool(ToolCallError::new(result))),
+            Some(true) => Err(ClientError::Tool(ToolCallError::new(name, result))),
             _ => Ok(ToolCallResult::new(result)),
         }
     }

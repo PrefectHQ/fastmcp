@@ -332,6 +332,24 @@ async fn a_user_type_named_context_marked_arg_is_read_from_the_call() {
     client.close().await.unwrap();
 }
 
+/// Look up the weather in a region.
+#[tool]
+fn regional_weather(#[schemars(extend("x-mcp-header" = "Region"))] region: String) -> String {
+    region
+}
+
+#[tokio::test]
+async fn a_parameter_can_annotate_an_mcp_header() {
+    let mcp = FastMCP::new("s").tools(tools![regional_weather]);
+
+    let tool = listed(&mcp, "regional_weather").await;
+
+    assert_eq!(
+        tool["inputSchema"]["properties"]["region"]["x-mcp-header"],
+        "Region"
+    );
+}
+
 /// Double a number on a blocking thread.
 #[tool(blocking, name = "double", description = "Doubles n.")]
 fn double_blocking(n: i64) -> i64 {

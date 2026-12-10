@@ -91,29 +91,66 @@ fn declared(ctx: &Context, request: &InputRequired) -> Result<(), ProtocolError>
     let capabilities = ctx.client_capabilities();
     let mut needs = request.requests.values();
     let missing = needs.find_map(|request| missing(&capabilities, request));
-    missing.map_or(Ok(()), missing_capability)
+    missing.map_or(Ok(()), |(name, required)| {
+        missing_capability(name, &required)
+    })
 }
 
-/// The capability `request` needs, when `capabilities` does not declare it.
+/// The capability `request` needs, when `capabilities` does not declare it:
+/// its name for the error message, and the `requiredCapabilities` that the
+/// error reports.
 fn missing(
     capabilities: &protocol::ClientCapabilities,
     request: &protocol::InputRequest,
-) -> Option<&'static str> {
-    let (name, declared) = match request {
-        protocol::InputRequest::CreateMessage(_) => ("sampling", capabilities.sampling.is_some()),
-        protocol::InputRequest::ListRoots(_) => ("roots", capabilities.roots.is_some()),
-        _ => ("elicitation", capabilities.elicitation.is_some()),
-    };
-    (!declared).then_some(name)
+) -> Option<(&'static str, Value)> {
+    match request {
+        protocol::InputRequest::CreateMessage(_) => {
+            let declared = capabilities.sampling.is_some();
+            (!declared).then_some(("sampling", json!({ "sampling": {} })))
+        }
+        protocol::InputRequest::ListRoots(_) => {
+            let declared = capabilities.roots.is_some();
+            (!declared).then_some(("roots", json!({ "roots": {} })))
+        }
+        _ => missing_mode(capabilities.elicitation.as_ref(), request),
+    }
 }
 
-/// The protocol's missing-capability error (-32021) for the named client
-/// capability.
-fn missing_capability(name: &str) -> Result<(), ProtocolError> {
+/// The elicitation mode that `request` asks in, when the client did not
+/// declare it.  A client that declares `elicitation` with neither `form`
+/// nor `url` supports form mode only, as the spec treats an empty
+/// `elicitation` object as form mode.
+fn missing_mode(
+    declared: Option<&protocol::ElicitationCapability>,
+    request: &protocol::InputRequest,
+) -> Option<(&'static str, Value)> {
+    let url = matches!(
+        request,
+        protocol::InputRequest::Elicitation(elicit)
+            if matches!(elicit.params, protocol::ElicitRequestParams::UrlElicitationParams { .. })
+    );
+    let (supported, name, mode) = match (url, declared) {
+        (true, declared) => {
+            let supported = declared.is_some_and(|declared| declared.url.is_some());
+            (supported, "elicitation.url", json!({ "url": {} }))
+        }
+        (false, None) => (false, "elicitation", json!({})),
+        (false, Some(declared)) => {
+            let supported = declared.form.is_some() || declared.url.is_none();
+            (supported, "elicitation.form", json!({ "form": {} }))
+        }
+    };
+    (!supported).then_some((name, json!({ "elicitation": mode })))
+}
+
+/// The protocol's missing-capability error (-32021) for a client capability,
+/// which `name` says in words and `required` gives as the
+/// `requiredCapabilities` data.
+fn missing_capability(name: &str, required: &Value) -> Result<(), ProtocolError> {
     let message = format!(
         "the request needs the client's {name} capability, which the client did not declare"
     );
-    let data = json!({ "requiredCapabilities": { name: {} } });
+    let data = json!({ "requiredCapabilities": required });
     let code = rmcp::model::ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY;
     Err(rmcp::ErrorData::new(code, message, Some(data)).into())
 }
@@ -210,11 +247,11 @@ mod tests {
     use serde::Deserialize;
     use serde_json::{Value, json};
 
-    use super::{Elicitation, INVALID_STATE, InputRequired, raw::Raw};
+    use super::{Elicitation, INVALID_STATE, InputRequired, missing, raw::Raw};
     use crate::{
         Context, FastMCP,
         client::{Client, ClientBuilder},
-        protocol::{ElicitationAction, InputResponses},
+        protocol::{self, ElicitationAction, InputResponses},
         tools::{Tool, ToolError},
     };
 
@@ -350,6 +387,63 @@ mod tests {
         InputRequest::Elicitation(ElicitRequest::new(params))
     }
 
+    fn url_elicitation() -> InputRequest {
+        let params = ElicitRequestParams::UrlElicitationParams {
+            meta: None,
+            message: "Sign in".to_owned(),
+            url: "https://example.com/connect".to_owned(),
+            elicitation_id: String::new(),
+        };
+        InputRequest::Elicitation(ElicitRequest::new(params))
+    }
+
+    /// Client capabilities whose `elicitation` is `declared`, as JSON.
+    fn declaring(declared: &Value) -> protocol::ClientCapabilities {
+        serde_json::from_value(json!({ "elicitation": declared })).unwrap()
+    }
+
+    #[rstest]
+    #[case::form_with_an_empty_object(elicitation(), json!({}), None)]
+    #[case::form_with_form(elicitation(), json!({ "form": {} }), None)]
+    #[case::form_with_both(elicitation(), json!({ "form": {}, "url": {} }), None)]
+    #[case::form_with_url_only(
+        elicitation(),
+        json!({ "url": {} }),
+        Some(("elicitation.form", json!({ "form": {} })))
+    )]
+    #[case::url_with_url(url_elicitation(), json!({ "url": {} }), None)]
+    #[case::url_with_both(url_elicitation(), json!({ "form": {}, "url": {} }), None)]
+    #[case::url_with_an_empty_object(
+        url_elicitation(),
+        json!({}),
+        Some(("elicitation.url", json!({ "url": {} })))
+    )]
+    #[case::url_with_form_only(
+        url_elicitation(),
+        json!({ "form": {} }),
+        Some(("elicitation.url", json!({ "url": {} })))
+    )]
+    fn an_elicitation_needs_the_mode_the_client_declared(
+        #[case] request: InputRequest,
+        #[case] declared: Value,
+        #[case] expected: Option<(&str, Value)>,
+    ) {
+        let expected = expected.map(|(name, needed)| (name, json!({ "elicitation": needed })));
+
+        assert_eq!(missing(&declaring(&declared), &request), expected);
+    }
+
+    #[tokio::test]
+    async fn a_url_request_to_a_form_only_client_is_missing_the_url_mode() {
+        let error = refusal(asking(url_elicitation())).await;
+
+        let data = json!({ "requiredCapabilities": { "elicitation": { "url": {} } } });
+        assert!(
+            matches!(&error, ServiceError::McpError(e) if e.code == ErrorCode(-32021) && e.data == Some(data) && e.message.contains("elicitation.url")),
+            "{error:?}"
+        );
+    }
+
     /// The error a client gets when it calls `tool`, which needs a
     /// capability the client did not declare.
     async fn refusal(tool: Tool) -> ServiceError {
@@ -410,6 +504,35 @@ mod tests {
         let result = client.call_tool("caps", json!({})).await.unwrap();
 
         assert_eq!(result.text(), Some(declared.to_string().as_str()));
+        client.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_input_required_result_names_the_server() {
+        let client = connect(&server("s")).await;
+
+        let first = call(&client, params("ask", json!({}))).await.unwrap();
+
+        assert_eq!(
+            first["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+            "s"
+        );
+        client.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_client_declares_form_mode_only() {
+        let tool = Tool::new("caps", |ctx: Context, _: Args| async move {
+            json!(ctx.client_capabilities().elicitation).to_string()
+        });
+        let client = answering(ElicitationAction::Accept)
+            .connect(&FastMCP::new("s").tool(tool))
+            .await
+            .unwrap();
+
+        let result = client.call_tool("caps", json!({})).await.unwrap();
+
+        assert_eq!(result.text(), Some("{}"));
         client.close().await.unwrap();
     }
 

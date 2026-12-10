@@ -17,13 +17,14 @@ request.
 | Method | What it does |
 | --- | --- |
 | `ctx.debug`, `ctx.info`, `ctx.warning`, `ctx.error`, `ctx.log` | Send a log message to the client. |
-| `ctx.report_progress(progress, total)` | Send a progress notification. |
+| `ctx.report_progress(progress, total, message)` | Send a progress notification. |
 | `ctx.request_id()` | Returns the JSON-RPC ID of the request. |
 | `ctx.protocol_version()` | Returns the protocol version of the request, which is always 2026-07-28 in 0.1.0. |
 | `ctx.insert(value)` and `ctx.get::<T>()` | Keep a value for the rest of the request. |
 | `ctx.state::<T>()` | Returns the server's state value of type `T`. |
 | `ctx.is_cancelled()` and `ctx.cancelled()` | Tell the handler that the client cancelled the request. |
-| `ctx.http_headers()` | Returns the HTTP headers of the request, when it came over HTTP. |
+| `ctx.http_headers()` | Returns the HTTP headers of the request, without credentials, when it came over HTTP. |
+| `ctx.all_http_headers()` | Returns every HTTP header of the request, credentials included. |
 | `ctx.client_capabilities()` | Returns the capabilities the client declared with the request. [Elicitation](elicitation.md) uses them. |
 | `ctx.elicit`, `ctx.set_request_state`, and `ctx.request_state` | Ask the user for input, and keep values between the rounds of that call. [Elicitation](elicitation.md) covers them. |
 
@@ -92,8 +93,9 @@ subscriber your program installs; fastmcp-rs installs none.
 
 ## Progress
 
-`ctx.report_progress(progress, total)` reports how far a long operation has
-got. Pass the amount done and, when you know it, the total:
+`ctx.report_progress(progress, total, message)` reports how far a long
+operation has got. Pass the amount done, the total when you know it, and
+a short message saying what the handler is doing now, or `None`:
 
 ```rust
 use fastmcp::{Context, FastMCP, client::Client, tool, tools};
@@ -108,7 +110,7 @@ async fn sync_contacts(ctx: Context) -> String {
     let pages = ["A-H", "I-P", "Q-Z"];
     for (done, page) in (1u32..).zip(pages) {
         sync_page(page).await;
-        ctx.report_progress(f64::from(done), Some(3.0)).await;
+        ctx.report_progress(f64::from(done), Some(3.0), Some(page)).await;
     }
     "synced".to_owned()
 }
@@ -119,7 +121,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let client = Client::builder()
         .on_progress(move |p| {
-            let _ = tx.send((p.progress, p.total));
+            let _ = tx.send((p.progress, p.total, p.message));
         })
         .connect(&mcp)
         .await?;
@@ -133,7 +135,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         received.extend(rx.recv().await);
     }
     received.sort_by(|a, b| a.0.total_cmp(&b.0));
-    assert_eq!(received, [(1.0, Some(3.0)), (2.0, Some(3.0)), (3.0, Some(3.0))]);
+    let page = |done, page: &str| (done, Some(3.0), Some(page.to_owned()));
+    assert_eq!(received, [page(1.0, "A-H"), page(2.0, "I-P"), page(3.0, "Q-Z")]);
     client.close().await?;
     Ok(())
 }
@@ -316,9 +319,17 @@ handler's result to its client and waits for every handler to finish, as
 
 `ctx.http_headers()` returns the headers of the HTTP request that carried
 the call, as an `http::HeaderMap`, so a handler can read a header that a
-proxy or the caller added, such as a tenant or trace ID. It returns `None`
-over stdio and in memory, and it needs the `http-server` feature, which is
-on by default. fastmcp re-exports the `http` crate as `fastmcp::http`, so
+proxy or the caller added, such as a tenant or trace ID. The map leaves
+out `authorization`, `cookie`, `proxy-authorization`, and the other headers
+that Python FastMCP's `get_http_headers` strips by default (`host`,
+`content-length`, `content-type`, `accept`, and the hop-by-hop headers
+`connection`, `keep-alive`, `proxy-authenticate`, `proxy-connection`, `te`,
+`transfer-encoding`, and `upgrade`, plus `expect` and `mcp-session-id`),
+so a handler that copies them to another service does not pass on the
+caller's credentials. `ctx.all_http_headers()` returns every header, for a
+handler that needs the caller's own `authorization`. Both return `None`
+over stdio and in memory, and both need the `http-server` feature, which
+is on by default. fastmcp re-exports the `http` crate as `fastmcp::http`, so
 code that names `HeaderMap` gets the same version without its own
 dependency:
 

@@ -4,17 +4,19 @@ use crate::{Context, protocol::ProgressNotificationParam};
 
 impl Context {
     /// Tells the client how far the request has got: `progress` out of
-    /// `total`, when the total is known.
+    /// `total`, when the total is known, with an optional `message` that
+    /// says what the handler is doing.
     ///
     /// This does nothing when the client sent no progress token with the
     /// request.  A notification that cannot be sent is logged with `tracing`
     /// and does not fail the handler, because progress is advisory.
-    pub async fn report_progress(&self, progress: f64, total: Option<f64>) {
+    pub async fn report_progress(&self, progress: f64, total: Option<f64>, message: Option<&str>) {
         let Some(token) = self.progress_token() else {
             return;
         };
         let mut params = ProgressNotificationParam::new(token, progress);
         params.total = total;
+        params.message = message.map(str::to_owned);
         if let Err(error) = self.peer().notify_progress(params).await {
             tracing::warn!(%error, "a progress notification could not be sent to the client");
         }
@@ -43,12 +45,12 @@ mod tests {
     #[tokio::test]
     async fn progress_reaches_a_client_that_sent_a_token() {
         let working = Tool::new("working", |ctx: Context, _: Empty| async move {
-            ctx.report_progress(1.0, Some(2.0)).await;
-            ctx.report_progress(2.0, None).await;
+            ctx.report_progress(1.0, Some(2.0), Some("halfway")).await;
+            ctx.report_progress(2.0, None, None).await;
         });
         let (tx, mut rx) = mpsc::unbounded_channel();
         let client = Client::builder()
-            .on_progress(move |p| tx.send((p.progress, p.total)).unwrap())
+            .on_progress(move |p| tx.send((p.progress, p.total, p.message)).unwrap())
             .connect(&FastMCP::new("s").tool(working))
             .await
             .unwrap();
@@ -62,14 +64,20 @@ mod tests {
         }
         received.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-        assert_eq!(received, [(1.0, Some(2.0)), (2.0, None)]);
+        assert_eq!(
+            received,
+            [
+                (1.0, Some(2.0), Some("halfway".to_owned())),
+                (2.0, None, None)
+            ]
+        );
         client.close().await.unwrap();
     }
 
     #[tokio::test]
     async fn a_request_without_a_progress_token_gets_no_progress() {
         let raw = Raw::new(|ctx| async move {
-            ctx.report_progress(1.0, None).await;
+            ctx.report_progress(1.0, None, None).await;
             let token = ProgressToken(NumberOrString::Number(0));
             let sent = ProgressNotificationParam::new(token, 2.0);
             ctx.peer().notify_progress(sent).await.unwrap();
@@ -93,7 +101,7 @@ mod tests {
         let ctx = escaped(Client::builder()).await;
         let (logs, _guard) = Logs::capture();
 
-        ctx.report_progress(1.0, None).await;
+        ctx.report_progress(1.0, None, None).await;
 
         assert!(
             logs.messages()

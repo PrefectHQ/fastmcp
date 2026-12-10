@@ -140,7 +140,7 @@ as unset:
 | `FASTMCP_STREAMABLE_HTTP_PATH` | The MCP endpoint, starting with `/` | `/mcp` |
 | `FASTMCP_HTTP_ALLOWED_HOSTS` | A JSON array of `Host` values to allow besides the loopback names | none |
 | `FASTMCP_HTTP_ALLOWED_ORIGINS` | A JSON array of browser origins to allow besides the server's own | none |
-| `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto`, to force the Host and Origin checks on, off, or to what the bind and lists call for | `auto` for a loopback bind or a list, off otherwise |
+| `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto`, to force the Host and Origin checks on, off, or to what the bind and lists call for | `auto`: the checks that the connection and the lists call for |
 
 So the same binary serves HTTP when you start it like this:
 
@@ -217,9 +217,37 @@ origin, and a loopback origin when the `Host` is loopback too. A request
 without an `Origin` header, which is what clients other than browsers
 send, passes the `Origin` check.
 
-On a loopback bind both checks are on. On any other bind they are off,
-because the server cannot know the names it is reached by, and fastmcp-rs
-logs a warning. `HttpConfig` changes this:
+What the checks look at depends on how the server is configured:
+
+- On a loopback bind, or when `allowed_hosts` or `allowed_origins` is
+  given, the checks follow the address each connection arrives on, as
+  Python FastMCP's `auto` mode does. A connection that arrives on a loopback
+  address gets both checks, even on a server bound to `0.0.0.0`, because
+  that is where a rebinding attack from a local browser comes in. On any
+  other connection `Host` is not checked unless hosts are listed.
+- On a non-loopback bind with no setting at all, Python FastMCP installs no
+  guard, and `Host` is not checked on any connection, so a reverse proxy on
+  the same machine that forwards the public `Host` over `127.0.0.1` is
+  served. fastmcp-rs logs a warning at startup. To get per-connection
+  checks on such a server, list `allowed_hosts` or `allowed_origins`, call
+  `host_origin_protection(true)`, or set
+  `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION=auto`.
+- Wherever no other `Origin` rule applies, a request that has an `Origin`
+  header must have an origin whose host and port equal the request's
+  `Host`, with a missing port read as the scheme's default, or it gets 403.
+  A request without `Origin` passes. The MCP spec requires a server to
+  validate `Origin` on every connection, so this follows the spec where
+  Python FastMCP checks nothing. The scheme is not compared, because a
+  proxy that ends TLS shows the server `http` for a page served over
+  `https`. For the same reason, behind such a proxy, a server with
+  `allowed_hosts` also needs the page's `https://` origin in
+  `allowed_origins`. A proxy that rewrites `Host` to its upstream's name
+  makes browser requests fail the rule, and needs `allowed_origins`.
+
+An HTTP/2 request has no `Host` header, and the checks use the authority
+of its URI instead.
+
+`HttpConfig` changes the checks:
 
 - `allowed_hosts` adds `Host` values to allow, and turns both checks on. A
   port in the header or the pattern is ignored, and `*` matches any run of
@@ -386,6 +414,30 @@ fn main() {
     let _app: axum::Router = axum::Router::new().nest_service("/mcp", service);
 }
 ```
+
+The service cannot see which address a connection arrived on by itself,
+so it takes the bind from `config`'s host, and a service on `0.0.0.0`
+treats every connection as non-loopback. To give it the per-connection
+checks that `run_http` has, serve the router with the connection's local
+address as axum connect info:
+
+```rust
+use fastmcp::{FastMCP, transport::{HttpConfig, LocalAddress}};
+
+fn main() {
+    let config = HttpConfig::default()
+        .host("0.0.0.0")
+        .allowed_origins(["https://app.example.com"]);
+    let service = FastMCP::new("bookings").http_service_with(&config).unwrap();
+    let app = axum::Router::new().nest_service("/mcp", service);
+    let _make_service = app.into_make_service_with_connect_info::<LocalAddress>();
+}
+```
+
+`LocalAddress` is an axum `Connected` type for `axum::serve` over a
+`TcpListener`; pass the value to `axum::serve` in place of the router. With
+a different server or listener, build `ConnectInfo<LocalAddress>` yourself
+and add it to each request's extensions.
 
 ## Stdio
 

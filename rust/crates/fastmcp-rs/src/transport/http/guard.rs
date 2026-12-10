@@ -18,11 +18,17 @@ const ORIGIN_REFUSED: Refusal = (StatusCode::FORBIDDEN, "Forbidden Origin");
 /// How strictly the guard checks requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// Check `Host` on a loopback bind or when hosts are listed, and
-    /// `Origin` on a loopback bind or request, or when a list is given.
+    /// Check `Host` on a loopback connection or when hosts are listed, and
+    /// `Origin` against the allowlist or the server's own origin on a
+    /// loopback connection or host, or when a list is given.  Any other
+    /// request with an `Origin` must have an origin that names its `Host`.
     Auto,
     /// Check `Host` and `Origin` on every request.
     Strict,
+    /// Check only that an `Origin` names the request's `Host`, on every
+    /// connection.  This is the default for a non-loopback bind with no
+    /// settings, where Python `FastMCP` installs no guard at all.
+    OriginOnly,
 }
 
 /// The checks for one server: its mode, the allowlists the configuration
@@ -36,20 +42,43 @@ pub(crate) struct Guard {
 }
 
 impl Guard {
-    /// The status and body that refuse a request with these headers and
-    /// URI scheme, or `None` when the request may pass: 421 for a `Host`
-    /// that is not allowed, and 403 for an `Origin` that is not, with the
-    /// Python `FastMCP`'s bodies.
-    pub(crate) fn refusal(&self, headers: &HeaderMap, scheme: &str) -> Option<Refusal> {
-        let host = text(headers, header::HOST);
-        if self.checks_host() && !self.host_allowed(host) {
+    /// The status and body that refuse a request to `host` with these
+    /// headers and URI scheme, or `None` when the request may pass: 421 for
+    /// a `Host` that is not allowed, and 403 for an `Origin` that is not,
+    /// with the Python `FastMCP`'s bodies.
+    ///
+    /// `local` is the address the connection arrived on.  A server bound to
+    /// every interface sees loopback connections and others alike, so the
+    /// checks that depend on loopback follow the connection, as Python's
+    /// follow uvicorn's `scope["server"]`.  `None` means the connection is
+    /// unknown, and the bind stands in for it.
+    ///
+    /// A request with an `Origin` that no other rule checks must still have
+    /// an origin that names its `Host`, because the spec says a server MUST
+    /// validate `Origin` on all incoming connections.
+    pub(crate) fn refusal(
+        &self,
+        host: &str,
+        headers: &HeaderMap,
+        scheme: &str,
+        local: Option<IpAddr>,
+    ) -> Option<Refusal> {
+        let loopback = local.map_or_else(
+            || is_loopback(&self.bind),
+            |ip| ip.to_canonical().is_loopback(),
+        );
+        if self.checks_host(loopback) && !self.host_allowed(host) {
             return Some(HOST_REFUSED);
         }
         let origin = headers
             .get(header::ORIGIN)
             .map(|_| text(headers, header::ORIGIN));
         let refused = origin.is_some_and(|origin| {
-            self.checks_origin(host) && !self.origin_allowed(origin, host, scheme)
+            if self.checks_origin(host, loopback) {
+                !self.origin_allowed(origin, host, scheme, loopback)
+            } else {
+                !names_host(origin, host)
+            }
         });
         refused.then_some(ORIGIN_REFUSED)
     }
@@ -58,25 +87,20 @@ impl Guard {
         self.mode == Mode::Strict || self.hosts.is_some()
     }
 
-    fn checks_host(&self) -> bool {
-        self.strict_or_listed() || is_loopback(&self.bind)
+    fn checks_host(&self, loopback: bool) -> bool {
+        self.mode != Mode::OriginOnly && (self.strict_or_listed() || loopback)
     }
 
-    fn checks_origin(&self, host: &str) -> bool {
-        self.strict_or_listed()
-            || self.origins.is_some()
-            || is_loopback(host)
-            || is_loopback(&self.bind)
+    fn checks_origin(&self, host: &str, loopback: bool) -> bool {
+        self.mode != Mode::OriginOnly
+            && (self.strict_or_listed() || self.origins.is_some() || is_loopback(host) || loopback)
     }
 
     /// Whether an origin that is not listed may pass because it is the
     /// server's own origin.  A list of origins alone, on a server that is
     /// not loopback, turns this off.
-    fn same_origin_allowed(&self, host: &str) -> bool {
-        self.origins.is_none()
-            || self.strict_or_listed()
-            || is_loopback(host)
-            || is_loopback(&self.bind)
+    fn same_origin_allowed(&self, host: &str, loopback: bool) -> bool {
+        self.origins.is_none() || self.strict_or_listed() || is_loopback(host) || loopback
     }
 
     fn host_allowed(&self, host: &str) -> bool {
@@ -87,18 +111,31 @@ impl Guard {
         allowed.any(|pattern| matches(&normalize_host(pattern), &host))
     }
 
-    fn origin_allowed(&self, origin: &str, host: &str, scheme: &str) -> bool {
+    fn origin_allowed(&self, origin: &str, host: &str, scheme: &str, loopback: bool) -> bool {
         let normalized = normalize_origin(origin);
         let mut listed = self.origins.iter().flatten();
         if listed.any(|pattern| matches(&normalize_origin(pattern), &normalized)) {
             return true;
         }
-        if !self.same_origin_allowed(host) {
+        if !self.same_origin_allowed(host, loopback) {
             return false;
         }
         (is_loopback(&origin_host(origin)) && is_loopback(host))
             || normalized == normalize_origin(&format!("{scheme}://{host}"))
     }
+}
+
+/// Whether `origin` names `host`: the same host and the same port, where a
+/// port that is missing from either side is the origin scheme's default.
+/// The scheme itself is not compared, because a proxy that ends TLS shows
+/// this server `http` for a page served over `https`.
+fn names_host(origin: &str, host: &str) -> bool {
+    let (scheme, authority) = origin.split_once("://").unwrap_or(("", origin));
+    let default = default_port(&scheme.to_ascii_lowercase());
+    let origin = split_port(authority.trim().trim_end_matches('/'));
+    let host = split_port(host.trim());
+    let port = |port: Option<&str>| port.map_or(default, |port| port.parse().ok());
+    normalize_host(origin.0) == normalize_host(host.0) && port(origin.1) == port(host.1)
 }
 
 /// A header's value, or `""` when it is missing or not UTF-8.
@@ -231,6 +268,8 @@ fn matches(pattern: &str, value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::net::IpAddr;
+
     use axum::http::{HeaderMap, HeaderValue};
     use rstest::rstest;
 
@@ -325,11 +364,42 @@ mod tests {
         None,
         NONE
     )]
-    // Auto on a bind to every interface with no lists checks Origin only for a loopback Host.
-    #[case::auto_any_bind(
+    // Auto on a bind to every interface with no lists requires an Origin to
+    // name the Host, and checks no Host.
+    #[case::auto_any_bind_other_origin(
         guard(Mode::Auto, None, None, "0.0.0.0"),
         "mcp.example.com",
         Some("https://evil.example"),
+        ORIGIN
+    )]
+    #[case::auto_any_bind_own_origin(
+        guard(Mode::Auto, None, None, "0.0.0.0"),
+        "mcp.example.com:8000",
+        Some("https://MCP.example.com:8000"),
+        NONE
+    )]
+    #[case::origin_only_host_not_checked(
+        guard(Mode::OriginOnly, None, None, "0.0.0.0"),
+        "evil.example",
+        None,
+        NONE
+    )]
+    #[case::origin_only_own_origin(
+        guard(Mode::OriginOnly, None, None, "0.0.0.0"),
+        "localhost:8000",
+        Some("http://localhost:8000"),
+        NONE
+    )]
+    #[case::origin_only_loopback_origin_for_another_port(
+        guard(Mode::OriginOnly, None, None, "0.0.0.0"),
+        "localhost:8000",
+        Some("http://localhost:3000"),
+        ORIGIN
+    )]
+    #[case::auto_any_bind_no_origin(
+        guard(Mode::Auto, None, None, "0.0.0.0"),
+        "evil.example",
+        None,
         NONE
     )]
     fn the_guard_follows_python(
@@ -338,14 +408,35 @@ mod tests {
         #[case] origin: Option<&str>,
         #[case] expected: Option<Refusal>,
     ) {
-        assert_eq!(guard.refusal(&headers(host, origin), "http"), expected);
+        assert_eq!(
+            guard.refusal(host, &headers(host, origin), "http", None),
+            expected
+        );
+    }
+
+    #[rstest]
+    #[case::loopback_connection("127.0.0.1", "evil.example", HOST)]
+    #[case::mapped_loopback_connection("::ffff:127.0.0.1", "evil.example", HOST)]
+    #[case::other_connection("10.0.0.5", "evil.example", NONE)]
+    #[case::loopback_connection_loopback_host("::1", "localhost", NONE)]
+    fn a_bind_to_every_interface_is_checked_per_connection(
+        #[case] local: IpAddr,
+        #[case] host: &str,
+        #[case] expected: Option<Refusal>,
+    ) {
+        let guard = guard(Mode::Auto, None, None, "0.0.0.0");
+
+        assert_eq!(
+            guard.refusal(host, &headers(host, None), "http", Some(local)),
+            expected
+        );
     }
 
     #[test]
     fn a_missing_host_is_refused_where_host_is_checked() {
         let guard = guard(Mode::Strict, None, None, "127.0.0.1");
 
-        assert_eq!(guard.refusal(&HeaderMap::new(), "http"), HOST);
+        assert_eq!(guard.refusal("", &HeaderMap::new(), "http", None), HOST);
     }
 
     #[rstest]

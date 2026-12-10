@@ -35,4 +35,15 @@ fi
 # Keep reading the server's log, so that a full pipe never blocks it.
 cat <&3 >&2 &
 
-npx --yes "$suite" server --url "$url" --requirements 2026-07-28 --expected-failures "$expected"
+status=0
+npx --yes "$suite" server --url "$url" --requirements 2026-07-28 --expected-failures "$expected" || status=1
+
+# These scenarios are not in what --requirements selects: the skills ones
+# belong to an extension, and the custom-header one is not scored for
+# 2026-07-28.  Name each one.  Without a skill or a tool with an
+# x-mcp-header on the server they pass vacuously, as every check is
+# skipped.
+for scenario in sep-2640-skills-directory sep-2640-skills-enumeration sep-2640-skills-manifest http-custom-header-server-validation; do
+	npx --yes "$suite" server --url "$url" --scenario "$scenario" --expected-failures "$expected" || status=1
+done
+exit "$status"

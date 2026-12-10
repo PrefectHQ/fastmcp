@@ -163,6 +163,18 @@ serde's and schemars's field attributes work too. `#[cfg]` and `#[cfg_attr]` can
 parameter, because the generated call would still pass the argument; put
 the condition on the whole function instead.
 
+Over HTTP, a client can send an argument as a header too. Mark a parameter
+with `#[schemars(extend("x-mcp-header" = "Region"))]` and the schema carries
+the `x-mcp-header` keyword that MCP defines. The HTTP transport then requires
+every call to send that argument's value in an `Mcp-Param-Region` header
+that matches the body, and answers a missing or mismatched header with
+HTTP 400, so gateways can route on it. The name must be a valid HTTP token,
+and the parameter must be a string, integer, or boolean: the spec does not
+allow a number, so a server with an `f64` parameter marked this way fails
+to start with `Error::InvalidTool` instead of serving a tool that clients
+drop. Two parameters cannot share a header name, ignoring case, and a
+nested field can carry the mark, but an array item or a map value cannot.
+
 Arguments are deserialized with serde before the function runs. When they do
 not match, the client gets a tool error that starts with `invalid
 arguments:`, names the argument, and says what it must be, so the model can

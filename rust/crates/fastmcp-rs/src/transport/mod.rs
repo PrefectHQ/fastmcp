@@ -11,7 +11,7 @@ mod http;
 mod settings;
 
 #[cfg(feature = "http-server")]
-pub use http::HttpService;
+pub use http::{HttpService, LocalAddress};
 pub use settings::{HttpConfig, Settings, SettingsError, Transport};
 
 use crate::{Error, FastMCP};

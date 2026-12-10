@@ -56,7 +56,7 @@
 //! | --- | --- | --- |
 //! | `macros` | yes | `#[tool]`, `#[resource]`, and `#[prompt]` |
 //! | `client` | yes | `client::Client`, in memory and over a subprocess's stdio |
-//! | `http-server` | yes | `FastMCP::run`, `FastMCP::run_http`, `FastMCP::serve_http`, `FastMCP::http_service`, and `Context::http_headers` |
+//! | `http-server` | yes | `FastMCP::run`, `FastMCP::run_http`, `FastMCP::serve_http`, `FastMCP::http_service`, `Context::http_headers`, and `Context::all_http_headers` |
 //! | `http-client` | no | URL targets for the client, over reqwest with rustls |
 //!
 //! # Protocol

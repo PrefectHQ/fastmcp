@@ -21,7 +21,9 @@ use fastmcp::{
         CacheScope, ElicitRequest, ElicitRequestParams, ElicitationSchema, InputRequest,
         ResourceContents, Role,
     },
-    resource, resources, tool, tools,
+    resource, resources,
+    skills::{Skill, SkillError},
+    tool, tools,
     tools::{Audio, Content, Image, ToolError, ToolResult},
 };
 use schemars::JsonSchema;
@@ -42,6 +44,17 @@ fn embedded_text(uri: &str, text: &str) -> Content {
 #[tool]
 fn test_simple_text() -> &'static str {
     "This is a simple text response for testing."
+}
+
+/// Tests that the server checks an `Mcp-Param-Region` header against the
+/// argument it carries
+#[tool]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the macro passes each argument by value"
+)]
+fn test_custom_header(#[schemars(extend("x-mcp-header" = "Region"))] region: String) -> String {
+    format!("region: {region}")
 }
 
 /// Tests image content response
@@ -103,7 +116,7 @@ async fn test_logging_tool(ctx: &Context) -> &'static str {
 /// Sends progress at 0, 50, and 100 of 100.
 async fn send_progress(ctx: &Context) {
     for step in [0.0, 50.0, 100.0] {
-        ctx.report_progress(step, Some(100.0)).await;
+        ctx.report_progress(step, Some(100.0), None).await;
     }
 }
 
@@ -325,11 +338,23 @@ fn test_prompt_with_embedded_resource() -> Prompt {
     .argument::<String>("resourceUri", Some("URI of the resource to embed"))
 }
 
-fn server() -> FastMCP {
-    FastMCP::new("mcp-conformance-test-server")
+/// A skill with a file in a subdirectory, so the skills scenarios have an
+/// entry to enumerate and read.
+fn code_review_skill() -> Result<Skill, SkillError> {
+    let skill = Skill::new(
+        "code-review",
+        "Review a change for bugs and unclear code.",
+        "Read the diff, then check each changed function against the checklist.\n",
+    )?;
+    skill.file("references/checklist.md", "- Does it handle empty input?\n")
+}
+
+fn server() -> Result<FastMCP, Error> {
+    Ok(FastMCP::new("mcp-conformance-test-server")
         .cache(Duration::from_secs(60), CacheScope::Public)
         .tools(tools![
             test_simple_text,
+            test_custom_header,
             test_image_content,
             test_audio_content,
             test_embedded_resource,
@@ -353,6 +378,7 @@ fn server() -> FastMCP {
             test_prompt_with_image,
         ])
         .prompt(test_prompt_with_embedded_resource())
+        .skill(code_review_skill()?))
 }
 
 #[tokio::main]
@@ -361,5 +387,5 @@ async fn main() -> Result<(), Error> {
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .init();
-    server().run().await
+    server()?.run().await
 }

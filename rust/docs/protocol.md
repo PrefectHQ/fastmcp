@@ -28,6 +28,10 @@ A few other parts of the revision show up in this library:
   that did not declare elicitation, the call fails with the JSON-RPC error
   -32021, whose data names the missing capability in
   `requiredCapabilities`.
+- Without a handshake to carry `serverInfo`, the server puts its name and
+  version in the `_meta` of every result, under
+  `io.modelcontextprotocol/serverInfo`, and declares the `logging`
+  capability because any handler can send log messages.
 - List results and resource reads carry `ttlMs` and `cacheScope` hints,
   which `FastMCP::cache` sets; see
   [Running](running.md#caching-and-pagination).

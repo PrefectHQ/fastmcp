@@ -1,0 +1,189 @@
+//! The server's name and version in each result's `_meta`.
+//!
+//! The 2026-07-28 revision has no `initialize` handshake to carry
+//! `serverInfo`, so a server SHOULD put it under
+//! `io.modelcontextprotocol/serverInfo` in the `_meta` of every result.
+
+use rmcp::model::{
+    CallToolResponse, GetPromptResponse, GetSkillResult, Implementation, ListPromptsResult,
+    ListResourceTemplatesResult, ListResourcesResult, ListSkillsResult, ListToolsResult,
+    MetaObject, ReadResourceResponse,
+};
+use serde_json::to_value;
+
+/// The `_meta` key that holds the server's identity.
+const SERVER_INFO_KEY: &str = "io.modelcontextprotocol/serverInfo";
+
+/// A result with a `_meta` that the server can write its identity into.
+pub(crate) trait Identified {
+    /// The result's `_meta`, or `None` for a kind of result that has none.
+    fn meta(&mut self) -> Option<&mut Option<MetaObject>>;
+
+    /// Adds `server` under `io.modelcontextprotocol/serverInfo`, keeping any
+    /// other `_meta` entries.
+    fn identify(mut self, server: &Implementation) -> Self
+    where
+        Self: Sized,
+    {
+        if let Some(meta) = self.meta() {
+            let value = to_value(server).unwrap_or_default();
+            meta.get_or_insert_default()
+                .insert(SERVER_INFO_KEY.to_owned(), value);
+        }
+        self
+    }
+}
+
+/// Implements [`Identified`] for results whose `_meta` is the `meta` field.
+macro_rules! with_meta_field {
+    ($($result:ty),*) => {$(
+        impl Identified for $result {
+            fn meta(&mut self) -> Option<&mut Option<MetaObject>> {
+                Some(&mut self.meta)
+            }
+        }
+    )*};
+}
+
+with_meta_field!(
+    GetSkillResult,
+    ListPromptsResult,
+    ListResourceTemplatesResult,
+    ListResourcesResult,
+    ListSkillsResult,
+    ListToolsResult
+);
+
+/// Implements [`Identified`] for a response that is either a complete
+/// result or an input-required one.  rmcp marks its responses
+/// non-exhaustive, so the match needs an arm for kinds fastmcp never sends,
+/// which has no `_meta` here.
+macro_rules! with_meta_in_variants {
+    ($($response:ty),*) => {$(
+        impl Identified for $response {
+            fn meta(&mut self) -> Option<&mut Option<MetaObject>> {
+                match self {
+                    Self::Complete(result) => Some(&mut result.meta),
+                    Self::InputRequired(result) => Some(&mut result.meta),
+                    _ => None,
+                }
+            }
+        }
+    )*};
+}
+
+with_meta_in_variants!(CallToolResponse, GetPromptResponse, ReadResourceResponse);
+
+#[cfg(test)]
+mod tests {
+    use rmcp::model::{GetPromptRequestParams, ReadResourceRequestParams};
+    use schemars::JsonSchema;
+    use serde::Deserialize;
+    use serde_json::{Value, json};
+
+    use rmcp::model::{CallToolResponse, CreateTaskResult, Task, TaskStatus};
+
+    use super::Identified;
+    use crate::{
+        Context, FastMCP,
+        client::Client,
+        prompts::{Arguments, Message, Prompt},
+        protocol::{CallToolResult, GetSkillRequestParams, Implementation},
+        resources::{Params, Resource},
+        skills::Skill,
+        tools::Tool,
+    };
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Empty {}
+
+    fn server() -> FastMCP {
+        let skill = Skill::new("review", "Review a change.", "Read the diff.\n").unwrap();
+        let template = Resource::new("r://{id}", |_: Context, _: Params| async { "t" }).unwrap();
+        let prompt = Prompt::new("p", |_: Context, _: Arguments| async {
+            vec![Message::user("p")]
+        });
+        FastMCP::new("identified")
+            .version("1.2.3")
+            .tool(Tool::new("t", |_: Context, _: Empty| async { 1 }))
+            .resource(template)
+            .prompt(prompt)
+            .skill(skill)
+    }
+
+    fn identity() -> Value {
+        json!({ "io.modelcontextprotocol/serverInfo": { "name": "identified", "version": "1.2.3" } })
+    }
+
+    #[tokio::test]
+    async fn every_list_result_names_the_server() {
+        let client = Client::connect(&server()).await.unwrap();
+        let peer = client.connection().service();
+
+        let metas = [
+            json!(peer.list_tools(None).await.unwrap().meta),
+            json!(peer.list_resources(None).await.unwrap().meta),
+            json!(peer.list_resource_templates(None).await.unwrap().meta),
+            json!(peer.list_prompts(None).await.unwrap().meta),
+            json!(peer.list_skills(None).await.unwrap().meta),
+        ];
+
+        assert_eq!(metas, std::array::from_fn(|_| identity()));
+        client.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn every_completed_call_names_the_server() {
+        let client = Client::connect(&server()).await.unwrap();
+        let peer = client.connection().service();
+        let skill = GetSkillRequestParams::new("skill://review/SKILL.md");
+
+        let metas = [
+            json!(client.call_tool_raw("t", json!({})).await.unwrap().meta),
+            json!(
+                peer.read_resource(ReadResourceRequestParams::new("r://1"))
+                    .await
+                    .unwrap()
+                    .meta
+            ),
+            json!(
+                peer.get_prompt(GetPromptRequestParams::new("p"))
+                    .await
+                    .unwrap()
+                    .meta
+            ),
+            json!(peer.get_skill(skill).await.unwrap().meta),
+        ];
+
+        assert_eq!(metas, std::array::from_fn(|_| identity()));
+        client.close().await.unwrap();
+    }
+
+    #[test]
+    fn a_result_without_a_meta_is_left_as_it_is() {
+        let task = Task::new("1", TaskStatus::Working, "now", "now");
+        let response = CallToolResponse::Task(CreateTaskResult::new(task));
+        let server = Implementation::new("identified", "1.2.3");
+
+        let identified = response.identify(&server);
+
+        assert!(matches!(identified, CallToolResponse::Task(t) if t.meta.is_none()));
+    }
+
+    #[test]
+    fn identifying_keeps_the_meta_entries_that_are_already_there() {
+        let mut result = CallToolResult::success(vec![]);
+        result.meta = Some(json!({ "mine": 1 }).as_object().cloned().unwrap().into());
+        let server = Implementation::new("identified", "1.2.3");
+
+        let response = CallToolResponse::Complete(result);
+
+        let identified = response.identify(&server);
+
+        let keeps_and_adds = |result: &CallToolResult| {
+            let meta = json!(&result.meta);
+            meta["mine"] == 1 && meta["io.modelcontextprotocol/serverInfo"]["name"] == "identified"
+        };
+        assert!(matches!(identified, CallToolResponse::Complete(r) if keeps_and_adds(&r)));
+    }
+}

@@ -31,7 +31,11 @@ API reference.
 name, its doc comment is the description, and each parameter's doc comment
 describes that parameter. The input schema comes from the parameter types
 through `schemars`: an `Option<T>` parameter is optional, an enum lists its
-values, and `#[serde(default = "..")]` gives a default. Register tools with
+values, and `#[serde(default = "..")]` gives a default.
+`#[schemars(extend("x-mcp-header" = "Region"))]` on a parameter makes the
+HTTP transport require an `Mcp-Param-Region` header that matches the
+argument; the parameter must be a string, integer, or boolean, not a
+number. Register tools with
 `tools![..]`:
 
 ```rust
@@ -114,9 +118,11 @@ types, and a function that does not consume one trips clippy's pedantic
 A `Context` parameter gives the handler its request:
 `ctx.info(message).await` and its siblings log to the client,
 `ctx.log(LogLevel::Notice, message).await` logs at any level with
-`fastmcp::LogLevel`, `ctx.report_progress(done, total).await` reports
-progress, and `ctx.http_headers()` returns the HTTP request's headers as a
-`fastmcp::http::HeaderMap`, or `None` over stdio and in memory. Read
+`fastmcp::LogLevel`, `ctx.report_progress(done, total, message).await` reports
+progress, and `ctx.http_headers()` returns the HTTP request's headers, minus
+credentials such as `authorization` and `cookie`, as a
+`fastmcp::http::HeaderMap`, or `None` over stdio and in memory;
+`ctx.all_http_headers()` keeps the credentials. Read
 `docs/context.md`.
 
 The macros find the library through the `fastmcp-rs` dependency in the
@@ -213,10 +219,11 @@ booleans, or enums of strings, and an enum needs no `#[schemars(inline)]`;
 a type with any other field fails the call with an error that names the
 type and the field. `ctx.set_request_state(&value)` carries values to the
 next round, signed but not encrypted. Elicitation works in tools only. A
-client that did not declare the elicitation capability gets JSON-RPC error
-`-32021` with `{"requiredCapabilities": {"elicitation": {}}}` in its data
-instead of a question, so a tool that can do without the answer checks
-`ctx.client_capabilities().elicitation` first. Give every replica the same
+client that did not declare the elicitation capability, or that declared only
+`url` mode when the form needs `form` (an empty `elicitation` object means
+form mode), gets JSON-RPC error `-32021` with the missing capability in
+`requiredCapabilities` instead of a question, so a tool that can do without
+the answer checks `ctx.client_capabilities().elicitation` first. Give every replica the same
 key of at least 32 bytes in `FASTMCP_REQUEST_STATE_KEY`, or with
 `FastMCP::request_state_key`. Read `docs/protocol.md` and
 `docs/elicitation.md`.

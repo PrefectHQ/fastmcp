@@ -18,6 +18,15 @@ pub enum Error {
         /// The name of the missing type.
         type_name: &'static str,
     },
+    /// A tool's input schema has an `x-mcp-header` annotation that the
+    /// protocol does not allow.
+    #[error("tool {tool}: {reason}")]
+    InvalidTool {
+        /// The name of the tool.
+        tool: String,
+        /// What is wrong with its annotation.
+        reason: String,
+    },
     /// A resource's URI template is not valid.
     #[error(transparent)]
     Template(#[from] crate::resources::TemplateError),

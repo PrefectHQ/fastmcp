@@ -191,6 +191,14 @@ protocol's missing-capability error: JSON-RPC code -32021, with
 `{"requiredCapabilities": {"elicitation": {}}}` in its data. Over HTTP the
 response status is 400.
 
+The server also checks the mode. A form-mode question needs `form` in the
+client's `elicitation` capability, or an empty `elicitation` object, which
+the spec treats as form mode. A URL-mode request, which you build yourself
+with `InputRequired::new`, needs `url`. A client that lacks the mode gets
+the same -32021 error, with `{"elicitation": {"url": {}}}` or
+`{"elicitation": {"form": {}}}` in `requiredCapabilities`. The fastmcp-rs
+client declares an empty `elicitation` object, so it answers form mode only.
+
 ```rust
 use fastmcp::{
     Context, FastMCP,
