@@ -4,7 +4,26 @@ This module provides the `BulkToolCaller` class, which extends the `MCPMixin` to
 
 ## Usage
 
-To use the `BulkToolCaller`, see the example [example.py](./example.py) file. The `BulkToolCaller` can be instantiated and then registered with a FastMCP server URL. It provides methods to call multiple tools in bulk, either different tools or the same tool with different arguments.
+Create a `BulkToolCaller` and register its tools on your server:
+
+```python
+from fastmcp import FastMCP
+from fastmcp.contrib.bulk_tool_caller import BulkToolCaller
+
+mcp = FastMCP()
+
+
+@mcp.tool
+def echo_tool(text: str) -> str:
+    """Echo the input text"""
+    return text
+
+
+bulk_tool_caller = BulkToolCaller()
+bulk_tool_caller.register_tools(mcp)
+```
+
+The `BulkToolCaller` It provides methods to call multiple tools in bulk, either different tools or the same tool with different arguments.
 
 
 ## Provided Tools

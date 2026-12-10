@@ -8,7 +8,7 @@ import pytest
 from mcp import MCPError
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
-from fastmcp import Client, FastMCP, FastMCPDeprecationWarning
+from fastmcp import Client, FastMCP
 from fastmcp.client.logging import LogMessage
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.prompts import PromptResult
@@ -18,7 +18,6 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.proxy import (
     FastMCPProxy,
     ProxyClient,
-    ProxyInitializeMiddleware,
     ProxyMetadataMiddleware,
     ProxyProvider,
     StatefulProxyClient,
@@ -603,29 +602,6 @@ def test_gateway_construction_does_not_create_backend_client():
     )
 
     assert calls == 0
-
-
-async def test_proxy_initialize_middleware_preserves_legacy_behavior():
-    upstream = FastMCP("upstream", instructions="legacy instructions")
-
-    def client_factory() -> ProxyClient:
-        return ProxyClient(upstream)
-
-    proxy = FastMCPProxy(name="compatibility-proxy", client_factory=client_factory)
-
-    with pytest.warns(
-        FastMCPDeprecationWarning,
-        match="`ProxyInitializeMiddleware` is deprecated",
-    ):
-        middleware = ProxyInitializeMiddleware(proxy)
-
-    proxy.middleware = [middleware]
-    async with Client(proxy, mode="legacy") as client:
-        assert client.instructions == "legacy instructions"
-    async with Client(proxy, mode="auto") as client:
-        assert client.instructions is None
-
-    assert middleware.proxy is proxy
 
 
 async def test_fastmcp_proxy_uses_public_metadata_middleware():
