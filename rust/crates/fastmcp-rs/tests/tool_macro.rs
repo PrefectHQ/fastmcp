@@ -125,6 +125,7 @@ async fn add_lists_its_description_and_argument_descriptions() {
     {
       "description": "Add two numbers.",
       "inputSchema": {
+        "additionalProperties": false,
         "properties": {
           "a": {
             "description": "The first addend.",
@@ -170,6 +171,7 @@ async fn forecast_lists_its_schema_annotations_and_tags() {
       },
       "description": "Look up today's forecast for a city.",
       "inputSchema": {
+        "additionalProperties": false,
         "properties": {
           "city": {
             "description": "The city to look up.",
@@ -294,6 +296,7 @@ async fn a_user_type_named_context_marked_arg_is_an_argument() {
 
     insta::assert_json_snapshot!(tool["inputSchema"], @r#"
     {
+      "additionalProperties": false,
       "properties": {
         "context": {
           "description": "What the conversation is about.",

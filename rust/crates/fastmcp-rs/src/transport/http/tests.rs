@@ -15,6 +15,7 @@ use std::sync::{
 use tokio::{
     net::TcpListener,
     sync::{Notify, oneshot},
+    task::JoinHandle,
 };
 use tower::ServiceExt;
 
@@ -347,40 +348,49 @@ async fn run_http_fails_when_the_port_is_taken() {
     assert!(matches!(error, Error::Io(_)), "{error}");
 }
 
+/// Serves `mcp` on a socket until `stop` fires, from a task that returns
+/// what `serve_http` returned.
+async fn serving(mcp: FastMCP) -> (String, oneshot::Sender<()>, JoinHandle<Result<(), Error>>) {
+    let listener = listener().await;
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(async move {
+        let shutdown = async move { drop(stopped.await) };
+        mcp.serve_http(listener, HttpConfig::default(), shutdown)
+            .await
+    });
+    (url, stop, serving)
+}
+
+/// Calls `tool` over HTTP from a task that returns the result's text.
+async fn calling(url: &str, tool: &'static str) -> JoinHandle<Result<String, ClientError>> {
+    let client = Client::connect(url).await.unwrap();
+    tokio::spawn(async move {
+        let result = client.call_tool(tool, json!({"a": 0, "b": 0})).await;
+        client.close().await.unwrap();
+        Ok(result?.text().unwrap().to_owned())
+    })
+}
+
 #[tokio::test]
-async fn shutdown_ends_a_tool_call_in_flight() {
+async fn a_call_in_flight_at_shutdown_sees_cancellation_and_gets_its_result() {
     let (started, mut waiting) = tokio::sync::mpsc::unbounded_channel();
     let wait = Tool::new("wait", move |ctx: Context, _: Numbers| {
         let started = started.clone();
         async move {
             started.send(()).unwrap();
             ctx.cancelled().await;
+            format!("stopped, cancelled: {}", ctx.is_cancelled())
         }
     });
-    let listener = listener().await;
-    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
-    let (stop, stopped) = oneshot::channel::<()>();
-    let serving = tokio::spawn(async move {
-        let shutdown = async move { drop(stopped.await) };
-        let mcp = server().tool(wait);
-        mcp.serve_http(listener, HttpConfig::default(), shutdown)
-            .await
-    });
-    let client = Client::connect(url.as_str()).await.unwrap();
-    let call = tokio::spawn(async move {
-        let result = client.call_tool("wait", json!({"a": 0, "b": 0})).await;
-        client.close().await.unwrap();
-        result
-    });
+    let (url, stop, serving) = serving(server().tool(wait)).await;
+    let call = calling(&url, "wait").await;
 
     waiting.recv().await.unwrap();
     stop.send(()).unwrap();
 
+    assert_eq!(call.await.unwrap().unwrap(), "stopped, cancelled: true");
     assert!(serving.await.unwrap().is_ok());
-    assert!(matches!(
-        call.await.unwrap(),
-        Err(ClientError::Connect(_) | ClientError::Protocol(_))
-    ));
 }
 
 #[tokio::test]
@@ -389,7 +399,7 @@ async fn serve_http_waits_for_a_handler_that_ignores_cancellation() {
     let release = Arc::new(Notify::new());
     let finished = Arc::new(AtomicBool::new(false));
     let (tool_release, tool_finished) = (Arc::clone(&release), Arc::clone(&finished));
-    let stubborn = Tool::new("stubborn", move |_: Context, _: Numbers| {
+    let stubborn = Tool::new("stubborn", move |ctx: Context, _: Numbers| {
         let (started, release, finished) = (
             started.clone(),
             Arc::clone(&tool_release),
@@ -397,31 +407,20 @@ async fn serve_http_waits_for_a_handler_that_ignores_cancellation() {
         );
         async move {
             started.send(()).unwrap();
+            ctx.cancelled().await;
             release.notified().await;
             finished.store(true, Ordering::SeqCst);
+            "finished"
         }
     });
-    let listener = listener().await;
-    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
-    let (stop, stopped) = oneshot::channel::<()>();
-    let serving = tokio::spawn(async move {
-        let shutdown = async move { drop(stopped.await) };
-        let mcp = server().tool(stubborn);
-        mcp.serve_http(listener, HttpConfig::default(), shutdown)
-            .await
-    });
-    let client = Client::connect(url.as_str()).await.unwrap();
-    let call = tokio::spawn(async move {
-        drop(client.call_tool("stubborn", json!({"a": 0, "b": 0})).await);
-        client.close().await
-    });
+    let (url, stop, serving) = serving(server().tool(stubborn)).await;
+    let call = calling(&url, "stubborn").await;
 
     waiting.recv().await.unwrap();
     stop.send(()).unwrap();
-    // The call's response ends at shutdown while the handler keeps running.
-    drop(call.await.unwrap());
     release.notify_one();
 
+    assert_eq!(call.await.unwrap().unwrap(), "finished");
     assert!(serving.await.unwrap().is_ok());
     assert!(finished.load(Ordering::SeqCst));
 }

@@ -237,8 +237,8 @@ uvx --from 'fastmcp==4.2.8' fastmcp call http://127.0.0.1:8000/mcp \
 ```
 
 Over HTTP, `run` stops when the process receives Ctrl-C or SIGTERM, which
-is how a container runtime stops a container, and waits for the calls in
-flight to finish. [Running](running.md) lists every environment variable
+is how a container runtime stops a container. Each call in flight still
+gets its result before the server exits. [Running](running.md) lists every environment variable
 and option, and shows how to mount the server in an existing axum router.
 
 ## Next steps

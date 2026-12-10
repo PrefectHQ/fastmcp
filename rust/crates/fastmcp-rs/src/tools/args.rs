@@ -24,7 +24,25 @@ pub(crate) fn parse<A: DeserializeOwned>(
     arguments: &Value,
     schema: &JsonObject,
 ) -> Result<A, ToolError> {
-    A::deserialize(arguments).map_err(|error| invalid(&error, arguments, schema))
+    match unknown(arguments, schema) {
+        Some(name) => Err(ToolError::new(format!(
+            "invalid arguments: {} is not in the schema",
+            quoted(name)
+        ))),
+        None => A::deserialize(arguments).map_err(|error| invalid(&error, arguments, schema)),
+    }
+}
+
+/// The first argument that a closed input `schema`, one with
+/// `additionalProperties: false`, does not name.
+fn unknown<'a>(arguments: &'a Value, schema: &JsonObject) -> Option<&'a str> {
+    if schema.get("additionalProperties") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    let properties = schema.get("properties").and_then(Value::as_object);
+    let named = |name: &&String| properties.is_some_and(|p| p.contains_key(name.as_str()));
+    let name = arguments.as_object()?.keys().find(|name| !named(name))?;
+    Some(name)
 }
 
 /// The error for arguments that serde refused.  The schema check finds the
@@ -181,10 +199,18 @@ mod tests {
     #[rstest]
     #[case::named(json!({ "letter": 1 }), r#"invalid arguments: "letter" must be a string, not 1"#)]
     #[case::from_serde(json!({ "letter": "ab" }), r#"invalid arguments: invalid value: string "ab", expected a character"#)]
+    #[case::unknown(json!({ "letter": "a", "extra": 1 }), r#"invalid arguments: "extra" is not in the schema"#)]
     fn bad_arguments_are_tool_errors(#[case] arguments: Value, #[case] message: &str) {
         let error = parse::<Letter>(&arguments, &input_schema::<Letter>("t")).unwrap_err();
 
         assert_eq!(error.to_string(), message);
+    }
+
+    #[test]
+    fn arguments_that_fit_are_parsed() {
+        let parsed = parse::<Letter>(&json!({ "letter": "a" }), &input_schema::<Letter>("t"));
+
+        assert!(parsed.is_ok());
     }
 
     fn schema() -> JsonObject {

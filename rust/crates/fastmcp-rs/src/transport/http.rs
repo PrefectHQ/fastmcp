@@ -25,6 +25,7 @@ use rmcp::transport::{
     streamable_http_server::session::never::NeverSessionManager,
 };
 use tokio::{net::TcpListener, sync::mpsc};
+use tokio_util::sync::CancellationToken;
 
 use self::guard::{Guard, Mode, is_loopback};
 use super::{HttpConfig, settings::Protection};
@@ -135,7 +136,7 @@ impl FastMCP {
     /// never registered, and [`Error::RequestStateKey`] when the
     /// request-state key cannot be used.
     pub fn http_service(&self) -> Result<HttpService, Error> {
-        self.service(None, None)
+        self.service(None, None, CancellationToken::new())
     }
 
     /// This server's MCP endpoint as a tower service, with the Host and
@@ -147,18 +148,21 @@ impl FastMCP {
     ///
     /// The errors of [`http_service`](Self::http_service).
     pub fn http_service_with(&self, config: &HttpConfig) -> Result<HttpService, Error> {
-        self.service(guard(config, &config.host), None)
+        self.service(guard(config, &config.host), None, CancellationToken::new())
     }
 
     /// The endpoint as a service.  Each handler it makes holds a clone of
     /// `in_flight`, so its receiver sees the channel close only once every
-    /// request has finished and the service is gone.
+    /// request has finished and the service is gone, and its handlers see
+    /// `shutdown` as cancellation.
     fn service(
         &self,
         guard: Option<Guard>,
         in_flight: Option<mpsc::Sender<()>>,
+        shutdown: CancellationToken,
     ) -> Result<HttpService, Error> {
-        let frozen = self.freeze(true)?;
+        let mut frozen = self.freeze(true)?;
+        frozen.shutdown = shutdown;
         // rmcp's own checks are off: an empty list there allows every
         // value, and the guard applies the Python rules instead.
         let config = StreamableHttpServerConfig::default()
@@ -193,12 +197,14 @@ impl FastMCP {
     }
 
     /// Serves this server over Streamable HTTP on a bound listener until
-    /// `shutdown` resolves, then returns once every handler has finished.
+    /// `shutdown` resolves, then returns once every request in flight has
+    /// its response.
     ///
-    /// Shutdown ends the response streams of requests in flight, and their
-    /// handlers see [`Context::cancelled`](crate::Context::cancelled); a
-    /// handler that does not watch for cancellation runs to its end, and
-    /// this waits for it.
+    /// At shutdown the server stops accepting connections, and the handlers
+    /// of requests in flight see
+    /// [`Context::cancelled`](crate::Context::cancelled).  Each handler's
+    /// result still goes to its client, whether the handler stops early or
+    /// runs to its end, and this waits for every one.
     ///
     /// It logs `listening on http://<address><path>` when it starts.  The
     /// endpoint is `config`'s path, and every other path is 404.  The Host
@@ -218,10 +224,11 @@ impl FastMCP {
         let address = listener.local_addr()?;
         let (in_flight, mut finished) = mpsc::channel::<()>(1);
         let guard = guard(&config, &address.ip().to_string());
-        let service = self.service(guard, Some(in_flight))?;
-        // Cancelling rmcp's token ends the response streams of requests in
-        // flight, which graceful shutdown would otherwise wait on forever.
-        let token = service.inner.config.cancellation_token.clone();
+        // The handlers' token, not rmcp's: cancelling rmcp's token ends each
+        // response before its handler returns, and the client gets a 500
+        // with no result.
+        let token = CancellationToken::new();
+        let service = self.service(guard, Some(in_flight), token.clone())?;
         let path: Arc<str> = config.path.into();
         tracing::info!("listening on http://{address}{path}");
         let app = Router::new().fallback(move |request| endpoint(service.clone(), path, request));

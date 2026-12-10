@@ -122,6 +122,37 @@ async fn a_tool_asks_one_question_after_another() {
     assert_eq!(answer, "true true");
 }
 
+#[derive(Deserialize, JsonSchema, Debug)]
+#[serde(rename_all = "lowercase")]
+enum Shelf {
+    Top,
+    Bottom,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Placement {
+    shelf: Shelf,
+}
+
+#[tokio::test]
+async fn a_form_field_can_be_an_enum() {
+    let place = Tool::new("delete", |ctx: Context, _: Empty| async move {
+        let placement = ctx.elicit::<Placement>("shelf", "Which shelf?")?;
+        Ok::<_, ToolError>(match placement {
+            Elicitation::Accept(Placement { shelf }) => format!("{shelf:?}"),
+            Elicitation::Decline | Elicitation::Cancel => String::new(),
+        })
+    });
+    let builder = answering(
+        ElicitationAction::Accept,
+        Some(json!({ "shelf": "bottom" })),
+    );
+
+    let answer = call(FastMCP::new("s").tool(place), builder).await.unwrap();
+
+    assert_eq!(answer, "Bottom");
+}
+
 #[tokio::test]
 async fn request_state_carries_over_to_the_next_round() {
     let count = Tool::new("delete", |ctx: Context, _: Empty| async move {

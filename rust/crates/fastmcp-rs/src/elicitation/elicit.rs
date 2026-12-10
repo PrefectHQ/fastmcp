@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use super::{InputRequired, round};
+use super::{InputRequired, form::form_schema, round};
 use crate::{
     Context,
     context::RequestKind,
@@ -42,7 +42,9 @@ impl Context {
     /// to that run.
     ///
     /// `T` must be a struct whose fields are strings, numbers, booleans, or
-    /// enums of strings, because a form allows nothing else.
+    /// enums of strings, because a form allows nothing else.  A field of
+    /// any other type fails the call with an unexpected tool error that
+    /// names the field.
     ///
     /// # Errors
     ///
@@ -57,11 +59,7 @@ impl Context {
         message: impl Into<String>,
     ) -> Result<Elicitation<T>, ToolError> {
         let Some(answer) = self.elicitation_answer(key)? else {
-            return Err(request_input(
-                key,
-                message.into(),
-                ElicitationSchema::from_type::<T>()?,
-            ));
+            return Err(request_input(key, message.into(), form_schema::<T>()?));
         };
         Ok(match answer.action {
             ElicitationAction::Accept => Elicitation::Accept(accepted(answer.content)?),

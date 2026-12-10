@@ -34,7 +34,18 @@ fields are those of the struct `T`. The form's schema comes from `T` the
 same way a tool's input schema comes from its arguments: derive
 `Deserialize` and `JsonSchema`, and a doc comment on a field describes it
 to the user. The protocol allows only flat forms, so every field of `T`
-must be a string, a number, a boolean, or an enum of strings.
+must be a string, a number, a boolean, or an enum of strings. An enum of
+strings is an enum whose variants carry no data, such as
+`enum Shelf { Top, Bottom }`, and serde's renaming applies to it. An
+`Option` field is optional in the form.
+
+A field of any other type, such as a nested struct, fails the call when
+the handler reaches `elicit`. The client gets an unexpected tool error that
+names `T` and the field, and the server logs it at `warn`:
+
+```text
+shop::Order cannot be an elicitation form: its field `address` is not one of the strings, numbers, booleans, or enums of strings that a form accepts
+```
 
 ```rust
 use fastmcp::{

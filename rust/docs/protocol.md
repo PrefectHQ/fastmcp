@@ -37,7 +37,10 @@ A few other parts of the revision show up in this library:
   that names them, such as a client's `on_log` handler, needs
   `#[expect(deprecated)]` to build without warnings.
 - Over HTTP, every POST carries the `MCP-Protocol-Version` and `Mcp-Method`
-  headers. The fastmcp-rs client sends them for you.
+  headers, and a `tools/call`, `resources/read`, or `prompts/get` POST also
+  carries `Mcp-Name`, with the tool name, resource URI, or prompt name. A
+  POST without a header it needs gets 400 Bad Request with the JSON-RPC
+  error code -32020. The fastmcp-rs client sends them for you.
 
 ## An older client
 
@@ -80,7 +83,8 @@ async fn main() {
 
 Over stdio, the client gets the same JSON-RPC error in reply to its
 `initialize` request, and the server's `run_stdio` returns an error because
-the connection never opened. Either way the client cannot connect, and how
+the connection never opened. A client that closes standard input before
+sending any request is not an error: `run_stdio` returns `Ok(())`. Either way the client cannot connect, and how
 it reports that is up to the client.
 
 A request that names an older version in its `_meta` gets the same -32022

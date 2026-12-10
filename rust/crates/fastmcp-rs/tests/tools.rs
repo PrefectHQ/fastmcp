@@ -264,6 +264,22 @@ async fn tool_errors_are_error_results(
     client.close().await.unwrap();
 }
 
+#[tokio::test]
+async fn an_argument_the_tool_does_not_take_is_an_error_result() {
+    let client = connect(&FastMCP::new("s").tool(needs_a_pair())).await;
+
+    let error = client
+        .call_tool("t", json!({ "a": 1, "b": 2, "extra": 3 }))
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, ClientError::Tool(e) if e.message() == r#"invalid arguments: "extra" is not in the schema"#),
+        "{error:?}"
+    );
+    client.close().await.unwrap();
+}
+
 fn protocol_error() -> ToolError {
     ToolError::protocol(ProtocolError::invalid_params("no"))
 }
@@ -341,7 +357,8 @@ async fn a_definition_carries_every_builder_setting() {
                     "a": { "type": "integer", "format": "int64", "description": "The first addend." },
                     "b": { "type": "integer", "format": "int64" }
                 },
-                "required": ["a", "b"]
+                "required": ["a", "b"],
+                "additionalProperties": false
             },
             "outputSchema": { "type": "integer", "format": "int64" },
             "annotations": {

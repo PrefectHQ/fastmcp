@@ -16,6 +16,7 @@ use std::{
 use rmcp::{RoleServer, service::RequestContext};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     elicitation::{Round, state::Codec},
@@ -35,6 +36,7 @@ pub struct Context {
 
 struct Inner {
     request: RequestContext<RoleServer>,
+    shutdown: CancellationToken,
     kind: RequestKind,
     component: String,
     server_name: String,
@@ -76,6 +78,7 @@ impl Context {
         Self {
             inner: Arc::new(Inner {
                 request: context,
+                shutdown: frozen.shutdown.clone(),
                 kind: request.kind,
                 component: request.component.to_owned(),
                 server_name: server.name.clone(),
@@ -130,14 +133,19 @@ impl Context {
         self.inner.state.get()
     }
 
-    /// Whether the client has cancelled this request.
+    /// Whether the client has cancelled this request, or the server is
+    /// shutting down.
     pub fn is_cancelled(&self) -> bool {
-        self.inner.request.ct.is_cancelled()
+        self.inner.request.ct.is_cancelled() || self.inner.shutdown.is_cancelled()
     }
 
-    /// Waits until the client cancels this request or the connection closes.
+    /// Waits until the client cancels this request, the connection closes,
+    /// or the server starts to shut down.
     pub async fn cancelled(&self) {
-        self.inner.request.ct.cancelled().await;
+        tokio::select! {
+            () = self.inner.request.ct.cancelled() => {}
+            () = self.inner.shutdown.cancelled() => {}
+        }
     }
 
     /// The HTTP headers of the request, when it came over HTTP, and `None`

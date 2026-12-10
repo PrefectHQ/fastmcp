@@ -31,7 +31,8 @@ impl FastMCP {
     /// Serves this server over the transport that the `FASTMCP_*`
     /// environment variables select, as [`Settings`] describes.  Over stdio
     /// it returns when the client closes standard input; over HTTP it
-    /// serves until the future is dropped.
+    /// serves until the process receives Ctrl-C or SIGTERM, as
+    /// [`run_http`](Self::run_http) does.
     ///
     /// # Errors
     ///
