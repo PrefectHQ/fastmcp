@@ -14,8 +14,58 @@ categories.workspace = true
 [lib]
 name = "fastmcp"
 
+[features]
+default = ["macros", "client", "http-server"]
+# #[tool], #[resource], and #[prompt].
+macros = ["dep:fastmcp-rs-macros"]
+# Client, with in-memory and stdio targets.
+client = ["rmcp/client", "rmcp/transport-child-process"]
+# http_service() and run_http().
+http-server = [
+    "rmcp/transport-streamable-http-server",
+    "dep:axum",
+    "dep:http-body-util",
+    "dep:bytes",
+]
+# URL targets for the client, over reqwest with rustls.
+http-client = [
+    "client",
+    "rmcp/transport-streamable-http-client-reqwest",
+    "rmcp/reqwest",
+]
+
 [dependencies]
-fastmcp-rs-macros.workspace = true
+fastmcp-rs-macros = { workspace = true, optional = true }
+rmcp = { workspace = true, features = [
+    "server",
+    "schemars",
+    "base64",
+    "elicitation",
+    "request-state",
+    "transport-io",
+] }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+futures.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+base64.workspace = true
+yaml_serde.workspace = true
+rand.workspace = true
+http.workspace = true
+tower-service.workspace = true
+axum = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+
+[dev-dependencies]
+rstest.workspace = true
+insta.workspace = true
+tower.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

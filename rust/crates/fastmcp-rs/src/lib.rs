@@ -9,7 +9,8 @@
 //! assert_eq!(fastmcp::version(), env!("CARGO_PKG_VERSION"));
 //! ```
 
-pub use fastmcp_rs_macros::placeholder;
+#[cfg(feature = "macros")]
+pub use fastmcp_rs_macros::{prompt, resource, tool};
 
 /// Returns the version of this crate, as written in its `Cargo.toml`.
 pub fn version() -> &'static str {

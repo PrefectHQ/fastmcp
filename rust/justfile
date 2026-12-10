@@ -9,15 +9,16 @@ coverage_min := "100"
 
 # The macros crate's lib.rs holds only proc_macro entry points, which run
 # inside the compiler where coverage cannot reach them; examples are
-# documentation and are built, not run.
-coverage_ignore := '(crates/fastmcp-rs-macros/src/lib\.rs|examples/)'
+# documentation and are built, not run; conformance/ holds the binaries that
+# the conformance job runs against the external suite.
+coverage_ignore := '(crates/fastmcp-rs-macros/src/lib\.rs|examples/|conformance/)'
 
 # List the recipes.
 default:
     @just --list
 
 # Run every check that CI runs.
-check: fmt-check lint test doc deny spell actionlint msrv cov
+check: fmt-check lint test features doc deny spell actionlint msrv cov
 
 # Format the code.
 fmt:
@@ -46,6 +47,10 @@ cov:
 cov-html:
     cargo llvm-cov nextest --workspace --all-features --locked \
         --ignore-filename-regex '{{ coverage_ignore }}' --html --open
+
+# Check that fastmcp-rs builds with every combination of its features.
+features:
+    cargo hack check --package fastmcp-rs --feature-powerset --locked
 
 # Build the API docs, failing on any rustdoc warning.
 doc:

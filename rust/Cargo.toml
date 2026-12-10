@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples"]
+members = ["crates/*", "conformance", "examples"]
 
 [workspace.package]
 version = "0.1.0"
@@ -20,8 +20,36 @@ fastmcp-rs = { path = "crates/fastmcp-rs", version = "0.1.0" }
 # always release together and fastmcp-rs pins the exact macros version.
 fastmcp-rs-macros = { path = "crates/fastmcp-rs-macros", version = "=0.1.0" }
 proc-macro2 = "1.0.107"
+proc-macro-crate = "3.5.0"
 quote = "1.0.47"
 syn = { version = "3.0.10", features = ["full"] }
+
+# The rmcp features each fastmcp-rs feature needs are named in
+# crates/fastmcp-rs/Cargo.toml.
+rmcp = { version = "3.13.0", default-features = false }
+tokio = { version = "1.54.1", default-features = false }
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+futures = "0.3.34"
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+sha2 = "0.11.3"
+base64 = "0.23.1"
+yaml_serde = "0.10.7"
+rand = "0.10.5"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+http = "1.6.0"
+http-body-util = "0.1.5"
+bytes = "1.12.2"
+tower-service = "0.3.3"
+
+# Dev dependencies.
+rstest = "0.29.1"
+insta = { version = "1.49.0", features = ["json"] }
+tower = { version = "0.5.3", features = ["util"] }
+tempfile = "3.27.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
