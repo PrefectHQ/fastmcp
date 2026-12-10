@@ -38,20 +38,39 @@ fmt-check:
 lint:
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
+# The Redis store's tests use the Redis server that FASTMCP_TEST_REDIS_URL
+# names, or one that scripts/with-redis.sh starts with docker, and skip
+# without either.
 # Run the tests with nextest, then the doctests, which nextest does not run.
 test:
-    cargo nextest run --workspace --all-targets --all-features --locked
+    bash scripts/with-redis.sh cargo nextest run --workspace --all-targets --all-features --locked
     cargo test --workspace --doc --all-features --locked
 
+# With no Redis server, outside CI, the Redis store's tests skip, so its
+# crate is left out of the gate, with a message; in CI that is an error.
 # Measure line coverage, list any uncovered lines, and fail below the threshold.
 cov:
+    bash scripts/with-redis.sh {{ just_executable() }} _cov
+
+_cov:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ignore='{{ coverage_ignore }}'
+    if [[ -z ${FASTMCP_TEST_REDIS_URL:-} ]]; then
+        if [[ -n ${CI:-} ]]; then
+            echo "just cov: CI needs FASTMCP_TEST_REDIS_URL or docker for the Redis store's tests" >&2
+            exit 1
+        fi
+        echo "just cov: no Redis server, so crates/fastmcp-rs-store-redis is not gated" >&2
+        ignore="${ignore%)}|crates/fastmcp-rs-store-redis/)"
+    fi
     cargo llvm-cov nextest --workspace --all-features --locked \
-        --ignore-filename-regex '{{ coverage_ignore }}' \
+        --ignore-filename-regex "$ignore" \
         --fail-under-lines {{ coverage_min }} --show-missing-lines
 
 # Write an HTML coverage report to target/llvm-cov/html and open it.
 cov-html:
-    cargo llvm-cov nextest --workspace --all-features --locked \
+    bash scripts/with-redis.sh cargo llvm-cov nextest --workspace --all-features --locked \
         --ignore-filename-regex '{{ coverage_ignore }}' --html --open
 
 # Check that fastmcp-rs builds with each feature alone and with every pair
@@ -92,9 +111,14 @@ conformance:
         @modelcontextprotocol/conformance@{{ conformance_version }} \
         conformance/expected-failures.yml
 
-# Run the skills interop tests against Python FastMCP, in both directions.
-# Needs uv and network access: uv installs the FastMCP version pinned in
-# interop/skills_python.py.
+# The tests cover skills, and the stores' golden files, file trees, and
+# Redis entries.  They need uv and network access: uv installs the versions
+# pinned in interop/skills_python.py and interop/store_python.py.  The Redis
+# tests need a Redis server, as `just test` does.
+# Run the interop tests against Python FastMCP, in both directions.
 interop:
     cargo test --package fastmcp-rs --test interop_skills_python --all-features --locked \
+        -- --ignored
+    bash scripts/with-redis.sh cargo test --package fastmcp-rs-store-encrypted \
+        --package fastmcp-rs-store-redis --test interop_python --all-features --locked \
         -- --ignored

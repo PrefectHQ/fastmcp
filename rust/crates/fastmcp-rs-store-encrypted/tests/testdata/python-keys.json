@@ -1,0 +1,10 @@
+{
+  "client_secret": "upstream-client-secret-value",
+  "hs256_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJodHRwOi8vbG9jYWxob3N0OjgwMDAiLCJhdWQiOiJodHRwOi8vbG9jYWxob3N0OjgwMDAvbWNwIiwiY2xpZW50X2lkIjoiYWJjIiwic2NvcGUiOiJyZWFkIiwiZXhwIjo0OTUwNTA0MDAwLCJpYXQiOjE3OTY5MDQwMDAsImp0aSI6Imp0aS0xIn0.nfyGv2-8uHWv5Nir5Z4RFNzwvdheWrd-wKnqDef75JU",
+  "old_key": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+  "passphrase": "my-signing-passphrase",
+  "signing_key_from_passphrase": "kkvoLbVpse7WUa5Kmv-_wSFYIL1ECFsHcRnayab0zaM=",
+  "signing_key_from_secret": "zV4LCVWOhjosMbHA_rTBGDNG_J1TMKKYEpGBzt11oaI=",
+  "storage_directory": "fe304cc4000a",
+  "storage_key": "_Xi7mDWBMQBNNzDr-LTp5rQFmEyZb3cgV2zHCJJ-Ui8="
+}

@@ -1,0 +1,37 @@
+{
+  "client": {
+    "client_id": "app",
+    "redirect_uris": [
+      "http://127.0.0.1:8080/callback"
+    ]
+  },
+  "count": {
+    "items": 3
+  },
+  "names": {
+    "items": [
+      "a",
+      "b"
+    ]
+  },
+  "scores": {
+    "a": 1
+  },
+  "text": {
+    "items": "hello"
+  },
+  "tools": {
+    "items": [
+      {
+        "description": "Adds.",
+        "name": "add"
+      },
+      {
+        "name": "sub"
+      }
+    ]
+  },
+  "when": {
+    "items": "2026-12-10T12:00:00Z"
+  }
+}

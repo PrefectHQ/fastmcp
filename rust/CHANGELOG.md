@@ -168,6 +168,27 @@ with axum, http, http-body-util, bytes, and tower-service for the
   before the request runs in it, for a telemetry bridge.
 - `fastmcp::protocol`, the rmcp protocol types this API uses,
   `fastmcp::http`, the `http` crate, and `fastmcp::CancellationToken`.
+- `fastmcp::store`, the key-value store a server keeps its own state in:
+  the `Store` trait, with `get`, `put` with a `Ttl`, and `delete`, which
+  returns `true` to at most one caller and only for a value that had not
+  expired; `MemoryStore`; `AnyStore`, which holds any store behind one
+  type; `Collection<T>`, which stores one serde type and wraps a type whose
+  schema is not an object as `{"items": ...}`, as Python's
+  `PydanticAdapter` does; and `ManualClock`, which expires entries in tests
+  without waiting.  A `Ttl::After` of zero is `StoreError::InvalidTtl`.
+  The `testing` feature adds `store::testing::check_store`, the checks
+  every store in the repository passes.
+- `fastmcp-rs-store-file`, whose `FileStore` keeps entries in the file tree
+  and the sanitized file names that Python FastMCP's file store writes, and
+  opens every path relative to its root with cap-std, so no symbolic link
+  or junction leads it outside;
+  `fastmcp-rs-store-redis`, whose `RedisStore` keeps them under the Redis
+  keys and with the expiry that Python's Redis store writes, and needs
+  Redis 6.2 for `GETDEL`; and `fastmcp-rs-store-encrypted`, whose
+  `EncryptedStore` encrypts each value in Python's Fernet envelope, with
+  `key_from_secret` and `key_from_passphrase` deriving keys as Python's
+  OAuth proxy does.  Golden files that Python writes, and interop tests in
+  which Python reads what Rust wrote, check each format.
 - The user guide in `docs/`, with every Rust example compiled and run as a
   doctest.  [docs/running.md](docs/running.md) suggests the `tracing`
   filter `info,rmcp=error`, which keeps rmcp's three `info` lines per

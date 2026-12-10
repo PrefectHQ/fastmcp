@@ -308,6 +308,43 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Read `docs/skills.md`.
 
+## Storage
+
+`fastmcp::store::Store` is a key-value store of JSON objects in named
+collections, with `get`, `put` with a `Ttl`, and `delete`, which returns
+`true` to at most one caller and only for a value that had not expired.
+`MemoryStore` keeps entries in the process. `FileStore` (crate
+`fastmcp-rs-store-file`) and `RedisStore` (`fastmcp-rs-store-redis`) write
+the files and Redis keys Python FastMCP's stores write, and
+`EncryptedStore` (`fastmcp-rs-store-encrypted`) wraps any store with
+Python's Fernet envelope. `Collection<T>` stores one serde type, as
+Python's `PydanticAdapter` does. A `Ttl::After` of zero is an error, and
+there is no way to list keys. Give a store a `ManualClock` with
+`with_clock` to expire entries in a test without waiting:
+
+```rust
+use std::time::{Duration, SystemTime};
+
+use fastmcp::store::{ManualClock, MemoryStore, Store, Ttl};
+use serde_json::Map;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let clock = ManualClock::new(SystemTime::now());
+    let store = MemoryStore::new().with_clock(clock.clone());
+    store.put("codes", "abc", Map::new(), Ttl::After(Duration::from_secs(300))).await?;
+    assert!(store.delete("codes", "abc").await?);
+    assert!(!store.delete("codes", "abc").await?);
+
+    store.put("codes", "def", Map::new(), Ttl::After(Duration::from_secs(300))).await?;
+    clock.advance(Duration::from_secs(300));
+    assert_eq!(store.get("codes", "def").await?, None);
+    Ok(())
+}
+```
+
+Read `docs/storage.md`.
+
 ## Running
 
 `FastMCP::run` serves stdio, or Streamable HTTP when `FASTMCP_TRANSPORT=http`,

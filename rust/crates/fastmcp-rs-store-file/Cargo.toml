@@ -9,14 +9,26 @@ authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-# Unpublished until its workstream gives it code.
-publish = false
 
 [lib]
 name = "fastmcp_store_file"
 
 [dependencies]
+cap-std.workspace = true
 fastmcp-rs.workspace = true
+rand.workspace = true
+same-file.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+fastmcp-rs = { workspace = true, features = ["testing"] }
+futures.workspace = true
+rstest.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

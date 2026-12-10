@@ -73,6 +73,11 @@ hmac = "0.13.0"
 redis = { version = "1.8.4", default-features = false }
 # Fernet on RustCrypto, not OpenSSL, so no system library is needed.
 fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto"] }
+# The file store opens every path relative to a directory it holds open,
+# never following a link out of it, on Unix and on Windows.
+cap-std = "4.0.3"
+# Compares two open files by device and inode, or by volume and file index.
+same-file = "1.0.6"
 
 # Telemetry.
 opentelemetry = "0.33.1"
