@@ -150,6 +150,11 @@ GROUPS = {
         "issues with an open fix PR",
         "they close when their PR lands",
     ),
+    "bot-issues": (
+        "follows",
+        "issues a bot opened and keeps up to date",
+        "nothing; the bot updates them",
+    ),
 }
 
 
@@ -301,13 +306,27 @@ def classify(
     steps: dict[int, dict],
     details: dict[int, dict],
 ) -> dict[int, tuple[str, str | None]]:
-    """{number: (group, wait start or None)} for every open item."""
+    """{number: (group, wait start or None)} for every open item.
+
+    What is true on GitHub right now wins over an issue's next-step record,
+    which can be days old: an issue with an open PR that closes it follows
+    that PR, and an issue assigned to someone other than a maintainer waits
+    on them, whatever the record last said.
+    """
     open_prs = {row["n"] for row in open_items if row["pr"]}
+    linked = {n for row in open_items if row["pr"] for n in row.get("links", ())}
+    maintainers = {row["a"] for row in open_items if row["as"] in MAINTAINERS}
     out: dict[int, tuple[str, str | None]] = {}
     for row in open_items:
         n = row["n"]
         if row["pr"]:
             out[n] = pr_group(row, details.get(n))
+        elif row["bot"]:
+            out[n] = ("bot-issues", None)
+        elif n in linked:
+            out[n] = ("has-pr", None)
+        elif set(row.get("asg", ())) - maintainers:
+            out[n] = ("assigned", None)
         elif n in steps:
             out[n] = (issue_group(steps[n]["line"], open_prs), steps[n].get("at"))
         elif "needs:triage" in row["labels"]:

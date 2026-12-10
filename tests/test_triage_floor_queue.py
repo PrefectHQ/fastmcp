@@ -17,7 +17,18 @@ NOW = datetime(2026, 12, 8, 5, 0, tzinfo=UTC)
 HEAD = "a" * 40
 
 
-def row(n, *, pr=False, labels=(), as_="NONE", draft=False, bot=False):
+def row(
+    n,
+    *,
+    pr=False,
+    labels=(),
+    as_="NONE",
+    draft=False,
+    bot=False,
+    a="someone",
+    asg=(),
+    links=(),
+):
     return {
         "n": n,
         "pr": pr,
@@ -25,7 +36,9 @@ def row(n, *, pr=False, labels=(), as_="NONE", draft=False, bot=False):
         "as": as_,
         "draft": draft,
         "bot": bot,
-        "a": "someone",
+        "a": a,
+        "asg": list(asg),
+        "links": list(links),
         "created": "2026-11-01T00:00:00Z",
         "updated": "2026-12-01T00:00:00Z",
     }
@@ -123,6 +136,29 @@ def test_every_open_item_lands_in_exactly_one_group():
     assert set(record) - {"$type"} <= set(schema["properties"])
     for group in record["groups"]:
         assert set(group) <= set(doc["defs"]["group"]["properties"])
+
+
+def test_what_github_shows_now_beats_an_old_next_step_record():
+    gate = "PR #9 is gate-closed: assign @x to reopen it, or decline"
+    items = [
+        row(1),  # record says gate-assign, and nothing has changed
+        row(2),  # record says gate-assign, but an open PR now closes it
+        row(3, asg=["contributor"]),  # record says gate-assign, author assigned
+        row(4, asg=["maint"]),  # assigned to a maintainer: still the record
+        row(5, bot=True, a="renovate[bot]"),  # dependency dashboard
+        row(10, pr=True, links=[2]),
+        row(11, pr=True, as_="MEMBER", a="maint"),
+    ]
+    steps = {n: {"line": gate, "at": None} for n in (1, 2, 3, 4)}
+    groups = queue.classify(items, steps, {10: {"review": None}})
+    assert {n: g for n, (g, _) in groups.items() if n < 10} == {
+        1: "gate-assign",
+        2: "has-pr",
+        3: "assigned",
+        4: "gate-assign",
+        5: "bot-issues",
+    }
+    assert queue.GROUPS["bot-issues"][0] == "follows"
 
 
 def test_since_holds_while_the_group_holds_and_resets_when_it_changes():
