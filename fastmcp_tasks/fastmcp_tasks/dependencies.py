@@ -19,6 +19,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, cast
 
 from uncalled_for import Provider as DependencyProvider
+from uncalled_for import Provider as Provider  # kept importable for compatibility
 
 from fastmcp.server.dependencies import (
     _MIN_DOCKET_VERSION,

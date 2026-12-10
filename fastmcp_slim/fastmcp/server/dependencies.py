@@ -40,6 +40,9 @@ from uncalled_for import (
 from uncalled_for import (
     Provider as DependencyProvider,
 )
+
+# `Provider` stays importable from this module for compatibility.
+from uncalled_for import Provider as Provider
 from uncalled_for.resolution import _Depends
 
 from fastmcp.exceptions import FastMCPError
