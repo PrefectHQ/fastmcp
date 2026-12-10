@@ -25,6 +25,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   screen fields that decode from JSON, such as a `[]string`, after
   decoding.
 - Prompts with typed arguments with `fastmcp.AddPrompt`.
+- Argument errors that name the argument and the problem, such as
+  `invalid arguments: "count" must be an integer, not a string`, for tool
+  arguments that fail validation and for prompt arguments and template
+  values that do not decode.
 - Agent Skills: the `skills` package, and `Server.AddSkill`, which serves a
   skill's files as `skill://` resources and answers `skills/list` and
   `skills/get` under the `io.modelcontextprotocol/skills` extension, as
@@ -53,7 +57,9 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   `Server.Handler` for an existing mux. HTTP is stateless and refuses
   cross-origin browser requests except from the origins
   `TrustedOrigins` names; `WithHandlerOptions` passes it to `Run`. `Run`
-  does not return while a handler still runs.
+  does not return while a handler still runs. Over stdio, when the client
+  closes its end, `Run` first answers every request it read before then,
+  which the Go SDK alone does not.
 - The `client` package: `client.Connect` over memory, a command's stdio, or
   Streamable HTTP; every list, read, and get method; `CallToolAs`; the
   skills methods; and handlers for elicitation, logging, and progress. The
@@ -61,4 +67,6 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   and passes a command's standard error through to its own.
 - The `fastmcptest` package: `Connect`, `Transports`, and `Recorder`.
 - Docs in `docs/`, the `fastmcp-server` agent skill with a Go reference,
-  and the `kitchen-sink` and `unit-converter` examples.
+  and the `kitchen-sink` and `unit-converter` examples. The examples and
+  the quickstart's `main` stop on SIGTERM as well as an interrupt, so `Run`
+  shuts down cleanly when a container runtime stops the process.

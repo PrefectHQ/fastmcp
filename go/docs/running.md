@@ -155,12 +155,16 @@ which is safe.
 
 `Run` serves the server until its context ends, and then returns nil. It
 installs no signal handler, so pass it a context from
-`signal.NotifyContext` to stop on an interrupt. The
-[Quickstart](quickstart.md) has a complete `main`.
+`signal.NotifyContext` that ends on both `os.Interrupt` and
+`syscall.SIGTERM`. Ctrl-C sends the interrupt. Docker, Kubernetes, and
+systemd stop a process with SIGTERM, and a program that does not catch it
+exits at once, without the wait that [Shutting down](#shutting-down)
+describes. The [Quickstart](quickstart.md) has a complete `main`.
 
 With no options, `Run` serves stdio on standard input and output, and
-returns when the client closes its end. These environment variables select
-HTTP instead:
+returns when the client closes its end, once it has answered every request
+it read before then, so a request piped in with `echo` gets its response.
+These environment variables select HTTP instead:
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
@@ -200,12 +204,27 @@ The default address is the loopback interface, so a server you start on
 your laptop is not reachable from the network. Set `FASTMCP_HOST=0.0.0.0`
 to listen on every interface, for example in a container.
 
+To call a running server from a terminal, use the `fastmcp` command from
+Python FastMCP 4.2.8 or later, which speaks 2026-07-28. `uvx` runs it
+without installing it. For the [Quickstart](quickstart.md)'s unit
+converter, served over HTTP on the default address:
+
+```sh
+uvx fastmcp list http://127.0.0.1:8000/mcp
+uvx fastmcp call http://127.0.0.1:8000/mcp convert_length value=1 from=mi to=km
+```
+
+With `--command ./unit-converter` in place of the URL, `fastmcp` starts
+the server as a subprocess and talks to it over stdio. The MCP Inspector
+2.18.0 speaks only the 2025 revisions, so this server refuses it over both
+transports; [Protocol](protocol.md) explains the refusal.
+
 The handler refuses two kinds of request that a web page in a browser can
 send. It refuses cross-origin browser requests, and it refuses a request
 that reaches a loopback address with a `Host` header that is not a loopback
 name, which is what a DNS rebinding attack sends.
 
-A browser client served from another origin, such as the MCP Inspector on
+A client that runs in a web page served from another origin, such as
 `http://localhost:6274`, is cross-origin too. `fastmcp.TrustedOrigins`
 lets the origins you name through, and `fastmcp.WithHandlerOptions` passes
 it to the handler `Run` builds:

@@ -160,7 +160,7 @@ func TestTemplateValueThatDoesNotDecodeIsInvalidParams(t *testing.T) {
 
 	got := readError(t, s, "page://seven")
 
-	if got.Code != jsonrpc.CodeInvalidParams || !strings.HasPrefix(got.Message, `argument "n": `) {
+	if got.Code != jsonrpc.CodeInvalidParams || got.Message != `invalid arguments: "n" must be an integer, not "seven"` {
 		t.Fatalf("got %d %q", got.Code, got.Message)
 	}
 }

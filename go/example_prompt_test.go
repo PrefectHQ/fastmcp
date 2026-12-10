@@ -65,7 +65,7 @@ func ExampleAddPrompt_arguments() {
 	// Output:
 	// topic required=true: What to review
 	// depth required=false: How many passes to make, 1 to 3
-	// calling "prompts/get": argument "depth": invalid character 'd' looking for beginning of value
+	// calling "prompts/get": invalid arguments: "depth" must be an integer, not "deep"
 }
 
 func ExampleAddPrompt_messages() {

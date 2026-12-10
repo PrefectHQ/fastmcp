@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"os"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // A RunOption configures [Server.Run].
@@ -68,11 +66,16 @@ func WithHandlerOptions(opts ...HandlerOption) RunOption {
 // Run serves the server until ctx ends, and returns nil when it stops for
 // that reason. Run does not return while any handler of the server is still
 // running, so a program may close what its handlers use once Run returns;
-// it logs a message when it has to wait for one. Run installs no signal handler; pass a context from
-// [os/signal.NotifyContext] to stop on an interrupt.
+// it logs a message when it has to wait for one.
+//
+// Run installs no signal handler. Pass a context from
+// [os/signal.NotifyContext] that ends on [os.Interrupt] and
+// [syscall.SIGTERM], so that both Ctrl-C and a container runtime's stop
+// shut the server down.
 //
 // Run serves stdio on standard input and output by default, and returns
-// when the client closes its end. The environment can select HTTP:
+// when the client closes its end, once it has answered every request it
+// read before then. The environment can select HTTP:
 //
 //   - FASTMCP_TRANSPORT is "stdio", "http", or "streamable-http".
 //   - FASTMCP_HOST and FASTMCP_PORT give the address, by default
@@ -103,7 +106,7 @@ func (s *Server) Run(ctx context.Context, opts ...RunOption) error {
 }
 
 func (s *Server) runStdio(ctx context.Context, cfg runConfig) error {
-	err := s.MCP().Run(ctx, &mcp.IOTransport{Reader: cfg.reader, Writer: cfg.writer})
+	err := s.MCP().Run(ctx, newStdioCalls().transport(cfg.reader, cfg.writer))
 	s.waitForHandlers()
 	// The SDK returns the context's error when ctx ends, which is how a
 	// caller asks Run to stop, not a failure.

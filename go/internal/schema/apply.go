@@ -21,7 +21,9 @@ func (s *Schema) Apply(raw json.RawMessage) (json.RawMessage, error) {
 	}
 	err = s.resolved.ApplyDefaults(&v)
 	if err == nil {
-		err = s.resolved.Validate(v)
+		if err = s.resolved.Validate(v); err != nil {
+			err = describe(err)
+		}
 	}
 	if err != nil {
 		return nil, err

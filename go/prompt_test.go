@@ -70,7 +70,7 @@ func TestPromptArgumentErrorsAreInvalidParams(t *testing.T) {
 		want string
 	}{
 		"missing required": {map[string]string{}, `missing required argument "topic"`},
-		"not a number":     {map[string]string{"topic": "x", "depth": "deep"}, `argument "depth": `},
+		"not a number":     {map[string]string{"topic": "x", "depth": "deep"}, `invalid arguments: "depth" must be an integer, not "deep"`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

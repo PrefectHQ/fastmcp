@@ -173,6 +173,10 @@ type whenArgs struct {
 	When time.Time `json:"when"`
 }
 
+type levelArgs struct {
+	Level int8 `json:"level"`
+}
+
 func TestInvalidArgumentsAreToolErrors(t *testing.T) {
 	t.Parallel()
 	// Masking is on to show that argument errors are never hidden: they
@@ -180,6 +184,7 @@ func TestInvalidArgumentsAreToolErrors(t *testing.T) {
 	s := newFailServer(fastmcp.WithMaskErrorDetails())
 	fastmcp.AddTool(s, "add", add)
 	fastmcp.AddTool(s, "when", func(_ context.Context, in whenArgs) (time.Time, error) { return in.When, nil })
+	fastmcp.AddTool(s, "level", func(_ context.Context, in levelArgs) (int8, error) { return in.Level, nil })
 	cs := connect(t, s)
 
 	tests := []struct {
@@ -191,22 +196,27 @@ func TestInvalidArgumentsAreToolErrors(t *testing.T) {
 		{
 			"wrong type", "add",
 			map[string]any{"a": "x"},
-			`validating root: validating /properties/a: type: x has type "string", want "integer"`,
+			`invalid arguments: "a" must be an integer, not a string`,
 		},
 		{
 			"missing required", "add",
 			map[string]any{},
-			`validating root: required: missing properties: ["a"]`,
+			`invalid arguments: "a" is required`,
 		},
 		{
 			"unknown property", "add",
 			map[string]any{"a": 1, "c": 3},
-			`validating root: unexpected additional properties ["c"]`,
+			`invalid arguments: "c" is not in the schema`,
 		},
 		{
 			"does not decode", "when",
 			map[string]any{"when": "noon"},
-			`parsing time "noon" as "2006-01-02T15:04:05Z07:00": cannot parse "noon" as "2006"`,
+			`invalid arguments: parsing time "noon" as "2006-01-02T15:04:05Z07:00": cannot parse "noon" as "2006"`,
+		},
+		{
+			"out of range for the Go type", "level",
+			map[string]any{"level": 300},
+			`invalid arguments: "level" must be at most 127`,
 		},
 	}
 	for _, tt := range tests {

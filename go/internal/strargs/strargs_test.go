@@ -125,28 +125,69 @@ func TestDecodeRejectsBadValues(t *testing.T) {
 		{
 			"missing required arguments",
 			map[string]string{},
-			"missing required arguments: topic, Until",
+			`invalid arguments: "topic", "Until" are required`,
+		},
+		{
+			"missing required argument",
+			map[string]string{"topic": "t"},
+			`invalid arguments: "Until" is required`,
 		},
 		{
 			"value that is not JSON",
 			map[string]string{"topic": "t", "Until": "2026-01-02T03:04:05Z", "depth": "two"},
-			`argument "depth": invalid character 'w' in literal true (expecting 'r')`,
+			`invalid arguments: "depth" must be an integer, not "two"`,
 		},
 		{
 			"value of the wrong JSON type",
 			map[string]string{"topic": "t", "Until": "2026-01-02T03:04:05Z", "labels": `"a"`},
-			`argument "labels": json: cannot unmarshal string into Go value of type []string`,
+			`invalid arguments: "labels" must be a JSON array, not "\"a\""`,
 		},
 		{
 			"bad time",
 			map[string]string{"topic": "t", "Until": "yesterday"},
-			`argument "Until": parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": cannot parse "yesterday" as "2006"`,
+			`invalid arguments: "Until": parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": cannot parse "yesterday" as "2006"`,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			_, err := strargs.Decode[reviewArgs](tc.values)
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("got error %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+type kindArgs struct {
+	Level   int8              `json:"level,omitempty"`
+	Size    uint              `json:"size,omitempty"`
+	Port    uint16            `json:"port,omitempty"`
+	Ratio   float64           `json:"ratio,omitempty"`
+	Verbose *bool             `json:"verbose,omitempty"`
+	Tags    map[string]string `json:"tags,omitempty"`
+	Page    Paging            `json:"page,omitzero"`
+	Extra   any               `json:"extra,omitempty"`
+}
+
+func TestDecodeNamesTheExpectedType(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, value, want string
+	}{
+		{"level", "300", `invalid arguments: "level" must be an integer from -128 to 127, not "300"`},
+		{"size", "-1", `invalid arguments: "size" must be an integer of at least 0, not "-1"`},
+		{"port", "lots", `invalid arguments: "port" must be an integer from 0 to 65535, not "lots"`},
+		{"ratio", "half", `invalid arguments: "ratio" must be a number, not "half"`},
+		{"verbose", "yes", `invalid arguments: "verbose" must be true or false, not "yes"`},
+		{"tags", "a=b", `invalid arguments: "tags" must be a JSON object, not "a=b"`},
+		{"page", "[]", `invalid arguments: "page" must be a JSON object, not "[]"`},
+		{"extra", "{", `invalid arguments: "extra" must be JSON, not "{"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := strargs.Decode[kindArgs](map[string]string{tc.name: tc.value})
 			if err == nil || err.Error() != tc.want {
 				t.Errorf("got error %v, want %q", err, tc.want)
 			}

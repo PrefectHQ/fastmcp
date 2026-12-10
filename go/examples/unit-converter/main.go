@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"syscall"
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
 )
@@ -54,7 +55,7 @@ func newServer() *fastmcp.Server {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := newServer().Run(ctx)
 	stop()
 	if err != nil {

@@ -40,33 +40,45 @@ A few other parts of the revision show up in this library:
 A client that speaks only an older revision starts with `initialize`, and
 the server refuses it with the JSON-RPC error code -32022, whose data lists
 the versions the server supports. Over HTTP the response status is 400 Bad
-Request:
+Request. This helper sends such a request:
+
+```go
+// postInitialize sends url the initialize request that a client of
+// revision 2025-11-25 opens with, adding header to the request, and returns
+// the response status and body.
+func postInitialize(url string, header map[string]string) (status, body string) {
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{` +
+		`"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"old-client","version":"1.0.0"}}}`
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, strings.NewReader(initialize))
+	if err != nil {
+		panic(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	data, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		panic(err)
+	}
+	return resp.Status, strings.TrimSpace(string(data))
+}
+```
 
 ```go
 func ExampleServer_Handler_olderClient() {
 	web := httptest.NewServer(fastmcp.New("notes").Handler())
 	defer web.Close()
 
-	ctx := context.Background()
-	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{` +
-		`"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"old-client","version":"1.0.0"}}}`
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, web.URL, strings.NewReader(initialize))
-	if err != nil {
-		panic(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		panic(err)
-	}
-	body, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if err != nil {
-		panic(err)
-	}
-	fmt.Println(resp.Status)
-	fmt.Println(string(body))
+	status, body := postInitialize(web.URL, nil)
+	fmt.Println(status)
+	fmt.Println(body)
 	// Output:
 	// 400 Bad Request
 	// {"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"legacy protocol version requests are not supported by this server","data":{"supported":["2026-07-28"],"requested":""}}}
@@ -76,6 +88,36 @@ func ExampleServer_Handler_olderClient() {
 Over stdio, the client gets the same JSON-RPC error in reply to its
 `initialize` request. Either way the client cannot connect, and how it
 reports that is up to the client.
+
+The Go SDK v1.9.1 writes both refusals on this page, and FastMCP for Go
+passes them through unchanged. Each differs from the 2026-07-28
+specification:
+
+- `data.requested` is empty. The specification describes it as the
+  version the client asked for. The SDK fills it only from the request's
+  `io.modelcontextprotocol/protocolVersion` metadata, which an older
+  client does not send, and ignores the `2025-11-25` in the `initialize`
+  request's `params.protocolVersion`.
+- A request with an `MCP-Protocol-Version` header that names an older
+  version, which a 2025 client sends on every request after
+  `initialize`, gets a plain-text body. The specification says the server
+  answers such a request with 400 Bad Request and the -32022 error. The
+  status is 400, but a 2025 client that reconnects with the version it
+  used before gets text where it may expect JSON-RPC:
+
+```go
+func ExampleServer_Handler_olderClientHeader() {
+	web := httptest.NewServer(fastmcp.New("notes").Handler())
+	defer web.Close()
+
+	status, body := postInitialize(web.URL, map[string]string{"MCP-Protocol-Version": "2025-11-25"})
+	fmt.Println(status)
+	fmt.Println(body)
+	// Output:
+	// 400 Bad Request
+	// Bad Request: Unsupported protocol version (supported versions: 2026-07-28)
+}
+```
 
 ## An older server
 

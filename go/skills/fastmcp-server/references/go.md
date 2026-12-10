@@ -2,8 +2,12 @@
 
 The module is `github.com/prefectlabs/fastmcp-go`, built on the official MCP
 Go SDK (`github.com/modelcontextprotocol/go-sdk`). The server is the root
-package, `fastmcp`; `client`, `skills`, and `fastmcptest` are subpackages.
-Results and handler arguments are SDK types from the `mcp` package.
+package, imported as `fastmcp "github.com/prefectlabs/fastmcp-go"`.
+`client`, `skills`, and `fastmcptest` are subpackages at
+`github.com/prefectlabs/fastmcp-go/client` and so on. Results and handler
+arguments are SDK types from `github.com/modelcontextprotocol/go-sdk/mcp`,
+and a schema you write yourself is a `jsonschema.Schema` from
+`github.com/google/jsonschema-go/jsonschema`.
 
 ## Version and docs
 
@@ -99,13 +103,19 @@ See `docs/testing.md`.
 Build a skill with `skills.FromFS` over an `embed.FS`, or with `skills.New`
 or `skills.FromDir`, and serve it with `s.AddSkill` before the server starts
 serving. `AddSkill` panics after the first call of `Handler`, `Run`,
-`InMemory`, or `MCP`. Read `docs/skills.md`.
+`InMemory`, or `MCP`. `Skill.Files` returns an `iter.Seq2` of path and
+bytes in path order, not a map. Read `docs/skills.md`.
 
 ## Running
 
 `s.Run(ctx)` serves stdio, or HTTP when `FASTMCP_TRANSPORT=http`. It does
-not return while a handler still runs. Give every replica the same random
+not return while a handler still runs. Pass it a context from
+`signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)`, so a container
+runtime's SIGTERM shuts the server down cleanly too. Give every replica the same random
 secret of at least 32 bytes with `FASTMCP_REQUEST_STATE_KEY` or
 `fastmcp.WithStateKey`; an empty secret given to `WithStateKey` panics.
 HTTP refuses cross-origin browser requests unless
-`fastmcp.TrustedOrigins` names the origin. Read `docs/running.md`.
+`fastmcp.TrustedOrigins` names the origin. To call a server by hand, run
+`uvx fastmcp list <url>` (Python FastMCP 4.2.8 or later); the MCP Inspector
+2.18.0 speaks only 2025 revisions, and the server refuses it. Read
+`docs/running.md`.
