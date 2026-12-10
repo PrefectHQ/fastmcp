@@ -16,6 +16,8 @@ pub(crate) const MASKED_MESSAGE: &str = "the resource failed with an unexpected 
 /// sees.  Any [`std::error::Error`] converts into a `ResourceError` with
 /// `?`, as an unexpected error, whose message is hidden when the server
 /// sets [`FastMCP::mask_error_details`](crate::FastMCP::mask_error_details).
+/// A [`ProtocolError`] converts into that JSON-RPC error, as
+/// [`ResourceError::protocol`] makes.
 ///
 /// `ResourceError` does not implement [`std::error::Error`], so that the
 /// conversion from every error type can exist.  It has no conversion from
@@ -69,6 +71,14 @@ fn unexpected(error: &(dyn std::error::Error + Send + Sync), mask: bool) -> Prot
     } else {
         error.to_string()
     })
+}
+
+/// A [`ProtocolError`] reaches the client as that JSON-RPC error, whether
+/// or not the server masks error details.
+impl From<ProtocolError> for ResourceError {
+    fn from(error: ProtocolError) -> Self {
+        Self::protocol(error)
+    }
 }
 
 impl<E: std::error::Error + Send + Sync + 'static> From<E> for ResourceError {

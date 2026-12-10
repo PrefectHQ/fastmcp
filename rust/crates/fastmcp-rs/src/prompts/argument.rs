@@ -68,17 +68,15 @@ fn text(value: Option<&Value>) -> Result<String, String> {
     }
 }
 
-fn parsed<T: FromStr>(value: Option<&Value>) -> Result<T, String>
-where
-    T::Err: std::fmt::Display,
-{
+/// The argument's text parsed as `T`.  `expected` says what the text must
+/// be, for the error the client sees when it does not parse.
+fn parsed<T: FromStr>(value: Option<&Value>, expected: &str) -> Result<T, String> {
     let text = text(value)?;
-    text.parse()
-        .map_err(|error: T::Err| unreadable(&text, &error))
+    text.parse().map_err(|_| unreadable(expected, &text))
 }
 
-fn unreadable(text: &str, error: &dyn std::fmt::Display) -> String {
-    format!("cannot read {text:?}: {error}")
+fn unreadable(expected: &str, text: &str) -> String {
+    format!("must be {expected}, not {text:?}")
 }
 
 impl PromptArgument for String {
@@ -92,10 +90,10 @@ impl PromptArgument for String {
 }
 
 macro_rules! parsed_arguments {
-    ($($ty:ty),* $(,)?) => {$(
+    ($($ty:ty => $expected:literal),* $(,)?) => {$(
         impl PromptArgument for $ty {
             fn from_argument(value: Option<&Value>) -> Result<Self, String> {
-                parsed(value)
+                parsed(value, $expected)
             }
 
             fn schema() -> Option<JsonObject> {
@@ -106,7 +104,21 @@ macro_rules! parsed_arguments {
 }
 
 parsed_arguments!(
-    bool, i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64
+    bool => "true or false",
+    i8 => "an integer from -128 to 127",
+    i16 => "an integer from -32768 to 32767",
+    i32 => "an integer from -2147483648 to 2147483647",
+    i64 => "an integer",
+    i128 => "an integer",
+    isize => "an integer",
+    u8 => "an integer from 0 to 255",
+    u16 => "an integer from 0 to 65535",
+    u32 => "an integer from 0 to 4294967295",
+    u64 => "an integer of at least 0",
+    u128 => "an integer of at least 0",
+    usize => "an integer of at least 0",
+    f32 => "a number",
+    f64 => "a number",
 );
 
 impl<T: PromptArgument> PromptArgument for Option<T> {
@@ -128,7 +140,7 @@ impl<T: DeserializeOwned + JsonSchema> PromptArgument for Json<T> {
         let text = text(value)?;
         serde_json::from_str(&text)
             .map(Json)
-            .map_err(|error| unreadable(&text, &error))
+            .map_err(|_| unreadable("JSON that matches the schema in its description", &text))
     }
 
     fn schema() -> Option<JsonObject> {
@@ -186,13 +198,15 @@ mod tests {
     #[case::usize(read::<usize>(Some(&json!("1"))), "Ok(1)")]
     #[case::f32(read::<f32>(Some(&json!("1.5"))), "Ok(1.5)")]
     #[case::f64(read::<f64>(Some(&json!("2.5"))), "Ok(2.5)")]
-    #[case::not_a_number(read::<i64>(Some(&json!("ten"))), r#"Err("cannot read \"ten\": invalid digit found in string")"#)]
+    #[case::not_a_number(read::<i64>(Some(&json!("ten"))), r#"Err("must be an integer, not \"ten\"")"#)]
+    #[case::out_of_range(read::<u8>(Some(&json!("300"))), r#"Err("must be an integer from 0 to 255, not \"300\"")"#)]
+    #[case::not_a_bool(read::<bool>(Some(&json!("yes"))), r#"Err("must be true or false, not \"yes\"")"#)]
     #[case::number_missing(read::<i64>(None), r#"Err("is required")"#)]
     #[case::optional_present(read::<Option<i64>>(Some(&json!("3"))), "Ok(Some(3))")]
     #[case::optional_missing(read::<Option<i64>>(None), "Ok(None)")]
     #[case::json(read::<Json<Vec<i64>>>(Some(&json!("[1, 2]"))), "Ok(Json([1, 2]))")]
     #[case::json_from_a_value(read::<Json<Vec<i64>>>(Some(&json!([3]))), "Ok(Json([3]))")]
-    #[case::json_invalid(read::<Json<Vec<i64>>>(Some(&json!("[1,"))), r#"Err("cannot read \"[1,\": EOF while parsing a value at line 1 column 3")"#)]
+    #[case::json_invalid(read::<Json<Vec<i64>>>(Some(&json!("[1,"))), r#"Err("must be JSON that matches the schema in its description, not \"[1,\"")"#)]
     #[case::json_missing(read::<Json<Vec<i64>>>(None), r#"Err("is required")"#)]
     fn arguments_are_read_from_strings(#[case] read: String, #[case] expected: &str) {
         assert_eq!(read, expected);
@@ -240,7 +254,7 @@ mod tests {
 
         assert_eq!(
             error.into_protocol(false),
-            ProtocolError::invalid_params("argument code: is required")
+            ProtocolError::invalid_params(r#"invalid arguments: "code" is required"#)
         );
     }
 

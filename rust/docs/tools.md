@@ -158,12 +158,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `#[serde(..)]` and `#[schemars(..)]` attributes on a parameter are passed to
 the field of the arguments struct that `#[tool]` generates, so the rest of
-serde's and schemars's field attributes work too.
+serde's and schemars's field attributes work too. `#[cfg]` and `#[cfg_attr]` cannot go on a
+parameter, because the generated call would still pass the argument; put
+the condition on the whole function instead.
 
 Arguments are deserialized with serde before the function runs. When they do
-not match, such as a missing field or a value outside an enum, the client
-gets a tool error that starts with `invalid arguments:` and names the
-problem, so the model can correct the call:
+not match, the client gets a tool error that starts with `invalid
+arguments:`, names the argument, and says what it must be, so the model can
+correct the call. The message comes from the input schema: `"a" is
+required`, `"count" must be an integer, not a string`, `"sort" must be one
+of "newest", "oldest"`, or `"page.size" must be at most 50` for a field of a
+nested struct. When the schema does not show the problem, such as a `char`
+argument given two characters, the message is serde's.
 
 ```rust
 use fastmcp::{FastMCP, client::{Client, ClientError}, tool, tools};
@@ -182,7 +188,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let error = client.call_tool("add", json!({ "b": 3 })).await.unwrap_err();
     assert!(
-        matches!(&error, ClientError::Tool(e) if e.message() == "invalid arguments: missing field `a`")
+        matches!(&error, ClientError::Tool(e) if e.message() == r#"invalid arguments: "a" is required"#)
     );
     client.close().await?;
     Ok(())
@@ -195,7 +201,8 @@ serde is strict: it does not turn the string `"2"` into the integer 2.
 
 Each argument is deserialized into a value that the function owns, so an
 argument's type must be an owned type such as `String` or `Vec<T>`, not
-`&str` or `&[T]`. With clippy's `pedantic` group on, a sync function that
+`&str` or `&[T]`, and the attribute rejects a reference or an `impl Trait`
+type with a message that says so. With clippy's `pedantic` group on, a sync function that
 takes a `String` and only reads it trips `needless_pass_by_value`, which
 suggests `&str`. That suggestion does not apply to a tool. Use the value
 (for example, move it into the result), or silence the lint on that tool,
@@ -471,8 +478,9 @@ every error type convert into it, and it means a `ToolError` cannot be boxed
 into a `Box<dyn std::error::Error>`.
 
 `ToolError::protocol` sends a JSON-RPC error in place of a tool result, with
-the code and message of a `ProtocolError`. The client receives it as
-`ClientError::Protocol`. Use it only when the request itself is wrong at the
+the code and message of a `ProtocolError`. A `ProtocolError` also converts
+with `?` or `.into()` into the same error, which masking does not hide. The
+client receives it as `ClientError::Protocol`. Use it only when the request itself is wrong at the
 protocol level; a tool error is what the model can act on.
 
 ```rust
@@ -521,7 +529,7 @@ Arguments to `#[tool(..)]` set what clients see besides the schema:
 | `open_world` | Sets `openWorldHint`: the tool reaches systems outside the server. |
 | `ui = "ui://..."` | Links the tool to an [MCP Apps](apps.md) page. |
 | `blocking` | Runs a sync function on tokio's blocking thread pool. |
-| `crate = "..."` | The path to fastmcp, when your crate renames the dependency. |
+| `crate = "..."` | The path to fastmcp, when your crate renames the dependency or reaches fastmcp through another crate that re-exports it. |
 
 Annotations are hints for the client, such as whether to ask the user before
 a call. They do not change what the server does.
@@ -644,7 +652,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `meta` merges its keys into the tool's `_meta`, so it keeps the tags and the
-`ui` link that other settings put there.
+`ui` link that other settings put there. `_meta` must be a JSON object, so a
+value that is not one is ignored, with a warning through `tracing`.
 
 ## Asking the user
 

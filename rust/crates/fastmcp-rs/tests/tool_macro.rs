@@ -364,3 +364,24 @@ async fn name_and_description_override_the_function() {
 
     assert_eq!(tool["description"], "Doubles n.");
 }
+
+#[rstest]
+#[case::missing("add", json!({ "b": 3 }), r#"invalid arguments: "a" is required"#)]
+#[case::wrong_type("add", json!({ "a": "two", "b": 3 }), r#"invalid arguments: "a" must be an integer, not a string"#)]
+#[case::not_a_choice("forecast", json!({ "city": "Oslo", "units": "kelvin" }), r#"invalid arguments: "units" must be one of "metric", "imperial""#)]
+#[tokio::test]
+async fn bad_arguments_name_the_argument(
+    #[case] name: &str,
+    #[case] arguments: Value,
+    #[case] message: &str,
+) {
+    let client = connect(&weather()).await;
+
+    let error = client.call_tool(name, arguments).await.unwrap_err();
+
+    assert!(
+        matches!(&error, ClientError::Tool(e) if e.message() == message),
+        "{error:?}"
+    );
+    client.close().await.unwrap();
+}

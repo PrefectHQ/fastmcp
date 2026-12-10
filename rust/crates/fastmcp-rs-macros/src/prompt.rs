@@ -23,6 +23,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let mut function: syn::ItemFn = syn::parse2(item)?;
     let krate = crate_path::resolve(options.krate.as_ref())?;
     let params = params::parse_params(&mut function.sig)?;
+    params::reject_field_attributes(&params)?;
 
     let ident = &function.sig.ident;
     let vis = &function.vis;
@@ -392,6 +393,19 @@ mod tests {
                 )
             )
             .starts_with("a generic function")
+        );
+    }
+
+    #[test]
+    fn serde_on_a_parameter_is_rejected() {
+        assert!(
+            error(
+                quote!(),
+                quote!(
+                    fn hello(#[serde(rename = "Language")] lang: String) {}
+                )
+            )
+            .starts_with("#[serde] and #[schemars] apply only to tool arguments")
         );
     }
 }

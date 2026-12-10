@@ -6,29 +6,10 @@
 
 use std::{fmt::Display, str::FromStr};
 
+use regex::Regex;
+
+use super::uri_template::{self, Part};
 use crate::{ProtocolError, resources::ResourceError};
-
-const UNOPENED: &str = "a `}` has no matching `{`";
-const UNCLOSED: &str = "a `{` has no matching `}`";
-const UNSUPPORTED: &str = "a variable must be {name} or {name*}, with a name of letters, \
-     digits, `_`, and `-`; query expressions such as {?a,b} are not supported";
-const REPEATED: &str = "a variable appears more than once";
-
-/// One piece of a parsed URI template.  The `#[resource]` attribute emits
-/// these, having parsed the template at compile time.
-#[doc(hidden)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Part {
-    /// Text that the URI must contain as written.
-    Literal(String),
-    /// A variable: `{name}`, or `{name*}` when `path` is true.
-    Variable {
-        /// The variable's name.
-        name: String,
-        /// Whether the value may contain `/`.
-        path: bool,
-    },
-}
 
 /// A URI template that [`Resource::new`](crate::resources::Resource::new)
 /// cannot use.
@@ -39,10 +20,14 @@ pub struct TemplateError {
     reason: &'static str,
 }
 
-/// A parsed URI template.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A parsed URI template, compiled to a regular expression.  The `regex`
+/// crate matches in time linear in the URI's length, so a URI built to make
+/// a backtracking matcher try every split of every variable costs no more
+/// than any other.
+#[derive(Clone, Debug)]
 pub(crate) struct Template {
     parts: Vec<Part>,
+    pattern: Regex,
     /// Whether the template has a literal `?` or `#`.  Without one, a URI's
     /// query and fragment are removed before matching, as Python does.
     has_query: bool,
@@ -52,11 +37,8 @@ impl Template {
     /// The template in `source`, or `None` when `source` has no `{` and so
     /// is a fixed URI.
     pub(crate) fn parse(source: &str) -> Result<Option<Template>, TemplateError> {
-        if !source.contains('{') {
-            return Ok(None);
-        }
-        match parts(source) {
-            Ok(parts) => Ok(Some(Template::from_parts(parts))),
+        match uri_template::parse(source) {
+            Ok(parts) => Ok(parts.map(Template::from_parts)),
             Err(reason) => Err(TemplateError {
                 template: source.to_owned(),
                 reason,
@@ -68,7 +50,12 @@ impl Template {
         let has_query = parts
             .iter()
             .any(|part| matches!(part, Part::Literal(text) if text.contains(['?', '#'])));
-        Template { parts, has_query }
+        let pattern = compile(&parts);
+        Template {
+            parts,
+            pattern,
+            has_query,
+        }
     }
 
     /// The parameters of `uri`, or `None` when it does not match.  A value
@@ -86,110 +73,62 @@ impl Template {
         } else {
             uri.split(['?', '#']).next().unwrap_or(uri)
         };
-        let mut captured = Vec::new();
-        if !capture(&self.parts, uri, &mut captured) {
-            return None;
-        }
+        let groups = self.pattern.captures(uri)?;
         let variables = self.parts.iter().filter_map(|part| match part {
             Part::Variable { name, path } => Some((name, *path)),
             Part::Literal(_) => None,
         });
+        let captured = groups.iter().skip(1).flatten();
         let values = variables
             .zip(captured)
-            .map(|((name, path), raw)| screen(source, name, path, raw, exempt))
+            .map(|((name, path), raw)| screen(source, name, path, raw.as_str(), exempt))
             .collect::<Result<Vec<_>, _>>();
         Some(values.map(|values| Params { values }))
     }
 }
 
-/// The parts of a template that contains at least one `{`.
-fn parts(source: &str) -> Result<Vec<Part>, &'static str> {
-    let mut parts = Vec::new();
-    let mut rest = source;
-    while let Some(start) = rest.find(['{', '}']) {
-        if rest[start..].starts_with('}') {
-            return Err(UNOPENED);
-        }
-        let end = start + rest[start..].find('}').ok_or(UNCLOSED)?;
-        literal(&mut parts, &rest[..start]);
-        parts.push(variable(&rest[start + 1..end])?);
-        rest = &rest[end + 1..];
-    }
-    literal(&mut parts, rest);
-    let mut names: Vec<&str> = parts.iter().filter_map(Part::name).collect();
-    names.sort_unstable();
-    let count = names.len();
-    names.dedup();
-    if names.len() < count {
-        return Err(REPEATED);
-    }
-    Ok(parts)
-}
-
-fn literal(parts: &mut Vec<Part>, text: &str) {
-    if !text.is_empty() {
-        parts.push(Part::Literal(text.to_owned()));
+impl Template {
+    /// Whether the template has the variable `name`, with `-` and `_`
+    /// counted as the same, as the traversal screen's exemptions are.
+    pub(crate) fn has_variable(&self, name: &str) -> bool {
+        uri_template::variables(&self.parts)
+            .into_iter()
+            .any(|variable| same_name(variable, name))
     }
 }
 
-fn variable(expression: &str) -> Result<Part, &'static str> {
-    let (name, path) = match expression.strip_suffix('*') {
-        Some(name) => (name, true),
-        None => (expression, false),
-    };
-    let valid = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    if name.is_empty() || !name.chars().all(valid) {
-        return Err(UNSUPPORTED);
+impl PartialEq for Template {
+    fn eq(&self, other: &Template) -> bool {
+        self.parts == other.parts
     }
-    Ok(Part::Variable {
-        name: name.to_owned(),
-        path,
-    })
 }
 
-impl Part {
-    fn name(&self) -> Option<&str> {
-        match self {
-            Part::Variable { name, .. } => Some(name),
-            Part::Literal(_) => None,
+/// The anchored pattern for `parts`: each literal escaped, `{name}` as one
+/// or more characters other than `/`, and `{name*}` as one or more of any
+/// character.  Both are greedy, so a variable takes the longest value that
+/// lets the rest of the template match, as a backtracking matcher would.
+#[expect(
+    clippy::expect_used,
+    reason = "the parser caps a template at 8 KiB, and the pattern of escaped literals and \
+              ungrouped classes it compiles to stays far below the regex size limit"
+)]
+fn compile(parts: &[Part]) -> Regex {
+    let mut pattern = String::from("^");
+    for part in parts {
+        match part {
+            Part::Literal(text) => pattern.push_str(&regex::escape(text)),
+            Part::Variable { path: false, .. } => pattern.push_str("([^/]+)"),
+            Part::Variable { path: true, .. } => pattern.push_str("((?s:.+))"),
         }
     }
-}
-
-/// Matches `uri` against `parts`, pushing each variable's raw value onto
-/// `captured`.  A variable tries its longest value first and gives back
-/// characters until the rest of the template matches.
-fn capture<'a>(parts: &[Part], uri: &'a str, captured: &mut Vec<&'a str>) -> bool {
-    match parts.split_first() {
-        None => uri.is_empty(),
-        Some((Part::Literal(text), rest)) => uri
-            .strip_prefix(text.as_str())
-            .is_some_and(|tail| capture(rest, tail, captured)),
-        Some((Part::Variable { path, .. }, rest)) => {
-            let limit = if *path {
-                uri.len()
-            } else {
-                uri.find('/').unwrap_or(uri.len())
-            };
-            (1..=limit)
-                .rev()
-                .filter(|&end| uri.is_char_boundary(end))
-                .any(|end| {
-                    captured.push(&uri[..end]);
-                    let matched = capture(rest, &uri[end..], captured);
-                    if !matched {
-                        captured.pop();
-                    }
-                    matched
-                })
-        }
-    }
+    pattern.push('$');
+    Regex::new(&pattern).expect("a URI template compiles to a valid pattern")
 }
 
 /// The decoded value of one variable, checked by the traversal screen
 /// unless the variable is exempt.  The screen runs on the decoded text,
-/// which is what the handler parses, so an encoded `%2E%2E` or `%2F` is
-/// caught too.
+/// which is what the handler parses, so an encoded `%2E%2E`, `%2F`, or
+/// `%00` is caught too.
 fn screen(
     source: &str,
     name: &str,
@@ -202,13 +141,36 @@ fn screen(
             "the value of {name} in {source} is not valid percent-encoded UTF-8"
         )));
     };
-    let screened = !exempt.iter().any(|exempt| exempt == name);
-    if screened && (climbs(&value) || (!path && value.contains('/'))) {
+    let screened = !exempt.iter().any(|exempt| same_name(exempt, name));
+    if screened && unsafe_path(&value, path) {
         return Err(ProtocolError::invalid_params(format!(
             "the value of {name} in {source} failed the path traversal check"
         )));
     }
     Ok((name.to_owned(), value))
+}
+
+/// Whether two variable names match, counting `-` and `_` as the same, as
+/// Python does for its exemptions.
+fn same_name(a: &str, b: &str) -> bool {
+    a.replace('-', "_") == b.replace('-', "_")
+}
+
+/// Whether a decoded value fails the screen that the Python port applies: a
+/// NUL byte, a `..` that climbs above its start, or an absolute path.  A
+/// `{name}` value also fails when it contains `/`.
+fn unsafe_path(value: &str, path: bool) -> bool {
+    value.contains('\0') || climbs(value) || absolute(value) || (!path && value.contains('/'))
+}
+
+/// Whether `value` is an absolute path on a common platform: `/a`, `\a`,
+/// `\\host\share`, or a Windows drive such as `C:`, `C:\a`, or the
+/// drive-relative `C:a`.  This is the Python MCP SDK's check, so like it, a
+/// value such as `x:y` fails.
+fn absolute(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    value.starts_with(['/', '\\']) || drive
 }
 
 /// Whether `value`, read as a relative path, climbs above where it starts.
@@ -331,6 +293,7 @@ mod tests {
     #[case::unclosed("items://{id", "a `{` has no matching `}`")]
     #[case::unopened("items://{id}/}", "a `}` has no matching `{`")]
     #[case::repeated("items://{id}/{id}", "a variable appears more than once")]
+    #[case::too_long(&format!("items://{{id}}/{}", "a".repeat(8192)), "a template must be at most 8192 bytes long")]
     fn bad_templates_are_rejected(#[case] source: &str, #[case] reason: &str) {
         let error = Template::parse(source).unwrap_err().to_string();
 
@@ -372,6 +335,20 @@ mod tests {
     #[case::segment_dot_dot("users://{id}", "users://..", &[], Some(Err(-32602)))]
     #[case::exempt("git://{range}", "git://..%2Fmain", &["range"], Some(Ok(vec!["../main".to_owned()])))]
     #[case::other_exempt("git://{range}", "git://..", &["other"], Some(Err(-32602)))]
+    #[case::exempt_by_underscore("git://{git-ref}", "git://..", &["git_ref"], Some(Ok(vec!["..".to_owned()])))]
+    #[case::exempt_by_hyphen("git://{git_ref}", "git://..", &["git-ref"], Some(Ok(vec!["..".to_owned()])))]
+    #[case::nul("users://{id}", "users://a%00b", &[], Some(Err(-32602)))]
+    #[case::absolute("docs://{path*}", "docs:///etc/passwd", &[], Some(Err(-32602)))]
+    #[case::encoded_absolute("docs://{path*}", "docs://%2Fetc/passwd", &[], Some(Err(-32602)))]
+    #[case::root_relative("docs://{path*}", "docs://%5Cetc", &[], Some(Err(-32602)))]
+    #[case::drive("docs://{path*}", "docs://C:/Windows", &[], Some(Err(-32602)))]
+    #[case::drive_relative("users://{id}", "users://c:x", &[], Some(Err(-32602)))]
+    #[case::colon_later("users://{id}", "users://ab:c", &[], Some(Ok(vec!["ab:c".to_owned()])))]
+    #[case::exempt_absolute("docs://{path*}", "docs:///etc", &["path"], Some(Ok(vec!["/etc".to_owned()])))]
+    #[case::newline_in_path("docs://{path*}", "docs://a\nb", &[], Some(Ok(vec!["a\nb".to_owned()])))]
+    #[case::greedy_segments("x://{a}-{b}", "x://1-2-3", &[], Some(Ok(vec!["1-2".to_owned(), "3".to_owned()])))]
+    #[case::special_literal("x://a.b(c)+{id}", "x://a.b(c)+7", &[], Some(Ok(vec!["7".to_owned()])))]
+    #[case::literal_is_not_a_pattern("x://a.b{id}", "x://axb7", &[], None)]
     fn uris_match_templates(
         #[case] source: &str,
         #[case] uri: &str,
@@ -379,6 +356,32 @@ mod tests {
         #[case] values: Option<Result<Vec<String>, i32>>,
     ) {
         assert_eq!(params(source, uri, exempt), values);
+    }
+
+    /// A URI made to almost match, so that a backtracking matcher tries
+    /// every split of every variable: on the old matcher the paths case took
+    /// 12 s at 3 KiB and grows with the cube of the length.  A regular
+    /// expression reads each byte a bounded number of times, so this length
+    /// finishes at once and the test needs no timer.
+    #[rstest]
+    #[case::segments("x://{a}-{b}-{c}.json", "-")]
+    #[case::paths("x://{a*}/{b*}/{c*}/end", "a/")]
+    fn a_long_uri_that_almost_matches_is_refused(#[case] source: &str, #[case] unit: &str) {
+        let uri = format!("x://{}", unit.repeat(100_000));
+
+        assert_eq!(params(source, &uri, &[]), None);
+    }
+
+    #[test]
+    fn a_long_uri_that_matches_is_captured() {
+        let uri = format!("x://{}.json", "-".repeat(100_000));
+
+        let values = params("x://{a}-{b}-{c}.json", &uri, &[]).unwrap().unwrap();
+
+        assert_eq!(
+            values.iter().map(String::len).collect::<Vec<_>>(),
+            [99_996, 1, 1]
+        );
     }
 
     #[rstest]
@@ -392,6 +395,17 @@ mod tests {
     #[case::alone("..", true)]
     fn climbing_is_counted_by_depth(#[case] value: &str, #[case] climbs_out: bool) {
         assert_eq!(climbs(value), climbs_out);
+    }
+
+    /// The macro crate parses templates with a copy of `uri_template.rs`,
+    /// because a proc-macro crate cannot share a module with this one.
+    #[test]
+    fn the_macro_crate_parses_templates_with_the_same_code() {
+        assert!(
+            include_str!("uri_template.rs")
+                == include_str!("../../../fastmcp-rs-macros/src/uri_template.rs"),
+            "copy crates/fastmcp-rs/src/resources/uri_template.rs over the macro crate's copy"
+        );
     }
 
     #[test]

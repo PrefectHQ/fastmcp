@@ -66,7 +66,7 @@ pub struct Json<T>(pub T);
 /// A type that a tool can return.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be returned from a tool",
-    note = "wrap a serializable value in fastmcp::Json to return it as structured content"
+    note = "wrap a serializable value, such as a struct or a Vec, in fastmcp::Json to return it as structured content: Json<Vec<T>>, not Vec<T>"
 )]
 pub trait IntoToolResult {
     /// The schema of the result's structured content, when it has one.

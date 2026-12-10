@@ -50,6 +50,3 @@ server:
   # asked in an earlier round, as named in the sealed requestState, so it
   # asks again.
   - input-required-result-ignore-extra-params:sep-2322-ignore-unexpected-params
-  # A SHOULD: the resource-not-found error should carry the requested URI
-  # in data.uri.  fastmcp-rs sends the error without data.
-  - sep-2164-resource-not-found:sep-2164-data-uri

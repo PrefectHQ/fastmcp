@@ -15,6 +15,11 @@ mod params;
 mod prompt;
 mod resource;
 mod tool;
+#[expect(
+    unreachable_pub,
+    reason = "the module is a copy of the library's, where `Part` is public"
+)]
+mod uri_template;
 
 /// Turns a function into an MCP tool.
 ///
@@ -27,7 +32,7 @@ mod tool;
 /// filled in by fastmcp instead of read from the arguments; mark a
 /// parameter `#[arg]` to make a type with one of those names an argument.
 /// `#[serde(..)]` and `#[schemars(..)]` on a parameter apply to that field
-/// of the arguments.
+/// of the arguments.  `#[cfg]` and `#[cfg_attr]` cannot go on a parameter.
 ///
 /// The function may be `async` and may return any type that implements
 /// `fastmcp::tools::IntoToolResult`, or a `Result` of one with an error that
@@ -43,14 +48,13 @@ mod tool;
 /// - `ui = "ui://.."` links the tool to an MCP Apps page.
 /// - `blocking` runs a synchronous function on tokio's blocking thread pool.
 /// - `crate = ".."` names the path to the `fastmcp` crate, when the macro
-///   cannot find it in `Cargo.toml`.
+///   cannot find it in `Cargo.toml`, such as when it comes through another
+///   crate that re-exports it.
 ///
 /// `docs/tools.md` in the repository has examples of each.
 #[proc_macro_attribute]
 pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
-    tool::expand(attr.into(), item.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    finish(&attr.clone().into(), tool::expand(attr.into(), item.into()))
 }
 
 /// Turns a function into an MCP resource, or into a resource template when
@@ -76,9 +80,10 @@ pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// `docs/resources.md` in the repository has examples of each.
 #[proc_macro_attribute]
 pub fn resource(attr: TokenStream, item: TokenStream) -> TokenStream {
-    resource::expand(attr.into(), item.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    finish(
+        &attr.clone().into(),
+        resource::expand(attr.into(), item.into()),
+    )
 }
 
 /// Turns a function into an MCP prompt.
@@ -98,7 +103,22 @@ pub fn resource(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// `docs/prompts.md` in the repository has examples of each.
 #[proc_macro_attribute]
 pub fn prompt(attr: TokenStream, item: TokenStream) -> TokenStream {
-    prompt::expand(attr.into(), item.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    finish(
+        &attr.clone().into(),
+        prompt::expand(attr.into(), item.into()),
+    )
+}
+
+/// The expansion, or its error, followed by an error that names
+/// `crate = ".."` when the calling package does not list fastmcp-rs and the
+/// attribute does not say where to find it.
+fn finish(
+    attr: &proc_macro2::TokenStream,
+    expanded: syn::Result<proc_macro2::TokenStream>,
+) -> TokenStream {
+    let mut tokens = expanded.unwrap_or_else(syn::Error::into_compile_error);
+    if !crate_path::names_crate(attr) {
+        tokens.extend(crate_path::missing_dependency().map(syn::Error::into_compile_error));
+    }
+    tokens.into()
 }

@@ -320,6 +320,7 @@ dependencies = [
  "http-body-util",
  "insta",
  "rand",
+ "regex",
  "rmcp",
  "rstest",
  "schemars",

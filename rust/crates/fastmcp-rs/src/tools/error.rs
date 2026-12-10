@@ -14,6 +14,8 @@ const MASKED_MESSAGE: &str = "the tool failed with an unexpected error";
 /// [`std::error::Error`] converts into a `ToolError` with `?`, as an
 /// unexpected error, whose message is hidden when the server sets
 /// [`FastMCP::mask_error_details`](crate::FastMCP::mask_error_details).
+/// A [`ProtocolError`] converts into a JSON-RPC error with its own code,
+/// as [`ToolError::protocol`] makes.
 ///
 /// `ToolError` does not implement [`std::error::Error`], so that the
 /// conversion from every error type can exist.
@@ -49,6 +51,14 @@ impl ToolError {
         Self {
             kind: Kind::InputRequired(request),
         }
+    }
+}
+
+/// A [`ProtocolError`] reaches the client as that JSON-RPC error, whether
+/// or not the server masks error details.
+impl From<ProtocolError> for ToolError {
+    fn from(error: ProtocolError) -> Self {
+        Self::protocol(error)
     }
 }
 

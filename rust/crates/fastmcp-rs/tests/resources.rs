@@ -8,7 +8,7 @@
 )]
 
 use fastmcp::{
-    Context, FastMCP, Json, State,
+    Context, FastMCP, Json, ProtocolError, State,
     client::{Client, ClientError},
     protocol::JsonObject,
     resource, resources,
@@ -189,6 +189,18 @@ async fn resources_are_read(#[case] uri: &str, #[case] contents: Result<Value, i
     "git://..%2Fother/main",
     "the value of repo in git://{repo}/{git-ref} failed the path traversal check"
 )]
+#[case::absolute(
+    "docs:///etc/passwd",
+    "the value of path in docs://{path*} failed the path traversal check"
+)]
+#[case::drive(
+    "docs://C:%5CWindows",
+    "the value of path in docs://{path*} failed the path traversal check"
+)]
+#[case::nul(
+    "notes://a%00.txt",
+    "the value of id in notes://{id} failed the path traversal check"
+)]
 #[tokio::test]
 async fn traversal_is_rejected(#[case] uri: &str, #[case] message: &str) {
     assert_eq!(read_error(&server(), uri).await, message);
@@ -290,17 +302,36 @@ async fn a_macro_free_resource_is_named_after_its_uri() {
     client.close().await.unwrap();
 }
 
+fn object(value: Value) -> JsonObject {
+    serde_json::from_value(value).unwrap()
+}
+
 #[tokio::test]
-async fn meta_and_tags_are_listed_together() {
-    let meta: JsonObject = serde_json::from_value(json!({ "k": 1 })).unwrap();
-    let resource = resources::of::<config>().meta(meta).tags(["a"]);
+async fn meta_merges_and_keeps_tags_beside_the_fastmcp_key() {
+    let resource = resources::of::<config>()
+        .meta(object(json!({ "k": 1, "fastmcp": { "owner": "ops" } })))
+        .meta(object(json!({ "j": 2 })))
+        .tags(["a"]);
     let client = connect(&FastMCP::new("s").resource(resource)).await;
 
     let resources = client.list_resources().await.unwrap();
 
     assert_eq!(
         json!(resources[0].meta),
-        json!({ "k": 1, "fastmcp": { "tags": ["a"] } })
+        json!({ "k": 1, "j": 2, "fastmcp": { "owner": "ops", "tags": ["a"] } })
+    );
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unknown_uri_names_itself_in_the_error_data() {
+    let client = connect(&server()).await;
+
+    let error = client.read_resource("file:///missing").await.unwrap_err();
+
+    assert!(
+        matches!(&error, ClientError::Protocol(e) if e.data() == Some(&json!({ "uri": "file:///missing" }))),
+        "{error:?}"
     );
     client.close().await.unwrap();
 }
@@ -350,15 +381,38 @@ fn explode() -> &'static str {
     panic!("boom")
 }
 
-#[tokio::test]
-async fn a_panicking_handler_is_a_masked_internal_error() {
-    let resource = Resource::new("fail://panic", |_: Context, _: Params| async { explode() });
-    let mcp = FastMCP::new("s").resource(resource.unwrap());
+fn gone() -> Result<&'static str, ResourceError> {
+    Err(ProtocolError::invalid_params("no such row"))?;
+    Ok("")
+}
 
-    assert_eq!(
-        read_error(&mcp, "fail://panic").await,
-        "the resource failed with an unexpected error"
-    );
+#[rstest]
+#[case::panic_in_the_future(
+    Resource::new("fail://x", |_: Context, _: Params| async { explode() }),
+    "the resource failed with an unexpected error (-32603)"
+)]
+#[case::panic_before_the_future(
+    Resource::new("fail://x", |_: Context, _: Params| std::future::ready(explode())),
+    "the resource failed with an unexpected error (-32603)"
+)]
+#[case::protocol_error_by_question_mark(
+    Resource::new("fail://x", |_: Context, _: Params| async { gone() }),
+    "no such row (-32602)"
+)]
+#[tokio::test]
+async fn failures_reach_the_client_when_details_are_masked(
+    #[case] resource: Result<Resource, TemplateError>,
+    #[case] message: &str,
+) {
+    let mcp = FastMCP::new("s")
+        .mask_error_details(true)
+        .resource(resource.unwrap());
+    let client = connect(&mcp).await;
+
+    let error = client.read_resource("fail://x").await.unwrap_err();
+
+    assert_eq!(error.to_string(), message);
+    client.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -375,6 +429,28 @@ async fn a_resource_without_its_state_fails_at_connect() {
 #[test]
 fn resource_functions_stay_callable() {
     assert_eq!(doc_file("a".to_owned()), b"a");
+}
+
+fn server_with_a_template(uri: &str) -> Result<FastMCP, fastmcp::Error> {
+    let resource = Resource::new(uri, |_: Context, _: Params| async { "" })?;
+    Ok(FastMCP::new("s").resource(resource))
+}
+
+#[rstest]
+#[case::valid("a://{x}", None)]
+#[case::invalid("a://{", Some((true, "invalid URI template \"a://{\": a `{` has no matching `}`")))]
+fn a_template_error_converts_into_the_crate_error(
+    #[case] uri: &str,
+    #[case] error: Option<(bool, &str)>,
+) {
+    let built = server_with_a_template(uri).err();
+
+    assert_eq!(
+        built
+            .as_ref()
+            .map(|e| (matches!(e, fastmcp::Error::Template(_)), e.to_string())),
+        error.map(|(variant, text)| (variant, text.to_owned()))
+    );
 }
 
 #[test]
