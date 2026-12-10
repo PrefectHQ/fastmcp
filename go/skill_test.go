@@ -2,10 +2,13 @@ package fastmcp_test
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
@@ -147,9 +150,9 @@ func TestSkillsListIsInURIOrder(t *testing.T) {
 	}
 }
 
-// rawSkillsList sends skills/list through a raw SDK client, so the test
-// sees the cache fields that client.ListSkills drops.
-func rawSkillsList(t *testing.T, s *fastmcp.Server) *skills.ListResult {
+// rawSkillsPage sends skills/list with cursor through a raw SDK client, so
+// the test sees the cursor and cache fields that client.ListSkills drops.
+func rawSkillsPage(t *testing.T, s *fastmcp.Server, cursor string) (*skills.ListResult, error) {
 	t.Helper()
 	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
 	if err := mcp.AddSendingCustomMethod[*skills.ListParams, *skills.ListResult](c, "skills/list"); err != nil {
@@ -160,11 +163,70 @@ func rawSkillsList(t *testing.T, s *fastmcp.Server) *skills.ListResult {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	res, err := mcp.CallCustomMethod[*skills.ListParams, *skills.ListResult](t.Context(), cs, "skills/list", &skills.ListParams{})
+	return mcp.CallCustomMethod[*skills.ListParams, *skills.ListResult](t.Context(), cs, "skills/list", &skills.ListParams{Cursor: cursor})
+}
+
+func rawSkillsList(t *testing.T, s *fastmcp.Server) *skills.ListResult {
+	t.Helper()
+	res, err := rawSkillsPage(t, s, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return res
+}
+
+// pageURIs renders a skills/list page as its URIs and whether it has a
+// next cursor.
+func pageURIs(res *skills.ListResult) string {
+	uris := make([]string, 0, len(res.Skills))
+	for _, e := range res.Skills {
+		uris = append(uris, e.URI)
+	}
+	return fmt.Sprintf("%v more=%t", uris, res.NextCursor != "")
+}
+
+func TestSkillsListPagesByPageSize(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills", fastmcp.WithPageSize(2))
+	for _, name := range []string{"charlie", "alpha", "bravo"} {
+		s.AddSkill(newSkill(t, name, nil))
+	}
+
+	first := rawSkillsList(t, s)
+	second, err := rawSkillsPage(t, s, first.NextCursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := pageURIs(first) + " " + pageURIs(second)
+	want := "[skill://alpha/SKILL.md skill://bravo/SKILL.md] more=true [skill://charlie/SKILL.md] more=false"
+	if got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestSkillsListPageThatFillsUpHasNoCursor(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills", fastmcp.WithPageSize(2))
+	s.AddSkill(newSkill(t, "alpha", nil))
+	s.AddSkill(newSkill(t, "bravo", nil))
+
+	if got, want := pageURIs(rawSkillsList(t, s)), "[skill://alpha/SKILL.md skill://bravo/SKILL.md] more=false"; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestSkillsListRefusesAnInvalidCursor(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills")
+	s.AddSkill(newSkill(t, "alpha", nil))
+
+	_, err := rawSkillsPage(t, s, "not a cursor!")
+
+	var rpcErr *jsonrpc.Error
+	if !errors.As(err, &rpcErr) || rpcErr.Code != jsonrpc.CodeInvalidParams {
+		t.Fatalf("got %v", err)
+	}
 }
 
 func TestSkillsResultsCarryCacheFields(t *testing.T) {

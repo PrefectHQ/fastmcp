@@ -1,5 +1,6 @@
-# Every CI job runs one of these targets, so `make check` passing locally
-# means the same checks pass in CI. The test matrix in
+# Every CI job runs one of these targets. `make check` runs all of them
+# except `conformance` and `interop`, which need Node and uv, so `make check`
+# passing locally means the other CI jobs pass too. The test matrix in
 # .github/workflows/ci.yml runs `go test` with TEST_FLAGS directly, because
 # the Windows runners have no make.
 
@@ -22,8 +23,9 @@ COVER_PROFILE := coverage.out
 # and a reviewer's approval.
 #   examples: runnable programs that document the API. They are built and
 #     vetted, and their own tests run, but they are not library code.
-#   internal/conformance/cmd: a three-line main that starts the conformance
-#     server, which is covered through internal/conformance.
+#   internal/conformance/cmd: a main that only starts the conformance
+#     server and stops it on a signal. The server it starts is covered
+#     through internal/conformance.
 COVER_EXCLUDE := examples internal/conformance/cmd
 
 MODULE := github.com/prefectlabs/fastmcp-go
