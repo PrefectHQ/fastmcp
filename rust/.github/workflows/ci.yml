@@ -1,0 +1,159 @@
+name: CI
+
+# Every job runs a recipe from the justfile, so `just check` runs the same
+# commands locally.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  NEXTEST_PROFILE: ci
+  # renovate: datasource=crate depName=just
+  JUST_VERSION: 1.59.0
+  # renovate: datasource=crate depName=cargo-nextest
+  NEXTEST_VERSION: 0.9.152
+  # renovate: datasource=crate depName=cargo-llvm-cov
+  LLVM_COV_VERSION: 0.9.4
+  # renovate: datasource=crate depName=cargo-deny
+  DENY_VERSION: 0.22.3
+  # renovate: datasource=crate depName=typos-cli
+  TYPOS_VERSION: 1.53.0
+  # renovate: datasource=github-releases depName=rhysd/actionlint extractVersion=^v(?<version>.+)$
+  ACTIONLINT_VERSION: 1.7.12
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - run: just fmt-check
+
+  lint:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - run: just lint
+
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }},cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - run: just test
+
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - run: just msrv
+
+  doc:
+    name: Docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - run: just doc
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }},cargo-deny@${{ env.DENY_VERSION }}
+      - run: just deny
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }},cargo-nextest@${{ env.NEXTEST_VERSION }},cargo-llvm-cov@${{ env.LLVM_COV_VERSION }}
+      - run: just cov
+
+  spell:
+    name: Spelling
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: just@${{ env.JUST_VERSION }},typos@${{ env.TYPOS_VERSION }}
+      - run: just spell
+
+  actionlint:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: just@${{ env.JUST_VERSION }},actionlint@${{ env.ACTIONLINT_VERSION }}
+      - run: just actionlint
+
+  # Branch protection requires only this job, so adding or renaming a job
+  # above does not mean editing the repository settings.
+  ci-ok:
+    name: CI passed
+    if: always()
+    needs: [fmt, lint, test, msrv, doc, deny, coverage, spell, actionlint]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any required job failed or was cancelled
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: test "$FAILED" = false

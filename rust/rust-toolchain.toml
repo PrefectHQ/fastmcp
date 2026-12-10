@@ -1,0 +1,8 @@
+# The toolchain that development and CI use.  Pinning it keeps a new stable
+# release's lints from failing CI on an unrelated change; Renovate proposes
+# each new release as its own pull request.  The MSRV check overrides this
+# with `cargo +<rust-version>`.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt", "llvm-tools"]
+profile = "minimal"

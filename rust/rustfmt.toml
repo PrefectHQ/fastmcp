@@ -1,0 +1,3 @@
+# Cargo passes the edition to rustfmt, but editors that run rustfmt on a
+# single file do not.  Without this they format with the 2015 rules.
+edition = "2024"

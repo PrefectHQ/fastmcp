@@ -1,0 +1,14 @@
+# Retries stay at zero in every profile: a test that passes on a retry is a
+# flaky test, and it should fail CI until someone fixes it.
+
+[profile.default]
+retries = 0
+# Report a test as slow after 30s and kill it after 2 minutes, so a hung
+# test fails with its name instead of stalling the run until CI times out.
+slow-timeout = { period = "30s", terminate-after = 4 }
+
+[profile.ci]
+retries = 0
+# Run every test so one CI run reports every failure.
+fail-fast = false
+failure-output = "immediate-final"

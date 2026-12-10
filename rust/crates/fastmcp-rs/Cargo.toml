@@ -1,0 +1,24 @@
+[package]
+name = "fastmcp-rs"
+description = "A Rust port of FastMCP, the framework for building Model Context Protocol servers and clients."
+readme = "../../README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+name = "fastmcp"
+
+[dependencies]
+fastmcp-rs-macros.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

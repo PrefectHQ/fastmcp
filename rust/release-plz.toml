@@ -1,0 +1,22 @@
+# release-plz configuration: https://release-plz.dev/docs/config
+# The workflow in .github/workflows/release.yml runs it.
+
+[workspace]
+changelog_update = true
+git_release_enable = true
+# Compare the public API against the last crates.io release and require a
+# matching version bump.  It has no effect until a first release exists.
+semver_check = true
+pr_labels = ["release"]
+
+[[package]]
+name = "fastmcp-rs"
+changelog_path = "CHANGELOG.md"
+# The macros are part of the fastmcp-rs API, so their changes belong in the
+# one changelog users read.
+changelog_include = ["fastmcp-rs-macros"]
+
+[[package]]
+name = "fastmcp-rs-macros"
+changelog_update = false
+git_release_enable = false

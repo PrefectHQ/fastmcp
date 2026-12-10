@@ -1,0 +1,7 @@
+/target/
+**/*.rs.bk
+*.profraw
+*.profdata
+lcov.info
+.DS_Store
+.worktrees/

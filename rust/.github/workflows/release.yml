@@ -1,0 +1,74 @@
+name: Release
+
+# release-plz opens a release pull request that bumps versions and updates
+# CHANGELOG.md, and publishes to crates.io once that pull request merges.
+# Both jobs skip until the CARGO_REGISTRY_TOKEN secret exists; RELEASING.md
+# describes the setup.
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  release-pr:
+    name: Open or update the release pull request
+    if: github.repository == 'prefectlabs/fastmcp-rs'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: release-plz-pr-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - name: Report that publishing is not configured
+        if: env.CARGO_REGISTRY_TOKEN == ''
+        run: echo "::notice::CARGO_REGISTRY_TOKEN is not set, so release-plz did not run. See RELEASING.md."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.CARGO_REGISTRY_TOKEN != ''
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        if: env.CARGO_REGISTRY_TOKEN != ''
+        run: rustup toolchain install
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        if: env.CARGO_REGISTRY_TOKEN != ''
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release:
+    name: Publish released crates
+    if: github.repository == 'prefectlabs/fastmcp-rs'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-plz-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - name: Report that publishing is not configured
+        if: env.CARGO_REGISTRY_TOKEN == ''
+        run: echo "::notice::CARGO_REGISTRY_TOKEN is not set, so release-plz did not run. See RELEASING.md."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.CARGO_REGISTRY_TOKEN != ''
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        if: env.CARGO_REGISTRY_TOKEN != ''
+        run: rustup toolchain install
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        if: env.CARGO_REGISTRY_TOKEN != ''
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,24 @@
+name: Set up Rust
+description: >-
+  Installs the toolchain named in rust-toolchain.toml, restores the cargo
+  cache, and installs the given tools from prebuilt binaries.
+inputs:
+  tools:
+    description: Tools for taiki-e/install-action, as comma-separated name@version entries.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install the Rust toolchain from rust-toolchain.toml
+      shell: bash
+      run: rustup toolchain install
+    - name: Restore the cargo cache
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        # Pull requests read the cache that main writes; letting them write
+        # too would evict main's entries with short-lived ones.
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - name: Install tools
+      uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      with:
+        tool: ${{ inputs.tools }}

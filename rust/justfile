@@ -1,0 +1,72 @@
+# Every CI job runs one of these recipes, so `just check` runs exactly what
+# CI runs.  Run `just` to list the recipes.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# The minimum line coverage, in percent, that `just cov` accepts.
+# cargo-llvm-cov compares the unrounded percentage, so one missed line fails.
+coverage_min := "100"
+
+# The macros crate's lib.rs holds only proc_macro entry points, which run
+# inside the compiler where coverage cannot reach them; examples are
+# documentation and are built, not run.
+coverage_ignore := '(crates/fastmcp-rs-macros/src/lib\.rs|examples/)'
+
+# List the recipes.
+default:
+    @just --list
+
+# Run every check that CI runs.
+check: fmt-check lint test doc deny spell actionlint msrv cov
+
+# Format the code.
+fmt:
+    cargo fmt --all
+
+# Fail if any file is not formatted.
+fmt-check:
+    cargo fmt --all --check
+
+# Run clippy on every target, failing on any warning.
+lint:
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+# Run the tests with nextest, then the doctests, which nextest does not run.
+test:
+    cargo nextest run --workspace --all-targets --all-features --locked
+    cargo test --workspace --doc --all-features --locked
+
+# Measure line coverage, list any uncovered lines, and fail below the threshold.
+cov:
+    cargo llvm-cov nextest --workspace --all-features --locked \
+        --ignore-filename-regex '{{ coverage_ignore }}' \
+        --fail-under-lines {{ coverage_min }} --show-missing-lines
+
+# Write an HTML coverage report to target/llvm-cov/html and open it.
+cov-html:
+    cargo llvm-cov nextest --workspace --all-features --locked \
+        --ignore-filename-regex '{{ coverage_ignore }}' --html --open
+
+# Build the API docs, failing on any rustdoc warning.
+doc:
+    RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked
+
+# Check dependency licenses, advisories, bans, and sources.
+deny:
+    cargo deny --all-features --locked check
+
+# Check spelling in code and docs.
+spell:
+    typos
+
+# Lint the GitHub Actions workflows.
+actionlint:
+    actionlint
+
+# Build the workspace with the minimum supported Rust version from Cargo.toml.
+msrv:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+    rustup toolchain install "$msrv" --profile minimal --no-self-update
+    cargo +"$msrv" check --workspace --all-targets --all-features --locked
