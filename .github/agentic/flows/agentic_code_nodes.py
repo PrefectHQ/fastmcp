@@ -110,7 +110,7 @@ def code_node(
             "env": {
                 "PREFECT_API_URL": settings["prefect_api_url"],
                 "PREFECT_API_KEY": {
-                    "$ref": {"block_document_id": settings["prefect_api_key_block_id"]}
+                    "$ref": {"block_document_id": settings["service_account_block_id"]}
                 },
             },
             "timeout_seconds": timeout_seconds,
