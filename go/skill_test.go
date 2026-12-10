@@ -1,0 +1,249 @@
+package fastmcp_test
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	fastmcp "github.com/prefectlabs/fastmcp-go"
+	"github.com/prefectlabs/fastmcp-go/fastmcptest"
+	"github.com/prefectlabs/fastmcp-go/skills"
+)
+
+func newSkill(t *testing.T, name string, files map[string][]byte) *skills.Skill {
+	t.Helper()
+	s, err := skills.New(name, "The "+name+" skill.", "# "+name+"\n", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// mixedSkill has a file of each kind that is sent differently.
+func mixedSkill(t *testing.T) *skills.Skill {
+	t.Helper()
+	return newSkill(t, "mixed", map[string][]byte{
+		"notes.txt":  []byte("plain"),
+		"latin1.txt": {'c', 'a', 'f', 0xe9},
+		"logo.png":   {0x89, 'P', 'N', 'G'},
+		"data.zzqx":  []byte("unknown"),
+	})
+}
+
+func TestAddSkillAdvertisesTheExtension(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills")
+	s.AddSkill(mixedSkill(t))
+
+	got := connect(t, s).InitializeResult().Capabilities.Extensions
+
+	if _, ok := got[skills.ExtensionID]; !ok {
+		t.Fatalf("extensions %v", got)
+	}
+}
+
+func TestSkillFilesAreResources(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills")
+	s.AddSkill(mixedSkill(t))
+	cs := connect(t, s)
+	cases := map[string]struct {
+		mimeType string
+		blob     bool
+	}{
+		"SKILL.md":   {"text/markdown", false},
+		"notes.txt":  {"text/plain", false},
+		"latin1.txt": {"text/plain", true},
+		"logo.png":   {"image/png", true},
+		"data.zzqx":  {"application/octet-stream", true},
+		"_manifest":  {"application/json", false},
+	}
+	for file, tc := range cases {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			uri := skills.FileURI("mixed", file)
+
+			res, err := cs.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got := res.Contents[0]
+			if got.URI != uri || got.MIMEType != tc.mimeType || (got.Blob != nil) != tc.blob {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestSkillResourcesAreListed(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills")
+	s.AddSkill(mixedSkill(t))
+
+	list, err := connect(t, s).ListResources(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]*mcp.Resource{}
+	for _, r := range list.Resources {
+		got[r.Name] = r
+	}
+	skillMD, manifest := got["mixed/SKILL.md"], got["mixed/_manifest"]
+	if len(got) != 6 || skillMD == nil || manifest == nil {
+		t.Fatalf("got %v", list.Resources)
+	}
+	if skillMD.Description != "The mixed skill." || manifest.Description != "File listing for mixed" ||
+		got["mixed/notes.txt"].Description != "" {
+		t.Fatalf("SKILL.md %+v, _manifest %+v", skillMD, manifest)
+	}
+}
+
+func TestManifestResourceMatchesPython(t *testing.T) {
+	t.Parallel()
+	skill := mixedSkill(t)
+	s := fastmcp.New("skills")
+	s.AddSkill(skill)
+
+	got := readContents(t, s, "skill://mixed/_manifest")
+
+	var manifest struct {
+		Skill string           `json:"skill"`
+		Files []map[string]any `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(got.Text), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if got.Text != string(skill.Manifest()) || manifest.Skill != "mixed" || len(manifest.Files) != 5 {
+		t.Fatalf("got %s", got.Text)
+	}
+	keys := slices.Sorted(func(yield func(string) bool) {
+		for k := range manifest.Files[0] {
+			yield(k)
+		}
+	})
+	if !slices.Equal(keys, []string{"hash", "path", "size"}) {
+		t.Fatalf("file keys %v", keys)
+	}
+}
+
+func TestSkillsListIsInURIOrder(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills")
+	s.AddSkill(newSkill(t, "zeta", nil))
+	s.AddSkill(newSkill(t, "alpha", nil))
+
+	got, err := fastmcptest.Connect(t, s).ListSkills(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(got) != 2 || got[0].URI != "skill://alpha/SKILL.md" || got[1].URI != "skill://zeta/SKILL.md" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// rawSkillsList sends skills/list through a raw SDK client, so the test
+// sees the cache fields that client.ListSkills drops.
+func rawSkillsList(t *testing.T, s *fastmcp.Server) *skills.ListResult {
+	t.Helper()
+	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
+	if err := mcp.AddSendingCustomMethod[*skills.ListParams, *skills.ListResult](c, "skills/list"); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := c.Connect(t.Context(), s.InMemory(), &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	res, err := mcp.CallCustomMethod[*skills.ListParams, *skills.ListResult](t.Context(), cs, "skills/list", &skills.ListParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestSkillsResultsCarryCacheFields(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		opts []fastmcp.ServerOption
+		want mcp.Cacheable
+	}{
+		"default":   {nil, mcp.Cacheable{CacheScope: "public"}},
+		"WithCache": {[]fastmcp.ServerOption{fastmcp.WithCache(time.Minute, "private")}, mcp.Cacheable{TTLMs: 60000, CacheScope: "private"}},
+		"no scope":  {[]fastmcp.ServerOption{fastmcp.WithCache(time.Second, "")}, mcp.Cacheable{TTLMs: 1000, CacheScope: "public"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("skills", tc.opts...)
+			s.AddSkill(newSkill(t, "cached", nil))
+
+			if got := rawSkillsList(t, s).Cacheable; got != tc.want {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestAddSkillAfterServingPanics(t *testing.T) {
+	t.Parallel()
+	starts := map[string]func(*fastmcp.Server){
+		"Handler":  func(s *fastmcp.Server) { _ = s.Handler() },
+		"InMemory": func(s *fastmcp.Server) { _ = s.InMemory() },
+		"MCP":      func(s *fastmcp.Server) { _ = s.MCP() },
+	}
+	for name, start := range starts {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("skills", withTestStateKey())
+			start(s)
+
+			got := recoverPanic(func() { s.AddSkill(newSkill(t, "late", nil)) })
+
+			if got != "fastmcp: AddSkill after the server started serving" {
+				t.Fatalf("got %v", got)
+			}
+		})
+	}
+}
+
+func recoverPanic(f func()) (got any) {
+	defer func() { got = recover() }()
+	f()
+	return nil
+}
+
+func TestDuplicateSkillReplacesTheFirstAndWarns(t *testing.T) {
+	t.Parallel()
+	logs := newLogRecorder()
+	s := fastmcp.New("skills", logs.logger())
+	s.AddSkill(newSkill(t, "dup", map[string][]byte{"old.md": []byte("old")}))
+	replacement := newSkill(t, "dup", map[string][]byte{"new.md": []byte("new")})
+	s.AddSkill(replacement)
+	c := fastmcptest.Connect(t, s)
+
+	list, err := c.ListSkills(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources, err := c.ListResources(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(list) != 1 || list[0].Resources[1].URI != "skill://dup/new.md" || len(resources) != 3 {
+		t.Fatalf("skills %v, resources %v", list, resources)
+	}
+	_, err = c.ReadResource(t.Context(), "skill://dup/old.md")
+	if err == nil {
+		t.Fatal("the replaced skill's file is still served")
+	}
+	if w := logs.replaced(); !slices.Equal(w, []string{"skill dup"}) {
+		t.Fatalf("warnings %q", w)
+	}
+}

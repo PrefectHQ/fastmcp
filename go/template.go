@@ -25,7 +25,9 @@ import (
 // NUL byte is refused, and the client gets the resource-not-found error.
 // [ExemptParams] turns that check off for the named variables.
 //
-// Clients list the template exactly as it is written here.
+// Clients list the template exactly as it is written here. A template
+// registered under a template string that is already registered replaces
+// the earlier one, and the server logs a warning.
 //
 // AddResourceTemplate panics when the template uses any other RFC 6570
 // expression, such as {+name} or {?a,b}, names a variable twice, has a
@@ -57,6 +59,14 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 		URITemplate: tmpl.sdkForm,
 		Meta:        cfg.wireMeta(),
 	}
+	s.register("resource template", uriTemplate)
+	// Recorded before the SDK can list the template, so that no list shows
+	// its {+name} form.
+	if tmpl.sdkForm != uriTemplate {
+		s.mu.Lock()
+		s.advertised[tmpl.sdkForm] = advertisedTemplate{registered, uriTemplate}
+		s.mu.Unlock()
+	}
 	s.mcp.AddResourceTemplate(registered, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		uri := req.Params.URI
 		values, ok := tmpl.match(uri)
@@ -71,29 +81,35 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 			return fn(ctx, params)
 		})
 	})
-	if tmpl.sdkForm != uriTemplate {
-		s.mcp.AddReceivingMiddleware(advertiseAs(registered, uriTemplate))
-	}
 }
 
-// advertiseAs makes resources/templates/list show the template the author
-// wrote in place of the {+name} form the SDK matches with. It finds the
-// template by pointer, because the SDK lists the value it was given.
-func advertiseAs(registered *mcp.ResourceTemplate, authored string) mcp.Middleware {
-	return func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			res, err := next(ctx, method, req)
-			if list, ok := res.(*mcp.ListResourceTemplatesResult); ok {
-				for i, t := range list.ResourceTemplates {
-					if t == registered {
-						shown := *t
-						shown.URITemplate = authored
-						list.ResourceTemplates[i] = &shown
-					}
+// advertisedTemplate is a template registered with the SDK in its {+name}
+// form, and the {name*} form its author wrote.
+type advertisedTemplate struct {
+	registered *mcp.ResourceTemplate
+	authored   string
+}
+
+// advertiseTemplates makes resources/templates/list show each {name*}
+// template as its author wrote it, in place of the {+name} form the SDK
+// matches with. It compares pointers as well as forms, because the SDK
+// lists the value it was given, and a template registered through MCP
+// under the same form replaces ours.
+func (s *Server) advertiseTemplates(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		if list, ok := res.(*mcp.ListResourceTemplatesResult); ok {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			for i, t := range list.ResourceTemplates {
+				if a, ok := s.advertised[t.URITemplate]; ok && a.registered == t {
+					shown := *t
+					shown.URITemplate = a.authored
+					list.ResourceTemplates[i] = &shown
 				}
 			}
-			return res, err
 		}
+		return res, err
 	}
 }
 

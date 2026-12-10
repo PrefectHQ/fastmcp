@@ -15,7 +15,9 @@ import (
 )
 
 // AddTool registers fn as the tool name on s. Tools can be added at any
-// time, including while the server is serving.
+// time, including while the server is serving. A tool registered under a
+// name that is already registered replaces the earlier one, and the server
+// logs a warning.
 //
 // The input schema comes from In, which must be a struct (or struct{}):
 // the json tag names each property, omitempty or omitzero makes it
@@ -72,6 +74,7 @@ func AddTool[In, Out any](s *Server, name string, fn func(context.Context, In) (
 		tool.OutputSchema = output.JSON()
 	}
 	t := &toolCall[In, Out]{server: s, name: name, fn: fn, input: input, convert: convert}
+	s.register("tool", name)
 	s.mcp.AddTool(tool, t.handle)
 }
 

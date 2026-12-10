@@ -18,6 +18,9 @@ import (
 // a string: a string field takes it as it is, and any other field decodes
 // it as JSON, so "3" is the number 3.
 //
+// A prompt registered under a name that is already registered replaces the
+// earlier one, and the server logs a warning.
+//
 // Out decides the messages the client gets. A string is one user message.
 // A []*mcp.PromptMessage is sent as the messages. An [*mcp.GetPromptResult]
 // is sent as it is, and must not set RequestState; use SetState to keep
@@ -38,6 +41,7 @@ func AddPrompt[Args, Out any](s *Server, name string,
 	for i, f := range fields {
 		arguments[i] = &mcp.PromptArgument{Name: f.Name, Description: f.Description, Required: f.Required}
 	}
+	s.register("prompt", name)
 	s.mcp.AddPrompt(&mcp.Prompt{
 		Name:        name,
 		Title:       cfg.title,
