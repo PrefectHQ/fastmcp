@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 
@@ -316,6 +317,17 @@ func TestWriteDirThenFromDir(t *testing.T) {
 	}
 }
 
+func TestWriteDirRejectsAFolderNamedForAnotherSkill(t *testing.T) {
+	t.Parallel()
+
+	err := interopSkill(t).WriteDir(filepath.Join(t.TempDir(), "other"))
+
+	want := `skill folder "other" must match the skill's name "review"`
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v, want %q", err, want)
+	}
+}
+
 func TestWriteDirErrors(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -327,17 +339,23 @@ func TestWriteDirErrors(t *testing.T) {
 	if err := os.Mkdir(existing, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	cases := map[string]struct{ path, want string }{
-		"wrong name":         {filepath.Join(root, "other"), `skill folder "other" must match the skill's name "review"`},
-		"parent is a file":   {filepath.Join(file, "review"), "not a directory"},
-		"destination exists": {existing, "file exists"},
+	// The cases match sentinel errors, not error text, because the text
+	// comes from the OS. On Windows, syscall.ENOTDIR is the
+	// ERROR_PATH_NOT_FOUND that a path through a file gives, and
+	// fs.ErrExist matches ERROR_ALREADY_EXISTS.
+	cases := map[string]struct {
+		path string
+		want error
+	}{
+		"parent is a file":   {filepath.Join(file, "review"), syscall.ENOTDIR},
+		"destination exists": {existing, fs.ErrExist},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			err := interopSkill(t).WriteDir(tc.path)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("got %v, want an error containing %q", err, tc.want)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want an error matching %v", err, tc.want)
 			}
 		})
 	}
