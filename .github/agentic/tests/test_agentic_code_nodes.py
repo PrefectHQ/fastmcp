@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_committed_code_plans_match_the_generator():
     # The deploy publishes code-plans/*.json, so each file must track its builder.
     for name, entry in build_code_plans(ROOT / "workflows").items():
-        assert json.loads((ROOT / "code-plans" / f"{name}.json").read_text()) == entry, name
+        assert (
+            json.loads((ROOT / "code-plans" / f"{name}.json").read_text()) == entry
+        ), name
 
 
 def test_each_code_node_calls_a_function_with_its_inputs():
