@@ -1,0 +1,70 @@
+//! The result of a tool call, as the client sees it.
+
+use serde::de::DeserializeOwned;
+
+use crate::{client::ClientError, protocol};
+
+/// A tool's successful result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCallResult {
+    result: protocol::CallToolResult,
+}
+
+impl ToolCallResult {
+    pub(crate) fn new(result: protocol::CallToolResult) -> Self {
+        Self { result }
+    }
+
+    /// The result's `structuredContent`, decoded as `T`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Decode`] when the structured content is missing
+    /// or does not decode as `T`.
+    pub fn data<T: DeserializeOwned>(&self) -> Result<T, ClientError> {
+        let value = self.result.structured_content.clone().unwrap_or_default();
+        Ok(serde_json::from_value(value)?)
+    }
+
+    /// The text of the result's first text block.
+    pub fn text(&self) -> Option<&str> {
+        self.result
+            .content
+            .iter()
+            .find_map(|block| Some(block.as_text()?.text.as_str()))
+    }
+
+    /// The whole result as the protocol defines it.
+    pub fn raw(&self) -> &protocol::CallToolResult {
+        &self.result
+    }
+}
+
+/// A tool call that returned a result with `isError: true`.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[error("{message}")]
+pub struct ToolCallError {
+    message: String,
+    result: Box<protocol::CallToolResult>,
+}
+
+impl ToolCallError {
+    pub(crate) fn new(result: protocol::CallToolResult) -> Self {
+        let text = result.content.iter().filter_map(|block| block.as_text());
+        let message = text.map(|t| t.text.as_str()).collect::<Vec<_>>().join("\n");
+        Self {
+            message,
+            result: Box::new(result),
+        }
+    }
+
+    /// The error's text: the result's text blocks, one per line.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The whole result as the protocol defines it.
+    pub fn raw(&self) -> &protocol::CallToolResult {
+        &self.result
+    }
+}
