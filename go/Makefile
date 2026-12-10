@@ -17,6 +17,20 @@ TEST_FLAGS := -race -shuffle=on -count=1
 COVER_MIN := 100
 COVER_PROFILE := coverage.out
 
+# Packages left out of the coverage total, as directories under the module
+# root; each covers its subdirectories too. Every entry needs a reason here
+# and a reviewer's approval.
+#   examples: runnable programs that document the API. They are built and
+#     vetted, and their own tests run, but they are not library code.
+#   internal/conformance/cmd: a three-line main that starts the conformance
+#     server, which is covered through internal/conformance.
+COVER_EXCLUDE := examples internal/conformance/cmd
+
+MODULE := github.com/prefectlabs/fastmcp-go
+empty :=
+space := $(empty) $(empty)
+COVER_EXCLUDE_RE := ^$(MODULE)/($(subst $(space),|,$(strip $(COVER_EXCLUDE))))(/|$$)
+
 # typos is a Rust binary, so it cannot be a Go tool. It is downloaded into
 # .bin/ at this version.
 # renovate: datasource=github-releases depName=crate-ci/typos
@@ -58,17 +72,21 @@ test: ## Run tests with the race detector in random order
 
 .PHONY: cover
 cover: ## Run tests with coverage and fail below COVER_MIN
-	go test $(TEST_FLAGS) -covermode=atomic -coverprofile=$(COVER_PROFILE) ./...
+	@# -coverpkg instruments every library package in every test binary, so
+	@# a test in one package counts toward the packages it drives, and a
+	@# package with no tests counts as uncovered instead of being skipped.
+	pkgs=$$(go list ./... | grep -v -E '$(COVER_EXCLUDE_RE)' | paste -sd, -); \
+	go test $(TEST_FLAGS) -covermode=atomic -coverpkg="$$pkgs" -coverprofile=$(COVER_PROFILE) ./...
 	@$(MAKE) --no-print-directory cover-gate
 
 .PHONY: cover-gate
 cover-gate: ## Fail if the coverage in COVER_PROFILE is below COVER_MIN
 	@# The gate counts statements from the profile and compares integers,
 	@# because `go tool cover -func` rounds its total to one decimal place
-	@# and would report 99.95% as 100.0%. Example programs are
-	@# documentation, not library code, so they are left out of the total.
+	@# and would report 99.95% as 100.0%. The packages in
+	@# COVER_EXCLUDE are not instrumented, so they are not in the profile.
 	@awk -v min="$(COVER_MIN)" ' \
-		NR == 1 || /^github.com\/prefectlabs\/fastmcp-go\/examples\// { next } \
+		NR == 1 { next } \
 		{ stmts[$$1] = $$2; if ($$3 > 0) hit[$$1] = 1 } \
 		END { \
 			for (b in stmts) { total += stmts[b]; if (b in hit) covered += stmts[b] } \
