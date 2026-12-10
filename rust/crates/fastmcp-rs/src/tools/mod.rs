@@ -8,7 +8,7 @@ mod args;
 mod content;
 pub(crate) mod error;
 mod result;
-mod schema;
+pub(crate) mod schema;
 
 use std::{panic::AssertUnwindSafe, sync::Arc};
 
