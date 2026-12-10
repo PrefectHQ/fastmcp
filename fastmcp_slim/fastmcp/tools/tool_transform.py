@@ -32,6 +32,7 @@ from fastmcp.tools.base import (
 from fastmcp.tools.function_parsing import ParsedFunction, _strip_input_required
 from fastmcp.tools.function_tool import (
     FunctionTool,
+    _is_json_data,
     _strict_input_validation,
     _ToolBodyError,
     _validate_input,
@@ -169,6 +170,28 @@ def _rename_error_locations(
 _current_tool: ContextVar[TransformedTool | None] = ContextVar(
     "_current_tool", default=None
 )
+# What the running transform_fn received, set alongside `_current_tool`
+_received_arguments: ContextVar[_ReceivedArguments | None] = ContextVar(
+    "_received_arguments", default=None
+)
+
+
+def _as_sent(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Forwarded arguments that strict validation can check, where possible.
+
+    Under strict input validation, a parent validates a mix of JSON and Python
+    values as Python, which rejects JSON spellings such as a UUID string that
+    a transform_fn passes on through `**kwargs`. So for a mix, each value the
+    function received and passes on unchanged is replaced with the value the
+    client sent for it, and the replacements are used if every argument is
+    then JSON data.
+    """
+    received = _received_arguments.get()
+    is_json = [_is_json_data(value) for value in arguments.values()]
+    if received is None or all(is_json) or not any(is_json):
+        return arguments
+    sent = {name: received.as_sent(value) for name, value in arguments.items()}
+    return sent if _is_json_data(sent) else arguments
 
 
 async def forward(**kwargs: Any) -> ToolResult:
@@ -198,7 +221,7 @@ async def forward(**kwargs: Any) -> ToolResult:
         raise RuntimeError("forward() can only be called within a transformed tool")
 
     # Use the forwarding function that handles mapping
-    return await tool.forwarding_fn(**kwargs)
+    return await tool.forwarding_fn(**_as_sent(kwargs))
 
 
 async def forward_raw(**kwargs: Any) -> ToolResult:
@@ -224,7 +247,7 @@ async def forward_raw(**kwargs: Any) -> ToolResult:
     if tool is None:
         raise RuntimeError("forward_raw() can only be called within a transformed tool")
 
-    return await tool.parent_tool.run(kwargs)
+    return await tool.parent_tool.run(_as_sent(kwargs))
 
 
 @dataclass(kw_only=True)
@@ -417,14 +440,18 @@ def _with_parameter_overrides(
     the given parameter types and defaults.
 
     Validating against the wrapper checks the named parameters as `types` and
-    fills omitted ones from `defaults` without validating them, then calls `fn`.
-    Arguments arrive by keyword, so the parameters are made keyword-only, which
-    lets any of them take a default.
+    fills omitted ones from `defaults` without validating them, then records the
+    validated arguments for `forward()` and calls `fn`. Arguments arrive by
+    keyword, so the parameters are made keyword-only, which lets any of them
+    take a default.
     """
     sig = inspect.signature(fn)
     annotations = dict(getattr(fn, "__annotations__", {}))
 
     def wrapper(*args: Any, **kwargs: Any) -> Any:
+        received = _received_arguments.get()
+        if received is not None:
+            received.values.update(kwargs)
         return fn(*args, **kwargs)
 
     parameters = []
@@ -495,6 +522,38 @@ class _ValidationTarget:
     defaulted: frozenset[str]
     parameters: dict[str, Any]
     transform_args: dict[str, ArgTransform]
+
+
+@dataclass
+class _ReceivedArguments:
+    """The arguments of one transform_fn call, as sent and as received.
+
+    `sent` is what the client sent; an omitted argument counts as sending its
+    advertised default from `properties`. `values` holds what the function
+    received once its arguments were validated.
+    """
+
+    sent: dict[str, Any]
+    properties: dict[str, Any]
+    values: dict[str, Any]
+
+    def as_sent(self, value: Any) -> Any:
+        """The client's value for `value`, if the function received `value`
+        for that argument and the client sent exactly its JSON form;
+        otherwise `value` itself."""
+        for name, received in self.values.items():
+            if received is not value:
+                continue
+            if name in self.sent:
+                sent = self.sent[name]
+            elif "default" in self.properties.get(name, {}):
+                sent = deepcopy(self.properties[name]["default"])
+            else:
+                return value
+            if sent is value or _is_json_form_of(value, sent):
+                return sent
+            return value
+        return value
 
 
 class TransformedTool(Tool):
@@ -595,7 +654,15 @@ class TransformedTool(Tool):
                 if not has_factory_default:
                     arguments[param_name] = deepcopy(param_schema["default"])
 
+        # Under strict validation, forward() may pass on what the client sent
+        # for arguments the function left unchanged; see `_as_sent`.
+        received = (
+            None
+            if target is None or not _strict_input_validation()
+            else _ReceivedArguments(sent=arguments, properties=properties, values={})
+        )
         token = _current_tool.set(self)
+        received_token = _received_arguments.set(received)
         try:
             try:
                 if target is None:
@@ -641,6 +708,7 @@ class TransformedTool(Tool):
 
             return self.convert_result(result)
         finally:
+            _received_arguments.reset(received_token)
             _current_tool.reset(token)
 
     async def _validate_and_call(
@@ -723,12 +791,8 @@ class TransformedTool(Tool):
             ) and not _is_json_form_of(param.default, schema["default"]):
                 defaults[name] = schema["default"]
 
-        if types or defaults:
-            target_fn = _with_parameter_overrides(exec_fn, types, defaults)
-        else:
-            target_fn = exec_fn
         target = _ValidationTarget(
-            fn=target_fn,
+            fn=_with_parameter_overrides(exec_fn, types, defaults),
             defaulted=frozenset(defaulted),
             parameters=self.parameters,
             transform_args=self.transform_args,
