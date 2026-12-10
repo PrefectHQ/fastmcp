@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-10T16:20:49+00:00",
- "source_commit": "9332a3e4a24e8c61c9fef6fe7df9469b24931557",
+ "generated_at": "2026-12-10T16:47:04+00:00",
+ "source_commit": "8f26722e5a45bc5152def7f982f20b909a74ddde",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -2178,6 +2178,25 @@
    "test_ids": []
   },
   {
+   "module": "fastmcp.server.auth.providers.authplane",
+   "path": "fastmcp_slim/fastmcp/server/auth/providers/authplane.py",
+   "public": true,
+   "statements": 24,
+   "hit": 0,
+   "functions": 3,
+   "functions_hit": 0,
+   "symbols": [
+    {
+     "name": "AuthplaneAuthProvider",
+     "kind": "class",
+     "statements": 19,
+     "hit": 0
+    }
+   ],
+   "tests": 0,
+   "test_ids": []
+  },
+  {
    "module": "fastmcp.server.auth.providers.aws",
    "path": "fastmcp_slim/fastmcp/server/auth/providers/aws.py",
    "public": true,
@@ -3322,7 +3341,7 @@
    "module": "fastmcp.server.providers.base",
    "path": "fastmcp_slim/fastmcp/server/providers/base.py",
    "public": true,
-   "statements": 163,
+   "statements": 167,
    "hit": 76,
    "functions": 41,
    "functions_hit": 25,
@@ -3330,7 +3349,7 @@
     {
      "name": "Provider",
      "kind": "class",
-     "statements": 144,
+     "statements": 148,
      "hit": 72
     }
    ],
@@ -4787,7 +4806,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 638,
-   "hit": 444,
+   "hit": 441,
    "functions": 59,
    "functions_hit": 47,
    "symbols": [],
