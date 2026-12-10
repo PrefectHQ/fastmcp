@@ -242,8 +242,11 @@ Call `Run` from a test function, with a function that returns a new store:
 storetest.Run(t, func(*testing.T) store.Store { return store.NewMemory() })
 ```
 
-Pass your own constructor in place of `store.NewMemory`. Each check runs in
-a `testing/synctest` bubble, and `Run` calls your constructor inside it, so
-the expiry checks move the clock without waiting. Your store passes them if
-it decides expiry by `time.Now`, as every store in this module does, rather
-than by a clock in the backend.
+Pass your own constructor in place of `store.NewMemory`. The expiry checks
+each run in a `testing/synctest` bubble, so they move the clock without
+waiting, and `Run` calls your constructor inside the bubble. Your store
+passes them if it decides expiry by `time.Now`, as every store in this
+module does, rather than by a clock in the backend. If your store holds a
+network client, create the client in the constructor rather than sharing
+one: the runtime stops the test with a fatal error when something a client
+made inside one bubble, such as a pooled timer, is used outside it.

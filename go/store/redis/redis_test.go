@@ -20,10 +20,16 @@ import (
 	"github.com/prefectlabs/fastmcp-go/store/storetest"
 )
 
+// TestStore opens a client for each check, because storetest runs the
+// expiry checks in synctest bubbles: a client shared with them would carry
+// what go-redis makes in one bubble, such as the timers it pools across
+// clients, into another.
 func TestStore(t *testing.T) {
 	t.Parallel()
-	c := client(t)
-	storetest.Run(t, func(*testing.T) store.Store { return redis.New(c) })
+	storetest.Run(t, func(t *testing.T) store.Store {
+		t.Helper()
+		return redis.New(client(t))
+	})
 }
 
 // pythonRedis is testdata/python-redis.json: what
@@ -156,8 +162,9 @@ func TestPutSetsTheRedisExpiryAsPythonDoes(t *testing.T) {
 		{"short", 300 * time.Millisecond, time.Second},
 	}
 	for _, tc := range cases {
+		// The client the bubble uses is its own; see TestStore.
 		synctest.Test(t, func(t *testing.T) {
-			if err := redis.New(c).Put(t.Context(), collection, tc.key, json.RawMessage(`{}`), tc.ttl); err != nil {
+			if err := redis.New(client(t)).Put(t.Context(), collection, tc.key, json.RawMessage(`{}`), tc.ttl); err != nil {
 				t.Fatal(err)
 			}
 		})
