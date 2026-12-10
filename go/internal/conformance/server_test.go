@@ -1,0 +1,237 @@
+package conformance_test
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/prefectlabs/fastmcp-go/client"
+	"github.com/prefectlabs/fastmcp-go/fastmcptest"
+	"github.com/prefectlabs/fastmcp-go/internal/conformance"
+)
+
+// The suite's own fixtures, base64-encoded as the suite compares them.
+const (
+	imageBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
+	audioBase64 = "UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAAB9AAACABAAZGF0YQIAAAA="
+)
+
+// describe renders content blocks as one line each, so a test compares
+// everything the suite checks in one string.
+func describe(blocks []mcp.Content) string {
+	lines := make([]string, 0, len(blocks))
+	for _, b := range blocks {
+		switch c := b.(type) {
+		case *mcp.TextContent:
+			lines = append(lines, "text: "+c.Text)
+		case *mcp.ImageContent:
+			lines = append(lines, "image "+c.MIMEType+": "+base64.StdEncoding.EncodeToString(c.Data))
+		case *mcp.AudioContent:
+			lines = append(lines, "audio "+c.MIMEType+": "+base64.StdEncoding.EncodeToString(c.Data))
+		case *mcp.EmbeddedResource:
+			lines = append(lines, "resource "+c.Resource.URI+" "+c.Resource.MIMEType+": "+c.Resource.Text)
+		default:
+			lines = append(lines, fmt.Sprintf("unexpected %T", c))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func callTool(t *testing.T, c *client.Client, name string) string {
+	t.Helper()
+	res, err := c.CallToolRaw(t.Context(), name, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		return "error " + describe(res.Content)
+	}
+	return describe(res.Content)
+}
+
+func TestToolsReturnWhatTheSuiteExpects(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"test_simple_text":            "text: This is a simple text response for testing.",
+		"test_image_content":          "image image/png: " + imageBase64,
+		"test_audio_content":          "audio audio/wav: " + audioBase64,
+		"test_embedded_resource":      "resource test://embedded-resource text/plain: This is an embedded resource",
+		"test_multiple_content_types": "text: This is text content\nimage image/png: " + imageBase64 + "\nresource test://embedded-in-multiple text/plain: This is an embedded resource",
+		"test_error_handling":         "error text: this tool intentionally returns an error for testing",
+		"test_tool_with_logging":      "text: Tool with logging executed successfully",
+		"test_tool_with_progress":     "text: Progress reported",
+		"test_streaming_elicitation":  "text: Streamed progress notifications",
+		"test_logging_tool":           "text: Log attempted; the client receives it only when it asked for a log level.",
+		"test_trigger_tool_change":    "text: tools_list_changed published",
+		"test_trigger_prompt_change":  "text: prompts_list_changed published",
+	}
+	for name, want := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := fastmcptest.Connect(t, conformance.New())
+
+			if got := callTool(t, c, name); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestNotifyingToolsSendNotifications(t *testing.T) {
+	t.Parallel()
+	cases := map[string]int{
+		"test_tool_with_logging":     3,
+		"test_tool_with_progress":    3,
+		"test_streaming_elicitation": 3,
+		"test_logging_tool":          1,
+	}
+	for name, want := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rec := fastmcptest.NewRecorder()
+			c := fastmcptest.Connect(t, conformance.New(), rec.Options()...)
+
+			callTool(t, c, name)
+
+			// The timeout only bounds a failing run; a passing run returns
+			// as soon as the notifications arrive.
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			if err := rec.Wait(ctx, want); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestTriggerToolChangeAddsATool(t *testing.T) {
+	t.Parallel()
+	c := fastmcptest.Connect(t, conformance.New())
+	callTool(t, c, "test_trigger_tool_change")
+
+	if got := callTool(t, c, "__transient_tool_for_list_changed"); got != "text: " {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestTriggerPromptChangeAddsAPrompt(t *testing.T) {
+	t.Parallel()
+	c := fastmcptest.Connect(t, conformance.New())
+	callTool(t, c, "test_trigger_prompt_change")
+
+	res, err := c.GetPrompt(t.Context(), "__transient_prompt_for_list_changed", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := describe([]mcp.Content{res.Messages[0].Content}); got != "text: " {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// answers fills in every form the conformance server asks for, keyed by
+// the form's message.
+var answers = map[string]map[string]any{
+	"What is your name?":                    {"name": "Ada"},
+	"Please confirm":                        {"ok": true},
+	"Step 1: What is your name?":            {"name": "Ada"},
+	"Step 2: What is your favorite color?":  {"color": "blue"},
+	"Please provide context for the prompt": {"context": "release notes"},
+}
+
+func answering(action string) client.Option {
+	return client.WithElicitation(func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: action, Content: answers[req.Params.Message]}, nil
+	})
+}
+
+func TestInputRequiredToolsCompleteWithAnswers(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		tool, action, want string
+	}{
+		"elicitation":    {"test_input_required_result_elicitation", "accept", "text: Hello, Ada!"},
+		"request state":  {"test_input_required_result_request_state", "accept", "text: state-ok: requestState received and confirmation accepted"},
+		"tampered state": {"test_input_required_result_tampered_state", "accept", "text: state-ok: requestState received and confirmation accepted"},
+		"declined":       {"test_input_required_result_request_state", "decline", "text: not confirmed"},
+		"multi round":    {"test_input_required_result_multi_round", "accept", "text: Multi-round complete: Ada likes blue"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := fastmcptest.Connect(t, conformance.New(), answering(tc.action))
+
+			if got := callTool(t, c, tc.tool); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// describeContents renders resource contents as its MIME type and its text
+// or base64 blob.
+func describeContents(c *mcp.ResourceContents) string {
+	if c.Blob != nil {
+		return c.MIMEType + " blob: " + base64.StdEncoding.EncodeToString(c.Blob)
+	}
+	return c.MIMEType + ": " + c.Text
+}
+
+func TestResourcesReadWhatTheSuiteExpects(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"test://static-text":     "text/plain: This is the content of the static text resource.",
+		"test://static-binary":   "image/png blob: " + imageBase64,
+		"test://template/7/data": `application/json: {"id":"7","templateTest":true,"data":"Data for ID: 7"}`,
+	}
+	for uri, want := range cases {
+		t.Run(uri, func(t *testing.T) {
+			t.Parallel()
+			c := fastmcptest.Connect(t, conformance.New())
+
+			res, err := c.ReadResource(t.Context(), uri)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := describeContents(res.Contents[0]); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestPromptsReturnWhatTheSuiteExpects(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		args map[string]string
+		want string
+	}{
+		"test_simple_prompt":                 {nil, "text: This is a simple prompt for testing."},
+		"test_prompt_with_arguments":         {map[string]string{"arg1": "a", "arg2": "b"}, "text: Prompt with arguments: arg1='a', arg2='b'"},
+		"test_prompt_with_embedded_resource": {map[string]string{"resourceUri": "test://x"}, "resource test://x text/plain: Embedded resource content for testing.\ntext: Please process the embedded resource above."},
+		"test_prompt_with_image":             {nil, "image image/png: " + imageBase64 + "\ntext: Please analyze the image above."},
+		"test_input_required_result_prompt":  {nil, "text: Context: release notes"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := fastmcptest.Connect(t, conformance.New(), answering("accept"))
+
+			res, err := c.GetPrompt(t.Context(), name, tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			blocks := make([]mcp.Content, 0, len(res.Messages))
+			for _, m := range res.Messages {
+				blocks = append(blocks, m.Content)
+			}
+			if got := describe(blocks); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

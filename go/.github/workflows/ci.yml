@@ -19,7 +19,9 @@ env:
   GOTOOLCHAIN: local
 
 # Each job runs a Makefile target, so `make check` reproduces CI locally.
-# The test matrix is the exception; see its step for why.
+# The test matrix is the exception; see its step for why. The conformance
+# and interop jobs need Node and uv, so `make check` leaves them out; run
+# `make conformance` and `make interop` for those.
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -122,3 +124,39 @@ jobs:
         with:
           persist-credentials: false
       - run: make spell
+
+  # Needs Node for the conformance suite, which npx downloads at the version
+  # pinned in the Makefile.
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          cache-dependency-path: "**/go.sum"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: make conformance
+
+  # Needs uv, which installs the Python FastMCP version pinned in
+  # interop/testdata/skills_python.py.
+  interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          cache-dependency-path: "**/go.sum"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.5
+      - run: make interop
