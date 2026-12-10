@@ -18,7 +18,8 @@ from contextvars import ContextVar
 from types import TracebackType
 from typing import TYPE_CHECKING, cast
 
-from uncalled_for import Provider
+from uncalled_for import Provider as DependencyProvider
+from uncalled_for import Provider as Provider  # kept importable for compatibility
 
 from fastmcp.server.dependencies import (
     _MIN_DOCKET_VERSION,
@@ -72,7 +73,7 @@ def require_docket(feature: str) -> None:
     raise ImportError(f"{detail} (Triggered by {feature})")
 
 
-class _CurrentDocket(Provider["Docket"]):
+class _CurrentDocket(DependencyProvider["Docket"]):
     """Async context manager for Docket dependency."""
 
     async def __aenter__(self) -> Docket:
@@ -129,7 +130,7 @@ def CurrentDocket() -> Docket:
     return cast("Docket", _CurrentDocket())
 
 
-class _CurrentWorker(Provider["Worker"]):
+class _CurrentWorker(DependencyProvider["Worker"]):
     """Async context manager for Worker dependency."""
 
     async def __aenter__(self) -> Worker:
