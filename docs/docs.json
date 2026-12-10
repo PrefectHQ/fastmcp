@@ -127,6 +127,7 @@
                       "servers/visibility",
                       "servers/transforms/resources-as-tools",
                       "servers/transforms/prompts-as-tools",
+                      "servers/agent-feedback",
                       "servers/tool-fingerprinting"
                     ]
                   },
@@ -294,6 +295,7 @@
                     "pages": [
                       "integrations/auth0",
                       "integrations/authkit",
+                      "integrations/authplane",
                       "integrations/aws-cognito",
                       "integrations/azure",
                       "integrations/descope",
