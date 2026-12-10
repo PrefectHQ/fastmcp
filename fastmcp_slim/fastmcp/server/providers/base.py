@@ -348,13 +348,22 @@ class Provider:
 
         Matches on ``meta["fastmcp"]["tool_hash"]`` and requires ``"app"`` in
         the tool's visibility. The default looks the tool up by its local name
-        via `_get_tool()`. Providers whose tools can be renamed beneath them
-        override this to search by identity instead.
+        via `_get_tool()`. When the highest version of that name is not the
+        app tool, such as a model-only newer version, the highest app-visible
+        version carrying the identity answers instead. Providers whose tools
+        can be renamed beneath them override this to search by identity.
         """
         tool = await self._get_tool(tool_name)
-        if tool is not None and is_app_tool_with_identity(tool, tool_hash):
+        if tool is None:
+            return None
+        if is_app_tool_with_identity(tool, tool_hash):
             return tool
-        return None
+        candidates = [
+            t
+            for t in await self._list_tools()
+            if t.name == tool_name and is_app_tool_with_identity(t, tool_hash)
+        ]
+        return max(candidates, key=version_sort_key) if candidates else None
 
     async def list_resources(self) -> Sequence[Resource]:
         """List resources with all transforms applied.

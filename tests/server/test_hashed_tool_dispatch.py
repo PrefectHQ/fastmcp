@@ -382,6 +382,41 @@ async def test_hashed_name_pin_does_not_reach_a_model_only_version():
             await client.call_tool(SAVE, {"name": "alice"}, version="1.0")
 
 
+@pytest.mark.parametrize("mounted", [False, True], ids=["direct", "mounted"])
+async def test_hashed_name_pin_reaches_an_app_version_below_a_model_only_one(
+    mounted: bool,
+):
+    app = FastMCPApp("contacts")
+    for version, visibility in (("1.0", ["app", "model"]), ("2.0", ["model"])):
+
+        def save(name: str, _version: str = version) -> str:
+            return f"v{_version} saved {name}"
+
+        app.add_tool(
+            Tool.from_function(
+                save, version=version, meta={"ui": {"visibility": visibility}}
+            )
+        )
+
+    server = server_with(app)
+    listed_name = "save"
+    if mounted:
+        server = FastMCP("Platform")
+        server.mount(server_with(app), namespace="child")
+        listed_name = "child_save"
+
+    async with Client(server) as client:
+        by_name = await client.call_tool(listed_name, {"name": "alice"}, version="1.0")
+        by_hash = await client.call_tool(SAVE, {"name": "alice"}, version="1.0")
+        unpinned = await client.call_tool(SAVE, {"name": "alice"})
+        with pytest.raises(ToolError, match="Unknown tool"):
+            await client.call_tool(SAVE, {"name": "alice"}, version="2.0")
+
+    assert by_name.data == "v1.0 saved alice"
+    assert by_hash.data == "v1.0 saved alice"
+    assert unpinned.data == "v1.0 saved alice"
+
+
 async def test_auth_middleware_checks_the_pinned_version_of_a_hashed_name():
     app = FastMCPApp("contacts")
     calls: list[str] = []
