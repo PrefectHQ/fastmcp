@@ -1,0 +1,77 @@
+---
+title: "KeyValueStore"
+---
+
+```ts
+type KeyValueStore = {
+  delete(key): Promise<void>;
+  get(key): Promise<string | null>;
+  set(key, value): Promise<void>;
+};
+```
+
+Defined in: [client/auth.ts:53](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L53)
+
+## Methods
+
+### delete()
+
+```ts
+delete(key): Promise<void>;
+```
+
+Defined in: [client/auth.ts:56](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L56)
+
+#### Parameters
+
+##### key
+
+`string`
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+***
+
+### get()
+
+```ts
+get(key): Promise<string | null>;
+```
+
+Defined in: [client/auth.ts:54](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L54)
+
+#### Parameters
+
+##### key
+
+`string`
+
+#### Returns
+
+`Promise`&lt;`string` \| `null`&gt;
+
+***
+
+### set()
+
+```ts
+set(key, value): Promise<void>;
+```
+
+Defined in: [client/auth.ts:55](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L55)
+
+#### Parameters
+
+##### key
+
+`string`
+
+##### value
+
+`string`
+
+#### Returns
+
+`Promise`&lt;`void`&gt;

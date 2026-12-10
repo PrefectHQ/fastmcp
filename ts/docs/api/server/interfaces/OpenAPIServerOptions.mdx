@@ -1,0 +1,139 @@
+---
+title: "OpenAPIServerOptions"
+---
+
+Defined in: [server/openapi/index.ts:40](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L40)
+
+## Properties
+
+### client?
+
+```ts
+client?: OpenAPIClientOptions;
+```
+
+Defined in: [server/openapi/index.ts:48](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L48)
+
+HTTP client configuration (base URL, headers, auth, fetch, timeout).
+
+***
+
+### componentFn?
+
+```ts
+componentFn?: ComponentFn;
+```
+
+Defined in: [server/openapi/index.ts:54](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L54)
+
+Component customization hook, called before each registration.
+
+***
+
+### name?
+
+```ts
+name?: string;
+```
+
+Defined in: [server/openapi/index.ts:44](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L44)
+
+Server name. Default 'OpenAPI Server'.
+
+***
+
+### names?
+
+```ts
+names?: Record<string, string>;
+```
+
+Defined in: [server/openapi/index.ts:56](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L56)
+
+Overrides mapping operationId → component name.
+
+***
+
+### routeMapFn?
+
+```ts
+routeMapFn?: RouteMapFn;
+```
+
+Defined in: [server/openapi/index.ts:52](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L52)
+
+Route-type hook, run after the route maps on every route.
+
+***
+
+### routeMaps?
+
+```ts
+routeMaps?: RouteMap[];
+```
+
+Defined in: [server/openapi/index.ts:50](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L50)
+
+Route maps checked in order before the default (everything → tool).
+
+***
+
+### serverOptions?
+
+```ts
+serverOptions?: Omit<FastMCPOptions, "name" | "version">;
+```
+
+Defined in: [server/openapi/index.ts:66](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L66)
+
+Remaining FastMCP options (auth, middleware, page sizes, ...).
+
+***
+
+### spec
+
+```ts
+spec: string | Record<string, unknown>;
+```
+
+Defined in: [server/openapi/index.ts:42](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L42)
+
+The OpenAPI 3.0/3.1 spec: a parsed object, or YAML/JSON text.
+
+***
+
+### tags?
+
+```ts
+tags?: string[];
+```
+
+Defined in: [server/openapi/index.ts:58](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L58)
+
+Tags added to every generated component.
+
+***
+
+### validateOutput?
+
+```ts
+validateOutput?: boolean;
+```
+
+Defined in: [server/openapi/index.ts:64](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L64)
+
+When true (default), tools advertise the output schema extracted from
+the spec. When false, a permissive schema is advertised instead (the
+wrap-result marker is preserved).
+
+***
+
+### version?
+
+```ts
+version?: string;
+```
+
+Defined in: [server/openapi/index.ts:46](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L46)
+
+Server version. Defaults to FastMCP's own default.

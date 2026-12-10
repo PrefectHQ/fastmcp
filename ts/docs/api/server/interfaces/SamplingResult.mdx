@@ -1,0 +1,54 @@
+---
+title: "SamplingResult"
+---
+
+Defined in: [server/context.ts:51](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L51)
+
+## Properties
+
+### content
+
+```ts
+content: 
+  | {
+  text: string;
+  type: "text";
+}
+  | {
+  data: string;
+  mimeType: string;
+  type: "image";
+};
+```
+
+Defined in: [server/context.ts:53](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L53)
+
+***
+
+### model
+
+```ts
+model: string;
+```
+
+Defined in: [server/context.ts:56](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L56)
+
+***
+
+### role
+
+```ts
+role: "assistant";
+```
+
+Defined in: [server/context.ts:52](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L52)
+
+***
+
+### stopReason?
+
+```ts
+stopReason?: string;
+```
+
+Defined in: [server/context.ts:57](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L57)

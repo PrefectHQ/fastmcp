@@ -53,10 +53,16 @@ jobs:
               if (!files.length || files.length !== pr.changed_files || files.length >= 3000) return true;
               // docs/python-sdk-pages.json is the generated navigation for the
               // generated docs/python-sdk pages; only docs.json reads it.
+              // The TypeScript package (ts/, the root npm workspace files and
+              // its changesets) has its own workflows (ts-*.yml) and never
+              // affects the Python packages.
               const editorial = (path) =>
                 /^(README|CONTRIBUTING|CODE_OF_CONDUCT)\.md$/.test(path) ||
                 /^docs\/.*\.(md|mdx)$/.test(path) ||
-                path === "docs/python-sdk-pages.json";
+                path === "docs/python-sdk-pages.json" ||
+                /^(ts|\.changeset)\//.test(path) ||
+                path === "package.json" ||
+                path === "package-lock.json";
               return files.some((file) =>
                 !editorial(file.filename) ||
                 (file.previous_filename && !editorial(file.previous_filename))

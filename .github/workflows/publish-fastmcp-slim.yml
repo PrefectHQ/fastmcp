@@ -21,6 +21,9 @@ jobs:
     name: Upload fastmcp-slim to PyPI
     runs-on: ubuntu-latest
     environment: pypi
+    # Python releases are tagged v<version>. TypeScript releases
+    # (@prefecthq/fastmcp-ts@<version>) publish to npm from ts-release.yml.
+    if: startsWith(github.event.release.tag_name, 'v')
 
     steps:
       - name: Checkout

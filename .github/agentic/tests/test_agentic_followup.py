@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from flows.agentic_backlog import addressed, handoff_revision, handoffs, open_pulls
-from flows.agentic_followup import busy, owed, plan, stale, unseen
+from flows.agentic_followup import (
+    MAX_REVIEW_TRIES,
+    busy,
+    owed,
+    plan,
+    plan_reviews,
+    stale,
+    unreviewed,
+    unseen,
+)
 from flows.agentic_labels import TRIAGE_LABEL, cleared_by_person, triage_labels
 
 SHA = "a" * 40
@@ -339,7 +350,7 @@ def test_unseen_backfills_outside_issues_triage_never_recorded() -> None:
         made(3, timedelta(days=12), labels=[{"name": TRIAGE_LABEL}]),  # owed already
         made(4, timedelta(days=12), author_association="MEMBER"),
         made(5, timedelta(minutes=10)),  # the issue event still has time
-        made(6, timedelta(days=45)),  # outside the window
+        made(6, timedelta(days=400)),  # older than triage: picked up too
         {**made(7, timedelta(days=12)), "pull_request": {}},
         made(8, timedelta(days=12), user={"type": "Bot"}),
     ]
@@ -350,9 +361,8 @@ def test_unseen_backfills_outside_issues_triage_never_recorded() -> None:
         return items
 
     found = unseen(pages, lambda n: {} if n == 2 else None, now)
-    assert list(found) == [1]
-    # A literal `+` in the query would decode as a space.
-    assert "since=2026-11-04T12:00:00Z" in paths[0]
+    assert list(found) == [1, 6]
+    assert "since=" not in paths[0]
 
 
 def test_a_reviewer_repair_verdict_reruns_intake_once_per_code() -> None:
@@ -443,3 +453,45 @@ def test_runs_stuck_past_any_normal_wait_are_reaped() -> None:
         # Three hours running is past the longest flow's own timeout.
         assert len(reap(now + timedelta(hours=4))) == 1
         assert states() == ["CRASHED", "CRASHED"]
+
+
+def test_unreviewed_heads_wait_an_hour_and_skip_holds_and_backlog() -> None:
+    now = datetime(2026, 12, 9, 12, tzinfo=UTC)
+    ages = {}
+
+    def ready(number: int, age: timedelta, **extra) -> dict:
+        head = f"{number}" * 40
+        ages[head] = now - age
+        return {
+            **pull(number, 1, head=head, **extra),
+            "title": f"PR {number}",
+            "labels": [],
+            "base": {"ref": "main"},
+            # a comment a minute ago doesn't make an old head new
+            "updated_at": (now - timedelta(minutes=1)).isoformat(),
+        }
+
+    pulls = [
+        ready(1, timedelta(hours=3)),  # contributor, never reviewed
+        ready(2, timedelta(hours=5), association="MEMBER"),  # failed review
+        ready(3, timedelta(minutes=20)),  # the event's review may still land
+        ready(4, timedelta(hours=3)),  # reviewed at its head
+        ready(5, timedelta(hours=3), draft=True),
+        ready(6, timedelta(days=40)),  # backlog
+        ready(7, timedelta(hours=3), kind="Bot"),
+    ]
+    reviewed = {4: "4" * 40}.get
+    found = unreviewed(pulls, reviewed, ages.get, now)
+    assert [item["number"] for item in found] == [2, 1]
+
+
+def test_review_catch_up_holds_in_flight_and_tried_heads() -> None:
+    heads = [{"number": n, "head": f"{n}" * 40} for n in (1, 2, 3, 4)]
+    tries = {3: MAX_REVIEW_TRIES}.get
+    found = plan_reviews(heads, {2}, lambda n, head: tries(n, 0), limit=1)
+    assert [item["pr_number"] for item in found["due"]] == [1, 4]
+    assert [item["pr_number"] for item in found["dispatch"]] == [1]
+    assert [(item["pr_number"], item["held"]) for item in found["held"]] == [
+        (2, "review in flight"),
+        (3, f"{MAX_REVIEW_TRIES} catch-up reviews on this head"),
+    ]

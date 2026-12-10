@@ -1,0 +1,67 @@
+---
+title: "IPromptsClient"
+---
+
+Defined in: [client/interfaces.ts:44](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L44)
+
+## Extended by
+
+- [`IClient`](/api/client/interfaces/IClient)
+
+## Methods
+
+### getPrompt()
+
+```ts
+getPrompt(
+   name, 
+   args?, 
+   options?
+): Promise<{
+[key: string]: unknown;
+}>;
+```
+
+Defined in: [client/interfaces.ts:46](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L46)
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### args?
+
+`Record`&lt;`string`, `string`&gt;
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\[`key`: `string`\]: `unknown`;
+\}&gt;
+
+***
+
+### listPrompts()
+
+```ts
+listPrompts(options?): Promise<{
+}[]>;
+```
+
+Defined in: [client/interfaces.ts:45](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L45)
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\}[]&gt;

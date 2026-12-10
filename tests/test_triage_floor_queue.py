@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -113,6 +114,15 @@ def test_every_open_item_lands_in_exactly_one_group():
     record = queue.queue_record(items, groups, None, NOW)
     numbers = [i["n"] for g in record["groups"] for i in g["items"]]
     assert sorted(numbers) == [1, 2, 3, 4, 5]
+    lexicons = Path(__file__).parents[1] / "scripts" / "lexicons"
+    doc = json.loads(
+        lexicons.joinpath(*record["$type"].split(".")).with_suffix(".json").read_text()
+    )
+    schema = doc["defs"]["main"]["record"]
+    assert set(schema["required"]) <= set(record)
+    assert set(record) - {"$type"} <= set(schema["properties"])
+    for group in record["groups"]:
+        assert set(group) <= set(doc["defs"]["group"]["properties"])
 
 
 def test_since_holds_while_the_group_holds_and_resets_when_it_changes():
