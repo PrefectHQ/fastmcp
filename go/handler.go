@@ -3,6 +3,8 @@ package fastmcp
 import (
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -16,8 +18,8 @@ type HandlerOption func(*handlerConfig)
 type protection int
 
 const (
-	// protectionDefault is the same as protectionAuto, and differs only in
-	// that Run warns when it leaves the Host check off.
+	// protectionDefault is protectionAuto, except on a non-loopback bind
+	// with no allowlist, where only an Origin is checked against the Host.
 	protectionDefault protection = iota
 	protectionOn
 	protectionAuto
@@ -30,6 +32,13 @@ type handlerConfig struct {
 	hosts      []string
 	origins    []string
 	protection protection
+	// bind is the host Run listens on, or "" for a handler that Handler
+	// returned, which cannot know where it is served.
+	bind string
+	// auth protects the endpoint, when it is set; path is where the
+	// endpoint is served, which the resource URL of its metadata names.
+	auth AuthProvider
+	path string
 }
 
 func newHandlerConfig(opts []HandlerOption) handlerConfig {
@@ -41,16 +50,25 @@ func newHandlerConfig(opts []HandlerOption) handlerConfig {
 }
 
 // guardFor returns the Host and Origin checks for a connection that
-// arrived at the address bind, and false when they are off.
-func (c handlerConfig) guardFor(bind string) (guard, bool) {
-	g := guard{mode: modeAuto, hosts: c.hosts, origins: c.origins, bind: bind}
-	if c.protection == protectionOff {
+// arrived at the address conn, and false when they are off.
+func (c handlerConfig) guardFor(conn string) (guard, bool) {
+	g := guard{mode: modeAuto, hosts: c.hosts, origins: c.origins, bind: conn}
+	switch {
+	case c.protection == protectionOff:
 		return g, false
-	}
-	if c.protection == protectionOn {
+	case c.protection == protectionOn:
 		g.mode = modeStrict
+	case c.originOnly():
+		g.mode = modeOriginOnly
 	}
 	return g, true
+}
+
+// originOnly reports whether the configuration leaves only the check that
+// an Origin names the Host: a non-loopback bind with no setting at all.
+func (c handlerConfig) originOnly() bool {
+	return c.protection == protectionDefault && c.hosts == nil && c.origins == nil &&
+		c.bind != "" && !isLoopback(c.bind)
 }
 
 // AllowedHosts sets the hosts the Host header may name besides the
@@ -88,6 +106,105 @@ func HostOriginProtection(enabled bool) HandlerOption {
 	}
 }
 
+// Auth makes the handler require a bearer token on every request, which
+// provider verifies, as Python FastMCP's auth= does. A request without one
+// gets 401 with a WWW-Authenticate challenge that names the scopes to ask
+// for and, when provider serves protected resource metadata, its URL; an
+// invalid token gets 401 with error="invalid_token", and a token without
+// a required scope gets 403 with error="insufficient_scope", each with
+// Python's JSON body. A handler reads the token with [AccessToken].
+//
+// [WithAuth] sets the same for every handler of a server; Auth replaces it
+// for one. [Server.Run] also serves the provider's routes, such as
+// /.well-known/oauth-protected-resource/mcp, from the server's root. A
+// program that mounts [Server.Handler] itself serves them with
+// [AuthRoutes].
+func Auth(provider AuthProvider) HandlerOption {
+	return func(c *handlerConfig) { c.auth = provider }
+}
+
+// MCPPath sets the path the MCP endpoint is served at, by default /mcp.
+// [Server.Run] serves the endpoint there, in place of
+// FASTMCP_STREAMABLE_HTTP_PATH, and [Auth] builds the resource URL that
+// protected resource metadata advertises from it. Give it to
+// [Server.Handler] when you mount the handler at another path and use
+// Auth.
+func MCPPath(path string) HandlerOption {
+	return func(c *handlerConfig) { c.path = path }
+}
+
+// AuthRoutes returns a handler that serves the routes of provider for an
+// MCP endpoint at mcpPath, each at its exact path, and answers 404 Not
+// Found for any other path. Mount it at the root of a program that serves
+// [Server.Handler] with [Auth] itself, so clients find the protected
+// resource metadata where RFC 9728 puts it:
+//
+//	mux.Handle("/mcp", s.Handler(fastmcp.Auth(provider)))
+//	mux.Handle("/.well-known/", fastmcp.AuthRoutes(provider, "/mcp"))
+func AuthRoutes(provider AuthProvider, mcpPath string) http.Handler {
+	return routeTable(provider.Routes(mcpPath), nil)
+}
+
+// routeTable serves each route at its exact path, endpoint first, and 404
+// for any other path. An exact comparison, because a ServeMux pattern would
+// panic on a path from the environment that is not a valid pattern.
+func routeTable(routes []AuthRoute, endpoint *AuthRoute) http.Handler {
+	table := map[string]http.Handler{}
+	if endpoint != nil {
+		table[endpoint.Path] = endpoint.Handler
+	}
+	for _, route := range routes {
+		if _, taken := table[route.Path]; !taken {
+			table[route.Path] = route.Handler
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h, ok := table[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// authSetup is what the handler reads from an AuthProvider once, before
+// serving.
+type authSetup struct {
+	provider AuthProvider
+	routes   []AuthRoute
+	// metadataURL is the protected resource metadata URL that challenges
+	// advertise, or "" when no route serves it.
+	metadataURL string
+}
+
+// authSetup returns the auth the configuration asks for, or nil.
+func (c handlerConfig) authSetup() *authSetup {
+	if c.auth == nil {
+		return nil
+	}
+	path := c.mcpPath()
+	a := &authSetup{provider: c.auth, routes: c.auth.Routes(path)}
+	// Advertise the metadata URL only when a route serves it, as Python
+	// does, so a challenge never points a client at a URL that is 404.
+	metadata := ProtectedResourceMetadataURL(c.auth.ResourceURL(path))
+	if u, err := url.Parse(metadata); err == nil && metadata != "" {
+		for _, route := range a.routes {
+			if route.Path == u.EscapedPath() {
+				a.metadataURL = metadata
+			}
+		}
+	}
+	return a
+}
+
+func (c handlerConfig) mcpPath() string {
+	if c.path == "" {
+		return "/mcp"
+	}
+	return c.path
+}
+
 // Handler returns an HTTP handler that serves the server over stateless
 // Streamable HTTP. Mount it at the MCP endpoint, for example with
 // mux.Handle("/mcp", s.Handler()).
@@ -105,11 +222,15 @@ func HostOriginProtection(enabled bool) HandlerOption {
 // One check goes beyond Python, because the spec requires a server to
 // validate Origin on every connection. When no origins are listed and the
 // full check does not apply, a request with an Origin header must have an
-// Origin whose host and port equal its Host header, and gets 403
-// otherwise. Requests without an Origin pass. Behind a proxy that
+// Origin whose host and port equal its Host header, in any case and with a
+// missing port read as the scheme's default, and gets 403 otherwise.
+// Requests without an Origin pass. Behind a proxy that
 // terminates TLS, the server sees http while the browser's Origin says
 // https, so list your own https origin with [AllowedOrigins].
 // [HostOriginProtection] with false turns every check off.
+//
+// With [WithAuth] or [Auth], the handler also requires a bearer token,
+// after the Host and Origin checks.
 //
 // When the server has a random request state secret, Handler logs a
 // warning, because another replica behind the same URL could not unseal the
@@ -120,10 +241,22 @@ func HostOriginProtection(enabled bool) HandlerOption {
 // before the HTTP server starts and [Server.Shutdown] after it shuts down;
 // [Server.Run] does both.
 func (s *Server) Handler(opts ...HandlerOption) http.Handler {
-	return s.handler(newHandlerConfig(opts))
+	cfg := newHandlerConfig(append(s.serverHandlerOptions(), opts...))
+	return cfg.guarded(s.endpoint(cfg.authSetup()))
 }
 
-func (s *Server) handler(cfg handlerConfig) http.Handler {
+// serverHandlerOptions returns the handler options that server options
+// imply, to come before the caller's so that the caller's win.
+func (s *Server) serverHandlerOptions() []HandlerOption {
+	if s.cfg.auth == nil {
+		return nil
+	}
+	return []HandlerOption{Auth(s.cfg.auth)}
+}
+
+// endpoint returns the MCP endpoint, behind the bearer check when auth is
+// set.
+func (s *Server) endpoint(auth *authSetup) http.Handler {
 	s.markServing()
 	if s.randomStateKey() {
 		s.logger().Warn("fastmcp: the request state secret is random for this process; " +
@@ -136,12 +269,57 @@ func (s *Server) handler(cfg handlerConfig) http.Handler {
 		// the hosts AllowedHosts lists.
 		&mcp.StreamableHTTPOptions{Stateless: true, PropagateRequestCancellation: true, DisableLocalhostProtection: true},
 	)
+	if auth == nil {
+		return h
+	}
+	return newBearer(auth.provider, auth.metadataURL, h)
+}
+
+// guarded returns h behind the Host and Origin checks.
+func (c handlerConfig) guarded(h http.Handler) http.Handler {
+	return c.guardedBy(h, false)
+}
+
+// providerRoutes puts each of a provider's routes behind the Host and
+// Origin checks. Reading the public metadata, a GET, HEAD, or OPTIONS
+// request to a /.well-known/oauth- path, gets Python FastMCP's checks alone,
+// so a browser client on another origin can read it wherever Python lets
+// it. Every other request gets the MCP endpoint's checks, so a route that
+// acts on a request, such as a token or registration endpoint, refuses an
+// Origin that does not name the Host. Such a route still needs its own
+// CSRF rules.
+func (c handlerConfig) providerRoutes(routes []AuthRoute) []AuthRoute {
+	guarded := make([]AuthRoute, len(routes))
+	for i, route := range routes {
+		strict := c.guarded(route.Handler)
+		guarded[i] = AuthRoute{Path: route.Path, Handler: strict}
+		if !strings.HasPrefix(route.Path, "/.well-known/oauth-") {
+			continue
+		}
+		lenient := c.guardedBy(route.Handler, true)
+		guarded[i].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet, http.MethodHead, http.MethodOptions:
+				lenient.ServeHTTP(w, r)
+			default:
+				strict.ServeHTTP(w, r)
+			}
+		})
+	}
+	return guarded
+}
+
+// guardedBy returns h behind the Host and Origin checks, Python FastMCP's
+// alone when pythonOnly is set.
+func (c handlerConfig) guardedBy(h http.Handler, pythonOnly bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Each connection's own address decides, as Python FastMCP does
 		// with the server address uvicorn reads from the socket, so a
 		// server bound to every interface still checks the connections
 		// that arrive on loopback, which is how DNS rebinding reaches it.
-		if g, on := cfg.guardFor(connectionHost(r)); on && g.refusal(w, r) {
+		g, on := c.guardFor(connectionHost(r))
+		g.pythonOnly = pythonOnly
+		if on && g.refusal(w, r) {
 			return
 		}
 		h.ServeHTTP(w, r)

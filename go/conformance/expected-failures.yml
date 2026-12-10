@@ -10,11 +10,11 @@
 # not reach under it to the SDK server.
 #
 # The suite also runs scenarios that 2026-07-28 does not score (the tasks
-# extension, json-schema-2020-12, and http-custom-header-server-validation).
-# Their results are reported but cannot fail the run, so they are not
-# listed. The skills scenarios are not part of the 2026-07-28 requirements
-# either, but conformance/run.sh names each of them, so they are scored and
-# can appear here.
+# extension and json-schema-2020-12). Their results are reported but cannot
+# fail the run, so they are not listed. The skills scenarios and
+# http-custom-header-server-validation are not part of the 2026-07-28
+# requirements either, but conformance/run.sh names each of them, so they
+# are scored and can appear here.
 #
 # An entry is a scenario, or a scenario and one of its checks as
 # scenario:check.

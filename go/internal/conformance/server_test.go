@@ -323,3 +323,26 @@ func TestServerServesASkillWithASubdirectoryFile(t *testing.T) {
 		t.Fatalf("entries %+v, files %v", entries, files)
 	}
 }
+
+func TestTheCustomHeaderToolDeclaresItsHeader(t *testing.T) {
+	t.Parallel()
+	c := fastmcptest.Connect(t, conformance.New())
+
+	tools, err := c.ListTools(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == "test_custom_header" })
+	if i < 0 {
+		t.Fatal("no test_custom_header tool")
+	}
+	res, err := c.CallToolRaw(t.Context(), "test_custom_header", map[string]any{"region": "us-west"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	schema := fmt.Sprint(tools[i].InputSchema)
+	if !strings.Contains(schema, "x-mcp-header:Region") || describe(res.Content) != "text: region: us-west" {
+		t.Fatalf("schema %s, result %s", schema, describe(res.Content))
+	}
+}

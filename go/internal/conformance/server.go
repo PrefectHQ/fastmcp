@@ -50,12 +50,24 @@ func New(opts ...fastmcp.ServerOption) *fastmcp.Server {
 
 type none struct{}
 
+// regionArgs carries its argument in an Mcp-Param-Region header too, so
+// the suite's http-custom-header-server-validation scenario has a tool to
+// test.
+type regionArgs struct {
+	Region string `json:"region" mcpheader:"Region"`
+}
+
 func addContentTools(s *fastmcp.Server) {
 	fastmcp.AddTool(s, "test_simple_text",
 		func(context.Context, none) (string, error) {
 			return "This is a simple text response for testing.", nil
 		},
 		fastmcp.Description("Tests simple text content response"))
+	fastmcp.AddTool(s, "test_custom_header",
+		func(_ context.Context, in regionArgs) (string, error) {
+			return "region: " + in.Region, nil
+		},
+		fastmcp.Description("Tests that the server checks an Mcp-Param-Region header against the argument it carries"))
 	fastmcp.AddTool(s, "test_image_content",
 		func(context.Context, none) (*mcp.ImageContent, error) {
 			return fastmcp.Image(imagePNG, "image/png"), nil

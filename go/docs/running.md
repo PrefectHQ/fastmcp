@@ -174,7 +174,7 @@ These environment variables select HTTP instead:
 | `FASTMCP_STREAMABLE_HTTP_PATH` | The MCP endpoint | `/mcp` |
 | `FASTMCP_HTTP_ALLOWED_HOSTS` | A JSON array of hosts to allow besides the loopback names and the bind host | none |
 | `FASTMCP_HTTP_ALLOWED_ORIGINS` | A JSON array of browser origins to allow besides the server's own | none |
-| `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto`, in any case | `auto`: the checks above |
+| `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto`, in any case | `auto` on a loopback bind or with a list; on any other bind, only the `Origin` check |
 
 An empty variable counts as unset. A value that does not parse, such as
 `FASTMCP_HTTP_ALLOWED_HOSTS=example.com` without the JSON brackets, is an
@@ -235,24 +235,46 @@ Misdirected Request, and one whose `Origin` is not allowed gets 403.
 - The names `localhost`, `127.0.0.1`, and `::1`, and the address a
   connection arrived at, are always allowed hosts. A port in the header is
   ignored.
-- The address of each connection decides, not the address the server
-  binds. A server bound to `0.0.0.0` still checks the connections that
-  arrive on a loopback address, which is how DNS rebinding reaches it. The
-  `Host` check runs for those connections and when you give a list of
-  hosts. For a connection on any other address with no list, it is off,
-  and `Run` logs a warning when the server binds such an address.
+- On a loopback bind, with a list of hosts or origins, or with
+  `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION=auto`, the address of each
+  connection decides, not the address the server binds. A server bound to
+  `0.0.0.0` with `auto` still checks the `Host` of connections that arrive
+  on a loopback address, which is how DNS rebinding reaches it. The `Host`
+  check runs for those connections and when you give a list of hosts.
+- On a non-loopback bind, such as `0.0.0.0`, with no setting at all, `Run`
+  checks no `Host` on any connection, as Python FastMCP does, so a proxy or
+  a sidecar on the same host that connects over `127.0.0.1` with the public
+  `Host` keeps working. Only the `Origin` rule below applies, and `Run` logs
+  a warning when it serves this way. Set `auto` or give a list to check the
+  `Host` of loopback connections too.
 - A browser request from the server's own origin passes, and so does one
   from a loopback origin to a loopback host. Any other origin has to be in
   the list.
 - The spec says a server must validate `Origin` on every connection, which
   Python FastMCP does not do on a non-loopback bind. This server does:
   when no origins are listed, a request with an `Origin` header must have
-  an Origin whose host and port equal its `Host`, and gets 403 otherwise.
+  an Origin whose host and port equal its `Host`, in any case and with a
+  missing port read as the scheme's default, and gets 403 otherwise.
   Requests without an `Origin` pass. Only `HostOriginProtection(false)`
   turns this off too.
 - The server sees the scheme of its own connection. Behind a proxy that
   terminates TLS, a page at `https://mcp.example.com` sends an `Origin`
   that says `https`, so list your own origin, `AllowedOrigins("https://mcp.example.com")`.
+
+A server bound to `0.0.0.0`, or to any other address that is not loopback,
+checks no `Host` until you turn the check on. Any one of these does:
+
+- Set `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION=auto`. `Run` then checks the
+  `Host` of each connection that arrives on a loopback address, which is
+  where a DNS-rebinding request arrives, and leaves the other connections
+  to the `Origin` rule.
+- List the names clients use, with `fastmcp.AllowedHosts("mcp.example.com")`
+  or `FASTMCP_HTTP_ALLOWED_HOSTS='["mcp.example.com"]'`. `Run` then checks
+  the `Host` of every connection.
+- Pass `fastmcp.HostOriginProtection(true)`, or set
+  `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION=true`, to check every connection.
+  Without a list, only the loopback names and the address of the connection
+  pass, so list your public names too.
 
 `fastmcp.AllowedHosts` and `fastmcp.AllowedOrigins` add to what is allowed.
 Both take patterns, where `*` matches any run of characters, so
@@ -440,6 +462,12 @@ func ExampleServer_Handler() {
 	// Output: notes
 }
 ```
+
+## Authorization
+
+`fastmcp.WithAuth` makes a server require a bearer token on HTTP, and
+`Run` serves the routes that tell a client where to get one. See
+[Authorization](auth.md).
 
 ## Stdio
 

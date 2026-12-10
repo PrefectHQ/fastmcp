@@ -51,6 +51,19 @@ func TestGuardFollowsPython(t *testing.T) {
 		"any bind null origin":  {guard{bind: "0.0.0.0"}, "mcp.example.com", "null", origNo},
 		"any bind userinfo":     {guard{bind: "0.0.0.0"}, "mcp.example.com", "https://mcp.example.com@evil.example", origNo},
 		"any bind no origin":    {guard{bind: "0.0.0.0"}, "mcp.example.com", "", pass},
+		"any bind default port": {guard{bind: "0.0.0.0"}, "mcp.example.com:443", "https://mcp.example.com", pass},
+		"any bind port spelled": {guard{bind: "0.0.0.0"}, "mcp.example.com", "https://mcp.example.com:443", pass},
+		"any bind scheme port":  {guard{bind: "0.0.0.0"}, "mcp.example.com:443", "http://mcp.example.com", origNo},
+		"any bind proxied host": {guard{bind: "0.0.0.0"}, "backend:8000", "https://mcp.example.com", origNo},
+		"origin only any host":  {guard{mode: modeOriginOnly, bind: "0.0.0.0"}, "evil.example", "", pass},
+		"origin only loopback":  {guard{mode: modeOriginOnly, bind: "127.0.0.1"}, "evil.example", "", pass},
+		"origin only own":       {guard{mode: modeOriginOnly, bind: "0.0.0.0"}, "localhost:8000", "http://localhost:8000", pass},
+		"origin only other":     {guard{mode: modeOriginOnly, bind: "0.0.0.0"}, "localhost:8000", "http://localhost:3000", origNo},
+		"origin only case":      {guard{mode: modeOriginOnly, bind: "0.0.0.0"}, "API.example.com", "https://api.EXAMPLE.com", pass},
+		"origin only ipv6":      {guard{mode: modeOriginOnly, bind: "::"}, "[::1]:8000", "http://[::1]:8000", pass},
+		"origin only null":      {guard{mode: modeOriginOnly, bind: "0.0.0.0"}, "mcp.example.com", "null", origNo},
+		"origin only userinfo":  {guard{mode: modeOriginOnly, bind: "0.0.0.0"}, "mcp.example.com", "https://mcp.example.com@evil.example", origNo},
+		"origin only bad port":  {guard{mode: modeOriginOnly, bind: "0.0.0.0"}, "mcp.example.com:x", "https://mcp.example.com", origNo},
 		"missing host":          {guard{mode: modeStrict, bind: "127.0.0.1"}, "", "", hostNo},
 	}
 	for name, c := range cases {
@@ -208,5 +221,83 @@ func TestListenerHostIsTheWholeAddressWhenItHasNoPort(t *testing.T) {
 
 	if got := listenerHost(pipeListener{}); got != "/run/mcp.sock" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestTheChecksFollowTheBindAndTheSettings(t *testing.T) {
+	t.Parallel()
+	list := func(s ...string) []string { return append([]string{}, s...) }
+	cases := map[string]struct {
+		cfg  handlerConfig
+		mode hostOriginMode
+		on   bool
+	}{
+		"handler without a bind":    {handlerConfig{}, modeAuto, true},
+		"loopback bind":             {handlerConfig{bind: "127.0.0.1"}, modeAuto, true},
+		"public bind":               {handlerConfig{bind: "0.0.0.0"}, modeOriginOnly, true},
+		"public bind with hosts":    {handlerConfig{bind: "0.0.0.0", hosts: list()}, modeAuto, true},
+		"public bind with origins":  {handlerConfig{bind: "10.0.0.1", origins: list("https://a.example")}, modeAuto, true},
+		"public bind with auto":     {handlerConfig{bind: "0.0.0.0", protection: protectionAuto}, modeAuto, true},
+		"public bind turned on":     {handlerConfig{bind: "0.0.0.0", protection: protectionOn}, modeStrict, true},
+		"loopback bind turned on":   {handlerConfig{bind: "127.0.0.1", protection: protectionOn}, modeStrict, true},
+		"public bind turned off":    {handlerConfig{bind: "0.0.0.0", protection: protectionOff}, modeAuto, false},
+		"unix socket without lists": {handlerConfig{bind: "/run/mcp.sock"}, modeOriginOnly, true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			g, on := c.cfg.guardFor("127.0.0.1")
+
+			if on != c.on || (on && g.mode != c.mode) {
+				t.Fatalf("on %v mode %v, want on %v mode %v", on, g.mode, c.on, c.mode)
+			}
+		})
+	}
+}
+
+// TestProviderRoutesGetTheEndpointsOriginCheck serves a provider's routes
+// on a public bind with no settings and sends each a request from another
+// origin. Only reading the public metadata is exempt from the spec's check
+// that an Origin names the Host, so a route that acts on a request, such as
+// /token, refuses it as the MCP endpoint does.
+func TestProviderRoutesGetTheEndpointsOriginCheck(t *testing.T) {
+	t.Parallel()
+	hc := handlerConfig{bind: "10.0.0.5"}
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	routes := []AuthRoute{
+		{Path: "/.well-known/oauth-protected-resource/mcp", Handler: ok},
+		{Path: "/.well-known/oauth-authorization-server", Handler: ok},
+		{Path: "/token", Handler: ok},
+	}
+	h := hc.providerRoutes(routes)
+	cases := []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/.well-known/oauth-protected-resource/mcp", http.StatusTeapot},
+		{http.MethodHead, "/.well-known/oauth-protected-resource/mcp", http.StatusTeapot},
+		{http.MethodOptions, "/.well-known/oauth-protected-resource/mcp", http.StatusTeapot},
+		{http.MethodGet, "/.well-known/oauth-authorization-server", http.StatusTeapot},
+		{http.MethodPost, "/.well-known/oauth-authorization-server", http.StatusForbidden},
+		{http.MethodPost, "/token", http.StatusForbidden},
+		{http.MethodGet, "/token", http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
+			req.Host = "mcp.example.com"
+			req.Header.Set("Origin", "https://evil.example")
+			local := &net.TCPAddr{IP: net.IPv4(10, 0, 0, 5), Port: 8000}
+			req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, local))
+			rec := httptest.NewRecorder()
+
+			routeTable(h, nil).ServeHTTP(rec, req)
+
+			if rec.Code != tc.want {
+				t.Fatalf("got %d, want %d", rec.Code, tc.want)
+			}
+		})
 	}
 }

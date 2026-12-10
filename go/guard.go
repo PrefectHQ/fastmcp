@@ -16,6 +16,12 @@ const (
 	modeAuto hostOriginMode = iota
 	// modeStrict checks Host and Origin on every request.
 	modeStrict
+	// modeOriginOnly checks only that an Origin names the request's Host,
+	// on every connection. It is the default for a non-loopback bind with
+	// no settings, where Python FastMCP installs no guard at all, so a
+	// same-host proxy or sidecar that connects over 127.0.0.1 with the
+	// public Host keeps working.
+	modeOriginOnly
 )
 
 // defaultHosts are the Host values every check accepts, besides the
@@ -33,6 +39,12 @@ type guard struct {
 	origins []string
 	// bind is the host the server listens on.
 	bind string
+	// pythonOnly applies Python FastMCP's checks alone, without the spec's
+	// check that an Origin names the Host where Python skips the Origin
+	// check. The auth routes use it, so that a browser client on another
+	// origin can read the protected resource metadata wherever Python lets
+	// it, while the MCP endpoint keeps the spec's check.
+	pythonOnly bool
 }
 
 // refusal writes the response that refuses r and returns true, or returns
@@ -68,33 +80,54 @@ func (g guard) check(host, origin string, hasOrigin bool, scheme string) (int, s
 		}
 		return 0, ""
 	}
+	if g.pythonOnly {
+		return 0, ""
+	}
 	// No list of origins is configured, because a list turns the full
 	// check on. The spec says a server MUST validate Origin on every
 	// connection, which Python FastMCP skips here. An Origin that names
 	// another host than the request's Host is a cross-origin request.
-	if originAuthority(origin) != strings.ToLower(strings.TrimSpace(host)) {
+	if !namesHost(origin, host) {
 		return http.StatusForbidden, "Forbidden Origin"
 	}
 	return 0, ""
 }
 
-// originAuthority returns the host and port of an origin such as
-// https://app.example.com:8443, in lower case, or "" for a value that is
-// not an origin, such as "null".
-func originAuthority(origin string) string {
-	_, authority, found := strings.Cut(strings.ToLower(strings.TrimSpace(origin)), "://")
+// namesHost reports whether origin names host: the same host, in any case,
+// and the same port, where a port missing from either side is the origin
+// scheme's default. The scheme itself is not compared, because a proxy that
+// ends TLS shows this server http for a page served over https.
+func namesHost(origin, host string) bool {
+	scheme, authority, found := strings.Cut(origin, "://")
 	if !found {
-		return ""
+		scheme, authority = "", origin
 	}
-	return strings.TrimRight(authority, "/")
+	fallback := defaultPort(strings.ToLower(scheme))
+	originName, originPort, originHasPort := splitPort(strings.TrimRight(strings.TrimSpace(authority), "/"))
+	hostName, hostPort, hostHasPort := splitPort(strings.TrimSpace(host))
+	port := func(port string, has bool) string {
+		if !has {
+			return fallback
+		}
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			return ""
+		}
+		return strconv.FormatUint(n, 10)
+	}
+	return normalizeHost(originName) == normalizeHost(hostName) &&
+		port(originPort, originHasPort) == port(hostPort, hostHasPort)
 }
 
 func (g guard) strictOrListed() bool { return g.mode == modeStrict || g.hosts != nil }
 
-func (g guard) checksHost() bool { return g.strictOrListed() || isLoopback(g.bind) }
+func (g guard) checksHost() bool {
+	return g.mode != modeOriginOnly && (g.strictOrListed() || isLoopback(g.bind))
+}
 
 func (g guard) checksOrigin(host string) bool {
-	return g.strictOrListed() || g.origins != nil || isLoopback(host) || isLoopback(g.bind)
+	return g.mode != modeOriginOnly &&
+		(g.strictOrListed() || g.origins != nil || isLoopback(host) || isLoopback(g.bind))
 }
 
 // sameOriginAllowed reports whether an origin that is not listed may pass

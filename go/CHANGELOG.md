@@ -67,9 +67,12 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   which the Go SDK alone does not.
 - Host and Origin checks on HTTP, with the rules of Python FastMCP and
   fastmcp-rs, so a web page cannot reach a local server through DNS
-  rebinding. The address each connection arrived at decides, so a server
-  bound to `0.0.0.0` still checks the connections that arrive on loopback.
-  `AllowedHosts`, `AllowedOrigins`, and `HostOriginProtection` configure
+  rebinding. On a loopback bind, with a list, or with `auto`, the address
+  each connection arrived at decides, so such a server bound to `0.0.0.0`
+  still checks the connections that arrive on loopback. A non-loopback bind
+  with no setting checks no Host, as Python does, so a same-host proxy or
+  sidecar that connects over `127.0.0.1` keeps working, and `Run` logs a
+  warning. `AllowedHosts`, `AllowedOrigins`, and `HostOriginProtection` configure
   them, with `*` patterns for hosts and origins. `Run` also reads
   `FASTMCP_HTTP_ALLOWED_HOSTS` and `FASTMCP_HTTP_ALLOWED_ORIGINS` as JSON
   arrays of strings and `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` as `true`,
@@ -81,9 +84,37 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   the Origin check, on a connection that is not loopback with no list, this
   server follows the spec's requirement to validate Origin on every
   connection: an Origin must have the same host and port as the Host header,
-  or the request gets 403. `HostOriginProtection(false)` turns every check
+  in any case and with a missing port read as the scheme's default, or the
+  request gets 403. `HostOriginProtection(false)` turns every check
   off. Behind a proxy that terminates TLS, list your own https origin with
   `AllowedOrigins`.
+- Bearer token authorization on HTTP, the resource server side of MCP
+  authorization, as Python FastMCP's: `WithAuth` gives a server an
+  `AuthProvider`, the `Auth` handler option sets one for a single handler,
+  `AccessToken` returns the verified token in a handler, and `MCPPath` and
+  `AuthRoutes` serve the provider's routes beside an endpoint in your own
+  mux. `Run` checks a GET, HEAD, or OPTIONS request for the provider's
+  metadata with Python's Host and Origin rules alone, so a browser on
+  another origin can read the protected resource metadata of a public
+  server, and checks the provider's other routes as it checks the endpoint.
+  A request without a token gets 401
+  with a `WWW-Authenticate` challenge that names the scopes and the
+  protected resource metadata, and one without a required scope gets 403,
+  with the bodies Python sends. The `auth` package holds `JWTVerifier`
+  (static key or JWKS, with Python's rules for algorithm, expiry, issuer,
+  audience, and scopes, and a logged warning when no audience is set, as
+  the MCP spec requires one), `IntrospectionTokenVerifier` (RFC 7662, with
+  an optional cache, and a token active only when `active` is `true`),
+  `RemoteAuthProvider` (RFC 9728 metadata, and on
+  request the authorization server's RFC 8414 metadata, forwarded and
+  cached as Python does),
+  `MultiAuth`, `StaticTokenVerifier`, and `DebugTokenVerifier`. Its tests
+  replay tokens, introspection responses, and HTTP requests that Python
+  FastMCP judged. The `auth/authtest` package runs a fake identity
+  provider for tests, with key rotation, token introspection, and faults
+  on demand. The `auth/ssrf` package fetches a URL from untrusted
+  input, such as a JWKS URI, without reaching a private, loopback, or
+  site-local address, and caps the response's headers and body.
 - The `mcpheader` struct tag, which sets `x-mcp-header` on a tool argument
   so that Streamable HTTP clients send it in an `Mcp-Param-*` header and the
   server validates that header. It refuses a property that is not a string,

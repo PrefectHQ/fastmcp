@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -84,15 +85,26 @@ func WithHandlerOptions(opts ...HandlerOption) RunOption {
 //   - FASTMCP_HTTP_ALLOWED_HOSTS and FASTMCP_HTTP_ALLOWED_ORIGINS are JSON
 //     arrays of strings that [AllowedHosts] and [AllowedOrigins] replace.
 //   - FASTMCP_HTTP_HOST_ORIGIN_PROTECTION is true, false, or auto, and
-//     [HostOriginProtection] replaces it. Auto is the default; see
-//     [Server.Handler] for what it checks. Run logs a warning when a
-//     non-loopback bind with no list leaves the Host check off.
+//     [HostOriginProtection] replaces it. See [Server.Handler] for what
+//     each checks. With no setting, a loopback bind or an allowlist
+//     checks as auto does. A non-loopback bind with no setting at all
+//     checks no Host, on any connection, so a proxy or sidecar on the same
+//     host that connects over 127.0.0.1 keeps working, and requires only
+//     that an Origin, when present, names the request's Host; Run logs a
+//     warning when it serves that way.
 //
 // The options [HTTP], [WithListener], and [WithIO] override the transport
 // and address from the environment.
 //
-// Over HTTP, Run serves [Server.Handler] at the endpoint path and answers
-// 404 Not Found for every other path.
+// Over HTTP, Run serves [Server.Handler] at the endpoint path, which
+// [MCPPath] overrides, and the routes of the provider that [WithAuth] or
+// [Auth] gives, such as its protected resource metadata, each at its own
+// path. It answers 404 Not Found for every other path. Python FastMCP's
+// Host and Origin checks cover every path, so a browser on another origin
+// can read the metadata wherever Python lets it. The endpoint, and every
+// provider route but a GET, HEAD, or OPTIONS request for the metadata at a
+// /.well-known/oauth- path, also refuses an Origin that does not name the
+// Host, as the spec requires.
 //
 // Run calls [Server.Start] before it serves, and returns its error without
 // serving when an extension or provider fails to start. Once serving stops and every
@@ -177,23 +189,29 @@ func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error 
 			return fmt.Errorf("fastmcp: %w", err)
 		}
 	}
-	hc := newHandlerConfig(append(envOpts, cfg.handlerOpts...))
-	if hc.protection == protectionDefault && hc.hosts == nil && hc.origins == nil && !isLoopback(listenerHost(ln)) {
-		s.logger().Warn("fastmcp: the Host check is off for connections that do not arrive on a loopback address, because the server binds a non-loopback address and has no allowlist, " +
-			"and the Origin check only requires an Origin to match the Host; " +
-			"set " + envAllowedHosts + " and " + envAllowedOrigins + " (or AllowedHosts and AllowedOrigins) to turn the full checks on")
+	hc := newHandlerConfig(slices.Concat(s.serverHandlerOptions(), envOpts, cfg.handlerOpts))
+	hc.bind = listenerHost(ln)
+	if hc.originOnly() {
+		s.logger().Warn("fastmcp: Host is not checked on any connection, and an Origin must match the request's Host, " +
+			"because the server binds a non-loopback address and has no allowlist; " +
+			"set " + envAllowedHosts + " or " + envAllowedOrigins + " (or AllowedHosts and AllowedOrigins), " +
+			"or set " + envProtection + " to auto or true, to check Host by the address each connection arrives on")
 	}
-	h := s.handler(hc)
+	if hc.path == "" {
+		hc.path = path
+	}
+	path = hc.path
+	auth := hc.authSetup()
+	var authRoutes []AuthRoute
+	if auth != nil {
+		authRoutes = auth.routes
+	}
 	srv := &http.Server{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// An exact comparison, because a ServeMux pattern would panic
-			// on a path from the environment that is not a valid pattern.
-			if r.URL.Path != path {
-				http.NotFound(w, r)
-				return
-			}
-			h.ServeHTTP(w, r)
-		}),
+		// Python's checks cover every path, as Python's guard is
+		// middleware around the whole app. The MCP endpoint and the
+		// provider routes other than its public metadata add the spec's
+		// check that an Origin names the Host.
+		Handler: hc.guardedBy(routeTable(hc.providerRoutes(authRoutes), &AuthRoute{Path: path, Handler: hc.guarded(s.endpoint(auth))}), true),
 		// Bounds how long a client may take to send its headers, so a
 		// slow client cannot hold a connection open forever.
 		ReadHeaderTimeout: 10 * time.Second,
