@@ -125,7 +125,12 @@ class EventRegistration:
             data=self._serialize_payload(payload),
             # Generated once here, so every poll and stream sees the same ID.
             event_id=event_id or uuid.uuid4().hex,
-            timestamp=timestamp or datetime.now(UTC),
+            # A naive timestamp is local time, as `datetime.now()` makes it.
+            # Fix its offset now, in the emitter's zone, so it is stored and
+            # sent with one and compares with the aware `maxAgeMs` floor.
+            timestamp=timestamp.astimezone(UTC)
+            if timestamp is not None and timestamp.tzinfo is None
+            else timestamp or datetime.now(UTC),
             meta=meta,
         )
         await self.log.append(self.name, event)
