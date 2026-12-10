@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"iter"
 	"maps"
-	"net/http"
 	"os"
 	"os/exec"
 	"sync/atomic"
@@ -33,25 +32,39 @@ var ErrUnsupportedProtocol = errors.New("unsupported MCP protocol version")
 // A Client is a connection to one MCP server. Its methods are safe to call
 // from more than one goroutine.
 type Client struct {
+	sdk     *mcp.Client
 	session *mcp.ClientSession
 }
 
 // An Option configures a [Client].
-type Option func(*mcp.ClientOptions)
+type Option func(*settings)
+
+// settings is what the options collect before [Connect] builds the SDK
+// client. The SDK's own options cannot hold the roots, extensions, and
+// middleware, which Connect adds to the client after creating it.
+type settings struct {
+	sdk        mcp.ClientOptions
+	roots      []*mcp.Root //nolint:staticcheck // SA1019: see roots.go
+	hasRoots   bool
+	extensions []Extension
+	middleware []mcp.Middleware
+}
 
 // WithElicitation sets the handler that answers a server's requests for
 // input, including the input requests of a tool call, prompt, or resource
 // read. The client advertises the elicitation capability only when this
-// option is given.
+// option is given. The client calls the handler from several goroutines at
+// once when a server sends several input requests, or when calls run in
+// parallel, so a handler that asks a single user must serialize itself.
 func WithElicitation(h func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)) Option {
-	return func(o *mcp.ClientOptions) { o.ElicitationHandler = h }
+	return func(s *settings) { s.sdk.ElicitationHandler = h }
 }
 
 // WithProgress sets the handler for progress notifications. With it, the
 // client sends a progress token with every tool call, prompt, and resource
 // read.
 func WithProgress(h func(context.Context, *mcp.ProgressNotificationClientRequest)) Option {
-	return func(o *mcp.ClientOptions) { o.ProgressNotificationHandler = h }
+	return func(s *settings) { s.sdk.ProgressNotificationHandler = h }
 }
 
 // WithLogging sets the handler for log messages. With it, the client asks
@@ -59,32 +72,40 @@ func WithProgress(h func(context.Context, *mcp.ProgressNotificationClientRequest
 func WithLogging(h func(context.Context, *mcp.LoggingMessageRequest)) Option {
 	// 2026-07-28 deprecates logging, but servers still send log messages
 	// to clients that ask for them.
-	return func(o *mcp.ClientOptions) { o.LoggingMessageHandler = h } //nolint:staticcheck // SA1019: see above
+	return func(s *settings) { s.sdk.LoggingMessageHandler = h } //nolint:staticcheck // SA1019: see above
 }
 
 // Connect connects to the server at target and negotiates protocol version
 // 2026-07-28. The client declares the io.modelcontextprotocol/skills
-// extension, elicitation when [WithElicitation] is given, and any
-// capabilities an option sets in [mcp.ClientOptions].Capabilities. ctx bounds connecting only; the connection lasts until
-// [Client.Close].
+// extension, the capability of each handler option it is given, and the
+// extensions of any [WithExtension]. ctx bounds connecting only; the
+// connection lasts until [Client.Close].
 //
 // When the server negotiates any other version, Connect closes the
 // connection and returns an error that wraps [ErrUnsupportedProtocol].
 func Connect(ctx context.Context, target mcp.Transport, opts ...Option) (*Client, error) {
-	var o mcp.ClientOptions
+	var set settings
 	for _, opt := range opts {
-		opt(&o)
+		opt(&set)
 	}
-	o.Capabilities = capabilities(o.Capabilities)
+	if set.sdk.CreateMessageHandler != nil && set.sdk.CreateMessageWithToolsHandler != nil { //nolint:staticcheck // SA1019: see sampling.go
+		return nil, errors.New("client: set only one of the sampling handlers, CreateMessageHandler and CreateMessageWithToolsHandler")
+	}
+	set.sdk.Capabilities = set.capabilities()
 
-	sdk := mcp.NewClient(&mcp.Implementation{Name: "fastmcp-go", Version: fastmcp.Version()}, &o)
+	sdk := mcp.NewClient(&mcp.Implementation{Name: "fastmcp-go", Version: fastmcp.Version()}, &set.sdk)
 	addSkillMethods(sdk)
-	if o.LoggingMessageHandler != nil { //nolint:staticcheck // SA1019: see WithLogging
+	sdk.AddRoots(set.roots...) //nolint:staticcheck // SA1019: see roots.go
+	for _, e := range set.extensions {
+		e.Register(sdk)
+	}
+	if set.sdk.LoggingMessageHandler != nil { //nolint:staticcheck // SA1019: see WithLogging
 		sdk.AddSendingMiddleware(requestLogs)
 	}
-	if o.ProgressNotificationHandler != nil {
+	if set.sdk.ProgressNotificationHandler != nil {
 		sdk.AddSendingMiddleware(requestProgress())
 	}
+	sdk.AddSendingMiddleware(set.middleware...)
 
 	cs, err := sdk.Connect(ctx, target, &mcp.ClientSessionOptions{ProtocolVersion: protocolVersion})
 	if err != nil {
@@ -96,22 +117,39 @@ func Connect(ctx context.Context, target mcp.Transport, opts ...Option) (*Client
 		err := fmt.Errorf("%w: the server negotiated %s, and this client speaks only %s", ErrUnsupportedProtocol, got, protocolVersion)
 		return nil, errors.Join(err, cs.Close())
 	}
-	return &Client{session: cs}, nil
+	return &Client{sdk: sdk, session: cs}, nil
 }
 
-// capabilities returns the capabilities the client declares: those an
-// option set, or none, plus the skills extension, whose methods every
-// Client can call. The SDK adds elicitation itself when there is a handler
-// for it. It copies caps, so the caller's value is not changed.
-func capabilities(caps *mcp.ClientCapabilities) *mcp.ClientCapabilities {
+// capabilities returns the capabilities the client declares: those
+// [WithCapabilities] set, or none, plus the roots capability when there are
+// roots, the skills extension, whose methods every Client can call, and
+// the extension of each [Extension]. The SDK adds sampling and elicitation
+// itself when there is a handler for them. A handler option never replaces
+// a capability the caller's value sets. It copies the caller's value, so
+// that is not changed.
+func (s *settings) capabilities() *mcp.ClientCapabilities {
 	// Without an explicit value the SDK advertises roots, which this client
-	// does not serve.
+	// does not serve unless it has roots.
 	declared := &mcp.ClientCapabilities{}
-	if caps != nil {
-		*declared = *caps
+	if s.sdk.Capabilities != nil {
+		*declared = *s.sdk.Capabilities
+	}
+	// Handler options fill in only what the caller's capabilities leave
+	// unset. The SDK does the same for sampling and elicitation, except
+	// for sampling's tools, which this fills in.
+	if s.hasRoots && declared.RootsV2 == nil { //nolint:staticcheck // SA1019: see roots.go
+		declared.RootsV2 = &mcp.RootCapabilities{} //nolint:staticcheck // SA1019: see roots.go
+	}
+	if s.sdk.CreateMessageWithToolsHandler != nil && declared.Sampling != nil && declared.Sampling.Tools == nil { //nolint:staticcheck // SA1019: see sampling.go
+		sampling := *declared.Sampling                    //nolint:staticcheck // SA1019: see sampling.go
+		sampling.Tools = &mcp.SamplingToolsCapabilities{} //nolint:staticcheck // SA1019: see sampling.go
+		declared.Sampling = &sampling                     //nolint:staticcheck // SA1019: see sampling.go
 	}
 	declared.Extensions = maps.Clone(declared.Extensions)
 	declared.AddExtension(skills.ExtensionID, nil)
+	for _, e := range s.extensions {
+		declared.AddExtension(e.Identifier(), e.Settings())
+	}
 	return declared
 }
 
@@ -156,26 +194,6 @@ func setMeta(params mcp.Params, key string, value any) {
 	params.SetMeta(m)
 }
 
-// HTTP returns a transport that connects to a Streamable HTTP endpoint,
-// such as "http://127.0.0.1:8000/mcp".
-func HTTP(url string, opts ...HTTPOption) mcp.Transport {
-	t := &mcp.StreamableClientTransport{Endpoint: url}
-	for _, o := range opts {
-		o(t)
-	}
-	return t
-}
-
-// An HTTPOption configures the transport [HTTP] returns.
-type HTTPOption func(*mcp.StreamableClientTransport)
-
-// WithHTTPClient sets the HTTP client that sends requests, for custom
-// headers, TLS settings, or timeouts. The default is
-// [http.DefaultClient].
-func WithHTTPClient(c *http.Client) HTTPOption {
-	return func(t *mcp.StreamableClientTransport) { t.HTTPClient = c }
-}
-
 // Command returns a transport that starts the named program and speaks to
 // it over its standard input and output. The program's standard error goes
 // to this process's standard error, so a server that fails on start can
@@ -195,6 +213,16 @@ func (c *Client) Close() error { return c.session.Close() }
 // ProtocolVersion returns the negotiated protocol version, which is always
 // 2026-07-28.
 func (c *Client) ProtocolVersion() string { return c.session.InitializeResult().ProtocolVersion }
+
+// Instructions returns the instructions the server sent, or "" when it sent
+// none.
+func (c *Client) Instructions() string { return c.session.InitializeResult().Instructions }
+
+// Capabilities returns the capabilities the server declared, such as
+// whether it has tools and which extensions it serves.
+func (c *Client) Capabilities() *mcp.ServerCapabilities {
+	return c.session.InitializeResult().Capabilities
+}
 
 // ServerInfo returns the name and version the server reported.
 func (c *Client) ServerInfo() *mcp.Implementation { return c.session.InitializeResult().ServerInfo }

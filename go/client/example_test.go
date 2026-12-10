@@ -91,8 +91,9 @@ func ExampleWithHTTPClient() {
 }
 
 func ExampleHTTPOption() {
-	// An HTTPOption can set any field of the SDK's transport.
-	noRetries := client.HTTPOption(func(t *mcp.StreamableClientTransport) { t.MaxRetries = -1 })
+	// An HTTPOption is what each of the HTTP options returns. WithTransport
+	// makes one that can set any field of the SDK's transport.
+	noRetries := client.WithTransport(func(t *mcp.StreamableClientTransport) { t.MaxRetries = -1 })
 
 	web := httptest.NewServer(fastmcp.New("notes").Handler())
 
@@ -152,8 +153,10 @@ func ExampleErrUnsupportedProtocol() {
 }
 
 func ExampleOption() {
-	// An Option can set any field of the SDK's client options.
-	withSDKLogger := client.Option(func(o *mcp.ClientOptions) {
+	// An Option is what each of the With options returns.
+	// WithClientOptions makes one that can set any field of the SDK's
+	// client options.
+	withSDKLogger := client.WithClientOptions(func(o *mcp.ClientOptions) {
 		o.Logger = slog.New(slog.DiscardHandler)
 	})
 
@@ -228,4 +231,32 @@ func ExampleClient_Session() {
 		log.Fatal(err)
 	}
 	// Output: Search before you write.
+}
+
+func ExampleClient_Instructions() {
+	s := fastmcp.New("notes", fastmcp.WithInstructions("Search before you create."))
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.Instructions())
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: Search before you create.
+}
+
+func ExampleClient_Capabilities() {
+	ctx := context.Background()
+	c, err := client.Connect(ctx, newCalculator().InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.Capabilities().Tools != nil)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: true
 }

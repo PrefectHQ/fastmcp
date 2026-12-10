@@ -75,9 +75,101 @@ func ExampleHTTP() {
 ```
 
 `client.WithHTTPClient` sets the `*http.Client` that sends the requests,
-which is where custom headers, TLS settings, and timeouts go. Any other field
-of the SDK's `mcp.StreamableClientTransport` can be set with your own
-`client.HTTPOption`, which is a function that receives the transport.
+which is where TLS settings and timeouts go. `client.WithTransport` changes
+any other field of the SDK's `mcp.StreamableClientTransport`, such as
+`MaxRetries` or `DisableStandaloneSSE`.
+
+#### Headers and authentication
+
+`client.WithHeader` sends a header with every request, and
+`client.WithBearerToken` sends `Authorization: Bearer <token>`. They add to
+the requests of the `*http.Client` you give, in either order, and leave that
+client unchanged. They are sent only to the origin of the URL you pass to
+`client.HTTP`, so a redirect to another origin does not carry a token.
+`WithHeader` ignores `Accept`, `Content-Type`, and every `Mcp-` header, which
+the protocol and the SDK set. A gateway in front of the server, in these examples, answers
+401 to a request without the token:
+
+```go
+// newGateway serves s at its root, and answers 401 to a request whose
+// Authorization header is not want.
+func newGateway(s *fastmcp.Server, want string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != want {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		s.Handler().ServeHTTP(w, r)
+	}))
+}
+```
+
+```go
+func ExampleWithBearerToken() {
+	web := newGateway(fastmcp.New("notes"), "Bearer s3cret")
+
+	ctx := context.Background()
+	_, err := client.Connect(ctx, client.HTTP(web.URL))
+	fmt.Println("without a token:", err != nil)
+
+	c, err := client.Connect(ctx, client.HTTP(web.URL, client.WithBearerToken("s3cret")))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("with a token:", c.ServerInfo().Name)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	web.Close()
+	// Output:
+	// without a token: true
+	// with a token: notes
+}
+```
+
+For a server that runs an OAuth flow, `client.WithOAuth` passes an
+`auth.OAuthHandler` from the SDK's `auth` package to the transport. The SDK
+asks the handler for a token on each request, and calls its `Authorize`
+method when the server answers 401 or 403. This package does not open a
+browser or run a flow itself; the handler you pass does. Do not combine it
+with `WithBearerToken`, since both set the `Authorization` header.
+
+```go
+// tokenHandler is an OAuth handler with a token it already holds. A real
+// one, such as the SDK's auth.AuthorizationCodeHandler, runs the OAuth flow
+// when the server answers 401.
+type tokenHandler struct{ token string }
+```
+
+```go
+func (h tokenHandler) TokenSource(context.Context) (oauth2.TokenSource, error) {
+	return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: h.token, TokenType: "Bearer"}), nil
+}
+```
+
+```go
+func (h tokenHandler) Authorize(context.Context, *http.Request, *http.Response) error {
+	return fmt.Errorf("the token %q was refused", h.token)
+}
+```
+
+```go
+func ExampleWithOAuth() {
+	web := newGateway(fastmcp.New("notes"), "Bearer from-oauth")
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, client.HTTP(web.URL, client.WithOAuth(tokenHandler{token: "from-oauth"})))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.ServerInfo().Name)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	web.Close()
+	// Output: notes
+}
+```
 
 ### A program over stdio
 
@@ -375,8 +467,16 @@ give this option; without it, the server does not ask, and the call fails
 with the missing-capability error, code -32021.
 
 Every client also declares the `io.modelcontextprotocol/skills` extension.
-An option of your own that sets `Capabilities` in `mcp.ClientOptions` adds
-to these declarations instead of being replaced by them.
+`client.WithCapabilities` declares capabilities that no handler option
+implies, such as experimental ones. A handler option declares its capability
+only when the value leaves it unset, so a value you pass wins; the one
+addition inside a value is the `tools` of sampling, which `WithSamplingTools`
+fills in. The value you pass is not changed.
+
+The client calls the elicitation, sampling, and roots handlers from several
+goroutines at once when a server sends several input requests together, or
+when calls run in parallel. A handler that prompts a single user must
+serialize itself.
 
 ```go
 type DeleteArgs struct {
@@ -427,6 +527,121 @@ func ExampleWithElicitation() {
 
 A real handler shows `req.Params.Message` and the requested form to a user,
 and returns `"accept"` with the form's values, `"decline"`, or `"cancel"`.
+
+### Sampling
+
+When a tool, prompt, or resource read asks for a model completion, the client
+calls the `client.WithSampling` handler, sends its answer back, and retries
+the call, as it does for elicitation. The handler receives the messages and
+preferences in `req.Params` and returns an `*mcp.CreateMessageResult`. The
+client advertises the sampling capability only when you give this option or
+`client.WithSamplingTools`; the last one given is used. A handler for
+`WithSamplingTools` also receives the tools the server offers the model, and
+may answer with several content blocks. The client does not call a model
+itself; the handler does. Protocol version 2026-07-28 deprecates sampling and
+roots, and the SDK marks their types deprecated; they still work.
+
+```go
+// newSummarizer returns a server whose tool asks the client's model for a
+// one-line summary, using the SDK's input request.
+func newSummarizer() *fastmcp.Server {
+	s := fastmcp.New("summarizer")
+	s.MCP().AddTool(&mcp.Tool{Name: "summarize", InputSchema: &jsonschema.Schema{Type: "object"}}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		answer, ok := req.Params.InputResponses["summary"]
+		if !ok {
+			return &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{"summary": &mcp.CreateMessageParams{
+				MaxTokens: 50,
+				Messages:  []*mcp.SamplingMessage{{Role: "user", Content: &mcp.TextContent{Text: "Summarize the meeting."}}},
+			}}}, nil
+		}
+		// The server decodes every sampling answer as one that may hold
+		// several content blocks, whichever handler produced it.
+		result, ok := answer.(*mcp.CreateMessageWithToolsResult)
+		if !ok {
+			return nil, fmt.Errorf("unexpected sampling answer %T", answer)
+		}
+		return &mcp.CallToolResult{Content: result.Content}, nil
+	})
+	return s
+}
+```
+
+```go
+func ExampleWithSampling() {
+	// The handler stands in for a model. A real client sends
+	// req.Params.Messages to one and returns its answer.
+	model := func(_ context.Context, req *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
+		if text, ok := req.Params.Messages[0].Content.(*mcp.TextContent); ok {
+			fmt.Println("asked:", text.Text)
+		}
+		return &mcp.CreateMessageResult{
+			Model:   "stub",
+			Role:    "assistant",
+			Content: &mcp.TextContent{Text: "Ship it on Friday."},
+		}, nil
+	}
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, newSummarizer().InMemory(), client.WithSampling(model))
+	if err != nil {
+		log.Fatal(err)
+	}
+	got, err := client.CallToolAs[string](ctx, c, "summarize", nil)
+	fmt.Println(got, err)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output:
+	// asked: Summarize the meeting.
+	// Ship it on Friday. <nil>
+}
+```
+
+### Roots
+
+`client.WithRoots` gives the server the directories or other locations the
+client works in. The client advertises the roots capability only when you
+give this option. Protocol version 2026-07-28 has no roots list-changed
+notification, because a server asks for the roots in each request that needs
+them. `c.AddRoots` and `c.RemoveRoots` change the list, and the server sees
+the change the next time it asks.
+
+```go
+// newRootLister returns a server whose tool lists the roots the client
+// offers.
+func newRootLister() *fastmcp.Server {
+	s := fastmcp.New("rootlister")
+	s.MCP().AddTool(&mcp.Tool{Name: "roots", InputSchema: &jsonschema.Schema{Type: "object"}}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		answer, ok := req.Params.InputResponses["roots"].(*mcp.ListRootsResult)
+		if !ok {
+			return &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{"roots": &mcp.ListRootsParams{}}}, nil
+		}
+		var uris []string
+		for _, root := range answer.Roots {
+			uris = append(uris, root.URI)
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.Join(uris, " ")}}}, nil
+	})
+	return s
+}
+```
+
+```go
+func ExampleWithRoots() {
+	ctx := context.Background()
+	c, err := client.Connect(ctx, newRootLister().InMemory(),
+		client.WithRoots(&mcp.Root{URI: "file:///home/me/notes", Name: "notes"}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	got, err := client.CallToolAs[string](ctx, c, "roots", nil)
+	fmt.Println(got, err)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: file:///home/me/notes <nil>
+}
+```
 
 ### Logs and progress
 
@@ -522,6 +737,265 @@ func ExampleWithProgress() {
 In tests, `fastmcptest.Recorder` collects both kinds and waits for them (see
 [Testing](testing.md)).
 
+## Changes and subscriptions
+
+A server that advertises `listChanged` for tools, prompts, or resources
+tells the client when those lists change. `client.WithToolListChanged`,
+`client.WithPromptListChanged`, and `client.WithResourceListChanged` set the
+handlers. The client opens that subscription in the background after
+`Connect` returns, and the server notifies only subscriptions it has
+registered, so a change made in the first moments can be missed. The
+example waits for the server's acknowledgement with a small extension. The
+SDK drops its cached list before it calls the handler, so a list call made
+from the handler sees the change.
+
+```go
+// ackWatcher is an extension that reports each subscription the server
+// acknowledges. A client opens its subscriptions in the background, and the
+// server notifies only the ones it has registered, so a program that must
+// not miss a change waits for the acknowledgement first.
+type ackWatcher struct{ acked chan struct{} }
+```
+
+```go
+func (ackWatcher) Identifier() string { return "example/ack-watcher" }
+```
+
+```go
+func (ackWatcher) Settings() map[string]any { return nil }
+```
+
+```go
+func (w ackWatcher) Register(c *mcp.Client) {
+	c.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "notifications/subscriptions/acknowledged" {
+				select {
+				case w.acked <- struct{}{}:
+				default:
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+}
+```
+
+```go
+// newChangingServer returns an SDK server that tells clients when its
+// tools, prompts, or resources change, and lets them subscribe to
+// resources.
+func newChangingServer() *mcp.Server {
+	return mcp.NewServer(&mcp.Implementation{Name: "changing", Version: "1"}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{
+			Tools:     &mcp.ToolCapabilities{ListChanged: true},
+			Prompts:   &mcp.PromptCapabilities{ListChanged: true},
+			Resources: &mcp.ResourceCapabilities{ListChanged: true, Subscribe: true},
+		},
+		SubscribeHandler:   func(context.Context, *mcp.SubscribeRequest) error { return nil },
+		UnsubscribeHandler: func(context.Context, *mcp.UnsubscribeRequest) error { return nil },
+	})
+}
+```
+
+```go
+// connectChanging connects a client to a new changing server. The returned
+// channel receives once for each subscription the server acknowledges.
+func connectChanging(opts ...client.Option) (*mcp.Server, *client.Client, <-chan struct{}) {
+	acks := ackWatcher{acked: make(chan struct{}, 4)}
+	opts = append(opts, client.WithExtension(acks))
+	s := newChangingServer()
+	serverEnd, clientEnd := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), serverEnd, nil); err != nil {
+		log.Fatal(err)
+	}
+	c, err := client.Connect(context.Background(), clientEnd, opts...)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return s, c, acks.acked
+}
+```
+
+```go
+func ExampleWithToolListChanged() {
+	changed := make(chan struct{})
+	s, c, subscribed := connectChanging(client.WithToolListChanged(func(context.Context, *mcp.ToolListChangedRequest) {
+		changed <- struct{}{}
+	}))
+
+	<-subscribed
+	s.AddTool(&mcp.Tool{Name: "late", InputSchema: &jsonschema.Schema{Type: "object"}},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{}, nil
+		})
+	<-changed
+
+	tools, err := c.ListTools(context.Background())
+	fmt.Println(len(tools), err)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: 1 <nil>
+}
+```
+
+`c.Subscribe` asks for notifications when one resource changes, and
+`client.WithResourceUpdated` sets the handler that receives them.
+`c.Subscribe` returns `client.ErrSubscribeUnsupported` when the server does
+not advertise `resources.subscribe`. `c.Unsubscribe` ends the subscription,
+and closing the client ends all of them. `Subscribe` returns before the server confirms the subscription, with
+the same consequence for a change made at once.
+
+## Complete arguments
+
+`c.Complete` asks the server for completions of one argument of a prompt or
+resource template. It takes a reference to the prompt or template, the
+argument's name and the value typed so far, and the values already chosen for
+the other arguments, which may be nil.
+
+```go
+func ExampleClient_Complete() {
+	s := mcp.NewServer(&mcp.Implementation{Name: "completer", Version: "1"}, &mcp.ServerOptions{
+		CompletionHandler: func(context.Context, *mcp.CompleteRequest) (*mcp.CompleteResult, error) {
+			return &mcp.CompleteResult{Completion: mcp.CompletionResultDetails{
+				Values: []string{"golang", "gopher"},
+			}}, nil
+		},
+	})
+	serverEnd, clientEnd := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), serverEnd, nil); err != nil {
+		log.Fatal(err)
+	}
+	ctx := context.Background()
+	c, err := client.Connect(ctx, clientEnd)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	ref := &mcp.CompleteReference{Type: "ref/prompt", Name: "review"}
+	res, err := c.Complete(ctx, ref, "topic", "go", nil)
+	fmt.Println(res.Completion.Values, err)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: [golang gopher] <nil>
+}
+```
+
+## Instructions and capabilities
+
+`c.Instructions` returns the instructions the server sent, or an empty string.
+`c.Capabilities` returns the capabilities the server declared, including its
+extensions.
+
+```go
+func ExampleClient_Instructions() {
+	s := fastmcp.New("notes", fastmcp.WithInstructions("Search before you create."))
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.Instructions())
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: Search before you create.
+}
+```
+
+## Extensions and middleware
+
+A `client.Extension` is a protocol extension the client opts into, as
+Python FastMCP's `ClientExtension` is. It names itself and the settings the
+client declares in its capabilities, and its `Register` method receives the
+SDK client before connecting, to add custom methods with
+`mcp.AddSendingCustomMethod` or middleware with `AddSendingMiddleware` and
+`AddReceivingMiddleware`. `client.WithExtension` adds one.
+`client.WithMiddleware` adds sending middleware without declaring anything;
+middleware given earlier runs first. Embed `client.BaseExtension` in an
+extension's type to get defaults for everything except `Identifier`, so a
+method added to `Extension` later does not break your type.
+
+```go
+// minimalExtension names itself and takes the defaults for the rest.
+type minimalExtension struct{ client.BaseExtension }
+```
+
+```go
+func (minimalExtension) Identifier() string { return "acme/minimal" }
+```
+
+```go
+func ExampleBaseExtension() {
+	ctx := context.Background()
+	c, err := client.Connect(ctx, fastmcp.New("notes").InMemory(), client.WithExtension(minimalExtension{}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.ServerInfo().Name)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: notes
+}
+```
+
+```go
+// auditExtension declares the extension "acme/audit" and tags every request
+// with the name of the person acting.
+type auditExtension struct{ actor string }
+```
+
+```go
+func (auditExtension) Identifier() string { return "acme/audit" }
+```
+
+```go
+func (auditExtension) Settings() map[string]any { return map[string]any{"level": "full"} }
+```
+
+```go
+func (e auditExtension) Register(c *mcp.Client) {
+	c.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if params := req.GetParams(); params != nil {
+				// Copy the map, because the caller's params may share it.
+				meta := mcp.Meta{"acme/actor": e.actor}
+				maps.Copy(meta, params.GetMeta())
+				params.SetMeta(meta)
+			}
+			return next(ctx, method, req)
+		}
+	})
+}
+```
+
+```go
+func ExampleExtension() {
+	// A tool that reports who the request says is acting.
+	s := fastmcp.New("notes")
+	s.MCP().AddTool(&mcp.Tool{Name: "whoami", InputSchema: &jsonschema.Schema{Type: "object"}}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		actor := fmt.Sprint(req.Params.GetMeta()["acme/actor"])
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: actor}}}, nil
+	})
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory(), client.WithExtension(auditExtension{actor: "ada"}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	got, err := client.CallToolAs[string](ctx, c, "whoami", nil)
+	fmt.Println(got, err)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: ada <nil>
+}
+```
+
 ## Skills
 
 `c.ListSkills`, `c.GetSkill`, and `c.ReadSkill` read the skills a server
@@ -532,14 +1006,15 @@ serves under the `io.modelcontextprotocol/skills` extension. They return
 ## Reach the SDK
 
 `c.Session` returns the SDK's `*mcp.ClientSession`, for any request this
-package does not wrap. A `client.Option` is a function that receives the
-SDK's `*mcp.ClientOptions`, so you can write your own to set a field this
-package has no option for:
+package does not wrap. `client.WithClientOptions` receives the SDK's
+`*mcp.ClientOptions`, so you can set a field this package has no option for:
 
 ```go
 func ExampleOption() {
-	// An Option can set any field of the SDK's client options.
-	withSDKLogger := client.Option(func(o *mcp.ClientOptions) {
+	// An Option is what each of the With options returns.
+	// WithClientOptions makes one that can set any field of the SDK's
+	// client options.
+	withSDKLogger := client.WithClientOptions(func(o *mcp.ClientOptions) {
 		o.Logger = slog.New(slog.DiscardHandler)
 	})
 
