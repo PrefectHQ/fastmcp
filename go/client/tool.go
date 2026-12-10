@@ -4,29 +4,31 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/prefectlabs/fastmcp-go/internal/must"
 )
 
-// A ToolError is returned by [Client.CallTool] and [CallToolAs] when a
+// A ToolCallError is returned by [Client.CallTool] and [CallToolAs] when a
 // tool's result has isError set.
-type ToolError struct {
+type ToolCallError struct {
 	// Tool is the name of the tool that was called.
 	Tool string
-	// Message is the text of the result's first content block, or a
-	// generic message when that block is not text.
+	// Message is the text of every text block of the result, one per line,
+	// or a generic message that names the tool when the result has no text
+	// block.
 	Message string
 	// Result is the whole result.
 	Result *mcp.CallToolResult
 }
 
 // Error returns Message.
-func (e *ToolError) Error() string { return e.Message }
+func (e *ToolCallError) Error() string { return e.Message }
 
 // CallTool calls the named tool with args, which must marshal to a JSON
-// object; nil sends no arguments. It returns a [*ToolError] when the result
+// object; nil sends no arguments. It returns a [*ToolCallError] when the result
 // has isError set. When the server asks for input, the client answers with
 // the [WithElicitation] handler and retries.
 func (c *Client) CallTool(ctx context.Context, name string, args any) (*mcp.CallToolResult, error) {
@@ -35,11 +37,7 @@ func (c *Client) CallTool(ctx context.Context, name string, args any) (*mcp.Call
 		return nil, err
 	}
 	if res.IsError {
-		msg := fmt.Sprintf("tool %q returned an error", name)
-		if text, ok := firstText(res); ok {
-			msg = text
-		}
-		return nil, &ToolError{Tool: name, Message: msg, Result: res}
+		return nil, &ToolCallError{Tool: name, Message: errorMessage(name, res), Result: res}
 	}
 	return res, nil
 }
@@ -75,6 +73,21 @@ func CallToolAs[T any](ctx context.Context, c *Client, name string, args any) (T
 		return out, fmt.Errorf("decoding the result of tool %q: %w", name, err)
 	}
 	return out, nil
+}
+
+// errorMessage joins the text blocks of an error result, one per line. A
+// result with no text block gets a message that names the tool.
+func errorMessage(name string, res *mcp.CallToolResult) string {
+	var lines []string
+	for _, block := range res.Content {
+		if text, ok := block.(*mcp.TextContent); ok {
+			lines = append(lines, text.Text)
+		}
+	}
+	if len(lines) == 0 {
+		return fmt.Sprintf("tool %q returned an error", name)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // firstText returns the text of the result's first content block when that

@@ -62,7 +62,7 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 	if err := tmpl.bind(fields, cfg.exempt); err != nil {
 		panic(fmt.Sprintf("fastmcp: resource template %q: %v", uriTemplate, err))
 	}
-	convert, mimeType := contentsFor[Out](cfg.mimeType)
+	convert, mimeType := contentsFor[Out](uriTemplate, cfg.mimeType)
 
 	registered := &mcp.ResourceTemplate{
 		Name:        uriTemplate,

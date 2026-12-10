@@ -185,10 +185,10 @@ func ExampleWithHandlerOptions() {
 	done := make(chan error, 1)
 	go func() {
 		done <- s.Run(ctx, fastmcp.WithListener(ln),
-			fastmcp.WithHandlerOptions(fastmcp.TrustedOrigins("http://localhost:6274")))
+			fastmcp.WithHandlerOptions(fastmcp.AllowedOrigins("https://app.example.com")))
 	}()
 
-	fmt.Println(originStatus("http://"+ln.Addr().String()+"/mcp", "http://localhost:6274"))
+	fmt.Println(originStatus("http://"+ln.Addr().String()+"/mcp", "https://app.example.com"))
 	stop()
 	fmt.Println(<-done)
 	// Output:

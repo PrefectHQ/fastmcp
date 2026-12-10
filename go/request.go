@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -129,6 +130,16 @@ func (r *request) askFor(requests mcp.InputRequestMap) (mcp.InputRequestMap, str
 			Message: "fastmcp: NeedInput was called with no input requests",
 		}
 	}
+	// A nil request would crash the capability check below, outside the
+	// recovery that protect gives the handler.
+	for _, id := range slices.Sorted(maps.Keys(requests)) {
+		if isNilRequest(requests[id]) {
+			return nil, "", &jsonrpc.Error{
+				Code:    jsonrpc.CodeInternalError,
+				Message: fmt.Sprintf("fastmcp: input request %q is nil", id),
+			}
+		}
+	}
 	if err := r.checkCapabilities(requests); err != nil {
 		return nil, "", err
 	}
@@ -143,6 +154,12 @@ func (r *request) askFor(requests mcp.InputRequestMap) (mcp.InputRequestMap, str
 	return requests, r.server.seal(r.call, answers, values), nil
 }
 
+// isNilRequest reports whether req is nil or a nil pointer inside the
+// interface. Every mcp.InputRequest is a pointer type.
+func isNilRequest(req mcp.InputRequest) bool {
+	return req == nil || reflect.ValueOf(req).IsNil()
+}
+
 // checkCapabilities returns a missing-capability *jsonrpc.Error when a
 // request needs a client capability the client did not declare, because
 // the protocol forbids sending a client a request it cannot answer.
@@ -150,36 +167,73 @@ func (r *request) checkCapabilities(requests mcp.InputRequestMap) error {
 	caps := r.capabilities()
 	// Sorted, so that the error names the same capability every time.
 	for _, id := range slices.Sorted(maps.Keys(requests)) {
-		if name, declared := requiredCapability(caps, requests[id]); !declared {
-			return missingCapability(name)
+		if required, declared := requiredCapability(caps, requests[id]); !declared {
+			return missingCapability(required)
 		}
 	}
 	return nil
 }
 
+// capability is a client capability an input request needs. Its wire form
+// is the requiredCapabilities value that names it, such as
+// {"elicitation": {"url": {}}}.
+type capability struct {
+	// name is the top-level capability, such as "elicitation".
+	name string
+	// mode is the elicitation mode, "form" or "url", or empty for any
+	// other capability and for an elicitation with no mode to name.
+	mode string
+}
+
+func (c capability) String() string {
+	if c.mode == "" {
+		return c.name
+	}
+	return c.name + " " + c.mode
+}
+
 // requiredCapability returns the client capability an input request
 // needs, and whether caps declares it.
-func requiredCapability(caps *mcp.ClientCapabilities, req mcp.InputRequest) (string, bool) {
+func requiredCapability(caps *mcp.ClientCapabilities, req mcp.InputRequest) (capability, bool) {
 	// Sampling and roots are deprecated in 2026-07-28, but a client that
 	// declares them still answers them.
 	switch req.(type) {
 	case *mcp.CreateMessageParams, *mcp.CreateMessageWithToolsParams: //nolint:staticcheck // SA1019: see above
-		return "sampling", caps.Sampling != nil //nolint:staticcheck // SA1019: see above
+		return capability{name: "sampling"}, caps.Sampling != nil //nolint:staticcheck // SA1019: see above
 	case *mcp.ListRootsParams: //nolint:staticcheck // SA1019: see above
-		return "roots", caps.RootsV2 != nil //nolint:staticcheck // SA1019: see above
+		return capability{name: "roots"}, caps.RootsV2 != nil //nolint:staticcheck // SA1019: see above
 	}
 	// mcp.InputRequest has an unexported method, so *mcp.ElicitParams is the
 	// only other type it can hold.
-	return "elicitation", caps.Elicitation != nil
+	p, _ := req.(*mcp.ElicitParams)
+	return elicitationCapability(caps.Elicitation, p)
+}
+
+// elicitationCapability returns the elicitation mode p needs, and whether
+// declared offers it. The spec treats an empty elicitation object as form
+// mode only, and forbids sending a mode the client did not declare.
+func elicitationCapability(declared *mcp.ElicitationCapabilities, p *mcp.ElicitParams) (capability, bool) {
+	urlMode := p.Mode == "url" || p.Mode == "" && p.URL != ""
+	switch {
+	case urlMode:
+		return capability{name: "elicitation", mode: "url"}, declared != nil && declared.URL != nil
+	case declared == nil:
+		return capability{name: "elicitation"}, false
+	}
+	return capability{name: "elicitation", mode: "form"}, declared.Form != nil || declared.URL == nil
 }
 
 // missingCapability returns the protocol's missing-capability error for the
-// named client capability.
-func missingCapability(name string) *jsonrpc.Error {
-	data := map[string]any{"requiredCapabilities": map[string]any{name: map[string]any{}}}
+// capability required.
+func missingCapability(required capability) *jsonrpc.Error {
+	var want any = map[string]any{}
+	if required.mode != "" {
+		want = map[string]any{required.mode: map[string]any{}}
+	}
+	data := map[string]any{"requiredCapabilities": map[string]any{required.name: want}}
 	return &jsonrpc.Error{
 		Code:    mcp.CodeMissingRequiredClientCapabilities,
-		Message: fmt.Sprintf("fastmcp: the request needs the client's %s capability, which the client did not declare", name),
+		Message: fmt.Sprintf("fastmcp: the request needs the client's %s capability, which the client did not declare", required),
 		Data:    must.Value(json.Marshal(data)),
 	}
 }

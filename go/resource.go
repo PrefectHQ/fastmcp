@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -33,7 +34,7 @@ func AddResource[Out any](s *Server, uri string,
 	fn func(context.Context) (Out, error), opts ...ResourceOption,
 ) {
 	cfg := newResourceConfig(opts)
-	convert, mimeType := contentsFor[Out](cfg.mimeType)
+	convert, mimeType := contentsFor[Out](uri, cfg.mimeType)
 	s.register("resource", uri)
 	s.mcp.AddResource(&mcp.Resource{
 		URI:         uri,
@@ -52,8 +53,9 @@ type toContents[Out any] func(v Out, uri, mimeType string) (*mcp.ReadResourceRes
 
 // contentsFor picks the conversion for Out once, at registration,
 // and returns it with the MIME type that clients see: the one from the
-// MIMEType option, or else the default for Out.
-func contentsFor[Out any](mimeType string) (toContents[Out], string) {
+// MIMEType option, or else [MIMETypeApp] for a ui:// URI, or else the
+// default for Out.
+func contentsFor[Out any](uri, mimeType string) (toContents[Out], string) {
 	var zero Out
 	var convert toContents[Out]
 	var fallback string
@@ -90,6 +92,9 @@ func contentsFor[Out any](mimeType string) (toContents[Out], string) {
 	}
 	if mimeType == "" {
 		mimeType = fallback
+		if isAppURI(uri) {
+			mimeType = MIMETypeApp
+		}
 	}
 	return convert, mimeType
 }
@@ -132,4 +137,10 @@ func readResource[Out any](ctx context.Context, s *Server, req *mcp.ReadResource
 		return &mcp.ReadResourceResult{InputRequests: requests, RequestState: state}, nil
 	}
 	return res, nil
+}
+
+// isAppURI reports whether uri is in the ui:// scheme, which names an MCP
+// App resource. Schemes are case-insensitive.
+func isAppURI(uri string) bool {
+	return len(uri) >= len("ui://") && strings.EqualFold(uri[:len("ui://")], "ui://")
 }

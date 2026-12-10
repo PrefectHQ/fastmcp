@@ -98,6 +98,57 @@ func TestResourceServesAnApp(t *testing.T) {
 	}
 }
 
+func TestResourceMIMETypeDefaults(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		uri  string
+		opts []fastmcp.ResourceOption
+		want string
+	}{
+		"ui resource":                       {"ui://notes/chart", nil, "text/html;profile=mcp-app"},
+		"ui scheme in capitals":             {"UI://notes/chart", nil, "text/html;profile=mcp-app"},
+		"ui resource with type":             {"ui://notes/chart", []fastmcp.ResourceOption{fastmcp.MIMEType("text/html")}, "text/html"},
+		"scheme cut short":                  {"ui:", nil, "text/plain"},
+		"other resource":                    {"notes://chart", nil, "text/plain"},
+		"scheme that merely starts with ui": {"uix://notes/chart", nil, "text/plain"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("r")
+			fastmcp.AddResource(s, c.uri, returns("<!doctype html>", nil), c.opts...)
+
+			read := readContents(t, s, c.uri)
+			listed, err := connect(t, s).ListResources(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if read.MIMEType != c.want || listed.Resources[0].MIMEType != c.want {
+				t.Fatalf("read %q, listed %q, want %q", read.MIMEType, listed.Resources[0].MIMEType, c.want)
+			}
+		})
+	}
+}
+
+func TestResourceTemplateServesAnAppByDefault(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("r")
+	fastmcp.AddResourceTemplate(s, "ui://notes/{id}", func(_ context.Context, p noteParams) (string, error) {
+		return "<!doctype html>" + p.ID, nil
+	})
+
+	read := readContents(t, s, "ui://notes/7")
+	listed, err := connect(t, s).ListResourceTemplates(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if read.MIMEType != "text/html;profile=mcp-app" || listed.ResourceTemplates[0].MIMEType != "text/html;profile=mcp-app" {
+		t.Fatalf("read %q, listed %q", read.MIMEType, listed.ResourceTemplates[0].MIMEType)
+	}
+}
+
 func TestResourceResultPassesThrough(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("r")

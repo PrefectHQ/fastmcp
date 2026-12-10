@@ -73,7 +73,7 @@ func TestGreet(t *testing.T) {
 }
 ```
 
-A tool error reaches the client as a `*client.ToolError` (see
+A tool error reaches the client as a `*client.ToolCallError` (see
 [Client](client.md)), so a test of a failure checks the message the client
 sees:
 
@@ -84,7 +84,7 @@ func TestGreetRefusesAnEmptyName(t *testing.T) {
 
 	_, err := c.CallTool(t.Context(), "greet", GreetArgs{})
 
-	var toolErr *client.ToolError
+	var toolErr *client.ToolCallError
 	if !errors.As(err, &toolErr) || toolErr.Message != "name must not be empty" {
 		t.Fatalf("got %v", err)
 	}

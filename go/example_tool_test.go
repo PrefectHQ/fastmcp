@@ -86,6 +86,41 @@ func ExampleAddTool_structured() {
 	// {"notes":[{"id":"1","title":"Hello, world"}],"complete":true}
 }
 
+type RolloutArgs struct {
+	Region string `json:"region" jsonschema:"Where to deploy" mcpheader:"Region"`
+	Image  string `json:"image" jsonschema:"What to deploy"`
+}
+
+func ExampleAddTool_header() {
+	s := fastmcp.New("deployer")
+	fastmcp.AddTool(s, "deploy", func(_ context.Context, a RolloutArgs) (string, error) {
+		return "deployed " + a.Image + " to " + a.Region, nil
+	})
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	tools, err := c.ListTools(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	schema, err := json.Marshal(tools[0].InputSchema)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var parsed struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(schema, &parsed); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(string(parsed.Properties["region"]))
+	_ = c.Close()
+	// Output: {"description":"Where to deploy","type":"string","x-mcp-header":"Region"}
+}
+
 func ExampleAddTool_schema() {
 	s := fastmcp.New("notes")
 	fastmcp.AddTool(s, "search_notes", searchNotes)
@@ -145,7 +180,7 @@ func ExampleAddTool_validation() {
 		log.Fatal(err)
 	}
 	_, err = c.CallTool(ctx, "search_notes", map[string]any{"query": "hi", "sort": "random"})
-	var toolErr *client.ToolError
+	var toolErr *client.ToolCallError
 	fmt.Println(errors.As(err, &toolErr))
 	fmt.Println(toolErr.Message)
 	_ = c.Close()

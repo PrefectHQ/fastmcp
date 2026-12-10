@@ -378,6 +378,16 @@ capability. When a round asks for one the client did not declare, the call
 fails with the missing-capability error, code -32021, which an HTTP client
 receives with status 400 Bad Request.
 
+Elicitation has two modes, and the capability names which the client
+supports. An `elicitation` object with a `form` key declares form mode, one
+with a `url` key declares URL mode, and an empty object declares form mode
+only, as the protocol specifies. A `NeedInput` request that is an
+`*mcp.ElicitParams` with `Mode` set to `"url"` needs `elicitation.url`, and
+one in form mode, which `Elicit` always sends, needs `elicitation.form` or
+an empty object. A client that declared only the other mode gets the
+missing-capability error too, and the error's `data.requiredCapabilities`
+names the mode that was missing, for example `{"elicitation": {"url": {}}}`.
+
 `fastmcp.ClientCapabilities` returns what the client declared with the
 request, so a handler can ask only clients that can answer. This tool asks
 for approval when it can, and takes the safe path when it cannot:

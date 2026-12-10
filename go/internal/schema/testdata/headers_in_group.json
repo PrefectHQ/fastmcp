@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "properties": {
+    "limits": {
+      "type": "object",
+      "properties": {
+        "zone": {
+          "type": "string",
+          "x-mcp-header": "Zone"
+        }
+      },
+      "required": [
+        "zone"
+      ],
+      "additionalProperties": false
+    },
+    "tenant": {
+      "type": "string",
+      "x-mcp-header": "Tenant"
+    }
+  },
+  "required": [
+    "limits",
+    "tenant"
+  ],
+  "additionalProperties": false
+}

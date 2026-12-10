@@ -226,3 +226,59 @@ func TestSetStateIsReadBackOnTheRetry(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestHeadersWithholdCredentialsAndConnectionHeaders(t *testing.T) {
+	t.Parallel()
+	header := http.Header{
+		"Authorization":       {"Bearer secret"},
+		"Cookie":              {"session=1"},
+		"Proxy-Authorization": {"Basic x"},
+		"Proxy-Authenticate":  {"Basic"},
+		"Proxy-Connection":    {"keep-alive"},
+		"Host":                {"example.com"},
+		"Content-Length":      {"2"},
+		"Content-Type":        {"application/json"},
+		"Accept":              {"*/*"},
+		"Connection":          {"close"},
+		"Transfer-Encoding":   {"chunked"},
+		"Upgrade":             {"websocket"},
+		"Te":                  {"trailers"},
+		"Keep-Alive":          {"timeout=5"},
+		"Expect":              {"100-continue"},
+		"Mcp-Session-Id":      {"s"},
+		"X-Tenant":            {"acme"},
+		"Mcp-Method":          {"tools/call"},
+	}
+	ctx := handBuiltContext(t, &mcp.CallToolRequest{
+		Params: &mcp.CallToolParamsRaw{},
+		Extra:  &mcp.RequestExtra{Header: header},
+	})
+
+	got := Headers(ctx)
+	all := AllHeaders(ctx)
+
+	if len(got) != 2 || got.Get("X-Tenant") != "acme" || got.Get("Mcp-Method") != "tools/call" {
+		t.Fatalf("Headers returned %v", got)
+	}
+	if len(all) != len(header) || all.Get("Authorization") != "Bearer secret" {
+		t.Fatalf("AllHeaders returned %v", all)
+	}
+}
+
+func TestHeadersReturnCopies(t *testing.T) {
+	t.Parallel()
+	ctx := handBuiltContext(t, &mcp.CallToolRequest{
+		Params: &mcp.CallToolParamsRaw{},
+		Extra:  &mcp.RequestExtra{Header: http.Header{"X-Tenant": {"acme"}, "Authorization": {"Bearer secret"}}},
+	})
+
+	Headers(ctx).Set("X-Tenant", "changed")
+	AllHeaders(ctx).Set("Authorization", "changed")
+
+	if got := Headers(ctx).Get("X-Tenant"); got != "acme" {
+		t.Fatalf("Headers: got %q", got)
+	}
+	if got := AllHeaders(ctx).Get("Authorization"); got != "Bearer secret" {
+		t.Fatalf("AllHeaders: got %q", got)
+	}
+}

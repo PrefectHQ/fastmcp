@@ -7,6 +7,12 @@
 //   - `default:"..."` is the property's default value. A property with a
 //     default is optional, because [Schema.Apply] fills it in.
 //   - `enum:"a,b"` lists the allowed values, separated by commas.
+//   - `mcpheader:"Region"` sets the property's x-mcp-header, so Streamable
+//     HTTP clients send its value in an Mcp-Param-Region header and the
+//     server checks that the header matches the argument. The property
+//     must be a string, integer, or boolean, the name must be an HTTP
+//     field-name token that no other property repeats (compared without
+//     case), and the property cannot be inside an array item or map value.
 //
 // A tag value on a property whose schema type is "string" is taken as the
 // string itself. Any other tag value is parsed as JSON, so `default:"10"` on
@@ -34,7 +40,7 @@ func For[T any]() (*Schema, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := applyTags(reflect.TypeFor[T](), s, false); err != nil {
+	if err := applyTags(reflect.TypeFor[T](), s, false, map[string]string{}); err != nil {
 		return nil, err
 	}
 	return resolve(s)

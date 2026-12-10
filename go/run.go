@@ -81,6 +81,12 @@ func WithHandlerOptions(opts ...HandlerOption) RunOption {
 //   - FASTMCP_HOST and FASTMCP_PORT give the address, by default
 //     127.0.0.1 and 8000.
 //   - FASTMCP_STREAMABLE_HTTP_PATH gives the MCP endpoint, by default /mcp.
+//   - FASTMCP_HTTP_ALLOWED_HOSTS and FASTMCP_HTTP_ALLOWED_ORIGINS are JSON
+//     arrays of strings that [AllowedHosts] and [AllowedOrigins] replace.
+//   - FASTMCP_HTTP_HOST_ORIGIN_PROTECTION is true, false, or auto, and
+//     [HostOriginProtection] replaces it. Auto is the default; see
+//     [Server.Handler] for what it checks. Run logs a warning when a
+//     non-loopback bind with no list leaves the Host check off.
 //
 // The options [HTTP], [WithListener], and [WithIO] override the transport
 // and address from the environment. Over HTTP, Run serves [Server.Handler]
@@ -105,6 +111,15 @@ func (s *Server) Run(ctx context.Context, opts ...RunOption) error {
 	return fmt.Errorf(`fastmcp: FASTMCP_TRANSPORT is %q; want "stdio", "http", or "streamable-http"`, cfg.transport)
 }
 
+// listenerHost returns the host ln listens on.
+func listenerHost(ln net.Listener) string {
+	host, _, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		return ln.Addr().String()
+	}
+	return host
+}
+
 func (s *Server) runStdio(ctx context.Context, cfg runConfig) error {
 	err := s.MCP().Run(ctx, newStdioCalls().transport(cfg.reader, cfg.writer))
 	s.waitForHandlers()
@@ -117,15 +132,29 @@ func (s *Server) runStdio(ctx context.Context, cfg runConfig) error {
 }
 
 func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error {
+	// Read the settings before listening, so a bad one leaves no listener
+	// open. A listener passed to WithListener is closed either way.
+	envOpts, err := s.handlerSettings()
+	if err != nil {
+		if cfg.listener != nil {
+			_ = cfg.listener.Close()
+		}
+		return err
+	}
 	ln := cfg.listener
 	if ln == nil {
-		var err error
 		ln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.addr)
 		if err != nil {
 			return fmt.Errorf("fastmcp: %w", err)
 		}
 	}
-	h := s.Handler(cfg.handlerOpts...)
+	hc := newHandlerConfig(append(envOpts, cfg.handlerOpts...))
+	if hc.protection == protectionDefault && hc.hosts == nil && hc.origins == nil && !isLoopback(listenerHost(ln)) {
+		s.logger().Warn("fastmcp: the Host check is off for connections that do not arrive on a loopback address, because the server binds a non-loopback address and has no allowlist, " +
+			"and the Origin check only requires an Origin to match the Host; " +
+			"set " + envAllowedHosts + " and " + envAllowedOrigins + " (or AllowedHosts and AllowedOrigins) to turn the full checks on")
+	}
+	h := s.handler(hc)
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// An exact comparison, because a ServeMux pattern would panic
@@ -143,25 +172,25 @@ func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error 
 
 	served := make(chan error, 1)
 	go func() {
-		err := srv.Serve(ln)
+		serveErr := srv.Serve(ln)
 		// Serve returns ErrServerClosed once Shutdown starts, which is
 		// how Run stops it, not a failure.
-		if errors.Is(err, http.ErrServerClosed) {
-			err = nil
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
 		}
-		served <- err
+		served <- serveErr
 	}()
 	s.logger().Info("fastmcp: serving MCP over HTTP", "url", "http://"+ln.Addr().String()+path)
 
 	select {
-	case err := <-served:
-		return fmt.Errorf("fastmcp: serving HTTP: %w", err)
+	case serveErr := <-served:
+		return fmt.Errorf("fastmcp: serving HTTP: %w", serveErr)
 	case <-ctx.Done():
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.shutdownTimeout)
 	defer cancel()
-	err := srv.Shutdown(shutdownCtx)
+	err = srv.Shutdown(shutdownCtx)
 	// Shutdown waits for requests in progress but does not end them, so
 	// Close cuts off the connections of any still running at the timeout.
 	_ = srv.Close()

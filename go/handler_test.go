@@ -2,6 +2,7 @@ package fastmcp_test
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -108,17 +109,20 @@ func postStatus(t *testing.T, client *http.Client, url string, header http.Heade
 	return resp.StatusCode
 }
 
-// inspector is what a browser sends for the MCP Inspector served from
-// another localhost port.
-var inspector = http.Header{"Origin": {"http://localhost:6274"}, "Sec-Fetch-Site": {"same-site"}}
+// passed is the status the SDK gives a request that cleared the Host and
+// Origin checks, for the Content-Type these tests leave out.
+const passed = http.StatusUnsupportedMediaType
 
-func TestHandlerAcceptsTrustedOrigin(t *testing.T) {
+// app is what a browser sends for a page served from another origin.
+var app = http.Header{"Origin": {"https://app.example.com"}}
+
+func TestHandlerAcceptsAllowedOrigin(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("web", withTestStateKey())
-	web := httptest.NewServer(s.Handler(fastmcp.TrustedOrigins("http://localhost:6274")))
+	web := httptest.NewServer(s.Handler(fastmcp.AllowedOrigins("https://app.example.com")))
 	t.Cleanup(web.Close)
 
-	got := postStatus(t, web.Client(), web.URL, inspector)
+	got := postStatus(t, web.Client(), web.URL, app)
 
 	// The request passed the origin check; the SDK refuses it for its
 	// missing MCP headers.
@@ -127,60 +131,148 @@ func TestHandlerAcceptsTrustedOrigin(t *testing.T) {
 	}
 }
 
-func TestRunAcceptsTrustedOrigin(t *testing.T) {
+func TestRunAcceptsAllowedOrigin(t *testing.T) {
 	t.Parallel()
 	logs := newLogRecorder()
 	s := fastmcp.New("web", withTestStateKey(), logs.logger())
 	ln := listen(t)
 	done := runInBackground(t.Context(), s, fastmcp.WithListener(ln),
-		fastmcp.WithHandlerOptions(fastmcp.TrustedOrigins("http://localhost:6274")))
+		fastmcp.WithHandlerOptions(fastmcp.AllowedOrigins("https://app.example.com")))
 
-	got := postStatus(t, http.DefaultClient, logs.servingURL(t, done), inspector)
+	got := postStatus(t, http.DefaultClient, logs.servingURL(t, done), app)
 
 	if got == http.StatusForbidden {
 		t.Fatalf("status %d", got)
 	}
 }
 
-func TestTrustedOriginsPanicsOnAnInvalidOrigin(t *testing.T) {
+// postStatusFor is postStatus with the Host header set to host.
+func postStatusFor(t *testing.T, client *http.Client, url, host string, header http.Header) int {
+	t.Helper()
+	body := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header = header
+	req.Host = host
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestHandlerChecksHostAndOrigin(t *testing.T) {
 	t.Parallel()
-	s := fastmcp.New("web", withTestStateKey())
+	cases := map[string]struct {
+		opts   []fastmcp.HandlerOption
+		host   string
+		header http.Header
+		want   int
+	}{
+		"loopback name":          {nil, "localhost:8000", nil, passed},
+		"other host":             {nil, "evil.example", nil, http.StatusMisdirectedRequest},
+		"cross-origin page":      {nil, "localhost", app, http.StatusForbidden},
+		"loopback page":          {nil, "localhost", http.Header{"Origin": {"http://localhost:3000"}}, passed},
+		"listed host":            {[]fastmcp.HandlerOption{fastmcp.AllowedHosts("mcp.example.com")}, "mcp.example.com:443", nil, passed},
+		"wildcard host":          {[]fastmcp.HandlerOption{fastmcp.AllowedHosts("*.example.com")}, "a.example.com", nil, passed},
+		"unlisted host":          {[]fastmcp.HandlerOption{fastmcp.AllowedHosts("mcp.example.com")}, "evil.example", nil, http.StatusMisdirectedRequest},
+		"empty host list":        {[]fastmcp.HandlerOption{fastmcp.AllowedHosts()}, "evil.example", nil, http.StatusMisdirectedRequest},
+		"protection off":         {[]fastmcp.HandlerOption{fastmcp.HostOriginProtection(false)}, "evil.example", app, passed},
+		"protection on":          {[]fastmcp.HandlerOption{fastmcp.HostOriginProtection(true)}, "evil.example", nil, http.StatusMisdirectedRequest},
+		"origin in host list":    {[]fastmcp.HandlerOption{fastmcp.AllowedHosts("mcp.example.com")}, "mcp.example.com", http.Header{"Origin": {"http://mcp.example.com"}}, passed},
+		"origin pattern":         {[]fastmcp.HandlerOption{fastmcp.AllowedOrigins("https://*.example.com")}, "localhost", app, passed},
+		"origin not in patterns": {[]fastmcp.HandlerOption{fastmcp.AllowedOrigins("https://other.example.com")}, "localhost", app, http.StatusForbidden},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			web := httptest.NewServer(fastmcp.New("web", withTestStateKey()).Handler(c.opts...))
+			t.Cleanup(web.Close)
+			header := http.Header{}
+			for k, v := range c.header {
+				header[k] = v
+			}
 
-	got := recovered(func() { s.Handler(fastmcp.TrustedOrigins("localhost:6274/path")) })
+			got := postStatusFor(t, web.Client(), web.URL, c.host, header)
 
-	if got != `fastmcp: trusted origin "localhost:6274/path": invalid origin "localhost:6274/path": host is required` {
-		t.Fatalf("got %v", got)
+			if got != c.want {
+				t.Fatalf("status %d, want %d", got, c.want)
+			}
+		})
 	}
 }
 
-func TestHandlerRefusesCrossOriginPost(t *testing.T) {
+func TestHandlerRefusalBodiesFollowPython(t *testing.T) {
 	t.Parallel()
-	cases := map[string]http.Header{
-		"fetch metadata": {"Sec-Fetch-Site": {"cross-site"}},
-		"origin":         {"Origin": {"https://attacker.example"}},
-	}
 	web := httptest.NewServer(fastmcp.New("web", withTestStateKey()).Handler())
 	t.Cleanup(web.Close)
-	for name, header := range cases {
+	cases := map[string]struct {
+		host   string
+		header http.Header
+		want   string
+	}{
+		"host":   {"evil.example", http.Header{}, "Misdirected Request"},
+		"origin": {"localhost", http.Header{"Origin": {"https://evil.example"}}, "Forbidden Origin"},
+	}
+	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			body := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, web.URL, body)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, web.URL, strings.NewReader(`{}`))
 			if err != nil {
 				t.Fatal(err)
 			}
-			req.Header = header
+			req.Host = c.host
+			req.Header = c.header
 
-			resp, err := web.Client().Do(req)
+			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
-			_ = resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
+			body, _ := io.ReadAll(resp.Body)
 
-			if resp.StatusCode != http.StatusForbidden {
-				t.Fatalf("status %d", resp.StatusCode)
+			if string(body) != c.want {
+				t.Fatalf("body %q, want %q", body, c.want)
 			}
 		})
+	}
+}
+
+func TestHandlerOnATLSServerComparesOriginsWithHTTPS(t *testing.T) {
+	t.Parallel()
+	cases := map[string]int{
+		"https://mcp.example.com": passed,
+		"http://mcp.example.com":  http.StatusForbidden,
+	}
+	for origin, want := range cases {
+		t.Run(origin, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("web", withTestStateKey())
+			web := httptest.NewTLSServer(s.Handler(fastmcp.AllowedHosts("mcp.example.com")))
+			t.Cleanup(web.Close)
+
+			got := postStatusFor(t, web.Client(), web.URL, "mcp.example.com", http.Header{"Origin": {origin}})
+
+			if got != want {
+				t.Fatalf("status %d, want %d", got, want)
+			}
+		})
+	}
+}
+
+func TestHandlerWithoutConnectionAddressChecksNothing(t *testing.T) {
+	t.Parallel()
+	h := fastmcp.New("web", withTestStateKey()).Handler()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://evil.example/", strings.NewReader(`{}`))
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, req)
+
+	if rec.Code == http.StatusMisdirectedRequest {
+		t.Fatalf("status %d", rec.Code)
 	}
 }
 

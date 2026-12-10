@@ -80,7 +80,7 @@ func ExampleClient_CallToolRaw() {
 	// Output: true <nil>
 }
 
-func ExampleToolError() {
+func ExampleToolCallError() {
 	ctx := context.Background()
 	c, err := client.Connect(ctx, newCalculator().InMemory())
 	if err != nil {
@@ -88,7 +88,7 @@ func ExampleToolError() {
 	}
 
 	_, err = c.CallTool(ctx, "divide", DivideArgs{A: 7, B: 0})
-	var toolErr *client.ToolError
+	var toolErr *client.ToolCallError
 	if errors.As(err, &toolErr) {
 		fmt.Println(toolErr.Tool, "failed:", toolErr.Message)
 	}
@@ -98,7 +98,7 @@ func ExampleToolError() {
 	// Output: divide failed: cannot divide 7 by zero
 }
 
-func ExampleToolError_Error() {
+func ExampleToolCallError_Error() {
 	ctx := context.Background()
 	c, err := client.Connect(ctx, newCalculator().InMemory())
 	if err != nil {

@@ -21,7 +21,9 @@ An app has two parts:
 
 1. A resource that holds the page. Its URI uses the `ui://` scheme, and its
    MIME type is `fastmcp.MIMETypeApp`, which is
-   `text/html;profile=mcp-app`.
+   `text/html;profile=mcp-app`. A resource or template at a `ui://` URI
+   has that MIME type unless you set another with `fastmcp.MIMEType`, so
+   the examples here can leave it out.
 2. A tool registered with `fastmcp.UI`, which names that resource. `UI`
    sets `_meta.ui.resourceUri` on the tool, which is where a host looks for
    the page.

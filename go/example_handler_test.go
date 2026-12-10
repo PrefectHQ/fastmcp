@@ -85,14 +85,13 @@ func ExampleServer_Handler_olderClientHeader() {
 }
 
 // originStatus posts to url as a browser page served from origin would,
-// and reports whether the cross-origin check let the request through.
+// and reports whether the Origin check let the request through.
 func originStatus(url, origin string) string {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, strings.NewReader(`{}`))
 	if err != nil {
 		panic(err)
 	}
 	req.Header.Set("Origin", origin)
-	req.Header.Set("Sec-Fetch-Site", "same-site")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		panic(err)
@@ -104,29 +103,70 @@ func originStatus(url, origin string) string {
 	return "allowed"
 }
 
-func ExampleTrustedOrigins() {
+func ExampleAllowedOrigins() {
 	s := fastmcp.New("notes")
-	web := httptest.NewServer(s.Handler(fastmcp.TrustedOrigins("http://localhost:6274")))
+	web := httptest.NewServer(s.Handler(fastmcp.AllowedOrigins("https://app.example.com")))
 	defer web.Close()
 
-	fmt.Println("MCP Inspector:", originStatus(web.URL, "http://localhost:6274"))
-	fmt.Println("another page:", originStatus(web.URL, "http://localhost:3000"))
+	fmt.Println("app:", originStatus(web.URL, "https://app.example.com"))
+	fmt.Println("another page:", originStatus(web.URL, "https://other.example.com"))
 	// Output:
-	// MCP Inspector: allowed
+	// app: allowed
 	// another page: refused
+}
+
+// hostStatus posts to url with the Host header set to host, and reports
+// whether the Host check let the request through.
+func hostStatus(url, host string) string {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, strings.NewReader(`{}`))
+	if err != nil {
+		panic(err)
+	}
+	req.Host = host
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusMisdirectedRequest {
+		return "refused"
+	}
+	return "allowed"
+}
+
+func ExampleAllowedHosts() {
+	s := fastmcp.New("notes")
+	web := httptest.NewServer(s.Handler(fastmcp.AllowedHosts("*.example.com")))
+	defer web.Close()
+
+	fmt.Println("mcp.example.com:", hostStatus(web.URL, "mcp.example.com"))
+	fmt.Println("example.org:", hostStatus(web.URL, "example.org"))
+	// Output:
+	// mcp.example.com: allowed
+	// example.org: refused
+}
+
+func ExampleHostOriginProtection() {
+	s := fastmcp.New("notes")
+	// Only do this behind a proxy that checks Host and Origin itself.
+	web := httptest.NewServer(s.Handler(fastmcp.HostOriginProtection(false)))
+	defer web.Close()
+
+	fmt.Println("any host:", hostStatus(web.URL, "mcp.example.com"))
+	// Output: any host: allowed
 }
 
 func ExampleHandlerOption() {
 	// One option value can configure several handlers.
-	inspector := fastmcp.TrustedOrigins("http://localhost:6274")
+	app := fastmcp.AllowedOrigins("https://app.example.com")
 	mux := http.NewServeMux()
-	mux.Handle("/notes/mcp", fastmcp.New("notes").Handler(inspector))
-	mux.Handle("/tasks/mcp", fastmcp.New("tasks").Handler(inspector))
+	mux.Handle("/notes/mcp", fastmcp.New("notes").Handler(app))
+	mux.Handle("/tasks/mcp", fastmcp.New("tasks").Handler(app))
 	web := httptest.NewServer(mux)
 	defer web.Close()
 
-	fmt.Println("notes:", originStatus(web.URL+"/notes/mcp", "http://localhost:6274"))
-	fmt.Println("tasks:", originStatus(web.URL+"/tasks/mcp", "http://localhost:6274"))
+	fmt.Println("notes:", originStatus(web.URL+"/notes/mcp", "https://app.example.com"))
+	fmt.Println("tasks:", originStatus(web.URL+"/tasks/mcp", "https://app.example.com"))
 	// Output:
 	// notes: allowed
 	// tasks: allowed

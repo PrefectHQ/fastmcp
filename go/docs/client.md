@@ -202,11 +202,13 @@ func ExampleCallToolAs() {
 and structured content.
 
 When a tool fails, its result has `isError` set. `CallTool` and `CallToolAs`
-turn that result into a `*client.ToolError`, whose `Message` is the text of
-the first content block and whose `Result` is the whole result:
+turn that result into a `*client.ToolCallError`, whose `Message` is the text of
+every text block, one per line, and whose `Result` is the whole result. `Tool`
+is the tool's name. When the result has no text block, `Message` says that the
+tool returned an error:
 
 ```go
-func ExampleToolError() {
+func ExampleToolCallError() {
 	ctx := context.Background()
 	c, err := client.Connect(ctx, newCalculator().InMemory())
 	if err != nil {
@@ -214,7 +216,7 @@ func ExampleToolError() {
 	}
 
 	_, err = c.CallTool(ctx, "divide", DivideArgs{A: 7, B: 0})
-	var toolErr *client.ToolError
+	var toolErr *client.ToolCallError
 	if errors.As(err, &toolErr) {
 		fmt.Println(toolErr.Tool, "failed:", toolErr.Message)
 	}
@@ -246,7 +248,7 @@ func ExampleClient_CallToolRaw() {
 ```
 
 Arguments that do not match the tool's input schema also come back as a
-`*client.ToolError`, whose message is the validator's. Any other error means
+`*client.ToolCallError`, whose message is the validator's. Any other error means
 the call itself failed: the connection broke, or no tool has that name.
 
 ## List, read, and render

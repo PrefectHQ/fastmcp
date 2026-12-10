@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -302,5 +303,25 @@ func TestPromptsReturnWhatTheSuiteExpects(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestServerServesASkillWithASubdirectoryFile(t *testing.T) {
+	t.Parallel()
+	c := fastmcptest.Connect(t, conformance.New())
+
+	entries, err := c.ListSkills(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill, err := c.ReadSkill(t.Context(), "skill://conformance-demo/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files := slices.Collect(maps.Keys(maps.Collect(skill.Files())))
+	slices.Sort(files)
+	if len(entries) != 1 || !slices.Equal(files, []string{"SKILL.md", "references/notes.md"}) {
+		t.Fatalf("entries %+v, files %v", entries, files)
 	}
 }

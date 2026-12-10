@@ -24,7 +24,10 @@ reference, with an example for each exported name.
 `fastmcp.AddTool` builds the input schema from the fields of the handler's
 argument struct. The `json` tag names a property, and `omitempty` makes it
 optional. The `jsonschema` tag is the description, `enum` lists the allowed
-values, and `default` gives a default and makes the property optional:
+values, `default` gives a default and makes the property optional, and
+`mcpheader:"Region"` also sends the property in an `Mcp-Param-Region` HTTP
+header that the server checks (string, integer, or boolean properties
+only):
 
 ```go
 type ConvertArgs struct {
@@ -48,6 +51,15 @@ are refused, and arguments are validated before the handler runs.
 Registration panics when a type cannot become a schema, so a bad tag fails
 at startup, not on the first call.
 
+## Request headers
+
+`fastmcp.Headers(ctx)` returns a copy of the request's HTTP headers without
+`Authorization`, `Cookie`, `Proxy-Authorization`, and the other credential,
+hop-by-hop, and connection headers, so a handler can forward it. Use
+`fastmcp.AllHeaders(ctx)` when the handler must read a credential. A
+resource or template at a `ui://` URI is served as
+`text/html;profile=mcp-app` unless `fastmcp.MIMEType` says otherwise.
+
 ## Errors
 
 An error a tool handler returns becomes a result with `isError: true`, and
@@ -70,7 +82,9 @@ returns the answer when the client calls again; the handler runs from the
 top each round, and `fastmcp.SetState` carries values between rounds. The
 server refuses to ask a client for input it did not declare a capability
 for, with error -32021; check `fastmcp.ClientCapabilities(ctx)` before
-asking when the tool can do without the answer.
+asking when the tool can do without the answer. A URL-mode request needs
+`elicitation.url`, and a form-mode request needs `elicitation.form` or an
+empty `elicitation` object.
 `client.Connect` returns an error that wraps `client.ErrUnsupportedProtocol`
 for a server that does not speak 2026-07-28. Read `docs/protocol.md` before
 relying on server-to-client requests.
@@ -88,7 +102,7 @@ func TestSearchNotesRejectsEmptyQuery(t *testing.T) {
 
 	_, err := c.CallTool(t.Context(), "search_notes", map[string]any{"query": ""})
 
-	var toolErr *client.ToolError
+	var toolErr *client.ToolCallError
 	if !errors.As(err, &toolErr) || toolErr.Message != "query must not be empty" {
 		t.Fatalf("got %v", err)
 	}
@@ -114,8 +128,15 @@ not return while a handler still runs. Pass it a context from
 runtime's SIGTERM shuts the server down cleanly too. Give every replica the same random
 secret of at least 32 bytes with `FASTMCP_REQUEST_STATE_KEY` or
 `fastmcp.WithStateKey`; an empty secret given to `WithStateKey` panics.
-HTTP refuses cross-origin browser requests unless
-`fastmcp.TrustedOrigins` names the origin. To call a server by hand, run
+HTTP checks the `Host` and `Origin` headers as Python FastMCP does, per
+connection address, and also requires an `Origin` to match the `Host` when
+no origins are listed, as the spec says. Behind a TLS-terminating proxy,
+list your own https origin. Add to what
+is allowed with `fastmcp.AllowedHosts`, `fastmcp.AllowedOrigins` (both take
+`*` patterns), and `fastmcp.HostOriginProtection`, passed through
+`fastmcp.WithHandlerOptions`, or with the `FASTMCP_HTTP_ALLOWED_HOSTS` and
+`FASTMCP_HTTP_ALLOWED_ORIGINS` JSON arrays and
+`FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` (`true`, `false`, `auto`). To call a server by hand, run
 `uvx fastmcp list <url>` (Python FastMCP 4.2.8 or later); the MCP Inspector
 2.18.0 speaks only 2025 revisions, and the server refuses it. Read
 `docs/running.md`.

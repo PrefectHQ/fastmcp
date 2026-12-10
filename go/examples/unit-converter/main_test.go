@@ -41,7 +41,7 @@ func TestConvertLengthRefusesAnUnknownUnit(t *testing.T) {
 
 	_, err := c.CallTool(t.Context(), "convert_length", map[string]any{"value": 1, "from": "furlong", "to": "m"})
 
-	if toolErr := (*client.ToolError)(nil); !errors.As(err, &toolErr) {
+	if toolErr := (*client.ToolCallError)(nil); !errors.As(err, &toolErr) {
 		t.Fatalf("got %v, want a tool error", err)
 	}
 }
