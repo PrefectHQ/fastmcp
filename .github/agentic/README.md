@@ -12,8 +12,8 @@ project (Prefect is not a FastMCP dependency). Cloud workers fetch an immutable
 | `cloud-pr-review` | each new head of a ready maintainer PR | yes | a comment-only review naming the head it judged |
 | `cloud-triage-follow-through` | hourly | no | nothing; it restarts intake and reviews that were dropped |
 | `cloud-triage-health` | hourly | no | nothing; Slack on weekdays |
-| `cloud-triage-digest` | 8am Chicago, plus a check every three hours | yes | nothing; Slack |
-| `cloud-triage-audit` | 7am Chicago | yes | nothing; Slack |
+| digest plan (`fastmcp-stack-digest`) | 8am Chicago, plus a check every three hours | yes | nothing; Slack |
+| audit plan (`fastmcp-stack-audit`) | 7am Chicago | yes | nothing; Slack |
 | `cloud-triage-sweep` | Mondays, and daily for closes | no | closes items a maintainer labeled `sweep:close` |
 | `cloud-triage-memory-sync` | every 30 minutes | no | nothing; the search index |
 
@@ -69,11 +69,11 @@ in Slack every Monday and labels nothing. A maintainer adds `sweep:close` to the
 should go; a daily run closes them once the label has been on for 48 hours with no comment from
 a person.
 
-`cloud-triage-audit` (`flows/agentic_audit.py`) looks for triage's own mistakes every morning
+The audit plan (`flows/agentic_audit.py`) looks for triage's own mistakes every morning
 before the digest. It gathers the closing-clock labels and closures automation applied in the
 last day, every automated write a person undid since, and every open item whose clock is still
 running, and the `audit` agent judges each against the issue itself. Its report goes to Slack;
-it writes nothing to GitHub. The plan comes from `fastmcp_triage_config.audit`.
+it writes nothing to GitHub.
 
 `cloud-triage-health` (`flows/agentic_health.py`, hourly, no model) checks that nothing has
 silently stopped or dropped out of view: every scheduled job ran, no triage run failed or ended
@@ -135,6 +135,20 @@ Role instructions come from `workflows/stack-skills.json` and are loaded at the
 item's base revision by `scripts/load_fastmcp_skills.sh`. Agent roles get no
 GitHub write credential.
 
+### Scheduled plans with code nodes
+
+The digest and the audit are execution plans with no deployment behind them: a
+`gather` code node collects the state, the agent node decides what to say, and a
+`deliver` code node posts it. A code node runs one function from this directory
+(`gather_context`, `deliver`) in Prefect's sandbox, downloading the directory at
+the deployed commit first, so the logic stays here and is tested like the flows.
+`flows/agentic_code_nodes.py` builds the plans into `plans/*.json`, with their
+schedules. Code nodes get no workspace credentials of their own; they run with the
+`fastmcp-triage-code-nodes` service account's key from the
+`fastmcp-triage-prefect-api-key` Secret block. Each deploy publishes these plans
+with the deployed commit filled in and activates them, and a schedule always runs
+the version active when it fires, so there is nothing to repin.
+
 ## Local checks
 
 From this directory (needs `git`, `gh` and `jq`, no Cloud credentials):
@@ -194,7 +208,8 @@ bash scripts/agentic_stack.sh deploy
 ```
 
 `deploy` validates the role plans, waits for no triage runs to be scheduled or in
-flight, registers the deployments from `prefect.yaml`, and immediately repins
+flight, registers the deployments from `prefect.yaml`, publishes the scheduled
+plans in `plans/` (`code-plans` does only that), and immediately repins
 `source_sha` in both triage automations. Flows refuse to run when their deployment
 version differs from the pinned `source_sha`, so those two steps stay back to back.
 It is a no-op when the commit is already live.
