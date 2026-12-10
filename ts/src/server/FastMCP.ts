@@ -2,7 +2,7 @@ import type { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/no
 import { hostHeaderValidation, originValidation } from "@modelcontextprotocol/node";
 import type { OAuthServerProvider } from "@modelcontextprotocol/server-legacy/auth";
 import { ProtocolError, ProtocolErrorCode, ResourceNotFoundError, Server, createMcpHandler, legacyStatelessFallback, isLegacyRequest, isJsonContentType, createRequestStateCodec, localhostAllowedHostnames, localhostAllowedOrigins, getOAuthProtectedResourceMetadataUrl, assertCompleteRequestPrompt, assertCompleteRequestResourceTemplate } from "@modelcontextprotocol/server";
-import type { Transport, AuthInfo, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus } from "@modelcontextprotocol/server";
+import type { Transport, AuthInfo, Icon, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus } from "@modelcontextprotocol/server";
 
 // Not exported by @modelcontextprotocol/server (CacheableResultMethod is internal-only);
 // mirrors its CACHEABLE_RESULT_METHODS literal union (SEP-2549 cacheable operations).
@@ -83,6 +83,21 @@ export interface OAuthConfig {
 export interface FastMCPOptions {
   name: string
   version?: string
+  /**
+   * Human-readable display name for clients and directories, such as
+   * "Weather Service" for a server named `weather`. Clients fall back to
+   * `name` when unset.
+   */
+  title?: string
+  /** Short description of what the server helps an agent do. */
+  description?: string
+  /** Public website or documentation page for the server. */
+  websiteUrl?: string
+  /**
+   * Icons clients can show for the server. A vector icon, or a raster icon of
+   * at least 128px, renders well at every size.
+   */
+  icons?: Icon[]
   /**
    * Guidance for clients on how to use this server, such as which tools to
    * call first. Clients may add it to the model's context. Served on the
@@ -479,6 +494,10 @@ async function runAuthCheck(check: AuthCheck, token: AccessToken | undefined): P
 export class FastMCP {
   readonly name: string
   readonly version: string
+  readonly title: string | undefined
+  readonly description: string | undefined
+  readonly websiteUrl: string | undefined
+  readonly icons: Icon[] | undefined
   readonly instructions: string | undefined
 
   private _auth: TokenVerifier | RequestVerifier | undefined
@@ -554,6 +573,10 @@ export class FastMCP {
     this._skillsErrorStrategy = options.skillsErrorStrategy ?? 'warn'
     this.name = options.name
     this.version = options.version ?? '0.0.1'
+    this.title = options.title
+    this.description = options.description
+    this.websiteUrl = options.websiteUrl
+    this.icons = options.icons
     this.instructions = options.instructions
     this._logger = resolveLogger(options.logger, options.logLevel)
     this._auth = options.auth
@@ -628,7 +651,14 @@ export class FastMCP {
       ...(this._skillRegistry.enabled ? { [SKILLS_EXTENSION_ID]: {} } : {}),
     }
     const server = new TracedServer(
-      { name: this.name, version: this.version },
+      {
+        name: this.name,
+        version: this.version,
+        title: this.title,
+        description: this.description,
+        websiteUrl: this.websiteUrl,
+        icons: this.icons,
+      },
       {
         capabilities: { tools: { listChanged: this._listChanged }, resources: { listChanged: this._listChanged, ...(opts?.stateless ? {} : { subscribe: true }) }, prompts: { listChanged: this._listChanged }, logging: {}, completions: {}, ...(Object.keys(extensions).length ? { extensions } : {}) },
         ...(this.instructions !== undefined ? { instructions: this.instructions } : {}),
