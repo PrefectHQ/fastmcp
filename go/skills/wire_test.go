@@ -81,6 +81,19 @@ func TestWireShapes(t *testing.T) {
 			skills.ListResult{},
 			`{"ttlMs":0,"cacheScope":"private","skills":[],"resultType":"complete"}`,
 		},
+		"directory params": {skills.ReadDirectoryParams{URI: "skill://review/refs", Cursor: "c"}, `{"uri":"skill://review/refs","cursor":"c"}`},
+		"empty directory result": {
+			skills.ReadDirectoryResult{},
+			`{"ttlMs":0,"cacheScope":"private","resources":[],"resultType":"complete"}`,
+		},
+		"directory result": {
+			&skills.ReadDirectoryResult{
+				Cacheable:  mcp.Cacheable{TTLMs: 5, CacheScope: "public"},
+				Resources:  []*mcp.Resource{{URI: "skill://review/refs", Name: "refs", MIMEType: skills.DirectoryMIMEType}},
+				NextCursor: "c",
+			},
+			`{"ttlMs":5,"cacheScope":"public","resources":[{"mimeType":"inode/directory","name":"refs","uri":"skill://review/refs"}],"nextCursor":"c","resultType":"complete"}`,
+		},
 		"get result": {
 			skills.GetResult{Skill: entry},
 			`{"ttlMs":0,"cacheScope":"private","skill":{"uri":"skill://review/SKILL.md","frontmatter":{"name":"review"},"resources":[{"uri":"skill://review/SKILL.md","digest":"sha256:00","size":3}]},"resultType":"complete"}`,

@@ -125,7 +125,12 @@ Build a skill with `skills.FromFS` over an `embed.FS`, or with `skills.New`
 or `skills.FromDir`, and serve it with `s.AddSkill` before the server starts
 serving. `AddSkill` panics after the first call of `Handler`, `Run`,
 `InMemory`, or `MCP`. `Skill.Files` returns an `iter.Seq2` of path and
-bytes in path order, not a map. Read `docs/skills.md`.
+bytes in path order, not a map. To serve skills from disk, add
+`fastmcp.NewSkillsDirectoryProvider(roots)` (or `ClaudeSkillsProvider()` and
+its siblings) with `s.AddSkillsProvider`, not `AddProvider`, so the skills
+extension lists them; a skill is served at its folder's path, such as
+`skill://ops/deploy/`. The server answers `resources/directory/read` for
+every skill directory. Read `docs/skills.md`.
 
 ## Completion, removal, and notifications
 

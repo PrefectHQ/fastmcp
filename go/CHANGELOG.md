@@ -33,6 +33,21 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   skill's files as `skill://` resources and answers `skills/list` and
   `skills/get` under the `io.modelcontextprotocol/skills` extension, as
   Python FastMCP does, with `resultType` and cache fields on both results.
+- Skills from directories and other sources: `NewSkillsDirectoryProvider`
+  serves every skill folder below its roots, at the path of each folder
+  (`skill://ops/deploy/SKILL.md`), with `SkillsReloadOnRequest` and
+  `Reload` to follow edits and `skills.Scan` doing the reading as Python
+  FastMCP's `SkillsDirectoryProvider` does. `ClaudeSkillsProvider` and the
+  providers for Cursor, VS Code, Copilot, Codex, Gemini, Goose, and OpenCode
+  read each assistant's skills directory. `NewSkillCatalogProvider` serves
+  the skills a function returns on each request. `Server.AddSkillsProvider`
+  adds one and registers the skills extension.
+- `resources/directory/read`, which the skills extension now declares with
+  `directoryRead`: it lists the direct children of any directory in the
+  skill namespace, with `inode/directory` for subdirectories, and is
+  -32602 for a file or an unknown directory. `skills.ReadDirectory`
+  computes the listing. The conformance scenario `sep-2640-skills-directory`
+  now passes its checks instead of skipping them.
 - Errors: `fastmcp.Error` and `fastmcp.Errorf` for messages the client
   always sees, `WithMaskErrorDetails` to hide the rest with Python
   FastMCP's text, such as `Error calling tool 'name'`, and
