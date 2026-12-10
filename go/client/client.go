@@ -76,6 +76,7 @@ func Connect(ctx context.Context, target mcp.Transport, opts ...Option) (*Client
 	o.Capabilities = &mcp.ClientCapabilities{}
 
 	sdk := mcp.NewClient(&mcp.Implementation{Name: "fastmcp-go", Version: fastmcp.Version()}, &o)
+	addSkillMethods(sdk)
 	if o.LoggingMessageHandler != nil { //nolint:staticcheck // SA1019: see WithLogging
 		sdk.AddSendingMiddleware(requestLogs)
 	}

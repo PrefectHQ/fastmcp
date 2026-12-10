@@ -13,7 +13,9 @@ import (
 const MIMETypeApp = "text/html;profile=mcp-app"
 
 // AddResource registers a resource at uri, whose contents fn returns. The
-// URI is also the resource's name.
+// URI is also the resource's name. A resource registered at a URI that is
+// already registered replaces the earlier one, and the server logs a
+// warning.
 //
 // Out decides what the client reads. A string is text, with MIME type
 // text/plain. A []byte is a blob, with MIME type application/octet-stream.
@@ -31,6 +33,7 @@ func AddResource[Out any](s *Server, uri string,
 ) {
 	cfg := newResourceConfig(opts)
 	convert, mimeType := contentsFor[Out](cfg.mimeType)
+	s.register("resource", uri)
 	s.mcp.AddResource(&mcp.Resource{
 		URI:         uri,
 		Name:        uri,

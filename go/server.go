@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/prefectlabs/fastmcp-go/internal/must"
+	"github.com/prefectlabs/fastmcp-go/skills"
 )
 
 // protocolVersion is the one MCP protocol version this server speaks.
@@ -43,7 +45,25 @@ type Server struct {
 
 	// serving is set once anything can send requests to the server.
 	serving atomic.Bool
+
+	// mu guards the fields below it, which registration writes and request
+	// handlers read.
+	mu sync.Mutex
+	// registered holds the key of every component registered through this
+	// package, so that registering a second one under the same key can
+	// warn before the SDK replaces the first.
+	registered map[componentKey]bool
+	// advertised maps the SDK form of each {name*} template, such as
+	// "files/{+path}", to the template the SDK lists and the form its
+	// author wrote. Re-registering a template replaces its entry.
+	advertised map[string]advertisedTemplate
+	// skills holds the served skills by name.
+	skills map[string]*skills.Skill
 }
+
+// componentKey names a registered component: its kind, such as "tool",
+// and its name or URI.
+type componentKey struct{ kind, key string }
 
 // New returns a server with the given name, which clients see in the
 // discover result and which sealed request state is bound to.
@@ -61,7 +81,13 @@ func New(name string, opts ...ServerOption) *Server {
 		o(&cfg)
 	}
 
-	s := &Server{name: name, cfg: cfg}
+	s := &Server{
+		name:       name,
+		cfg:        cfg,
+		registered: map[componentKey]bool{},
+		advertised: map[string]advertisedTemplate{},
+		skills:     map[string]*skills.Skill{},
+	}
 	secret := cfg.stateKey
 	if secret == nil {
 		secret = []byte(cfg.env(stateKeyEnv))
@@ -98,7 +124,22 @@ func New(name string, opts ...ServerOption) *Server {
 		sdkOpts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { *c = cache }
 	}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: name, Version: cfg.version}, sdkOpts)
+	s.mcp.AddReceivingMiddleware(s.advertiseTemplates)
 	return s
+}
+
+// register records a component's key. When the key is already registered
+// it logs a warning, because the SDK replaces the earlier component without
+// a word. This matches Python FastMCP's default, on_duplicate="warn".
+func (s *Server) register(kind, key string) {
+	k := componentKey{kind, key}
+	s.mu.Lock()
+	duplicate := s.registered[k]
+	s.registered[k] = true
+	s.mu.Unlock()
+	if duplicate {
+		s.logger().Warn("fastmcp: replacing a component registered under the same key", "kind", kind, "key", key)
+	}
 }
 
 // MCP returns the SDK server, for anything this package does not wrap.
