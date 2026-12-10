@@ -9,6 +9,8 @@ import { VersionBadge } from "/snippets/version-badge.mdx"
 
 <VersionBadge version="2.6.0" />
 
+The FastMCP client supports OAuth authentication for MCP servers over HTTP-based transports. Turn it on by passing `auth="oauth"` to `Client`, or pass an `OAuth` helper instance to configure scopes, a pre-registered client, or token storage.
+
 <Tip>
 OAuth authentication is only relevant for HTTP-based transports and requires user interaction via a web browser.
 </Tip>
@@ -16,6 +18,18 @@ OAuth authentication is only relevant for HTTP-based transports and requires use
 When your FastMCP client needs to access an MCP server protected by OAuth 2.1, and the process requires user interaction (like logging in and granting consent), you should use the Authorization Code Flow. FastMCP provides the `fastmcp.client.auth.OAuth` helper to simplify this entire process.
 
 This flow is common for user-facing applications where the application acts on behalf of the user.
+
+## Supported Capabilities
+
+The FastMCP client's OAuth support includes:
+
+- Authorization Code flow with PKCE (`S256`)
+- Authorization server discovery through protected resource metadata (RFC 9728) and authorization server metadata (RFC 8414)
+- Dynamic Client Registration (RFC 7591)
+- Client ID Metadata Documents (CIMD) through `client_metadata_url`
+- Pre-registered clients through `client_id`, with an optional `client_secret` and `issuer`
+- Token caching in a pluggable `token_storage` backend
+- Automatic refresh of expired access tokens when a refresh token is available
 
 ## Client Usage
 
@@ -169,6 +183,8 @@ async with Client(
 ) as client:
     await client.list_tools()
 ```
+
+Servers that advertise CIMD support can verify your client's identity through the domain that hosts the document, which Dynamic Client Registration does not provide on its own. Servers that don't support CIMD fall back to Dynamic Client Registration.
 
 See the [CIMD Authentication](/clients/auth/cimd) page for complete documentation on creating, hosting, and validating CIMD documents.
 
