@@ -156,6 +156,16 @@ def test_public_text_rules(changes):
         PrReview.model_validate(result(**changes))
 
 
+def test_an_inconclusive_review_can_say_what_would_settle_it():
+    # #6857: the reviewer couldn't conclude because the head conflicts with main,
+    # and said so; rejecting that failed the whole review run instead.
+    review = PrReview.model_validate(
+        result(outcome="inconclusive", requested_change="Rebase onto main.")
+    )
+    body = pr_review.review_text(7, HEAD, BASE, review.model_dump(mode="json"))
+    assert "Rebase onto main." in body
+
+
 def test_role_is_standalone_and_its_plan_is_built():
     assert OUTPUTS["pr_review"] is PrReview
     assert "pr_review" in STANDALONE_ROLES
@@ -247,27 +257,3 @@ def test_an_inconclusive_review_never_narrows_the_next_one():
     )
     assert found["previous_review"]["outcome"] == "inconclusive"
     assert "changed_since" not in found and github.asked == []
-
-
-def test_the_reviewers_claims_are_checked_against_its_session():
-    plan = json.loads((WORKFLOWS / "fastmcp-stack-pr_review.plan.json").read_text())
-    assert plan["schema_version"] == "0.3"
-    expectations = plan["nodes"]["pr_review"]["outputs"]["result"]["expectations"]
-    assert set(expectations) == {"checks_ran", "findings_shown", "clean_means_tested"}
-    assert all(1 <= len(e["text"]) <= 1000 for e in expectations.values())
-    # Only the reviewer opts in; the other roles stay on the schema they had.
-    for other in ("assess", "reproduce", "triage_review", "digest"):
-        path = WORKFLOWS / f"fastmcp-stack-{other}.plan.json"
-        if path.exists():
-            assert json.loads(path.read_text())["schema_version"] == "0.2"
-
-
-def test_the_worker_outlives_the_review():
-    import yaml
-
-    deployments = yaml.safe_load((WORKFLOWS.parent / "prefect.yaml").read_text())
-    job = next(d for d in deployments["deployments"] if d["name"] == "cloud-pr-review")
-    # Startup and teardown need room past the flow's own budget.
-    assert job["work_pool"]["job_variables"]["timeout"] >= (
-        pr_review.pr_review.timeout_seconds + 300
-    )

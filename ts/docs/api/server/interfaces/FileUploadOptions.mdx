@@ -1,0 +1,29 @@
+---
+title: "FileUploadOptions"
+---
+
+Defined in: [server/apps/providers/FileUpload.ts:53](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/apps/providers/FileUpload.ts#L53)
+
+## Properties
+
+### storage?
+
+```ts
+storage?: FileStorageAdapter;
+```
+
+Defined in: [server/apps/providers/FileUpload.ts:54](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/apps/providers/FileUpload.ts#L54)
+
+***
+
+### ttlMs?
+
+```ts
+ttlMs?: number;
+```
+
+Defined in: [server/apps/providers/FileUpload.ts:60](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/apps/providers/FileUpload.ts#L60)
+
+How long (ms) an uploaded file is retained by the default in-memory storage
+adapter before automatic expiry. Only applies when no custom `storage` is
+supplied. Default: 30 minutes.

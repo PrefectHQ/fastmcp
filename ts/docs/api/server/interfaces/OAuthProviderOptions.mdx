@@ -1,0 +1,64 @@
+---
+title: "OAuthProviderOptions"
+---
+
+Defined in: [server/auth/oauth/provider.ts:7](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/oauth/provider.ts#L7)
+
+## Properties
+
+### onAuthorize?
+
+```ts
+onAuthorize?: (client, params, res) => Promise<void>;
+```
+
+Defined in: [server/auth/oauth/provider.ts:15](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/oauth/provider.ts#L15)
+
+Called during the authorization step. Implementations must eventually redirect
+to `params.redirectUri` with a `code` query parameter (and `state` if present).
+
+If omitted, all authorization requests are auto-approved immediately — suitable
+for testing and development only.
+
+#### Parameters
+
+##### client
+
+\{
+\}
+
+##### params
+
+`AuthorizationParams`
+
+##### res
+
+`Response`
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+***
+
+### scopes?
+
+```ts
+scopes?: string[];
+```
+
+Defined in: [server/auth/oauth/provider.ts:21](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/oauth/provider.ts#L21)
+
+Scopes supported by this server, advertised in OAuth metadata.
+
+***
+
+### tokenTtl?
+
+```ts
+tokenTtl?: number;
+```
+
+Defined in: [server/auth/oauth/provider.ts:23](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/oauth/provider.ts#L23)
+
+Access token lifetime in seconds. Default: 3600.
