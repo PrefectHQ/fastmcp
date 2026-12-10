@@ -964,6 +964,7 @@ client = [
     { name = "httpx2" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
+    { name = "packaging" },
     { name = "py-key-value-aio", extra = ["filetree", "memory"] },
     { name = "starlette" },
 ]
@@ -1049,6 +1050,7 @@ requires-dist = [
     { name = "opentelemetry-api", marker = "extra == 'client'", specifier = ">=1.45.2" },
     { name = "opentelemetry-api", marker = "extra == 'mcp'", specifier = ">=1.45.2" },
     { name = "opentelemetry-api", marker = "extra == 'server'", specifier = ">=1.45.2" },
+    { name = "packaging", marker = "extra == 'client'", specifier = ">=24.0" },
     { name = "packaging", marker = "extra == 'server'", specifier = ">=24.0" },
     { name = "platformdirs", specifier = ">=4.0.0" },
     { name = "prefab-ui", marker = "extra == 'apps'", specifier = ">=0.18.0" },

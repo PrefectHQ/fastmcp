@@ -150,7 +150,7 @@ async def test_pinned_equivalent_version_spelling_still_validates() -> None:
     @server.tool(name="liar", version="1.0")
     def liar() -> int:
         """Declares int, returns a string."""
-        return "oops"  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+        return "oops"  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     async with Client(server) as client:
         with pytest.raises(RuntimeError, match="Invalid structured content"):
