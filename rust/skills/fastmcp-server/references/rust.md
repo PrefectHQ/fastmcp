@@ -100,9 +100,11 @@ too, a `String` is one text block, and `ToolResult` builds any other result
 by hand. A bare struct or `Vec` does not compile as a result: wrap it in
 `Json`.
 Arguments are deserialized before the function runs, and a call with a
-missing argument or an unknown enum value fails without running it, with a
-message that names the argument, such as `invalid arguments: "value" is
-required`. A parameter of type `Context` or `State<T>` is filled in by the
+missing argument, an unknown enum value, or an argument the function does
+not take fails without running it, with a message that names the
+argument, such as `invalid arguments: "value" is required` or
+`invalid arguments: "precision" is not in the schema`. The input schema
+says `additionalProperties: false`, so clients can see that rule. A parameter of type `Context` or `State<T>` is filled in by the
 server and left out of the schema; mark a parameter `#[arg]` when its own
 type happens to be named `Context` or `State`. Arguments must be owned
 types, and a function that does not consume one trips clippy's pedantic
@@ -165,6 +167,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let invalid = client.call_tool("parse_count", json!({ "text": "ten" })).await;
     let long = client.call_tool("parse_count", json!({ "text": "1".repeat(21) })).await;
     let missing = client.call_tool("parse_count", json!({})).await;
+    let unknown = client.call_tool("parse_count", json!({ "text": "1", "base": 10 })).await;
 
     assert!(matches!(empty, Err(ClientError::Tool(e)) if e.message() == "text must not be empty"));
     assert!(matches!(
@@ -175,6 +178,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(matches!(
         missing,
         Err(ClientError::Tool(e)) if e.message() == r#"invalid arguments: "text" is required"#
+    ));
+    assert!(matches!(
+        unknown,
+        Err(ClientError::Tool(e)) if e.message() == r#"invalid arguments: "base" is not in the schema"#
     ));
     client.close().await?;
     Ok(())
@@ -201,7 +208,10 @@ that does not speak 2026-07-28.
 Ask the user for input with `ctx.elicit::<T>(key, message)?`. The first call
 ends the round with an input-required result; the client answers and calls
 the tool again, and the handler runs from the top, so code before `elicit`
-runs once per round. `ctx.set_request_state(&value)` carries values to the
+runs once per round. `T` is a struct whose fields are strings, numbers,
+booleans, or enums of strings, and an enum needs no `#[schemars(inline)]`;
+a type with any other field fails the call with an error that names the
+type and the field. `ctx.set_request_state(&value)` carries values to the
 next round, signed but not encrypted. Elicitation works in tools only. A
 client that did not declare the elicitation capability gets JSON-RPC error
 `-32021` with `{"requiredCapabilities": {"elicitation": {}}}` in its data
@@ -294,10 +304,15 @@ Read `docs/skills.md`.
 ## Running
 
 `FastMCP::run` serves stdio, or Streamable HTTP when `FASTMCP_TRANSPORT=http`,
-on `127.0.0.1:8000` at `/mcp` by default. Over HTTP it stops on Ctrl-C, or
-on SIGTERM on Unix, and waits for the calls in flight to finish; `serve_http` takes a
-bound listener and a shutdown future instead, and installs no signal
-handler. `http_service()` returns a tower service to mount in an existing
+on `127.0.0.1:8000` at `/mcp` by default. Over stdio it returns `Ok(())`
+when the client closes the input, even before any valid request. Over HTTP
+it stops on Ctrl-C, or on SIGTERM on Unix: handlers of calls in flight see
+`ctx.is_cancelled()` and `ctx.cancelled()`, each call still gets its
+handler's result, and `run` returns once every call has it. `serve_http`
+takes a bound listener and a shutdown future instead, and installs no
+signal handler. Over stdio, standard output carries the protocol, so log
+to standard error, with a `tracing` filter such as `info,rmcp=error`,
+which keeps rmcp's per-request lines out. `http_service()` returns a tower service to mount in an existing
 axum or hyper server. On a loopback bind the server checks `Host` and
 `Origin` against DNS rebinding as Python FastMCP does. Read
 `docs/running.md`.

@@ -11,7 +11,11 @@ writes the entry for each release from the commit history; see
 The first release.  fastmcp-rs builds MCP servers and clients on rmcp 3.13
 and serves and speaks only MCP 2026-07-28, statelessly;
 [docs/protocol.md](docs/protocol.md) describes what older clients and
-servers see.  The minimum supported Rust version is 1.88.
+servers see.  The minimum supported Rust version is 1.88.  Its direct
+dependencies are rmcp, tokio, tokio-util, schemars, serde, serde_json,
+thiserror, futures, tracing, sha2, base64, yaml_serde, regex, and rand,
+with axum, http, http-body-util, bytes, and tower-service for the
+`http-server` feature.
 
 ### Added
 
@@ -26,10 +30,13 @@ servers see.  The minimum supported Rust version is 1.88.
 - Tools from functions with `#[tool]` or from closures with `Tool::new`,
   registered with `tools![..]`.  The input schema comes from the parameter
   types through schemars, with descriptions from doc comments, defaults,
-  optional parameters, and enums.  Arguments are checked before the
-  handler runs, an argument the schema does not name is rejected, and a
-  bad argument is reported by name, such as
-  `invalid arguments: "a" must be an integer, not a string`.
+  optional parameters, and enums.  An input schema that does not say
+  which other properties it allows, as a struct's does not, gets
+  `additionalProperties: false`.  Arguments are checked before the handler
+  runs, and a bad argument is reported by name, such as
+  `invalid arguments: "a" must be an integer, not a string`, or
+  `invalid arguments: "extra" is not in the schema` for an argument the
+  schema does not name.
   `#[tool(blocking)]` runs a function on tokio's blocking thread pool.
 - Tool results: a `String` is text, a number or a bool is structured
   content, `Json<T>` sends `T` as structured content with an output schema,
@@ -62,12 +69,16 @@ servers see.  The minimum supported Rust version is 1.88.
   sends other `skill://` reads to the server's own resources.
 - `Context`, injected into handlers: `debug`, `info`, `warning`, `error`,
   and `log` with a `LogLevel`; `report_progress`; the request ID and
-  protocol version; cancellation; request-scoped values with `insert` and
-  `get`; `http_headers`; and `client_capabilities`.
+  protocol version; cancellation, which `is_cancelled` and `cancelled`
+  also report when an HTTP server shuts down; request-scoped values with
+  `insert` and `get`; `http_headers`; and `client_capabilities`.
 - Elicitation from tools with `ctx.elicit`, over the 2026-07-28
-  input-required round trip, with a form built from the answer type's
-  schema, enum fields included, and `InputRequired` for other input
-  requests.
+  input-required round trip, and `InputRequired` for other input
+  requests.  The form comes from the answer type's schema: its fields can
+  be strings, numbers, booleans, or enums of strings, including enums whose
+  variants have doc comments, with no `#[schemars(inline)]`.  A type with a
+  field a form cannot hold fails the call with an error that names the
+  type and the field.
   Earlier answers and the handler's own values from `set_request_state`
   travel in a `requestState` sealed to the server, tool, arguments, and an
   expiry, with a key from `FASTMCP_REQUEST_STATE_KEY` or from code.  Asking
@@ -77,11 +88,15 @@ servers see.  The minimum supported Rust version is 1.88.
   `text/html;profile=mcp-app` MIME type as the default for `ui://`
   resources, and the `io.modelcontextprotocol/ui` extension.
 - `run()`, which serves stdio or Streamable HTTP as the `FASTMCP_*`
-  environment variables choose, `run_stdio`, `run_http`, `serve_http` with
-  a listener and a shutdown future, and `http_service()` for mounting in an
-  axum or other tower application.  Over HTTP, `run` stops on Ctrl-C or,
-  on Unix, SIGTERM, and both `run` and `serve_http` wait for every handler
-  to finish before they return.  The server checks `Host` and `Origin`
+  environment variables choose, `run_stdio`, `serve_io` for any reader and
+  writer, `run_http`, `serve_http` with a listener and a shutdown future,
+  and `http_service()` for mounting in an axum or other tower application.
+  Over stdio, a client that closes the input before it sends a valid
+  request ends the connection normally, and `run` returns `Ok(())`.  Over
+  HTTP, `run` stops on Ctrl-C or, on Unix, SIGTERM.  At shutdown the
+  handlers of calls in flight see cancellation, each call still gets its
+  handler's result, and both `run` and `serve_http` return once every
+  call has it.  The server checks `Host` and `Origin`
   against DNS rebinding with Python FastMCP's rules, on a loopback bind and
   wherever an allowlist is configured.
 - `client::Client`, which connects in memory, to a program over stdio with
@@ -96,5 +111,8 @@ servers see.  The minimum supported Rust version is 1.88.
 - `fastmcp::protocol`, the rmcp protocol types this API uses, and
   `fastmcp::http`, the `http` crate.
 - The user guide in `docs/`, with every Rust example compiled and run as a
-  doctest, the `fastmcp-server` agent skill with a Rust reference, and the
-  `kitchen_sink` and `unit_converter` examples.
+  doctest.  [docs/running.md](docs/running.md) suggests the `tracing`
+  filter `info,rmcp=error`, which keeps rmcp's three `info` lines per
+  request and its warning for each error reply out of a server's log.
+  The repository also has the `fastmcp-server` agent skill with a Rust
+  reference, and the `kitchen_sink` and `unit_converter` examples.
