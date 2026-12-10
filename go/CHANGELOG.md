@@ -20,29 +20,45 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   `Text`, `Image`, `Audio`, and `File` build content blocks.
 - Fixed resources with `fastmcp.AddResource`, and resource templates with
   `{name}` and `{name*}` variables and a path traversal check with
-  `fastmcp.AddResourceTemplate`.
+  `fastmcp.AddResourceTemplate`. Templates match in registration order,
+  ignore a URI's query and fragment, accept hyphens in variable names, and
+  screen fields that decode from JSON, such as a `[]string`, after
+  decoding.
 - Prompts with typed arguments with `fastmcp.AddPrompt`.
 - Agent Skills: the `skills` package, and `Server.AddSkill`, which serves a
   skill's files as `skill://` resources and answers `skills/list` and
   `skills/get` under the `io.modelcontextprotocol/skills` extension, as
-  Python FastMCP does.
+  Python FastMCP does, with `resultType` and cache fields on both results.
 - Errors: `fastmcp.Error` and `fastmcp.Errorf` for messages the client
-  always sees, `WithMaskErrorDetails` to hide the rest, and
-  `fastmcp.ErrNotFound` for resources.
-- Request context: `Logger`, `Progress`, `RequestID`, and `Headers`.
+  always sees, `WithMaskErrorDetails` to hide the rest with Python
+  FastMCP's text, such as `Error calling tool 'name'`, and
+  `fastmcp.ErrNotFound` for resources. An error that wraps a
+  `*jsonrpc.Error` is masked like any other. A panic in a handler becomes a
+  masked error, and the server logs it with its stack, so one bad request
+  does not end the process.
+- Request context: `Logger`, `Progress`, `RequestID`, `Headers`, and
+  `ClientCapabilities`.
 - Elicitation by input-required result with `fastmcp.Elicit` and
   `fastmcp.NeedInput`, with round state that `SetState` and `State` carry
   between rounds, sealed with a key from `WithStateKey` or
-  `FASTMCP_REQUEST_STATE_KEY`.
+  `FASTMCP_REQUEST_STATE_KEY`. `WithStateKey` panics on a secret shorter
+  than 32 bytes, an empty one included. The server refuses to send an input
+  request that needs a client capability the client did not declare, with
+  the protocol's missing-capability error (-32021), and refuses
+  `NeedInput` with no requests.
 - MCP Apps, low level: `fastmcp.UI` and `fastmcp.MIMETypeApp`.
 - `Server.Run` over stdio or Streamable HTTP, chosen by option or by the
   `FASTMCP_TRANSPORT`, `FASTMCP_HOST`, `FASTMCP_PORT`, and
   `FASTMCP_STREAMABLE_HTTP_PATH` environment variables, and
   `Server.Handler` for an existing mux. HTTP is stateless and refuses
-  cross-origin browser requests.
+  cross-origin browser requests except from the origins
+  `TrustedOrigins` names; `WithHandlerOptions` passes it to `Run`. `Run`
+  does not return while a handler still runs.
 - The `client` package: `client.Connect` over memory, a command's stdio, or
   Streamable HTTP; every list, read, and get method; `CallToolAs`; the
-  skills methods; and handlers for elicitation, logging, and progress.
+  skills methods; and handlers for elicitation, logging, and progress. The
+  client declares the skills extension, keeps capabilities an option sets,
+  and passes a command's standard error through to its own.
 - The `fastmcptest` package: `Connect`, `Transports`, and `Recorder`.
 - Docs in `docs/`, the `fastmcp-server` agent skill with a Go reference,
   and the `kitchen-sink` and `unit-converter` examples.

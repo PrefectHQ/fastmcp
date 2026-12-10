@@ -211,7 +211,10 @@ func ExamplePromptOption() {
 
 An error from the function is a JSON-RPC error with the error's message.
 `fastmcp.WithMaskErrorDetails` hides that message unless the error wraps a
-`*fastmcp.Error`, as for [tools](tools.md#errors).
+`*fastmcp.Error`, as for [tools](tools.md#errors); the client then sees
+`Error rendering prompt '<name>'`. A function that panics gives a JSON-RPC
+internal error, masked the same way, and the server logs the panic and its
+stack trace.
 
 `fastmcp.AddPrompt` panics when the program starts if the argument type is
 not a struct, if a `default` tag does not decode into its field, or if the

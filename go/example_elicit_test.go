@@ -109,5 +109,5 @@ func ExampleElicit_noHandler() {
 	_, err = c.CallTool(ctx, "deploy", DeployArgs{Service: "checkout"})
 	fmt.Println(err)
 	_ = c.Close()
-	// Output: multi round-trip: fulfilling input request "approval": client does not support elicitation
+	// Output: calling "tools/call": fastmcp: the request needs the client's elicitation capability, which the client did not declare
 }

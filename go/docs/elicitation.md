@@ -160,8 +160,10 @@ When the client accepts with a form that does not match `T`'s schema,
 Fields with a `default` tag get their default when the form leaves them
 out.
 
-A client without an elicitation handler cannot answer, so the call fails on
-the client's side:
+A client without an elicitation handler does not declare the elicitation
+capability. The server does not send a request to a client that cannot
+answer it, so the call fails with the protocol's missing-capability error,
+code -32021, whose message names the capability:
 
 ```go
 func ExampleElicit_noHandler() {
@@ -177,7 +179,7 @@ func ExampleElicit_noHandler() {
 	_, err = c.CallTool(ctx, "deploy", DeployArgs{Service: "checkout"})
 	fmt.Println(err)
 	_ = c.Close()
-	// Output: multi round-trip: fulfilling input request "approval": client does not support elicitation
+	// Output: calling "tools/call": fastmcp: the request needs the client's elicitation capability, which the client did not declare
 }
 ```
 
@@ -363,3 +365,56 @@ func ExampleNeedInput() {
 A tool that builds its whole result itself can instead return a
 `*fastmcp.ToolResult` with `InputRequests` set; the server seals the round
 state in the same way.
+
+`NeedInput` with an empty map is a programming error: the call fails with
+an internal JSON-RPC error instead of asking the client for nothing.
+
+## Clients that cannot answer
+
+The protocol forbids a server to send a client a request it did not
+declare a capability for. Elicitation needs the `elicitation` capability,
+sampling the `sampling` capability, and a roots request the `roots`
+capability. When a round asks for one the client did not declare, the call
+fails with the missing-capability error, code -32021, which an HTTP client
+receives with status 400 Bad Request.
+
+`fastmcp.ClientCapabilities` returns what the client declared with the
+request, so a handler can ask only clients that can answer. This tool asks
+for approval when it can, and takes the safe path when it cannot:
+
+```go
+func ExampleClientCapabilities() {
+	s := fastmcp.New("deployer")
+	fastmcp.AddTool(s, "deploy", func(ctx context.Context, _ struct{}) (string, error) {
+		// Ask for approval only from a client that can answer; deploy to
+		// staging otherwise.
+		if fastmcp.ClientCapabilities(ctx).Elicitation == nil {
+			return "deployed to staging", nil
+		}
+		approval, err := fastmcp.Elicit[DeployApproval](ctx, "approval", "Deploy to production?")
+		if err != nil {
+			return "", err
+		}
+		if !approval.Value.Approve {
+			return "deployed to staging", nil
+		}
+		return "deployed to production", nil
+	})
+
+	ctx := context.Background()
+	approve := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"approve": true}}, nil
+	}
+	for _, opts := range [][]client.Option{nil, {client.WithElicitation(approve)}} {
+		c, err := client.Connect(ctx, s.InMemory(), opts...)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(client.CallToolAs[string](ctx, c, "deploy", nil))
+		_ = c.Close()
+	}
+	// Output:
+	// deployed to staging <nil>
+	// deployed to production <nil>
+}
+```

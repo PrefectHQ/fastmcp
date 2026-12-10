@@ -266,7 +266,49 @@ A template may use two kinds of variable:
 | `{name}` | One path segment, with no slash. |
 | `{name*}` | One or more segments, with the slashes between them. |
 
-Clients list the template exactly as you wrote it.
+A name may have letters, digits, underscores, and hyphens. Clients list the
+template exactly as you wrote it.
+
+As in Python FastMCP, the query and the fragment of a URI are not part of
+the match unless the template writes a literal `?` or `#`, and a value may
+hold any character but a slash, including spaces and non-ASCII letters:
+
+```go
+type GitRef struct {
+	Ref string `json:"git-ref"`
+}
+```
+
+```go
+func ExampleAddResourceTemplate_matching() {
+	s := fastmcp.New("repo")
+	fastmcp.AddResourceTemplate(s, "git://{git-ref}", func(_ context.Context, p GitRef) (string, error) {
+		return "ref " + p.Ref, nil
+	})
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, uri := range []string{"git://main", "git://main?depth=1#top", "git://café"} {
+		res, err := c.ReadResource(ctx, uri)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(res.Contents[0].Text)
+	}
+	_ = c.Close()
+	// Output:
+	// ref main
+	// ref main
+	// ref café
+}
+```
+
+A read goes to the fixed resource at its URI when there is one. Otherwise
+it goes to the first template, in the order you registered them, that
+matches the URI and whose values pass the screen below.
 
 ```go
 type FilePath struct {
@@ -316,8 +358,11 @@ up in a file path or a query, so FastMCP refuses a value that:
 - names a drive, such as `C:`, or
 - contains a NUL byte.
 
-The client gets the resource-not-found error, and your function does not
-run. When a variable is meant to hold such a value, `fastmcp.ExemptParams`
+The screen also checks a field that decodes from JSON, such as a
+`[]string`, after decoding: a value like `["..","..","etc"]` is refused
+when any string inside it would be. A refused value makes the template not
+match. When no later template matches either, the client gets the
+resource-not-found error, and your function does not run. When a variable is meant to hold such a value, `fastmcp.ExemptParams`
 turns the screen off for it:
 
 ```go
@@ -387,8 +432,10 @@ func ExampleErrNotFound() {
 
 Any other error is a JSON-RPC error with the error's message.
 `fastmcp.WithMaskErrorDetails` hides that message unless the error wraps a
-`*fastmcp.Error`, as for [tools](tools.md#errors). `fastmcp.ErrNotFound` is
-never masked.
+`*fastmcp.Error`, as for [tools](tools.md#errors); the client then sees
+`Error reading resource '<uri>'`. `fastmcp.ErrNotFound` is never masked. A
+function that panics gives a JSON-RPC internal error, masked the same way,
+and the server logs the panic and its stack trace.
 
 ## Registration errors
 

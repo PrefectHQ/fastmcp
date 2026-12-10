@@ -83,7 +83,10 @@ of the SDK's `mcp.StreamableClientTransport` can be set with your own
 
 `client.Command` starts a program and speaks to it over its standard input
 and output. Any FastMCP server whose `main` calls `Run` serves stdio by
-default. Closing the client stops the program.
+default. The program's standard error goes to your program's standard
+error, so a server that fails on start can say why. The program inherits
+your program's environment and working directory; `client.Command` has no
+way to set either yet. Closing the client stops the program.
 
 ```go
 // This example is compiled but not run, because it starts another program.
@@ -366,7 +369,12 @@ When a tool, prompt, or resource read asks for input (see
 handler once for each question, sends the answers back, and retries the call.
 The method you called returns the final result, so the retry is invisible to
 your code. The client advertises the elicitation capability only when you
-give this option; without it, a server that needs input cannot get it.
+give this option; without it, the server does not ask, and the call fails
+with the missing-capability error, code -32021.
+
+Every client also declares the `io.modelcontextprotocol/skills` extension.
+An option of your own that sets `Capabilities` in `mcp.ClientOptions` adds
+to these declarations instead of being replaced by them.
 
 ```go
 type DeleteArgs struct {

@@ -83,5 +83,5 @@ func ExampleWithMaskErrorDetails() {
 	_ = c.Close()
 	// Output:
 	// id must not be empty
-	// internal error; the server logged the details
+	// Error calling tool 'lookup_note'
 }

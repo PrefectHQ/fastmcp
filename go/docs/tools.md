@@ -405,8 +405,9 @@ func ExampleError() {
 
 An error message can hold details that the client should not see, such as a
 database address. `fastmcp.WithMaskErrorDetails` hides the message of every
-error that does not wrap a `*fastmcp.Error`: the client sees a generic
-message, and the server logs the original error with the logger from
+error that does not wrap a `*fastmcp.Error`: the client sees
+`Error calling tool 'lookup_note'`, the same text Python FastMCP sends, and
+the server logs the original error with the logger from
 `fastmcp.WithLogger`.
 
 ```go
@@ -433,7 +434,7 @@ func ExampleWithMaskErrorDetails() {
 	_ = c.Close()
 	// Output:
 	// id must not be empty
-	// internal error; the server logged the details
+	// Error calling tool 'lookup_note'
 }
 ```
 
@@ -453,8 +454,20 @@ func ExampleErrorf() {
 ```
 
 Validation failures are never masked, because they describe the caller's
-mistake. An error that wraps a `*jsonrpc.Error` is sent as that JSON-RPC
-error, with its code and message, in place of a tool result.
+mistake.
+
+A `*jsonrpc.Error` that the function returns itself, not wrapped, is sent
+as that JSON-RPC error, with its code and message, in place of a tool
+result. An error that only wraps one is a tool error like any other, and
+masking hides it. That matters when a tool calls another MCP server: the
+go-sdk client returns the other server's errors as `*jsonrpc.Error`, and
+`fmt.Errorf("listing users: %w", err)` must not forward the other server's
+message to your client. The one exception is the missing-capability error,
+code -32021, which the protocol requires on the wire as it is.
+
+A function that panics does not stop the server. The panic becomes a tool
+error, masked like any other, and the server logs the panic value and the
+stack trace.
 
 ## Options
 

@@ -48,10 +48,14 @@ at startup, not on the first call.
 
 An error a tool handler returns becomes a result with `isError: true`, and
 its message is the result's text. With `fastmcp.WithMaskErrorDetails()`, the
-client sees a generic message instead, unless the error wraps a
-`*fastmcp.Error`; build those with `fastmcp.Errorf` for messages written for
-the caller, and keep backend details out of them. A resource handler returns
-an error that wraps `fastmcp.ErrNotFound` for a resource that does not exist.
+client sees only `Error calling tool '<name>'`, as from Python FastMCP,
+unless the error wraps a `*fastmcp.Error`; build those with
+`fastmcp.Errorf` for messages written for the caller, and keep backend
+details out of them. An error that wraps a `*jsonrpc.Error`, such as one
+from another MCP server, is masked like any other. A panic in a handler is
+a masked error too, and the server logs its stack. A resource handler
+returns an error that wraps `fastmcp.ErrNotFound` for a resource that does
+not exist.
 
 ## Protocol
 
@@ -59,7 +63,10 @@ The module serves and speaks only MCP 2026-07-28, statelessly: there is no
 `initialize` handshake and no session. Ask the user for input with
 `fastmcp.Elicit`, which ends the round with an input-required result and
 returns the answer when the client calls again; the handler runs from the
-top each round, and `fastmcp.SetState` carries values between rounds.
+top each round, and `fastmcp.SetState` carries values between rounds. The
+server refuses to ask a client for input it did not declare a capability
+for, with error -32021; check `fastmcp.ClientCapabilities(ctx)` before
+asking when the tool can do without the answer.
 `client.Connect` returns an error that wraps `client.ErrUnsupportedProtocol`
 for a server that does not speak 2026-07-28. Read `docs/protocol.md` before
 relying on server-to-client requests.
@@ -93,3 +100,12 @@ Build a skill with `skills.FromFS` over an `embed.FS`, or with `skills.New`
 or `skills.FromDir`, and serve it with `s.AddSkill` before the server starts
 serving. `AddSkill` panics after the first call of `Handler`, `Run`,
 `InMemory`, or `MCP`. Read `docs/skills.md`.
+
+## Running
+
+`s.Run(ctx)` serves stdio, or HTTP when `FASTMCP_TRANSPORT=http`. It does
+not return while a handler still runs. Give every replica the same random
+secret of at least 32 bytes with `FASTMCP_REQUEST_STATE_KEY` or
+`fastmcp.WithStateKey`; an empty secret given to `WithStateKey` panics.
+HTTP refuses cross-origin browser requests unless
+`fastmcp.TrustedOrigins` names the origin. Read `docs/running.md`.
