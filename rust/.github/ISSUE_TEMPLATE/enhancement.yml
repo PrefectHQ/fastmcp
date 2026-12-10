@@ -1,0 +1,17 @@
+name: Enhancement
+description: Propose a new feature or a change to fastmcp-rs.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need?
+      description: The problem you are trying to solve, and why the current API does not solve it.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API
+      description: If you have one in mind, show how your code would use it.
+      render: rust

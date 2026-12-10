@@ -1,0 +1,49 @@
+# cargo-deny policy: https://embarkstudios.github.io/cargo-deny/
+# Run it with `just deny`.
+
+[graph]
+all-features = true
+
+[advisories]
+# Every vulnerability fails the check.  An advisory we have reviewed and
+# accept goes in `ignore` with the reason, e.g.
+# { id = "RUSTSEC-0000-0000", reason = "..." }.
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licenses compatible with distributing this crate under
+# Apache-2.0.  Anything else (copyleft, unlicensed) needs a decision and an
+# entry here or in `exceptions`.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# The list above is a policy, not an inventory: a license on it need not be
+# in use yet.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# The examples crate is never published, so its license is not checked.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace crates depend on each other by path, which cargo-deny counts as a
+# wildcard unless the dependency is unpublished.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

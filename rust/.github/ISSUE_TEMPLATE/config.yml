@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/prefectlabs/fastmcp-rs/security/advisories/new
+    about: Report security problems privately, not in a public issue.
+  - name: FastMCP for Python
+    url: https://github.com/PrefectHQ/fastmcp/issues
+    about: Issues with the Python library go to its own repository.

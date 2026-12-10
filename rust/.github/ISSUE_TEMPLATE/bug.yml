@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a bug or unexpected behavior in fastmcp-rs.
+labels: [bug]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: What you did, what happened, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Minimal reproducible example
+      description: The smallest program that shows the bug, ideally one `main.rs`.
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Versions
+      description: The fastmcp-rs commit or version, the output of `rustc --version`, and your operating system.
+    validations:
+      required: true

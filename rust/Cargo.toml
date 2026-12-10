@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "examples"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# 1.88 is the first release with let chains in edition 2024.  See the
+# "Minimum supported Rust version" section of CONTRIBUTING.md before raising it.
+rust-version = "1.88"
+license = "Apache-2.0"
+authors = ["Prefect Technologies, Inc."]
+repository = "https://github.com/prefectlabs/fastmcp-rs"
+keywords = ["mcp", "model-context-protocol", "llm", "ai", "agents"]
+categories = ["development-tools", "network-programming", "asynchronous"]
+
+[workspace.dependencies]
+fastmcp-rs = { path = "crates/fastmcp-rs", version = "0.1.0" }
+# The macros crate expands to code that calls into fastmcp-rs, so the two
+# always release together and fastmcp-rs pins the exact macros version.
+fastmcp-rs-macros = { path = "crates/fastmcp-rs-macros", version = "=0.1.0" }
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+syn = { version = "3.0.10", features = ["full"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+unused_lifetimes = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+# must_use_candidate flags nearly every pure function.  We add #[must_use]
+# where dropping the value is a likely bug, not on every getter.
+must_use_candidate = "allow"
+# Duplicate dependency versions are policed by cargo-deny's bans check
+# (deny.toml), which can list exceptions; this lint cannot.
+multiple_crate_versions = "allow"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+exit = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "warn"
+private_intra_doc_links = "warn"
+missing_crate_level_docs = "warn"
+unescaped_backticks = "warn"
