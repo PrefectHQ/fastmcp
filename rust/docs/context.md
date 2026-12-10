@@ -317,18 +317,25 @@ as [Running](running.md) describes.
 the call, as an `http::HeaderMap`, so a handler can read a header that a
 proxy or the caller added, such as a tenant or trace ID. It returns `None`
 over stdio and in memory, and it needs the `http-server` feature, which is
-on by default:
+on by default. fastmcp re-exports the `http` crate as `fastmcp::http`, so
+code that names `HeaderMap` gets the same version without its own
+dependency:
 
 ```rust
-use fastmcp::{Context, tool};
+use fastmcp::{Context, http::HeaderMap, tool};
+
+/// The tenant that a proxy named in the `x-tenant` header.
+fn tenant(headers: &HeaderMap) -> Option<&str> {
+    headers.get("x-tenant")?.to_str().ok()
+}
 
 /// Say which tenant the request is for.
 #[tool]
 async fn whoami(ctx: Context) -> String {
-    let tenant = ctx
-        .http_headers()
-        .and_then(|headers| headers.get("x-tenant")?.to_str().ok());
-    tenant.unwrap_or("no tenant").to_owned()
+    ctx.http_headers()
+        .and_then(tenant)
+        .unwrap_or("no tenant")
+        .to_owned()
 }
 
 fn main() {

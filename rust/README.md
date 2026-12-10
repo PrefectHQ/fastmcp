@@ -17,22 +17,27 @@ Rust SDK.
 
 ## Install
 
-fastmcp-rs is not published to crates.io.  Add it from this repository,
-along with tokio to run it and serde and schemars for the argument types
-that tools take:
+fastmcp-rs is not published to crates.io, so add it from this repository,
+along with tokio to run it, serde and schemars for the types that tools
+take and return, and serde_json:
 
-```toml
-[dependencies]
-fastmcp-rs = { git = "https://github.com/prefectlabs/fastmcp-rs" }
-schemars = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```sh
+cargo add --git https://github.com/prefectlabs/fastmcp-rs fastmcp-rs
+cargo add tokio --features macros,rt-multi-thread
+cargo add serde --features derive
+cargo add schemars serde_json
 ```
 
 The package is named `fastmcp-rs` and its library is named `fastmcp`, so
 code imports it with `use fastmcp::...`.  fastmcp-rs supports Rust 1.88 and
-later.
+later, and schemars must be version 1.
+
+| Feature | Default | Adds |
+| --- | --- | --- |
+| `macros` | yes | `#[tool]`, `#[resource]`, and `#[prompt]` |
+| `client` | yes | `client::Client`, in memory and over a program's stdio |
+| `http-server` | yes | `run`, `run_http`, `serve_http`, `http_service`, and `Context::http_headers` |
+| `http-client` | no | URL targets for the client, over reqwest with rustls |
 
 ## A tool from a function
 
@@ -85,12 +90,11 @@ uses every feature in one server.
   skills, logging, progress, elicitation, and MCP Apps pages, served over
   stdio or Streamable HTTP, or mounted in an axum router.
 - `#[tool]`, `#[resource]`, and `#[prompt]`, which turn functions into
-  components (the `macros` feature, on by default).
+  components.
 - `client::Client`, a client for any server that speaks MCP 2026-07-28, in
-  memory, over a subprocess's stdio, or over Streamable HTTP (the `client`
-  feature, on by default, and `http-client` for URLs).
-- `skills::Skill`, Agent Skills that a server serves and a client reads back,
-  file for file the same as Python FastMCP's.
+  memory, over a program's stdio, or over Streamable HTTP.
+- `skills::Skill`, Agent Skills that a server serves and a client reads
+  back, file for file the same as Python FastMCP's.
 
 ## Documentation
 

@@ -1,37 +1,47 @@
 # fastmcp-rs: project context
 
 Rust port of [FastMCP](https://github.com/PrefectHQ/fastmcp), the framework for
-building Model Context Protocol servers and clients.  The TypeScript port,
-[fastmcp-ts](https://github.com/PrefectHQ/fastmcp-ts), is the other sibling.
-The library is pre-release: 0.1.0 has servers with tools, resources,
-templates, prompts, skills, elicitation, and MCP Apps pages, and a client,
-all on [rmcp](https://github.com/modelcontextprotocol/rust-sdk) and all
-speaking only MCP 2026-07-28.
+building Model Context Protocol servers and clients.  The siblings are the
+[TypeScript port](https://github.com/PrefectHQ/fastmcp-ts) and the
+[Go port](https://github.com/prefectlabs/fastmcp-go).  The library is
+pre-release, at 0.1.0: servers with tools, resources, templates, prompts,
+skills, elicitation, and MCP Apps pages, and a client, all on
+[rmcp](https://github.com/modelcontextprotocol/rust-sdk) 3.13 and all
+speaking only MCP 2026-07-28, statelessly.  rmcp's protocol types appear in
+the API as `fastmcp::protocol`.
 
 ## Layout
 
-- `crates/fastmcp-rs/`: the main library.  The package is `fastmcp-rs` and
-  the library is `fastmcp`, so code writes `use fastmcp::...`.  It re-exports
-  the macros.
-  Each component kind has a module (`tools/`, `resources/`, `prompts/`,
-  `skills/`, `elicitation/`), next to `server/`, `client/`, and
-  `transport/`.
+- `crates/fastmcp-rs/`: the library.  The package is `fastmcp-rs` and the
+  library is `fastmcp`, so code writes `use fastmcp::...`.  It re-exports
+  the macros.  Each component kind has a module (`tools/`, `resources/`,
+  `prompts/`, `skills/`, `elicitation/`), next to `server/`, `context/`,
+  `client/`, and `transport/`.  Its `tests/` directory holds one file per
+  domain, each testing through the in-memory client.
 - `crates/fastmcp-rs-macros/`: the procedural macros.  `src/lib.rs` holds
   only `#[proc_macro_attribute]` entry points; each calls an expansion
   function in its own module.
-- `crates/fastmcp-rs-testserver/`: an unpublished server binary that the
-  stdio and HTTP subprocess tests run.
+- `crates/fastmcp-rs-testserver/`: an unpublished server.  `src/lib.rs`
+  builds it and `src/main.rs` serves it.  `tests/matrix.rs` runs one
+  scenario against it in memory, over stdio, and over HTTP, and the other
+  tests cover signals and transport errors.
 - `crates/fastmcp-rs-renamed/`: an unpublished crate that depends on
   fastmcp-rs under another name, to prove the macros find the crate path.
 - `examples/`: the unpublished `fastmcp-rs-examples` package.  Each example
   is an `[[example]]` target in `examples/Cargo.toml` with `test = true`, a
   `server()` function, and tests through the client; run one with
   `cargo run -p fastmcp-rs-examples --example <name>`.
+- `conformance/`: the unpublished server and client binaries that the MCP
+  conformance suite runs against, and `expected-failures.yml`, which gives
+  a reason for each scenario the server is expected to fail.
+  `scripts/conformance.sh` runs the suite.
+- `interop/skills_python.py`: the Python FastMCP peer for
+  `crates/fastmcp-rs/tests/interop_skills_python.rs`.
 - `docs/`: the user guide, flat Markdown pages indexed by `docs/llms.txt`.
-  `crates/fastmcp-rs/src/doc_examples.rs` includes each page, so every
-  `rust` block is a doctest: a complete program with its imports and no
-  hidden lines, marked `no_run` when it starts a server.  A new page needs
-  an item there and a line in `llms.txt`.
+  `crates/fastmcp-rs/src/doc_examples.rs` includes each page and the
+  README, so every `rust` block is a doctest: a complete program with its
+  imports and no hidden lines, marked `no_run` when it starts a server.  A
+  new page needs an item there and a line in `llms.txt`.
 - `skills/fastmcp-server/`: the agent skill for library users, the Python
   repository's text with a Rust row.  `references/rust.md` is compiled the
   same way through `src/skill_examples.rs`, and `tests/skill_docs.rs` loads
@@ -45,22 +55,28 @@ after adding its version to `[workspace.dependencies]`.
 ## Build, test, and check
 
 ```bash
-just check       # everything CI runs; run it before you hand work back
-just fmt         # format
-just lint        # clippy, warnings are errors
-just test        # nextest, then doctests
-just cov         # coverage, fails on any uncovered line
-just features    # cargo hack check over every combination of features
-just doc         # rustdoc, warnings are errors
-just deny        # cargo-deny: licenses, advisories, bans, sources
-just spell       # typos
-just actionlint  # workflow lint
-just msrv        # build with the rust-version in Cargo.toml
+just check        # everything CI runs except conformance and interop
+just fmt          # format
+just fmt-check    # fail on unformatted code
+just lint         # clippy, warnings are errors
+just test         # nextest, then doctests
+just cov          # coverage, fails on any uncovered line
+just cov-html     # coverage report in a browser
+just features     # cargo hack check over every combination of features
+just doc          # rustdoc, warnings are errors
+just deny         # cargo-deny: licenses, advisories, bans, sources
+just spell        # typos
+just actionlint   # workflow lint
+just msrv         # build with the rust-version in Cargo.toml
+just conformance  # the MCP conformance suite; needs Node and network
+just interop      # skills round trip with Python FastMCP; needs uv and network
 ```
 
-Each CI job in `.github/workflows/ci.yml` runs one of these recipes.  When
-you add a check, add a recipe, call it from `check`, and add a CI job that
-runs it.
+Run `just check` before you hand work back, and `just conformance` or
+`just interop` when you change protocol behavior or skills.  Each CI job in
+`.github/workflows/ci.yml` runs one of these recipes.  When you add a
+check, add a recipe, call it from `check` unless it needs the network, and
+add a CI job that runs it.
 
 ## Conventions
 
@@ -68,9 +84,11 @@ runs it.
   bottom of the file they test; tests of the public API go in the crate's
   `tests/` directory.  Doc examples are tests too, and `just test` runs them.
 - A feature isn't done until it is documented: change the page in `docs/`
-  that covers it, and `CHANGELOG.md`, in the same change.
+  that covers it, `skills/fastmcp-server/references/rust.md` if it
+  mentions the feature, and `CHANGELOG.md`, in the same change.
 - Line coverage stays at 100%.  Do not lower the threshold in the justfile
-  or widen the coverage exclusions to get a change through.
+  or widen `coverage_ignore` to get a change through.  CONTRIBUTING.md lists
+  the rules that keep every line reachable.
 - Test a macro through its expansion function, which takes and returns
   `proc_macro2::TokenStream`, and through a use from `crates/fastmcp-rs/tests/`.
 - Silence a lint on the specific item with `#[expect(lint, reason = "...")]`.
