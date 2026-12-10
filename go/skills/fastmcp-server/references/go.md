@@ -89,6 +89,13 @@ empty `elicitation` object.
 for a server that does not speak 2026-07-28. Read `docs/protocol.md` before
 relying on server-to-client requests.
 
+To call a server from Go, `client.Connect` takes an `mcp.Transport` and
+options: `WithElicitation`, `WithSampling`, `WithRoots`, the list-changed
+handlers, `WithExtension`, and `WithMiddleware`. `client.HTTP(url, ...)`
+takes `WithBearerToken`, `WithHeader`, and `WithOAuth` (an SDK
+`auth.OAuthHandler`; the package runs no OAuth flow). `c.Session()` is the
+SDK session for anything else. Read `docs/client.md`.
+
 ## Testing
 
 `fastmcptest.Connect` connects a real client to a server in memory and

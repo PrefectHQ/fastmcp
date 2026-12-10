@@ -99,6 +99,27 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   skills methods; and handlers for elicitation, logging, and progress. The
   client declares the skills extension, keeps capabilities an option sets,
   and passes a command's standard error through to its own.
+- Client handlers and calls beyond elicitation: `WithSampling` and
+  `WithSamplingTools`, `WithRoots` with `AddRoots` and `RemoveRoots`,
+  `WithToolListChanged`, `WithPromptListChanged`,
+  `WithResourceListChanged`, and `WithResourceUpdated` with `Subscribe`
+  and `Unsubscribe`, `Complete`, `Instructions`, and `Capabilities`.
+  `WithCapabilities` and `WithClientOptions` set what no other option does.
+- Client HTTP options: `WithHeader`, `WithBearerToken`, `WithOAuth`, which
+  passes an SDK `auth.OAuthHandler` to the transport, and `WithTransport`.
+  `HTTPOption` is now a function of an unexported configuration, so a
+  custom one is made with `WithTransport`, and `Option` is now made with
+  `WithClientOptions`.
+- Client extensions, as Python FastMCP's `ClientExtension`: the
+  `client.Extension` interface, `BaseExtension` to embed, and
+  `WithExtension`, which declare the extension and let it register custom
+  methods and middleware on the SDK client, and `WithMiddleware`.
+- Client details: `WithHeader` and `WithBearerToken` send only to the
+  server's origin and ignore `Accept`, `Content-Type`, and `Mcp-` headers;
+  the roots capability has no list-changed flag, because 2026-07-28 has no
+  such notification; `Subscribe` returns `ErrSubscribeUnsupported` when the
+  server does not advertise `resources.subscribe`; and a handler option
+  declares its capability only where `WithCapabilities` leaves it unset.
 - The `fastmcptest` package: `Connect`, `Transports`, and `Recorder`.
 - Server extensions (SEP-2133), as Python FastMCP's `ServerExtension`:
   the `Extension` interface, `BaseExtension`, and `WithExtension`. An

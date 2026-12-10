@@ -184,11 +184,9 @@ func TestInputRequiredToolsCompleteWithAnswers(t *testing.T) {
 //
 //nolint:staticcheck // SA1019: see above
 func sampling() client.Option {
-	return func(o *mcp.ClientOptions) {
-		o.CreateMessageHandler = func(context.Context, *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
-			return &mcp.CreateMessageResult{Model: "test", Role: "assistant", Content: &mcp.TextContent{Text: "Hi"}}, nil
-		}
-	}
+	return client.WithSampling(func(context.Context, *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
+		return &mcp.CreateMessageResult{Model: "test", Role: "assistant", Content: &mcp.TextContent{Text: "Hi"}}, nil
+	})
 }
 
 func TestToolsAskOnlyForDeclaredCapabilities(t *testing.T) {

@@ -157,10 +157,6 @@ func acceptYes(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 // change them.
 var callerCaps = &mcp.ClientCapabilities{Sampling: &mcp.SamplingCapabilities{}} //nolint:staticcheck // SA1019: a caller may still declare sampling
 
-func withCapabilities(caps *mcp.ClientCapabilities) client.Option {
-	return func(o *mcp.ClientOptions) { o.Capabilities = caps }
-}
-
 func TestClientAdvertisesOnlyTheCapabilitiesItHandles(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -170,7 +166,7 @@ func TestClientAdvertisesOnlyTheCapabilitiesItHandles(t *testing.T) {
 	}{
 		{"none", nil, "roots=false elicitation=false sampling=false skills=true"},
 		{"elicitation", []client.Option{client.WithElicitation(acceptYes)}, "roots=false elicitation=true sampling=false skills=true"},
-		{"caller's capabilities", []client.Option{withCapabilities(callerCaps)}, "roots=false elicitation=false sampling=true skills=true"},
+		{"caller's capabilities", []client.Option{client.WithCapabilities(callerCaps)}, "roots=false elicitation=false sampling=true skills=true"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
