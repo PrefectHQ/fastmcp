@@ -2,7 +2,7 @@
 
 > FastMCP for Go builds Model Context Protocol (MCP) servers and clients in Go, on the official MCP Go SDK. It speaks MCP protocol version 2026-07-28 only.
 
-These pages ship in the module's `docs/` directory, so they match the version a project builds with. The API reference is `go doc github.com/prefectlabs/fastmcp-go` and its subpackages `client`, `skills`, and `fastmcptest`.
+These pages ship in the module's `docs/` directory, so they match the version a project builds with. The API reference is `go doc github.com/prefectlabs/fastmcp-go` and its subpackages `client`, `skills`, `fastmcptest`, and `store` with its own subpackages.
 
 ## Servers
 
@@ -16,6 +16,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Apps](apps.md): Link a tool to an HTML page that an MCP Apps host shows alongside the tool's result.
 - [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own HTTP server.
 - [Extending](extending.md): Add protocol extensions with their own methods and lifespan, serve components from providers, and run handlers after the request has ended.
+- [Storage](storage.md): Keep server-side state, such as OAuth registrations and tokens, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP uses.
 
 ## Clients and testing
 

@@ -13,7 +13,10 @@ import (
 
 // publicPackages are the module's importable packages, as directories under
 // the module root.
-var publicPackages = []string{".", "client", "skills", "fastmcptest"}
+var publicPackages = []string{
+	".", "client", "skills", "fastmcptest",
+	"store", "store/storetest", "store/file", "store/encrypted", "store/redis",
+}
 
 // exported returns the exported identifiers that the package's non-test
 // files declare, named as an Example names them (Type_Method for a

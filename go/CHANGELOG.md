@@ -149,6 +149,24 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   `store/file`, and `store/encrypted`, and the nested modules `oauth`,
   `otel`, `openapi`, and `store/redis`, each released under its own
   `<dir>/vX.Y.Z` tag.
+- Server-side storage: the `store` package with the `store.Store`
+  interface (`Get`; `Put` with a positive time to live, or
+  `store.NoExpiry`; and a `Delete` that reports whether this call removed
+  a value that had not expired, so that at most one deleter wins, and only
+  for a live entry, in every store), the in-memory `store.NewMemory`, the
+  typed `store.Collection`, which stores a value that is not a JSON object
+  as `{"items": value}` as Python's `PydanticAdapter` does, and
+  `store/storetest`, which checks any implementation, including expiry.
+  `store/file` keeps entries in a directory tree, with `Cull` for expired
+  files, and its `Delete` reports false for an expired entry whose file is
+  still there, where Python's file store reports true;
+  `store/redis` keeps them in Redis; and `store/encrypted` encrypts each
+  value with Fernet, with key rotation and `KeyFromSecret` and
+  `KeyFromPassphrase` for FastMCP's key derivations. The entry documents,
+  Redis keys and expiry seconds, file names, collection layout, encryption
+  envelope, and key derivations match
+  Python FastMCP 4.2.8, checked against golden files Python writes and by
+  Python reading what Go wrote.
 - Docs in `docs/`, the `fastmcp-server` agent skill with a Go reference,
   and the `kitchen-sink` and `unit-converter` examples. The examples and
   the quickstart's `main` stop on SIGTERM as well as an interrupt, so `Run`

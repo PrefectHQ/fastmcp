@@ -63,6 +63,18 @@ name a root version that the proxy already serves.
    `make build-pinned` builds each nested module against the root version
    it requires, with its `replace` dropped, as a consumer would; run it
    before you open the pull request.
+
+   A nested module added before the root had a release that contains the
+   packages it needs, such as `store/redis`, requires the placeholder
+   `v0.0.0-00010101000000-000000000000`. `make build-pinned` skips such a
+   module and prints `skipping <dir>: requires unreleased root`, and
+   `go get` of it fails for consumers until its require names a tagged
+   root. Bump it in this step like the others. After this step,
+   `make build-pinned` must print no `skipping` line:
+
+   ```sh
+   (cd store/redis && go mod edit -require=github.com/prefectlabs/fastmcp-go@v0.2.0)
+   ```
 8. Merge the branch to `main`, and wait for CI to pass on the merge commit.
 9. Tag that commit once for each nested module and push the tags:
 

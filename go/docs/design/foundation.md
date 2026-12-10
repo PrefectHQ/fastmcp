@@ -191,9 +191,14 @@ chain.
 ## Modules
 
 The root module holds the subpackages `auth`, `auth/ssrf`, `tasks`,
-`events`, `store/file`, and `store/encrypted`. `oauth` (with
-`oauth/providers`), `otel`, `openapi`, and `store/redis` are nested modules
-with a committed `replace` of the root. Each is a `doc.go` today. The
+`events`, `store`, `store/storetest`, `store/file`, and `store/encrypted`.
+`oauth` (with `oauth/providers`), `otel`, `openapi`, and `store/redis` are
+nested modules with a committed `replace` of the root. The store packages
+(`store`, `store/storetest`, `store/file`, `store/encrypted`, and the
+`store/redis` module) hold code, described in `docs/storage.md`; the
+others are each a `doc.go` today. `store/redis` requires the root at the
+placeholder version `v0.0.0-00010101000000-000000000000` until the root is
+tagged, so `make build-pinned` skips it. The
 Makefile's `MODULES` list drives every target with `GOWORK=off`; a module
 with no statements passes the coverage gate as "0 of 0". `make
 modules-check`, which `make check` and CI run, fails when `MODULES` does

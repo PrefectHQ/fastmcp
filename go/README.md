@@ -73,6 +73,9 @@ one server.
   back, compatible with Python FastMCP byte for byte.
 - `fastmcptest`: test a server through a real client, in memory or over
   every transport.
+- `store`, `store/file`, `store/encrypted`, and the `store/redis` module:
+  server-side state in memory, in files, or in Redis, encrypted with
+  Fernet, in the formats Python FastMCP uses.
 
 ## Documentation
 

@@ -16,6 +16,8 @@ Servers:
 - [Elicitation](elicitation.md)
 - [Apps](apps.md)
 - [Running](running.md)
+- [Extending](extending.md)
+- [Storage](storage.md)
 
 Clients and testing:
 

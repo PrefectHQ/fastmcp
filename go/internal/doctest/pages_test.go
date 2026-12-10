@@ -21,6 +21,7 @@ var pages = []string{
 	"apps.md",
 	"running.md",
 	"extending.md",
+	"storage.md",
 	"client.md",
 	"testing.md",
 	"protocol.md",

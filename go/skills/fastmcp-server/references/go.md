@@ -127,6 +127,21 @@ serving. `AddSkill` panics after the first call of `Handler`, `Run`,
 `InMemory`, or `MCP`. `Skill.Files` returns an `iter.Seq2` of path and
 bytes in path order, not a map. Read `docs/skills.md`.
 
+## Storage
+
+Server-side state, such as OAuth registrations and tokens, goes in a
+`store.Store`: `store.NewMemory()` by default, `file.New(dir)` from
+`store/file` for one server, or `redis.New(client)` from the separate module
+`github.com/prefectlabs/fastmcp-go/store/redis` for replicas. Wrap any of
+them with `encrypted.New(inner, key)` from `store/encrypted` to encrypt
+tokens at rest. Values are JSON objects; `store.NewCollection[T]` reads and
+writes a Go type, wrapping a slice or other non-object as `{"items": ...}`.
+A time to live must be positive; pass `store.NoExpiry` for a value that
+stays until deleted. `Delete` reports whether this call removed a value
+that had not expired, so use it, not `Get`, to consume a single-use value.
+The formats match Python FastMCP's, so either can read the other's store.
+Read `docs/storage.md`.
+
 ## Running
 
 `s.Run(ctx)` serves stdio, or HTTP when `FASTMCP_TRANSPORT=http`. It does

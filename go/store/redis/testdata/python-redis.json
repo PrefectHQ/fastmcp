@@ -1,0 +1,47 @@
+{
+  "encrypted": {
+    "mcp-oauth-proxy-clients::expired": {
+      "ex": 60,
+      "value": "{\"collection\": \"mcp-oauth-proxy-clients\", \"created_at\": \"2026-01-01T00:00:00+00:00\", \"expires_at\": \"2026-01-01T00:01:00+00:00\", \"key\": \"expired\", \"value\": {\"__encrypted_data__\": \"Z0FBQUFBQnJHcFJBQUFFQ0F3UUZCZ2NJQ1FvTERBME9EN1YtaGNaZGxwYlJVWUVoQzdkTVYxaUxBOVBiQm1tejhZYkJITFhyTHV5RmJkNFFtVkFfbmhmRUI4cC01OS1pdlE9PQ==\", \"__encryption_version__\": 1}, \"version\": 1}"
+    },
+    "mcp-oauth-proxy-clients::https://claude.ai/oauth/claude-code-client-metadata": {
+      "ex": null,
+      "value": "{\"collection\": \"mcp-oauth-proxy-clients\", \"created_at\": \"2026-12-10T12:00:00+00:00\", \"key\": \"https://claude.ai/oauth/claude-code-client-metadata\", \"value\": {\"__encrypted_data__\": \"Z0FBQUFBQnJHcFJBQUFFQ0F3UUZCZ2NJQ1FvTERBME9EOGtoUDVhM3MxNUZ2ckdMYi1LUU51VFdEY2w5WVhxN2habzNxakloVEN3eVZzRzZDajN5amZDRE1JdXY0V3E5RnQzTDJWcVNnUE9TMkxrMmo4RXllOHM0amktY0M5TGhNZFdJSllJU1dGLUhUc0NkMjhJTkVLbmRHb19YTVVXWlVPZEdyVmpELUYwSV84Yl9uTzUxSng4aGp0OGRkVFlqbkZJVnE0NGxCMzZnS0xndTFWM2RDY2J2cnBicVRnemItUWQ0TVBWVEZBSURxbDgzdzkyX3UyLU96VUFXTHlnRmNhSi0zNVNMb2FoMA==\", \"__encryption_version__\": 1}, \"version\": 1}"
+    },
+    "mcp-upstream-tokens::a1b2c3": {
+      "ex": 3153600000,
+      "value": "{\"collection\": \"mcp-upstream-tokens\", \"created_at\": \"2026-12-10T12:00:00+00:00\", \"expires_at\": \"2126-11-16T12:00:00+00:00\", \"key\": \"a1b2c3\", \"value\": {\"__encrypted_data__\": \"Z0FBQUFBQnJHcFJBQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdzdMdF91ZkxKZTZLUDRBQTJSeDlxWnBDSERMaXNjbjlpeE93MmRqX0Y4SXZGMV9Jcjc1WS1pd2hsNVF3TWhhSm5sNzRrd0t1cjNxazVfNVVfWmR5bVBXRHRkSzV2SjVGQ1hQY085eE1nUWhBbkJnczhGNHg1YW1DQ3lCdkNwVXdRQ0gxRTBVWUY0LTVIdDFjU3ozZDdWbVFIdkFESDkyTHBudXF6SDdLWUZDMDdYbWZLNjZBSE1EcFByczgzT2wyQT09\", \"__encryption_version__\": 1}, \"version\": 1}"
+    },
+    "mcp-upstream-tokens::old-key": {
+      "ex": null,
+      "value": "{\"collection\": \"mcp-upstream-tokens\", \"created_at\": \"2026-12-10T12:00:00+00:00\", \"key\": \"old-key\", \"value\": {\"__encrypted_data__\": \"Z0FBQUFBQnJHcFJBQUFFQ0F3UUZCZ2NJQ1FvTERBME9EeG5SUGgyTWhGVmJ3Mk9WdEtsOUs2c0twQ1RNZ2REUEZOc01JQzhrVUpFSnBncFNXeWFTOEZSd3BUWE1vMTE3cVQwN1drWlQ3UVRYczktWjltZFprMUk9\", \"__encryption_version__\": 1}, \"version\": 1}"
+    },
+    "mcp-upstream-tokens::unencrypted": {
+      "ex": null,
+      "value": "{\"collection\": \"mcp-upstream-tokens\", \"created_at\": \"2026-12-10T12:00:00+00:00\", \"key\": \"unencrypted\", \"value\": {\"plain\": true}, \"version\": 1}"
+    },
+    "plain_collection::plain_key": {
+      "ex": null,
+      "value": "{\"collection\": \"plain_collection\", \"created_at\": \"2026-12-10T12:00:00+00:00\", \"key\": \"plain_key\", \"value\": {\"__encrypted_data__\": \"Z0FBQUFBQnJHcFJBQUFFQ0F3UUZCZ2NJQ1FvTERBME9EX1NzMWc5ZG9kYjdaWVR0SmdMSUZTdGtzbUZoVzBaeXBkOVVPOVVLdGZtdl9CS05ZZTlpeVlHTVU2NWV3UEFZX0E9PQ==\", \"__encryption_version__\": 1}, \"version\": 1}"
+    }
+  },
+  "plain": {
+    "mcp-oauth-proxy-clients::expired": {
+      "ex": 60,
+      "value": "{\"collection\": \"mcp-oauth-proxy-clients\", \"created_at\": \"2026-01-01T00:00:00+00:00\", \"expires_at\": \"2026-01-01T00:01:00+00:00\", \"key\": \"expired\", \"value\": {\"gone\": true}, \"version\": 1}"
+    },
+    "mcp-oauth-proxy-clients::https://claude.ai/oauth/claude-code-client-metadata": {
+      "ex": null,
+      "value": "{\"collection\": \"mcp-oauth-proxy-clients\", \"created_at\": \"2026-12-10T12:00:00+00:00\", \"key\": \"https://claude.ai/oauth/claude-code-client-metadata\", \"value\": {\"client_id\": \"https://claude.ai/oauth/claude-code-client-metadata\", \"redirect_uris\": [\"http://127.0.0.1:33418/callback\"], \"scope\": \"read write\"}, \"version\": 1}"
+    },
+    "mcp-upstream-tokens::a1b2c3": {
+      "ex": 3153600000,
+      "value": "{\"collection\": \"mcp-upstream-tokens\", \"created_at\": \"2026-12-10T12:00:00+00:00\", \"expires_at\": \"2126-11-16T12:00:00+00:00\", \"key\": \"a1b2c3\", \"value\": {\"access_token\": \"at-\\u043a\\u043b\\u044e\\u0447\", \"expires_in\": 3600, \"nested\": {\"list\": [1, 2.5, null, true]}}, \"version\": 1}"
+    },
+    "plain_collection::plain_key": {
+      "ex": null,
+      "value": "{\"collection\": \"plain_collection\", \"created_at\": \"2026-12-10T12:00:00+00:00\", \"key\": \"plain_key\", \"value\": {\"n\": 1}, \"version\": 1}"
+    }
+  },
+  "storage_key": "_Xi7mDWBMQBNNzDr-LTp5rQFmEyZb3cgV2zHCJJ-Ui8="
+}

@@ -35,9 +35,16 @@ root's coverage.
 | `make actionlint` | Lints the GitHub Actions workflows. |
 | `make spell` | Checks spelling with typos. Add a word that typos flags wrongly to `_typos.toml`. |
 
+The `store/redis` tests need a Redis server. They use the one
+`FASTMCP_TEST_REDIS_URL` names, such as `redis://127.0.0.1:6379/0`, or
+start a container with docker. Without either they skip, and `make cover`
+says it did not gate that module. In CI on Linux they never skip.
+
 CI also runs the tests on Linux, macOS, and Windows with both supported Go
 releases, and `make build-pinned`, which builds each nested module against
 the root version its `go.mod` requires instead of the root in the checkout.
+It skips a module that requires the root at the placeholder version
+`v0.0.0-00010101000000-000000000000`, which names no release, and says so.
 
 ## Conformance and interop
 
@@ -56,11 +63,19 @@ scenario the server is expected to fail, with the reason. The suite fails
 the run when a listed scenario passes, so when you add the API a scenario
 needs, remove its entry in the same change.
 
-`make interop` runs the tests in `interop/` with the `interop` build tag.
-They check that fastmcp-go and Python FastMCP read each other's skills byte
-for byte, over stdio, in both directions. They need
-[uv](https://docs.astral.sh/uv/), which installs the Python FastMCP version
-pinned in `interop/testdata/skills_python.py`.
+`make interop` runs the tests in `interop/` and `store/redis` with the
+`interop` build tag. They check that fastmcp-go and Python FastMCP read each
+other's skills byte for byte, over stdio, in both directions, and each
+other's stores. They need [uv](https://docs.astral.sh/uv/), which installs
+the Python versions pinned in `interop/testdata/skills_python.py` and
+`interop/testdata/store_python.py`, and a Redis server as above.
+
+The store tests also read golden files that Python FastMCP's own code
+writes, in the `testdata` directories of `store/file`, `store/encrypted`,
+and `store/redis`. `make interop` regenerates them and fails when they
+differ from the committed files. To regenerate them, run
+`uv run --script interop/testdata/store_python.py golden .` from the
+repository root.
 
 ## Tests
 
