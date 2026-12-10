@@ -6,6 +6,7 @@ import contextlib
 import json
 import math
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias, cast
 
@@ -236,6 +237,7 @@ class JWTVerifier(TokenVerifier):
         issuer: str | list[str] | None = None,
         audience: str | list[str] | None = None,
         algorithm: str | None = None,
+        algorithms: Sequence[str] | None = None,
         required_scopes: list[str] | None = None,
         base_url: AnyHttpUrl | str | None = None,
         ssrf_safe: bool = False,
@@ -250,7 +252,12 @@ class JWTVerifier(TokenVerifier):
             jwks_uri: URI to fetch a JSON Web Key Set; used when verifying tokens with remote JWKS.
             issuer: Expected issuer claim value or list of allowed issuer values.
             audience: Expected audience claim value or list of allowed audience values.
-            algorithm: JWT signing algorithm to accept (default: "RS256"). Supported: HS256/384/512, RS256/384/512, ES256/384/512, PS256/384/512, Ed25519, Ed448, and legacy EdDSA.
+            algorithm: A single JWT signing algorithm to accept. Defaults to
+                "RS256" when neither algorithm nor algorithms is provided.
+            algorithms: Non-empty allowlist of JWT signing algorithms, instead of
+                algorithm. Supported: HS256/384/512, RS256/384/512, ES256/384/512,
+                PS256/384/512, Ed25519, Ed448, and legacy EdDSA. HMAC algorithms
+                require a static shared secret and cannot be mixed with asymmetric algorithms.
             required_scopes: Scopes that must be present in validated tokens.
             base_url: Base URL passed to the parent TokenVerifier.
             ssrf_safe: If True, JWKS fetches use SSRF protection (HTTPS-only,
@@ -267,7 +274,7 @@ class JWTVerifier(TokenVerifier):
 
         Raises:
             ValueError: If neither or both of `public_key` and `jwks_uri` are provided,
-                if `algorithm` is unsupported, if `http_client` is provided with
+                if the algorithm configuration is invalid, if `http_client` is provided with
                 `ssrf_safe=True`, or if `jwks_refresh_interval` is negative or non-finite.
         """
         if not public_key and not jwks_uri:
@@ -283,8 +290,15 @@ class JWTVerifier(TokenVerifier):
                 "SSRF-safe mode requires its own hardened transport"
             )
 
-        algorithm = algorithm or "RS256"
-        if algorithm not in {
+        if algorithm is not None and algorithms is not None:
+            raise ValueError("Provide either algorithm or algorithms, not both")
+        allowed_algorithms = (
+            (algorithm or "RS256",) if algorithms is None else tuple(algorithms)
+        )
+        if not allowed_algorithms:
+            raise ValueError("algorithms must contain at least one algorithm")
+
+        supported_algorithms = {
             "HS256",
             "HS384",
             "HS512",
@@ -300,14 +314,21 @@ class JWTVerifier(TokenVerifier):
             "EdDSA",
             "Ed25519",
             "Ed448",
-        }:
-            raise ValueError(f"Unsupported algorithm: {algorithm}.")
+        }
+        for allowed_algorithm in allowed_algorithms:
+            if allowed_algorithm not in supported_algorithms:
+                raise ValueError(f"Unsupported algorithm: {allowed_algorithm}.")
 
-        if algorithm.startswith("HS"):
+        key_types = {_key_type_for_algorithm(alg) for alg in allowed_algorithms}
+        if "oct" in key_types:
             if jwks_uri:
                 raise ValueError(
                     "Symmetric HS* algorithms cannot be used with jwks_uri; "
                     "configure a shared secret via public_key instead."
+                )
+            if len(key_types) > 1:
+                raise ValueError(
+                    "Symmetric and asymmetric algorithms cannot be combined."
                 )
             if public_key and _looks_like_pem_public_key(public_key):
                 raise ValueError(
@@ -325,7 +346,8 @@ class JWTVerifier(TokenVerifier):
             required_scopes=parsed_required_scopes,
         )
 
-        self.algorithm = algorithm
+        self.algorithms = allowed_algorithms
+        self.algorithm = allowed_algorithms[0] if len(allowed_algorithms) == 1 else None
         self.issuer = issuer
         self.audience = audience
         if not math.isfinite(jwks_refresh_interval) or jwks_refresh_interval < 0:
@@ -338,50 +360,56 @@ class JWTVerifier(TokenVerifier):
         self.logger = get_logger(__name__)
 
         # Simple JWKS cache
-        self._jwks_cache: dict[str, str] = {}
+        self._jwks_key_types = key_types
+        self._jwks_cache: dict[str, dict[str, str]] = {}
         self._jwks_cache_time: float = 0
         self._cache_ttl = 3600  # 1 hour
         self._jwks_refresh_interval = jwks_refresh_interval
         self._jwks_last_refresh_attempt: float | None = None
         self._shared_jwks_refresh_lock = anyio.Lock()
 
-    async def _get_verification_key(self, token: str) -> str | bytes:
+    async def _get_verification_key(
+        self, kid: str | None, algorithm: str
+    ) -> str | bytes:
         """Get the verification key for the token."""
         if self.public_key:
             return self.public_key
 
-        # Extract kid from token header for JWKS lookup
-        try:
-            header = decode_jwt_header(token)
-            kid = header.get("kid")
-            return await self._get_jwks_key(kid)
+        return await self._get_jwks_key(kid, algorithm)
 
-        except (ValueError, KeyError, IndexError, json.JSONDecodeError) as e:
-            raise ValueError(f"Failed to extract key ID from token: {e}") from e
+    def _find_jwks_key(self, kid: str | None, key_type: str) -> str | None:
+        keys = self._jwks_cache.get(key_type, {})
+        if kid:
+            return keys.get(kid)
+        if len(keys) == 1:
+            return next(iter(keys.values()))
+        return None
 
-    async def _get_jwks_key(self, kid: str | None) -> str:
+    async def _get_jwks_key(self, kid: str | None, algorithm: str | None = None) -> str:
         """Resolve a key, sharing refreshes and retaining fresh cached keys."""
         if not self.jwks_uri:
             raise ValueError("JWKS URI not configured")
+
+        if algorithm is None:
+            algorithm = self.algorithm
+        if algorithm is None or algorithm not in self.algorithms:
+            raise ValueError("An allowed algorithm is required for JWKS lookup")
+        key_type = _key_type_for_algorithm(algorithm)
 
         current_time = time.monotonic()
 
         # Check cache first
         if current_time - self._jwks_cache_time < self._cache_ttl:
-            if kid and kid in self._jwks_cache:
-                return self._jwks_cache[kid]
-            elif not kid and len(self._jwks_cache) == 1:
-                # If no kid but only one key cached, use it
-                return next(iter(self._jwks_cache.values()))
+            key = self._find_jwks_key(kid, key_type)
+            if key is not None:
+                return key
 
         async with self._shared_jwks_refresh_lock:
             current_time = time.monotonic()
-            fresh = current_time - self._jwks_cache_time < self._cache_ttl
-            if fresh:
-                if kid and kid in self._jwks_cache:
-                    return self._jwks_cache[kid]
-                if not kid and len(self._jwks_cache) == 1:
-                    return next(iter(self._jwks_cache.values()))
+            if current_time - self._jwks_cache_time < self._cache_ttl:
+                key = self._find_jwks_key(kid, key_type)
+                if key is not None:
+                    return key
 
             if (
                 self._jwks_last_refresh_attempt is not None
@@ -393,9 +421,18 @@ class JWTVerifier(TokenVerifier):
                 )
 
             self._jwks_last_refresh_attempt = current_time
-            return await self._refresh_jwks_key(kid)
+            await self._refresh_jwks()
 
-    async def _refresh_jwks_key(self, kid: str | None) -> str:
+            key = self._find_jwks_key(kid, key_type)
+            if key is not None:
+                return key
+            if kid:
+                raise ValueError(f"Key ID '{kid}' not found in JWKS for {key_type}")
+            if self._jwks_cache.get(key_type):
+                raise ValueError("Multiple keys in JWKS but no key ID (kid) in token")
+            raise ValueError(f"No {key_type} keys found in JWKS")
+
+    async def _refresh_jwks(self) -> None:
         """Refresh the complete key set while holding the refresh lock."""
         # Fetch JWKS — with SSRF protection when enabled (untrusted URIs)
         try:
@@ -407,70 +444,28 @@ class JWTVerifier(TokenVerifier):
             # key published by the authorization server would reject every
             # token, including ones signed by supported keys in the same set
             # (#4515).
-            keys: dict[str, str] = {}
-            skipped_kids: set[str] = set()
-            expected_key_type = _key_type_for_algorithm(self.algorithm)
+            keys: dict[str, dict[str, str]] = {}
             for key_data in jwks_data.get("keys", []):
                 if not isinstance(key_data, dict):
                     self.logger.debug("Skipping non-object JWKS entry: %r", key_data)
                     continue
                 key_kid = key_data.get("kid")
-                if key_data.get("kty") != expected_key_type:
-                    self.logger.debug(
-                        "Skipping JWKS key %r: key type %r is incompatible "
-                        "with algorithm %s",
-                        key_kid,
-                        key_data.get("kty"),
-                        self.algorithm,
-                    )
-                    if key_kid:
-                        skipped_kids.add(key_kid)
+                key_type = key_data.get("kty")
+                if (
+                    not isinstance(key_type, str)
+                    or key_type not in self._jwks_key_types
+                ):
                     continue
                 try:
                     public_key = _jwk_to_pem(key_data)
                 except (JoseError, TypeError, KeyError, ValueError) as e:
                     self.logger.debug("Skipping unusable JWKS key %r: %s", key_kid, e)
-                    if key_kid:
-                        skipped_kids.add(key_kid)
                     continue
 
-                if key_kid:
-                    keys[key_kid] = public_key
-                else:
-                    # Key without kid - use a default identifier
-                    keys["_default"] = public_key
+                keys.setdefault(key_type, {})[key_kid or "_default"] = public_key
 
             self._jwks_cache = keys
             self._jwks_cache_time = time.monotonic()
-
-            # Select the appropriate key
-            if kid:
-                if kid not in self._jwks_cache:
-                    if kid in skipped_kids:
-                        self.logger.debug(
-                            "JWKS key lookup failed: key ID '%s' is present "
-                            "but its key type is unsupported",
-                            kid,
-                        )
-                        raise ValueError(
-                            f"Key ID '{kid}' found in JWKS but its key type "
-                            "is unsupported"
-                        )
-                    self.logger.debug(
-                        "JWKS key lookup failed: key ID '%s' not found", kid
-                    )
-                    raise ValueError(f"Key ID '{kid}' not found in JWKS")
-                return self._jwks_cache[kid]
-            else:
-                # No kid in token - only allow if there's exactly one key
-                if len(self._jwks_cache) == 1:
-                    return next(iter(self._jwks_cache.values()))
-                elif len(self._jwks_cache) > 1:
-                    raise ValueError(
-                        "Multiple keys in JWKS but no key ID (kid) in token"
-                    )
-                else:
-                    raise ValueError("No keys found in JWKS")
 
         except (SSRFError, SSRFFetchError) as e:
             self.logger.debug("JWKS fetch blocked by SSRF protection: %s", e)
@@ -546,24 +541,27 @@ class JWTVerifier(TokenVerifier):
             AccessToken | None: An AccessToken populated from token claims if the token is valid; `None` if the token is expired or not yet valid, has an invalid signature or format, fails issuer/audience/scope validation, or any other validation error occurs.
         """
         try:
-            # Get verification key (static or from JWKS)
-            verification_key = await self._get_verification_key(token)
-
-            # Decode and verify the JWT token
-            key = _import_key_for_algorithm(verification_key, self.algorithm)
             header = decode_jwt_header(token)
+            algorithm = header.get("alg")
+            if not isinstance(algorithm, str) or algorithm not in self.algorithms:
+                self.logger.debug("Token validation failed: JWT algorithm not allowed")
+                return None
             if _has_unsupported_critical_headers(header):
                 self.logger.debug(
                     "Token validation failed: unsupported critical JWT header"
                 )
                 return None
 
+            verification_key = await self._get_verification_key(
+                header.get("kid"), algorithm
+            )
+            key = _import_key_for_algorithm(verification_key, algorithm)
             claims = jwt.decode(
                 token,
                 key,
-                algorithms=[self.algorithm],
+                algorithms=[algorithm],
                 registry=JWSRegistry(
-                    algorithms=[self.algorithm],
+                    algorithms=[algorithm],
                     strict_check_header=False,
                 ),
             ).claims

@@ -97,6 +97,8 @@ verifier = JWTVerifier(
 
 The legacy `EdDSA` identifier is also accepted for compatibility with identity providers that have not yet adopted the fully specified identifiers from RFC 9864.
 
+If your issuer signs tokens with more than one algorithm during a migration, use `algorithms=["RS256", "ES256"]` instead of `algorithm`. The verifier checks each token's signing algorithm against the allowlist before looking for a key of the matching type in the JWKS. Use only algorithms you expect your issuer to use.
+
 ### Symmetric Key Verification (HMAC)
 
 Symmetric key verification uses a shared secret for both signing and validation, making it ideal for internal microservices and trusted environments where the same secret can be securely distributed to both token issuers and validators.
