@@ -1,0 +1,76 @@
+{
+  "type": "object",
+  "properties": {
+    "priority": {
+      "type": "string",
+      "oneOf": [
+        {
+          "title": "Low priority",
+          "const": "low"
+        },
+        {
+          "title": "High priority",
+          "const": "high"
+        }
+      ]
+    },
+    "color": {
+      "type": "string",
+      "enum": [
+        "red",
+        "blue"
+      ]
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "a",
+          "b",
+          "c"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 2
+    },
+    "labels": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "title": "The x",
+            "const": "x"
+          },
+          {
+            "title": "The y",
+            "const": "y"
+          }
+        ]
+      }
+    },
+    "email": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 40,
+      "format": "email"
+    },
+    "age": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 150
+    },
+    "score": {
+      "type": "number",
+      "minimum": 0.5
+    }
+  },
+  "required": [
+    "priority",
+    "color",
+    "tags",
+    "email",
+    "age"
+  ],
+  "additionalProperties": false
+}

@@ -34,8 +34,9 @@ those of the struct `T`. The form's schema comes from `T` the same way a
 tool's input schema comes from its argument struct: the `json` tag names
 each field, `omitempty` makes it optional, and the `jsonschema` tag
 describes it. The protocol allows only flat forms, so every field of `T`
-must be a string, a number, or a boolean; `Elicit` panics for any other
-`T`.
+must be a string, a number, a boolean, or a list of choices (see
+[Titles, choices, and limits](#titles-choices-and-limits)); `Elicit` panics
+for any other `T`.
 
 ```go
 type DeployArgs struct {
@@ -182,6 +183,221 @@ func ExampleElicit_noHandler() {
 	// Output: calling "tools/call": fastmcp: the request needs the client's elicitation capability, which the client did not declare
 }
 ```
+
+## Titles, choices, and limits
+
+More struct tags shape a field. The tags are the ones a tool's arguments
+use, listed in [Tools](tools.md#arguments-and-the-input-schema), and elicitation adds meaning
+to three:
+
+- `enum:"low,high"` on a string limits the answer to those values, and
+  `enumtitles:"Low priority,High priority"` gives the user a name for each.
+- `enum:"api,ui,docs"` on a `[]string` makes a multi-select list: the user
+  picks any number of those values. `minitems` and `maxitems` limit how
+  many.
+- `format`, `minlength`, `maxlength`, `minimum`, and `maximum` limit what
+  the user can type.
+
+```go
+type Ticket struct {
+	Title    string   `json:"title" minlength:"3" maxlength:"80"`
+	Contact  string   `json:"contact" format:"email"`
+	Priority string   `json:"priority" enum:"low,high" enumtitles:"Low priority,High priority"`
+	Areas    []string `json:"areas" enum:"api,ui,docs" minitems:"1"`
+	Severity int      `json:"severity,omitempty" minimum:"1" maximum:"5"`
+}
+```
+
+```go
+func ExampleElicit_fieldTags() {
+	s := fastmcp.New("support")
+	fastmcp.AddTool(s, "file_ticket", func(ctx context.Context, _ struct{}) (string, error) {
+		answer, err := fastmcp.Elicit[Ticket](ctx, "ticket", "Describe the problem")
+		if err != nil {
+			return "", err
+		}
+		t := answer.Value
+		return fmt.Sprintf("%s (%s) from %s about %v", t.Title, t.Priority, t.Contact, t.Areas), nil
+	})
+
+	ctx := context.Background()
+	fill := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{
+			"title":    "Login fails",
+			"contact":  "ada@example.com",
+			"priority": "high",
+			"areas":    []any{"api", "docs"},
+		}}, nil
+	}
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(fill))
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(client.CallToolAs[string](ctx, c, "file_ticket", nil))
+	_ = c.Close()
+	// Output: Login fails (high) from ada@example.com about [api docs] <nil>
+}
+```
+
+The server checks the answer against these limits, so a handler never
+sees a value outside the set or outside a range. A form also has to be one
+the protocol allows, so `Elicit` panics for a `format` other than `email`,
+`uri`, `date`, or `date-time`, for a minimum above its maximum (or a
+negative or inverted length or item count), and for an `enum` on a field
+that is not a string.
+
+## Asking for one value
+
+A form with one field does not need a struct. `fastmcp.ElicitValue[V]`
+asks for a single string, bool, int, int64, or float64, in a form with one
+field named `value`. A `bool` makes a confirmation:
+
+```go
+func ExampleElicitValue() {
+	s := fastmcp.New("deployer")
+	fastmcp.AddTool(s, "drop_table", func(ctx context.Context, _ struct{}) (string, error) {
+		answer, err := fastmcp.ElicitValue[bool](ctx, "sure", "Drop the users table?")
+		if err != nil {
+			return "", err
+		}
+		if !answer.Accepted() || !answer.Value {
+			return "kept the table", nil
+		}
+		return "dropped the table", nil
+	})
+
+	ctx := context.Background()
+	yes := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"value": true}}, nil
+	}
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(yes))
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(client.CallToolAs[string](ctx, c, "drop_table", nil))
+	_ = c.Close()
+	// Output: dropped the table <nil>
+}
+```
+
+`fastmcp.ElicitChoice` and `fastmcp.ElicitChoices` ask the user to pick
+from a list you build at run time. Each `fastmcp.Choice` has a `Value`,
+which the handler gets back, and a `Title`, which the user sees; an empty
+`Title` shows the `Value`. They return a `*fastmcp.Error` when the list is empty, has an
+empty `Value`, or repeats a `Value`.
+
+```go
+var environments = []fastmcp.Choice{
+	{Value: "dev", Title: "Development"},
+	{Value: "stg", Title: "Staging"},
+	{Value: "prd", Title: "Production"},
+}
+```
+
+```go
+func ExampleElicitChoice() {
+	s := fastmcp.New("deployer")
+	fastmcp.AddTool(s, "deploy_to", func(ctx context.Context, _ struct{}) (string, error) {
+		answer, err := fastmcp.ElicitChoice(ctx, "env", "Where should it go?", environments...)
+		if err != nil {
+			return "", err
+		}
+		return "deploying to " + answer.Value, nil
+	})
+
+	ctx := context.Background()
+	pick := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"value": "stg"}}, nil
+	}
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(pick))
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(client.CallToolAs[string](ctx, c, "deploy_to", nil))
+	_ = c.Close()
+	// Output: deploying to stg <nil>
+}
+```
+
+`ElicitChoices` returns a `[]string` of the values picked, which can be
+empty:
+
+```go
+func ExampleElicitChoices() {
+	s := fastmcp.New("deployer")
+	fastmcp.AddTool(s, "deploy_all", func(ctx context.Context, _ struct{}) (string, error) {
+		answer, err := fastmcp.ElicitChoices(ctx, "envs", "Where should it go?", environments...)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("deploying to %v", answer.Value), nil
+	})
+
+	ctx := context.Background()
+	pick := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"value": []any{"dev", "stg"}}}, nil
+	}
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(pick))
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(client.CallToolAs[string](ctx, c, "deploy_all", nil))
+	_ = c.Close()
+	// Output: deploying to [dev stg] <nil>
+}
+```
+
+## Sending the user to a URL
+
+Some answers should never pass through the client or the model: a sign-in
+with a third party, a payment, an API key. `fastmcp.ElicitURL` asks the
+client to send the user to a URL instead of showing a form. The user's
+data goes to that page, and the handler learns only what the user chose to
+do. The answer's `Action` is `"accept"` when the user agreed to open the
+URL, which does not mean they finished what the page asks, `"decline"` when
+they refused, and `"cancel"` when they dismissed the request. `Value` is
+empty.
+
+```go
+func ExampleElicitURL() {
+	s := fastmcp.New("calendar")
+	fastmcp.AddTool(s, "connect_calendar", func(ctx context.Context, _ struct{}) (string, error) {
+		answer, err := fastmcp.ElicitURL(ctx, "consent", "Connect your calendar to continue.", "https://calendar.example.com/consent")
+		if err != nil {
+			return "", err
+		}
+		if !answer.Accepted() {
+			return "calendar not connected", nil
+		}
+		return "waiting for the calendar", nil
+	})
+
+	ctx := context.Background()
+	open := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		fmt.Println("open:", req.Params.URL)
+		return &mcp.ElicitResult{Action: "accept"}, nil
+	}
+	caps := &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{URL: &mcp.URLElicitationCapabilities{}}}
+	c, err := client.Connect(ctx, s.InMemory(), client.WithCapabilities(caps), client.WithElicitation(open))
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(client.CallToolAs[string](ctx, c, "connect_calendar", nil))
+	_ = c.Close()
+	// Output:
+	// open: https://calendar.example.com/consent
+	// waiting for the calendar <nil>
+}
+```
+
+The client must have declared `elicitation.url`, or the call fails with
+the missing-capability error. `ElicitURL` returns a `*fastmcp.Error` when the
+URL is not an absolute `http` or `https` URL, or has a user name or password.
 
 ## Keeping values between rounds
 
@@ -361,6 +577,52 @@ func ExampleNeedInput() {
 	// subscribed ada@example.com <nil>
 }
 ```
+
+A request that is not an elicitation, such as a sampling request or a
+roots request, goes out the same way. `fastmcp.InputResponse[R]` reads the
+client's answer by ID in the round that has it, where `R` is the answer's
+type: `*mcp.CreateMessageResult` for sampling, `*mcp.ListRootsResult` for
+roots, or `*mcp.ElicitResult`. It reports false until the client has
+answered, which is the moment to ask:
+
+```go
+func ExampleInputResponse() {
+	s := fastmcp.New("summarizer")
+	fastmcp.AddTool(s, "summarize", func(ctx context.Context, _ struct{}) (string, error) {
+		answer, ok := fastmcp.InputResponse[*mcp.CreateMessageResult](ctx, "summary")
+		if !ok {
+			return "", fastmcp.NeedInput(mcp.InputRequestMap{"summary": &mcp.CreateMessageParams{
+				Messages:  []*mcp.SamplingMessage{{Role: "user", Content: fastmcp.Text("Summarize the meeting.")}},
+				MaxTokens: 100,
+			}})
+		}
+		text, _ := answer.Content.(*mcp.TextContent)
+		return "summary: " + text.Text, nil
+	})
+
+	ctx := context.Background()
+	model := func(context.Context, *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
+		return &mcp.CreateMessageResult{Model: "stub", Role: "assistant", Content: fastmcp.Text("shipped on Friday")}, nil
+	}
+	c, err := client.Connect(ctx, s.InMemory(), client.WithSampling(model))
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(client.CallToolAs[string](ctx, c, "summarize", nil))
+	_ = c.Close()
+	// Output: summary: shipped on Friday <nil>
+}
+```
+
+One round can ask for several requests of different kinds, and the retry
+holds an answer for each. Answers from earlier rounds stay readable in later
+ones. Sampling and roots are deprecated in 2026-07-28 and still work for
+clients that declare them. go-sdk decodes every sampling answer as a result
+that can hold several content blocks;
+`InputResponse[*mcp.CreateMessageResult]` converts an answer with one block,
+and reports false for an answer with more, which
+`InputResponse[*mcp.CreateMessageWithToolsResult]` reads.
 
 A tool that builds its whole result itself can instead return a
 `*fastmcp.ToolResult` with `InputRequests` set; the server seals the round

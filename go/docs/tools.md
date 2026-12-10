@@ -69,7 +69,11 @@ property, and its struct tags set the rest:
 | `json:",omitempty"` or `json:",omitzero"` | The property is optional. Without either, it is required. |
 | `jsonschema:"..."` | The property's description, which the model reads. |
 | `default:"..."` | The default value, which also makes the property optional. |
-| `enum:"a,b,c"` | The allowed values. |
+| `enum:"a,b,c"` | The allowed values. On a slice, the allowed values of each item. |
+| `enumtitles:"A,B,C"` | The names a user sees for the `enum` values, in the same order. Used by [elicitation forms](elicitation.md#titles-choices-and-limits). |
+| `format:"email"`, `minlength:"3"`, `maxlength:"40"` | The `format`, `minLength`, and `maxLength` keywords of a string property. |
+| `minimum:"0"`, `maximum:"10"` | The `minimum` and `maximum` keywords of an integer or number property. |
+| `minitems:"1"`, `maxitems:"3"` | The `minItems` and `maxItems` keywords of a slice property. |
 | `mcpheader:"Region"` | Sets the property's `x-mcp-header`, so the property's value also travels in an `Mcp-Param-Region` HTTP header. |
 
 ```go
@@ -682,6 +686,6 @@ built from the argument or result type, if the input schema's type is not
 `object`, or if a schema given with `fastmcp.InputSchema` or
 `fastmcp.OutputSchema` does not resolve. A `default` tag that does not
 decode into its field, or a default that its `enum` tag does not allow,
-makes the schema fail to build, and so does an `mcpheader` tag that breaks
+makes the schema fail to build, and so does a constraint tag on a property of the wrong type, or `enumtitles` without `enum` or with a different count, and so does an `mcpheader` tag that breaks
 the limits in [Arguments in HTTP headers](#arguments-in-http-headers). The
 panic message names the tool.

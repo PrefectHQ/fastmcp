@@ -272,15 +272,75 @@ func withRequest(ctx context.Context, r *request) context.Context {
 	return context.WithValue(ctx, requestKey{}, r)
 }
 
-// answer returns the client's answer to the elicitation with the given id,
-// from this round or an earlier one.
-func (r *request) answer(id string) (*mcp.ElicitResult, bool) {
-	resp, ok := r.responses[id]
-	if !ok {
-		resp = r.earlier[id]
+// response returns the client's answer to the input request with the given
+// id, from this round or an earlier one.
+func (r *request) response(id string) (mcp.InputResponse, bool) {
+	if resp, ok := r.responses[id]; ok {
+		return resp, true
 	}
+	resp, ok := r.earlier[id]
+	return resp, ok
+}
+
+// answer returns the client's answer to the elicitation with the given id.
+func (r *request) answer(id string) (*mcp.ElicitResult, bool) {
+	resp, _ := r.response(id)
 	result, ok := resp.(*mcp.ElicitResult)
 	return result, ok
+}
+
+// InputResponse returns the client's answer to the input request with the
+// given id, if the client has answered it, from this round or an earlier
+// one. R is the type of the answer: [*mcp.CreateMessageResult] for a
+// sampling request, [*mcp.CreateMessageWithToolsResult] for a sampling
+// request with tools, [*mcp.ListRootsResult] for a roots request, and
+// [*mcp.ElicitResult] for an elicitation. It reports false when there is no
+// answer to that id, or the answer is another type.
+//
+// Use it to read the answers to requests that [NeedInput] sent, which
+// [Elicit] reads for itself.
+func InputResponse[R mcp.InputResponse](ctx context.Context, id string) (R, bool) {
+	var zero R
+	r, ok := requestFrom(ctx)
+	if !ok {
+		return zero, false
+	}
+	resp, ok := r.response(id)
+	if !ok {
+		return zero, false
+	}
+	if direct, isR := resp.(R); isR {
+		return direct, true
+	}
+	converted, ok := otherSamplingResult(resp).(R)
+	return converted, ok
+}
+
+//nolint:staticcheck // SA1019: sampling is deprecated in 2026-07-28 and still supported.
+func isToolUse(c mcp.Content) bool {
+	_, ok := c.(*mcp.ToolUseContent)
+	return ok
+}
+
+// otherSamplingResult returns resp as the other sampling result type, or nil
+// when resp is not a sampling result or does not fit. go-sdk decodes every
+// sampling answer it receives as a *mcp.CreateMessageWithToolsResult, so a
+// handler that asked without tools would never get its own result type
+// otherwise. An answer with more than one content block does not fit
+// *mcp.CreateMessageResult.
+//
+//nolint:staticcheck // SA1019: sampling is deprecated in 2026-07-28 and still supported.
+func otherSamplingResult(resp mcp.InputResponse) mcp.InputResponse {
+	switch got := resp.(type) {
+	case *mcp.CreateMessageWithToolsResult:
+		// A tool_use block is not content a plain result can hold.
+		if len(got.Content) == 1 && !isToolUse(got.Content[0]) {
+			return &mcp.CreateMessageResult{Meta: got.Meta, Content: got.Content[0], Model: got.Model, Role: got.Role, StopReason: got.StopReason}
+		}
+	case *mcp.CreateMessageResult:
+		return &mcp.CreateMessageWithToolsResult{Meta: got.Meta, Content: []mcp.Content{got.Content}, Model: got.Model, Role: got.Role, StopReason: got.StopReason}
+	}
+	return nil
 }
 
 func (r *request) putState(key string, raw json.RawMessage) {

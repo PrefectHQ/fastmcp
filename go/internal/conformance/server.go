@@ -5,8 +5,8 @@
 // TypeScript example server.
 //
 // Everything is registered through the fastmcp public API. A scenario that
-// 0.1.0 has no API for is listed in conformance/expected-failures.yml with
-// its reason, and has no handler here.
+// fastmcp-go has no API for is listed in conformance/expected-failures.yml
+// with its reason, and has no handler here.
 package conformance
 
 import (
@@ -14,6 +14,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -41,6 +42,7 @@ func New(opts ...fastmcp.ServerOption) *fastmcp.Server {
 	addNotifyingTools(s)
 	addListChangeTools(s)
 	addInputTools(s)
+	addSamplingAndRootsTools(s)
 	addCapabilityTools(s)
 	addResources(s)
 	addPrompts(s)
@@ -212,6 +214,81 @@ func addInputTools(s *fastmcp.Server) {
 			return fmt.Sprintf("Multi-round complete: %s likes %s", name.Value.Name, color.Value.Color), nil
 		},
 		fastmcp.Description("Asks two questions in two rounds before it completes"))
+}
+
+// addSamplingAndRootsTools adds the tools that ask for sampling, for the
+// client's roots, and for all three kinds of input at once, and read the
+// answers with fastmcp.InputResponse. The scenarios test sampling and
+// roots, which 2026-07-28 deprecates.
+//
+//nolint:staticcheck // SA1019: see above
+func addSamplingAndRootsTools(s *fastmcp.Server) {
+	fastmcp.AddTool(s, "test_input_required_result_sampling",
+		func(ctx context.Context, _ none) (string, error) {
+			answer, ok := fastmcp.InputResponse[*mcp.CreateMessageResult](ctx, "capital_question")
+			if !ok {
+				return "", fastmcp.NeedInput(mcp.InputRequestMap{"capital_question": &mcp.CreateMessageParams{
+					Messages:  []*mcp.SamplingMessage{{Role: "user", Content: fastmcp.Text("What is the capital of France?")}},
+					MaxTokens: 100,
+				}})
+			}
+			return "Sampling response: " + contentText(answer.Content), nil
+		},
+		fastmcp.Description("Asks the client's model a question with an input-required result"))
+	fastmcp.AddTool(s, "test_input_required_result_list_roots",
+		func(ctx context.Context, _ none) (string, error) {
+			answer, ok := fastmcp.InputResponse[*mcp.ListRootsResult](ctx, "client_roots")
+			if !ok {
+				return "", fastmcp.NeedInput(mcp.InputRequestMap{"client_roots": &mcp.ListRootsParams{}})
+			}
+			return describeRoots(answer), nil
+		},
+		fastmcp.Description("Asks for the client's roots with an input-required result"))
+	fastmcp.AddTool(s, "test_input_required_result_multiple_inputs",
+		func(ctx context.Context, _ none) (string, error) {
+			name, hasName := fastmcp.InputResponse[*mcp.ElicitResult](ctx, "user_name")
+			greeting, hasGreeting := fastmcp.InputResponse[*mcp.CreateMessageResult](ctx, "greeting")
+			roots, hasRoots := fastmcp.InputResponse[*mcp.ListRootsResult](ctx, "client_roots")
+			if !hasName || !hasGreeting || !hasRoots {
+				return "", fastmcp.NeedInput(mcp.InputRequestMap{
+					"user_name": &mcp.ElicitParams{
+						Mode:    "form",
+						Message: "What is your name?",
+						RequestedSchema: &jsonschema.Schema{
+							Type:       "object",
+							Properties: map[string]*jsonschema.Schema{"name": {Type: "string"}},
+							Required:   []string{"name"},
+						},
+					},
+					"greeting": &mcp.CreateMessageParams{
+						Messages:  []*mcp.SamplingMessage{{Role: "user", Content: fastmcp.Text("Generate a greeting")}},
+						MaxTokens: 50,
+					},
+					"client_roots": &mcp.ListRootsParams{},
+				})
+			}
+			return fmt.Sprintf("Received %s from %v: %s; %s", contentText(greeting.Content), name.Content["name"], describeRoots(roots), name.Action), nil
+		},
+		fastmcp.Description("Asks for an elicitation, a sampling result, and the roots in one round"))
+}
+
+// contentText returns the text of c, or its type when c is not text.
+func contentText(c mcp.Content) string {
+	if text, ok := c.(*mcp.TextContent); ok {
+		return text.Text
+	}
+	return fmt.Sprintf("%T", c)
+}
+
+// describeRoots lists the URIs of the roots the client answered with.
+//
+//nolint:staticcheck // SA1019: see above
+func describeRoots(answer *mcp.ListRootsResult) string {
+	uris := make([]string, len(answer.Roots))
+	for i, root := range answer.Roots {
+		uris[i] = root.URI
+	}
+	return fmt.Sprintf("Roots: %d (%s)", len(uris), strings.Join(uris, ", "))
 }
 
 // greeting asks the client's model for a short greeting. The scenarios test

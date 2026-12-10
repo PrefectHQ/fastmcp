@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -56,21 +57,18 @@ func applyTags(t reflect.Type, s *jsonschema.Schema, inElement bool, headers map
 	return nil
 }
 
-// applyFieldTags sets the default, enum, and x-mcp-header of the property
+// applyFieldTags sets the default, enum, constraint, and x-mcp-header of the property
 // for field f of struct t, whose schema is parent.
 func applyFieldTags(t reflect.Type, f reflect.StructField, parent *jsonschema.Schema, name string, inElement bool, headers map[string]string) error {
 	prop := parent.Properties[name]
 	if err := applyHeaderTag(t, f, prop, inElement, headers); err != nil {
 		return err
 	}
-	if tag, ok := f.Tag.Lookup("enum"); ok {
-		for part := range strings.SplitSeq(tag, ",") {
-			v, err := tagValue(prop, part)
-			if err != nil {
-				return fmt.Errorf("field %s.%s: enum value %q: %w", t.Name(), f.Name, part, err)
-			}
-			prop.Enum = append(prop.Enum, v)
-		}
+	if err := applyEnumTags(f, prop); err != nil {
+		return fmt.Errorf("field %s.%s: %w", t.Name(), f.Name, err)
+	}
+	if err := applyConstraintTags(f, prop); err != nil {
+		return fmt.Errorf("field %s.%s: %w", t.Name(), f.Name, err)
 	}
 	tag, ok := f.Tag.Lookup("default")
 	if !ok {
@@ -175,4 +173,121 @@ func jsonName(f reflect.StructField) (string, bool) {
 		return f.Name, true
 	}
 	return name, true
+}
+
+// isType reports whether prop's schema allows the JSON type name, whether it
+// is written as one type or as a list that includes it, like the
+// ["null", "array"] jsonschema-go gives a slice.
+func isType(prop *jsonschema.Schema, name string) bool {
+	return prop.Type == name || slices.Contains(prop.Types, name)
+}
+
+// applyEnumTags sets the allowed values from the enum tag, and their
+// display names from the enumtitles tag.
+//
+// On a slice, the values go on the items, so the property is a multi-select
+// list. Without titles that is {"items": {"type": "string", "enum": [...]}}
+// and with titles it is {"items": {"anyOf": [{"const": ..., "title": ...}]}}.
+// On any other property, titles turn the enum into
+// {"type": "string", "oneOf": [{"const": ..., "title": ...}]}. These are the
+// shapes that SEP-1330 gives elicitation forms for titled and multi-select
+// choices.
+func applyEnumTags(f reflect.StructField, prop *jsonschema.Schema) error {
+	tag, ok := f.Tag.Lookup("enum")
+	titlesTag, titled := f.Tag.Lookup("enumtitles")
+	if !ok {
+		if titled {
+			return errors.New("enumtitles needs an enum tag")
+		}
+		return nil
+	}
+	target, multi := prop, isType(prop, "array")
+	if multi {
+		target = prop.Items
+	}
+	var values []any
+	for part := range strings.SplitSeq(tag, ",") {
+		v, err := tagValue(target, part)
+		if err != nil {
+			return fmt.Errorf("enum value %q: %w", part, err)
+		}
+		values = append(values, v)
+	}
+	if !titled {
+		target.Enum = values
+		return nil
+	}
+	titles := strings.Split(titlesTag, ",")
+	switch {
+	case !isType(target, "string"):
+		return errors.New("enumtitles needs string values")
+	case len(titles) != len(values):
+		return fmt.Errorf("enumtitles has %d titles for %d enum values", len(titles), len(values))
+	}
+	choices := make([]*jsonschema.Schema, len(values))
+	for i, v := range values {
+		choices[i] = &jsonschema.Schema{Const: &v, Title: titles[i]}
+	}
+	if multi {
+		prop.Items = &jsonschema.Schema{AnyOf: choices}
+	} else {
+		prop.OneOf = choices
+	}
+	return nil
+}
+
+// constraintTags are the tags that set a validation keyword, each with the
+// JSON types the keyword applies to and a function that sets it from the
+// tag's text. A keyword on a property of another type would have no effect,
+// so the tag is refused instead.
+var constraintTags = []struct {
+	tag   string
+	types []string
+	set   func(prop *jsonschema.Schema, text string) error
+}{
+	{"format", []string{"string"}, func(p *jsonschema.Schema, text string) error { p.Format = text; return nil }},
+	{"minlength", []string{"string"}, intKeyword(func(p *jsonschema.Schema, n *int) { p.MinLength = n })},
+	{"maxlength", []string{"string"}, intKeyword(func(p *jsonschema.Schema, n *int) { p.MaxLength = n })},
+	{"minimum", []string{"integer", "number"}, numberKeyword(func(p *jsonschema.Schema, n *float64) { p.Minimum = n })},
+	{"maximum", []string{"integer", "number"}, numberKeyword(func(p *jsonschema.Schema, n *float64) { p.Maximum = n })},
+	{"minitems", []string{"array"}, intKeyword(func(p *jsonschema.Schema, n *int) { p.MinItems = n })},
+	{"maxitems", []string{"array"}, intKeyword(func(p *jsonschema.Schema, n *int) { p.MaxItems = n })},
+}
+
+func intKeyword(set func(*jsonschema.Schema, *int)) func(*jsonschema.Schema, string) error {
+	return func(p *jsonschema.Schema, text string) error {
+		n, err := strconv.Atoi(text)
+		if err == nil {
+			set(p, &n)
+		}
+		return err
+	}
+}
+
+func numberKeyword(set func(*jsonschema.Schema, *float64)) func(*jsonschema.Schema, string) error {
+	return func(p *jsonschema.Schema, text string) error {
+		n, err := strconv.ParseFloat(text, 64)
+		if err == nil {
+			set(p, &n)
+		}
+		return err
+	}
+}
+
+// applyConstraintTags sets format, minlength, maxlength, minimum, maximum,
+// minitems, and maxitems from the tags of f.
+func applyConstraintTags(f reflect.StructField, prop *jsonschema.Schema) error {
+	for _, c := range constraintTags {
+		text, ok := f.Tag.Lookup(c.tag)
+		if !ok {
+			continue
+		}
+		if !slices.ContainsFunc(c.types, func(name string) bool { return isType(prop, name) }) {
+			return fmt.Errorf("%s needs a property of type %s", c.tag, strings.Join(c.types, " or "))
+		}
+		if err := c.set(prop, text); err != nil {
+			return fmt.Errorf("%s %q: %w", c.tag, text, err)
+		}
+	}
+	return nil
 }
