@@ -15,6 +15,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Elicitation](elicitation.md): Ask the user for input in the middle of a tool call, resource read, or prompt, and keep values between rounds.
 - [Apps](apps.md): Link a tool to an HTML page that an MCP Apps host shows alongside the tool's result.
 - [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own HTTP server.
+- [Extending](extending.md): Add protocol extensions with their own methods and lifespan, serve components from providers, and run handlers after the request has ended.
 
 ## Clients and testing
 

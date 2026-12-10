@@ -413,7 +413,10 @@ checks, and takes the same options, such as `AllowedOrigins`. It decides
 whether the checks run from the address each connection arrived at, since
 it does not know what the server binds, and it reads none of the
 environment variables above. Your
-program then owns the listener, TLS, middleware, and shutdown:
+program then owns the listener, TLS, middleware, and shutdown. When the
+server has [extensions or providers](extending.md#lifespan) with a
+lifespan, call `Start` before your HTTP server starts and `Shutdown` after
+it stops:
 
 ```go
 func ExampleServer_Handler() {

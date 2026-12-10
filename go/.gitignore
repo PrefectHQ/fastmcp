@@ -1,8 +1,8 @@
 # Tools that make downloads, such as typos
 /.bin/
 
-# Coverage output from `make cover`
-/coverage.out
+# Coverage output from `make cover`, one file in each module
+coverage.out
 
 # Test binaries from `go test -c`
 *.test

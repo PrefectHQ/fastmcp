@@ -100,6 +100,34 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   client declares the skills extension, keeps capabilities an option sets,
   and passes a command's standard error through to its own.
 - The `fastmcptest` package: `Connect`, `Transports`, and `Recorder`.
+- Server extensions (SEP-2133), as Python FastMCP's `ServerExtension`:
+  the `Extension` interface, `BaseExtension`, and `WithExtension`. An
+  extension advertises settings under `capabilities.extensions`, serves
+  custom methods built with `CustomMethod`, intercepts `tools/call` after
+  the middleware and before the tool, and has a lifespan. `Server.Start`
+  and `Server.Shutdown` run the lifespans of extensions and providers;
+  `Run` calls both. `Shutdown` stops waiting for handlers when its context
+  ends. Skills are served by such an extension, and `AddSkill` panics when
+  another extension has its identifier.
+- Providers: the `Provider` interface, `BaseProvider`, and
+  `Server.AddProvider`, which serve components from outside the server's
+  own registry, with `Start` and `Stop` for a lifespan. The server's own
+  components, including those added through `MCP()`, come before every
+  provider's, in lists and in calls alike. The list methods merge them,
+  keep the first of each name or URI, sort by it, and page the merged list
+  with `WithPageSize`. A provider can be added while the server is
+  serving.
+- `New` panics when `WithPageSize` is given a negative size.
+- `Snapshot`, `Detach`, `RequestSnapshot`, and `RequestSink`, which let
+  work that runs after its request has ended, such as a background task,
+  read the request's ID, headers, and client capabilities, and send its
+  log records and progress somewhere of its choosing.
+- The context functions, such as `Headers` and `RequestID`, also work in
+  custom methods and in `tools/call` interceptors.
+- Package skeletons for `auth`, `auth/ssrf`, `tasks`, `events`,
+  `store/file`, and `store/encrypted`, and the nested modules `oauth`,
+  `otel`, `openapi`, and `store/redis`, each released under its own
+  `<dir>/vX.Y.Z` tag.
 - Docs in `docs/`, the `fastmcp-server` agent skill with a Go reference,
   and the `kitchen-sink` and `unit-converter` examples. The examples and
   the quickstart's `main` stop on SIGTERM as well as an interrupt, so `Run`

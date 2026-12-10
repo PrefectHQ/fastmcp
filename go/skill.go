@@ -3,7 +3,7 @@ package fastmcp
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
+	"fmt"
 	"mime"
 	"path"
 	"slices"
@@ -13,7 +13,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/must"
 	"github.com/prefectlabs/fastmcp-go/skills"
 )
 
@@ -28,10 +27,14 @@ import (
 // one, and the server logs a warning.
 //
 // AddSkill panics once the server has started serving, which is after the
-// first call of Handler, Run, InMemory, or MCP, because the SDK reads the
-// capabilities that AddSkill changes without a lock.
+// first call of Handler, Run, InMemory, or MCP, because the first skill
+// registers the skills extension, and the SDK reads the capabilities that
+// changes without a lock. It also panics when an extension from
+// [WithExtension] has the skills extension's identifier.
 func (s *Server) AddSkill(skill *skills.Skill) {
 	name := skill.Name()
+	ext := skillsExtension{server: s}
+	methods := ext.Methods()
 	// The check and the change to the capabilities happen under one lock,
 	// which markServing also takes, so serving cannot start between them.
 	s.mu.Lock()
@@ -39,12 +42,21 @@ func (s *Server) AddSkill(skill *skills.Skill) {
 		s.mu.Unlock()
 		panic("fastmcp: AddSkill after the server started serving")
 	}
-	s.caps.AddExtension(skills.ExtensionID, nil)
+	registered := s.extension(skills.ExtensionID)
+	if _, ours := registered.(skillsExtension); registered != nil && !ours {
+		s.mu.Unlock()
+		panic(fmt.Sprintf("fastmcp: AddSkill cannot serve skills, because another extension, %T, has the identifier %q",
+			registered, skills.ExtensionID))
+	}
+	if registered == nil {
+		s.installExtension(registeredExtension{ext.Identifier(), ext}, methods, nil)
+	}
 	old := s.skills[name]
 	s.skills[name] = skill
 	s.mu.Unlock()
 
 	s.register("skill", name)
+	defer s.changed("skill")
 	// The replacement may have fewer files, and a file it drops must not
 	// stay readable. Its own files are not duplicates of the old ones.
 	if old != nil {
@@ -75,9 +87,23 @@ func (s *Server) AddSkill(skill *skills.Skill) {
 	}
 	s.register("resource", manifest.URI)
 	s.mcp.AddResource(manifest, fixedContents(manifest, skill.Manifest(), true))
+}
 
-	must.OK(mcp.AddReceivingCustomMethod(s.mcp, "skills/list", s.listSkills))
-	must.OK(mcp.AddReceivingCustomMethod(s.mcp, "skills/get", s.getSkill))
+// skillsExtension is the io.modelcontextprotocol/skills extension: the
+// capability, and the skills/list and skills/get methods. AddSkill
+// registers it with the first skill.
+type skillsExtension struct {
+	BaseExtension
+	server *Server
+}
+
+func (skillsExtension) Identifier() string { return skills.ExtensionID }
+
+func (e skillsExtension) Methods() []Method {
+	return []Method{
+		CustomMethod("skills/list", e.server.listSkills),
+		CustomMethod("skills/get", e.server.getSkill),
+	}
 }
 
 // resourceURIs returns the URI of every resource AddSkill registers for
@@ -120,36 +146,27 @@ func fixedContents(r *mcp.Resource, content []byte, text bool) mcp.ResourceHandl
 }
 
 // listSkills answers skills/list with one page of the served skills, in
-// URI order, at most the server's page size. The cursor is the last URI of
-// the previous page, base64-encoded so clients treat it as opaque, as the
-// SDK's cursors for tools are. Paging by URI rather than by position means
-// a skill added between two pages does not shift the next page.
-func (s *Server) listSkills(_ context.Context, _ *mcp.ServerSession, params *skills.ListParams) (*skills.ListResult, error) {
-	after, err := base64.RawURLEncoding.DecodeString(params.Cursor)
-	if err != nil {
-		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "invalid skills/list cursor"}
-	}
+// URI order, at most the server's page size, paged by URI as the
+// dispatcher pages the component lists.
+func (s *Server) listSkills(_ context.Context, params *skills.ListParams) (*skills.ListResult, error) {
 	s.mu.Lock()
 	entries := make([]skills.Entry, 0, len(s.skills))
 	for _, skill := range s.skills {
-		if entry := skill.Entry(); entry.URI > string(after) {
-			entries = append(entries, entry)
-		}
+		entries = append(entries, skill.Entry())
 	}
 	s.mu.Unlock()
 	slices.SortFunc(entries, func(a, b skills.Entry) int { return cmp.Compare(a.URI, b.URI) })
 
-	res := &skills.ListResult{Cacheable: s.cacheable(), Skills: entries}
-	if size := cmp.Or(s.cfg.pageSize, mcp.DefaultPageSize); len(entries) > size {
-		res.Skills = entries[:size]
-		res.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(entries[size-1].URI))
+	page, next, err := pageOf(entries, func(e skills.Entry) string { return e.URI }, params.Cursor, s.pageSize())
+	if err != nil {
+		return nil, err
 	}
-	return res, nil
+	return &skills.ListResult{Cacheable: s.cacheable(), Skills: page, NextCursor: next}, nil
 }
 
 // getSkill answers skills/get with the skill whose SKILL.md is at the
 // requested URI.
-func (s *Server) getSkill(_ context.Context, _ *mcp.ServerSession, params *skills.GetParams) (*skills.GetResult, error) {
+func (s *Server) getSkill(_ context.Context, params *skills.GetParams) (*skills.GetResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, skill := range s.skills {

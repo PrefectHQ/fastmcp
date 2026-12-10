@@ -19,18 +19,18 @@ var discardLogger = slog.New(slog.DiscardHandler)
 // key; when it sends none, it receives nothing.
 //
 // Outside a request, as in a unit test that calls a handler directly,
-// Logger returns a logger that discards every record.
+// Logger returns a logger that discards every record. In a context from
+// [Detach], it writes to the sink's Log handler.
 func Logger(ctx context.Context) *slog.Logger {
 	r, ok := requestFrom(ctx)
 	if !ok {
 		return discardLogger
 	}
-	ss := r.session()
-	if ss == nil {
+	h := r.src.logHandler(ctx)
+	if h == nil {
 		return discardLogger
 	}
-	//nolint:staticcheck // SA1019: 2026-07-28 deprecates logging, but clients still read log notifications.
-	return slog.New(requestLogHandler{ctx: ctx, next: mcp.NewLoggingHandler(ss, nil)})
+	return slog.New(h)
 }
 
 // requestLogHandler passes the request's context to the SDK's handler in
@@ -63,23 +63,12 @@ func (h requestLogHandler) WithGroup(name string) slog.Handler {
 //
 // Progress does nothing when the client did not ask for progress on this
 // request, and outside a request. A notification that fails to send does
-// not fail the handler, because progress is advisory.
+// not fail the handler, because progress is advisory. In a context from
+// [Detach], it calls the sink's Progress function.
 func Progress(ctx context.Context, progress, total float64, message string) {
-	r, ok := requestFrom(ctx)
-	if !ok {
-		return
+	if r, ok := requestFrom(ctx); ok {
+		r.src.progress(ctx, progress, total, message)
 	}
-	token := r.progressToken()
-	ss := r.session()
-	if token == nil || ss == nil {
-		return
-	}
-	_ = ss.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
-		ProgressToken: token,
-		Progress:      progress,
-		Total:         total,
-		Message:       message,
-	})
 }
 
 // RequestID returns the JSON-RPC id of the request being handled, or ""
@@ -89,7 +78,7 @@ func RequestID(ctx context.Context) string {
 	if !ok {
 		return ""
 	}
-	return r.id()
+	return r.src.id()
 }
 
 // Headers returns a copy of the HTTP headers of the request being handled,
@@ -118,7 +107,7 @@ func AllHeaders(ctx context.Context) http.Header {
 	if !ok {
 		return nil
 	}
-	return r.header().Clone()
+	return r.src.header().Clone()
 }
 
 // withheldHeaders are the headers [Headers] leaves out, by canonical name.

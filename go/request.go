@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -52,12 +51,13 @@ type binding struct {
 
 // request is the per-request value that the context functions read.
 type request struct {
+	// server is nil only in the request Detach installs, which serves the
+	// context functions and nothing that needs the server.
 	server *Server
-	req    mcp.Request
-	call   binding
-	// caps are the capabilities the client declared with this request,
-	// nil when it declared none.
-	caps *mcp.ClientCapabilities
+	// src is where the request's details come from and where its log
+	// records and progress go: the live request, or a snapshot.
+	src  requestSource
+	call binding
 
 	// responses are this round's answers; earlier are the answers from
 	// the rounds before it, carried in the sealed state.
@@ -75,7 +75,7 @@ type requestKey struct{}
 func begin[P mcp.Params](ctx context.Context, s *Server, req *mcp.ServerRequest[P], b binding,
 	responses mcp.InputResponseMap, state string,
 ) (context.Context, *request, error) {
-	r := &request{server: s, req: req, call: b, caps: req.ClientCapabilities(), responses: responses}
+	r := &request{server: s, src: sourceOf(ctx, req), call: b, responses: responses}
 	if state != "" {
 		env, err := s.unseal(state, b)
 		if err != nil {
@@ -83,7 +83,7 @@ func begin[P mcp.Params](ctx context.Context, s *Server, req *mcp.ServerRequest[
 		}
 		r.earlier, r.values = env.Answers, env.Values
 	}
-	return context.WithValue(ctx, requestKey{}, r), r, nil
+	return withRequest(ctx, r), r, nil
 }
 
 // finish interprets a handler's error.
@@ -241,10 +241,10 @@ func missingCapability(required capability) *jsonrpc.Error {
 // capabilities returns the capabilities the client declared with this
 // request, or an empty value when it declared none.
 func (r *request) capabilities() *mcp.ClientCapabilities {
-	if r.caps == nil {
-		return &mcp.ClientCapabilities{}
+	if caps := r.src.clientCapabilities(); caps != nil {
+		return caps
 	}
-	return r.caps
+	return &mcp.ClientCapabilities{}
 }
 
 // protect calls fn and returns a panic in it as an error, which the caller
@@ -266,6 +266,10 @@ func protect[T any](r *request, fn func() (T, error)) (v T, err error) {
 func requestFrom(ctx context.Context) (*request, bool) {
 	r, ok := ctx.Value(requestKey{}).(*request)
 	return r, ok
+}
+
+func withRequest(ctx context.Context, r *request) context.Context {
+	return context.WithValue(ctx, requestKey{}, r)
 }
 
 // answer returns the client's answer to the elicitation with the given id,
@@ -293,34 +297,4 @@ func (r *request) getState(key string) (json.RawMessage, bool) {
 	defer r.mu.Unlock()
 	raw, ok := r.values[key]
 	return raw, ok
-}
-
-// session returns nil when the request did not come from a server session,
-// as in a test that builds a request value by hand.
-func (r *request) session() *mcp.ServerSession {
-	ss, _ := r.req.GetSession().(*mcp.ServerSession)
-	return ss
-}
-
-// id returns the JSON-RPC request id as a string, or "" when the request
-// has none.
-func (r *request) id() string {
-	raw := r.req.GetID().Raw()
-	if raw == nil {
-		return ""
-	}
-	return fmt.Sprint(raw)
-}
-
-func (r *request) progressToken() any {
-	return r.req.GetParams().GetMeta()["progressToken"]
-}
-
-// header returns the HTTP request's header, or nil on stdio and in memory.
-func (r *request) header() http.Header {
-	extra := r.req.GetExtra()
-	if extra == nil {
-		return nil
-	}
-	return extra.Header
 }

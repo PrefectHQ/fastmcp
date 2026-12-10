@@ -196,7 +196,7 @@ func TestRequestID(t *testing.T) {
 			}
 			r := newRequest(t, New("s"), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}, ID: id})
 
-			if got := r.id(); got != tc.want {
+			if got := r.src.id(); got != tc.want {
 				t.Fatalf("got %q", got)
 			}
 		})
@@ -218,22 +218,18 @@ func TestRequestHeader(t *testing.T) {
 			t.Parallel()
 			r := newRequest(t, New("s"), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}, Extra: tc.extra})
 
-			if got := r.header(); got.Get("X-Trace") != tc.want.Get("X-Trace") || (got == nil) != (tc.want == nil) {
+			if got := r.src.header(); got.Get("X-Trace") != tc.want.Get("X-Trace") || (got == nil) != (tc.want == nil) {
 				t.Fatalf("got %v", got)
 			}
 		})
 	}
 }
 
-func TestRequestProgressToken(t *testing.T) {
+func TestProgressWithoutParamsDoesNothing(t *testing.T) {
 	t.Parallel()
-	params := &mcp.CallToolParamsRaw{}
-	params.SetProgressToken("tok")
-	r := newRequest(t, New("s"), &mcp.CallToolRequest{Params: params})
+	ctx := withRequest(t.Context(), &request{src: newLiveSource(&mcp.ListToolsRequest{})})
 
-	if got := r.progressToken(); got != "tok" {
-		t.Fatalf("got %v", got)
-	}
+	Progress(ctx, 1, 2, "half")
 }
 
 func TestRequestSessionIsTheServerSession(t *testing.T) {
@@ -241,7 +237,8 @@ func TestRequestSessionIsTheServerSession(t *testing.T) {
 	s := New("s")
 	sessions := make(chan *mcp.ServerSession, 1)
 	addRoundTool(s, "session", func(_ context.Context, r *request) (string, error) {
-		sessions <- r.session()
+		src, _ := r.src.(liveSource)
+		sessions <- src.session()
 		return "", nil
 	})
 	cs := connectInternal(t, s, nil)
@@ -255,9 +252,9 @@ func TestRequestSessionIsTheServerSession(t *testing.T) {
 
 func TestRequestSessionIsNilWithoutOne(t *testing.T) {
 	t.Parallel()
-	r := newRequest(t, New("s"), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}})
+	src := newLiveSource(&mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}})
 
-	if got := r.session(); got != nil {
+	if got := src.session(); got != nil {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -419,7 +416,7 @@ func TestElicitationModeNeedsItsCapability(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newRequest(t, New("s"), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}})
-			r.caps = &mcp.ClientCapabilities{Elicitation: tc.declared}
+			r.src = detachedSource{snap: RequestSnapshot{ClientCapabilities: &mcp.ClientCapabilities{Elicitation: tc.declared}}}
 
 			err := r.checkCapabilities(mcp.InputRequestMap{"a": tc.ask})
 
