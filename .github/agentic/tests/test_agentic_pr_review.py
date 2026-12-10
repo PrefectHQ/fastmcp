@@ -98,6 +98,24 @@ def test_skip_reason(changes, why):
     assert pr_review.skip_reason(pr(**changes)) == why
 
 
+def test_a_maintainer_with_private_membership_is_reviewed_on_open():
+    # The review app saw #6940's author, an org member, as a contributor.
+    contributor = pr(author_association="CONTRIBUTOR")
+
+    assert pr_review.skip_reason(contributor, writes=lambda login: True) is None
+    assert pr_review.skip_reason(contributor, writes=lambda login: False) == (
+        "contributor PR, reviewed with its issue"
+    )
+
+
+def test_a_failed_write_access_lookup_counts_as_no_access():
+    class Broken:
+        def request(self, path):
+            raise OSError("504")
+
+    assert pr_review.writer(Broken(), "someone") is False
+
+
 def test_backports_are_judged_by_mains_skills():
     assert pr_review.skills_revision(pr()) == BASE
     backport = pr(base={"sha": BASE, "ref": "release/3.x"})
