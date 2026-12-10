@@ -5,8 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from pydantic import AnyHttpUrl
+from mcp.client.auth.utils import validate_metadata_issuer
+from mcp.shared.auth import OAuthMetadata, ProtectedResourceMetadata
+from starlette.testclient import TestClient
 
+from fastmcp import FastMCP
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.auth.providers.authplane import (
     AuthplaneAuthProvider,
@@ -51,7 +54,7 @@ class TestDefaults:
     def test_advertises_issuer_as_authorization_server(self):
         provider = make_provider()
 
-        assert provider.authorization_servers == [AnyHttpUrl(ISSUER)]
+        assert [str(url) for url in provider.authorization_servers] == [ISSUER]
 
     def test_no_scopes_are_required_by_default(self):
         provider = make_provider()
@@ -299,3 +302,26 @@ class TestProtectedResourceMetadata:
 
         assert well_known
         assert all(route.path.startswith("/.well-known/") for route in well_known)
+
+    @pytest.mark.parametrize("issuer", [ISSUER, f"{ISSUER}/"])
+    def test_advertised_issuer_passes_sdk_issuer_validation(self, issuer: str):
+        app = FastMCP("test", auth=make_provider(issuer=issuer)).http_app(path="/mcp")
+
+        with TestClient(app) as client:
+            response = client.get("/.well-known/oauth-protected-resource/mcp")
+
+        assert response.status_code == 200
+        assert response.json()["authorization_servers"] == [ISSUER]
+
+        # Authplane names its slashless issuer in its own metadata; the SDK
+        # expects that exact string from the advertised authorization server.
+        prm = ProtectedResourceMetadata.model_validate_json(response.content)
+        expected_issuer = str(prm.authorization_servers[0])
+        as_metadata = OAuthMetadata.model_validate(
+            {
+                "issuer": ISSUER,
+                "authorization_endpoint": f"{ISSUER}/authorize",
+                "token_endpoint": f"{ISSUER}/token",
+            }
+        )
+        validate_metadata_issuer(as_metadata, expected_issuer)

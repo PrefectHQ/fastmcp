@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AnyHttpUrl
+from pydantic import AnyHttpUrl, TypeAdapter, UrlConstraints
 
 from fastmcp.server.auth import AccessToken, RemoteAuthProvider, TokenVerifier
 from fastmcp.server.auth.providers.jwt import JWTVerifier
@@ -23,6 +23,13 @@ logger = get_logger(__name__)
 # accepted set to what the AS actually signs with closes off algorithm confusion.
 AuthplaneAlgorithm = Literal["ES256", "RS256"]
 _SUPPORTED_ALGORITHMS: frozenset[str] = frozenset({"ES256", "RS256"})
+
+# The advertised authorization server must equal the issuer Authplane names in
+# its own metadata, so a root issuer keeps its empty path rather than gaining a
+# trailing slash that MCP clients reject as an issuer mismatch.
+_AUTHPLANE_AUTHORIZATION_SERVER_URL_ADAPTER = TypeAdapter(
+    Annotated[AnyHttpUrl, UrlConstraints(preserve_empty_path=True)]
+)
 
 
 class _BearerOnlyJWTVerifier(JWTVerifier):
@@ -176,7 +183,9 @@ class AuthplaneAuthProvider(RemoteAuthProvider):
 
         super().__init__(
             token_verifier=token_verifier,
-            authorization_servers=[AnyHttpUrl(self.issuer)],
+            authorization_servers=[
+                _AUTHPLANE_AUTHORIZATION_SERVER_URL_ADAPTER.validate_python(self.issuer)
+            ],
             base_url=AnyHttpUrl(str(base_url).rstrip("/")),
             required_scopes=(
                 parsed_required_scopes if required_scopes is not None else None
