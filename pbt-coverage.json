@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-09T18:52:02+00:00",
- "source_commit": "8134a6e30ac4690d300ceb93c380a6dc9c17e854",
+ "generated_at": "2026-12-10T01:51:38+00:00",
+ "source_commit": "039ca250b5d3425256758462cbc773b55637fb80",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -3259,9 +3259,9 @@
    "module": "fastmcp.server.mixins.transport",
    "path": "fastmcp_slim/fastmcp/server/mixins/transport.py",
    "public": false,
-   "statements": 95,
+   "statements": 100,
    "hit": 0,
-   "functions": 13,
+   "functions": 14,
    "functions_hit": 0,
    "symbols": [],
    "tests": 0,
