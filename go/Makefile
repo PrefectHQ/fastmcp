@@ -35,6 +35,11 @@ TOOL := go tool -modfile=$(CURDIR)/tools/go.mod
 
 TEST_FLAGS := -race -shuffle=on -count=1
 
+# The store/redis tests need a Redis server: the one FASTMCP_TEST_REDIS_URL
+# names, or one their TestMain starts with docker. With neither, outside
+# CI, they skip, and REDIS_TESTS tells `cover` not to gate that module.
+REDIS_TESTS := $(if $(or $(FASTMCP_TEST_REDIS_URL),$(CI),$(shell command -v docker)),run,skip)
+
 # Minimum total statement coverage, in percent, across library packages,
 # gated separately in each module. A module with no statements yet, such as
 # a package skeleton, passes.
@@ -119,10 +124,16 @@ cover: ## Run tests with coverage and fail below COVER_MIN in any module
 	@# package with no tests counts as uncovered instead of being skipped.
 	@# Coverage is per module: a root package that only a nested module's
 	@# tests reach does not count toward the root's gate.
+	@# Without a Redis server the store/redis tests skip, so its gate is
+	@# skipped too, with a message; see REDIS_TESTS.
 	$(call each,mod_path=$$(go list -m); \
 		pkgs=$$(go list ./... | { grep -v -E "^$$mod_path/$(COVER_EXCLUDE_ALT)" || true; } | paste -sd$(comma) -); \
 		go test $(TEST_FLAGS) -covermode=atomic -coverpkg="$$pkgs" -coverprofile=$(COVER_PROFILE) ./... && \
-		$(MAKE) --no-print-directory -f $(CURDIR)/Makefile cover-gate COVER_MODULE="$$mod_path")
+		if [ "$$mod" = store/redis ] && [ "$(REDIS_TESTS)" = skip ]; then \
+			echo "$$mod_path: coverage not gated: its tests skipped without FASTMCP_TEST_REDIS_URL or docker"; \
+		else \
+			$(MAKE) --no-print-directory -f $(CURDIR)/Makefile cover-gate COVER_MODULE="$$mod_path"; \
+		fi)
 
 .PHONY: cover-gate
 cover-gate: ## Fail if the coverage in COVER_PROFILE is below COVER_MIN
@@ -160,6 +171,11 @@ tidy-check: ## Fail if the go.mod or go.sum of any module or of tools/ is untidy
 	$(call each,go mod tidy -diff)
 	cd tools && go mod tidy -diff
 
+# The version a nested module requires of the root before the root has a
+# release that holds the packages it imports. Its replace directive is what
+# builds it until then.
+ROOT_PLACEHOLDER := v0.0.0-00010101000000-000000000000
+
 # Each nested module's replace directive points at the root in this
 # checkout, so the other targets build it against the root as it is now.
 # Consumers ignore replace directives and get the root version the nested
@@ -168,8 +184,14 @@ tidy-check: ## Fail if the go.mod or go.sum of any module or of tools/ is untidy
 # downloads modules, so `check` does not run it; CI runs it as its own job.
 .PHONY: build-pinned
 build-pinned: ## Build each nested module against the root version it requires
+	@# A module that requires the root at the placeholder version, which
+	@# names no release, builds only through its replace directive, so it
+	@# is skipped until the root is tagged and its require names that tag.
 	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	for mod in $(NESTED_MODULES); do \
+		if (cd "$$mod" && go mod edit -print) | grep -Eq '^[[:space:]]*(require[[:space:]]+)?$(subst .,\.,$(MODULE)) $(ROOT_PLACEHOLDER)$$'; then \
+			echo "skipping $$mod: requires unreleased root"; continue; \
+		fi; \
 		echo "==> $$mod (root as required)"; \
 		mkdir -p "$$tmp/$$mod"; cp -R "$$mod/." "$$tmp/$$mod"; \
 		(cd "$$tmp/$$mod" && go mod edit -dropreplace=$(MODULE) && GOFLAGS=-mod=mod go build ./...); \
@@ -216,12 +238,14 @@ conformance: ## Run the MCP conformance suite against internal/conformance
 	conformance/run.sh .bin/conformance-server @modelcontextprotocol/conformance@$(CONFORMANCE_VERSION) conformance/expected-failures.yml
 
 # The interop tests start Python FastMCP with `uv run --script`, which
-# installs the version pinned in interop/testdata/skills_python.py. They
-# need uv and network access, so they are behind the interop build tag and
-# `check` does not run them; CI runs them as their own job.
+# installs the versions pinned in interop/testdata/skills_python.py and
+# interop/testdata/store_python.py. They need uv and network access, and
+# the store/redis ones a Redis server, so they are behind the interop build
+# tag and `check` does not run them; CI runs them as their own job.
 .PHONY: interop
-interop: ## Run the skills interop tests against Python FastMCP (needs uv)
+interop: ## Run the interop tests against Python FastMCP (needs uv and Redis or docker)
 	go test -tags interop -race -count=1 ./interop/...
+	cd store/redis && go test -tags interop -race -count=1 -run Python ./...
 
 .PHONY: clean
 clean: ## Remove build and coverage output

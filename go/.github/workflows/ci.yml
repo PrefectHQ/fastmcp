@@ -86,6 +86,19 @@ jobs:
 
   cover:
     runs-on: ubuntu-latest
+    # The store/redis tests run against this Redis. The other jobs on Linux
+    # start one with docker from the tests' TestMain instead, because a job
+    # that also runs on macOS and Windows cannot have a service container.
+    services:
+      redis:
+        image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 1s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,6 +108,8 @@ jobs:
           go-version: 1.27.x
           cache-dependency-path: "**/go.sum"
       - run: make cover
+        env:
+          FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
 
   # Builds each nested module against the root version its go.mod
   # requires, as a consumer would, with its replace directive dropped.
@@ -172,11 +187,24 @@ jobs:
           node-version: 24
       - run: make conformance
 
-  # Needs uv, which installs the Python FastMCP version pinned in
-  # interop/testdata/skills_python.py.
+  # Needs uv, which installs the Python FastMCP versions pinned in
+  # interop/testdata/skills_python.py and interop/testdata/store_python.py.
   interop:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The store/redis tests run against this Redis. The other jobs on Linux
+    # start one with docker from the tests' TestMain instead, because a job
+    # that also runs on macOS and Windows cannot have a service container.
+    services:
+      redis:
+        image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 1s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,3 +217,5 @@ jobs:
         with:
           version: 0.13.5
       - run: make interop
+        env:
+          FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
