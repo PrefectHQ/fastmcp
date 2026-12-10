@@ -981,8 +981,8 @@ def _single_pass_optimize(
                     item, current_def_name, depth=depth + 1, in_schema=in_schema
                 )
 
-    # Phase 2: Traverse main schema (excluding $defs section)
-    traverse_and_clean(schema, skip_defs_section=True, in_schema=True)
+    # Visit root definitions separately only when tracking their references.
+    traverse_and_clean(schema, skip_defs_section=prune_defs, in_schema=True)
 
     # Phase 3: Traverse $defs to find inter-definition references
     if prune_defs and defs:
@@ -1032,6 +1032,20 @@ def _single_pass_optimize(
             schema.pop("$defs", None)
 
     return schema
+
+
+def _schemas_match_ignoring_titles(left: object, right: object) -> bool:
+    """Compare schemas using the same title pruning as function tools."""
+    from fastmcp.utilities.json_schema_type import _json_values_equal
+
+    if _json_values_equal(left, right):
+        return True
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return False
+    return _json_values_equal(
+        _single_pass_optimize(left, prune_titles=True, prune_defs=False),
+        _single_pass_optimize(right, prune_titles=True, prune_defs=False),
+    )
 
 
 def compress_schema(

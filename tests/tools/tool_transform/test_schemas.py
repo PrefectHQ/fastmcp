@@ -1,6 +1,8 @@
 from collections.abc import Callable
+from copy import deepcopy
 from typing import Annotated, Any
 
+import jsonschema
 import pytest
 from dirty_equals import IsList
 from inline_snapshot import snapshot
@@ -486,6 +488,54 @@ class TestTransformToolOutputSchema:
 
 class TestInputSchema:
     """Test schema definition handling and reference finding."""
+
+    async def test_arg_transform_type_reuses_parent_definition(self):
+        """A generated title alone should not make the same model collide."""
+
+        class Foo(BaseModel):
+            a: int
+
+        @Tool.from_function
+        def tool_fn(foo: Foo, other: list[dict[str, int]] | None = None) -> int:
+            return foo.a + sum(item["a"] for item in other or [])
+
+        original_parameters = deepcopy(tool_fn.parameters)
+        new_tool = Tool.from_tool(
+            tool_fn, transform_args={"other": ArgTransform(type=list[Foo])}
+        )
+
+        schema = new_tool.parameters
+        assert schema["properties"]["foo"]["$ref"] == "#/$defs/Foo"
+        assert schema["properties"]["other"]["items"]["$ref"] == "#/$defs/Foo"
+        assert schema["$defs"] == original_parameters["$defs"]
+        assert tool_fn.parameters == original_parameters
+
+        arguments = {"foo": {"a": 1}, "other": [{"a": 2}]}
+        validator = jsonschema.Draft202012Validator(schema)
+        validator.validate(arguments)
+        assert not validator.is_valid({"foo": {"a": 1}, "other": [{}]})
+
+        server = FastMCP()
+        server.add_tool(new_tool)
+        async with Client(server) as client:
+            result = await client.call_tool(new_tool.name, arguments)
+
+        assert result.data == 3
+
+    async def test_arg_transform_type_rejects_different_definition_default(self):
+        class Foo(BaseModel):
+            a: int | bool = 1
+
+        @Tool.from_function
+        def tool_fn(foo: Foo, other: dict | None = None) -> int:
+            return foo.a
+
+        tool_fn.parameters["$defs"]["Foo"]["properties"]["a"]["default"] = True
+
+        with pytest.raises(ValueError, match=r"\$defs collision for 'Foo'"):
+            Tool.from_tool(
+                tool_fn, transform_args={"other": ArgTransform(type=list[Foo])}
+            )
 
     def test_arg_transform_examples_in_schema(self, add_tool: Tool):
         # Simple example
