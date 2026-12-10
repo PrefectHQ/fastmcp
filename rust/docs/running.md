@@ -129,9 +129,9 @@ as unset:
 | `FASTMCP_HOST` | The address HTTP binds | `127.0.0.1` |
 | `FASTMCP_PORT` | The port HTTP binds | `8000` |
 | `FASTMCP_STREAMABLE_HTTP_PATH` | The MCP endpoint, starting with `/` | `/mcp` |
-| `FASTMCP_HTTP_ALLOWED_HOSTS` | A JSON array of allowed `Host` values | loopback names on a loopback bind |
-| `FASTMCP_HTTP_ALLOWED_ORIGINS` | A JSON array of allowed browser origins | loopback origins on a loopback bind |
-| `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true` or `false`, to force the Host and Origin checks on or off | on for a loopback bind |
+| `FASTMCP_HTTP_ALLOWED_HOSTS` | A JSON array of `Host` values to allow besides the loopback names | none |
+| `FASTMCP_HTTP_ALLOWED_ORIGINS` | A JSON array of browser origins to allow besides the server's own | none |
+| `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto`, to force the Host and Origin checks on, off, or to what the bind and lists call for | `auto` for a loopback bind or a list, off otherwise |
 
 So the same binary serves HTTP when you start it like this:
 
@@ -196,24 +196,36 @@ every interface, for example in a container.
 ### Host and Origin checks
 
 A web page in a browser can send requests to a server on your machine. Two
-checks stop that: the server refuses a request whose `Host` header is not
-on its list, which is what a DNS rebinding attack sends, and a request from
-a browser origin that is not on its list. Each refusal is 403 Forbidden.
+checks stop that, and they follow the Python FastMCP's rules. The server
+refuses a request whose `Host` header it does not allow, which is what a
+DNS rebinding attack sends, with 421 Misdirected Request. It refuses a
+browser request from an origin it does not allow with 403 Forbidden.
 
-On a loopback bind the checks are on, and the lists hold the loopback
-names (`localhost`, `127.0.0.1`, `::1`) and the `http` and `https` origins
-on them at any port. On any other bind the checks are off, because the
-server cannot know the names it is reached by, and fastmcp-rs logs a
-warning. `HttpConfig` changes this:
+The `Host` check always allows the loopback names (`localhost`,
+`127.0.0.1`, `::1`) and the address the server binds, unless that is
+`0.0.0.0` or `::`. The `Origin` check always allows the server's own
+origin, and a loopback origin when the `Host` is loopback too. A request
+without an `Origin` header, which is what clients other than browsers
+send, passes the `Origin` check.
 
-- `allowed_hosts` lists the `Host` values to accept, as `host` or
-  `host:port`, and turns the checks on.
-- `allowed_origins` lists the browser origins to accept, such as
-  `https://app.example.com:443` or `http://localhost:*`, and turns the
-  checks on.
-- `host_origin_protection(false)` turns the checks off and
-  `host_origin_protection(true)` turns them on, whatever the bind and the
-  lists. Without a list, the loopback list applies.
+On a loopback bind both checks are on. On any other bind they are off,
+because the server cannot know the names it is reached by, and fastmcp-rs
+logs a warning. `HttpConfig` changes this:
+
+- `allowed_hosts` adds `Host` values to allow, and turns both checks on. A
+  port in the header or the pattern is ignored, and `*` matches any run of
+  characters, so `*.example.com` allows every subdomain and `*` allows any
+  host. An empty list adds nothing: on a bind to every interface it allows
+  only the loopback names.
+- `allowed_origins` adds browser origins to allow, such as
+  `https://app.example.com` or `http://localhost:*`, and turns the `Origin`
+  check on. A missing port means the scheme's default. On a bind that is
+  not loopback, with no `allowed_hosts`, it also stops the server's own
+  origin from passing unless it is listed.
+- `host_origin_protection(true)` checks `Host` and `Origin` on every
+  request, whatever the bind, and `host_origin_protection(false)` turns
+  both checks off. `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION=auto` asks for the
+  checks a loopback bind gets.
 
 A server reached by a public name, or called from a web application on
 another origin, needs those names listed:
@@ -236,10 +248,43 @@ async fn main() -> Result<(), fastmcp::Error> {
 `run_http` serves until you drop its future. `serve_http` serves on a
 listener you bound yourself until a shutdown future you pass resolves. It
 then stops accepting connections, ends the responses of requests in
-flight, and returns `Ok(())` once the open connections close. fastmcp-rs
-installs no signal handler, so pass a future that resolves on the signal
-you want, such as `tokio::signal::ctrl_c()` (from tokio's `signal`
-feature).
+flight, and cancels their handlers, which see `ctx.is_cancelled()`. It
+returns `Ok(())` once the open connections have closed and every handler
+has finished, so a handler that ignores cancellation still runs to its
+end before `serve_http` returns.
+
+fastmcp-rs installs no signal handler, so pass a future that resolves on
+the signals you want. A container runtime stops a container with SIGTERM,
+and a terminal sends SIGINT for Ctrl-C, so a server in a container should
+stop on both. This `main` does, with tokio's `signal` feature:
+
+```rust no_run
+use fastmcp::{FastMCP, transport::HttpConfig};
+use tokio::{net::TcpListener, signal};
+
+/// Resolves on Ctrl-C, or on SIGTERM where there is one.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        let mut term = signal::unix::signal(signal::unix::SignalKind::terminate())
+            .expect("installing a SIGTERM handler");
+        tokio::select! {
+            _ = signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    drop(signal::ctrl_c().await);
+}
+
+#[tokio::main]
+async fn main() -> Result<(), fastmcp::Error> {
+    let listener = TcpListener::bind("127.0.0.1:8000").await?;
+    FastMCP::new("bookings")
+        .serve_http(listener, HttpConfig::default(), stop_signal())
+        .await
+}
+```
 
 Binding port 0 lets the operating system pick a free port, which
 `serve_http` logs as `listening on http://<address><path>`. This example
@@ -354,7 +399,8 @@ server's name, the tool, and the call's arguments, so the client can read
 it but cannot change it or replay it against another call.
 
 The key comes from `request_state_key`, or else from the
-`FASTMCP_REQUEST_STATE_KEY` environment variable, read as UTF-8 bytes.
+`FASTMCP_REQUEST_STATE_KEY` environment variable, read as UTF-8 bytes; an
+empty variable counts as unset, as every `FASTMCP_*` variable does.
 With neither, the server makes a random key for the life of the process,
 and logs a warning when it serves HTTP.
 
@@ -362,9 +408,8 @@ A random key is fine for one process. Behind a load balancer it is not: the
 next round of a call can reach a replica that did not seal the state, and
 that replica cannot open it. Give every replica the same key of at least 32
 bytes. Use random bytes, such as the output of `openssl rand -hex 32`,
-because a 32-character passphrase has far less entropy. A shorter key,
-including an empty `FASTMCP_REQUEST_STATE_KEY`, fails at serve time with
-`Error::RequestStateKey`.
+because a 32-character passphrase has far less entropy. A shorter key
+fails at serve time with `Error::RequestStateKey`.
 
 This example puts two replicas behind an axum handler that sends requests
 to them in turn, so the second round of the call reaches the other replica:

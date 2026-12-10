@@ -1,7 +1,12 @@
 //! Reading a skill from a directory, as the Python port's
 //! `Skill.from_directory` does.
 
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::Read,
+    path::Path,
+};
 
 use super::{Limits, Skill, SkillError};
 
@@ -10,10 +15,13 @@ use super::{Limits, Skill, SkillError};
 /// the reading stops once the files pass `limits`.
 pub(crate) fn read(root: &Path, limits: Limits) -> Result<Skill, SkillError> {
     let metadata = fs::symlink_metadata(root)?;
-    if !metadata.is_dir() {
+    if metadata.is_symlink() {
         return Err(SkillError::new(
             "skill root must be a directory, not a symlink",
         ));
+    }
+    if !metadata.is_dir() {
+        return Err(SkillError::new("skill root must be a directory"));
     }
     let mut files = BTreeMap::new();
     walk(root, "", &mut files, limits)?;
@@ -36,7 +44,15 @@ fn walk(
 ) -> Result<(), SkillError> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
-        let relative = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        // Two names that are not UTF-8 could become the same path once made
+        // lossy, so such a name is refused rather than converted.
+        let Ok(name) = entry.file_name().into_string() else {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            return Err(SkillError::new(format!(
+                "skill file name is not UTF-8: {name:?}"
+            )));
+        };
+        let relative = format!("{prefix}{name}");
         let kind = entry.file_type()?;
         if kind.is_symlink() {
             return Err(SkillError::new(format!(
@@ -46,9 +62,16 @@ fn walk(
         if kind.is_dir() {
             walk(&entry.path(), &format!("{relative}/"), files, limits)?;
         } else if kind.is_file() {
-            files.insert(relative, fs::read(entry.path())?);
-            let bytes = files.values().map(|content| content.len() as u64).sum();
-            limits.check(files.len(), bytes)?;
+            // The size on disk is checked before the file is opened, and the
+            // read stops one byte past the budget, so neither a large file nor
+            // one that grows after the check is read whole.
+            let (read, size) = (total(files), entry.metadata()?.len());
+            limits.check(files.len() + 1, read.saturating_add(size))?;
+            let budget = limits.bytes.saturating_sub(read).saturating_add(1);
+            let (file, mut content) = (File::open(entry.path())?, Vec::new());
+            file.take(budget).read_to_end(&mut content)?;
+            files.insert(relative, content);
+            limits.check(files.len(), total(files))?;
         } else {
             return Err(SkillError::new(format!(
                 "skill contains a non-regular file: {relative}"
@@ -56,6 +79,11 @@ fn walk(
         }
     }
     Ok(())
+}
+
+/// The bytes read so far.
+fn total(files: &BTreeMap<String, Vec<u8>>) -> u64 {
+    files.values().map(|content| content.len() as u64).sum()
 }
 
 #[cfg(test)]
@@ -121,8 +149,58 @@ mod tests {
 
         assert_eq!(
             read(&root.join("SKILL.md"), Limits::DEFAULT),
+            Err(SkillError::new("skill root must be a directory"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_is_not_a_skill_root() {
+        let (temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+
+        assert_eq!(
+            read(&link, Limits::DEFAULT),
             Err(SkillError::new(
                 "skill root must be a directory, not a symlink"
+            ))
+        );
+    }
+
+    /// The file cannot be read, so only a size check made before reading
+    /// gives the limits error.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_past_the_limits_is_refused_before_it_is_read() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
+        let big = fs::File::create(root.join("big")).unwrap();
+        big.set_len(1 << 40).unwrap();
+        big.set_permissions(fs::Permissions::from_mode(0o000))
+            .unwrap();
+
+        assert_eq!(
+            read(&root, Limits::DEFAULT),
+            Err(SkillError::new(
+                "a skill may contain at most 16777216 bytes"
+            ))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_name_that_is_not_utf8_is_rejected() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let (_temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
+        fs::write(root.join(std::ffi::OsStr::from_bytes(b"a\xff")), "x").unwrap();
+
+        assert_eq!(
+            read(&root, Limits::DEFAULT),
+            Err(SkillError::new(
+                "skill file name is not UTF-8: \"a\u{fffd}\""
             ))
         );
     }

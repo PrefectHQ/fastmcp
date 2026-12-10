@@ -23,9 +23,12 @@ client = ["rmcp/client", "rmcp/transport-child-process"]
 # http_service() and run_http().
 http-server = [
     "rmcp/transport-streamable-http-server",
+    "tokio/signal",
     "dep:axum",
+    "dep:http",
     "dep:http-body-util",
     "dep:bytes",
+    "dep:tower-service",
 ]
 # URL targets for the client, over reqwest with rustls.
 http-client = [
@@ -56,8 +59,8 @@ base64.workspace = true
 yaml_serde.workspace = true
 regex = { workspace = true }
 rand.workspace = true
-http.workspace = true
-tower-service.workspace = true
+http = { workspace = true, optional = true }
+tower-service = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }

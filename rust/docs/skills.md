@@ -106,7 +106,9 @@ as they are.
 `Skill::from_directory` reads a skill from a directory on disk, once, when
 you call it. The directory's name must equal the `name` in its `SKILL.md`.
 Symbolic links and special files are errors, so a skill never reaches
-outside its directory. A relative path is resolved against the process's
+outside its directory, and so is a file name that is not UTF-8. Each file's
+size is checked against the 512-file and 16 MiB limits before the file is
+read, so an oversized file fails without being loaded into memory. A relative path is resolved against the process's
 working directory, so this example builds the path from the crate's
 manifest directory, which does not change with where the program runs:
 
@@ -180,9 +182,16 @@ file's extension, as in Python's `mimetypes` table, with `.md` as
 The server also serves `skill://<name>/_manifest`, a JSON listing of the
 skill's files in the form Python FastMCP's client reads.
 
+Your own resources may use the `skill://` scheme too. A read goes to a
+skill only when a skill serves that exact URI, and to your resources
+otherwise. A resource registered at a URI a skill serves is never read and
+is left out of `resources/list`, and the server logs a warning about it
+when it starts, as the Python and Go ports warn about the duplicate.
+
 A client that speaks the skills extension calls two methods:
 
-- `skills/list` returns an entry for every skill.
+- `skills/list` returns an entry for every skill, sorted by the URI of its
+  `SKILL.md`, as Python FastMCP sorts them.
 - `skills/get` returns the entry for one skill, by the URI of its `SKILL.md`.
 
 An entry lists the skill's frontmatter and, for each file, its URI, size in
@@ -243,8 +252,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `read_skill` checks the entry before it reads any file: it must be for the
-URI you asked for, list no file outside the skill, and stay within 512
-files and 16 MiB. It then checks each file it reads against the size and
+URI you asked for, list no file outside the skill or twice, and stay within
+512 files and 16 MiB. It then checks each file it reads against the size and
 digest in the entry, and fails with `ClientError::Skill` on the first one
 that does not match. A server that does not advertise the skills extension
 answers these methods with a method-not-found error, which the client
@@ -272,6 +281,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+## Read Rust skills from Python
+
+Python FastMCP's client sends `skills/list` and `skills/get` only when it
+opts into the skills extension. Without it, `list_skills`, `get_skill`, and
+`read_skill` raise
+`RuntimeError: This client did not opt into the Skills extension`. Pass
+`SkillsClientExtension` when you build the client:
+
+```python
+import asyncio
+
+from fastmcp import Client
+from fastmcp.skills import SkillsClientExtension
+
+
+async def main() -> None:
+    async with Client("http://127.0.0.1:8000/mcp", extensions=[SkillsClientExtension()]) as client:
+        for entry in await client.list_skills():
+            print(entry.uri)
+
+
+asyncio.run(main())
+```
+
+The `fastmcp list --skills` command opts in for you. The repository's
+interop tests read skills both ways between this crate and Python FastMCP
+4.2.8; `just interop` runs them.
 
 ## Differences from Python
 

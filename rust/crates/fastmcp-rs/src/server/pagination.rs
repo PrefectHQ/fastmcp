@@ -4,6 +4,8 @@
 //! The registries are frozen while the server runs, so an offset stays valid
 //! between requests.
 
+use std::num::NonZeroUsize;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 use crate::ProtocolError;
@@ -13,10 +15,10 @@ use crate::ProtocolError;
 pub(crate) fn paginate<T>(
     items: Vec<T>,
     cursor: Option<&str>,
-    page_size: Option<usize>,
+    page_size: Option<NonZeroUsize>,
 ) -> Result<(Vec<T>, Option<String>), ProtocolError> {
     let start = cursor.map(decode).transpose()?.unwrap_or(0);
-    let end = page_size.map_or(items.len(), |size| start.saturating_add(size));
+    let end = page_size.map_or(items.len(), |size| start.saturating_add(size.get()));
     let next = (end < items.len()).then(|| encode(end));
     Ok((
         items
@@ -43,6 +45,8 @@ fn decode(cursor: &str) -> Result<usize, ProtocolError> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use rstest::rstest;
 
     use super::{encode, paginate};
@@ -62,6 +66,8 @@ mod tests {
         #[case] next: Option<usize>,
     ) {
         let cursor = offset.map(encode);
+
+        let page_size = page_size.and_then(NonZeroUsize::new);
 
         let result = paginate(vec![1, 2, 3, 4, 5], cursor.as_deref(), page_size).ok();
 

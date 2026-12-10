@@ -225,8 +225,21 @@ listens on `127.0.0.1:8000` and answers at `/mcp`:
 FASTMCP_TRANSPORT=http cargo run -p fastmcp-rs-examples --example unit_converter
 ```
 
-[Running](running.md) lists every environment variable and option, and
-shows how to mount the server in an existing axum router.
+To look at the running server from a terminal, use a client that speaks
+protocol version 2026-07-28, such as the Python FastMCP command line. The
+MCP Inspector's current release, 2.18.0, speaks only the 2025 revisions,
+and the server refuses it:
+
+```sh
+uvx --from 'fastmcp==4.2.8' fastmcp list http://127.0.0.1:8000/mcp
+uvx --from 'fastmcp==4.2.8' fastmcp call http://127.0.0.1:8000/mcp \
+    convert_length value=3 from=m to=ft
+```
+
+Over HTTP, `run` stops when the process receives Ctrl-C or SIGTERM, which
+is how a container runtime stops a container, and waits for the calls in
+flight to finish. [Running](running.md) lists every environment variable
+and option, and shows how to mount the server in an existing axum router.
 
 ## Next steps
 

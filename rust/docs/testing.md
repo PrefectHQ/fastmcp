@@ -163,8 +163,9 @@ without elicitation would get.
 
 Log messages and progress notifications reach the `on_log` and
 `on_progress` callbacks as they arrive, which can be after the call that
-sent them returns. Send them into a `tokio::sync::mpsc` channel and await
-`recv()` in the test, as in [Logs and progress](client.md#logs-and-progress),
+sent them returns, and in any order, because rmcp runs each callback on its
+own task. Send them into a `tokio::sync::mpsc` channel, await `recv()` for
+each one you expect, and sort them before you compare, as in [Logs and progress](client.md#logs-and-progress),
 rather than sleeping: the test is then as fast as the server, and fails
 with the test runner's timeout when a notification never comes.
 

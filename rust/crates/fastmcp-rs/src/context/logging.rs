@@ -9,37 +9,79 @@ use serde_json::Value;
 
 use crate::{Context, protocol::LoggingLevel, protocol::LoggingMessageNotificationParam};
 
-/// The levels from least to most severe.
-const SEVERITY: [LoggingLevel; 8] = [
-    LoggingLevel::Debug,
-    LoggingLevel::Info,
-    LoggingLevel::Notice,
-    LoggingLevel::Warning,
-    LoggingLevel::Error,
-    LoggingLevel::Critical,
-    LoggingLevel::Alert,
-    LoggingLevel::Emergency,
-];
+/// How severe a log message is: the eight levels of RFC 5424 that MCP uses,
+/// ordered from least to most severe.
+///
+/// fastmcp has its own type because rmcp marks its `LoggingLevel` as
+/// deprecated, which would make every caller of [`Context::log`] silence a
+/// warning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LogLevel {
+    /// Detailed information for debugging.
+    Debug,
+    /// Normal operation.
+    Info,
+    /// Normal but significant events.
+    Notice,
+    /// Something unexpected that the handler recovered from.
+    Warning,
+    /// An operation failed.
+    Error,
+    /// A component of the system failed.
+    Critical,
+    /// Someone must act now.
+    Alert,
+    /// The system is unusable.
+    Emergency,
+}
+
+impl LogLevel {
+    fn protocol(self) -> LoggingLevel {
+        match self {
+            Self::Debug => LoggingLevel::Debug,
+            Self::Info => LoggingLevel::Info,
+            Self::Notice => LoggingLevel::Notice,
+            Self::Warning => LoggingLevel::Warning,
+            Self::Error => LoggingLevel::Error,
+            Self::Critical => LoggingLevel::Critical,
+            Self::Alert => LoggingLevel::Alert,
+            Self::Emergency => LoggingLevel::Emergency,
+        }
+    }
+
+    fn from_protocol(level: LoggingLevel) -> Self {
+        match level {
+            LoggingLevel::Debug => Self::Debug,
+            LoggingLevel::Info => Self::Info,
+            LoggingLevel::Notice => Self::Notice,
+            LoggingLevel::Warning => Self::Warning,
+            LoggingLevel::Error => Self::Error,
+            LoggingLevel::Critical => Self::Critical,
+            LoggingLevel::Alert => Self::Alert,
+            LoggingLevel::Emergency => Self::Emergency,
+        }
+    }
+}
 
 impl Context {
     /// Sends a debug message to the client.  See [`Context::log`].
     pub async fn debug(&self, message: impl Into<String>) {
-        self.send_log(LoggingLevel::Debug, message.into()).await;
+        self.log(LogLevel::Debug, message).await;
     }
 
     /// Sends an info message to the client.  See [`Context::log`].
     pub async fn info(&self, message: impl Into<String>) {
-        self.send_log(LoggingLevel::Info, message.into()).await;
+        self.log(LogLevel::Info, message).await;
     }
 
     /// Sends a warning to the client.  See [`Context::log`].
     pub async fn warning(&self, message: impl Into<String>) {
-        self.send_log(LoggingLevel::Warning, message.into()).await;
+        self.log(LogLevel::Warning, message).await;
     }
 
     /// Sends an error message to the client.  See [`Context::log`].
     pub async fn error(&self, message: impl Into<String>) {
-        self.send_log(LoggingLevel::Error, message.into()).await;
+        self.log(LogLevel::Error, message).await;
     }
 
     /// Sends a log message to the client.
@@ -48,15 +90,12 @@ impl Context {
     /// `_meta`, and a client that names none receives no log messages, so
     /// a message below that level is dropped.  A message that cannot be sent
     /// is logged with `tracing` and does not fail the handler.
-    pub async fn log(&self, level: LoggingLevel, message: impl Into<String>) {
-        self.send_log(level, message.into()).await;
-    }
-
-    async fn send_log(&self, level: LoggingLevel, message: String) {
-        if !wanted(level, self.log_level()) {
+    pub async fn log(&self, level: LogLevel, message: impl Into<String>) {
+        if !wanted(level, self.log_level().map(LogLevel::from_protocol)) {
             return;
         }
-        let params = LoggingMessageNotificationParam::new(level, Value::String(message));
+        let params =
+            LoggingMessageNotificationParam::new(level.protocol(), Value::String(message.into()));
         if let Err(error) = self.peer().notify_logging_message(params).await {
             tracing::warn!(%error, "a log message could not be sent to the client");
         }
@@ -65,15 +104,8 @@ impl Context {
 
 /// Whether a client that asked for `least` and more severe receives a
 /// message at `level`.
-fn wanted(level: LoggingLevel, least: Option<LoggingLevel>) -> bool {
-    least.is_some_and(|least| severity(level) >= severity(least))
-}
-
-fn severity(level: LoggingLevel) -> usize {
-    SEVERITY
-        .iter()
-        .position(|l| *l == level)
-        .unwrap_or_default()
+fn wanted(level: LogLevel, least: Option<LogLevel>) -> bool {
+    least.is_some_and(|least| level >= least)
 }
 
 #[cfg(test)]
@@ -84,7 +116,7 @@ mod tests {
     use serde_json::json;
     use tokio::sync::mpsc;
 
-    use super::wanted;
+    use super::{LogLevel, wanted};
     use crate::{
         Context, FastMCP,
         client::Client,
@@ -95,16 +127,35 @@ mod tests {
     };
 
     #[rstest]
-    #[case::nothing_asked(LoggingLevel::Emergency, None, false)]
-    #[case::below(LoggingLevel::Info, Some(LoggingLevel::Warning), false)]
-    #[case::at(LoggingLevel::Warning, Some(LoggingLevel::Warning), true)]
-    #[case::above(LoggingLevel::Emergency, Some(LoggingLevel::Debug), true)]
+    #[case::nothing_asked(LogLevel::Emergency, None, false)]
+    #[case::below(LogLevel::Info, Some(LogLevel::Warning), false)]
+    #[case::at(LogLevel::Warning, Some(LogLevel::Warning), true)]
+    #[case::above(LogLevel::Emergency, Some(LogLevel::Debug), true)]
     fn messages_at_or_above_the_asked_level_are_wanted(
-        #[case] level: LoggingLevel,
-        #[case] least: Option<LoggingLevel>,
+        #[case] level: LogLevel,
+        #[case] least: Option<LogLevel>,
         #[case] expected: bool,
     ) {
         assert_eq!(wanted(level, least), expected);
+    }
+
+    #[rstest]
+    #[case(LogLevel::Debug, LoggingLevel::Debug)]
+    #[case(LogLevel::Info, LoggingLevel::Info)]
+    #[case(LogLevel::Notice, LoggingLevel::Notice)]
+    #[case(LogLevel::Warning, LoggingLevel::Warning)]
+    #[case(LogLevel::Error, LoggingLevel::Error)]
+    #[case(LogLevel::Critical, LoggingLevel::Critical)]
+    #[case(LogLevel::Alert, LoggingLevel::Alert)]
+    #[case(LogLevel::Emergency, LoggingLevel::Emergency)]
+    fn each_level_maps_to_the_protocol_level_and_back(
+        #[case] level: LogLevel,
+        #[case] protocol: LoggingLevel,
+    ) {
+        assert_eq!(
+            (level.protocol(), LogLevel::from_protocol(protocol)),
+            (protocol, level)
+        );
     }
 
     #[derive(Deserialize, JsonSchema)]
@@ -117,7 +168,7 @@ mod tests {
             ctx.info("info").await;
             ctx.warning("warning").await;
             ctx.error("error").await;
-            ctx.log(LoggingLevel::Critical, "critical").await;
+            ctx.log(LogLevel::Critical, "critical").await;
         });
         let (tx, mut rx) = mpsc::unbounded_channel();
         let client = Client::builder()
@@ -127,8 +178,13 @@ mod tests {
             .unwrap();
 
         client.call_tool("chatty", json!({})).await.unwrap();
+        // Each notification reaches the callback on its own task, so the
+        // order they arrive in is not the order they were sent in.
         let mut received = Vec::new();
-        rx.recv_many(&mut received, 5).await;
+        while received.len() < 5 {
+            received.extend(rx.recv().await);
+        }
+        received.sort_by_key(|(level, _)| LogLevel::from_protocol(*level));
 
         assert_eq!(
             received,

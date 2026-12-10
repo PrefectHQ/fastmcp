@@ -17,7 +17,7 @@ use rmcp::{
     service::RequestContext,
 };
 
-use super::{Frozen, pagination::paginate};
+use super::{Frozen, ServerInner, pagination::paginate};
 use crate::{
     Context, ProtocolError,
     context::{Incoming, RequestKind},
@@ -33,11 +33,28 @@ const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[ProtocolVersion::V_2026_07_28];
 #[derive(Clone, Debug)]
 pub(crate) struct Handler {
     frozen: Frozen,
+    /// Held while this handler, or a request task that shares it, is
+    /// alive, so that `serve_http` can wait for handlers to finish.
+    #[cfg(feature = "http-server")]
+    _in_flight: Option<tokio::sync::mpsc::Sender<()>>,
 }
 
 impl Handler {
     pub(crate) fn new(frozen: Frozen) -> Self {
-        Self { frozen }
+        Self {
+            frozen,
+            #[cfg(feature = "http-server")]
+            _in_flight: None,
+        }
+    }
+
+    /// This handler, holding `in_flight` until it is dropped.
+    #[cfg(feature = "http-server")]
+    pub(crate) fn holding(self, in_flight: Option<tokio::sync::mpsc::Sender<()>>) -> Self {
+        Self {
+            _in_flight: in_flight,
+            ..self
+        }
     }
 
     fn context(&self, context: RequestContext<RoleServer>, request: Incoming<'_>) -> Context {
@@ -106,33 +123,65 @@ macro_rules! hinted {
     };
 }
 
+/// Logged when a resource is registered at a URI that a skill serves.
+pub(crate) const SHADOWED_WARNING: &str = "a skill serves this resource's URI, so reads get the skill's file and the resource is never read";
+
+/// Warns about each fixed resource whose URI a skill serves.  The Python
+/// and Go ports warn here too, because there the later registration
+/// replaces the earlier one.
+pub(crate) fn warn_shadowed(inner: &ServerInner) {
+    let resources = inner.resources.list();
+    let shadowed = resources.iter().filter(|r| inner.skills.serves(&r.uri));
+    for resource in shadowed {
+        tracing::warn!(uri = resource.uri, "{SHADOWED_WARNING}");
+    }
+}
+
+/// What the server tells clients about itself: its capabilities, name,
+/// version, and instructions.  The registries are frozen, so the server
+/// computes this once.
+pub(crate) fn server_config(inner: &ServerInner) -> ServerConfig {
+    let mut capabilities = ServerCapabilities::default();
+    capabilities.tools = (!inner.tools.is_empty()).then(ToolsCapability::default);
+    capabilities.resources = (!inner.resources.is_empty() || !inner.skills.is_empty())
+        .then(ResourcesCapability::default);
+    capabilities.prompts = (!inner.prompts.is_empty()).then(PromptsCapability::default);
+    let skills =
+        (!inner.skills.is_empty()).then_some((SKILLS_EXTENSION_ID.to_owned(), JsonObject::new()));
+    // A template's URI stands in for the resources it serves, so that a
+    // `ui://` template alone advertises the MCP Apps extension.
+    let mut resources = inner.resources.list();
+    resources.extend(
+        inner
+            .resources
+            .list_templates()
+            .into_iter()
+            .map(as_resource),
+    );
+    let apps: JsonObject = crate::apps::extensions(&inner.tools.list(), &resources)
+        .into_iter()
+        .collect();
+    let mut extensions: ExtensionCapabilities = from_value(Value::Object(apps)).unwrap_or_default();
+    extensions.extend(skills);
+    capabilities.extensions = (!extensions.is_empty()).then_some(extensions);
+    let version = inner
+        .version
+        .clone()
+        .unwrap_or_else(|| crate::version().to_owned());
+    let mut config = ServerConfig::new(capabilities)
+        .with_server_info(Implementation::new(inner.name.clone(), version))
+        .with_protocol_version(ProtocolVersion::V_2026_07_28);
+    config.instructions.clone_from(&inner.instructions);
+    config
+}
+
+fn as_resource(template: protocol::ResourceTemplate) -> protocol::Resource {
+    protocol::Resource::new(template.uri_template, template.name)
+}
+
 impl ServerHandler for Handler {
     fn get_info(&self) -> ServerConfig {
-        let inner = &self.frozen.inner;
-        let mut capabilities = ServerCapabilities::default();
-        capabilities.tools = (!inner.tools.is_empty()).then(ToolsCapability::default);
-        capabilities.resources = (!inner.resources.is_empty() || !inner.skills.is_empty())
-            .then(ResourcesCapability::default);
-        capabilities.prompts = (!inner.prompts.is_empty()).then(PromptsCapability::default);
-        let skills = (!inner.skills.is_empty())
-            .then_some((SKILLS_EXTENSION_ID.to_owned(), JsonObject::new()));
-        let apps: JsonObject =
-            crate::apps::extensions(&inner.tools.list(), &inner.resources.list())
-                .into_iter()
-                .collect();
-        let mut extensions: ExtensionCapabilities =
-            from_value(Value::Object(apps)).unwrap_or_default();
-        extensions.extend(skills);
-        capabilities.extensions = (!extensions.is_empty()).then_some(extensions);
-        let version = inner
-            .version
-            .clone()
-            .unwrap_or_else(|| crate::version().to_owned());
-        let mut config = ServerConfig::new(capabilities)
-            .with_server_info(Implementation::new(inner.name.clone(), version))
-            .with_protocol_version(ProtocolVersion::V_2026_07_28);
-        config.instructions.clone_from(&inner.instructions);
-        config
+        ServerConfig::clone(&self.frozen.info)
     }
 
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
@@ -177,7 +226,10 @@ impl ServerHandler for Handler {
         _: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListResourcesResult, ErrorData>> + Send + '_ {
         let inner = &self.frozen.inner;
+        // A resource at a skill file's URI is never read, so only the
+        // skill's file is listed.
         let mut resources = inner.resources.list();
+        resources.retain(|resource| !inner.skills.serves(&resource.uri));
         resources.extend(inner.skills.resources());
         ready(paged!(
             ListResourcesResult,
@@ -203,8 +255,8 @@ impl ServerHandler for Handler {
         context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         let inner = &self.frozen.inner;
-        let result = if request.uri.starts_with("skill://") {
-            inner.skills.read(&request.uri)
+        let result = if let Some(result) = inner.skills.read(&request.uri) {
+            Ok(result)
         } else {
             let ctx = self.context(
                 context,
@@ -297,10 +349,15 @@ mod tests {
         service::RequestContext,
     };
 
+    use super::SHADOWED_WARNING;
     use crate::{
-        FastMCP,
+        Context, FastMCP,
+        apps::UI_EXTENSION_ID,
         client::{Client, ConnectOptions, Connection},
-        protocol::JsonObject,
+        protocol::{self, JsonObject},
+        resources::{Params, Resource},
+        server::logs::Logs,
+        skills::Skill,
     };
 
     /// The skills methods need a server that advertises the skills extension,
@@ -368,6 +425,69 @@ mod tests {
             .await
             .unwrap();
         Client { connection }
+    }
+
+    #[tokio::test]
+    async fn a_ui_template_alone_advertises_the_apps_extension() {
+        let page = Resource::new("ui://widget/{id}", |_: Context, _: Params| async {
+            "<p>widget</p>".to_owned()
+        })
+        .unwrap();
+        let client = Client::connect(&FastMCP::new("s").resource(page))
+            .await
+            .unwrap();
+
+        let extensions = client.server_capabilities().extensions.clone();
+        let read = client.read_resource("ui://widget/1").await;
+        client.close().await.unwrap();
+
+        assert!(read.is_ok());
+        assert!(extensions.unwrap().contains_key(UI_EXTENSION_ID));
+    }
+
+    async fn note(_: Context, _: Params) -> String {
+        "a note".to_owned()
+    }
+
+    fn skill_and_resources() -> FastMCP {
+        let review = Skill::new("review", "Review a change.", "Read the diff.\n").unwrap();
+        FastMCP::new("s")
+            .skill(review)
+            .resource(Resource::new("skill://notes/today", note).unwrap())
+            .resource(Resource::new("skill://review/SKILL.md", note).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_skill_uri_no_skill_serves_reads_the_resource() {
+        let client = Client::connect(&skill_and_resources()).await.unwrap();
+
+        let note = client.read_resource("skill://notes/today").await;
+        let skill = client.read_resource("skill://review/SKILL.md").await;
+        let listed = client.list_resources().await;
+        client.close().await.unwrap();
+
+        let text = |result: protocol::ReadResourceResult| {
+            serde_json::to_value(&result.contents[0]).unwrap()["text"].to_string()
+        };
+        assert_eq!(text(note.unwrap()), r#""a note""#);
+        assert!(text(skill.unwrap()).contains("Read the diff."));
+        let uris: Vec<String> = listed.unwrap().into_iter().map(|r| r.uri.clone()).collect();
+        assert_eq!(
+            uris.iter()
+                .filter(|uri| *uri == "skill://review/SKILL.md")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_resource_at_a_skill_file_uri_warns() {
+        let (logs, _guard) = Logs::capture();
+
+        let frozen = skill_and_resources().freeze(false);
+
+        assert!(frozen.is_ok());
+        assert_eq!(logs.messages(), vec![SHADOWED_WARNING.to_owned()]);
     }
 
     #[tokio::test]

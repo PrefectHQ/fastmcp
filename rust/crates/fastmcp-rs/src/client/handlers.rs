@@ -6,7 +6,7 @@
     reason = "2026-07-28 deprecates logging, which fastmcp still offers"
 )]
 
-use std::sync::Arc;
+use std::{process::Stdio, sync::Arc, time::Duration};
 
 use futures::{FutureExt, future::BoxFuture};
 use rmcp::{
@@ -18,7 +18,7 @@ use rmcp::{
     service::{NotificationContext, RequestContext},
 };
 
-use crate::client::{Client, ClientError, ConnectOptions, ConnectTarget};
+use crate::client::{Client, ClientError, ConnectOptions, ConnectTarget, connect_within};
 
 type Elicit = Arc<dyn Fn(ElicitRequestParams) -> BoxFuture<'static, ElicitResult> + Send + Sync>;
 type Notify<P> = Arc<dyn Fn(P) + Send + Sync>;
@@ -103,10 +103,14 @@ fn decline(_: ElicitRequestParams) -> BoxFuture<'static, ElicitResult> {
     std::future::ready(ElicitResult::new(ElicitationAction::Decline)).boxed()
 }
 
-/// Builds a [`Client`] with callbacks for what the server sends it.
+/// Builds a [`Client`] with callbacks for what the server sends it, and
+/// with its timeouts.
 #[derive(Debug, Default)]
 pub struct ClientBuilder {
     pub(crate) handlers: Handlers,
+    stderr: Option<Stdio>,
+    timeout: Option<Duration>,
+    init_timeout: Option<Duration>,
 }
 
 impl ClientBuilder {
@@ -143,19 +147,49 @@ impl ClientBuilder {
         self
     }
 
-    /// Connects to `target` with these callbacks.
+    /// Fails each request that gets no answer within `limit` with
+    /// [`ClientError::Timeout`].  Without this, a request waits as long as
+    /// the server takes.
+    #[must_use]
+    pub fn timeout(mut self, limit: Duration) -> Self {
+        self.timeout = Some(limit);
+        self
+    }
+
+    /// Fails [`connect`](Self::connect) with [`ClientError::Timeout`] when
+    /// the connection is not open within `limit`, which includes starting a
+    /// child process and the server's first answer.  Without this, it waits
+    /// as long as the server takes.
+    #[must_use]
+    pub fn init_timeout(mut self, limit: Duration) -> Self {
+        self.init_timeout = Some(limit);
+        self
+    }
+
+    /// Where the standard error of a server started from a `Command` goes,
+    /// such as `Stdio::null()` or a file.  It is inherited by default.
+    #[must_use]
+    pub fn stderr(mut self, stderr: impl Into<Stdio>) -> Self {
+        self.stderr = Some(stderr.into());
+        self
+    }
+
+    /// Connects to `target` with these callbacks and timeouts.
     ///
     /// # Errors
     ///
-    /// Returns the target's connection error, or
+    /// Returns the target's connection error,
     /// [`ClientError::UnsupportedProtocol`] when the server does not speak
-    /// MCP 2026-07-28.
+    /// MCP 2026-07-28, and [`ClientError::Timeout`] when the connection is
+    /// not open within the [`init_timeout`](Self::init_timeout).
     pub async fn connect(self, target: impl ConnectTarget) -> Result<Client, ClientError> {
-        let connection = target
-            .connect(ConnectOptions {
-                handlers: self.handlers,
-            })
-            .await?;
+        let options = ConnectOptions {
+            handlers: self.handlers,
+            stderr: self.stderr,
+            timeout: self.timeout,
+        };
+        let connecting = Box::pin(target.connect(options));
+        let connection = connect_within(self.init_timeout, connecting).await?;
         Ok(Client { connection })
     }
 }
@@ -205,7 +239,7 @@ mod tests {
 
         assert_eq!(
             format!("{builder:?}"),
-            "ClientBuilder { handlers: Handlers { elicitation: false, progress: false, log: true } }"
+            "ClientBuilder { handlers: Handlers { elicitation: false, progress: false, log: true }, stderr: None, timeout: None, init_timeout: None }"
         );
     }
 }

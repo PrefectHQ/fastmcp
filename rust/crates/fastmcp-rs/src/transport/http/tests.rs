@@ -7,19 +7,27 @@ use rstest::rstest;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::{net::TcpListener, sync::oneshot};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use tokio::{
+    net::TcpListener,
+    sync::{Notify, oneshot},
+};
 use tower::ServiceExt;
 
 use super::{
-    HttpService, LOOPBACK_HOSTS, LOOPBACK_ORIGINS, Protection, UNPROTECTED_WARNING, endpoint,
-    is_loopback_host, owned, protection,
+    HttpService, UNPROTECTED_WARNING, endpoint, guard,
+    guard::{Guard, Mode},
 };
 use crate::{
     Context, Error, FastMCP,
     client::{Client, ClientError},
     server::logs::Logs,
     tools::Tool,
-    transport::HttpConfig,
+    transport::{HttpConfig, settings::Protection},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -88,7 +96,7 @@ async fn status(service: HttpService, request: Request<Body>) -> StatusCode {
 #[rstest]
 #[case::loopback_host_with_port("localhost:8000", None, StatusCode::OK)]
 #[case::loopback_ip("127.0.0.1", None, StatusCode::OK)]
-#[case::other_host("evil.example", None, StatusCode::FORBIDDEN)]
+#[case::other_host("evil.example", None, StatusCode::MISDIRECTED_REQUEST)]
 #[case::loopback_origin("localhost", Some("http://localhost:3000"), StatusCode::OK)]
 #[case::other_origin("localhost", Some("https://evil.example"), StatusCode::FORBIDDEN)]
 #[tokio::test]
@@ -104,15 +112,17 @@ async fn a_loopback_config_checks_host_and_origin(
 
 #[rstest]
 #[case::listed_host("api.example.com", None, StatusCode::OK)]
-#[case::unlisted_host("localhost", None, StatusCode::FORBIDDEN)]
+#[case::loopback_host("localhost", None, StatusCode::OK)]
+#[case::unlisted_host("evil.example", None, StatusCode::MISDIRECTED_REQUEST)]
 #[case::listed_origin("api.example.com", Some("https://app.example.com"), StatusCode::OK)]
+#[case::same_origin("api.example.com", Some("http://api.example.com"), StatusCode::OK)]
 #[case::unlisted_origin(
     "api.example.com",
     Some("http://localhost:3000"),
     StatusCode::FORBIDDEN
 )]
 #[tokio::test]
-async fn an_allowlist_replaces_the_loopback_names(
+async fn an_allowlist_adds_to_the_loopback_names(
     #[case] host: &str,
     #[case] origin: Option<&str>,
     #[case] expected: StatusCode,
@@ -207,50 +217,83 @@ async fn the_endpoint_answers_404_for_another_path() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-fn listed(hosts: &[&str], origins: &[&str]) -> Protection {
-    Protection {
-        hosts: owned(hosts),
-        origins: owned(origins),
+#[rstest]
+#[case::empty_hosts(
+    HttpConfig::default().allowed_hosts(Vec::<String>::new()),
+    "evil.example",
+    None,
+    StatusCode::MISDIRECTED_REQUEST
+)]
+#[case::empty_hosts_any_bind(
+    HttpConfig::default().host("0.0.0.0").allowed_hosts(Vec::<String>::new()),
+    "evil.example",
+    None,
+    StatusCode::MISDIRECTED_REQUEST
+)]
+#[case::empty_origins(
+    HttpConfig::default().host_origin_protection(true).allowed_origins(Vec::<String>::new()),
+    "localhost",
+    Some("https://evil.example"),
+    StatusCode::FORBIDDEN
+)]
+#[tokio::test]
+async fn an_empty_allowlist_allows_nothing_beyond_the_loopback_names(
+    #[case] config: HttpConfig,
+    #[case] host: &str,
+    #[case] origin: Option<&str>,
+    #[case] expected: StatusCode,
+) {
+    let service = server().http_service_with(&config).unwrap();
+
+    assert_eq!(status(service, list_tools(host, origin)).await, expected);
+}
+
+fn checks(mode: Mode, bind: &str) -> Guard {
+    Guard {
+        mode,
+        hosts: None,
+        origins: None,
+        bind: bind.to_owned(),
     }
 }
 
 #[rstest]
-#[case::loopback(HttpConfig::default(), true, listed(&LOOPBACK_HOSTS, &LOOPBACK_ORIGINS))]
-#[case::loopback_turned_off(HttpConfig::default().host_origin_protection(false), true, listed(&[], &[]))]
-#[case::other_turned_on(HttpConfig::default().host_origin_protection(true), false, listed(&LOOPBACK_HOSTS, &LOOPBACK_ORIGINS))]
-#[case::other_with_hosts(HttpConfig::default().allowed_hosts(["a.example"]), false, listed(&["a.example"], &LOOPBACK_ORIGINS))]
-#[case::other_with_origins(HttpConfig::default().allowed_origins(["https://a.example"]), false, listed(&LOOPBACK_HOSTS, &["https://a.example"]))]
-fn protection_follows_the_bind_and_the_allowlists(
+#[case::loopback(
+    HttpConfig::default(),
+    "127.0.0.1",
+    Some(checks(Mode::Auto, "127.0.0.1"))
+)]
+#[case::loopback_turned_off(HttpConfig::default().host_origin_protection(false), "127.0.0.1", None)]
+#[case::other_turned_on(HttpConfig::default().host_origin_protection(true), "0.0.0.0", Some(checks(Mode::Strict, "0.0.0.0")))]
+#[case::other_auto(HttpConfig { host_origin_protection: Some(Protection::Auto), ..HttpConfig::default() }, "0.0.0.0", Some(checks(Mode::Auto, "0.0.0.0")))]
+#[case::other_with_hosts(
+    HttpConfig::default().allowed_hosts(["a.example"]),
+    "0.0.0.0",
+    Some(Guard { hosts: Some(vec!["a.example".to_owned()]), ..checks(Mode::Auto, "0.0.0.0") }),
+)]
+#[case::other_with_origins(
+    HttpConfig::default().allowed_origins(["https://a.example"]),
+    "0.0.0.0",
+    Some(Guard { origins: Some(vec!["https://a.example".to_owned()]), ..checks(Mode::Auto, "0.0.0.0") }),
+)]
+fn the_checks_follow_the_bind_and_the_allowlists(
     #[case] config: HttpConfig,
-    #[case] loopback: bool,
-    #[case] expected: Protection,
+    #[case] bind: &str,
+    #[case] expected: Option<Guard>,
 ) {
-    assert_eq!(protection(&config, loopback), expected);
+    assert_eq!(guard(&config, bind), expected);
 }
 
 #[test]
 fn a_non_loopback_bind_without_an_allowlist_is_unprotected_and_warns() {
     let (logs, _guard) = Logs::capture();
 
-    let protection = protection(&HttpConfig::default(), false);
+    let guard = guard(&HttpConfig::default(), "0.0.0.0");
 
     assert_eq!(
-        (protection, logs.messages()),
-        (listed(&[], &[]), vec![UNPROTECTED_WARNING.to_owned()])
+        (guard, logs.messages()),
+        (None, vec![UNPROTECTED_WARNING.to_owned()])
     );
-}
-
-#[rstest]
-#[case::localhost("localhost", true)]
-#[case::localhost_uppercase("LOCALHOST", true)]
-#[case::ipv4("127.0.0.1", true)]
-#[case::ipv4_other_loopback("127.0.0.2", true)]
-#[case::ipv6("::1", true)]
-#[case::ipv6_bracketed("[::1]", true)]
-#[case::any("0.0.0.0", false)]
-#[case::name("example.com", false)]
-fn loopback_hosts_are_recognized(#[case] host: &str, #[case] expected: bool) {
-    assert_eq!(is_loopback_host(host), expected);
 }
 
 async fn listener() -> TcpListener {
@@ -338,4 +381,86 @@ async fn shutdown_ends_a_tool_call_in_flight() {
         call.await.unwrap(),
         Err(ClientError::Connect(_) | ClientError::Protocol(_))
     ));
+}
+
+#[tokio::test]
+async fn serve_http_waits_for_a_handler_that_ignores_cancellation() {
+    let (started, mut waiting) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(Notify::new());
+    let finished = Arc::new(AtomicBool::new(false));
+    let (tool_release, tool_finished) = (Arc::clone(&release), Arc::clone(&finished));
+    let stubborn = Tool::new("stubborn", move |_: Context, _: Numbers| {
+        let (started, release, finished) = (
+            started.clone(),
+            Arc::clone(&tool_release),
+            Arc::clone(&tool_finished),
+        );
+        async move {
+            started.send(()).unwrap();
+            release.notified().await;
+            finished.store(true, Ordering::SeqCst);
+        }
+    });
+    let listener = listener().await;
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(async move {
+        let shutdown = async move { drop(stopped.await) };
+        let mcp = server().tool(stubborn);
+        mcp.serve_http(listener, HttpConfig::default(), shutdown)
+            .await
+    });
+    let client = Client::connect(url.as_str()).await.unwrap();
+    let call = tokio::spawn(async move {
+        drop(client.call_tool("stubborn", json!({"a": 0, "b": 0})).await);
+        client.close().await
+    });
+
+    waiting.recv().await.unwrap();
+    stop.send(()).unwrap();
+    // The call's response ends at shutdown while the handler keeps running.
+    drop(call.await.unwrap());
+    release.notify_one();
+
+    assert!(serving.await.unwrap().is_ok());
+    assert!(finished.load(Ordering::SeqCst));
+}
+
+fn tagged() -> FastMCP {
+    server().tool(Tool::new("tag", |ctx: Context, _: Numbers| async move {
+        let headers = ctx.http_headers();
+        let tag = headers.and_then(|headers| headers.get("x-tag")?.to_str().ok());
+        tag.unwrap_or("none").to_owned()
+    }))
+}
+
+#[tokio::test]
+async fn a_handler_reads_the_http_headers() {
+    let service = tagged().http_service().unwrap();
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "tag", "arguments": {"a": 0, "b": 0}, "_meta": meta()},
+    });
+    let headers = [
+        ("mcp-protocol-version", "2026-07-28"),
+        ("mcp-method", "tools/call"),
+        ("mcp-name", "tag"),
+        ("x-tag", "blue"),
+    ];
+
+    let (_, body) = send(service, post("localhost", &body, &headers)).await;
+
+    assert!(body.contains(r#""text":"blue""#), "{body}");
+}
+
+#[tokio::test]
+async fn a_handler_has_no_http_headers_in_memory() {
+    let client = Client::connect(&tagged()).await.unwrap();
+
+    let result = client.call_tool("tag", json!({"a": 0, "b": 0})).await;
+    client.close().await.unwrap();
+
+    assert_eq!(result.unwrap().text(), Some("none"));
 }

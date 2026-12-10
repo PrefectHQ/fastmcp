@@ -25,8 +25,9 @@ A few other parts of the revision show up in this library:
   [Elicitation](elicitation.md) covers how a tool asks.
 - A client declares its capabilities with every request, and the server
   must not ask it for input it did not declare. When a tool asks a client
-  that did not declare elicitation, the call fails with a tool error that
-  names the missing capability.
+  that did not declare elicitation, the call fails with the JSON-RPC error
+  -32021, whose data names the missing capability in
+  `requiredCapabilities`.
 - List results and resource reads carry `ttlMs` and `cacheScope` hints,
   which `FastMCP::cache` sets; see
   [Running](running.md#caching-and-pagination).

@@ -1,8 +1,8 @@
 //! A client for MCP servers, which also tests a server in memory.
 //!
 //! [`Client::connect`] takes a target: a [`FastMCP`] server to connect to
-//! in memory, a `tokio::process::Command` to run over stdio, or, with the
-//! `http-client` feature, an `http(s)://` URL.
+//! in memory, a `tokio::process::Command` or `std::process::Command` to run
+//! over stdio, or, with the `http-client` feature, an `http(s)://` URL.
 
 mod handlers;
 #[cfg(feature = "http-client")]
@@ -20,6 +20,9 @@ use rmcp::{
     service::{ClientInitializeError, ClientLifecycleMode, RunningService, ServiceError},
     transport::IntoTransport,
 };
+use std::{process::Stdio, time::Duration};
+
+use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio::task::JoinHandle;
 
@@ -58,12 +61,40 @@ pub enum ClientError {
     /// A skill read from the server is not valid.
     #[error(transparent)]
     Skill(#[from] crate::skills::SkillError),
+    /// The server did not answer within the time
+    /// [`ClientBuilder::timeout`] or [`ClientBuilder::init_timeout`] set.
+    #[error("the server did not answer within {0:?}")]
+    Timeout(Duration),
 }
 
 /// What a target needs to open a connection.
 #[derive(Debug, Default)]
 pub struct ConnectOptions {
     handlers: Handlers,
+    stderr: Option<Stdio>,
+    timeout: Option<Duration>,
+}
+
+/// Waits for `call`, for at most `limit` when there is one.
+async fn within<T>(
+    limit: Option<Duration>,
+    call: impl Future<Output = Result<T, ClientError>>,
+) -> Result<T, ClientError> {
+    match limit {
+        Some(limit) => tokio::time::timeout(limit, call)
+            .await
+            .map_err(|_| ClientError::Timeout(limit))?,
+        None => call.await,
+    }
+}
+
+/// Connects with `connecting`, for at most `limit` when there is one.  It
+/// takes a boxed future so that one function serves every target type.
+pub(crate) async fn connect_within(
+    limit: Option<Duration>,
+    connecting: BoxFuture<'_, Result<Connection, ClientError>>,
+) -> Result<Connection, ClientError> {
+    within(limit, connecting).await
 }
 
 /// Something a [`Client`] can connect to.
@@ -86,6 +117,7 @@ pub struct Connection {
     server: Option<JoinHandle<Result<(), Error>>>,
     info: protocol::ServerPeerInfo,
     log_level: Option<protocol::LoggingLevel>,
+    timeout: Option<Duration>,
 }
 
 impl Connection {
@@ -122,11 +154,23 @@ impl Connection {
             server: None,
             info,
             log_level,
+            timeout: options.timeout,
         })
     }
 
     pub(crate) fn service(&self) -> &RunningService<rmcp::RoleClient, Handlers> {
         &self.service
+    }
+
+    /// Waits for the answer to a request, for at most the client's timeout.
+    /// rmcp's request futures are large, so the wait is boxed.
+    pub(crate) fn request<'a, T: 'a>(
+        &'a self,
+        call: impl Future<Output = Result<T, ServiceError>> + Send + 'a,
+    ) -> BoxFuture<'a, Result<T, ClientError>> {
+        Box::pin(within(self.timeout, async move {
+            call.await.map_err(service_error)
+        }))
     }
 
     /// The `_meta` that every request from this connection carries.
@@ -232,17 +276,20 @@ impl Client {
         self.connection.info.instructions.as_deref()
     }
 
+    /// The capabilities the server declared, such as whether it has tools
+    /// and which extensions it serves.
+    pub fn server_capabilities(&self) -> &protocol::ServerCapabilities {
+        &self.connection.info.capabilities
+    }
+
     /// Every tool the server lists, following cursors to the end.
     ///
     /// # Errors
     ///
     /// Returns the server's protocol error, or a connection error.
     pub async fn list_tools(&self) -> Result<Vec<protocol::Tool>, ClientError> {
-        self.connection()
-            .service()
-            .list_all_tools()
-            .await
-            .map_err(service_error)
+        let service = self.connection().service();
+        self.connection.request(service.list_all_tools()).await
     }
 
     /// Calls a tool with a JSON object of arguments, and returns its result.
@@ -279,11 +326,8 @@ impl Client {
         let mut params = CallToolRequestParams::new(name.to_owned())
             .with_arguments(serde_json::from_value(arguments)?);
         params.meta = self.connection.request_meta();
-        self.connection()
-            .service()
-            .call_tool(params)
-            .await
-            .map_err(service_error)
+        let service = self.connection().service();
+        self.connection.request(service.call_tool(params)).await
     }
 
     /// Every resource the server lists, following cursors to the end.
@@ -292,11 +336,8 @@ impl Client {
     ///
     /// Returns the server's protocol error, or a connection error.
     pub async fn list_resources(&self) -> Result<Vec<protocol::Resource>, ClientError> {
-        self.connection()
-            .service()
-            .list_all_resources()
-            .await
-            .map_err(service_error)
+        let service = self.connection().service();
+        self.connection.request(service.list_all_resources()).await
     }
 
     /// Every resource template the server lists, following cursors to the
@@ -308,11 +349,10 @@ impl Client {
     pub async fn list_resource_templates(
         &self,
     ) -> Result<Vec<protocol::ResourceTemplate>, ClientError> {
-        self.connection()
-            .service()
-            .list_all_resource_templates()
+        let service = self.connection().service();
+        self.connection
+            .request(service.list_all_resource_templates())
             .await
-            .map_err(service_error)
     }
 
     /// Reads a resource.
@@ -326,11 +366,8 @@ impl Client {
     ) -> Result<protocol::ReadResourceResult, ClientError> {
         let mut params = ReadResourceRequestParams::new(uri);
         params.meta = self.connection.request_meta();
-        self.connection()
-            .service()
-            .read_resource(params)
-            .await
-            .map_err(service_error)
+        let service = self.connection().service();
+        self.connection.request(service.read_resource(params)).await
     }
 
     /// Every prompt the server lists, following cursors to the end.
@@ -339,11 +376,8 @@ impl Client {
     ///
     /// Returns the server's protocol error, or a connection error.
     pub async fn list_prompts(&self) -> Result<Vec<protocol::Prompt>, ClientError> {
-        self.connection()
-            .service()
-            .list_all_prompts()
-            .await
-            .map_err(service_error)
+        let service = self.connection().service();
+        self.connection.request(service.list_all_prompts()).await
     }
 
     /// Gets a prompt with a JSON object of arguments.
@@ -360,11 +394,8 @@ impl Client {
         let mut params =
             GetPromptRequestParams::new(name).with_arguments(serde_json::from_value(arguments)?);
         params.meta = self.connection.request_meta();
-        self.connection()
-            .service()
-            .get_prompt(params)
-            .await
-            .map_err(service_error)
+        let service = self.connection().service();
+        self.connection.request(service.get_prompt(params)).await
     }
 
     /// Closes the connection.  For a server in memory or a child process,
@@ -412,8 +443,11 @@ mod tests {
     use serde_json::json;
     use tokio::sync::mpsc;
 
+    use std::time::Duration;
+
     use super::{
-        Client, ClientBuilder, ClientError, Connection, initialize_error, negotiated, service_error,
+        Client, ClientBuilder, ClientError, ConnectOptions, ConnectTarget, Connection,
+        initialize_error, negotiated, service_error,
     };
 
     /// A server written against rmcp directly, to drive the client through
@@ -486,8 +520,9 @@ mod tests {
                 let _ = service.waiting().await;
             }
         });
-        let options = super::ConnectOptions {
+        let options = ConnectOptions {
             handlers: builder.handlers,
+            ..ConnectOptions::default()
         };
         let client = Connection::over(client_io, options)
             .await
@@ -593,6 +628,91 @@ mod tests {
             matches!(initialize_error(error), ClientError::UnsupportedProtocol(_)),
             unsupported
         );
+    }
+
+    fn waiting_server() -> crate::FastMCP {
+        let wait = crate::tools::Tool::new(
+            "wait",
+            |ctx: crate::Context, _: serde_json::Map<String, serde_json::Value>| async move {
+                ctx.cancelled().await;
+            },
+        );
+        let quick = crate::tools::Tool::new(
+            "quick",
+            |_: crate::Context, _: serde_json::Map<String, serde_json::Value>| async { 1 },
+        );
+        crate::FastMCP::new("s").tool(wait).tool(quick)
+    }
+
+    #[rstest]
+    #[case::unanswered_within_the_timeout(
+        Some(Duration::from_millis(50)),
+        "wait",
+        "the server did not answer within 50ms"
+    )]
+    #[case::answered_within_the_timeout(Some(Duration::from_secs(600)), "quick", "1")]
+    #[case::no_timeout(None, "quick", "1")]
+    #[tokio::test]
+    async fn requests_fail_after_the_timeout(
+        #[case] limit: Option<Duration>,
+        #[case] tool: &str,
+        #[case] expected: &str,
+    ) {
+        let builder = limit.map_or_else(Client::builder, |limit| Client::builder().timeout(limit));
+        let client = builder.connect(&waiting_server()).await.unwrap();
+
+        let result = client.call_tool_raw(tool, json!({})).await;
+        client.close().await.unwrap();
+
+        let outcome = result.map_or_else(
+            |error| error.to_string(),
+            |r| r.content[0].as_text().unwrap().text.clone(),
+        );
+        assert_eq!(outcome, expected);
+    }
+
+    /// A target whose server never answers.
+    struct Silent;
+
+    impl ConnectTarget for Silent {
+        fn connect(
+            self,
+            _: ConnectOptions,
+        ) -> impl Future<Output = Result<Connection, ClientError>> + Send {
+            std::future::pending()
+        }
+    }
+
+    #[tokio::test]
+    async fn connecting_fails_after_the_init_timeout() {
+        let builder = Client::builder().init_timeout(Duration::from_millis(50));
+
+        let error = builder.connect(Silent).await.unwrap_err();
+
+        assert_eq!(error.to_string(), "the server did not answer within 50ms");
+    }
+
+    #[tokio::test]
+    async fn connecting_within_the_init_timeout_succeeds() {
+        let builder = Client::builder().init_timeout(Duration::from_secs(600));
+
+        let client = builder.connect(&waiting_server()).await.unwrap();
+
+        assert!(client.server_capabilities().tools.is_some());
+        client.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_command_that_cannot_start_is_a_spawn_error() {
+        let command = std::process::Command::new("/nonexistent/fastmcp-rs-server");
+
+        let error = Client::builder()
+            .stderr(std::process::Stdio::null())
+            .connect(command)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ClientError::Spawn(_)), "{error:?}");
     }
 
     #[test]

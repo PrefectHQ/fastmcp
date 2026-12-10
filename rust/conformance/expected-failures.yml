@@ -15,38 +15,21 @@
 # listed.
 
 server:
-  # A server must answer -32021 when a request needs a client capability
-  # that the client did not declare.  0.1.0 has no API that tells a handler
-  # which capabilities the client declared, and Context::elicit without the
-  # elicitation capability returns a tool error, not -32021, so the server
-  # has no test_missing_capability tool.
-  - server-stateless:sep-2575-server-rejects-undeclared-capability
-  # The same check over HTTP, which expects status 400 for -32021.  It needs
-  # the test_missing_capability tool, for the reason above.
-  - server-stateless:sep-2575-missing-capability-http-400
   # 0.1.0 has no completion API, so the server answers completion/complete
   # with method not found.
   - completion-complete
-  # 0.1.0 has no API that asks the client for a sampling result, so the
-  # server has no test_input_required_result_sampling tool.
+  # A tool can ask for a sampling result with InputRequired::new, but 0.1.0
+  # has no API that returns the client's answer to the handler on the
+  # retry, so the server has no test_input_required_result_sampling tool.
   - input-required-result-basic-sampling:sep-2322-sampling-incomplete
-  # 0.1.0 has no API that asks the client for its roots, so the server has
-  # no test_input_required_result_list_roots tool.
+  # A tool can ask for the client's roots with InputRequired::new, but 0.1.0
+  # has no API that returns the client's answer to the handler on the
+  # retry, so the server has no test_input_required_result_list_roots tool.
   - input-required-result-basic-list-roots:sep-2322-list-roots-incomplete
   # The scenario asks for an elicitation, a sampling result, and the roots
-  # in one round.  0.1.0 can ask only for elicitations.
+  # in one round.  0.1.0 returns only elicitation answers to a handler.
   - input-required-result-multiple-input-requests:sep-2322-multiple-inputs-incomplete
-  # The tool must ask only for inputs the client declared capabilities for,
-  # and the suite declares only sampling.  0.1.0 has neither sampling nor an
-  # API that tells a handler which capabilities the client declared.
-  - input-required-result-capability-check:sep-2322-respect-client-capabilities
   # The scenario asks for input from a prompt.  In 0.1.0 only tools can ask
   # for input, so the server has no test_input_required_result_prompt
   # prompt.
   - input-required-result-non-tool-request:sep-2322-non-tool-incomplete
-  # A SHOULD: the suite sends answers on the first call, with no
-  # requestState, alongside keys the tool never asked for, and expects the
-  # tool to complete.  fastmcp-rs accepts an answer only for a question it
-  # asked in an earlier round, as named in the sealed requestState, so it
-  # asks again.
-  - input-required-result-ignore-extra-params:sep-2322-ignore-unexpected-params

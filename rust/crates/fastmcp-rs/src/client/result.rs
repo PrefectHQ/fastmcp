@@ -15,12 +15,15 @@ impl ToolCallResult {
         Self { result }
     }
 
-    /// The result's `structuredContent`, decoded as `T`.
+    /// The result's `structuredContent`, decoded as `T`.  Missing structured
+    /// content decodes as JSON `null`, so `Option<T>` gives `None` and `()`
+    /// succeeds.
     ///
     /// # Errors
     ///
-    /// Returns [`ClientError::Decode`] when the structured content is missing
-    /// or does not decode as `T`.
+    /// Returns [`ClientError::Decode`] when the structured content does not
+    /// decode as `T`, including when it is missing and `T` does not accept
+    /// `null`.
     pub fn data<T: DeserializeOwned>(&self) -> Result<T, ClientError> {
         let value = self.result.structured_content.clone().unwrap_or_default();
         Ok(serde_json::from_value(value)?)

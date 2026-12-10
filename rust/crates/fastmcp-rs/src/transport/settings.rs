@@ -37,12 +37,28 @@ pub enum Transport {
     Http,
 }
 
+/// How the Host and Origin checks run when the configuration names a mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Protection {
+    /// Check every request.
+    On,
+    /// Check what a loopback bind or the allowlists call for, as with no
+    /// setting on a loopback bind.
+    Auto,
+    /// Check nothing.
+    Off,
+}
+
 /// Where and how to serve Streamable HTTP.
 ///
 /// The defaults are `127.0.0.1:8000` and the path `/mcp`.  Host and Origin
 /// checks are on for a loopback bind and off for any other bind unless an
 /// allowlist is given; [`host_origin_protection`](Self::host_origin_protection)
-/// turns them on or off explicitly.
+/// turns them on or off explicitly.  The checks follow the Python
+/// `FastMCP`'s rules: the loopback names `localhost`, `127.0.0.1`, and `::1`
+/// and the bind host are always allowed, the allowlists add to them, and a
+/// browser request from the server's own origin passes unless only origins
+/// are listed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpConfig {
     pub(crate) host: String,
@@ -50,7 +66,7 @@ pub struct HttpConfig {
     pub(crate) path: String,
     pub(crate) allowed_hosts: Option<Vec<String>>,
     pub(crate) allowed_origins: Option<Vec<String>>,
-    pub(crate) host_origin_protection: Option<bool>,
+    pub(crate) host_origin_protection: Option<Protection>,
 }
 
 impl Default for HttpConfig {
@@ -88,17 +104,22 @@ impl HttpConfig {
         self
     }
 
-    /// The values the `Host` header may have, as `host` or `host:port`.
-    /// Giving a list turns the Host and Origin checks on.
+    /// The hosts the `Host` header may name besides the loopback names and
+    /// the bind host.  A port in the header or the pattern is ignored, and
+    /// `*` matches any run of characters, so `*.example.com` allows every
+    /// subdomain and `*` allows any host.  Giving a list, even an empty
+    /// one, turns the Host and Origin checks on.
     #[must_use]
     pub fn allowed_hosts<S: Into<String>>(mut self, hosts: impl IntoIterator<Item = S>) -> Self {
         self.allowed_hosts = Some(hosts.into_iter().map(Into::into).collect());
         self
     }
 
-    /// The browser origins that may call the server, such as
-    /// `https://app.example.com:443` or `http://localhost:*`.  Giving a list
-    /// turns the Host and Origin checks on.
+    /// The browser origins that may call the server besides its own
+    /// origin, such as `https://app.example.com` or `http://localhost:*`.
+    /// A missing port means the scheme's default, and `*` matches any run
+    /// of characters.  Giving a list, even an empty one, turns the Origin
+    /// check on.
     #[must_use]
     pub fn allowed_origins<S: Into<String>>(
         mut self,
@@ -112,7 +133,11 @@ impl HttpConfig {
     /// and allowlists are.
     #[must_use]
     pub fn host_origin_protection(mut self, enabled: bool) -> Self {
-        self.host_origin_protection = Some(enabled);
+        self.host_origin_protection = Some(if enabled {
+            Protection::On
+        } else {
+            Protection::Off
+        });
         self
     }
 }
@@ -127,7 +152,7 @@ impl HttpConfig {
 /// | `FASTMCP_STREAMABLE_HTTP_PATH` | endpoint path | `/mcp` |
 /// | `FASTMCP_HTTP_ALLOWED_HOSTS` | JSON array of hosts | loopback names on a loopback bind |
 /// | `FASTMCP_HTTP_ALLOWED_ORIGINS` | JSON array of origins | loopback origins on a loopback bind |
-/// | `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true` or `false` | `true` on a loopback bind |
+/// | `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto` | `auto` on a loopback bind |
 ///
 /// An empty variable counts as unset.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -177,7 +202,7 @@ impl Settings {
         let origins = var("FASTMCP_HTTP_ALLOWED_ORIGINS");
         http.allowed_origins = list("FASTMCP_HTTP_ALLOWED_ORIGINS", origins)?;
         let protection = var("FASTMCP_HTTP_HOST_ORIGIN_PROTECTION");
-        http.host_origin_protection = protection.map(boolean).transpose()?;
+        http.host_origin_protection = protection.map(protection_mode).transpose()?;
         Ok(Self { transport, http })
     }
 }
@@ -229,14 +254,15 @@ fn list(
     }
 }
 
-fn boolean(value: String) -> Result<bool, SettingsError> {
+fn protection_mode(value: String) -> Result<Protection, SettingsError> {
     match value.to_ascii_lowercase().as_str() {
-        "true" => Ok(true),
-        "false" => Ok(false),
+        "true" => Ok(Protection::On),
+        "auto" => Ok(Protection::Auto),
+        "false" => Ok(Protection::Off),
         _ => Err(SettingsError {
             variable: "FASTMCP_HTTP_HOST_ORIGIN_PROTECTION",
             value,
-            expected: "it must be true or false",
+            expected: "it must be true, false, or auto",
         }),
     }
 }
@@ -245,7 +271,7 @@ fn boolean(value: String) -> Result<bool, SettingsError> {
 mod tests {
     use rstest::rstest;
 
-    use super::{HttpConfig, Settings, Transport};
+    use super::{HttpConfig, Protection, Settings, Transport};
 
     fn settings(vars: &[(&str, &str)]) -> Result<Settings, String> {
         Settings::from_lookup(|name| {
@@ -294,6 +320,14 @@ mod tests {
         &[("FASTMCP_HTTP_HOST_ORIGIN_PROTECTION", "FALSE")],
         stdio(HttpConfig::default().host_origin_protection(false)),
     )]
+    #[case::protection_auto(
+        &[("FASTMCP_HTTP_HOST_ORIGIN_PROTECTION", "auto")],
+        stdio(HttpConfig { host_origin_protection: Some(Protection::Auto), ..HttpConfig::default() }),
+    )]
+    #[case::empty_list(
+        &[("FASTMCP_HTTP_ALLOWED_HOSTS", "[]")],
+        stdio(HttpConfig::default().allowed_hosts(Vec::<String>::new())),
+    )]
     fn variables_set_the_settings(#[case] vars: &[(&str, &str)], #[case] expected: Settings) {
         assert_eq!(settings(vars), Ok(expected));
     }
@@ -324,8 +358,8 @@ mod tests {
         r#"FASTMCP_HTTP_ALLOWED_ORIGINS: FASTMCP_HTTP_ALLOWED_ORIGINS is "[1]", but it must be a JSON array of strings"#,
     )]
     #[case::protection(
-        ("FASTMCP_HTTP_HOST_ORIGIN_PROTECTION", "auto"),
-        r#"FASTMCP_HTTP_HOST_ORIGIN_PROTECTION: FASTMCP_HTTP_HOST_ORIGIN_PROTECTION is "auto", but it must be true or false"#,
+        ("FASTMCP_HTTP_HOST_ORIGIN_PROTECTION", "strict"),
+        r#"FASTMCP_HTTP_HOST_ORIGIN_PROTECTION: FASTMCP_HTTP_HOST_ORIGIN_PROTECTION is "strict", but it must be true, false, or auto"#,
     )]
     fn malformed_variables_are_errors(#[case] var: (&str, &str), #[case] expected: &str) {
         assert_eq!(settings(&[var]), Err(expected.to_owned()));

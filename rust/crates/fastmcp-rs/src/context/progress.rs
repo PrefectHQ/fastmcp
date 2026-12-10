@@ -54,8 +54,13 @@ mod tests {
             .unwrap();
 
         client.call_tool("working", json!({})).await.unwrap();
+        // Each notification reaches the callback on its own task, so the
+        // order they arrive in is not the order they were sent in.
         let mut received = Vec::new();
-        rx.recv_many(&mut received, 2).await;
+        while received.len() < 2 {
+            received.extend(rx.recv().await);
+        }
+        received.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         assert_eq!(received, [(1.0, Some(2.0)), (2.0, None)]);
         client.close().await.unwrap();

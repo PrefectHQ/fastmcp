@@ -23,6 +23,8 @@ request.
 | `ctx.insert(value)` and `ctx.get::<T>()` | Keep a value for the rest of the request. |
 | `ctx.state::<T>()` | Returns the server's state value of type `T`. |
 | `ctx.is_cancelled()` and `ctx.cancelled()` | Tell the handler that the client cancelled the request. |
+| `ctx.http_headers()` | Returns the HTTP headers of the request, when it came over HTTP. |
+| `ctx.client_capabilities()` | Returns the capabilities the client declared with the request. [Elicitation](elicitation.md) uses them. |
 | `ctx.elicit`, `ctx.set_request_state`, and `ctx.request_state` | Ask the user for input, and keep values between the rounds of that call. [Elicitation](elicitation.md) covers them. |
 
 ## Logging
@@ -67,15 +69,21 @@ each request: it sets the `io.modelcontextprotocol/logLevel` key in the
 request's `_meta`. A message below that level is dropped, and a client that
 sends no level receives nothing. The fastmcp-rs client asks for every level
 when you give it a log handler with `Client::builder().on_log(..)`, and for
-none otherwise. Notifications arrive on their own task, so the example
-reads them from a channel instead of checking right after the call.
+none otherwise. The client calls `on_log` and `on_progress` from a new task
+for each notification, so a callback can run after the call that caused it
+has returned, and two notifications can reach their callbacks in a
+different order from the one the server sent them in. The server sends
+them in order; rmcp's client hands each one to its own task. The examples
+read them from a channel instead of checking right after the call, and the
+progress example sorts what it receives.
 
 `ctx.log(level, message)` sends a message at any of the protocol's eight
 levels, including `notice`, `critical`, `alert`, and `emergency`, which have
-no method of their own. MCP 2026-07-28 deprecates logging (SEP-2577), and
-rmcp marks `fastmcp::protocol::LoggingLevel` as deprecated, so code that
-names the type needs `#[expect(deprecated, reason = "...")]`. The four
-methods by level do not name it.
+no method of their own. The level is a `fastmcp::LogLevel`, such as
+`LogLevel::Critical`; its variants are ordered from least to most severe.
+MCP 2026-07-28 deprecates logging (SEP-2577) and rmcp marks its own
+`fastmcp::protocol::LoggingLevel` as deprecated, so fastmcp has its own type
+and server code gets no deprecation warning.
 
 A message that cannot be sent, because the connection has closed, is
 logged with `tracing` on the server and does not fail the handler. The
@@ -118,8 +126,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     client.call_tool("sync_contacts", json!({})).await?;
 
+    // Each notification reaches the callback on its own task, so they can
+    // arrive in any order.  Progress only goes up, so sorting restores it.
     let mut received = Vec::new();
-    rx.recv_many(&mut received, 3).await;
+    while received.len() < 3 {
+        received.extend(rx.recv().await);
+    }
+    received.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(received, [(1.0, Some(3.0)), (2.0, Some(3.0)), (3.0, Some(3.0))]);
     client.close().await?;
     Ok(())
@@ -132,6 +145,13 @@ report progress without checking. The fastmcp-rs client sends a token with
 every request; `on_progress` decides only whether it does anything with the
 notifications. Progress is advisory: a notification that cannot be sent is
 logged with `tracing` and does not fail the handler.
+
+The server sends progress notifications in the order the handler reports
+them, but a client may see them in any order: the fastmcp-rs client, like
+any client built on rmcp, runs `on_progress` on a new task for each one,
+and some may arrive after the call has returned. Report the total done so
+far, not the amount done since the last report, so that a client can keep
+the highest value it has seen.
 
 ## Request ID
 
@@ -287,4 +307,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The server does not abort a handler when its request is cancelled; the
 handler decides when to stop. A handler that ignores cancellation runs to
-the end, and the server drops its result.
+the end, and the server drops its result. When an HTTP server shuts down,
+it cancels every request in flight and waits for each handler to finish,
+as [Running](running.md) describes.
+
+## HTTP headers
+
+`ctx.http_headers()` returns the headers of the HTTP request that carried
+the call, as an `http::HeaderMap`, so a handler can read a header that a
+proxy or the caller added, such as a tenant or trace ID. It returns `None`
+over stdio and in memory, and it needs the `http-server` feature, which is
+on by default:
+
+```rust
+use fastmcp::{Context, tool};
+
+/// Say which tenant the request is for.
+#[tool]
+async fn whoami(ctx: Context) -> String {
+    let tenant = ctx
+        .http_headers()
+        .and_then(|headers| headers.get("x-tenant")?.to_str().ok());
+    tenant.unwrap_or("no tenant").to_owned()
+}
+
+fn main() {
+    let _server = fastmcp::FastMCP::new("tenants").tools(fastmcp::tools![whoami]);
+}
+```

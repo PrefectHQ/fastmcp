@@ -14,10 +14,13 @@ use std::time::Duration;
 
 use fastmcp::{
     Context, Error, FastMCP, Json,
-    elicitation::Elicitation,
+    elicitation::{Elicitation, InputRequired},
     prompt, prompts,
     prompts::{Arguments, Message, Prompt, PromptError, PromptResult},
-    protocol::{CacheScope, ResourceContents, Role},
+    protocol::{
+        CacheScope, ElicitRequest, ElicitRequestParams, ElicitationSchema, InputRequest,
+        ResourceContents, Role,
+    },
     resource, resources, tool, tools,
     tools::{Audio, Content, Image, ToolError, ToolResult},
 };
@@ -187,6 +190,66 @@ fn test_input_required_result_multi_round(ctx: &Context) -> Result<String, ToolE
     ))
 }
 
+/// The sampling request the capability scenarios ask for.  MCP 2026-07-28
+/// deprecates sampling, and the scenarios test it.
+#[expect(deprecated, reason = "the capability scenarios test sampling")]
+fn greeting() -> InputRequest {
+    use fastmcp::protocol::{CreateMessageRequest, CreateMessageRequestParams, SamplingMessage};
+    let messages = vec![SamplingMessage::user_text("Generate a short greeting")];
+    let params = CreateMessageRequestParams::new(messages, 50);
+    InputRequest::CreateMessage(CreateMessageRequest::new(params))
+}
+
+/// Ends the round by asking the client for each request.
+fn ask(requests: impl IntoIterator<Item = (&'static str, InputRequest)>) -> ToolError {
+    let requests = requests
+        .into_iter()
+        .map(|(key, request)| (key.to_owned(), request));
+    ToolError::input_required(InputRequired::new(requests))
+}
+
+/// Requires the sampling client capability; used to verify
+/// `MissingRequiredClientCapabilityError` (-32021) (SEP-2575)
+#[tool]
+fn test_missing_capability(ctx: &Context) -> Result<&'static str, ToolError> {
+    if ctx.client_capabilities().sampling.is_some() {
+        return Ok("Client declared the sampling capability; tool executed.");
+    }
+    // fastmcp refuses to send this request to a client that did not
+    // declare sampling, with the error the scenario expects.
+    Err(ask([("greeting", greeting())]))
+}
+
+/// Asks only for the input the client declared capabilities for
+#[tool]
+fn test_input_required_result_capabilities(ctx: &Context) -> Result<&'static str, ToolError> {
+    if ctx.request_state::<bool>().is_some() {
+        return Ok("Capability-aware input requests fulfilled");
+    }
+    let capabilities = ctx.client_capabilities();
+    let mut requests = Vec::new();
+    if capabilities.elicitation.is_some() {
+        let schema = ElicitationSchema::from_type::<NameForm>()?;
+        let params = ElicitRequestParams::FormElicitationParams {
+            meta: None,
+            message: "What is your name?".to_owned(),
+            requested_schema: schema,
+        };
+        requests.push((
+            "user_name",
+            InputRequest::Elicitation(ElicitRequest::new(params)),
+        ));
+    }
+    if capabilities.sampling.is_some() {
+        requests.push(("greeting", greeting()));
+    }
+    if requests.is_empty() {
+        return Ok("No declared client capability supports an in-band input request");
+    }
+    ctx.set_request_state(&true)?;
+    Err(ask(requests))
+}
+
 /// A static text resource for testing
 #[resource("test://static-text", mime_type = "text/plain")]
 fn static_text() -> &'static str {
@@ -280,6 +343,8 @@ fn server() -> FastMCP {
             test_input_required_result_request_state,
             test_input_required_result_tampered_state,
             test_input_required_result_multi_round,
+            test_missing_capability,
+            test_input_required_result_capabilities,
         ])
         .resources(resources![static_text, static_binary, template_data])
         .prompts(prompts![
