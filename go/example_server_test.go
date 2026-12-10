@@ -132,6 +132,26 @@ func ExampleWithEnv() {
 	// Output: fastmcp: FASTMCP_TRANSPORT is "sse"; want "stdio", "http", or "streamable-http"
 }
 
+func ExampleWithPushTimeout() {
+	// A client that stops reading an event stream fails each push after
+	// 30 seconds, instead of holding the subscription's handler.
+	s := fastmcp.New("bookings", fastmcp.WithPushTimeout(30*time.Second))
+	fastmcp.AddTool(s, "book_room", bookRoom)
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		panic(err)
+	}
+	tools, err := c.ListTools(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(len(tools))
+	_ = c.Close()
+	// Output: 1
+}
+
 func ExampleWithCache() {
 	s := fastmcp.New("bookings", fastmcp.WithCache(5*time.Minute, "public"))
 	fastmcp.AddTool(s, "book_room", bookRoom)

@@ -34,12 +34,17 @@ serving, as it registered the capability before.
 
 ## The request path
 
-`New` installs exactly two go-sdk receiving middlewares, in this order:
+`New` installs exactly three go-sdk receiving middlewares, in this order:
 
 ```text
-running.track  ->  dispatch  ->  [middleware chain]  ->  route  ->  go-sdk handler
+push.Scope  ->  running.track  ->  dispatch  ->  [middleware chain]  ->  route  ->  go-sdk handler
 ```
 
+- `push.Scope` (`internal/push`) gives each call a pusher for the
+  notifications go-sdk has no API for, such as `notifications/events/*`,
+  and closes it when the call returns, before go-sdk writes the response.
+  The package comment describes the mechanism and the go-sdk behavior it
+  relies on.
 - `running.track` counts handlers so `Run` and `Shutdown` wait for them.
 - `dispatch` (`dispatch.go`) installs a request value in `ctx` for every
   method, so the context functions work in middleware, interceptors, and

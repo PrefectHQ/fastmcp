@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/prefectlabs/fastmcp-go/internal/push"
 )
 
 // A HandlerOption configures the handler [Server.Handler] returns. Pass
@@ -262,13 +264,15 @@ func (s *Server) endpoint(auth *authSetup) http.Handler {
 		s.logger().Warn("fastmcp: the request state secret is random for this process; " +
 			"set FASTMCP_REQUEST_STATE_KEY or use WithStateKey so that every replica can unseal request state")
 	}
-	h := mcp.NewStreamableHTTPHandler(
+	// push.Handler wraps each POST's response writer so that the request's
+	// handlers can push notifications go-sdk has no API for.
+	h := push.Handler(mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return s.mcp },
 		// The guard replaces the SDK's own loopback check, which refuses
 		// every Host that is not a loopback name and so would also refuse
 		// the hosts AllowedHosts lists.
 		&mcp.StreamableHTTPOptions{Stateless: true, PropagateRequestCancellation: true, DisableLocalhostProtection: true},
-	)
+	), s.pushTimeout())
 	if auth == nil {
 		return h
 	}

@@ -25,6 +25,7 @@ type serverConfig struct {
 	logger       *slog.Logger
 	env          func(string) string
 	auth         AuthProvider
+	pushTimeout  time.Duration
 	// setup runs, in order, on the new server once New has built it, for
 	// options that act on the server rather than configure it, such as
 	// WithExtension.

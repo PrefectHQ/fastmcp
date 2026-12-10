@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/prefectlabs/fastmcp-go/internal/must"
+	"github.com/prefectlabs/fastmcp-go/internal/push"
 	"github.com/prefectlabs/fastmcp-go/skills"
 )
 
@@ -174,8 +175,10 @@ func New(name string, opts ...ServerOption) *Server {
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: name, Version: cfg.version}, sdkOpts)
 	s.changes.listen(s.notifyListeners)
 	// One dispatcher, inside the count of running handlers, so the port
-	// owns the order of everything that runs around a request.
-	s.mcp.AddReceivingMiddleware(s.running.track, s.dispatch)
+	// owns the order of everything that runs around a request. push.Scope
+	// comes first, so that every layer can push on the request's stream
+	// and no push follows the response.
+	s.mcp.AddReceivingMiddleware(push.Scope, s.running.track, s.dispatch)
 	for _, setup := range cfg.setup {
 		setup(s)
 	}
@@ -222,27 +225,6 @@ func (s *Server) unregister(kind string, keys ...string) {
 func (s *Server) MCP() *mcp.Server {
 	s.markServing()
 	return s.mcp
-}
-
-// InMemory returns a transport that connects a client to this server
-// within the process. Each call of the transport's Connect method starts a
-// new session. Like [Server.Handler], it does not run the lifespans of the
-// server's extensions and providers; call [Server.Start] and
-// [Server.Shutdown] around it.
-func (s *Server) InMemory() mcp.Transport {
-	s.markServing()
-	return inMemory{s.mcp}
-}
-
-type inMemory struct{ server *mcp.Server }
-
-// Connect connects the server to one end of an in-memory pipe and returns
-// the other end. The session ends when the client closes its end, not when
-// ctx ends, because ctx only bounds connecting.
-func (t inMemory) Connect(ctx context.Context) (mcp.Connection, error) {
-	serverEnd, clientEnd := mcp.NewInMemoryTransports()
-	must.Value(t.server.Connect(context.WithoutCancel(ctx), serverEnd, nil))
-	return clientEnd.Connect(ctx)
 }
 
 // markServing records that requests may now reach the server, after which

@@ -213,6 +213,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   log records and progress somewhere of its choosing.
 - The context functions, such as `Headers` and `RequestID`, also work in
   custom methods and in `tools/call` interceptors.
+- `WithPushTimeout`, which bounds how long a notification pushed on a
+  request's own stream, such as an `events/stream` event, may wait for
+  the stream and take to write. The default is 10 seconds, and it never
+  extends an HTTP server's `WriteTimeout`.
 - Package skeletons for `auth`, `auth/ssrf`, `tasks`, `events`,
   `store/file`, and `store/encrypted`, and the nested modules `oauth`,
   `otel`, `openapi`, and `store/redis`, each released under its own
