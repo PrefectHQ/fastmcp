@@ -30,21 +30,31 @@ func (e *Error) Unwrap() error { return e.err }
 // resource-not-found error.
 var ErrNotFound = errors.New("not found")
 
-// errMasked is what a client sees in place of a handler error that
-// [WithMaskErrorDetails] hides.
-var errMasked = errors.New("internal error; the server logged the details")
-
 // visible returns the error a client may see for err. With masking off,
 // that is err. With masking on, it is the [*Error] that err wraps, so a
-// message added by wrapping it is hidden too, or else errMasked; the server
-// logs err in that case so the details are not lost.
-func (s *Server) visible(err error) error {
-	if !s.cfg.maskErrors {
+// message added by wrapping it is hidden too, or else a message that names
+// only the call; the server logs err in that case so the details are not
+// lost.
+func (r *request) visible(err error) error {
+	if !r.server.cfg.maskErrors {
 		return err
 	}
 	if shown, ok := errors.AsType[*Error](err); ok {
 		return shown
 	}
-	s.logger().Error("handler error hidden from the client", "error", err)
-	return errMasked
+	r.server.logger().Error("handler error hidden from the client",
+		"method", r.call.Method, "name", r.call.Name, "error", err)
+	return maskedError(r.call)
+}
+
+// maskedError returns the message Python FastMCP sends in place of a hidden
+// error, which names the call and nothing else.
+func maskedError(b binding) error {
+	switch b.Method {
+	case "resources/read":
+		return fmt.Errorf("Error reading resource '%s'", b.Name)
+	case "prompts/get":
+		return fmt.Errorf("Error rendering prompt '%s'", b.Name)
+	}
+	return fmt.Errorf("Error calling tool '%s'", b.Name)
 }

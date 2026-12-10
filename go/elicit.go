@@ -35,6 +35,9 @@ func (e Elicited[T]) Accepted() bool { return e.Action == "accept" }
 // and Elicit returns the answer. Values stored with [SetState] carry over
 // to that run.
 //
+// When the client did not declare the elicitation capability, the call
+// fails with the protocol's missing-capability error, as with [NeedInput].
+//
 // Elicit returns an [*Error] when the client accepts with a form that does
 // not match T's schema. Defaults from `default` tags fill in missing
 // fields.

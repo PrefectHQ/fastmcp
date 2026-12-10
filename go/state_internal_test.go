@@ -90,7 +90,7 @@ func TestUnsealRejects(t *testing.T) {
 			t.Parallel()
 			token := tc.token(tc.sealer)
 
-			_, _, err := notes.begin(t.Context(), &mcp.CallToolRequest{}, tc.call, nil, token)
+			_, _, err := begin(t.Context(), notes, &mcp.CallToolRequest{}, tc.call, nil, token)
 
 			rpcErr, ok := err.(*jsonrpc.Error) //nolint:errorlint // begin returns the error unwrapped
 			if !ok || rpcErr.Code != jsonrpc.CodeInvalidParams || rpcErr.Message != "Invalid or expired requestState" {
@@ -134,7 +134,7 @@ func TestUnsealAccepts(t *testing.T) {
 			unsealer := New("notes", WithStateKey(testSecret))
 			token := tc.sealer.seal(tc.sealed, nil, nil)
 
-			_, _, err := unsealer.begin(t.Context(), &mcp.CallToolRequest{}, tc.unsealed, nil, token)
+			_, _, err := begin(t.Context(), unsealer, &mcp.CallToolRequest{}, tc.unsealed, nil, token)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -159,7 +159,7 @@ func TestSealCarriesAnswersAndValues(t *testing.T) {
 	answers := mcp.InputResponseMap{"confirm": &mcp.ElicitResult{Action: "accept", Content: map[string]any{"yes": true}}}
 	values := map[string]json.RawMessage{"step": json.RawMessage(`2`)}
 
-	_, r, err := s.begin(t.Context(), &mcp.CallToolRequest{}, call, nil, s.seal(call, answers, values))
+	_, r, err := begin(t.Context(), s, &mcp.CallToolRequest{}, call, nil, s.seal(call, answers, values))
 	if err != nil {
 		t.Fatal(err)
 	}

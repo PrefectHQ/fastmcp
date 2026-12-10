@@ -181,7 +181,22 @@ func TestResourceErrors(t *testing.T) {
 		"plain, masked": {
 			opts: []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
 			err:  errors.New("disk on fire"), wantCode: jsonrpc.CodeInternalError,
-			wantMessage: "internal error; the server logged the details",
+			wantMessage: "Error reading resource 'fail://x'",
+		},
+		"wrapped JSON-RPC error, masked": {
+			opts:     []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
+			err:      fmt.Errorf("upstream: %w", &jsonrpc.Error{Code: -32001, Message: "password is hunter2"}),
+			wantCode: jsonrpc.CodeInternalError, wantMessage: "Error reading resource 'fail://x'",
+		},
+		"JSON-RPC error marked visible, masked": {
+			opts:     []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
+			err:      fastmcp.Errorf("upstream: %w", &jsonrpc.Error{Code: -32001, Message: "busy"}),
+			wantCode: -32001, wantMessage: "upstream: busy",
+		},
+		"JSON-RPC error, masked": {
+			opts:     []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
+			err:      &jsonrpc.Error{Code: -32001, Message: "custom"},
+			wantCode: -32001, wantMessage: "custom",
 		},
 		"fastmcp error, masked": {
 			opts: []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},

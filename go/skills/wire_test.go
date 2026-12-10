@@ -43,6 +43,19 @@ func TestFileURIQuotesAsPython(t *testing.T) {
 	}
 }
 
+func TestResultsDecode(t *testing.T) {
+	t.Parallel()
+	var list skills.ListResult
+	var get skills.GetResult
+
+	listErr := json.Unmarshal([]byte(`{"ttlMs":5,"cacheScope":"public","skills":[],"nextCursor":"c","resultType":"complete"}`), &list)
+	getErr := json.Unmarshal([]byte(`{"ttlMs":0,"cacheScope":"private","skill":{"uri":"u"},"resultType":"complete"}`), &get)
+
+	if listErr != nil || getErr != nil || list.TTLMs != 5 || list.NextCursor != "c" || get.Skill.URI != "u" {
+		t.Fatalf("got %+v %v, %+v %v", list, listErr, get, getErr)
+	}
+}
+
 func TestWireShapes(t *testing.T) {
 	t.Parallel()
 	entry := skills.Entry{
@@ -56,13 +69,21 @@ func TestWireShapes(t *testing.T) {
 	}{
 		"list params": {skills.ListParams{}, `{}`},
 		"get params":  {skills.GetParams{URI: "skill://review/SKILL.md"}, `{"uri":"skill://review/SKILL.md"}`},
+		"list result pointer": {
+			&skills.ListResult{Cacheable: mcp.Cacheable{CacheScope: "public"}},
+			`{"ttlMs":0,"cacheScope":"public","skills":[],"resultType":"complete"}`,
+		},
 		"list result": {
 			skills.ListResult{Cacheable: mcp.Cacheable{TTLMs: 5, CacheScope: "public"}, Skills: []skills.Entry{entry}},
-			`{"ttlMs":5,"cacheScope":"public","skills":[{"uri":"skill://review/SKILL.md","frontmatter":{"name":"review"},"resources":[{"uri":"skill://review/SKILL.md","digest":"sha256:00","size":3}]}]}`,
+			`{"ttlMs":5,"cacheScope":"public","skills":[{"uri":"skill://review/SKILL.md","frontmatter":{"name":"review"},"resources":[{"uri":"skill://review/SKILL.md","digest":"sha256:00","size":3}]}],"resultType":"complete"}`,
+		},
+		"empty list result": {
+			skills.ListResult{},
+			`{"ttlMs":0,"cacheScope":"private","skills":[],"resultType":"complete"}`,
 		},
 		"get result": {
 			skills.GetResult{Skill: entry},
-			`{"ttlMs":0,"cacheScope":"","skill":{"uri":"skill://review/SKILL.md","frontmatter":{"name":"review"},"resources":[{"uri":"skill://review/SKILL.md","digest":"sha256:00","size":3}]}}`,
+			`{"ttlMs":0,"cacheScope":"private","skill":{"uri":"skill://review/SKILL.md","frontmatter":{"name":"review"},"resources":[{"uri":"skill://review/SKILL.md","digest":"sha256:00","size":3}]},"resultType":"complete"}`,
 		},
 	}
 	for name, tc := range cases {

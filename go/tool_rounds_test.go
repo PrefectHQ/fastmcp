@@ -73,7 +73,10 @@ func TestAskingForInputEndsTheRound(t *testing.T) {
 			t.Parallel()
 			s := fastmcp.New("rounds")
 			fastmcp.AddTool(s, "ask", askOnce(tt.ask))
-			manual := &mcp.ClientOptions{MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true}}
+			manual := &mcp.ClientOptions{
+				MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+				Capabilities:   &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}},
+			}
 			cs := connectWith(t, s, manual)
 
 			res := callTool(t, cs, "ask", map[string]any{"a": 1})

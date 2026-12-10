@@ -36,15 +36,15 @@ func TestFields(t *testing.T) {
 	}
 
 	want := []strargs.Field{
-		{Name: "topic", Description: "What to review", Required: true},
-		{Name: "depth", Description: "1 to 3"},
-		{Name: "tone"},
-		{Name: "since"},
-		{Name: "Until", Required: true},
-		{Name: "labels"},
-		{Name: "note"},
-		{Name: "Count"},
-		{Name: "page", Description: "Page number"},
+		{Name: "topic", Description: "What to review", Required: true, Index: []int{0}},
+		{Name: "depth", Description: "1 to 3", Index: []int{1}},
+		{Name: "tone", Index: []int{2}},
+		{Name: "since", Index: []int{3}},
+		{Name: "Until", Required: true, Index: []int{4}},
+		{Name: "labels", Index: []int{5}},
+		{Name: "note", Index: []int{6}},
+		{Name: "Count", Index: []int{7}},
+		{Name: "page", Description: "Page number", Index: []int{10, 0}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)

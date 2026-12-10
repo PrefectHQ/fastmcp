@@ -3,6 +3,7 @@ package fastmcp_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"testing"
@@ -63,7 +64,7 @@ func TestHandlerErrorsAreToolErrors(t *testing.T) {
 		want string
 	}{
 		{"plain error, unmasked", unmasked, "plain", "disk on fire"},
-		{"plain error, masked", masked, "plain", "internal error; the server logged the details"},
+		{"plain error, masked", masked, "plain", "Error calling tool 'fail'"},
 		{"fastmcp error, unmasked", unmasked, "shown", "query must not be empty"},
 		{"fastmcp error, masked", masked, "shown", "query must not be empty"},
 		{"wrapped fastmcp error, masked", masked, "wrapped", "shown inside"},
@@ -79,7 +80,7 @@ func TestHandlerErrorsAreToolErrors(t *testing.T) {
 	}
 }
 
-func TestJSONRPCErrorIsAProtocolError(t *testing.T) {
+func TestJSONRPCErrorReturnedDirectlyIsAProtocolError(t *testing.T) {
 	t.Parallel()
 	s := newFailServer(fastmcp.WithMaskErrorDetails())
 	fastmcp.AddTool(s, "rpc", func(context.Context, struct{}) (string, error) {
@@ -91,6 +92,66 @@ func TestJSONRPCErrorIsAProtocolError(t *testing.T) {
 
 	rpcErr, ok := errors.AsType[*jsonrpc.Error](err)
 	if !ok || rpcErr.Code != 4242 || rpcErr.Message != "the author's message" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// errUpstream is what the go-sdk client returns when another MCP server
+// answers with an error.
+var errUpstream = &jsonrpc.Error{Code: -32603, Message: `pq: password authentication failed for user "admin"`}
+
+func TestWrappedJSONRPCErrorIsAToolError(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		opts []fastmcp.ServerOption
+		err  error
+		want string
+	}{
+		{
+			"masked",
+			[]fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
+			fmt.Errorf("listing users: %w", errUpstream), "Error calling tool 'rpc'",
+		},
+		{
+			"marked visible, masked",
+			[]fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
+			fastmcp.Errorf("listing users: %w", &jsonrpc.Error{Code: -32603, Message: "busy"}), "listing users: busy",
+		},
+		{
+			"unmasked", nil,
+			fmt.Errorf("listing users: %w", errUpstream), `listing users: pq: password authentication failed for user "admin"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := newFailServer(tt.opts...)
+			fastmcp.AddTool(s, "rpc", func(context.Context, struct{}) (string, error) { return "", tt.err })
+			cs := connect(t, s)
+
+			res := callTool(t, cs, "rpc", nil)
+
+			if got := errorText(t, res); got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWrappedMissingCapabilityErrorIsAProtocolError(t *testing.T) {
+	t.Parallel()
+	s := newFailServer(fastmcp.WithMaskErrorDetails())
+	missing := &jsonrpc.Error{Code: mcp.CodeMissingRequiredClientCapabilities, Message: "sampling required"}
+	fastmcp.AddTool(s, "rpc", func(context.Context, struct{}) (string, error) {
+		return "", fmt.Errorf("upstream: %w", missing)
+	})
+	cs := connect(t, s)
+
+	_, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "rpc"})
+
+	rpcErr, ok := errors.AsType[*jsonrpc.Error](err)
+	if !ok || rpcErr.Code != mcp.CodeMissingRequiredClientCapabilities {
 		t.Fatalf("got %v", err)
 	}
 }

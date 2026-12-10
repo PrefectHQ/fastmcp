@@ -27,7 +27,8 @@ const MIMETypeApp = "text/html;profile=mcp-app"
 // A handler error that wraps [ErrNotFound] answers the read with the
 // protocol's resource-not-found error. Any other error is a JSON-RPC
 // error, whose message [WithMaskErrorDetails] hides unless the error wraps
-// an [*Error].
+// an [*Error]. A panic in fn is such an error too, and the server logs it
+// with its stack.
 func AddResource[Out any](s *Server, uri string,
 	fn func(context.Context) (Out, error), opts ...ResourceOption,
 ) {
@@ -108,11 +109,17 @@ func readResource[Out any](ctx context.Context, s *Server, req *mcp.ReadResource
 ) (*mcp.ReadResourceResult, error) {
 	uri := req.Params.URI
 	b := binding{Method: "resources/read", Name: uri}
-	ctx, r, err := s.begin(ctx, req, b, req.Params.InputResponses, req.Params.RequestState)
+	ctx, r, err := begin(ctx, s, req, b, req.Params.InputResponses, req.Params.RequestState)
 	if err != nil {
 		return nil, err
 	}
-	out, err := fn(ctx)
+	res, err := protect(r, func() (*mcp.ReadResourceResult, error) {
+		out, fnErr := fn(ctx)
+		if fnErr != nil {
+			return nil, fnErr
+		}
+		return convert(out, uri, mimeType)
+	})
 	// ErrNotFound is checked before finish, because masking would hide it.
 	if errors.Is(err, ErrNotFound) {
 		return nil, mcp.ResourceNotFoundError(uri)
@@ -121,12 +128,8 @@ func readResource[Out any](ctx context.Context, s *Server, req *mcp.ReadResource
 	if err != nil {
 		return nil, err
 	}
-	if requests != nil {
+	if state != "" {
 		return &mcp.ReadResourceResult{InputRequests: requests, RequestState: state}, nil
-	}
-	res, err := convert(out, uri, mimeType)
-	if err != nil {
-		return nil, s.visible(err)
 	}
 	return res, nil
 }

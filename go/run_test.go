@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -302,6 +303,50 @@ func TestRunReportsShutdownTimeout(t *testing.T) {
 	}
 	if err := <-called; err == nil {
 		t.Fatal("the blocked call succeeded after shutdown")
+	}
+}
+
+func TestRunWaitsForHandlersThatIgnoreTheirContext(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	logs := newLogRecorder()
+	s := fastmcp.New("web", withTestStateKey(), logs.logger())
+	started, release := make(chan struct{}), make(chan struct{})
+	var finished atomic.Bool
+	fastmcp.AddTool(s, "stuck", func(context.Context, struct{}) (string, error) {
+		close(started)
+		<-release
+		finished.Store(true)
+		return "", nil
+	})
+	ln := listen(t)
+	done := runInBackground(ctx, s, fastmcp.WithListener(ln), fastmcp.ShutdownTimeout(time.Nanosecond))
+	cs := connectHTTP(t, logs.servingURL(t, done))
+	go func() { _, _ = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "stuck"}) }()
+	<-started
+
+	cancel()
+	logs.waitFor(t, done, "fastmcp: waiting for handlers to return")
+	close(release)
+
+	if err := <-done; !errors.Is(err, context.DeadlineExceeded) || !finished.Load() {
+		t.Fatalf("Run returned %v; handler finished: %v", err, finished.Load())
+	}
+}
+
+// waitFor reads records until one has the message msg. It fails the test
+// if Run returns first.
+func (h logRecorder) waitFor(t *testing.T, done <-chan error, msg string) {
+	t.Helper()
+	for {
+		select {
+		case r := <-h.records:
+			if r.Message == msg {
+				return
+			}
+		case err := <-done:
+			t.Fatalf("Run returned %v before logging %q", err, msg)
+		}
 	}
 }
 

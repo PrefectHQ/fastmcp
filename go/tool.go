@@ -3,7 +3,6 @@ package fastmcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 
@@ -38,8 +37,10 @@ import (
 //
 // An error from fn is a tool error (isError) whose text is the error's
 // message, unless the server masks it (see [WithMaskErrorDetails]). An
-// error that wraps a *jsonrpc.Error is sent as that JSON-RPC error. An
-// error from [NeedInput], or a [*ToolResult] with InputRequests set, asks
+// error that is a *jsonrpc.Error, not one that wraps it, is sent as that
+// JSON-RPC error; a wrapped one, such as an upstream server's error, is a
+// tool error that masking hides. A panic in fn is a tool error too, and the
+// server logs it with its stack. An error from [NeedInput], or a [*ToolResult] with InputRequests set, asks
 // the client for input.
 //
 // AddTool panics when a schema cannot be built from In or Out, when the
@@ -162,14 +163,16 @@ func (t *toolCall[In, Out]) handle(ctx context.Context, req *mcp.CallToolRequest
 		return errorResult(err), nil
 	}
 	b := binding{Method: "tools/call", Name: t.name, Args: args}
-	ctx, r, err := t.server.begin(ctx, req, b, req.Params.InputResponses, req.Params.RequestState)
+	ctx, r, err := begin(ctx, t.server, req, b, req.Params.InputResponses, req.Params.RequestState)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := t.run(ctx, args)
+	res, err := protect(r, func() (*ToolResult, error) { return t.run(ctx, args) })
 	requests, state, err := r.finish(err)
-	if rpcErr, ok := errors.AsType[*jsonrpc.Error](err); ok {
+	// finish returns a *jsonrpc.Error only when it must reach the client as
+	// a protocol error; anything else is a tool error.
+	if rpcErr, ok := err.(*jsonrpc.Error); ok { //nolint:errorlint // see above
 		return nil, rpcErr
 	}
 	if err != nil {

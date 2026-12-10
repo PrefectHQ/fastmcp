@@ -13,12 +13,14 @@ import (
 	"iter"
 	"maps"
 	"net/http"
+	"os"
 	"os/exec"
 	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
+	"github.com/prefectlabs/fastmcp-go/skills"
 )
 
 // protocolVersion is the one MCP protocol version this client speaks.
@@ -61,7 +63,9 @@ func WithLogging(h func(context.Context, *mcp.LoggingMessageRequest)) Option {
 }
 
 // Connect connects to the server at target and negotiates protocol version
-// 2026-07-28. ctx bounds connecting only; the connection lasts until
+// 2026-07-28. The client declares the io.modelcontextprotocol/skills
+// extension, elicitation when [WithElicitation] is given, and any
+// capabilities an option sets in [mcp.ClientOptions].Capabilities. ctx bounds connecting only; the connection lasts until
 // [Client.Close].
 //
 // When the server negotiates any other version, Connect closes the
@@ -71,9 +75,7 @@ func Connect(ctx context.Context, target mcp.Transport, opts ...Option) (*Client
 	for _, opt := range opts {
 		opt(&o)
 	}
-	// Without an explicit value the SDK advertises roots, which this client
-	// does not serve.
-	o.Capabilities = &mcp.ClientCapabilities{}
+	o.Capabilities = capabilities(o.Capabilities)
 
 	sdk := mcp.NewClient(&mcp.Implementation{Name: "fastmcp-go", Version: fastmcp.Version()}, &o)
 	addSkillMethods(sdk)
@@ -95,6 +97,22 @@ func Connect(ctx context.Context, target mcp.Transport, opts ...Option) (*Client
 		return nil, errors.Join(err, cs.Close())
 	}
 	return &Client{session: cs}, nil
+}
+
+// capabilities returns the capabilities the client declares: those an
+// option set, or none, plus the skills extension, whose methods every
+// Client can call. The SDK adds elicitation itself when there is a handler
+// for it. It copies caps, so the caller's value is not changed.
+func capabilities(caps *mcp.ClientCapabilities) *mcp.ClientCapabilities {
+	// Without an explicit value the SDK advertises roots, which this client
+	// does not serve.
+	declared := &mcp.ClientCapabilities{}
+	if caps != nil {
+		*declared = *caps
+	}
+	declared.Extensions = maps.Clone(declared.Extensions)
+	declared.AddExtension(skills.ExtensionID, nil)
+	return declared
 }
 
 // requestLogs adds the lowest log level to every message the client sends,
@@ -159,11 +177,16 @@ func WithHTTPClient(c *http.Client) HTTPOption {
 }
 
 // Command returns a transport that starts the named program and speaks to
-// it over its standard input and output. Closing the client stops the
-// program.
+// it over its standard input and output. The program's standard error goes
+// to this process's standard error, so a server that fails on start can
+// say why. Closing the client stops the program.
+//
+// The program inherits this process's environment and working directory.
 func Command(name string, args ...string) mcp.Transport {
 	// The program outlives Connect's context, so it gets none.
-	return &mcp.CommandTransport{Command: exec.Command(name, args...)} //nolint:gosec,noctx // G204: the caller chooses the program; see above
+	cmd := exec.Command(name, args...) //nolint:gosec,noctx // G204: the caller chooses the program; see above
+	cmd.Stderr = os.Stderr
+	return &mcp.CommandTransport{Command: cmd}
 }
 
 // Close ends the connection.

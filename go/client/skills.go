@@ -85,8 +85,9 @@ func (c *Client) GetSkill(ctx context.Context, uri string) (skills.Entry, error)
 // ReadSkill reads every file of the skill whose SKILL.md is at uri and
 // returns the skill. It fails when the entry from skills/get is for
 // another URI or lists more than 512 files or 16 MiB, before it reads any
-// file, and when a file does not have the size and SHA-256 digest the
-// entry promised.
+// file; as soon as a file it reads is larger than the entry promised; and
+// when a file does not have the size and SHA-256 digest the entry
+// promised.
 func (c *Client) ReadSkill(ctx context.Context, uri string) (*skills.Skill, error) {
 	entry, err := c.GetSkill(ctx, uri)
 	if err != nil {
@@ -95,15 +96,11 @@ func (c *Client) ReadSkill(ctx context.Context, uri string) (*skills.Skill, erro
 	if entry.URI != uri {
 		return nil, fmt.Errorf("skills/get for %q returned the skill at %q", uri, entry.URI)
 	}
-	var total int64
-	for _, r := range entry.Resources {
-		// A negative size is refused by skills.FromEntry; here it must
-		// not hide the size of another file.
-		total += max(r.Size, 0)
+	if len(entry.Resources) > maxSkillFiles {
+		return nil, fmt.Errorf("skill %q lists %d files; a skill may have at most %d", uri, len(entry.Resources), maxSkillFiles)
 	}
-	if len(entry.Resources) > maxSkillFiles || total > maxSkillBytes {
-		return nil, fmt.Errorf("skill %q lists %d files and %d bytes; a skill may have at most %d files and %d bytes",
-			uri, len(entry.Resources), total, maxSkillFiles, maxSkillBytes)
+	if !withinSkillBytes(entry.Resources) {
+		return nil, fmt.Errorf("skill %q lists more than %d bytes; a skill may have at most %d", uri, maxSkillBytes, maxSkillBytes)
 	}
 	files := make(map[string][]byte, len(entry.Resources))
 	for _, r := range entry.Resources {
@@ -111,9 +108,32 @@ func (c *Client) ReadSkill(ctx context.Context, uri string) (*skills.Skill, erro
 		if err != nil {
 			return nil, err
 		}
+		// Checked as each file arrives, so a server that sends more than
+		// its entry promised gets no further reads.
+		if int64(len(content)) > r.Size {
+			return nil, fmt.Errorf("skill file %q is %d bytes; its entry lists %d", r.URI, len(content), r.Size)
+		}
 		files[r.URI] = content
 	}
 	return skills.FromEntry(entry, files)
+}
+
+// withinSkillBytes reports whether the sizes resources list add up to at
+// most maxSkillBytes. It compares each size with what is left of the limit
+// rather than summing, because a sum of sizes near math.MaxInt64 would
+// wrap around.
+func withinSkillBytes(resources []skills.Resource) bool {
+	left := int64(maxSkillBytes)
+	for _, r := range resources {
+		// A negative size is refused by skills.FromEntry; here it must
+		// not make room for another file.
+		size := max(r.Size, 0)
+		if size > left {
+			return false
+		}
+		left -= size
+	}
+	return true
 }
 
 // readSkillFile returns the bytes of the skill file at uri, which the

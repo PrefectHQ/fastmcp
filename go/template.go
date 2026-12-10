@@ -1,9 +1,11 @@
 package fastmcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,17 +19,28 @@ import (
 // AddResourceTemplate registers a family of resources whose URIs match
 // uriTemplate. The template may use two kinds of variable: {name} matches
 // one path segment, and {name*} matches one or more segments, including the
-// slashes between them. Each variable binds to the field of Params whose
-// json name it is, and its value is percent-decoded before fn sees it.
+// slashes between them. A name may have letters, digits, underscores, and
+// hyphens. Each variable binds to the field of Params whose json name it
+// is, and its value is percent-decoded before fn sees it. As in Python
+// FastMCP, the query and fragment of a URI are not part of the match unless
+// the template writes a literal "?" or "#".
 //
-// A variable whose value contains a ".." segment that climbs above its
-// start, starts with "/" or "\", names a drive such as "C:", or contains a
-// NUL byte is refused, and the client gets the resource-not-found error.
-// [ExemptParams] turns that check off for the named variables.
+// A read goes to the fixed resource registered at its URI, if there is one,
+// and otherwise to the first template, in the order they were registered,
+// that matches it and whose values pass the traversal check below.
+//
+// A value that contains a ".." segment that climbs above its start, starts
+// with "/" or "\", names a drive such as "C:", or contains a NUL byte is
+// refused, and so is a field that decodes from JSON, such as a []string,
+// when any string inside it would be refused. A refused value makes the
+// template not match, and when no other template does, the client gets the
+// resource-not-found error. [ExemptParams] turns that check off for the
+// named variables.
 //
 // Clients list the template exactly as it is written here. A template
 // registered under a template string that is already registered replaces
-// the earlier one, and the server logs a warning.
+// the earlier one, keeping its place in the order, and the server logs a
+// warning.
 //
 // AddResourceTemplate panics when the template uses any other RFC 6570
 // expression, such as {+name} or {?a,b}, names a variable twice, has a
@@ -59,42 +72,121 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 		URITemplate: tmpl.sdkForm,
 		Meta:        cfg.wireMeta(),
 	}
-	s.register("resource template", uriTemplate)
-	// Recorded before the SDK can list the template, so that no list shows
-	// its {+name} form.
-	if tmpl.sdkForm != uriTemplate {
-		s.mu.Lock()
-		s.advertised[tmpl.sdkForm] = advertisedTemplate{registered, uriTemplate}
-		s.mu.Unlock()
+	route := &templateRoute{
+		authored: uriTemplate,
+		mimeType: mimeType,
+		read: func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, bool, error) {
+			values, ok := tmpl.match(req.Params.URI)
+			if !ok {
+				return nil, false, nil
+			}
+			params, err := strargs.Decode[Params](values)
+			if err != nil {
+				return nil, true, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+			}
+			if tmpl.unsafeFields(reflect.ValueOf(params)) {
+				return nil, false, nil
+			}
+			res, err := readResource(ctx, s, req, mimeType, convert, func(ctx context.Context) (Out, error) {
+				return fn(ctx, params)
+			})
+			return res, true, err
+		},
 	}
-	s.mcp.AddResourceTemplate(registered, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		uri := req.Params.URI
-		values, ok := tmpl.match(uri)
-		if !ok {
-			return nil, mcp.ResourceNotFoundError(uri)
-		}
-		params, err := strargs.Decode[Params](values)
-		if err != nil {
-			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
-		}
-		return readResource(ctx, s, req, mimeType, convert, func(ctx context.Context) (Out, error) {
-			return fn(ctx, params)
-		})
+	s.register("resource template", uriTemplate)
+	s.mu.Lock()
+	s.addRoute(route)
+	// Recorded before the SDK can list the template, so that no list shows
+	// its SDK form.
+	if tmpl.sdkForm != uriTemplate {
+		s.advertised[tmpl.sdkForm] = advertisedTemplate{registered, uriTemplate}
+	}
+	s.mu.Unlock()
+	// The SDK lists the template, but routeTemplates reads it. The SDK
+	// calls this handler only for a URI that its own matcher accepts and
+	// every template refused.
+	s.mcp.AddResourceTemplate(registered, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return nil, mcp.ResourceNotFoundError(req.Params.URI)
 	})
 }
 
-// advertisedTemplate is a template registered with the SDK in its {+name}
-// form, and the {name*} form its author wrote.
+// A templateRoute reads the resources of one template.
+type templateRoute struct {
+	authored string
+	mimeType string
+	// read reads the resource at the request's URI, and reports false when
+	// the template does not match it or refuses its values.
+	read func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, bool, error)
+}
+
+// addRoute appends route, or replaces the route of the same template in
+// place. The caller holds s.mu.
+func (s *Server) addRoute(route *templateRoute) {
+	i := slices.IndexFunc(s.routes, func(r *templateRoute) bool { return r.authored == route.authored })
+	if i < 0 {
+		s.routes = append(s.routes, route)
+		return
+	}
+	s.routes[i] = route
+}
+
+// routeTemplates sends each resources/read for a URI that no fixed resource
+// has to the first template that matches it, in registration order. The
+// SDK's own matcher is not used, because it tries templates in sorted
+// order, stops at the first it matches, and refuses a {name} value with a
+// query, a fragment, or a character outside RFC 3986's unreserved set.
+func (s *Server) routeTemplates(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		read, ok := req.(*mcp.ReadResourceRequest)
+		if method != "resources/read" || !ok || read.Params == nil {
+			return next(ctx, method, req)
+		}
+		uri := read.Params.URI
+		s.mu.Lock()
+		fixed := s.registered[componentKey{"resource", uri}]
+		routes := slices.Clone(s.routes)
+		s.mu.Unlock()
+		for _, route := range routes {
+			if fixed {
+				break
+			}
+			if res, matched, err := route.read(ctx, read); matched {
+				return s.completeRead(res, err, uri, route.mimeType)
+			}
+		}
+		return next(ctx, method, req)
+	}
+}
+
+// completeRead does to a template's result what the SDK does to the result
+// of a handler it calls: it refuses a missing result, applies the cache
+// settings, and fills in each content block's URI and MIME type.
+func (s *Server) completeRead(res *mcp.ReadResourceResult, err error, uri, mimeType string) (mcp.Result, error) {
+	if err != nil {
+		return nil, err
+	}
+	if res == nil || res.Contents == nil && res.RequestState == "" {
+		return nil, fmt.Errorf("reading resource %s: read handler returned nil information", uri)
+	}
+	res.Cacheable = s.resolveCacheable(res.Cacheable)
+	for _, c := range res.Contents {
+		c.URI = cmp.Or(c.URI, uri)
+		c.MIMEType = cmp.Or(c.MIMEType, mimeType)
+	}
+	return res, nil
+}
+
+// advertisedTemplate is a template registered with the SDK under a form the
+// SDK accepts, and the form its author wrote.
 type advertisedTemplate struct {
 	registered *mcp.ResourceTemplate
 	authored   string
 }
 
-// advertiseTemplates makes resources/templates/list show each {name*}
-// template as its author wrote it, in place of the {+name} form the SDK
-// matches with. It compares pointers as well as forms, because the SDK
-// lists the value it was given, and a template registered through MCP
-// under the same form replaces ours.
+// advertiseTemplates makes resources/templates/list show each template as
+// its author wrote it, in place of the form the SDK accepted. It compares
+// pointers as well as forms, because the SDK lists the value it was given,
+// and a template registered through MCP under the same form replaces ours.
 func (s *Server) advertiseTemplates(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		res, err := next(ctx, method, req)
@@ -115,16 +207,19 @@ func (s *Server) advertiseTemplates(next mcp.MethodHandler) mcp.MethodHandler {
 
 // uriTemplate is a parsed resource template.
 type uriTemplate struct {
-	// sdkForm is the template registered with the SDK, with each {name*}
-	// written as {+name} so that the SDK's matcher lets slashes through.
+	// sdkForm is the template registered with the SDK, which lists it. The
+	// SDK refuses a hyphen in a variable name, so each one is written
+	// %2D, which RFC 6570 allows.
 	sdkForm string
 	// pattern extracts the raw values, one group per variable in order.
 	// The SDK's own matcher is not used for this because it loses
 	// variables.
 	pattern *regexp.Regexp
 	vars    []string
-	// screened lists the variables the traversal screen checks.
-	screened []string
+	// screened lists the variables the traversal screen checks, and
+	// screenedFields the index of each one's field in Params.
+	screened       []string
+	screenedFields [][]int
 	// hasQuery and hasFragment record a literal "?" or "#" in the
 	// template, which makes the query or fragment part of the match.
 	hasQuery, hasFragment bool
@@ -132,7 +227,7 @@ type uriTemplate struct {
 
 var (
 	templateExpr = regexp.MustCompile(`\{([^{}]*)\}`)
-	templateVar  = regexp.MustCompile(`^([A-Za-z0-9_]+)(\*?)$`)
+	templateVar  = regexp.MustCompile(`^([A-Za-z0-9_-]+)(\*?)$`)
 )
 
 func parseTemplate(raw string) (*uriTemplate, error) {
@@ -156,11 +251,10 @@ func parseTemplate(raw string) (*uriTemplate, error) {
 		t.vars = append(t.vars, name)
 		if wildcard {
 			pattern.WriteString("(.+)")
-			sdkForm.WriteString("{+" + name + "}")
 		} else {
 			pattern.WriteString("([^/]+)")
-			sdkForm.WriteString("{" + name + "}")
 		}
+		sdkForm.WriteString("{" + strings.ReplaceAll(name, "-", "%2D") + m[2] + "}")
 		last = loc[1]
 	}
 	if err := t.addLiteral(raw[last:], &pattern, &sdkForm); err != nil {
@@ -202,6 +296,11 @@ func (t *uriTemplate) bind(fields []strargs.Field, exempt []string) error {
 		}
 	}
 	t.screened = slices.DeleteFunc(slices.Clone(t.vars), func(v string) bool { return slices.Contains(exempt, v) })
+	for _, f := range fields {
+		if slices.Contains(t.screened, f.Name) {
+			t.screenedFields = append(t.screenedFields, f.Index)
+		}
+	}
 	return nil
 }
 
@@ -234,6 +333,47 @@ func (t *uriTemplate) match(uri string) (map[string]string, bool) {
 
 // unquote decodes each %XX escape and leaves a "%" that does not start one
 // as it is, as Python's urllib.parse.unquote does.
+// unsafeFields reports whether a screened field of params, the decoded
+// Params value, holds a string that fails the traversal screen. Screening
+// the raw value is not enough, because a field that decodes from JSON can
+// spell ".." as ["..",".."] or "\u002e\u002e".
+func (t *uriTemplate) unsafeFields(params reflect.Value) bool {
+	return slices.ContainsFunc(t.screenedFields, func(index []int) bool {
+		return unsafeValue(params.FieldByIndex(index))
+	})
+}
+
+// unsafeValue reports whether any string in v, including the keys of a
+// map, fails the traversal screen.
+func unsafeValue(v reflect.Value) bool {
+	//nolint:exhaustive // no other kind holds a string
+	switch v.Kind() {
+	case reflect.String:
+		return unsafePath(v.String())
+	case reflect.Pointer, reflect.Interface:
+		return !v.IsNil() && unsafeValue(v.Elem())
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if unsafeValue(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Map:
+		for key, value := range v.Seq2() {
+			if unsafeValue(key) || unsafeValue(value) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if unsafeValue(v.Field(i)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func unquote(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {

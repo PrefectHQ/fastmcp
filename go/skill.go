@@ -31,20 +31,26 @@ import (
 // first call of Handler, Run, InMemory, or MCP, because the SDK reads the
 // capabilities that AddSkill changes without a lock.
 func (s *Server) AddSkill(skill *skills.Skill) {
+	name := skill.Name()
+	// The check and the change to the capabilities happen under one lock,
+	// which markServing also takes, so serving cannot start between them.
+	s.mu.Lock()
 	if s.serving.Load() {
+		s.mu.Unlock()
 		panic("fastmcp: AddSkill after the server started serving")
 	}
-	name := skill.Name()
-	s.register("skill", name)
-
-	s.mu.Lock()
+	s.caps.AddExtension(skills.ExtensionID, nil)
 	old := s.skills[name]
 	s.skills[name] = skill
 	s.mu.Unlock()
+
+	s.register("skill", name)
 	// The replacement may have fewer files, and a file it drops must not
-	// stay readable.
+	// stay readable. Its own files are not duplicates of the old ones.
 	if old != nil {
-		s.mcp.RemoveResources(resourceURIs(old)...)
+		uris := resourceURIs(old)
+		s.unregister("resource", uris...)
+		s.mcp.RemoveResources(uris...)
 	}
 
 	description, _ := skill.Entry().Frontmatter["description"].(string)
@@ -58,6 +64,7 @@ func (s *Server) AddSkill(skill *skills.Skill) {
 			r.Description = description
 		}
 		text := strings.HasPrefix(r.MIMEType, "text/") && utf8.Valid(content)
+		s.register("resource", r.URI)
 		s.mcp.AddResource(r, fixedContents(r, content, text))
 	}
 	manifest := &mcp.Resource{
@@ -66,9 +73,9 @@ func (s *Server) AddSkill(skill *skills.Skill) {
 		Description: "File listing for " + name,
 		MIMEType:    "application/json",
 	}
+	s.register("resource", manifest.URI)
 	s.mcp.AddResource(manifest, fixedContents(manifest, skill.Manifest(), true))
 
-	s.caps.AddExtension(skills.ExtensionID, nil)
 	must.OK(mcp.AddReceivingCustomMethod(s.mcp, "skills/list", s.listSkills))
 	must.OK(mcp.AddReceivingCustomMethod(s.mcp, "skills/get", s.getSkill))
 }
@@ -156,13 +163,15 @@ func (s *Server) getSkill(_ context.Context, _ *mcp.ServerSession, params *skill
 // cacheable returns the cache fields of a skills result. The SDK fills
 // them for its own methods only, so this applies [WithCache] and the
 // protocol's default scope the same way.
-func (s *Server) cacheable() mcp.Cacheable {
-	var c mcp.Cacheable
+func (s *Server) cacheable() mcp.Cacheable { return s.resolveCacheable(mcp.Cacheable{}) }
+
+// resolveCacheable returns the cache fields the SDK would send in place of
+// c: those of [WithCache] when it was given, and the protocol's default
+// scope when none is set.
+func (s *Server) resolveCacheable(c mcp.Cacheable) mcp.Cacheable {
 	if s.cfg.cache != nil {
 		c = *s.cfg.cache
 	}
-	if c.CacheScope == "" {
-		c.CacheScope = "public"
-	}
+	c.CacheScope = cmp.Or(c.CacheScope, "public")
 	return c
 }

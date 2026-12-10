@@ -14,7 +14,7 @@ import (
 // session behind it.
 func handBuiltContext(t *testing.T, req *mcp.CallToolRequest) context.Context {
 	t.Helper()
-	ctx, _, err := New("s").begin(t.Context(), req, binding{Method: "tools/call", Name: "t"}, req.Params.InputResponses, "")
+	ctx, _, err := begin(t.Context(), New("s"), req, binding{Method: "tools/call", Name: "t"}, req.Params.InputResponses, "")
 	if err != nil {
 		t.Fatal(err)
 	}

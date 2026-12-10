@@ -16,6 +16,7 @@ import (
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
 	"github.com/prefectlabs/fastmcp-go/client"
+	"github.com/prefectlabs/fastmcp-go/skills"
 )
 
 // transports connect a client to an SDK server, each over a different
@@ -141,13 +142,23 @@ func TestSessionIsTheConnectedSession(t *testing.T) {
 
 func capabilityTool(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	caps := req.ClientCapabilities()
-	roots := caps.RootsV2 != nil //nolint:staticcheck // SA1019: the SDK advertises roots unless told not to
-	text := "roots=" + strconv.FormatBool(roots) + " elicitation=" + strconv.FormatBool(caps.Elicitation != nil)
+	roots := caps.RootsV2 != nil     //nolint:staticcheck // SA1019: the SDK advertises roots unless told not to
+	sampling := caps.Sampling != nil //nolint:staticcheck // SA1019: a caller may still declare sampling
+	text := "roots=" + strconv.FormatBool(roots) + " elicitation=" + strconv.FormatBool(caps.Elicitation != nil) +
+		" sampling=" + strconv.FormatBool(sampling) + " skills=" + strconv.FormatBool(caps.Extensions[skills.ExtensionID] != nil)
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 }
 
 func acceptYes(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 	return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"yes": true}}, nil
+}
+
+// callerCaps are capabilities a caller declares itself. Connect must not
+// change them.
+var callerCaps = &mcp.ClientCapabilities{Sampling: &mcp.SamplingCapabilities{}} //nolint:staticcheck // SA1019: a caller may still declare sampling
+
+func withCapabilities(caps *mcp.ClientCapabilities) client.Option {
+	return func(o *mcp.ClientOptions) { o.Capabilities = caps }
 }
 
 func TestClientAdvertisesOnlyTheCapabilitiesItHandles(t *testing.T) {
@@ -157,8 +168,9 @@ func TestClientAdvertisesOnlyTheCapabilitiesItHandles(t *testing.T) {
 		opts []client.Option
 		want string
 	}{
-		{"none", nil, "roots=false elicitation=false"},
-		{"elicitation", []client.Option{client.WithElicitation(acceptYes)}, "roots=false elicitation=true"},
+		{"none", nil, "roots=false elicitation=false sampling=false skills=true"},
+		{"elicitation", []client.Option{client.WithElicitation(acceptYes)}, "roots=false elicitation=true sampling=false skills=true"},
+		{"caller's capabilities", []client.Option{withCapabilities(callerCaps)}, "roots=false elicitation=false sampling=true skills=true"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,8 +180,8 @@ func TestClientAdvertisesOnlyTheCapabilitiesItHandles(t *testing.T) {
 			c := connect(t, s, tc.opts...)
 
 			got, err := client.CallToolAs[string](t.Context(), c, "caps", nil)
-			if err != nil || got != tc.want {
-				t.Fatalf("got %q, %v", got, err)
+			if err != nil || got != tc.want || callerCaps.Extensions != nil {
+				t.Fatalf("got %q, %v; caller's capabilities %+v", got, err, callerCaps)
 			}
 		})
 	}

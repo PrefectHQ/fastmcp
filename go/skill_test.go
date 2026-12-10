@@ -309,3 +309,16 @@ func TestDuplicateSkillReplacesTheFirstAndWarns(t *testing.T) {
 		t.Fatalf("warnings %q", w)
 	}
 }
+
+func TestResourceAtASkillFileURIWarns(t *testing.T) {
+	t.Parallel()
+	logs := newLogRecorder()
+	s := fastmcp.New("skills", logs.logger())
+	s.AddSkill(newSkill(t, "notes", nil))
+
+	fastmcp.AddResource(s, "skill://notes/SKILL.md", returns("replaced", nil))
+
+	if w := logs.replaced(); !slices.Equal(w, []string{"resource skill://notes/SKILL.md"}) {
+		t.Fatalf("warnings %q", w)
+	}
+}

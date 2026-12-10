@@ -13,10 +13,5 @@ import (
 // ends. It fails the test when the connection fails.
 func Connect(tb testing.TB, s *fastmcp.Server, opts ...client.Option) *client.Client {
 	tb.Helper()
-	c, err := client.Connect(tb.Context(), s.InMemory(), opts...)
-	if err != nil {
-		tb.Fatalf("fastmcptest: connecting to the server: %v", err)
-	}
-	tb.Cleanup(func() { _ = c.Close() })
-	return c
+	return connectTo(tb, s.InMemory(), opts)
 }

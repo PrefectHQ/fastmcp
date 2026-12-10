@@ -34,14 +34,19 @@ func templateServer(opts ...fastmcp.ResourceOption) *fastmcp.Server {
 func TestTemplateReadsDecodedValues(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct{ uri, want string }{
-		"one segment":             {"note://7", "note 7"},
-		"escaped slash in {id}":   {"note://a%2Fb", "note a/b"},
-		"dots inside a segment":   {"note://v1..v2", "note v1..v2"},
-		"query is ignored":        {"files://a/b?x=1", "file a/b"},
-		"fragment is ignored":     {"files://a/b#top", "file a/b"},
-		"wildcard spans segments": {"files://a/b/c.txt", "file a/b/c.txt"},
-		"wildcard climbs back":    {"files://a/../b", "file a/../b"},
-		"escaped percent":         {"note://100%25", "note 100%"},
+		"one segment":                 {"note://7", "note 7"},
+		"escaped slash in {id}":       {"note://a%2Fb", "note a/b"},
+		"dots inside a segment":       {"note://v1..v2", "note v1..v2"},
+		"query is ignored":            {"files://a/b?x=1", "file a/b"},
+		"fragment is ignored":         {"files://a/b#top", "file a/b"},
+		"query is ignored in {id}":    {"note://a?x=1", "note a"},
+		"fragment is ignored in {id}": {"note://a#top", "note a"},
+		"non-ASCII in {id}":           {"note://café", "note café"},
+		"non-ASCII in {path*}":        {"files://a/café", "file a/café"},
+		"space in {path*}":            {"files://a b", "file a b"},
+		"wildcard spans segments":     {"files://a/b/c.txt", "file a/b/c.txt"},
+		"wildcard climbs back":        {"files://a/../b", "file a/../b"},
+		"escaped percent":             {"note://100%25", "note 100%"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
