@@ -11,6 +11,8 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"github.com/prefectlabs/fastmcp-go/internal/push"
 )
 
 // A RunOption configures [Server.Run].
@@ -160,7 +162,8 @@ func listenerHost(ln net.Listener) string {
 }
 
 func (s *Server) runStdio(ctx context.Context, cfg runConfig) error {
-	err := s.MCP().Run(ctx, newStdioCalls().transport(cfg.reader, cfg.writer))
+	transport, lines := newStdioCalls().transport(cfg.reader, cfg.writer, s.pushTimeout())
+	err := s.MCP().Run(push.WithLineWriter(ctx, lines), transport)
 	// The context never ends, so the wait returns only once the handlers
 	// have, and never fails.
 	_ = s.waitForHandlers(context.WithoutCancel(ctx))

@@ -26,6 +26,7 @@ configure the rest:
 | `WithCache` | The cache lifetime and scope that results advertise. |
 | `WithStateKey`, `WithStateTTL` | How request state is sealed; see [Request state](#request-state). |
 | `WithEnv` | The function the server reads environment variables with. The default is `os.Getenv`. |
+| `WithPushTimeout` | How long a notification pushed on a request's stream, such as an event stream's, may take before it fails. The default is 10 seconds. |
 
 Register tools, resources, and prompts on the server after `New`. Putting
 that in one function, often called `newServer`, lets `main` serve the

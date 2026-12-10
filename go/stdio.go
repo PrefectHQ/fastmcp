@@ -6,9 +6,12 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/prefectlabs/fastmcp-go/internal/push"
 )
 
 // stdioCalls holds back the end of standard input until the server has
@@ -40,9 +43,11 @@ func newStdioCalls() *stdioCalls {
 }
 
 // transport returns the SDK transport for r and w, with the end of r held
-// back as described on stdioCalls.
-func (c *stdioCalls) transport(r io.ReadCloser, w io.WriteCloser) *mcp.IOTransport {
-	return &mcp.IOTransport{Reader: &stdioReader{r: r, calls: c}, Writer: stdioWriter{w, c}}
+// back as described on stdioCalls, and the writer under it, which pushes
+// from the connection's requests write through.
+func (c *stdioCalls) transport(r io.ReadCloser, w io.WriteCloser, pushTimeout time.Duration) (*mcp.IOTransport, *push.LineWriter) {
+	lines := push.NewLineWriter(w, pushTimeout)
+	return &mcp.IOTransport{Reader: &stdioReader{r: r, calls: c}, Writer: stdioWriter{lines, c}}, lines
 }
 
 // read records a message read from the client: a call is pending until its
@@ -165,7 +170,7 @@ func (r *stdioReader) Close() error {
 }
 
 type stdioWriter struct {
-	w     io.WriteCloser
+	w     *push.LineWriter
 	calls *stdioCalls
 }
 
