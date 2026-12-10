@@ -364,6 +364,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastmcp-rs-renamed"
+version = "0.1.0"
+dependencies = [
+ "fastmcp-rs",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "fastmcp-rs-testserver"
 version = "0.1.0"
 dependencies = [
