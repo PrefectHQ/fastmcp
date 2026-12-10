@@ -12,6 +12,11 @@ interop/skills_python_test.go runs this script with `uv run --script`:
     skills_python.py serve
         Serves two skills over stdio, one skill per skills/list page.
 
+    skills_python.py list <command> [args...]
+        Starts the Go server with the command, lists its skills with
+        Python's client, which follows every page, and prints their URIs
+        in JSON.
+
     skills_python.py read <uri> <extension|manifest> <command> [args...]
         Starts the Go server with the command, reads the skill at uri with
         Python's client, and prints each file's bytes as base64 in JSON.
@@ -49,11 +54,20 @@ def serve() -> None:
     mcp.run(show_banner=False)
 
 
-async def read(uri: str, mode: str, command: str, args: list[str]) -> None:
+def go_server(command: str, args: list[str]) -> StdioTransport:
     # The Go test binary serves its skills when this variable is set.
-    transport = StdioTransport(command=command, args=args, env={"FASTMCP_INTEROP_SERVE": "1"})
+    return StdioTransport(command=command, args=args, env={"FASTMCP_INTEROP_SERVE": "1"})
+
+
+async def list_uris(command: str, args: list[str]) -> None:
+    async with Client(go_server(command, args), extensions=[SkillsClientExtension()]) as client:
+        entries = await client.list_skills()
+    print(json.dumps([entry.uri for entry in entries]), flush=True)
+
+
+async def read(uri: str, mode: str, command: str, args: list[str]) -> None:
     extensions = [SkillsClientExtension()] if mode == "extension" else []
-    async with Client(transport, extensions=extensions) as client:
+    async with Client(go_server(command, args), extensions=extensions) as client:
         skill = await client.read_skill(uri)
     print(json.dumps({path: base64.b64encode(data).decode() for path, data in skill.files.items()}), flush=True)
 
@@ -61,5 +75,7 @@ async def read(uri: str, mode: str, command: str, args: list[str]) -> None:
 if __name__ == "__main__":
     if sys.argv[1] == "serve":
         serve()
+    elif sys.argv[1] == "list":
+        asyncio.run(list_uris(sys.argv[2], sys.argv[3:]))
     else:
         asyncio.run(read(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]))

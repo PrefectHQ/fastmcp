@@ -26,14 +26,20 @@ type Resource struct {
 	Size   int64  `json:"size"`
 }
 
-// ListParams are the parameters of skills/list.
-type ListParams struct{ mcp.ParamsBase }
+// ListParams are the parameters of skills/list. Cursor is empty for the
+// first page, and the NextCursor of the previous page after that.
+type ListParams struct {
+	mcp.ParamsBase
+	Cursor string `json:"cursor,omitempty"`
+}
 
-// ListResult is the result of skills/list.
+// ListResult is one page of the result of skills/list. NextCursor is empty
+// on the last page.
 type ListResult struct {
 	mcp.ResultBase
 	mcp.Cacheable
-	Skills []Entry `json:"skills"`
+	Skills     []Entry `json:"skills"`
+	NextCursor string  `json:"nextCursor,omitempty"`
 }
 
 // GetParams are the parameters of skills/get.

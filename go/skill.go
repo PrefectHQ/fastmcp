@@ -3,6 +3,7 @@ package fastmcp
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"mime"
 	"path"
 	"slices"
@@ -111,16 +112,32 @@ func fixedContents(r *mcp.Resource, content []byte, text bool) mcp.ResourceHandl
 	}
 }
 
-// listSkills answers skills/list with every served skill, in URI order.
-func (s *Server) listSkills(context.Context, *mcp.ServerSession, *skills.ListParams) (*skills.ListResult, error) {
+// listSkills answers skills/list with one page of the served skills, in
+// URI order, at most the server's page size. The cursor is the last URI of
+// the previous page, base64-encoded so clients treat it as opaque, as the
+// SDK's cursors for tools are. Paging by URI rather than by position means
+// a skill added between two pages does not shift the next page.
+func (s *Server) listSkills(_ context.Context, _ *mcp.ServerSession, params *skills.ListParams) (*skills.ListResult, error) {
+	after, err := base64.RawURLEncoding.DecodeString(params.Cursor)
+	if err != nil {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "invalid skills/list cursor"}
+	}
 	s.mu.Lock()
 	entries := make([]skills.Entry, 0, len(s.skills))
 	for _, skill := range s.skills {
-		entries = append(entries, skill.Entry())
+		if entry := skill.Entry(); entry.URI > string(after) {
+			entries = append(entries, entry)
+		}
 	}
 	s.mu.Unlock()
 	slices.SortFunc(entries, func(a, b skills.Entry) int { return cmp.Compare(a.URI, b.URI) })
-	return &skills.ListResult{Cacheable: s.cacheable(), Skills: entries}, nil
+
+	res := &skills.ListResult{Cacheable: s.cacheable(), Skills: entries}
+	if size := cmp.Or(s.cfg.pageSize, mcp.DefaultPageSize); len(entries) > size {
+		res.Skills = entries[:size]
+		res.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(entries[size-1].URI))
+	}
+	return res, nil
 }
 
 // getSkill answers skills/get with the skill whose SKILL.md is at the

@@ -5,6 +5,10 @@ version: "2"
 run:
   # Lint test files too, so the test rules below apply.
   tests: true
+  # The interop tests build only with this tag, so without it nothing
+  # would lint them.
+  build-tags:
+    - interop
 
 linters:
   # The standard set is errcheck, govet, ineffassign, staticcheck, and

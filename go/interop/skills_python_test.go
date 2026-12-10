@@ -114,30 +114,49 @@ func TestGoClientReadsPythonSkills(t *testing.T) {
 	}
 }
 
-func TestPythonClientReadsGoSkills(t *testing.T) {
-	t.Parallel()
+// python runs the Python peer with args followed by the path of this test
+// binary, which the peer starts as the Go server, and decodes the JSON it
+// prints into out.
+func python(t *testing.T, out any, args ...string) {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// G204: every argument is a constant of this test or the path of its
+	// own binary.
+	cmd := exec.CommandContext(timeout(t), "uv", uvArgs(append(args, self)...)...) //nolint:gosec // see above
+	cmd.Stderr = t.Output()
+	stdout, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(stdout, out); err != nil {
+		t.Fatalf("%v in %q", err, stdout)
+	}
+}
+
+func TestPythonClientListsGoSkillsAcrossPages(t *testing.T) {
+	t.Parallel()
+	var got []string
+	python(t, &got, "list")
+
+	if want := []string{"skill://checkout/SKILL.md", "skill://review/SKILL.md"}; !slices.Equal(got, want) {
+		t.Fatalf("listed %q, want %q", got, want)
+	}
+}
+
+func TestPythonClientReadsGoSkills(t *testing.T) {
+	t.Parallel()
 	// extension reads the skill through skills/get; manifest reads the
 	// _manifest resource, as Python does for a server without the
 	// extension.
 	for _, mode := range []string{"extension", "manifest"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			cmd := exec.CommandContext(timeout(t), "uv", uvArgs("read", "skill://review/SKILL.md", mode, self)...)
-			cmd.Stderr = t.Output()
-
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatal(err)
-			}
-
 			var got map[string]string
-			if err := json.Unmarshal(out, &got); err != nil {
-				t.Fatalf("%v in %q", err, out)
-			}
+			python(t, &got, "read", "skill://review/SKILL.md", mode)
+
 			if want := encoded(files); !maps.Equal(got, want) {
 				t.Fatalf("read %q, want %q", got, want)
 			}

@@ -41,16 +41,33 @@ func (c *Client) requireSkills() error {
 	return nil
 }
 
-// ListSkills returns the entry of every skill the server serves.
+// ListSkills returns the entry of every skill the server serves, following
+// skills/list from page to page until the server sends no next cursor. It
+// fails when the server sends the same cursor twice.
 func (c *Client) ListSkills(ctx context.Context) ([]skills.Entry, error) {
 	if err := c.requireSkills(); err != nil {
 		return nil, err
 	}
-	res, err := mcp.CallCustomMethod[*skills.ListParams, *skills.ListResult](ctx, c.session, "skills/list", &skills.ListParams{})
-	if err != nil {
-		return nil, err
+	var entries []skills.Entry
+	params := &skills.ListParams{}
+	// A server that sends a cursor twice would page forever, so a repeat
+	// is an error, as it is in Python FastMCP's client.
+	seen := map[string]bool{}
+	for {
+		res, err := mcp.CallCustomMethod[*skills.ListParams, *skills.ListResult](ctx, c.session, "skills/list", params)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, res.Skills...)
+		if res.NextCursor == "" {
+			return entries, nil
+		}
+		if seen[res.NextCursor] {
+			return nil, fmt.Errorf("skills/list sent the cursor %q twice", res.NextCursor)
+		}
+		seen[res.NextCursor] = true
+		params = &skills.ListParams{Cursor: res.NextCursor}
 	}
-	return res.Skills, nil
 }
 
 // GetSkill returns the entry of the skill whose SKILL.md is at uri.

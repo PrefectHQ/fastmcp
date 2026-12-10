@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,6 +94,53 @@ func TestListAndGetSkillReturnTheEntries(t *testing.T) {
 	want := entryJSON(t, skill.Entry())
 	if len(list) != 1 || entryJSON(t, list[0]) != want || entryJSON(t, got) != want {
 		t.Fatalf("list %v, get %v, want %s", list, got, want)
+	}
+}
+
+func TestListSkillsFollowsEveryPage(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills", fastmcp.WithPageSize(1))
+	for _, name := range []string{"charlie", "alpha", "bravo"} {
+		s.AddSkill(skills.Must(skills.New(name, "The "+name+" skill.", "# "+name+"\n", nil)))
+	}
+
+	list, err := connect(t, s).ListSkills(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	uris := make([]string, 0, len(list))
+	for _, e := range list {
+		uris = append(uris, e.URI)
+	}
+	want := []string{"skill://alpha/SKILL.md", "skill://bravo/SKILL.md", "skill://charlie/SKILL.md"}
+	if !slices.Equal(uris, want) {
+		t.Fatalf("got %q, want %q", uris, want)
+	}
+}
+
+func TestListSkillsRefusesARepeatedCursor(t *testing.T) {
+	t.Parallel()
+	caps := &mcp.ServerCapabilities{}
+	caps.AddExtension(skills.ExtensionID, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "hand-built", Version: "1"}, &mcp.ServerOptions{Capabilities: caps})
+	err := mcp.AddReceivingCustomMethod(s, "skills/list",
+		func(context.Context, *mcp.ServerSession, *skills.ListParams) (*skills.ListResult, error) {
+			return &skills.ListResult{NextCursor: "again"}, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.Connect(t.Context(), memoryTransport(t, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+
+	_, err = c.ListSkills(t.Context())
+
+	if want := `skills/list sent the cursor "again" twice`; err == nil || err.Error() != want {
+		t.Fatalf("got %v, want %q", err, want)
 	}
 }
 
