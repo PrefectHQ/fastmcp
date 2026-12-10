@@ -480,11 +480,11 @@ async def _once_per_request(
     # Concurrent lookups in one request wait on the same lock, so `load` runs
     # once and every caller sees the same result.
     key = f"_fastmcp_skill_{name}:{id(provider)}"
-    lock = context._request_state.setdefault(f"{key}:lock", anyio.Lock())
+    lock = context._request_values.setdefault(f"{key}:lock", anyio.Lock())
     async with lock:
-        if key not in context._request_state:
-            context._request_state[key] = await load()
-        return context._request_state[key]
+        if key not in context._request_values:
+            context._request_values[key] = await load()
+        return context._request_values[key]
 
 
 def _file_uri(path: str, file: str) -> str:

@@ -215,7 +215,7 @@ class Context:
         self._task_id: str | None = task_id
         self._origin_request_id: str | None = origin_request_id
         # Request-scoped state for non-serializable values (serializable=False)
-        self._request_state: dict[str, Any] = {}
+        self._request_values: dict[str, Any] = {}
         # Multi-round-trip input carried in-task (SEP-2322 guard channel). A
         # foreground round recovers `input_responses`/`request_state` from the
         # wire request; a worker has no wire request, so the tasks extension's
@@ -277,7 +277,7 @@ class Context:
         # and tool contexts share the same in-memory state dict.
         parent = _current_context.get(None)
         if parent is not None:
-            self._request_state = parent._request_state
+            self._request_values = parent._request_values
 
         # Always set this context and save the token
         token = _current_context.set(self)
@@ -1168,10 +1168,10 @@ class Context:
         """
         prefixed_key = self._make_state_key(key)
         if not serializable:
-            self._request_state[prefixed_key] = value
+            self._request_values[prefixed_key] = value
             return
         # Clear any request-scoped shadow so the session value is visible
-        self._request_state.pop(prefixed_key, None)
+        self._request_values.pop(prefixed_key, None)
         try:
             await self.fastmcp._state_store.put(
                 key=prefixed_key,
@@ -1212,8 +1212,8 @@ class Context:
         Returns None if the key is not found.
         """
         prefixed_key = self._make_state_key(key)
-        if prefixed_key in self._request_state:
-            return self._request_state[prefixed_key]
+        if prefixed_key in self._request_values:
+            return self._request_values[prefixed_key]
         result = await self.fastmcp._state_store.get(key=prefixed_key)
         return result.value if result is not None else None
 
@@ -1223,7 +1223,7 @@ class Context:
         Removes from both request-scoped and session-scoped stores.
         """
         prefixed_key = self._make_state_key(key)
-        self._request_state.pop(prefixed_key, None)
+        self._request_values.pop(prefixed_key, None)
         await self.fastmcp._state_store.delete(key=prefixed_key)
 
     # -------------------------------------------------------------------------
