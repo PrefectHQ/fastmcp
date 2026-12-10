@@ -21,6 +21,7 @@ The agent plan and App come from `fastmcp_triage_config.pr_review`
 
 from __future__ import annotations
 
+import http.client
 import re
 import tempfile
 import time
@@ -124,7 +125,9 @@ def transient(error: Exception) -> bool:
     """A GitHub failure worth trying again: a server error or a lost connection."""
     if isinstance(error, urllib.error.HTTPError):
         return error.code >= 500
-    return isinstance(error, (urllib.error.URLError, TimeoutError))
+    # A dropped connection (RemoteDisconnected, resets, timeouts) is an OSError or
+    # an http.client.HTTPException.
+    return isinstance(error, (OSError, http.client.HTTPException))
 
 
 def with_retries(
@@ -140,7 +143,7 @@ def with_retries(
     for delay in delays:
         try:
             return publish()
-        except (urllib.error.URLError, TimeoutError) as error:
+        except (OSError, http.client.HTTPException) as error:
             if not transient(error):
                 raise
             sleep(delay)

@@ -131,6 +131,21 @@ def test_a_review_that_github_fails_to_accept_is_posted_again():
     assert len(calls) == 3
 
 
+def test_a_dropped_connection_while_posting_is_retried():
+    import http.client
+
+    calls = []
+
+    def publish():
+        calls.append(1)
+        if len(calls) == 1:
+            raise http.client.RemoteDisconnected("closed without response")
+        return {"review_id": 1}
+
+    assert pr_review.with_retries(publish, sleep=lambda _: None) == {"review_id": 1}
+    assert len(calls) == 2
+
+
 def test_a_rejected_review_is_not_retried():
     import urllib.error
 
