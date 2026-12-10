@@ -7,6 +7,7 @@ import pytest
 from docket import Docket
 from docket.worker import Worker
 from fastmcp_tasks.dependencies import CurrentDocket, CurrentWorker
+from fastmcp_tasks.runtime import get_docket
 from redis.credentials import CredentialProvider, StreamingCredentialProvider
 
 from fastmcp import FastMCP
@@ -27,7 +28,7 @@ async def test_docket_not_initialized_without_task_components():
 
     async with Client(mcp) as client:
         # Without a task=True tool, the lifespan never takes the Docket branch.
-        assert mcp.docket is None
+        assert get_docket(mcp) is None
 
         result = await client.call_tool("regular_tool", {})
         assert result.data == "no docket needed"

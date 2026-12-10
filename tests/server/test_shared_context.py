@@ -14,7 +14,7 @@ from fastmcp.server.context import Context
 @pytest.fixture(params=[False, True], ids=["without-docket", "with-docket"])
 def docket_available(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
-        "fastmcp.server.dependencies.is_docket_available", lambda: request.param
+        "fastmcp_tasks.dependencies.is_docket_available", lambda: request.param
     )
 
 

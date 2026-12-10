@@ -39,6 +39,7 @@ from fastmcp.exceptions import FastMCPError
 from fastmcp.tools.base import InputRequiredToolResult, ToolResult
 from fastmcp_tasks.context import get_task_context, get_task_leg_number
 from fastmcp_tasks.input_store import store_outstanding
+from fastmcp_tasks.runtime import get_docket
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -78,7 +79,7 @@ def _resolve_docket() -> Docket | None:
     from fastmcp_tasks.dependencies import _current_docket
 
     try:
-        docket = get_context().fastmcp._docket
+        docket = get_docket(get_context().fastmcp)
     except RuntimeError:
         docket = None
     if docket is None:

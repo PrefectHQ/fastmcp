@@ -1,6 +1,7 @@
 """Advanced mounting scenarios."""
 
 import pytest
+from fastmcp_tasks.runtime import get_docket
 from mcp_types import TextContent
 from starlette.routing import Route
 
@@ -624,11 +625,11 @@ class TestMountedServerDocketBehavior:
         # After entering the parent's lifespan, only the parent owns a Docket.
         async with running_task_server(main_app):
             # The parent owns a Docket because it has a task-enabled component.
-            assert main_app.docket is not None
+            assert get_docket(main_app) is not None
 
             # The mounted child does NOT own its own Docket; it uses the
             # parent's Docket for background tasks.
-            assert sub_app.docket is None
+            assert get_docket(sub_app) is None
 
 
 class TestComponentServicePrefixLess:

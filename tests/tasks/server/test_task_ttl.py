@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 
+from fastmcp_tasks.runtime import get_docket
+
 from fastmcp import FastMCP
 from fastmcp_tasks import TasksExtension
 from tests.tasks.task_helpers import (
@@ -106,7 +108,7 @@ async def test_poll_refreshes_routing_key_ttl():
     mcp = _ttl_server()
     async with running_task_server(mcp):
         created = await submit_task(mcp, "slow_task", {})
-        docket = mcp._docket
+        docket = get_docket(mcp)
         assert docket is not None
         key = _current_leg_key(docket, None, created.task_id)
 
@@ -133,7 +135,7 @@ async def test_poll_refreshes_args_ttl():
     mcp = _ttl_server()
     async with running_task_server(mcp):
         created = await submit_task(mcp, "slow_task", {})
-        docket = mcp._docket
+        docket = get_docket(mcp)
         assert docket is not None
         key = _args_key(docket, None, created.task_id)
 
@@ -160,7 +162,7 @@ async def test_poll_refreshes_snapshot_ttl():
     mcp = _ttl_server()
     async with running_task_server(mcp):
         created = await submit_task(mcp, "slow_task", {})
-        docket = mcp._docket
+        docket = get_docket(mcp)
         assert docket is not None
         key = _snapshot_redis_key(docket, None, created.task_id)
 

@@ -36,7 +36,7 @@ async def docket_lifespan(
 ) -> AsyncGenerator[None, None]:
     """Manage the Docket instance and Worker for background task execution.
 
-    Sets ``server._docket`` / ``server._worker`` for the duration and registers
+    Records the server's Docket and Worker in `fastmcp_tasks.runtime` for the duration and registers
     each task-enabled component's callable, then runs the worker until the
     context exits. A no-op if pydocket is unavailable or the server declares no
     task-enabled components.
@@ -51,6 +51,7 @@ async def docket_lifespan(
         _current_worker,
         is_docket_available,
     )
+    from fastmcp_tasks.runtime import _set_docket, _set_worker
 
     if not is_docket_available():
         yield
@@ -77,7 +78,7 @@ async def docket_lifespan(
         execution_ttl=settings.execution_ttl,
         credential_provider=credential_provider,
     ) as docket:
-        server._docket = docket
+        _set_docket(server, docket)
         for component in task_components:
             register_component_with_docket(component, docket)
 
@@ -98,7 +99,7 @@ async def docket_lifespan(
                 dependencies=[Depends(restore_task_snapshot)],
                 **worker_kwargs,
             ) as worker:
-                server._worker = worker
+                _set_worker(server, worker)
                 worker_token = _current_worker.set(worker)
                 try:
                     worker_task = asyncio.create_task(worker.run_forever())
@@ -113,7 +114,7 @@ async def docket_lifespan(
                             await worker_task
                 finally:
                     _current_worker.reset(worker_token)
-                    server._worker = None
+                    _set_worker(server, None)
         finally:
             _current_docket.reset(docket_token)
-            server._docket = None
+            _set_docket(server, None)

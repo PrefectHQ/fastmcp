@@ -17,6 +17,7 @@ from typing import Any
 import mcp_types
 from fastmcp_tasks.context import get_task_scope
 from fastmcp_tasks.input_store import acquire_update_lock, release_update_lock
+from fastmcp_tasks.runtime import get_docket
 from mcp.shared.exceptions import MCPError
 from mcp_types import INTERNAL_ERROR
 
@@ -349,7 +350,7 @@ async def test_partial_update_waits_for_a_held_update_lock():
         first = _key_asking(parked.input_requests, "First?")
         second = _key_asking(parked.input_requests, "Second?")
 
-        docket = mcp._docket
+        docket = get_docket(mcp)
         assert docket is not None
         scope = get_task_scope()
 

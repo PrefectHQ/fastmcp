@@ -22,6 +22,7 @@ from fastmcp_tasks.keys import (
     parse_task_key,
     task_redis_prefix,
 )
+from fastmcp_tasks.runtime import get_docket
 
 try:
     from docket import TaskKey
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
     from mcp.server.session import ServerSession
 
     from fastmcp.server.context import Context
+    from fastmcp.server.dependencies import ProgressLike
     from fastmcp.server.server import FastMCP
 
 _logger = logging.getLogger(__name__)
@@ -337,7 +339,7 @@ async def restore_task_snapshot(key: str = TaskKey()) -> None:
     codec = snapshot_codec()
 
     try:
-        docket = get_server()._docket
+        docket = get_docket(get_server())
     except RuntimeError:
         docket = None
     if docket is None:
@@ -624,7 +626,7 @@ async def make_task_context() -> Context | None:
     )
     await ctx.__aenter__()
 
-    docket = server._docket
+    docket = get_docket(server)
     if docket is None:
         from fastmcp_tasks.dependencies import _current_docket
 
@@ -639,3 +641,56 @@ async def make_task_context() -> Context | None:
         ctx._task_input_responses = input_responses
 
     return ctx
+
+
+def current_task_progress() -> ProgressLike | None:
+    """Return the running task's Docket progress tracker, or `None` outside one.
+
+    Installed as core's background progress resolver, so the `Progress`
+    dependency reports to the task engine inside a worker.
+    """
+    from fastmcp_tasks.dependencies import is_docket_available
+
+    if not is_docket_available():
+        return None
+    from docket.dependencies import current_execution
+
+    try:
+        return current_execution.get().progress
+    except LookupError:
+        return None
+
+
+async def report_task_progress(
+    progress: float, total: float | None, message: str | None
+) -> None:
+    """Record `Context.report_progress` from inside a task on its Docket execution.
+
+    Installed as core's background progress reporter. Docket exposes only a
+    relative `increment()`, so the delta from the last reported value is
+    computed and remembered on the execution. Docket rejects a total below 1
+    (an empty batch reporting `total=0`), so the default total stays in that case.
+    """
+    from fastmcp_tasks.dependencies import is_docket_available
+
+    if not is_docket_available():
+        return
+    from docket.dependencies import current_execution
+
+    try:
+        execution = current_execution.get()
+    except LookupError:
+        return
+
+    if total is not None and int(total) >= 1:
+        await execution.progress.set_total(int(total))
+
+    current = int(progress)
+    last: int = getattr(execution, "_fastmcp_last_progress", 0)
+    delta = current - last
+    if delta > 0:
+        await execution.progress.increment(delta)
+    execution._fastmcp_last_progress = current  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
+
+    if message is not None:
+        await execution.progress.set_message(message)
