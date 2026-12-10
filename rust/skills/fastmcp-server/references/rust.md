@@ -382,3 +382,19 @@ which keeps rmcp's per-request lines out. `http_service()` returns a tower servi
 axum or hyper server. On a loopback bind the server checks `Host` and
 `Origin` against DNS rebinding as Python FastMCP does. Read
 `docs/running.md`.
+
+## Authentication
+
+Over HTTP, `FastMCP::auth(provider)` requires a bearer token on every
+request; over stdio and in memory nothing changes. The providers live in
+the `fastmcp-rs-auth` package, whose library is `fastmcp_auth`, from the
+same Git repository: `JwtVerifier` for JWTs from a key set URL, a PEM key,
+or a shared secret; `IntrospectionTokenVerifier` for opaque tokens;
+`RemoteAuthProvider`, which wraps a verifier and serves the protected
+resource metadata at `/.well-known/oauth-protected-resource/<path>`;
+`MultiAuth` for several sources; and `StaticTokenVerifier` and
+`DebugTokenVerifier` for development. Give a `JwtVerifier` an `audience`:
+without one it accepts tokens issued for any service, which the MCP spec
+forbids, and logs a warning. A handler reads the verified token with
+`ctx.access_token()`. Test with the `testing` feature's `FakeIdp`, which
+serves keys and introspection on a loopback port. Read `docs/auth.md`.

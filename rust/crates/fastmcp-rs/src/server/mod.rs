@@ -77,6 +77,10 @@ pub(crate) struct Options {
     pub(crate) cache: Option<(Duration, protocol::CacheScope)>,
     pub(crate) request_state_keys: Option<(Vec<u8>, Vec<Vec<u8>>)>,
     pub(crate) request_state_ttl: Duration,
+    /// The provider that authenticates HTTP requests, from
+    /// [`FastMCP::auth`].
+    #[cfg(feature = "http-server")]
+    pub(crate) auth: Option<crate::auth::DynAuthProvider>,
 }
 
 // Written by hand so that the request-state keys never reach a log.
@@ -91,7 +95,7 @@ impl std::fmt::Debug for Options {
                 &self.request_state_keys.as_ref().map(|_| "<redacted>"),
             )
             .field("request_state_ttl", &self.request_state_ttl)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -114,6 +118,8 @@ impl FastMCP {
                     cache: None,
                     request_state_keys: None,
                     request_state_ttl: REQUEST_STATE_TTL,
+                    #[cfg(feature = "http-server")]
+                    auth: None,
                 },
                 extensions: crate::extension::Extensions::default(),
                 span_hooks: span::SpanHooks::default(),

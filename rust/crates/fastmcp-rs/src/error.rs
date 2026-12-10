@@ -60,6 +60,16 @@ pub enum Error {
     /// An I/O operation failed.
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    /// An auth provider has a route that cannot be served: two routes have
+    /// one path, or the HTTP router would read the path as a pattern.
+    #[cfg(feature = "http-server")]
+    #[error("auth route {path}: {reason}")]
+    InvalidAuthRoute {
+        /// The route's path.
+        path: String,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
     /// The connection to a client failed.
     #[error("the connection failed: {0}")]
     Serve(String),

@@ -2,7 +2,9 @@
 //! and `rust_crypto`, turned on at once, as they are when an application
 //! enables `rust_crypto` beside fastmcp-rs-auth.  It is never published.
 //!
-//! This crate is empty until its workstream lands.
+//! With both on, `jsonwebtoken` has no default provider and panics on the
+//! first verification unless one is installed, so the tests verify tokens
+//! through fastmcp-rs-auth, which installs `aws_lc_rs`.
 
 // The skeleton links the dependencies the crate will use, so the
 // workspace's license, advisory, and platform builds cover them already.

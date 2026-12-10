@@ -68,6 +68,8 @@ oauth2 = { version = "5.0.0", default-features = false }
 hkdf = "0.13.0"
 pbkdf2 = "0.13.0"
 hmac = "0.13.0"
+# The fake identity provider's RSA keys.  jsonwebtoken already builds it.
+aws-lc-rs = "1.19.0"
 
 # Stores.  redis is the version docket-rs uses, so the workspace builds one.
 redis = { version = "1.8.4", default-features = false }
@@ -93,6 +95,9 @@ rstest = "0.29.1"
 insta = { version = "1.49.0", features = ["json"] }
 tower = { version = "0.5.3", features = ["util"] }
 tempfile = "3.27.0"
+# Local TLS servers in the SSRF fetcher's tests.
+rcgen = { version = "0.14.11", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

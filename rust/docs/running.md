@@ -26,6 +26,7 @@ server by value:
 | `list_page_size` | The most items in one page of a list result. |
 | `cache` | The cache lifetime and scope that results advertise. |
 | `request_state_key`, `request_state_keys`, `request_state_ttl` | How request state is sealed; see [Request state](#request-state). |
+| `auth` | A provider that verifies a bearer token on every HTTP request; see [Authentication](auth.md). |
 | `tool`, `tools`, `resource`, `resources`, `prompt`, `prompts`, `skill`, `skills` | The components. |
 
 A component registered under a name that is already taken replaces the
@@ -324,6 +325,14 @@ async fn main() -> Result<(), fastmcp::Error> {
 The default address is the loopback interface, so a server you start on
 your laptop is not reachable from the network. Bind `0.0.0.0` to listen on
 every interface, for example in a container.
+
+A server that others reach over the network usually needs to know who is
+calling. `FastMCP::auth` makes the HTTP transport require a bearer token on
+every request and serve the routes that tell clients where to get one;
+[Authentication](auth.md) covers the providers in the `fastmcp-rs-auth`
+crate. An application that mounts `http_service_with(&config)` serves
+those routes, behind the same Host and Origin checks, with
+`auth_routes(&config)`.
 
 ### Host and Origin checks
 
