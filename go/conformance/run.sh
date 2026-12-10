@@ -35,13 +35,15 @@ fi
 # Keep reading the server's log, so that a full pipe never blocks it.
 cat <&3 >&2 &
 
-# The 2026-07-28 requirements do not include the skills extension, so the
-# suite scores it only when each scenario is named. The conformance server
-# serves a skill, so these scenarios check its skills/list, skills/get, and
-# SKILL.md resources instead of skipping every check.
+# These scenarios are not in what --requirements selects: the skills ones
+# belong to an extension, and the custom-header one is not scored for
+# 2026-07-28. Name each one so it is scored. The conformance server serves
+# a skill and a tool with an x-mcp-header, so they check its skills/list,
+# skills/get, SKILL.md resources, and Mcp-Param-* validation instead of
+# skipping every check.
 status=0
 npx --yes "$suite" server --url "$url" --requirements 2026-07-28 --expected-failures "$expected" || status=1
-for scenario in sep-2640-skills-directory sep-2640-skills-enumeration sep-2640-skills-manifest; do
+for scenario in sep-2640-skills-directory sep-2640-skills-enumeration sep-2640-skills-manifest http-custom-header-server-validation; do
 	npx --yes "$suite" server --url "$url" --scenario "$scenario" --expected-failures "$expected" || status=1
 done
 exit "$status"

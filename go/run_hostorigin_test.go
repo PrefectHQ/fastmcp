@@ -183,17 +183,24 @@ func wildcardListener(t *testing.T) (net.Listener, string) {
 	return ln, port
 }
 
-func TestRunOnAWildcardBindChecksConnectionsThatArriveOnLoopback(t *testing.T) {
+// TestRunOnAWildcardBindChecksOnlyTheOriginByDefault connects over
+// loopback, as a same-host proxy or a sidecar does, with the public Host.
+func TestRunOnAWildcardBindChecksOnlyTheOriginByDefault(t *testing.T) {
 	t.Parallel()
+	auto := map[string]string{"FASTMCP_HTTP_HOST_ORIGIN_PROTECTION": "auto"}
 	cases := map[string]struct {
 		vars   map[string]string
 		host   string
 		origin string
 		want   int
 	}{
-		"rebinding request":   {nil, "evil.example", "http://evil.example", http.StatusMisdirectedRequest},
-		"rebinding with auto": {map[string]string{"FASTMCP_HTTP_HOST_ORIGIN_PROTECTION": "auto"}, "evil.example", "http://evil.example", http.StatusMisdirectedRequest},
-		"loopback name":       {nil, "localhost", "", passed},
+		"proxied host":        {nil, "api.example.com", "", passed},
+		"own origin":          {nil, "api.example.com:443", "https://api.example.com", passed},
+		"foreign origin":      {nil, "api.example.com", "https://evil.example", http.StatusForbidden},
+		"other port":          {nil, "localhost:8000", "http://localhost:3000", http.StatusForbidden},
+		"rebinding with auto": {auto, "evil.example", "http://evil.example", http.StatusMisdirectedRequest},
+		"loopback with auto":  {auto, "localhost", "", passed},
+		"hosts listed":        {map[string]string{"FASTMCP_HTTP_ALLOWED_HOSTS": `["a.example"]`}, "evil.example", "", http.StatusMisdirectedRequest},
 		"protection off":      {map[string]string{"FASTMCP_HTTP_HOST_ORIGIN_PROTECTION": "false"}, "evil.example", "http://other.example", passed},
 	}
 	for name, c := range cases {

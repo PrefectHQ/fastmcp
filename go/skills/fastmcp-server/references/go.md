@@ -152,7 +152,9 @@ secret of at least 32 bytes with `FASTMCP_REQUEST_STATE_KEY` or
 `fastmcp.WithStateKey`; an empty secret given to `WithStateKey` panics.
 HTTP checks the `Host` and `Origin` headers as Python FastMCP does, per
 connection address, and also requires an `Origin` to match the `Host` when
-no origins are listed, as the spec says. Behind a TLS-terminating proxy,
+no origins are listed, as the spec says. A non-loopback bind such as
+`0.0.0.0` with no setting checks only that `Origin` rule, so a same-host
+proxy keeps working; set `auto` or a list to check `Host` too. Behind a TLS-terminating proxy,
 list your own https origin. Add to what
 is allowed with `fastmcp.AllowedHosts`, `fastmcp.AllowedOrigins` (both take
 `*` patterns), and `fastmcp.HostOriginProtection`, passed through
@@ -162,3 +164,25 @@ is allowed with `fastmcp.AllowedHosts`, `fastmcp.AllowedOrigins` (both take
 `uvx fastmcp list <url>` (Python FastMCP 4.2.8 or later); the MCP Inspector
 2.18.0 speaks only 2025 revisions, and the server refuses it. Read
 `docs/running.md`.
+
+## Authorization
+
+Protect an HTTP server with `fastmcp.WithAuth(provider)` in `New`, as
+Python's `FastMCP(auth=...)`, or per handler with the `fastmcp.Auth`
+handler option, and read the verified token in a handler with
+`fastmcp.AccessToken(ctx)`. The providers are in the
+`auth` package: `auth.NewJWTVerifier` for JWTs with a JWKS or a PEM key,
+`auth.NewIntrospectionTokenVerifier` for opaque tokens,
+`auth.NewRemoteAuthProvider` to serve the RFC 9728 protected resource
+metadata that a client needs to find the authorization server, and
+`auth.NewMultiAuth` for several token sources. They follow Python FastMCP's
+rules. Set the JWT verifier's `Audience` to the server's resource URL so a
+token for another service is refused; the MCP spec requires that check,
+and `NewJWTVerifier` logs a warning without it. A custom provider embeds
+`fastmcp.BaseAuthProvider` and returns an error wrapping
+`fastmcp.ErrInvalidToken` to refuse a token; any other error answers 500.
+When the MCP endpoint is not at `/mcp`, pass `fastmcp.MCPPath`, and with
+your own mux serve the provider's routes with `fastmcp.AuthRoutes`; `Run`
+serves them itself. Test against `auth/authtest`, a fake identity
+provider with key rotation, introspection, and faults. OAuth proxies are
+not ported. Read `docs/auth.md`.

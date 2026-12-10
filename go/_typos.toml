@@ -2,4 +2,7 @@
 extend-exclude = [
   "go.sum",
   "tools/go.sum",
+  # Base64 tokens and keys, and random IPv6 addresses, read as misspellings.
+  "auth/testdata/*_vectors.json",
+  "auth/ssrf/testdata/ip_vectors.json",
 ]

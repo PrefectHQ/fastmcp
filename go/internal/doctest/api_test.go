@@ -15,6 +15,7 @@ import (
 // the module root.
 var publicPackages = []string{
 	".", "client", "skills", "fastmcptest",
+	"auth", "auth/authtest", "auth/ssrf",
 	"store", "store/storetest", "store/file", "store/encrypted", "store/redis",
 }
 

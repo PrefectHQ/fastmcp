@@ -24,6 +24,7 @@ type serverConfig struct {
 	cache        *mcp.Cacheable
 	logger       *slog.Logger
 	env          func(string) string
+	auth         AuthProvider
 	// setup runs, in order, on the new server once New has built it, for
 	// options that act on the server rather than configure it, such as
 	// WithExtension.
@@ -101,6 +102,14 @@ func WithLogger(logger *slog.Logger) ServerOption {
 // changing the process environment.
 func WithEnv(getenv func(string) string) ServerOption {
 	return func(c *serverConfig) { c.env = getenv }
+}
+
+// WithAuth makes the server require a bearer token on HTTP, which provider
+// verifies, as Python FastMCP's FastMCP(auth=...) does. [Server.Handler]
+// and [Server.Run] apply it as if given [Auth], and an Auth handler option
+// replaces it. Over stdio there is no bearer token, and it does nothing.
+func WithAuth(provider AuthProvider) ServerOption {
+	return func(c *serverConfig) { c.auth = provider }
 }
 
 // A ToolOption configures a tool.
