@@ -32,7 +32,7 @@ from prefect.context import FlowRunContext
 from prefect.variables import Variable
 from pydantic import BaseModel, ConfigDict
 
-from flows.agentic_github import REPOSITORY, GitHub
+from flows.agentic_github import REPOSITORY, GitHub, can_write
 from flows.agentic_intake import hold_reason
 from flows.agentic_labels import CONFIG_VARIABLE
 from flows.agentic_review_app import ReviewApp, review_client
@@ -75,7 +75,11 @@ def skills_revision(pr: dict) -> str:
     return pr["base"]["sha"] if pr["base"].get("ref") == "main" else "main"
 
 
-def skip_reason(pr: dict, catch_up: bool = False) -> str | None:
+def skip_reason(
+    pr: dict,
+    catch_up: bool = False,
+    writes: Callable[[str], bool] = lambda login: False,
+) -> str | None:
     """Why this PR gets no review right now, or None to review it.
 
     `catch_up` is the hourly follow-through pass picking up a head nobody reviewed,
@@ -92,12 +96,26 @@ def skip_reason(pr: dict, catch_up: bool = False) -> str | None:
         return "not based on main or a release branch"
     if pr["user"].get("type") != "User":
         return "bot author"
-    if not catch_up and pr.get("author_association") not in MAINTAINER_ASSOCIATIONS:
+    # The app sees a maintainer whose org membership is private as a contributor,
+    # so check write access before handing their PR to the issue lane (#6940).
+    if (
+        not catch_up
+        and pr.get("author_association") not in MAINTAINER_ASSOCIATIONS
+        and not writes(pr["user"]["login"])
+    ):
         return "contributor PR, reviewed with its issue"
     # Last, so "held" means a PR this lane would otherwise review.
     if hold_reason(pr):
         return "held"
     return None
+
+
+def writer(github: GitHub, login: str) -> bool:
+    """Whether `login` can write to the repository; a failed lookup says no."""
+    try:
+        return can_write(github.request, login)
+    except (OSError, ValueError):
+        return False
 
 
 def latest_review(github: GitHub, number: int, reviewer: str) -> dict | None:
@@ -233,7 +251,7 @@ def pr_review(number: int, catch_up: bool = False) -> dict:
         ) as github:
             pr = github.request(f"repos/{REPOSITORY}/pulls/{number}")
             assert isinstance(pr, dict)
-            if why := skip_reason(pr, catch_up):
+            if why := skip_reason(pr, catch_up, lambda login: writer(github, login)):
                 return {"reviewed": False, "why": why}
             head, base = pr["head"]["sha"], pr["base"]["sha"]
             latest = latest_review(github, number, reviewer)
