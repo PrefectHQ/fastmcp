@@ -1,8 +1,8 @@
 """Per-server task runtime: the Docket and Worker a tasks extension started.
 
 The tasks extension's lifespan starts a Docket and a Worker for the server that
-is the root of a runtime tree. They are recorded here, keyed weakly by that
-server, rather than on attributes of the core `FastMCP` object, so core carries
+is the root of a runtime tree. They are recorded here, keyed by that server's
+identity and dropped when it is garbage collected, rather than on attributes of the core `FastMCP` object, so core carries
 no task-engine state. Mounted children own no runtime: they share the root's
 through the `_current_docket` / `_current_worker` ContextVars.
 """
@@ -28,13 +28,19 @@ class _Runtime:
     worker: Worker | None = None
 
 
-_runtimes: weakref.WeakKeyDictionary[FastMCP, _Runtime] = weakref.WeakKeyDictionary()
+# Keyed by `id(server)`, not the server itself: a FastMCP subclass may define
+# value equality or be unhashable, and each server must keep its own runtime.
+# The finalizer removes the entry when the server is collected, before its id
+# can be reused.
+_runtimes: dict[int, _Runtime] = {}
 
 
 def _runtime(server: FastMCP) -> _Runtime:
-    runtime = _runtimes.get(server)
+    key = id(server)
+    runtime = _runtimes.get(key)
     if runtime is None:
-        runtime = _runtimes[server] = _Runtime()
+        runtime = _runtimes[key] = _Runtime()
+        weakref.finalize(server, _runtimes.pop, key, None)
     return runtime
 
 
@@ -44,13 +50,13 @@ def get_docket(server: FastMCP) -> Docket | None:
     `None` when no task backend is running for this server, including on a
     mounted child, whose tasks run on the root server's Docket.
     """
-    runtime = _runtimes.get(server)
+    runtime = _runtimes.get(id(server))
     return runtime.docket if runtime is not None else None
 
 
 def get_worker(server: FastMCP) -> Worker | None:
     """Return the in-process Worker the tasks extension started for `server`."""
-    runtime = _runtimes.get(server)
+    runtime = _runtimes.get(id(server))
     return runtime.worker if runtime is not None else None
 
 
