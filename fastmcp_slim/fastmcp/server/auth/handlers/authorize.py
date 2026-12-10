@@ -25,8 +25,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from fastmcp.server.auth.redirect_validation import build_client_redirect
-from fastmcp.utilities.logging import get_logger
-from fastmcp.utilities.ui import (
+from fastmcp.utilities.auth_pages import (
     DETAIL_BOX_STYLES,
     DETAILS_STYLES,
     INFO_BOX_STYLES,
@@ -36,6 +35,7 @@ from fastmcp.utilities.ui import (
     create_page,
     create_secure_html_response,
 )
+from fastmcp.utilities.logging import get_logger
 
 if TYPE_CHECKING:
     from mcp.server.auth.provider import OAuthAuthorizationServerProvider

@@ -30,8 +30,8 @@ from fastmcp.server.auth.redirect_validation import (
     build_client_redirect,
     validate_redirect_uri,
 )
+from fastmcp.utilities.auth_pages import create_secure_html_response
 from fastmcp.utilities.logging import get_logger
-from fastmcp.utilities.ui import create_secure_html_response
 
 if TYPE_CHECKING:
     from fastmcp.server.auth.oauth_proxy.proxy import OAuthProxy

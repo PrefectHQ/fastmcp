@@ -329,7 +329,7 @@ This feature only applies to the **StreamableHTTP transport** (the default for `
 
 When running tools that take a long time to complete, you may encounter issues with load balancers or proxies terminating connections that stay idle too long. [SEP-1699](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/1699) introduces SSE polling to solve this by allowing the server to gracefully close connections and have clients automatically reconnect.
 
-To enable SSE polling, configure an `EventStore` when creating your HTTP application:
+To enable SSE polling, configure an `EventStore` when creating your HTTP application. The name comes from the MCP SDK: it stores the messages of an open HTTP stream so a reconnecting client can replay them. It has nothing to do with the [Events extension](/servers/events), which lets servers publish events that clients subscribe to.
 
 ```python
 import asyncio
