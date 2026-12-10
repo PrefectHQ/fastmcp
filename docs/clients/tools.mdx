@@ -75,6 +75,65 @@ async with client:
     )
 ```
 
+### Handle a two-second timeout
+
+When a tool call outlives its `timeout`, the client raises `MCPError` with the JSON-RPC code `REQUEST_TIMEOUT` (-32001). It does not raise `ToolError`, which is only for tools that report a failure. A bare `call_tool(..., timeout=2.0)` therefore ends the script with an unhandled `MCPError` when the tool is slow. Catch `MCPError`, report the timeout when the code matches, and re-raise everything else so real failures are not hidden.
+
+This server has one tool that takes five seconds:
+
+```python server.py
+import asyncio
+
+from fastmcp import FastMCP
+
+mcp = FastMCP("Slow Server")
+
+
+@mcp.tool
+async def slow_task() -> str:
+    """Take longer than the client is willing to wait."""
+    await asyncio.sleep(5)
+    return "done"
+
+
+if __name__ == "__main__":
+    mcp.run(show_banner=False)
+```
+
+This client starts that server over stdio, calls the tool with a two-second timeout, and reports the expected timeout:
+
+```python client.py
+import asyncio
+from pathlib import Path
+
+from mcp import MCPError
+from mcp_types import REQUEST_TIMEOUT
+
+from fastmcp import Client
+
+
+async def main():
+    async with Client(Path("server.py")) as client:
+        try:
+            result = await client.call_tool("slow_task", timeout=2.0)
+            print(result.data)
+        except MCPError as exc:
+            if exc.code != REQUEST_TIMEOUT:
+                raise
+            print(f"Timed out as expected: {exc.message}")
+
+
+asyncio.run(main())
+```
+
+Run it with `python client.py`. On FastMCP 4.2.8 the output is the following, and the process exits with code 0:
+
+```text
+Timed out as expected: Request 'tools/call' timed out
+```
+
+The same handler works when the client sets the timeout for every request with `Client(..., timeout=2.0)`, and over HTTP with `Client("http://127.0.0.1:8000/mcp")`. A per-call `timeout` takes precedence over the client-level one.
+
 ## Structured Results
 
 <VersionBadge version="2.10.0" />
