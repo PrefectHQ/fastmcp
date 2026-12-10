@@ -142,7 +142,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: just@${{ env.JUST_VERSION }},typos@${{ env.TYPOS_VERSION }}
       - run: just spell
@@ -154,9 +154,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: just@${{ env.JUST_VERSION }},actionlint@${{ env.ACTIONLINT_VERSION }}
+          tool: just@${{ env.JUST_VERSION }}
+      # install-action has no actionlint package, and its fallback,
+      # cargo-binstall, installs only Rust crates.  go install checks the
+      # module against the Go checksum database.
+      - name: Install actionlint
+        run: |
+          go install "github.com/rhysd/actionlint/cmd/actionlint@v${ACTIONLINT_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - run: just actionlint
 
   # Needs Node for the conformance suite, which npx downloads at the version
@@ -193,6 +200,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.5
+          # The script pins its dependencies inline, so its contents key the
+          # uv cache; the default globs match no file in this repository.
+          cache-dependency-glob: interop/skills_python.py
       - run: just interop
 
   # Branch protection requires only this job, so adding or renaming a job

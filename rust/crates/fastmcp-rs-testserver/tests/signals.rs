@@ -1,5 +1,9 @@
 //! Stops the testserver serving Streamable HTTP with a signal, as a
 //! terminal or a container runtime would.
+//!
+//! These tests run only on Unix.  Windows has no SIGTERM, and Windows sends
+//! Ctrl-C to every process attached to a console, so a test cannot send it
+//! to one child without also stopping the test runner.
 
 #![cfg(unix)]
 #![expect(

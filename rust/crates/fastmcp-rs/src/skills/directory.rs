@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     fs::{self, File},
     io::Read,
     path::Path,
@@ -44,14 +45,7 @@ fn walk(
 ) -> Result<(), SkillError> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
-        // Two names that are not UTF-8 could become the same path once made
-        // lossy, so such a name is refused rather than converted.
-        let Ok(name) = entry.file_name().into_string() else {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            return Err(SkillError::new(format!(
-                "skill file name is not UTF-8: {name:?}"
-            )));
-        };
+        let name = utf8_name(entry.file_name())?;
         let relative = format!("{prefix}{name}");
         let kind = entry.file_type()?;
         if kind.is_symlink() {
@@ -81,6 +75,17 @@ fn walk(
     Ok(())
 }
 
+/// `name` as a string.  Two names that are not UTF-8 could become the same
+/// path once made lossy, so such a name is refused rather than converted.
+fn utf8_name(name: OsString) -> Result<String, SkillError> {
+    name.into_string().map_err(|name| {
+        SkillError::new(format!(
+            "skill file name is not UTF-8: {:?}",
+            name.to_string_lossy()
+        ))
+    })
+}
+
 /// The bytes read so far.
 fn total(files: &BTreeMap<String, Vec<u8>>) -> u64 {
     files.values().map(|content| content.len() as u64).sum()
@@ -92,7 +97,7 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::read;
+    use super::{read, utf8_name};
     use crate::skills::{Limits, SkillError};
 
     const SKILL_MD: &str = "---\nname: triage\ndescription: Sort bugs.\n---\nBody\n";
@@ -134,13 +139,17 @@ mod tests {
         );
     }
 
+    /// The expected error comes from the OS, because each OS words "not
+    /// found" differently.
     #[test]
     fn a_missing_directory_is_an_error() {
         let (_temp, root) = skill_dir("triage", &[]);
+        let missing = root.join("missing");
 
-        let error = read(&root.join("missing"), Limits::DEFAULT).unwrap_err();
-
-        assert!(error.to_string().contains("No such file or directory"));
+        assert_eq!(
+            read(&missing, Limits::DEFAULT),
+            Err(SkillError::from(fs::metadata(&missing).unwrap_err()))
+        );
     }
 
     #[test]
@@ -189,13 +198,40 @@ mod tests {
         );
     }
 
+    /// A file name that is not valid Unicode: a byte that is not UTF-8 on
+    /// Unix, and an unpaired surrogate on Windows.
     #[cfg(unix)]
+    fn non_utf8_name() -> std::ffi::OsString {
+        use std::os::unix::ffi::OsStringExt;
+
+        std::ffi::OsString::from_vec(b"a\xff".to_vec())
+    }
+
+    #[cfg(windows)]
+    fn non_utf8_name() -> std::ffi::OsString {
+        use std::os::windows::ffi::OsStringExt;
+
+        std::ffi::OsString::from_wide(&[u16::from(b'a'), 0xd800])
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_is_refused() {
+        assert_eq!(
+            utf8_name(non_utf8_name()),
+            Err(SkillError::new(
+                "skill file name is not UTF-8: \"a\u{fffd}\""
+            ))
+        );
+    }
+
+    /// macOS refuses to create a file whose name is not UTF-8 ("Illegal byte
+    /// sequence"), so this test runs everywhere else, and on macOS
+    /// `a_name_that_is_not_utf8_is_refused` checks the refusal alone.
+    #[cfg(not(target_vendor = "apple"))]
     #[test]
     fn a_file_name_that_is_not_utf8_is_rejected() {
-        use std::os::unix::ffi::OsStrExt;
-
         let (_temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
-        fs::write(root.join(std::ffi::OsStr::from_bytes(b"a\xff")), "x").unwrap();
+        fs::write(root.join(non_utf8_name()), "x").unwrap();
 
         assert_eq!(
             read(&root, Limits::DEFAULT),
