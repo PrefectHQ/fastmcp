@@ -2,7 +2,7 @@
 title: "ToolConfig"
 ---
 
-Defined in: [server/FastMCP.ts:315](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L315)
+Defined in: [server/FastMCP.ts:330](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L330)
 
 ## Properties
 
@@ -12,7 +12,7 @@ Defined in: [server/FastMCP.ts:315](https://github.com/PrefectHQ/fastmcp/blob/ma
 annotations?: ToolAnnotations;
 ```
 
-Defined in: [server/FastMCP.ts:321](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L321)
+Defined in: [server/FastMCP.ts:336](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L336)
 
 Behavioral hints for clients (MCP 2025-03-26). Forwarded verbatim in tools/list.
 
@@ -24,7 +24,7 @@ Behavioral hints for clients (MCP 2025-03-26). Forwarded verbatim in tools/list.
 auth?: AuthCheck;
 ```
 
-Defined in: [server/FastMCP.ts:343](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L343)
+Defined in: [server/FastMCP.ts:358](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L358)
 
 ***
 
@@ -34,7 +34,7 @@ Defined in: [server/FastMCP.ts:343](https://github.com/PrefectHQ/fastmcp/blob/ma
 description: string;
 ```
 
-Defined in: [server/FastMCP.ts:319](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L319)
+Defined in: [server/FastMCP.ts:334](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L334)
 
 ***
 
@@ -44,7 +44,7 @@ Defined in: [server/FastMCP.ts:319](https://github.com/PrefectHQ/fastmcp/blob/ma
 disabled?: boolean;
 ```
 
-Defined in: [server/FastMCP.ts:340](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L340)
+Defined in: [server/FastMCP.ts:355](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L355)
 
 When true the tool is hidden from listTools and cannot be invoked via tools/call.
 
@@ -56,7 +56,7 @@ When true the tool is hidden from listTools and cannot be invoked via tools/call
 input?: StandardSchemaV1<unknown, unknown>;
 ```
 
-Defined in: [server/FastMCP.ts:323](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L323)
+Defined in: [server/FastMCP.ts:338](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L338)
 
 Standard Schema validator for the tool's input arguments. Used for runtime validation.
 
@@ -68,7 +68,7 @@ Standard Schema validator for the tool's input arguments. Used for runtime valid
 inputSchema?: Record<string, unknown>;
 ```
 
-Defined in: [server/FastMCP.ts:329](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L329)
+Defined in: [server/FastMCP.ts:344](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L344)
 
 Explicit JSON Schema advertised to clients as `inputSchema`. Overrides auto-generation from
 `input`. Use when you need JSON Schema features beyond what your validator auto-generates
@@ -82,7 +82,7 @@ Explicit JSON Schema advertised to clients as `inputSchema`. Overrides auto-gene
 name: string;
 ```
 
-Defined in: [server/FastMCP.ts:316](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L316)
+Defined in: [server/FastMCP.ts:331](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L331)
 
 ***
 
@@ -92,7 +92,7 @@ Defined in: [server/FastMCP.ts:316](https://github.com/PrefectHQ/fastmcp/blob/ma
 output?: StandardSchemaV1<unknown, unknown>;
 ```
 
-Defined in: [server/FastMCP.ts:331](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L331)
+Defined in: [server/FastMCP.ts:346](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L346)
 
 Standard Schema validator for the tool's return value. Validated before result conversion.
 
@@ -104,7 +104,7 @@ Standard Schema validator for the tool's return value. Validated before result c
 outputSchema?: Record<string, unknown>;
 ```
 
-Defined in: [server/FastMCP.ts:336](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L336)
+Defined in: [server/FastMCP.ts:351](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L351)
 
 Explicit JSON Schema advertised to clients as `outputSchema`. Overrides auto-generation from
 `output`. Use when you need JSON Schema features beyond what your validator auto-generates.
@@ -117,7 +117,7 @@ Explicit JSON Schema advertised to clients as `outputSchema`. Overrides auto-gen
 tags?: string[];
 ```
 
-Defined in: [server/FastMCP.ts:342](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L342)
+Defined in: [server/FastMCP.ts:357](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L357)
 
 Arbitrary tags for server-side filtering.
 
@@ -129,7 +129,7 @@ Arbitrary tags for server-side filtering.
 timeout?: number;
 ```
 
-Defined in: [server/FastMCP.ts:338](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L338)
+Defined in: [server/FastMCP.ts:353](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L353)
 
 Execution timeout in milliseconds. No timeout by default.
 
@@ -141,7 +141,7 @@ Execution timeout in milliseconds. No timeout by default.
 title?: string;
 ```
 
-Defined in: [server/FastMCP.ts:318](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L318)
+Defined in: [server/FastMCP.ts:333](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L333)
 
 Human-readable display name shown in UIs. Takes precedence over `name` for display purposes.
 
@@ -153,6 +153,6 @@ Human-readable display name shown in UIs. Takes precedence over `name` for displ
 ui?: UiToolMeta;
 ```
 
-Defined in: [server/FastMCP.ts:345](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L345)
+Defined in: [server/FastMCP.ts:360](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L360)
 
 Apps extension — links this tool to a UI resource and controls visibility.

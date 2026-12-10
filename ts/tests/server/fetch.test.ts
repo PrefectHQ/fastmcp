@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { FastMCP } from 'fastmcp-ts/server'
-import type { AuthInfo, McpHandlerRequestOptions } from 'fastmcp-ts/server'
+import type { AuthInfo, FastMCPOptions, McpHandlerRequestOptions } from 'fastmcp-ts/server'
 
 const LEGACY = '2025-11-25'
 const MODERN = '2026-07-28'
@@ -436,6 +436,40 @@ describe('FastMCP.fetch server instructions', () => {
     const discovered = await rpcBody(await server.fetch(modernRequest('server/discover', {}, { id: 1 })))
     expect(initialized.result).not.toHaveProperty('instructions')
     expect(discovered.result).not.toHaveProperty('instructions')
+  })
+})
+
+describe('FastMCP.fetch server identity', () => {
+  const SERVER_INFO_META_KEY = 'io.modelcontextprotocol/serverInfo'
+  const IDENTITY = {
+    title: 'Weather Service',
+    description: 'Look up forecasts and current conditions.',
+    websiteUrl: 'https://weather.example.com',
+    icons: [{ src: 'https://weather.example.com/icon.svg', mimeType: 'image/svg+xml', sizes: ['any'] }],
+  }
+
+  function serverWith(identity: Pick<FastMCPOptions, 'title' | 'description' | 'websiteUrl' | 'icons'>): FastMCP {
+    const server = new FastMCP({ name: 'weather', version: '1.0.0', ...identity })
+    servers.add(server)
+    return server
+  }
+
+  it('serves the identity in serverInfo on the 2025-era initialize result', async () => {
+    const initialized = await rpcBody(await serverWith(IDENTITY).fetch(legacyRequest(INITIALIZE)))
+    expect(initialized.result?.serverInfo).toEqual({ name: 'weather', version: '1.0.0', ...IDENTITY })
+  })
+
+  it('serves the identity in the serverInfo _meta of a 2026-07-28 result', async () => {
+    const discovered = await rpcBody(await serverWith(IDENTITY).fetch(modernRequest('server/discover', {}, { id: 1 })))
+    expect(discovered.result).toHaveProperty(['_meta', SERVER_INFO_META_KEY], { name: 'weather', version: '1.0.0', ...IDENTITY })
+  })
+
+  it('serves only name and version when the identity is unset', async () => {
+    const server = serverWith({})
+    const initialized = await rpcBody(await server.fetch(legacyRequest(INITIALIZE)))
+    const discovered = await rpcBody(await server.fetch(modernRequest('server/discover', {}, { id: 1 })))
+    expect(initialized.result?.serverInfo).toEqual({ name: 'weather', version: '1.0.0' })
+    expect(discovered.result).toHaveProperty(['_meta', SERVER_INFO_META_KEY], { name: 'weather', version: '1.0.0' })
   })
 })
 
