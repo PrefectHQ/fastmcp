@@ -93,6 +93,20 @@ func fromFiles(files map[string][]byte) (*Skill, error) {
 // other files that are not regular are errors, so a skill never reaches
 // outside its directory.
 func FromFS(fsys fs.FS, dir string) (*Skill, error) {
+	s, err := readTree(fsys, dir)
+	if err != nil {
+		return nil, err
+	}
+	if folder := path.Base(dir); folder != s.name {
+		return nil, fmt.Errorf("skill folder %q must match its SKILL.md name %q", folder, s.name)
+	}
+	return s, nil
+}
+
+// readTree reads the skill in directory dir of fsys without comparing the
+// directory's name with the skill's, for callers that name the folder
+// themselves, such as [Scan] reading through a symbolic link.
+func readTree(fsys fs.FS, dir string) (*Skill, error) {
 	info, err := fs.Lstat(fsys, dir)
 	if err != nil {
 		return nil, err
@@ -123,14 +137,7 @@ func FromFS(fsys fs.FS, dir string) (*Skill, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := fromFiles(files)
-	if err != nil {
-		return nil, err
-	}
-	if folder := path.Base(dir); folder != s.name {
-		return nil, fmt.Errorf("skill folder %q must match its SKILL.md name %q", folder, s.name)
-	}
-	return s, nil
+	return fromFiles(files)
 }
 
 func relativeTo(dir, name string) string {
@@ -180,19 +187,37 @@ func (s *Skill) Files() iter.Seq2[string, []byte] {
 	}
 }
 
+// File returns a copy of the bytes of the file at the relative path, and
+// false when the skill has no such file.
+func (s *Skill) File(path string) ([]byte, bool) {
+	content, ok := s.files[path]
+	return slices.Clone(content), ok
+}
+
+// description returns the skill's description from its frontmatter.
+func (s *Skill) description() string {
+	description, _ := s.frontmatter["description"].(string)
+	return description
+}
+
 // Entry returns the skill as skills/list and skills/get describe it when
 // it is served at skill://<name>/.
-func (s *Skill) Entry() Entry {
+func (s *Skill) Entry() Entry { return s.EntryAt(s.name) }
+
+// EntryAt returns the skill as skills/list and skills/get describe it when
+// it is served at skill://<skillPath>/, where the last segment of
+// skillPath is the skill's name, as in "ops/deploy".
+func (s *Skill) EntryAt(skillPath string) Entry {
 	resources := make([]Resource, 0, len(s.paths))
 	for _, p := range s.paths {
 		resources = append(resources, Resource{
-			URI:    FileURI(s.name, p),
+			URI:    FileURI(skillPath, p),
 			Digest: s.digests[p],
 			Size:   int64(len(s.files[p])),
 		})
 	}
 	return Entry{
-		URI:         FileURI(s.name, "SKILL.md"),
+		URI:         FileURI(skillPath, "SKILL.md"),
 		Frontmatter: copyMap(s.frontmatter),
 		Resources:   resources,
 	}

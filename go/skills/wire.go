@@ -87,6 +87,47 @@ func (r GetResult) MarshalJSON() ([]byte, error) {
 	}{fields(r), "complete"})
 }
 
+// DirectoryMIMEType is the MIME type of a child of a directory that is
+// itself a directory, as resources/directory/read lists it.
+const DirectoryMIMEType = "inode/directory"
+
+// ReadDirectoryParams are the parameters of resources/directory/read. URI
+// is a directory URI without a trailing slash, such as
+// skill://review/references. Cursor is empty for the first page, and the
+// NextCursor of the previous page after that.
+type ReadDirectoryParams struct {
+	mcp.ParamsBase
+	URI    string `json:"uri"`
+	Cursor string `json:"cursor,omitempty"`
+}
+
+// ReadDirectoryResult is one page of the result of
+// resources/directory/read: the direct children of a directory, each a
+// resource whose MIME type is [DirectoryMIMEType] when it is a directory
+// too. NextCursor is empty on the last page.
+type ReadDirectoryResult struct {
+	mcp.ResultBase
+	mcp.Cacheable
+	Resources  []*mcp.Resource `json:"resources"`
+	NextCursor string          `json:"nextCursor,omitempty"`
+}
+
+// MarshalJSON sends the fields 2026-07-28 requires on every result, as
+// [ListResult] does, and a resources array even when it is empty.
+func (r ReadDirectoryResult) MarshalJSON() ([]byte, error) {
+	// fields has ReadDirectoryResult's fields but not this method; see
+	// ListResult.
+	type fields ReadDirectoryResult
+	r.CacheScope = cmp.Or(r.CacheScope, "private")
+	if r.Resources == nil {
+		r.Resources = []*mcp.Resource{}
+	}
+	return json.Marshal(struct {
+		fields
+		ResultType string `json:"resultType"`
+	}{fields(r), "complete"})
+}
+
 // FileURI returns the skill:// URI of file in the skill served at
 // skillPath. Both parts are percent-encoded as Python's
 // urllib.parse.quote(x, safe="/") does, so the URI is byte for byte the one

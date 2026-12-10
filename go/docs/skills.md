@@ -146,6 +146,118 @@ it changes the capabilities the server advertises, and the SDK reads those
 without a lock. Adding a skill under a name that is already served replaces
 the earlier one, and the server logs a warning.
 
+## Serve a directory of skills
+
+A server that ships its skills inside the binary uses `AddSkill`. A server
+that reads skills from disk uses a `SkillsDirectoryProvider`, which serves
+every skill folder below one or more root directories:
+
+```go
+provider, err := fastmcp.NewSkillsDirectoryProvider(
+	[]string{"/etc/acme/skills", "/usr/share/acme/skills"},
+	fastmcp.SkillsReloadOnRequest(),
+)
+if err != nil {
+	log.Fatal(err)
+}
+
+s := fastmcp.New("acme")
+s.AddSkillsProvider(provider)
+```
+
+A folder that holds a `SKILL.md` is a skill, and its subfolders belong to it.
+The skill is served at its path relative to its root, so
+`/etc/acme/skills/ops/deploy/SKILL.md` is at `skill://ops/deploy/SKILL.md`.
+`skills.Scan` does the reading, and the rules are Python FastMCP's:
+
+- Each folder must be a valid skill, and its name must equal the `name` in
+  its `SKILL.md`. An invalid folder is an error from
+  `NewSkillsDirectoryProvider`, naming every such folder, so a server never
+  starts with skills missing.
+- Hidden folders, such as `.git`, are skipped.
+- A symbolic link is followed only when it points at a skill folder.
+- When a path is below more than one root, the first root wins. A root that
+  does not exist holds no skills, and a leading `~` is the home directory.
+
+The folders are read once, when the provider is built.
+`SkillsReloadOnRequest` reads them again on every request, so edits show up
+while you work on a skill. When that read finds an invalid folder, the
+provider logs the error and keeps serving the last valid skills.
+`provider.Reload` reads the folders on demand and returns the error instead.
+
+`AddSkillsProvider` adds the provider as `AddProvider` does, and registers the
+skills extension, so `skills/list`, `skills/get`, and
+`resources/directory/read` include its skills. A provider added with
+`AddProvider` alone serves its files as resources, and the extension's
+methods see its skills too once something has registered the extension, but
+only `AddSkillsProvider` registers it. Registering the extension changes the
+server's capabilities, so it must happen before the server starts serving,
+and `AddSkillsProvider` panics after that. A server that already has the
+extension, from `AddSkill` or an earlier `AddSkillsProvider`, takes
+another provider at any time.
+
+The server's own `AddSkill` skills come first, then each provider's in the
+order added. The first skill at a path wins, as a whole: the files only a
+later source has at that path are not in `resources/list`, not in
+`resources/directory/read`, and not readable, so an entry always describes the files a read
+returns. Python FastMCP omits a path that two sources serve; the Go server
+serves the first. A loader that fails makes reads of `skill://` URIs fail
+with its error, which the server logs.
+
+A provider that reloads, or a loader that returns different skills over
+time, changes `resources/list` without telling subscribed clients.
+
+### Coding assistants
+
+Each assistant has a function that serves the skills in its own directory,
+at the location Python FastMCP's provider for it uses:
+
+| Function | Directories |
+| --- | --- |
+| `ClaudeSkillsProvider` | `~/.claude/skills` |
+| `CursorSkillsProvider` | `~/.cursor/skills` |
+| `VSCodeSkillsProvider`, `CopilotSkillsProvider` | `~/.copilot/skills` |
+| `CodexSkillsProvider` | `/etc/codex/skills`, then `~/.codex/skills` |
+| `GeminiSkillsProvider` | `~/.gemini/skills` |
+| `GooseSkillsProvider` | `~/.config/agents/skills` |
+| `OpenCodeSkillsProvider` | `~/.config/opencode/skills` |
+
+Each returns a `*SkillsDirectoryProvider` and takes the same options. They
+build on the strict provider, so a folder there that is not a valid skill is
+an error, where Python's deprecated providers for these assistants skip it.
+
+```go
+provider, err := fastmcp.ClaudeSkillsProvider()
+if err != nil {
+	log.Fatal(err)
+}
+
+s := fastmcp.New("my skills")
+s.AddSkillsProvider(provider)
+```
+
+### Skills from another source
+
+A `SkillCatalogProvider` serves whatever its loader returns, keyed by the
+path each skill is served under. The last segment of a path is the skill's
+name, and no path lies inside another skill's. The loader runs on every
+request that needs the skills, so it can read a database or an object store
+and return what is there now:
+
+```go
+provider := fastmcp.NewSkillCatalogProvider(func(context.Context) (map[string]*skills.Skill, error) {
+	runbook := skills.Must(skills.New("runbook", "Handle an incident.", "Page the on-call.\n", nil))
+	return map[string]*skills.Skill{"ops/runbook": runbook}, nil
+})
+
+s := fastmcp.New("acme")
+s.AddSkillsProvider(provider)
+```
+
+A loader that fails, or returns paths that break those rules, leaves its
+skills out of the lists and logs a warning, as a provider whose list fails
+does.
+
 ## What clients see
 
 Each file of the skill is a resource at `skill://<name>/<path>`. Both parts
@@ -159,10 +271,12 @@ func ExampleFileURI() {
 }
 ```
 
-A client that speaks the skills extension calls two methods:
+A client that speaks the skills extension calls these methods:
 
 - `skills/list` returns an entry for every skill.
 - `skills/get` returns the entry for one skill, by the URI of its `SKILL.md`.
+- `resources/directory/read` lists the children of a directory, described
+  below.
 
 An entry lists the skill's frontmatter and, for each file, its URI, size in
 bytes, and SHA-256 digest, so a client can check what it reads:
@@ -205,6 +319,42 @@ files in the JSON that Python FastMCP's client reads. `Skill.Manifest`
 returns those bytes. A resource you add later at one of a skill's URIs
 replaces that file, and the server logs a warning, as for any component
 registered twice.
+
+The server declares `directoryRead` in the extension's settings and answers
+`resources/directory/read`, which lists the direct children of a directory in
+the skill namespace. The directories are every skill's folder and every folder
+below it, and the folders on the way to a skill whose path has more than one
+segment, such as `skill://ops` for `skill://ops/deploy`:
+
+```json
+{
+  "resultType": "complete",
+  "resources": [
+    {
+      "uri": "skill://ops/deploy/SKILL.md",
+      "name": "SKILL.md",
+      "description": "Deploy a service.",
+      "mimeType": "text/markdown"
+    },
+    {
+      "uri": "skill://ops/deploy/scripts",
+      "name": "scripts",
+      "mimeType": "inode/directory"
+    }
+  ],
+  "ttlMs": 0,
+  "cacheScope": "public"
+}
+```
+
+A directory URI has no trailing slash. A child that is a directory has the
+MIME type `inode/directory`, and a client descends by reading it. The
+children are in URI order and are paged by the server's page size, as the
+other lists are. A URI that is a file, names nothing the server serves, or is
+not a valid directory URI is error -32602. `skills.ReadDirectory` computes
+the listing for any `map[string]*skills.Skill`. Python FastMCP does not
+serve or send this method yet, so it is the Go server and the interop test's
+own Python models that exercise it.
 
 ## Read skills with the client
 
@@ -344,5 +494,9 @@ The `fastmcp list --skills` command opts in for you.
 The repository's interop tests serve a skill from Go and read it with Python
 FastMCP's client, and the other way around, over stdio. The fixtures cover a
 byte-order mark and CRLF line endings in `SKILL.md`, a space and a plus sign
-in file names, and a file that is not UTF-8.
+in file names, and a file that is not UTF-8. They also serve a directory of
+skills from Go with a `SkillsDirectoryProvider` and read it with Python's
+client, read a directory that Python's `SkillsDirectoryProvider` serves with
+Go's client, and send `resources/directory/read` from Python with the same
+wire models Python uses for `skills/list`.
 [CONTRIBUTING.md](../CONTRIBUTING.md) says how to run them.

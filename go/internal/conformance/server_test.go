@@ -304,7 +304,7 @@ func TestPromptsReturnWhatTheSuiteExpects(t *testing.T) {
 	}
 }
 
-func TestServerServesASkillWithASubdirectoryFile(t *testing.T) {
+func TestServerServesSkillsWithSubdirectoryFilesAndFromAProvider(t *testing.T) {
 	t.Parallel()
 	c := fastmcptest.Connect(t, conformance.New())
 
@@ -319,7 +319,7 @@ func TestServerServesASkillWithASubdirectoryFile(t *testing.T) {
 
 	files := slices.Collect(maps.Keys(maps.Collect(skill.Files())))
 	slices.Sort(files)
-	if len(entries) != 1 || !slices.Equal(files, []string{"SKILL.md", "references/notes.md"}) {
+	if len(entries) != 2 || !slices.Equal(files, []string{"SKILL.md", "references/notes.md"}) {
 		t.Fatalf("entries %+v, files %v", entries, files)
 	}
 }

@@ -10,10 +10,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log"
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -42,15 +44,62 @@ var files = map[string][]byte{
 
 func TestMain(m *testing.M) {
 	if os.Getenv(serveEnv) == "1" {
-		if err := goServer().Run(context.Background()); err != nil {
-			log.Fatal(err)
-		}
-		return
+		os.Exit(serveGo())
 	}
 	os.Exit(m.Run())
 }
 
-func goServer() *fastmcp.Server {
+// serveGo runs the Go server on stdio and returns the process's exit code.
+func serveGo() int {
+	root, err := os.MkdirTemp("", "skills")
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	defer os.RemoveAll(root) //nolint:errcheck // the directory is in the temporary directory
+	s, err := goServer(root)
+	if err == nil {
+		err = s.Run(context.Background())
+	}
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	return 0
+}
+
+// deployFiles is the skill that Go serves from a directory at ops/deploy,
+// below a folder that is not a skill, so its path has two segments.
+var deployFiles = map[string][]byte{
+	"SKILL.md":       []byte("---\nname: deploy\ndescription: Deploy a service.\n---\nRun scripts/run.md.\n"),
+	"scripts/run.md": []byte("Run it.\n"),
+}
+
+// writeTree writes a skill folder for each of files below root/dir.
+func writeTree(root, dir string, files map[string][]byte) error {
+	for name, data := range files {
+		path := filepath.Join(root, filepath.FromSlash(dir), filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// goServer serves the review and checkout skills as AddSkill does, and the
+// skills below root with a SkillsDirectoryProvider, after it writes deploy
+// there.
+func goServer(root string) (*fastmcp.Server, error) {
+	if err := writeTree(root, "ops/deploy", deployFiles); err != nil {
+		return nil, err
+	}
+	provider, err := fastmcp.NewSkillsDirectoryProvider([]string{root})
+	if err != nil {
+		return nil, err
+	}
 	fsys := fstest.MapFS{}
 	for name, data := range files {
 		fsys["review/"+name] = &fstest.MapFile{Data: data}
@@ -58,8 +107,12 @@ func goServer() *fastmcp.Server {
 	s := fastmcp.New("Go Skills", fastmcp.WithPageSize(1))
 	s.AddSkill(skills.Must(skills.FromFS(fsys, "review")))
 	s.AddSkill(skills.Must(skills.New("checkout", "Check out a cart.", "Confirm the cart.", nil)))
-	return s
+	s.AddSkillsProvider(provider)
+	return s, nil
 }
+
+// allSkills is every skill the Go server lists, in URI order.
+var allSkills = []string{"skill://checkout/SKILL.md", "skill://ops/deploy/SKILL.md", "skill://review/SKILL.md"}
 
 // encoded returns each file's bytes in base64, the form the Python peer
 // prints them in.
@@ -114,6 +167,63 @@ func TestGoClientReadsPythonSkills(t *testing.T) {
 	}
 }
 
+// pythonDirectoryServer writes the skills below a new directory, with the
+// review skill at the top and deploy at ops/deploy, and returns the
+// directory for Python's SkillsDirectoryProvider to serve.
+func pythonDirectoryServer(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := errors.Join(writeTree(root, "review", files), writeTree(root, "ops/deploy", deployFiles)); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestGoClientReadsPythonDirectoryProviderSkills(t *testing.T) {
+	t.Parallel()
+	ctx := timeout(t)
+	c, err := client.Connect(ctx, client.Command("uv", uvArgs("serve-dir", pythonDirectoryServer(t))...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+
+	entries, err := c.ListSkills(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy, err := c.ReadSkill(ctx, "skill://ops/deploy/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	uris := make([]string, 0, len(entries))
+	for _, e := range entries {
+		uris = append(uris, e.URI)
+	}
+	slices.Sort(uris)
+	if want := []string{"skill://ops/deploy/SKILL.md", "skill://review/SKILL.md"}; !slices.Equal(uris, want) {
+		t.Fatalf("listed %q, want %q", uris, want)
+	}
+	if got, want := encoded(maps.Collect(deploy.Files())), encoded(deployFiles); !maps.Equal(got, want) {
+		t.Fatalf("read %q, want %q", got, want)
+	}
+}
+
+func TestGoScanFindsWhatPythonDirectoryProviderServes(t *testing.T) {
+	t.Parallel()
+	root := pythonDirectoryServer(t)
+
+	found, err := skills.Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := slices.Sorted(maps.Keys(found)), []string{"ops/deploy", "review"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 // python runs the Python peer with args followed by the path of this test
 // binary, which the peer starts as the Go server, and decodes the JSON it
 // prints into out.
@@ -141,8 +251,8 @@ func TestPythonClientListsGoSkillsAcrossPages(t *testing.T) {
 	var got []string
 	python(t, &got, "list")
 
-	if want := []string{"skill://checkout/SKILL.md", "skill://review/SKILL.md"}; !slices.Equal(got, want) {
-		t.Fatalf("listed %q, want %q", got, want)
+	if !slices.Equal(got, allSkills) {
+		t.Fatalf("listed %q, want %q", got, allSkills)
 	}
 }
 
@@ -151,13 +261,54 @@ func TestPythonClientReadsGoSkills(t *testing.T) {
 	// extension reads the skill through skills/get; manifest reads the
 	// _manifest resource, as Python does for a server without the
 	// extension.
-	for _, mode := range []string{"extension", "manifest"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			var got map[string]string
-			python(t, &got, "read", "skill://review/SKILL.md", mode)
+	// review is added with AddSkill, and deploy is served from a directory
+	// by a SkillsDirectoryProvider at a path of two segments.
+	skillFiles := map[string]map[string][]byte{
+		"skill://review/SKILL.md":     files,
+		"skill://ops/deploy/SKILL.md": deployFiles,
+	}
+	for uri, want := range skillFiles {
+		for _, mode := range []string{"extension", "manifest"} {
+			t.Run(mode+" "+uri, func(t *testing.T) {
+				t.Parallel()
+				var got map[string]string
+				python(t, &got, "read", uri, mode)
 
-			if want := encoded(files); !maps.Equal(got, want) {
+				if !maps.Equal(got, encoded(want)) {
+					t.Fatalf("read %q, want %q", got, encoded(want))
+				}
+			})
+		}
+	}
+}
+
+// TestPythonClientReadsGoDirectories sends resources/directory/read from
+// Python's client, which validates each page against its own models. The
+// Go server serves one child per page.
+func TestPythonClientReadsGoDirectories(t *testing.T) {
+	t.Parallel()
+	cases := map[string][][3]string{
+		"skill://ops": {{"deploy", "inode/directory", "skill://ops/deploy"}},
+		"skill://ops/deploy": {
+			{"SKILL.md", "text/markdown", "skill://ops/deploy/SKILL.md"},
+			{"_manifest", "application/json", "skill://ops/deploy/_manifest"},
+			{"scripts", "inode/directory", "skill://ops/deploy/scripts"},
+		},
+		"skill://review": {
+			{"SKILL.md", "text/markdown", "skill://review/SKILL.md"},
+			{"_manifest", "application/json", "skill://review/_manifest"},
+			{"a+b.md", "text/markdown", "skill://review/a%2Bb.md"},
+			{"data.bin", "application/octet-stream", "skill://review/data.bin"},
+			{"guide one.md", "text/markdown", "skill://review/guide%20one.md"},
+		},
+	}
+	for uri, want := range cases {
+		t.Run(uri, func(t *testing.T) {
+			t.Parallel()
+			var got [][3]string
+			python(t, &got, "directory", uri)
+
+			if !slices.Equal(got, want) {
 				t.Fatalf("read %q, want %q", got, want)
 			}
 		})

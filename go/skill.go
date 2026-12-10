@@ -4,8 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"mime"
-	"path"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -33,23 +31,10 @@ import (
 // [WithExtension] has the skills extension's identifier.
 func (s *Server) AddSkill(skill *skills.Skill) {
 	name := skill.Name()
-	ext := skillsExtension{server: s}
-	methods := ext.Methods()
-	// The check and the change to the capabilities happen under one lock,
-	// which markServing also takes, so serving cannot start between them.
 	s.mu.Lock()
-	if s.serving.Load() {
+	if msg := s.installSkillsExtension("AddSkill", false); msg != "" {
 		s.mu.Unlock()
-		panic("fastmcp: AddSkill after the server started serving")
-	}
-	registered := s.extension(skills.ExtensionID)
-	if _, ours := registered.(skillsExtension); registered != nil && !ours {
-		s.mu.Unlock()
-		panic(fmt.Sprintf("fastmcp: AddSkill cannot serve skills, because another extension, %T, has the identifier %q",
-			registered, skills.ExtensionID))
-	}
-	if registered == nil {
-		s.installExtension(registeredExtension{ext.Identifier(), ext}, methods, nil)
+		panic(msg)
 	}
 	old := s.skills[name]
 	s.skills[name] = skill
@@ -65,28 +50,45 @@ func (s *Server) AddSkill(skill *skills.Skill) {
 		s.mcp.RemoveResources(uris...)
 	}
 
-	description, _ := skill.Entry().Frontmatter["description"].(string)
 	for file, content := range skill.Files() {
-		r := &mcp.Resource{
-			URI:      skills.FileURI(name, file),
-			Name:     name + "/" + file,
-			MIMEType: skillFileMIMEType(file),
-		}
-		if file == "SKILL.md" {
-			r.Description = description
-		}
+		r := skillFileResource(name, skill, file)
 		text := strings.HasPrefix(r.MIMEType, "text/") && utf8.Valid(content)
 		s.register("resource", r.URI)
 		s.mcp.AddResource(r, fixedContents(r, content, text))
 	}
-	manifest := &mcp.Resource{
-		URI:         skills.FileURI(name, "_manifest"),
-		Name:        name + "/_manifest",
-		Description: "File listing for " + name,
-		MIMEType:    "application/json",
-	}
+	manifest := skillManifestResource(name, skill)
 	s.register("resource", manifest.URI)
 	s.mcp.AddResource(manifest, fixedContents(manifest, skill.Manifest(), true))
+}
+
+// installSkillsExtension registers the skills extension for the method
+// named caller unless it is registered, and returns the message to panic
+// with when it cannot: the server is serving, or another extension has the
+// identifier. The caller holds s.mu, which markServing also takes, so
+// serving cannot start between the check and the change to the
+// capabilities.
+//
+// With joinExisting, a server that is serving and already has the
+// extension is not an error, because adding a source then changes no
+// capability.
+func (s *Server) installSkillsExtension(caller string, joinExisting bool) string {
+	registered := s.extension(skills.ExtensionID)
+	_, ours := registered.(skillsExtension)
+	if ours && joinExisting {
+		return ""
+	}
+	if s.serving.Load() {
+		return "fastmcp: " + caller + " after the server started serving"
+	}
+	if registered != nil && !ours {
+		return fmt.Sprintf("fastmcp: %s cannot serve skills, because another extension, %T, has the identifier %q",
+			caller, registered, skills.ExtensionID)
+	}
+	if registered == nil {
+		ext := skillsExtension{server: s}
+		s.installExtension(registeredExtension{ext.Identifier(), ext}, ext.Methods(), ext.Settings())
+	}
+	return ""
 }
 
 // skillsExtension is the io.modelcontextprotocol/skills extension: the
@@ -99,37 +101,50 @@ type skillsExtension struct {
 
 func (skillsExtension) Identifier() string { return skills.ExtensionID }
 
+// Settings declares directoryRead, because the extension serves
+// resources/directory/read for every directory in the skill namespaces.
+func (skillsExtension) Settings() map[string]any { return map[string]any{"directoryRead": true} }
+
 func (e skillsExtension) Methods() []Method {
 	return []Method{
 		CustomMethod("skills/list", e.server.listSkills),
 		CustomMethod("skills/get", e.server.getSkill),
+		CustomMethod("resources/directory/read", e.server.readDirectory),
 	}
 }
 
 // resourceURIs returns the URI of every resource AddSkill registers for
 // skill.
 func resourceURIs(skill *skills.Skill) []string {
-	uris := []string{skills.FileURI(skill.Name(), "_manifest")}
+	uris := []string{skills.FileURI(skill.Name(), skills.ManifestFile)}
 	for file := range skill.Files() {
 		uris = append(uris, skills.FileURI(skill.Name(), file))
 	}
 	return uris
 }
 
-// skillFileMIMEType returns the MIME type Python FastMCP gives a skill
-// file: the one its extension names, without parameters, or
-// application/octet-stream. Python registers .md as text/markdown, which
-// not every system's MIME table has.
-func skillFileMIMEType(file string) string {
-	ext := path.Ext(file)
-	if ext == ".md" {
-		return "text/markdown"
+// skillFileResource describes the file of skill served at skillPath.
+func skillFileResource(skillPath string, skill *skills.Skill, file string) *mcp.Resource {
+	r := &mcp.Resource{
+		URI:      skills.FileURI(skillPath, file),
+		Name:     skillPath + "/" + file,
+		MIMEType: skills.FileMIMEType(file),
 	}
-	mimeType, _, err := mime.ParseMediaType(mime.TypeByExtension(ext))
-	if err != nil {
-		return "application/octet-stream"
+	if file == "SKILL.md" {
+		r.Description, _ = skill.Entry().Frontmatter["description"].(string)
 	}
-	return mimeType
+	return r
+}
+
+// skillManifestResource describes the _manifest of skill served at
+// skillPath.
+func skillManifestResource(skillPath string, skill *skills.Skill) *mcp.Resource {
+	return &mcp.Resource{
+		URI:         skills.FileURI(skillPath, skills.ManifestFile),
+		Name:        skillPath + "/" + skills.ManifestFile,
+		Description: "File listing for " + skill.Name(),
+		MIMEType:    "application/json",
+	}
 }
 
 // fixedContents returns a handler that reads content as r, sent as text or
@@ -148,13 +163,12 @@ func fixedContents(r *mcp.Resource, content []byte, text bool) mcp.ResourceHandl
 // listSkills answers skills/list with one page of the served skills, in
 // URI order, at most the server's page size, paged by URI as the
 // dispatcher pages the component lists.
-func (s *Server) listSkills(_ context.Context, params *skills.ListParams) (*skills.ListResult, error) {
-	s.mu.Lock()
-	entries := make([]skills.Entry, 0, len(s.skills))
-	for _, skill := range s.skills {
-		entries = append(entries, skill.Entry())
+func (s *Server) listSkills(ctx context.Context, params *skills.ListParams) (*skills.ListResult, error) {
+	catalog := s.skillCatalog(ctx)
+	entries := make([]skills.Entry, 0, len(catalog))
+	for path, skill := range catalog {
+		entries = append(entries, skill.EntryAt(path))
 	}
-	s.mu.Unlock()
 	slices.SortFunc(entries, func(a, b skills.Entry) int { return cmp.Compare(a.URI, b.URI) })
 
 	page, next, err := pageOf(entries, func(e skills.Entry) string { return e.URI }, params.Cursor, s.pageSize())
@@ -166,11 +180,9 @@ func (s *Server) listSkills(_ context.Context, params *skills.ListParams) (*skil
 
 // getSkill answers skills/get with the skill whose SKILL.md is at the
 // requested URI.
-func (s *Server) getSkill(_ context.Context, params *skills.GetParams) (*skills.GetResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, skill := range s.skills {
-		if entry := skill.Entry(); entry.URI == params.URI {
+func (s *Server) getSkill(ctx context.Context, params *skills.GetParams) (*skills.GetResult, error) {
+	for path, skill := range s.skillCatalog(ctx) {
+		if entry := skill.EntryAt(path); entry.URI == params.URI {
 			return &skills.GetResult{Cacheable: s.cacheable(), Skill: entry}, nil
 		}
 	}
