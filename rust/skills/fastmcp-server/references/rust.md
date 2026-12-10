@@ -271,14 +271,36 @@ In a test, the same body goes in a `#[tokio::test] async fn`. A
 as a subprocess over stdio, and an `http://` URL connects over Streamable
 HTTP with the `http-client` feature. A request waits as long as the server
 takes unless `Client::builder().timeout(limit)` sets a limit, past which it
-fails with `ClientError::Timeout`; `init_timeout(limit)` limits `connect`.
+fails with `ClientError::Timeout`, counting each round trip to the server and
+not the time a handler takes to answer; `init_timeout(limit)` limits `connect`.
 See `docs/testing.md` and `docs/client.md`.
+
+## Client settings
+
+`Client::builder()` takes the client's handlers and settings before
+`connect`. `on_elicitation` (form requests), `on_url_elicitation`,
+`on_sampling` (or `on_sampling_with_tools`), and `roots(..)` (each root a
+`file://` URI) make the client declare the matching capability, so a
+server asks for input only from a client that can answer.
+`on_tool_list_changed`, `on_prompt_list_changed`, and
+`on_resource_list_changed` take a callback with no arguments, and
+`on_resource_updated` takes one for `Client::subscribe`. The handlers run
+concurrently, so one that asks a single user must serialize itself. Over
+HTTP, `bearer_token("..")` and `header(name, value)` go only to the
+server's own origin, and `header` refuses `Accept`, `Content-Type`, and
+every `Mcp-` header with `ClientError::Config`. The `client-auth` feature
+adds `oauth(AuthorizationManager)` for rmcp's OAuth client, which follows
+only same-origin redirects; fastmcp-rs runs no OAuth
+flow. `client.peer()` returns rmcp's `Peer` for anything else, and
+`ClientBuilder::extension` declares a `ClientExtension`. Read
+`docs/client.md`.
 
 ## Skills
 
 Build a skill with `Skill::new(name, description, instructions)` and
 `.file(path, bytes)`, or read one with `Skill::from_directory`, whose
-directory name must match the `name` in its `SKILL.md`. Serve it with
+directory name must match the `name` in its `SKILL.md`; `write_dir` writes
+one to a new directory named for it. Serve it with
 `FastMCP::skill`. `skills/list` returns skills sorted by the URI of their
 `SKILL.md`, as Python FastMCP does. The client reads a skill back with
 `list_skills` and `read_skill`, which checks each file's size and digest:

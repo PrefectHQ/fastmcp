@@ -135,6 +135,22 @@ impl Skill {
         directory::read(path.as_ref(), Limits::DEFAULT)
     }
 
+    /// Writes the skill to the new directory `parent/<name>`, which
+    /// [`from_directory`](Self::from_directory) reads back, creating
+    /// `parent` when it is missing.  Returns the directory it wrote.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `parent/<name>` already exists, so a skill
+    /// never overwrites another, or when a file cannot be written; the
+    /// directory is then removed again.
+    pub fn write_dir(
+        &self,
+        parent: impl AsRef<std::path::Path>,
+    ) -> Result<std::path::PathBuf, SkillError> {
+        directory::write(self, parent.as_ref())
+    }
+
     pub(crate) fn build(
         files: BTreeMap<String, Vec<u8>>,
         limits: Limits,
@@ -248,6 +264,16 @@ mod tests {
             .chain(extra)
             .map(|(path, content)| ((*path).to_owned(), content.as_bytes().to_vec()))
             .collect()
+    }
+
+    #[test]
+    fn write_dir_writes_a_skill_that_from_directory_reads_back() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let skill = Skill::from_files(files(&[("ref/a.md", "A")])).unwrap();
+
+        let root = skill.write_dir(temp.path()).unwrap();
+
+        assert_eq!(Skill::from_directory(root).unwrap(), skill);
     }
 
     #[test]

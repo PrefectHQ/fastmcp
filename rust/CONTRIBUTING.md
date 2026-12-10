@@ -58,7 +58,7 @@ arguments lists the recipes.
 | `just msrv`        | The workspace builds with the minimum supported Rust version.         |
 | `just cov`         | Line coverage is 100%.  `just cov-html` opens a report.               |
 | `just conformance` | The MCP conformance suite passes, apart from the expected failures.   |
-| `just interop`     | Skills round-trip with Python FastMCP in both directions.             |
+| `just interop`     | Skills round-trip with, and the client works against, Python FastMCP. |
 
 CI runs the tests on Linux, macOS, and Windows, and the other checks on Linux.
 
@@ -82,8 +82,12 @@ in the same change.  The conformance server uses only the fastmcp-rs API.
 `just interop` runs the ignored tests in
 `crates/fastmcp-rs/tests/interop_skills_python.rs`.  They check that
 fastmcp-rs and Python FastMCP read each other's skills byte for byte, in
-both directions.  uv installs the Python FastMCP version pinned in
-`interop/skills_python.py`.
+both directions.  The tests in
+`crates/fastmcp-rs/tests/interop_client_python.rs` connect the Rust client
+to a Python FastMCP server that requires a bearer token and asks the client
+for sampling, elicitation, and roots.  uv installs the Python FastMCP
+version pinned in `interop/skills_python.py` and
+`interop/client_python_server.py`.
 
 ## Tests
 

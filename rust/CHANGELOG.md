@@ -15,7 +15,8 @@ servers see.  The minimum supported Rust version is 1.99.  Its direct
 dependencies are rmcp, tokio, tokio-util, schemars, serde, serde_json,
 thiserror, futures, tracing, sha2, base64, yaml_serde, regex, and rand,
 with axum, http, http-body-util, bytes, and tower-service for the
-`http-server` feature.
+`http-server` feature, http for the `http-client` feature, and reqwest for
+the `client-auth` feature.
 
 ### Added
 
@@ -132,6 +133,37 @@ with axum, http, http-body-util, bytes, and tower-service for the
   request and connect timeouts, and where a program's standard error goes.
   The client returns `ClientError::UnsupportedProtocol` for a server that
   does not speak 2026-07-28.
+- Client handlers and settings: `on_sampling` and `on_sampling_with_tools`
+  answer a server's sampling requests; `roots`, `Client::add_roots`, and
+  `Client::remove_roots` offer roots, with no list-changed capability,
+  because 2026-07-28 removed that notification;
+  `on_tool_list_changed`, `on_prompt_list_changed`,
+  `on_resource_list_changed`, `on_resource_updated`, `Client::subscribe`,
+  and `Client::unsubscribe` receive notifications over `subscriptions/listen`
+  streams, and `subscribe` fails with `ClientError::Subscribe` for a server
+  that does not declare `resources.subscribe`; `Client::complete` asks for
+  argument completions; `Client::peer` returns rmcp's peer for raw access;
+  and `ClientExtension` declares an extension and adds its `_meta` to
+  requests.  Over HTTP, `bearer_token` and `header` go only to the server's
+  origin and `header` refuses `Accept`, `Content-Type`, and `Mcp-` headers
+  with `ClientError::Config`; `http_config` takes rmcp's transport
+  configuration; and the `client-auth` feature adds `oauth`, which passes
+  rmcp's OAuth client through, with the client sending requests only to the
+  server's origin.  The handlers run concurrently.  `on_url_elicitation`
+  answers URL elicitation requests, and the client declares
+  `elicitation.form` and `elicitation.url` for the handlers it has.  The
+  `timeout` counts each round trip to the server and not the time
+  elicitation and sampling handlers take.  A list-changed stream that the
+  server acknowledges with less than the client asked for fails `connect`,
+  and a stream the server ends later is reopened with a bounded backoff.
+  Roots must be `file://` URIs, and `Client::add_roots` returns a `Result`.
+  One credential only: `bearer_token`, an `Authorization` header, an
+  `auth_header` in `http_config`, and `oauth` conflict.
+- `Skill::write_dir`, which writes a skill to a new directory that
+  `Skill::from_directory` reads back, and whose errors name the path.
+- An interop test of the client against a Python FastMCP 4.2.8 server that
+  requires a bearer token and asks for sampling, elicitation, and roots,
+  run by `just interop`.
 - A live registry: a clone of a `FastMCP` is the same server, sharing its
   components and options with every clone and every transport serving one.
   `FastMCP::handle()` returns a `ServerHandle`, whose `add_tool`,

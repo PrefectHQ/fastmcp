@@ -111,14 +111,14 @@ conformance:
         @modelcontextprotocol/conformance@{{ conformance_version }} \
         conformance/expected-failures.yml
 
-# The tests cover skills, and the stores' golden files, file trees, and
-# Redis entries.  They need uv and network access: uv installs the versions
-# pinned in interop/skills_python.py and interop/store_python.py.  The Redis
-# tests need a Redis server, as `just test` does.
-# Run the interop tests against Python FastMCP, in both directions.
+# Run the interop tests against Python FastMCP: skills in both directions,
+# the client against a Python server that requires a token, and the stores'
+# golden files, file trees and Redis entries.  Needs uv and network access:
+# uv installs the FastMCP version pinned in each script under interop/.  The
+# Redis tests need a Redis server, as `just test` does.
 interop:
-    cargo test --package fastmcp-rs --test interop_skills_python --all-features --locked \
-        -- --ignored
+    cargo test --package fastmcp-rs --test interop_skills_python \
+        --test interop_client_python --all-features --locked -- --ignored
     bash scripts/with-redis.sh cargo test --package fastmcp-rs-store-encrypted \
         --package fastmcp-rs-store-redis --test interop_python --all-features --locked \
         -- --ignored

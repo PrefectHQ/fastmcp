@@ -200,8 +200,8 @@ jobs:
           node-version: 24
       - run: just conformance
 
-  # Needs uv, which installs the Python FastMCP versions pinned in
-  # interop/skills_python.py and interop/store_python.py.
+  # Needs uv, which installs the Python FastMCP version pinned in each script
+  # under interop/.
   interop:
     name: Python interop
     runs-on: ubuntu-latest
@@ -232,7 +232,7 @@ jobs:
           version: 0.13.5
           # The script pins its dependencies inline, so its contents key the
           # uv cache; the default globs match no file in this repository.
-          cache-dependency-glob: interop/*_python.py
+          cache-dependency-glob: interop/*.py
       - run: just interop
         env:
           FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
