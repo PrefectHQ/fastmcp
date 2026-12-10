@@ -84,7 +84,16 @@ server refuses to ask a client for input it did not declare a capability
 for, with error -32021; check `fastmcp.ClientCapabilities(ctx)` before
 asking when the tool can do without the answer. A URL-mode request needs
 `elicitation.url`, and a form-mode request needs `elicitation.form` or an
-empty `elicitation` object.
+empty `elicitation` object. Forms take `enum` and `enumtitles` (titled
+choice), `enum` on a `[]string` (multi-select), `format`, `minlength`,
+`maxlength`, `minimum`, `maximum`, `minitems`, and `maxitems` tags.
+`fastmcp.ElicitValue[V]` asks for one scalar, `ElicitChoice` and
+`ElicitChoices` for one or several `fastmcp.Choice` values built at run
+time, and `ElicitURL` sends the user to a URL, which needs
+`elicitation.url`. For a sampling or roots request, return
+`fastmcp.NeedInput` and read the answer next round with
+`fastmcp.InputResponse[*mcp.CreateMessageResult]` or
+`InputResponse[*mcp.ListRootsResult]`.
 `client.Connect` returns an error that wraps `client.ErrUnsupportedProtocol`
 for a server that does not speak 2026-07-28. Read `docs/protocol.md` before
 relying on server-to-client requests.

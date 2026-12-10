@@ -189,6 +189,47 @@ func sampling() client.Option {
 	})
 }
 
+func TestSamplingAndRootsToolsCompleteWithAnswers(t *testing.T) {
+	t.Parallel()
+	roots := client.WithRoots(&mcp.Root{URI: "file:///work"}) //nolint:staticcheck // SA1019: see sampling
+	cases := map[string]struct {
+		tool, want string
+		opts       []client.Option
+	}{
+		"sampling":        {"test_input_required_result_sampling", "text: Sampling response: Hi", []client.Option{sampling()}},
+		"roots":           {"test_input_required_result_list_roots", "text: Roots: 1 (file:///work)", []client.Option{roots}},
+		"multiple inputs": {"test_input_required_result_multiple_inputs", "text: Received Hi from Ada: Roots: 1 (file:///work); accept", []client.Option{answering("accept"), sampling(), roots}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := fastmcptest.Connect(t, conformance.New(), tc.opts...)
+
+			if got := callTool(t, c, tc.tool); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A sampling answer that is not text still reaches the tool, which names its
+// type.
+//
+//nolint:staticcheck // SA1019: see sampling
+func TestSamplingToolReadsAnAnswerThatIsNotText(t *testing.T) {
+	t.Parallel()
+	image := client.WithSampling(func(context.Context, *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
+		return &mcp.CreateMessageResult{Model: "test", Role: "assistant", Content: &mcp.ImageContent{Data: []byte{1}, MIMEType: "image/png"}}, nil
+	})
+	c := fastmcptest.Connect(t, conformance.New(), image)
+
+	got := callTool(t, c, "test_input_required_result_sampling")
+
+	if want := "text: Sampling response: *mcp.ImageContent"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestToolsAskOnlyForDeclaredCapabilities(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {

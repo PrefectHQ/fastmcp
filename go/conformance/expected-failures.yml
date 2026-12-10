@@ -20,17 +20,6 @@
 # scenario:check.
 
 server:
-  # A tool can ask for a sampling result with fastmcp.NeedInput, but 0.1.0
-  # has no API that returns the client's sampling answer to the handler on
-  # the retry.
-  - input-required-result-basic-sampling:sep-2322-sampling-incomplete
-  # A tool can ask for the client's roots with fastmcp.NeedInput, but 0.1.0
-  # has no API that returns the client's roots/list answer to the handler on
-  # the retry.
-  - input-required-result-basic-list-roots:sep-2322-list-roots-incomplete
-  # The scenario asks for an elicitation, a sampling result, and the roots
-  # in one round. 0.1.0 returns only elicitation answers to a handler.
-  - input-required-result-multiple-input-requests:sep-2322-multiple-inputs-incomplete
   # AddSkill names the SKILL.md resource "<skill>/SKILL.md", as Python
   # FastMCP does, and the check wants it to be the frontmatter name alone.
   # The three ports match Python here, so this changes with Python.

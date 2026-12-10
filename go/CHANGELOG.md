@@ -69,6 +69,15 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   `NeedInput` with no requests. An elicitation request in URL mode needs the
   client's `elicitation.url`, and one in form mode needs `elicitation.form`
   or an empty `elicitation` object, as the spec requires.
+- Richer elicitation forms. `Elicit` forms take `enum` with `enumtitles`
+  (titled choices), `enum` on a `[]string` (multi-select, with `minitems`
+  and `maxitems`), `format`, `minlength`, `maxlength`, `minimum`, and
+  `maximum`; the same tags work on tool arguments. `ElicitValue` asks for
+  one scalar, `ElicitChoice` and `ElicitChoices` ask for one or several of a
+  list of `Choice` values built at run time, and `ElicitURL` sends the user
+  to a URL. `InputResponse[R]` returns the client's answer to any input
+  request, such as a sampling or roots request that `NeedInput` sent, in the
+  round that has it or a later one.
 - MCP Apps, low level: `fastmcp.UI` and `fastmcp.MIMETypeApp`. A resource or
   template at a `ui://` URI is served as `text/html;profile=mcp-app` unless
   `MIMEType` says otherwise.
