@@ -1,0 +1,26 @@
+# FastMCP for Go
+
+> FastMCP for Go builds Model Context Protocol (MCP) servers and clients in Go, on the official MCP Go SDK. It speaks MCP protocol version 2026-07-28 only.
+
+These pages ship in the module's `docs/` directory, so they match the version a project builds with. The API reference is `go doc github.com/prefectlabs/fastmcp-go` and its subpackages `client`, `skills`, and `fastmcptest`.
+
+## Servers
+
+- [Quickstart](quickstart.md): Install fastmcp-go, write a server with one tool, test it, and run it.
+- [Tools](tools.md): Expose Go functions as operations that a model can call, with schemas built from Go types.
+- [Resources](resources.md): Serve content that clients read by URI, from fixed resources and URI templates.
+- [Prompts](prompts.md): Offer reusable message templates that users pick and fill in.
+- [Skills](skills.md): Ship Agent Skills with a server, so clients can read the instructions for a task alongside the tools that do it.
+- [Context](context.md): Log to the client, report progress, and read the request's ID and HTTP headers from a handler's context.
+- [Elicitation](elicitation.md): Ask the user for input in the middle of a tool call, resource read, or prompt, and keep values between rounds.
+- [Apps](apps.md): Link a tool to an HTML page that an MCP Apps host shows alongside the tool's result.
+- [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own HTTP server.
+
+## Clients and testing
+
+- [Client](client.md): Connect to an MCP server from Go, call its tools, read its resources, and render its prompts.
+- [Testing](testing.md): Test a server through a real client, in memory or over stdio and HTTP, with the fastmcptest package.
+
+## Concepts
+
+- [Protocol](protocol.md): FastMCP for Go 0.1.0 speaks MCP 2026-07-28 only; what older clients and older servers see.
