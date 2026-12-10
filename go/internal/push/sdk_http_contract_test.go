@@ -187,16 +187,22 @@ func TestAPushedStreamCarriesMappedErrorsAsEvents(t *testing.T) {
 // The SDK writes the response only after its receiving middleware
 // returns, so push.Scope closes the pusher before the response: a
 // goroutine that pushes until it is refused never pushes after it.
+//
+// The goroutine pushes with a context that does not end with the request,
+// because go-sdk cancels the request's context once it has written the
+// response, and a push that saw that first would be refused with the
+// context's error instead of ErrClosed.
 func TestSDKWritesTheResponseAfterTheMiddlewareReturns(t *testing.T) {
 	t.Parallel()
 	w := newBasicWriter()
 	refused := make(chan error, 1)
 	s := newSDKServer(t, func(ctx context.Context, _ *mcp.ServerSession, _ *pushParams) (*pushResult, error) {
 		pusher, _ := push.From(ctx)
+		pushCtx := context.WithoutCancel(ctx)
 		first := make(chan struct{})
 		go func() {
 			for i := 0; ; i++ {
-				err := pusher.Notify(ctx, "notifications/test", map[string]int{"n": i})
+				err := pusher.Notify(pushCtx, "notifications/test", map[string]int{"n": i})
 				if i == 0 {
 					close(first)
 				}
