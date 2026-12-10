@@ -138,3 +138,11 @@ def test_a_later_caller_does_not_inherit_a_failed_agent_run():
     assert run_key(first, name, parameters) == run_key(first, name, parameters)
     assert run_key(first, name, parameters) != run_key(second, name, parameters)
     assert run_key(first, name, parameters) != run_key(first, name, {"other": 1})
+
+
+def test_intake_tool_downloads_outlast_a_short_github_outage():
+    # A 504 from GitHub's release downloads lasted past 17 seconds of retries on
+    # 12-10 and failed a whole intake run.
+    from flows.agentic_stack_runtime import intake_tools
+
+    assert sum(intake_tools.retry_delay_seconds) >= 60
