@@ -9,11 +9,16 @@
 // Each check uses collection names of its own, so stores that share a
 // backend, such as one Redis database, can run the checks in parallel.
 //
-// Each check runs in a [testing/synctest] bubble, and open is called inside
-// it, so the expiry checks move the clock with [time.Sleep] instead of
-// waiting. A store passes them only if it decides expiry by the time
-// [time.Now] reports, as every store in this module does: Redis's own
-// expiry, for one, is not what Get and Delete go by.
+// The expiry checks each run in a [testing/synctest] bubble, so they move
+// the clock with [time.Sleep] instead of waiting. A store passes them only
+// if it decides expiry by the time [time.Now] reports, as every store in
+// this module does: Redis's own expiry, for one, is not what Get and Delete
+// go by. Run calls open inside the bubble for these checks, and each uses
+// its store from one goroutine. A store that holds a network client should
+// create the client in open, so that nothing the client makes in one
+// bubble is used outside it, which the runtime stops with a fatal error.
+// The other checks, including the one that deletes from many goroutines at
+// once, run outside any bubble.
 package storetest
 
 import (
@@ -32,13 +37,17 @@ import (
 	"github.com/prefectlabs/fastmcp-go/store"
 )
 
-// Run runs every check as a parallel subtest of t, each in a synctest
-// bubble against a store that open returns inside the bubble.
+// Run runs every check as a parallel subtest of t, each against a store
+// that open returns. An expiry check calls open inside its synctest bubble.
 func Run(t *testing.T, open func(t *testing.T) store.Store) {
 	t.Helper()
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
+			if !c.expiry {
+				c.run(checker{t, t.Context(), open(t)})
+				return
+			}
 			synctest.Test(t, func(t *testing.T) {
 				c.run(checker{t, t.Context(), open(t)})
 			})
@@ -57,26 +66,28 @@ type checker struct {
 	s   store.Store
 }
 
+// checks are what Run runs. An expiry check runs in a synctest bubble.
 var checks = []struct {
-	name string
-	run  func(c checker)
+	name   string
+	run    func(c checker)
+	expiry bool
 }{
-	{"GetReportsAMissingKey", getReportsAMissingKey},
-	{"PutThenGetReturnsTheValue", putThenGetReturnsTheValue},
-	{"PutReplacesTheValue", putReplacesTheValue},
-	{"CollectionsAreSeparate", collectionsAreSeparate},
-	{"DeleteReportsWhetherItRemovedTheKey", deleteReportsWhetherItRemovedTheKey},
-	{"DeleteReportsAMissingKey", deleteReportsAMissingKey},
-	{"PutRejectsAValueThatIsNotAnObject", putRejectsAValueThatIsNotAnObject},
-	{"PutRejectsATTLThatIsNotPositive", putRejectsATTLThatIsNotPositive},
-	{"PutWithATTLReadsBackBeforeItExpires", putWithATTLReadsBackBeforeItExpires},
-	{"AnExpiredValueReadsAsMissing", anExpiredValueReadsAsMissing},
-	{"DeleteOfAnExpiredValueReportsFalse", deleteOfAnExpiredValueReportsFalse},
-	{"DeleteJustBeforeExpiryReportsTrue", deleteJustBeforeExpiryReportsTrue},
-	{"NoExpiryKeepsTheValue", noExpiryKeepsTheValue},
-	{"GetReturnsACopy", getReturnsACopy},
-	{"AwkwardNamesAreDistinct", awkwardNamesAreDistinct},
-	{"ConcurrentDeletesHaveOneWinner", concurrentDeletesHaveOneWinner},
+	{"GetReportsAMissingKey", getReportsAMissingKey, false},
+	{"PutThenGetReturnsTheValue", putThenGetReturnsTheValue, false},
+	{"PutReplacesTheValue", putReplacesTheValue, false},
+	{"CollectionsAreSeparate", collectionsAreSeparate, false},
+	{"DeleteReportsWhetherItRemovedTheKey", deleteReportsWhetherItRemovedTheKey, false},
+	{"DeleteReportsAMissingKey", deleteReportsAMissingKey, false},
+	{"PutRejectsAValueThatIsNotAnObject", putRejectsAValueThatIsNotAnObject, false},
+	{"PutRejectsATTLThatIsNotPositive", putRejectsATTLThatIsNotPositive, false},
+	{"PutWithATTLReadsBackBeforeItExpires", putWithATTLReadsBackBeforeItExpires, false},
+	{"AnExpiredValueReadsAsMissing", anExpiredValueReadsAsMissing, true},
+	{"DeleteOfAnExpiredValueReportsFalse", deleteOfAnExpiredValueReportsFalse, true},
+	{"DeleteJustBeforeExpiryReportsTrue", deleteJustBeforeExpiryReportsTrue, true},
+	{"NoExpiryKeepsTheValue", noExpiryKeepsTheValue, true},
+	{"GetReturnsACopy", getReturnsACopy, false},
+	{"AwkwardNamesAreDistinct", awkwardNamesAreDistinct, false},
+	{"ConcurrentDeletesHaveOneWinner", concurrentDeletesHaveOneWinner, false},
 }
 
 // collection returns a collection name no other check or run uses.
