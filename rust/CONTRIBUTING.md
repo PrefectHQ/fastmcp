@@ -1,8 +1,8 @@
 # Contributing to fastmcp-rs
 
-fastmcp-rs is pre-release and its API is still being designed.  Before you
-start on a change larger than a bug fix, open an issue so we can agree on
-the approach.
+fastmcp-rs is pre-release, and its API can change in any release before
+1.0.0.  Before you start on a change larger than a bug fix, open an issue so
+we can agree on the approach.
 
 ## Setup
 
@@ -14,7 +14,7 @@ llvm-tools.
 The checks use these cargo tools:
 
 ```bash
-cargo install --locked cargo-nextest cargo-llvm-cov cargo-deny typos-cli
+cargo install --locked cargo-nextest cargo-llvm-cov cargo-deny cargo-hack typos-cli
 ```
 
 and [actionlint](https://github.com/rhysd/actionlint) for the workflow files.
@@ -30,6 +30,7 @@ recipes below, so a passing `just check` means a passing CI run on Linux.
 | `just fmt-check`  | Formatting, with rustfmt.  `just fmt` fixes it.                    |
 | `just lint`       | Clippy on every target, with warnings as errors.                   |
 | `just test`       | Tests with nextest, then the doctests, which nextest does not run. |
+| `just features`   | Every combination of the crate's features builds, with cargo-hack. |
 | `just doc`        | The API docs build with no rustdoc warnings.                       |
 | `just deny`       | Dependency licenses, advisories, duplicate versions, and sources.  |
 | `just spell`      | Spelling, with typos.                                              |
@@ -50,6 +51,23 @@ reach them.  Keep each `#[proc_macro_attribute]` in
 `crates/fastmcp-rs-macros/src/lib.rs` a one-line call to an expansion
 function that takes and returns `proc_macro2::TokenStream`, and unit-test the
 expansion function.  The coverage run excludes that `lib.rs`.
+
+## Documentation
+
+A feature isn't done until it is documented.  The guide in `docs/` has one
+page per topic, and `docs/llms.txt` lists every page.  Every `rust` block on
+those pages, in the README, and in
+`skills/fastmcp-server/references/rust.md` is a doctest, because
+`crates/fastmcp-rs/src/doc_examples.rs` and `src/skill_examples.rs` include
+the files.  Write each block as a complete program: its imports, a `main`,
+and no hidden lines, so a reader can copy it whole.  A block that runs a
+client against the server in memory runs in `just test`; mark a block
+`no_run` (as `` ```rust no_run ``, with a space, so GitHub still highlights
+it) when it starts a server or a subprocess.  Tag every other block with its
+language, because rustdoc compiles an untagged block as Rust.
+
+Public items need doc comments, which `just doc` builds with warnings as
+errors.
 
 ## Lints
 

@@ -13,10 +13,20 @@ categories.workspace = true
 
 [dependencies]
 fastmcp-rs.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [[example]]
-name = "version"
-path = "version.rs"
+name = "kitchen_sink"
+path = "kitchen_sink.rs"
+test = true
+
+[[example]]
+name = "unit_converter"
+path = "unit_converter.rs"
+test = true
 
 [lints]
 workspace = true

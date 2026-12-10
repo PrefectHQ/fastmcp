@@ -1,0 +1,259 @@
+# Rust: fastmcp-rs
+
+The package is `fastmcp-rs` and its library is `fastmcp`, so code imports it
+with `use fastmcp::...`. It is built on `rmcp`, the official MCP Rust SDK,
+and needs tokio. Tool arguments and results are described with `serde` and
+`schemars`, so a project that writes tools depends on both:
+
+```toml
+[dependencies]
+fastmcp-rs = { git = "https://github.com/prefectlabs/fastmcp-rs" }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+## Version and docs
+
+fastmcp-rs is not on crates.io, so projects depend on the Git repository.
+`cargo pkgid fastmcp-rs` in the project prints the version and the commit
+the lock file pins. The docs ship in the repository, so they match that
+commit: `cargo metadata --format-version 1` gives the package's
+`manifest_path`, which is `crates/fastmcp-rs/Cargo.toml` inside the
+checkout, and `docs/llms.txt` at the checkout's root lists every page. Read
+only the pages the task needs. `cargo doc -p fastmcp-rs --open` builds the
+API reference.
+
+## Schemas
+
+`#[tool]` turns a function into a tool. The function's name is the tool's
+name, its doc comment is the description, and each parameter's doc comment
+describes that parameter. The input schema comes from the parameter types
+through `schemars`: an `Option<T>` parameter is optional, an enum lists its
+values, and `#[serde(default = "..")]` gives a default. Register tools with
+`tools![..]`:
+
+```rust
+use fastmcp::{FastMCP, Json, client::Client, tool, tools};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Unit {
+    Mm,
+    Cm,
+    M,
+    Km,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+struct Length {
+    value: f64,
+    unit: Unit,
+}
+
+fn metres(unit: Unit) -> f64 {
+    match unit {
+        Unit::Mm => 0.001,
+        Unit::Cm => 0.01,
+        Unit::M => 1.0,
+        Unit::Km => 1000.0,
+    }
+}
+
+/// Convert a length from one metric unit to another.
+#[tool(read_only)]
+fn convert_length(
+    /// The length to convert.
+    value: f64,
+    /// The unit of `value`.
+    from: Unit,
+    /// The unit to convert to.
+    to: Unit,
+) -> Json<Length> {
+    Json(Length { value: value * metres(from) / metres(to), unit: to })
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("Converter").tools(tools![convert_length]);
+    let client = Client::connect(&mcp).await?;
+
+    let listed = client.list_tools().await?;
+    let result = client
+        .call_tool("convert_length", json!({ "value": 2.5, "from": "km", "to": "m" }))
+        .await?;
+
+    assert_eq!(listed[0].name, "convert_length");
+    assert_eq!(result.data::<Length>()?, Length { value: 2500.0, unit: Unit::M });
+    client.close().await?;
+    Ok(())
+}
+```
+
+A tool that returns `Json<T>` gets an output schema from `T` and sends the
+value as `structuredContent`. A number or a bool is structured content
+too, a `String` is one text block, and `ToolResult` builds any other result
+by hand. A bare struct or `Vec` does not compile as a result: wrap it in
+`Json`.
+Arguments are deserialized before the function runs, and a call with a
+missing argument or an unknown enum value fails without running it. A
+parameter of type `Context` or `State<T>` is filled in by the server and
+left out of the schema; mark a parameter `#[arg]` when its own type happens
+to be named `Context` or `State`. Arguments must be owned types, and a
+function that does not consume one trips clippy's pedantic
+`needless_pass_by_value`; silence it on the function with
+`#[expect(clippy::needless_pass_by_value, reason = "...")]`.
+
+## Errors
+
+A tool that returns `Result<_, ToolError>` reports failure two ways.
+`ToolError::new("...")` is a message written for the caller: the client gets
+a result with `isError: true` and that text. Any other error converts into a
+`ToolError` with `?` as an unexpected error, and with
+`FastMCP::mask_error_details(true)` the client sees only `the tool failed
+with an unexpected error`, while the server logs the real error with
+`tracing`. A panic in a handler is caught and reported with the same masked
+message. `ToolError::protocol(ProtocolError::invalid_params(..))` answers
+with a JSON-RPC error instead of a result; use it only when the caller broke
+the protocol contract.
+
+```rust
+use fastmcp::{FastMCP, client::{Client, ClientError}, tool, tools, tools::ToolError};
+use serde_json::json;
+
+/// Read a number from text.
+#[tool]
+fn parse_count(text: String) -> Result<i64, ToolError> {
+    if text.is_empty() {
+        return Err(ToolError::new("text must not be empty"));
+    }
+    Ok(text.parse::<i64>()?)
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("Counter")
+        .mask_error_details(true)
+        .tools(tools![parse_count]);
+    let client = Client::connect(&mcp).await?;
+
+    let empty = client.call_tool("parse_count", json!({ "text": "" })).await;
+    let invalid = client.call_tool("parse_count", json!({ "text": "ten" })).await;
+
+    assert!(matches!(empty, Err(ClientError::Tool(e)) if e.message() == "text must not be empty"));
+    assert!(matches!(
+        invalid,
+        Err(ClientError::Tool(e)) if e.message() == "the tool failed with an unexpected error"
+    ));
+    client.close().await?;
+    Ok(())
+}
+```
+
+A resource handler returns `ResourceError::not_found(..)` for a URI that
+matches its template but names nothing, and a prompt handler returns
+`PromptError::new(..)`.
+
+## Protocol
+
+fastmcp-rs serves and speaks only MCP 2026-07-28, statelessly: there is no
+`initialize` handshake and no session. An older client that sends
+`initialize` gets JSON-RPC error `-32022` naming the supported version.
+`Client::connect` returns `ClientError::UnsupportedProtocol` for a server
+that does not speak 2026-07-28.
+
+Ask the user for input with `ctx.elicit::<T>(key, message)?`. The first call
+ends the round with an input-required result; the client answers and calls
+the tool again, and the handler runs from the top, so code before `elicit`
+runs once per round. `ctx.set_request_state(&value)` carries values to the
+next round, signed but not encrypted. Elicitation works in tools only, and a
+client that did not declare the elicitation capability gets a tool error
+instead of a question. Give every replica the same key of at least 32 bytes
+in `FASTMCP_REQUEST_STATE_KEY`, or with `FastMCP::request_state_key`. Read
+`docs/protocol.md` and `docs/elicitation.md`.
+
+## Testing
+
+`Client::connect(&mcp)` connects a real client to a server in memory, with
+no subprocess or port. Build the server in a `server()` function that both
+`main` and the tests call, and check results the way a client sees them:
+
+```rust
+use fastmcp::{FastMCP, Json, client::{Client, ClientError}, tool, tools, tools::ToolError};
+use serde_json::json;
+
+/// Search the notes for a query.
+#[tool(read_only)]
+fn search_notes(query: String) -> Result<Json<Vec<String>>, ToolError> {
+    if query.is_empty() {
+        return Err(ToolError::new("query must not be empty"));
+    }
+    Ok(Json(vec![format!("a note about {query}")]))
+}
+
+fn server() -> FastMCP {
+    FastMCP::new("Notes").tools(tools![search_notes])
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect(&server()).await?;
+
+    let error = client
+        .call_tool("search_notes", json!({ "query": "" }))
+        .await
+        .err();
+
+    assert!(matches!(error, Some(ClientError::Tool(e)) if e.message() == "query must not be empty"));
+    client.close().await?;
+    Ok(())
+}
+```
+
+In a test, the same body goes in a `#[tokio::test] async fn`. A
+`tokio::process::Command` target runs the server as a subprocess over stdio,
+and an `http://` URL connects over Streamable HTTP with the `http-client`
+feature. See `docs/testing.md`.
+
+## Skills
+
+Build a skill with `Skill::new(name, description, instructions)` and
+`.file(path, bytes)`, or read one with `Skill::from_directory`, whose
+directory name must match the `name` in its `SKILL.md`. Serve it with
+`FastMCP::skill`. The client reads it back with `list_skills` and
+`read_skill`, which checks each file's size and digest:
+
+```rust
+use fastmcp::{FastMCP, client::Client, skills::Skill};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let triage = Skill::new(
+        "issue-triage",
+        "Assign an incoming bug report to the team that owns it.",
+        "Check for duplicates. For a new issue, choose an owner from routing.md.\n",
+    )?
+    .file("routing.md", "Login failures go to Identity.\n")?;
+    let client = Client::connect(&FastMCP::new("Triage").skill(triage.clone())).await?;
+
+    let listed = client.list_skills().await?;
+    let read = client.read_skill(&listed[0].uri).await?;
+
+    assert_eq!(listed[0].uri, "skill://issue-triage/SKILL.md");
+    assert_eq!(read, triage);
+    client.close().await?;
+    Ok(())
+}
+```
+
+Read `docs/skills.md`.
+
+## Running
+
+`FastMCP::run` serves stdio, or Streamable HTTP when `FASTMCP_TRANSPORT=http`,
+on `127.0.0.1:8000` at `/mcp` by default. `http_service()` returns a tower
+service to mount in an existing axum or hyper server. Read `docs/running.md`.
