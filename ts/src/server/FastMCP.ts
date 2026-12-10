@@ -522,6 +522,7 @@ export class FastMCP {
   private _originGuard: ((req: IncomingMessage, res: ServerResponse) => boolean) | null = null
   private _primaryState = new Map<string, unknown>()
   private _httpServer: HttpServer | null = null
+  private readonly _openResponses = new Set<ServerResponse>()
   private _address: ServerAddress | null = null
   private _isRunning = false
   private _sessions = new Map<string, Session>()
@@ -2481,6 +2482,7 @@ export class FastMCP {
     )
 
     this._httpServer = httpServer
+    this._trackResponses(httpServer)
     this._address = { host: bound.address, port: bound.port, path }
     const url = `http://${bound.address}:${bound.port}${path}`
     this._logger.startupBanner({ name: this.name, version: this.version, transport: 'http', url })
@@ -2597,6 +2599,7 @@ export class FastMCP {
     })
 
     this._httpServer = httpServer
+    this._trackResponses(httpServer)
 
     await new Promise<void>((resolve, reject) => {
       httpServer.once('error', reject)
@@ -2643,11 +2646,27 @@ export class FastMCP {
     if (this._httpServer) {
       await new Promise<void>((resolve, reject) => {
         this._httpServer!.close((err) => (err != null ? reject(err) : resolve()))
+        // A response we already ended can still hold its connection open while
+        // the peer has not read the last bytes (a proxy's idle GET event stream,
+        // for one), and server.close() waits on it forever. Nothing more will be
+        // written to those, so drop them; requests still being served are left
+        // to finish.
+        for (const res of this._openResponses) {
+          if (res.writableEnded) res.destroy()
+        }
       })
       this._httpServer = null
+      this._openResponses.clear()
     }
     this._address = null
     await this._primaryServer.close()
+  }
+
+  private _trackResponses(httpServer: HttpServer): void {
+    httpServer.on('request', (_req: IncomingMessage, res: ServerResponse) => {
+      this._openResponses.add(res)
+      res.once('close', () => this._openResponses.delete(res))
+    })
   }
 
   private _unregisterProtectedResourceRoute(): void {
