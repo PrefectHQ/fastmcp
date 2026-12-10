@@ -523,6 +523,11 @@ Each helper class accepts either `path=` or `data=` (mutually exclusive):
 To return tabular data, return a list of records. FastMCP sends it as text and as `structuredContent`, so any client can read the rows:
 
 ```python
+from fastmcp import FastMCP
+
+mcp = FastMCP("Orders")
+
+
 @mcp.tool
 def list_orders() -> list[dict]:
     """Return recent orders as a list of records."""
@@ -537,6 +542,10 @@ To have the host show those rows as a sortable, searchable table, or show number
 ```python
 from prefab_ui.components import DataTable, DataTableColumn
 from prefab_ui.components.charts import BarChart, ChartSeries
+
+from fastmcp import FastMCP
+
+mcp = FastMCP("Orders")
 
 @mcp.tool(app=True)
 def orders_table() -> DataTable:

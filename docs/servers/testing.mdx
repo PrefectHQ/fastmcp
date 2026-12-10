@@ -185,6 +185,10 @@ async def test_read_resource_template(main_mcp_client: Client[FastMCPTransport])
 Prompts are rendered with `get_prompt`, which returns the messages a client would send to a model:
 
 ```python test_server.py
+from fastmcp.client import Client
+from fastmcp.client.transports import FastMCPTransport
+
+
 async def test_get_prompt(main_mcp_client: Client[FastMCPTransport]):
     result = await main_mcp_client.get_prompt("summarize", {"text": "FastMCP"})
 
