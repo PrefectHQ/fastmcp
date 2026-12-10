@@ -8,6 +8,7 @@ from urllib.parse import quote, unquote, urljoin
 import httpx
 from jsonschema_path import SchemaPath
 
+from fastmcp.exceptions import ValidationError
 from fastmcp.utilities.logging import get_logger
 
 from .models import HTTPRoute, ParameterInfo
@@ -27,6 +28,65 @@ def _query_scalar_to_str(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
+
+
+def _resolve_schema_ref(
+    schema: Any,
+    definitions: dict[str, Any],
+    active_refs: frozenset[str] = frozenset(),
+) -> tuple[dict[str, Any], frozenset[str]]:
+    """Resolve a local `$ref`, tracking references active on this traversal path.
+
+    Returns the resolved schema (empty when the chain cycles or cannot be
+    resolved) plus the extended active-reference set. Callers recurse through
+    composition keywords with that set so mutually recursive component graphs
+    terminate instead of overflowing the stack.
+    """
+    while isinstance(schema, dict) and isinstance(schema.get("$ref"), str):
+        ref = schema["$ref"]
+        if ref in active_refs:
+            return {}, active_refs
+        active_refs = active_refs | {ref}
+        target = definitions.get(ref.rsplit("/", 1)[-1])
+        if not isinstance(target, dict):
+            return {}, active_refs
+        schema = target
+    return (schema if isinstance(schema, dict) else {}), active_refs
+
+
+def _schema_type_includes(schema: dict[str, Any], type_name: str) -> bool:
+    """Return whether `type` declares the given type, including type lists."""
+    schema_type = schema.get("type")
+    if schema_type == type_name:
+        return True
+    return isinstance(schema_type, list) and type_name in schema_type
+
+
+def _schema_admits_object(
+    schema: Any,
+    definitions: dict[str, Any],
+    active_refs: frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether a schema accepts an object value, untyped schemas included."""
+    if not isinstance(schema, dict):
+        return schema is True
+    has_ref = isinstance(schema.get("$ref"), str)
+    schema, active_refs = _resolve_schema_ref(schema, definitions, active_refs)
+    if not schema:
+        return not has_ref
+    if "type" in schema:
+        return _schema_type_includes(schema, "object")
+    if "properties" in schema or "additionalProperties" in schema:
+        return True
+    for keyword, combine in (("anyOf", any), ("oneOf", any), ("allOf", all)):
+        members = schema.get(keyword)
+        if isinstance(members, list) and members:
+            if not combine(
+                _schema_admits_object(member, definitions, active_refs)
+                for member in members
+            ):
+                return False
+    return True
 
 
 def _allof_members(
@@ -271,6 +331,7 @@ class RequestDirector:
 
         built_map = not route.parameter_map
         route, parameter_map = _prepare_parameter_map(route)
+        parameter_schemas = {(p.name, p.location): p.schema_ for p in route.parameters}
 
         for arg_name, value in flat_args.items():
             if value is None:
@@ -285,6 +346,21 @@ class RequestDirector:
             mapping = parameter_map[arg_name]
             location = mapping["location"]
             openapi_name = mapping["openapi_name"]
+
+            # Query and cookie serialization expands an object into
+            # caller-chosen names, so only a schema that admits one may get one.
+            if (
+                location in {"path", "query", "header", "cookie"}
+                and isinstance(value, dict)
+                and not _schema_admits_object(
+                    parameter_schemas.get((openapi_name, location)),
+                    dict(route.request_schemas),
+                )
+            ):
+                raise ValidationError(
+                    f"Argument '{arg_name}' is an object, but {location} "
+                    f"parameter '{openapi_name}' does not accept one"
+                )
 
             if location == "path":
                 path_params[openapi_name] = value
