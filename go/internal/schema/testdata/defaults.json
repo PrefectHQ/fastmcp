@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "properties": {
+    "limit": {
+      "type": "integer",
+      "default": 10
+    },
+    "sort": {
+      "type": "string",
+      "default": "newest"
+    },
+    "ratio": {
+      "type": "number",
+      "default": 0.5
+    },
+    "labels": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "inbox"
+      ]
+    },
+    "pattern": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "pattern"
+  ],
+  "additionalProperties": false
+}
