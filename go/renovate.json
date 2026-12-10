@@ -1,0 +1,64 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "America/New_York",
+  "labels": ["dependencies"],
+  "commitMessagePrefix": "chore(deps):",
+  "separateMinorPatch": false,
+  "separateMultipleMajor": true,
+  "postUpdateOptions": ["gomodTidy"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update tool versions pinned in the Makefile behind a '# renovate:' comment. The typos archive checksums in the Makefile are not updated by this manager, so `make spell` fails on the update pull request until someone replaces them with the command in the Makefile comment.",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n[A-Z_]+ := (?<currentValue>\\S+)"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Wait 7 days before proposing a new Go module, action, or CI tool release. Tools in tools/go.mod and actions run in CI, and modules are compiled into programs that import this library, so a compromised release does its damage on the first build.",
+      "matchDatasources": ["go", "github-releases", "github-tags"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Group Go module minor, patch, and digest updates into one pull request.",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "go dependencies"
+    },
+    {
+      "description": "tools/go.mod lists each tool's module as an indirect requirement, and Renovate skips indirect requirements by default. Enable updates for the tool modules so the pinned linters and scanners stay current, and group them with the other CI tools.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["tools/go.mod"],
+      "matchDepNames": [
+        "github.com/golangci/golangci-lint/v2",
+        "github.com/rhysd/actionlint",
+        "golang.org/x/vuln"
+      ],
+      "enabled": true,
+      "groupName": "ci"
+    },
+    {
+      "description": "Group GitHub Actions and CI tool updates into one pull request.",
+      "matchManagers": ["github-actions", "custom.regex"],
+      "groupName": "ci"
+    },
+    {
+      "description": "The go directive names the older of the two supported Go releases, and the CI matrix names both. Change them by hand together when Go ships a release.",
+      "matchDatasources": ["golang-version"],
+      "enabled": false
+    },
+    {
+      "description": "Label major updates; each one stays in its own pull request.",
+      "matchUpdateTypes": ["major"],
+      "addLabels": ["major-update"]
+    }
+  ]
+}

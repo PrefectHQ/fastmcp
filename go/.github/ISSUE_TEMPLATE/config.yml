@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/prefectlabs/fastmcp-go/security/advisories/new
+    about: Report vulnerabilities privately, not in a public issue.

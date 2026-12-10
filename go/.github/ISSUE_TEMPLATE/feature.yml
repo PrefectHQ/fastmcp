@@ -1,0 +1,18 @@
+name: Feature request
+description: Ask for a capability fastmcp-go does not have.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need
+      description: The problem you are trying to solve, and why the current API does not solve it.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API
+      description: How you would like to call it, if you have an idea. Mention the matching feature in the Python or TypeScript FastMCP if there is one.
+    validations:
+      required: false
