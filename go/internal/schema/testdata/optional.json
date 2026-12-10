@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string"
+    },
+    "limit": {
+      "type": "integer"
+    },
+    "cursor": {
+      "type": "string"
+    },
+    "Plain": {
+      "type": "string"
+    },
+    "Count": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "query",
+    "Plain"
+  ],
+  "additionalProperties": false
+}
