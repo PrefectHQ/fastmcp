@@ -22,11 +22,15 @@ pub(crate) fn input_schema<T: JsonSchema>(tool: &str) -> JsonObject {
     checked_input(tool, schema_for::<T>())
 }
 
-/// Warns when an input schema is not an object.  It is not generic, so one
-/// function record covers both outcomes in the coverage report.
-fn checked_input(tool: &str, schema: JsonObject) -> JsonObject {
+/// Warns when an input schema is not an object, and closes an object that
+/// does not say what other properties it allows, so that a client sees
+/// that the tool refuses arguments it does not name.  It is not generic, so
+/// one function record covers every outcome in the coverage report.
+fn checked_input(tool: &str, mut schema: JsonObject) -> JsonObject {
     if schema.get("type").and_then(|t| t.as_str()) != Some("object") {
         tracing::warn!(tool, "the tool's arguments are not a JSON object");
+    } else if !schema.contains_key("additionalProperties") {
+        schema.insert("additionalProperties".to_owned(), false.into());
     }
     schema
 }
@@ -34,6 +38,8 @@ fn checked_input(tool: &str, schema: JsonObject) -> JsonObject {
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use schemars::JsonSchema;
+    use serde_json::{Value, json};
 
     use super::input_schema;
     use crate::{protocol::JsonObject, server::logs::Logs};
@@ -50,5 +56,27 @@ mod tests {
         schema("t");
 
         assert_eq!(logs.messages(), messages);
+    }
+
+    #[derive(JsonSchema)]
+    #[expect(dead_code, reason = "the type exists only for its schema")]
+    struct Named {
+        name: String,
+    }
+
+    /// The `additionalProperties` of `T`'s input schema.
+    fn additional<T: JsonSchema>() -> Option<Value> {
+        input_schema::<T>("t").get("additionalProperties").cloned()
+    }
+
+    #[rstest]
+    #[case::a_struct(additional::<Named>, Some(json!(false)))]
+    #[case::a_map(additional::<std::collections::BTreeMap<String, i64>>, Some(json!({ "type": "integer", "format": "int64" })))]
+    #[case::not_an_object(additional::<i64>, None)]
+    fn a_struct_takes_only_its_own_fields(
+        #[case] additional: fn() -> Option<Value>,
+        #[case] expected: Option<Value>,
+    ) {
+        assert_eq!(additional(), expected);
     }
 }

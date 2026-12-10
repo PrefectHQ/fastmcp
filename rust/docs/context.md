@@ -308,8 +308,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 The server does not abort a handler when its request is cancelled; the
 handler decides when to stop. A handler that ignores cancellation runs to
 the end, and the server drops its result. When an HTTP server shuts down,
-it cancels every request in flight and waits for each handler to finish,
-as [Running](running.md) describes.
+its handlers see cancellation too, but there the server sends each
+handler's result to its client and waits for every handler to finish, as
+[Running](running.md#shutting-down) describes.
 
 ## HTTP headers
 

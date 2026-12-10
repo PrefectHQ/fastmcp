@@ -145,7 +145,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "description": "The order of the results."
                 }
             },
-            "required": ["query"]
+            "required": ["query"],
+            "additionalProperties": false
         })
     );
 
@@ -168,8 +169,10 @@ arguments:`, names the argument, and says what it must be, so the model can
 correct the call. The message comes from the input schema: `"a" is
 required`, `"count" must be an integer, not a string`, `"sort" must be one
 of "newest", "oldest"`, or `"page.size" must be at most 50` for a field of a
-nested struct. When the schema does not show the problem, such as a `char`
-argument given two characters, the message is serde's.
+nested struct. An argument the tool does not take is an error too,
+`"extra" is not in the schema`, because a struct's input schema has
+`additionalProperties: false`. When the schema does not show the problem,
+such as a `char` argument given two characters, the message is serde's.
 
 ```rust
 use fastmcp::{FastMCP, client::{Client, ClientError}, tool, tools};

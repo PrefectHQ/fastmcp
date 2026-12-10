@@ -8,8 +8,13 @@ pub(crate) mod state;
 
 use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
-use rmcp::{ServiceExt, transport::IntoTransport};
+use rmcp::{
+    RoleServer, ServiceExt,
+    service::{RunningService, ServerInitializeError},
+    transport::IntoTransport,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_util::sync::CancellationToken;
 
 pub use self::state::State;
 use self::state::StateMap;
@@ -200,6 +205,7 @@ impl FastMCP {
             inner: Arc::new(self.inner.clone()),
             codec: Arc::new(codec(keys)?),
             info: Arc::new(handler::server_config(&self.inner)),
+            shutdown: CancellationToken::new(),
         })
     }
 
@@ -247,6 +253,9 @@ pub(crate) struct Frozen {
     pub(crate) inner: Arc<ServerInner>,
     pub(crate) codec: Arc<Codec>,
     pub(crate) info: Arc<rmcp::model::ServerConfig>,
+    /// Cancelled when the server shuts down, which handlers see through
+    /// [`Context::cancelled`](crate::Context::cancelled).
+    pub(crate) shutdown: CancellationToken,
 }
 
 impl Frozen {
@@ -258,13 +267,26 @@ impl Frozen {
     /// Serves one connection until the client closes it.
     pub(crate) async fn serve<T, E, A>(&self, transport: T) -> Result<(), Error>
     where
-        T: IntoTransport<rmcp::RoleServer, E, A>,
+        T: IntoTransport<RoleServer, E, A>,
         E: std::error::Error + Send + Sync + 'static,
     {
-        let service = self.handler().serve(transport).await.map_err(serve_error)?;
-        service.waiting().await.map_err(serve_error)?;
-        Ok(())
+        serve_until_closed(self.handler().serve(transport).await).await
     }
+}
+
+/// Waits for a started connection to close.  A client that closes the
+/// connection before sending any valid request, as a host that starts the
+/// server and stops it does, has ended the connection normally.
+async fn serve_until_closed(
+    started: Result<RunningService<RoleServer, handler::Handler>, ServerInitializeError>,
+) -> Result<(), Error> {
+    let service = match started {
+        Ok(service) => service,
+        Err(ServerInitializeError::ConnectionClosed(_)) => return Ok(()),
+        Err(error) => return Err(serve_error(error)),
+    };
+    service.waiting().await.map_err(serve_error)?;
+    Ok(())
 }
 
 fn serve_error(error: impl std::error::Error) -> Error {
@@ -335,6 +357,26 @@ mod tests {
         assert!(serving.await.unwrap().is_ok());
         assert!(written.contains(r#""id":7"#), "{written}");
         assert!(written.contains("done"), "{written}");
+    }
+
+    const DISCOVER_WITHOUT_META: &str =
+        r#"{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}"#;
+    const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"c","version":"1"}}}"#;
+
+    #[rstest::rstest]
+    #[case::no_request("", true)]
+    #[case::only_a_malformed_request(DISCOVER_WITHOUT_META, true)]
+    #[case::an_initialize_request(INITIALIZE, false)]
+    #[tokio::test]
+    async fn the_end_of_input_before_any_valid_request_is_a_clean_exit(
+        #[case] input: &str,
+        #[case] clean: bool,
+    ) {
+        let input = std::io::Cursor::new(format!("{input}\n").into_bytes());
+
+        let served = FastMCP::new("s").serve_io(input, tokio::io::sink()).await;
+
+        assert_eq!(served.is_ok(), clean, "{served:?}");
     }
 
     #[rstest::rstest]

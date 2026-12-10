@@ -8,6 +8,7 @@
 //! through [`Context::request_state`].
 
 mod elicit;
+mod form;
 #[cfg(test)]
 pub(crate) mod raw;
 pub(crate) mod state;
@@ -224,8 +225,13 @@ mod tests {
         confirmed: bool,
     }
 
+    /// The arguments of the tools these tests call, which bind the sealed
+    /// state to the call.
     #[derive(Deserialize, JsonSchema)]
-    struct Args {}
+    struct Args {
+        #[expect(dead_code, reason = "only deserialized")]
+        a: Option<i64>,
+    }
 
     /// A tool that asks to confirm, and says what the client answered.
     fn ask(name: &str) -> Tool {

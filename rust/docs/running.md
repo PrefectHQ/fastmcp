@@ -94,9 +94,16 @@ installs one. To send log messages to the client instead, use the
 `Context` log methods in a handler; see [Context](context.md).
 
 When the server runs over stdio, standard output carries the protocol, so
-nothing else may write to it. Point the subscriber at standard error, for
-example with `tracing_subscriber::fmt().with_writer(std::io::stderr).init()`
-from the `tracing-subscriber` crate.
+nothing else may write to it. Point the subscriber at standard error.
+fastmcp-rs serves through [rmcp](https://docs.rs/rmcp), which logs three
+lines at `info` for every request and one at `warn` for every JSON-RPC
+error reply, such as an unknown resource, so filter its target down to
+errors. With the `tracing-subscriber` crate and its `env-filter` feature,
+that is
+`tracing_subscriber::fmt().with_writer(std::io::stderr).with_env_filter("info,rmcp=error").init()`.
+To let `RUST_LOG` override the filter, pass
+`EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,rmcp=error".into())`
+instead of the string. Set `rmcp=warn` to see each error reply.
 
 ## Serving with run
 
@@ -118,8 +125,10 @@ async fn main() -> Result<(), fastmcp::Error> {
 }
 ```
 
-Over stdio, `run` returns `Ok(())` when the client closes standard input.
-Over HTTP, it serves until the future is dropped. These environment
+Over stdio, `run` returns `Ok(())` when the client closes standard input,
+even when no request came first. Over HTTP, it serves until the process
+receives Ctrl-C (SIGINT) or, on Unix, SIGTERM, then shuts down as
+[Shutting down](#shutting-down) describes and returns `Ok(())`. These environment
 variables select and configure the transport, and an empty variable counts
 as unset:
 
@@ -245,18 +254,23 @@ async fn main() -> Result<(), fastmcp::Error> {
 
 ### Shutting down
 
-`run_http` serves until you drop its future. `serve_http` serves on a
-listener you bound yourself until a shutdown future you pass resolves. It
-then stops accepting connections, ends the responses of requests in
-flight, and cancels their handlers, which see `ctx.is_cancelled()`. It
-returns `Ok(())` once the open connections have closed and every handler
-has finished, so a handler that ignores cancellation still runs to its
-end before `serve_http` returns.
+`run` over HTTP and `run_http` stop when the process receives Ctrl-C
+(SIGINT) or, on Unix, SIGTERM, which is how a container runtime stops a
+container. `serve_http` serves on a listener you bound yourself until a
+shutdown future you pass resolves.
 
-fastmcp-rs installs no signal handler, so pass a future that resolves on
-the signals you want. A container runtime stops a container with SIGTERM,
-and a terminal sends SIGINT for Ctrl-C, so a server in a container should
-stop on both. This `main` does, with tokio's `signal` feature:
+Either way, shutdown stops accepting connections, and the handlers of
+requests in flight see cancellation through `ctx.is_cancelled()` and
+`ctx.cancelled()`. Each request in flight still gets its handler's result
+as a normal response, whether the handler stops early or runs to its end.
+The server returns `Ok(())` once every one of those responses is sent and
+the open connections have closed. A handler that ignores cancellation
+therefore delays shutdown until it finishes. A client that tries to
+connect after shutdown starts finds the port closed.
+
+`serve_http` installs no signal handler, so pass a future that resolves on
+the signals you want. This `main` stops on Ctrl-C and SIGTERM, as `run`
+does, with tokio's `signal` feature:
 
 ```rust no_run
 use fastmcp::{FastMCP, transport::HttpConfig};
@@ -376,7 +390,7 @@ fn main() {
 ## Stdio
 
 `run_stdio` serves standard input and output, and returns `Ok(())` when the
-client closes standard input. It is what `run` does when no variable is
+client closes standard input, even before its first request. It is what `run` does when no variable is
 set, and it needs no feature. `serve_io` serves any reader and writer pair,
 such as the two ends of a pipe:
 
