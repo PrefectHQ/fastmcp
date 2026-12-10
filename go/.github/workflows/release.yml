@@ -1,0 +1,62 @@
+name: Release
+
+# A Go module is released by pushing a tag; the Go module proxy serves it
+# from there. This workflow checks that a pushed tag is a valid release and
+# asks the proxy to fetch it, so pkg.go.dev lists it without waiting for the
+# first user to request it.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          cache-dependency-path: "**/go.sum"
+      - name: Check the tag is a semantic version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag $TAG is not a semantic version like v1.2.3 or v1.2.3-rc.1"
+            exit 1
+          fi
+      - name: Check Version() matches the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          got="$(go run ./examples/version)"
+          want="fastmcp ${TAG#v}"
+          if [[ "$got" != "$want" ]]; then
+            echo "::error::examples/version printed '$got'; expected '$want'. Update version.go before tagging."
+            exit 1
+          fi
+      - name: Check CHANGELOG.md has a section for the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! grep -qE "^## \[${TAG#v}\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [${TAG#v}]' section"
+            exit 1
+          fi
+      - run: make check
+      - name: Ask the Go module proxy to fetch the release
+        env:
+          TAG: ${{ github.ref_name }}
+        # Run outside the module: go refuses to look up versions of the
+        # main module.
+        working-directory: ${{ runner.temp }}
+        run: GOPROXY=https://proxy.golang.org go list -m "github.com/prefectlabs/fastmcp-go@$TAG"

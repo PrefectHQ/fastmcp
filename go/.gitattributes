@@ -1,0 +1,3 @@
+# Check out with LF everywhere, so gofumpt and go mod tidy -diff give the
+# same answer on Windows as on Linux and macOS.
+* text=auto eol=lf

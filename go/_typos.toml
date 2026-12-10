@@ -1,0 +1,5 @@
+[files]
+extend-exclude = [
+  "go.sum",
+  "tools/go.sum",
+]
