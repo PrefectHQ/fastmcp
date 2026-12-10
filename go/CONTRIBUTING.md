@@ -30,6 +30,29 @@ request. `make help` lists each target.
 CI also runs the tests on Linux, macOS, and Windows with both supported Go
 releases.
 
+## Conformance and interop
+
+Two more checks need tools outside Go and network access, so `make check`
+leaves them out. CI runs each as its own job, and you should run them when
+you change protocol behavior or skills.
+
+`make conformance` runs the official
+[MCP conformance suite](https://github.com/modelcontextprotocol/conformance)
+against the server in `internal/conformance`, scoring only the scenarios
+that protocol version 2026-07-28 requires. It needs Node.js and `npx`,
+which downloads the suite at the version pinned as `CONFORMANCE_VERSION` in
+the Makefile. `conformance/run.sh` starts the server on a free port and
+runs the suite against it. `conformance/expected-failures.yml` lists each
+scenario the server is expected to fail, with the reason. The suite fails
+the run when a listed scenario passes, so when you add the API a scenario
+needs, remove its entry in the same change.
+
+`make interop` runs the tests in `interop/` with the `interop` build tag.
+They check that fastmcp-go and Python FastMCP read each other's skills byte
+for byte, over stdio, in both directions. They need
+[uv](https://docs.astral.sh/uv/), which installs the Python FastMCP version
+pinned in `interop/testdata/skills_python.py`.
+
 ## Tests
 
 - Write the failing test first, then the code that passes it.
@@ -42,6 +65,29 @@ releases.
 - Write a testable `Example` function for each exported entry point. Its
   `// Output:` comment is checked when the tests run, and it appears in the
   package documentation.
+
+## Docs and examples
+
+A feature is not done until it is documented. The guide is in `docs/`, one
+Markdown page per topic with `title` and `description` front matter, and
+`docs/llms.txt` links every page. The tests in `internal/doctest` enforce
+the rules that keep it correct:
+
+- Every ```` ```go ```` block in `README.md`, `docs/`, and `skills/` is a
+  verbatim copy of consecutive lines from an `example_*_test.go` file or a
+  program in `examples/`, so it compiles, and an Example's `// Output:`
+  comment is checked when the tests run. Indentation may differ by whole
+  tabs. Write the code in an Example first, then copy it into the page. A
+  block marked ```` ```go nocheck ```` is not checked; the test allows two.
+- Every exported identifier in the root, `client`, `skills`, and
+  `fastmcptest` packages has a doc comment and an Example: `ExampleName`,
+  `ExampleType_Method`, or one of those with a lower-case suffix such as
+  `ExampleAddTool_structured`.
+- The `fastmcp-server` skill in `skills/fastmcp-server` loads with
+  `skills.FromDir`, and a client reads back the files a server serves.
+
+Each program in `examples/` builds its server in a `newServer()` function,
+and its `main_test.go` tests that server through `fastmcptest`.
 
 ## Code comments
 

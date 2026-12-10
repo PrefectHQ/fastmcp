@@ -1,0 +1,406 @@
+---
+title: Resources
+description: Serve content that clients read by URI, from fixed resources and URI templates.
+---
+
+A resource is content that a client reads by URI: a settings file, a
+document, a record in a database. A tool is something the model calls to do
+work; a resource is something the client fetches, often because the user
+attached it to a conversation or the host application loaded it as context.
+Use a resource when the content has a stable address and reading it changes
+nothing.
+
+FastMCP for Go has two kinds. A fixed resource has one URI, such as
+`config://settings`. A resource template, such as `note://{id}`, covers a
+family of URIs and passes the parts of the URI to your function.
+
+## Fixed resources
+
+`fastmcp.AddResource` registers a function that returns the resource's
+contents. The URI is also the resource's name.
+
+```go
+func ExampleAddResource() {
+	s := fastmcp.New("notes")
+	fastmcp.AddResource(s, "notes://readme", func(context.Context) (string, error) {
+		return "Notes are plain text, one file per note.", nil
+	}, fastmcp.Description("How notes are stored."))
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	res, err := c.ReadResource(ctx, "notes://readme")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.Contents[0].MIMEType)
+	fmt.Println(res.Contents[0].Text)
+	_ = c.Close()
+	// Output:
+	// text/plain
+	// Notes are plain text, one file per note.
+}
+```
+
+A resource registered at a URI that is already registered replaces the
+earlier one, and the server logs a warning.
+
+## Return values
+
+The function's result type decides what the client reads:
+
+| Result type | Contents | Default MIME type |
+| --- | --- | --- |
+| `string` | Text. | `text/plain` |
+| `[]byte` | A blob, sent as base64. | `application/octet-stream` |
+| `*fastmcp.ResourceResult` | The result as the function built it. | None |
+| Any other type | The value's JSON, as text. | `application/json` |
+
+`fastmcp.MIMEType` replaces the default MIME type.
+
+```go
+type ConfigSettings struct {
+	Theme    string `json:"theme"`
+	PageSize int    `json:"page_size"`
+}
+```
+
+```go
+func ExampleAddResource_json() {
+	s := fastmcp.New("notes")
+	fastmcp.AddResource(s, "config://settings", func(context.Context) (ConfigSettings, error) {
+		return ConfigSettings{Theme: "dark", PageSize: 20}, nil
+	})
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	res, err := c.ReadResource(ctx, "config://settings")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.Contents[0].MIMEType)
+	fmt.Println(res.Contents[0].Text)
+	_ = c.Close()
+	// Output:
+	// application/json
+	// {"theme":"dark","page_size":20}
+}
+```
+
+```go
+func ExampleAddResource_bytes() {
+	s := fastmcp.New("notes")
+	fastmcp.AddResource(s, "files://logo.png", func(context.Context) ([]byte, error) {
+		return []byte("\x89PNG\r\n\x1a\n"), nil
+	}, fastmcp.MIMEType("image/png"))
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	res, err := c.ReadResource(ctx, "files://logo.png")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.Contents[0].MIMEType, len(res.Contents[0].Blob))
+	_ = c.Close()
+	// Output: image/png 8
+}
+```
+
+Return a `*fastmcp.ResourceResult` to send more than one item of contents,
+or to set fields the other forms do not. It must not set `RequestState`;
+use `fastmcp.SetState` to keep values between rounds, as
+[Elicitation](elicitation.md) describes.
+
+```go
+func ExampleResourceResult() {
+	s := fastmcp.New("notes")
+	fastmcp.AddResource(s, "config://all", func(context.Context) (*fastmcp.ResourceResult, error) {
+		return &fastmcp.ResourceResult{Contents: []*mcp.ResourceContents{
+			{URI: "config://all", MIMEType: "application/json", Text: `{"theme":"dark"}`},
+			{URI: "config://all", MIMEType: "text/plain", Text: "theme = dark"},
+		}}, nil
+	})
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	res, err := c.ReadResource(ctx, "config://all")
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, contents := range res.Contents {
+		fmt.Println(contents.MIMEType, contents.Text)
+	}
+	_ = c.Close()
+	// Output:
+	// application/json {"theme":"dark"}
+	// text/plain theme = dark
+}
+```
+
+## What clients list
+
+`fastmcp.Title` and `fastmcp.Description` set what a client shows for the
+resource, and the MIME type is listed too, so a client knows what it will
+get before it reads.
+
+```go
+func ExampleAddResource_list() {
+	s := fastmcp.New("notes")
+	fastmcp.AddResource(s, "config://settings", func(context.Context) (ConfigSettings, error) {
+		return ConfigSettings{Theme: "dark"}, nil
+	}, fastmcp.Title("Settings"), fastmcp.Description("The user's display settings."))
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	resources, err := c.ListResources(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	r := resources[0]
+	fmt.Println(r.URI, r.Name, r.Title, r.MIMEType)
+	fmt.Println(r.Description)
+	_ = c.Close()
+	// Output:
+	// config://settings config://settings Settings application/json
+	// The user's display settings.
+}
+```
+
+`fastmcp.MIMEType` and `fastmcp.ExemptParams` are resource options.
+`fastmcp.Description`, `fastmcp.Title`, `fastmcp.Tags`, and `fastmcp.Meta`
+work on resources too, so a slice of `fastmcp.ResourceOption` can hold
+both kinds:
+
+```go
+func ExampleResourceOption() {
+	markdown := []fastmcp.ResourceOption{fastmcp.MIMEType("text/markdown"), fastmcp.Tags("docs")}
+
+	s := fastmcp.New("notes")
+	fastmcp.AddResource(s, "docs://intro", func(context.Context) (string, error) {
+		return "# Intro\n", nil
+	}, markdown...)
+	fastmcp.AddResource(s, "docs://usage", func(context.Context) (string, error) {
+		return "# Usage\n", nil
+	}, markdown...)
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	resources, err := c.ListResources(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, r := range resources {
+		fmt.Println(r.URI, r.MIMEType, r.Meta)
+	}
+	_ = c.Close()
+	// Output:
+	// docs://intro text/markdown map[fastmcp:map[tags:[docs]]]
+	// docs://usage text/markdown map[fastmcp:map[tags:[docs]]]
+}
+```
+
+## Resource templates
+
+`fastmcp.AddResourceTemplate` registers a template. Each variable in the
+template binds to the field of the parameter struct whose `json` name it
+is, and its value is percent-decoded before your function sees it. A
+string field takes the value as it is; any other field decodes it as JSON,
+so `7` becomes the number 7 in an `int` field.
+
+```go
+type NoteRef struct {
+	ID string `json:"id"`
+}
+```
+
+```go
+func ExampleAddResourceTemplate() {
+	s := fastmcp.New("notes")
+	fastmcp.AddResourceTemplate(s, "note://{id}", func(_ context.Context, p NoteRef) (string, error) {
+		return "# Note " + p.ID + "\n", nil
+	}, fastmcp.MIMEType("text/markdown"), fastmcp.Description("One note, by id."))
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	templates, err := c.ListResourceTemplates(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(templates[0].URITemplate, templates[0].MIMEType)
+	res, err := c.ReadResource(ctx, "note://7")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(res.Contents[0].Text)
+	_ = c.Close()
+	// Output:
+	// note://{id} text/markdown
+	// # Note 7
+}
+```
+
+A template may use two kinds of variable:
+
+| Variable | Matches |
+| --- | --- |
+| `{name}` | One path segment, with no slash. |
+| `{name*}` | One or more segments, with the slashes between them. |
+
+Clients list the template exactly as you wrote it.
+
+```go
+type FilePath struct {
+	Path string `json:"path"`
+}
+```
+
+```go
+func ExampleAddResourceTemplate_path() {
+	s := fastmcp.New("files")
+	fastmcp.AddResourceTemplate(s, "files://{path*}", func(_ context.Context, p FilePath) (string, error) {
+		return "contents of " + p.Path, nil
+	})
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	templates, err := c.ListResourceTemplates(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(templates[0].URITemplate)
+	res, err := c.ReadResource(ctx, "files://guides/getting%20started.md")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.Contents[0].Text)
+	_, err = c.ReadResource(ctx, "files://guides/../../etc/passwd")
+	fmt.Println(err)
+	_ = c.Close()
+	// Output:
+	// files://{path*}
+	// contents of guides/getting started.md
+	// calling "resources/read": Resource not found
+}
+```
+
+### The path traversal screen
+
+The last read in that example was refused. A template variable often ends
+up in a file path or a query, so FastMCP refuses a value that:
+
+- contains a `..` segment that climbs above where the value starts,
+- starts with `/` or `\`,
+- names a drive, such as `C:`, or
+- contains a NUL byte.
+
+The client gets the resource-not-found error, and your function does not
+run. When a variable is meant to hold such a value, `fastmcp.ExemptParams`
+turns the screen off for it:
+
+```go
+type HostPath struct {
+	Path string `json:"path"`
+}
+```
+
+```go
+func ExampleExemptParams() {
+	s := fastmcp.New("files")
+	fastmcp.AddResourceTemplate(s, "host://{path*}", func(_ context.Context, p HostPath) (string, error) {
+		return "reading " + p.Path, nil
+	}, fastmcp.ExemptParams("path"))
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	res, err := c.ReadResource(ctx, "host:///etc/hosts")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.Contents[0].Text)
+	_ = c.Close()
+	// Output: reading /etc/hosts
+}
+```
+
+## Errors
+
+A function that returns an error wrapping `fastmcp.ErrNotFound` answers the
+read with the protocol's resource-not-found error. Use it when the URI is
+well formed but names nothing.
+
+```go
+type ConfigKey struct {
+	Key string `json:"key"`
+}
+```
+
+```go
+func ExampleErrNotFound() {
+	settings := map[string]string{"theme": "dark"}
+
+	s := fastmcp.New("notes")
+	fastmcp.AddResourceTemplate(s, "config://{key}", func(_ context.Context, p ConfigKey) (string, error) {
+		value, ok := settings[p.Key]
+		if !ok {
+			return "", fmt.Errorf("setting %q: %w", p.Key, fastmcp.ErrNotFound)
+		}
+		return value, nil
+	})
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	_, err = c.ReadResource(ctx, "config://language")
+	fmt.Println(err)
+	_ = c.Close()
+	// Output: calling "resources/read": Resource not found
+}
+```
+
+Any other error is a JSON-RPC error with the error's message.
+`fastmcp.WithMaskErrorDetails` hides that message unless the error wraps a
+`*fastmcp.Error`, as for [tools](tools.md#errors). `fastmcp.ErrNotFound` is
+never masked.
+
+## Registration errors
+
+`fastmcp.AddResourceTemplate` panics when the program starts if the
+template:
+
+- uses any other RFC 6570 expression, such as `{+name}` or `{?a,b}`,
+- names a variable twice,
+- has a variable with no field in the parameter struct, or a field with no
+  variable, or
+- is registered with `fastmcp.ExemptParams` naming a variable it does not
+  have.
+
+A template registered under a template string that is already registered
+replaces the earlier one, and the server logs a warning.

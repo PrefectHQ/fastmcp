@@ -1,0 +1,95 @@
+# Go: FastMCP for Go
+
+The module is `github.com/prefectlabs/fastmcp-go`, built on the official MCP
+Go SDK (`github.com/modelcontextprotocol/go-sdk`). The server is the root
+package, `fastmcp`; `client`, `skills`, and `fastmcptest` are subpackages.
+Results and handler arguments are SDK types from the `mcp` package.
+
+## Version and docs
+
+Check the version with `go list -m github.com/prefectlabs/fastmcp-go` in the
+project. The docs ship inside the module, so they always match the version
+the project builds with: `go list -m -f '{{.Dir}}'
+github.com/prefectlabs/fastmcp-go` prints the module's directory, and
+`docs/llms.txt` there lists every page. Read only the pages the task needs.
+`go doc github.com/prefectlabs/fastmcp-go` and its subpackages give the API
+reference, with an example for each exported name.
+
+## Schemas
+
+`fastmcp.AddTool` builds the input schema from the fields of the handler's
+argument struct. The `json` tag names a property, and `omitempty` makes it
+optional. The `jsonschema` tag is the description, `enum` lists the allowed
+values, and `default` gives a default and makes the property optional:
+
+```go
+type ConvertArgs struct {
+	Value float64 `json:"value" jsonschema:"The length to convert"`
+	From  string  `json:"from" jsonschema:"The unit of value" enum:"mm,cm,m,km,in,ft,mi"`
+	To    string  `json:"to" jsonschema:"The unit to convert to" enum:"mm,cm,m,km,in,ft,mi"`
+}
+```
+
+The tool name is the second argument and the description is an option:
+
+```go
+fastmcp.AddTool(s, "convert_length", convertLength,
+	fastmcp.Description("Convert a length from one unit to another."),
+	fastmcp.ReadOnly())
+```
+
+A struct result gets an output schema and goes to the client as
+`structuredContent`; a string result is one text block. Unknown properties
+are refused, and arguments are validated before the handler runs.
+Registration panics when a type cannot become a schema, so a bad tag fails
+at startup, not on the first call.
+
+## Errors
+
+An error a tool handler returns becomes a result with `isError: true`, and
+its message is the result's text. With `fastmcp.WithMaskErrorDetails()`, the
+client sees a generic message instead, unless the error wraps a
+`*fastmcp.Error`; build those with `fastmcp.Errorf` for messages written for
+the caller, and keep backend details out of them. A resource handler returns
+an error that wraps `fastmcp.ErrNotFound` for a resource that does not exist.
+
+## Protocol
+
+The module serves and speaks only MCP 2026-07-28, statelessly: there is no
+`initialize` handshake and no session. Ask the user for input with
+`fastmcp.Elicit`, which ends the round with an input-required result and
+returns the answer when the client calls again; the handler runs from the
+top each round, and `fastmcp.SetState` carries values between rounds.
+`client.Connect` returns an error that wraps `client.ErrUnsupportedProtocol`
+for a server that does not speak 2026-07-28. Read `docs/protocol.md` before
+relying on server-to-client requests.
+
+## Testing
+
+`fastmcptest.Connect` connects a real client to a server in memory and
+closes it when the test ends. Build the server in a `newServer()` function
+that both `main` and the tests call:
+
+```go
+func TestSearchNotesRejectsEmptyQuery(t *testing.T) {
+	t.Parallel()
+	c := fastmcptest.Connect(t, newServer())
+
+	_, err := c.CallTool(t.Context(), "search_notes", map[string]any{"query": ""})
+
+	var toolErr *client.ToolError
+	if !errors.As(err, &toolErr) || toolErr.Message != "query must not be empty" {
+		t.Fatalf("got %v", err)
+	}
+}
+```
+
+`fastmcptest.Transports()` runs the same test over memory, stdio, and HTTP.
+See `docs/testing.md`.
+
+## Skills
+
+Build a skill with `skills.FromFS` over an `embed.FS`, or with `skills.New`
+or `skills.FromDir`, and serve it with `s.AddSkill` before the server starts
+serving. `AddSkill` panics after the first call of `Handler`, `Run`,
+`InMemory`, or `MCP`. Read `docs/skills.md`.

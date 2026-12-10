@@ -6,8 +6,10 @@ framework for building Model Context Protocol servers and clients. The
 sibling. The module path is `github.com/prefectlabs/fastmcp-go`, and the root
 package is `fastmcp`.
 
-The module is pre-release. The server and client API is still being
-designed, so the root package exports only `Version`.
+The module is pre-release, at 0.1.0. It is built on the official MCP Go SDK
+(`github.com/modelcontextprotocol/go-sdk`) and serves and speaks only MCP
+protocol version 2026-07-28, statelessly. SDK types from the `mcp` package
+appear in the API.
 
 ## Build, test, and check
 
@@ -30,17 +32,29 @@ runs the tests on Linux, macOS, and Windows with Go 1.26 and 1.27.
 
 ## Layout
 
-- The root directory is the `fastmcp` package. `doc.go` holds the package
-  comment.
-- `examples/<name>/` holds runnable `main` packages. `make build` builds
-  and vets them; they have no coverage requirement.
+- The root directory is the `fastmcp` package, the server. `doc.go` holds
+  the package comment.
+- `client/`, `skills/`, and `fastmcptest/` are the other public packages:
+  the client, Agent Skills as values, and the test kit.
+- `internal/schema` builds JSON schemas from Go types, `internal/strargs`
+  decodes string arguments, and `internal/conformance` is the server the
+  conformance suite runs against. `internal/doctest` holds the docs tests
+  described below.
+- `examples/<name>/` holds runnable `main` packages, each with a
+  `newServer()` function and a `main_test.go` that tests it through
+  `fastmcptest`. `make build` builds and vets them; they have no coverage
+  requirement.
+- `conformance/` and `interop/` hold the conformance suite's expected
+  failures and the Python skills interop tests; CONTRIBUTING.md explains
+  how to run them.
 - `tools/go.mod` is a separate module that pins golangci-lint, govulncheck,
   and actionlint with `tool` directives. Run them as
   `go tool -modfile=tools/go.mod <tool>`. They live in their own module so
   their dependencies are not added to the requirements of programs that
   import this library. Do not add tools to the root `go.mod`.
-- `docs/` will hold the user documentation, and `skills/` will hold agent
-  skills for building with this module. Each has a README saying so.
+- `docs/` holds the user guide, one Markdown page per topic, indexed by
+  `docs/llms.txt`. `skills/fastmcp-server/` is the agent skill for building
+  MCP servers, the upstream FastMCP skill with `references/go.md` added.
 
 ## Conventions
 
@@ -51,8 +65,12 @@ runs the tests on Linux, macOS, and Windows with Go 1.26 and 1.27.
   ends with a period.
 - Tests call `t.Parallel()` and use the standard `testing` package. Testify
   is not a dependency; ask before adding it or any other dependency.
-- Each exported entry point gets a testable `Example` function with an
-  `// Output:` comment.
+- Each exported identifier gets a testable `Example` function with an
+  `// Output:` comment; `internal/doctest` fails when one is missing.
+- Every Go block in `README.md`, `docs/`, and `skills/` is a verbatim copy
+  of code in an `example_*_test.go` file or in `examples/`;
+  `internal/doctest` checks it. Change the Example first, then the page.
+- A change a user would notice updates the page in `docs/` that covers it.
 - Add a line to the `[Unreleased]` section of CHANGELOG.md for any change a
   user of the module would notice.
 
