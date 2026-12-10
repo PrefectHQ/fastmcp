@@ -119,7 +119,7 @@ def stack(tmp_path):
     # The checkout under deploy has no copy of the driver, like a rollback target
     # that predates it.
     shutil.copytree(ROOT / "workflows", agentic / "workflows")
-    shutil.copytree(ROOT / "plans", agentic / "plans")
+    shutil.copytree(ROOT / "code-plans", agentic / "code-plans")
     shutil.copy(ROOT / "prefect.yaml", agentic)
     git(repo, "init", "-q")
     git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "add", ".")
@@ -259,6 +259,23 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
     } in calls
     assert (
         "removed deployment fastmcp-triage-digest/cloud-triage-digest" in result.stdout
+    )
+
+
+def test_deploy_without_code_plans_changes_nothing(stack):
+    commit, deploy, state, _ = stack
+    repo = state.parent / "repo"
+    git(repo, "rm", "-rq", ".github/agentic/code-plans")
+    commit("notes.txt", "code change\n")
+
+    result = deploy()
+
+    assert result.returncode != 0
+    assert "No code-node plans" in result.stderr
+    assert not list(state.glob("put-*.json"))
+    assert not (state / "calls.jsonl").exists() or not any(
+        "/execution-plan/" in line
+        for line in (state / "calls.jsonl").read_text().splitlines()
     )
 
 

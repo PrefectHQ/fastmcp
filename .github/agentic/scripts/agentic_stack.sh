@@ -51,17 +51,28 @@ register() {
     --prefect-file prefect.yaml "${args[@]}"
 }
 
-# Publish each scheduled code-node plan (plans/*.json) with its code nodes loading
-# `revision`, activate it, and make its schedules match. Schedules start whichever
-# version is active when they fire, so there is nothing to repin.
-publish_code_plans() {
-  local revision=$1 work file flow version schedule name existing
+# Check every scheduled code-node plan (code-plans/*.json) before anything is
+# registered, so a missing or invalid plan stops a deploy before it changes anything.
+validate_code_plans() {
+  local work file files=(code-plans/*.json)
+  [[ -f ${files[0]} ]] || { echo 'No code-node plans in code-plans/' >&2; exit 1; }
   work=$(mktemp -d)
-  for file in plans/*.json; do
+  for file in "${files[@]}"; do
     jq '{plan: .plan}' "$file" > "$work/validate.json"
     api POST /execution-plans/validate --data "@$work/validate.json" | jq -e '.valid == true' >/dev/null || {
       echo "$file is not a valid plan" >&2; exit 1;
     }
+  done
+}
+
+# Publish each scheduled code-node plan with its code nodes loading `revision`,
+# activate it, and make its schedules match. Schedules start whichever version is
+# active when they fire, so there is nothing to repin.
+publish_code_plans() {
+  local revision=$1 work file flow version schedule name existing
+  validate_code_plans
+  work=$(mktemp -d)
+  for file in code-plans/*.json; do
     jq '{name: .flow}' "$file" > "$work/flow.json"
     flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
     jq --arg sha "$revision" '{plan: (.plan | tojson | gsub("__FASTMCP_SOURCE_SHA__"; $sha) | fromjson)}' "$file" > "$work/plan.json"
@@ -136,6 +147,7 @@ case "${1:-}" in
       echo "Execution plans changed since $current; publish them and update the automations' plan versions by hand" >&2; exit 1;
     }
     validate
+    validate_code_plans
     jq -n --argjson names "$(json_list "${DRAIN[@]}")" \
       '{deployments:{name:{any_:$names}},flow_runs:{state:{type:{any_:["SCHEDULED","PENDING","RUNNING","PAUSED","CANCELLING"]}}},limit:10}' \
       > "$scratch/active.json"

@@ -142,7 +142,7 @@ The digest and the audit are execution plans with no deployment behind them: a
 `deliver` code node posts it. A code node runs one function from this directory
 (`gather_context`, `deliver`) in Prefect's sandbox, downloading the directory at
 the deployed commit first, so the logic stays here and is tested like the flows.
-`flows/agentic_code_nodes.py` builds the plans into `plans/*.json`, with their
+`flows/agentic_code_nodes.py` builds the plans into `code-plans/*.json`, with their
 schedules. Code nodes get no workspace credentials of their own; they run with the
 `fastmcp-triage-code-nodes` service account's key from the
 `fastmcp-triage-prefect-api-key` Secret block. Each deploy publishes these plans
@@ -209,7 +209,7 @@ bash scripts/agentic_stack.sh deploy
 
 `deploy` validates the role plans, waits for no triage runs to be scheduled or in
 flight, registers the deployments from `prefect.yaml`, publishes the scheduled
-plans in `plans/` (`code-plans` does only that), and immediately repins
+plans in `code-plans/` (`code-plans` does only that), and immediately repins
 `source_sha` in both triage automations. Flows refuse to run when their deployment
 version differs from the pinned `source_sha`, so those two steps stay back to back.
 It is a no-op when the commit is already live.

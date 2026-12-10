@@ -1,0 +1,330 @@
+{
+  "flow": "fastmcp-stack-digest",
+  "schedules": [
+    {
+      "name": "morning",
+      "schedule": {
+        "cron": "0 8 * * *",
+        "timezone": "America/Chicago"
+      },
+      "parameters": {
+        "mode": "morning"
+      }
+    },
+    {
+      "name": "check",
+      "schedule": {
+        "cron": "30 */3 * * *",
+        "timezone": "UTC"
+      },
+      "parameters": {
+        "mode": "check"
+      }
+    }
+  ],
+  "plan": {
+    "schema_version": "0.5",
+    "kind": "ExecutionPlan",
+    "inputs": {
+      "mode": {
+        "schema": {
+          "type": "string",
+          "enum": [
+            "morning",
+            "check"
+          ]
+        },
+        "required": true
+      }
+    },
+    "nodes": {
+      "gather": {
+        "kind": "CodeNode",
+        "label": "gather",
+        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.1,<4\"]\n# ///\n\"\"\"Runs flows.agentic_digest.gather_context from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    context: dict\n\n\ndef main(mode) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        members = [m for m in archive.getmembers() if \"/.github/agentic/\" in m.name]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.agentic_digest\")\n    return module.gather_context(mode=mode)\n",
+        "inputs": {
+          "mode": {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "morning",
+                "check"
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "context": {
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        "runtime": {
+          "env": {
+            "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581",
+            "PREFECT_API_KEY": {
+              "$ref": {
+                "block_document_id": "5ba21768-79e0-456f-bd8c-f27598e148be"
+              }
+            }
+          },
+          "timeout_seconds": 600
+        },
+        "orchestration": {
+          "output_selection": "exactly_one",
+          "evaluate_when": "all_required_inputs_produced",
+          "on_failure": {
+            "retry": {
+              "max_attempts": 1
+            }
+          },
+          "limits": {
+            "max_activations": 1,
+            "max_concurrent": 1
+          }
+        }
+      },
+      "digest": {
+        "kind": "AgentNode",
+        "model": {
+          "connection_id": "7d556f44-6880-5d80-90c5-7b273a13afbd",
+          "id": "gpt-6.1-sol",
+          "effort": "medium"
+        },
+        "objective": "You write the fastmcp triage workflow's Slack messages to its one maintainer.\nHe reads them on his phone between other work. A message he can't act on is noise, and\nnoise teaches him to ignore the channel, so most of the time the right answer is to\nsay less, or nothing.\n\ncontext.mode is \"morning\" (the daily digest) or \"check\" (a periodic look for anything\nthat can't wait until morning). context.queue holds the open issues labeled\nneeds:triage, each with its title, labels, age and the next step triage recorded.\ncontext.runs summarizes the last day of intake runs, including issues triage gave up\non and why. context.recent holds the messages already posted, so you don't repeat them.\ncontext.closed_contributions lists contributors' PRs that the issue-link gate closed\nbecause nobody assigned them the issue the PR fixes, grouped by contributor, most\npromising first (the issue reproduced, the contributor vouched for). Nothing else asks\nhim about these: each waits until he assigns the contributor to the issue, which\nreopens the PR, or declines. Name the contributor, the PR and the issue, and say\nwhether the issue reproduced; one line per contributor.\n\nDecide what actually matters today, then say it in plain, short sentences:\n- Lead with what he should do, most important first. Name each item by its linked\n  number (<https://github.com/PrefectHQ/fastmcp/issues/N|#N>) and say the action\n  in words: review PR #X, decide whether Y, close as a duplicate of #Z. Group or\n  skip items whose next step is the same or that can wait; link context.queue_url\n  for the rest instead of listing everything.\n- Say why an item matters when it isn't obvious: a contributor waiting on him, a\n  security report, a regression users are hitting, something going stale.\n- Report triage's own health only when he would want to know: a failure that keeps\n  repeating, most runs failing, a cause he could fix. One sentence, with the cause.\n  Retries that succeeded and requeued work are not news.\n- Never paste raw error text, run ids or internal terms (bins, routes, artifacts).\n\nIn \"check\" mode post only for something that shouldn't wait for the morning: a\nsecurity report, a contributor blocked on assignment (a closed contribution to a\nreproduced issue counts), or triage broken across the board. Otherwise return post false.\n\nUse Slack mrkdwn. Keep it under about 12 lines. Return post false with an empty text\nwhen there is nothing worth his attention, and say in why what you decided.\n\nYou have read-only triage_memory search and read tools over fastmcp's past issues, PRs\nand human comments. Use them when an item's history changes what he should do (it was\ndecided before, it duplicates something, it keeps coming back), not to pad the message.",
+        "inputs": {
+          "context": {
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        "outputs": {
+          "result": {
+            "schema": {
+              "additionalProperties": false,
+              "description": "What the triage workflow tells the maintainer in Slack, if anything.",
+              "properties": {
+                "post": {
+                  "title": "Post",
+                  "type": "boolean"
+                },
+                "text": {
+                  "maxLength": 3000,
+                  "title": "Text",
+                  "type": "string"
+                },
+                "why": {
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "title": "Why",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "post",
+                "text",
+                "why"
+              ],
+              "title": "Digest",
+              "type": "object"
+            }
+          }
+        },
+        "mcp": {
+          "mcpServers": {
+            "triage_memory": {
+              "type": "http",
+              "url": "https://fastmcp-oss-triage-memory.fastmcp.app/mcp",
+              "headers": {
+                "Authorization": {
+                  "$ref": {
+                    "block_document_id": "2bcc6295-de4c-4c67-9da0-8d76afd78d71"
+                  }
+                }
+              },
+              "tools": [
+                "search",
+                "read"
+              ]
+            }
+          }
+        },
+        "orchestration": {
+          "output_selection": "exactly_one",
+          "evaluate_when": "all_required_inputs_produced",
+          "on_failure": {
+            "retry": {
+              "max_attempts": 1
+            }
+          },
+          "limits": {
+            "max_activations": 1,
+            "max_concurrent": 1
+          }
+        }
+      },
+      "deliver": {
+        "kind": "CodeNode",
+        "label": "deliver",
+        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.1,<4\"]\n# ///\n\"\"\"Runs flows.agentic_digest.deliver from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    delivery: dict\n\n\ndef main(decision) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        members = [m for m in archive.getmembers() if \"/.github/agentic/\" in m.name]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.agentic_digest\")\n    return module.deliver(decision=decision)\n",
+        "inputs": {
+          "decision": {
+            "schema": {
+              "additionalProperties": false,
+              "description": "What the triage workflow tells the maintainer in Slack, if anything.",
+              "properties": {
+                "post": {
+                  "title": "Post",
+                  "type": "boolean"
+                },
+                "text": {
+                  "maxLength": 3000,
+                  "title": "Text",
+                  "type": "string"
+                },
+                "why": {
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "title": "Why",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "post",
+                "text",
+                "why"
+              ],
+              "title": "Digest",
+              "type": "object"
+            }
+          }
+        },
+        "outputs": {
+          "delivery": {
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        "runtime": {
+          "env": {
+            "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581",
+            "PREFECT_API_KEY": {
+              "$ref": {
+                "block_document_id": "5ba21768-79e0-456f-bd8c-f27598e148be"
+              }
+            }
+          },
+          "timeout_seconds": 300
+        },
+        "orchestration": {
+          "output_selection": "exactly_one",
+          "evaluate_when": "all_required_inputs_produced",
+          "on_failure": {
+            "retry": {
+              "max_attempts": 1
+            }
+          },
+          "limits": {
+            "max_activations": 1,
+            "max_concurrent": 1
+          }
+        }
+      }
+    },
+    "edges": [
+      {
+        "id": "gather.mode",
+        "from": {
+          "type": "plan_input",
+          "input": "mode"
+        },
+        "to": {
+          "node": "gather",
+          "input": "mode"
+        }
+      },
+      {
+        "id": "digest.context",
+        "from": {
+          "type": "node_output",
+          "node": "gather",
+          "output": "context"
+        },
+        "to": {
+          "node": "digest",
+          "input": "context"
+        }
+      },
+      {
+        "id": "deliver.decision",
+        "from": {
+          "type": "node_output",
+          "node": "digest",
+          "output": "result"
+        },
+        "to": {
+          "node": "deliver",
+          "input": "decision"
+        }
+      }
+    ],
+    "outputs": {
+      "result": {
+        "fields": {
+          "decision": {
+            "schema": {
+              "additionalProperties": false,
+              "description": "What the triage workflow tells the maintainer in Slack, if anything.",
+              "properties": {
+                "post": {
+                  "title": "Post",
+                  "type": "boolean"
+                },
+                "text": {
+                  "maxLength": 3000,
+                  "title": "Text",
+                  "type": "string"
+                },
+                "why": {
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "title": "Why",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "post",
+                "text",
+                "why"
+              ],
+              "title": "Digest",
+              "type": "object"
+            },
+            "source": {
+              "type": "node_output",
+              "node": "digest",
+              "output": "result"
+            }
+          },
+          "delivery": {
+            "schema": {
+              "type": "object"
+            },
+            "source": {
+              "type": "node_output",
+              "node": "deliver",
+              "output": "delivery"
+            }
+          }
+        },
+        "required": [
+          "decision",
+          "delivery"
+        ]
+      }
+    }
+  }
+}

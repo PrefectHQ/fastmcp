@@ -263,7 +263,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.parse_args()
     workflows = AGENTIC_DIR / "workflows"
-    target = AGENTIC_DIR / "plans"
+    target = AGENTIC_DIR / "code-plans"
     target.mkdir(exist_ok=True)
     for name, entry in build_code_plans(workflows).items():
         (target / f"{name}.json").write_text(json.dumps(entry, indent=2) + "\n")
