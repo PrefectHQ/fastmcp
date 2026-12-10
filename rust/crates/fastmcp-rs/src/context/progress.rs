@@ -1,1 +1,98 @@
 //! Reporting progress to the client.
+
+use crate::{Context, protocol::ProgressNotificationParam};
+
+impl Context {
+    /// Tells the client how far the request has got: `progress` out of
+    /// `total`, when the total is known.
+    ///
+    /// This does nothing when the client sent no progress token with the
+    /// request.  A notification that cannot be sent is logged with `tracing`
+    /// and does not fail the handler, because progress is advisory.
+    pub async fn report_progress(&self, progress: f64, total: Option<f64>) {
+        let Some(token) = self.progress_token() else {
+            return;
+        };
+        let mut params = ProgressNotificationParam::new(token, progress);
+        params.total = total;
+        if let Err(error) = self.peer().notify_progress(params).await {
+            tracing::warn!(%error, "a progress notification could not be sent to the client");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use schemars::JsonSchema;
+    use serde::Deserialize;
+    use serde_json::json;
+    use tokio::sync::mpsc;
+
+    use crate::{
+        Context, FastMCP,
+        client::Client,
+        elicitation::raw::{Raw, escaped},
+        protocol::{NumberOrString, ProgressNotificationParam, ProgressToken},
+        server::logs::Logs,
+        tools::Tool,
+    };
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Empty {}
+
+    #[tokio::test]
+    async fn progress_reaches_a_client_that_sent_a_token() {
+        let working = Tool::new("working", |ctx: Context, _: Empty| async move {
+            ctx.report_progress(1.0, Some(2.0)).await;
+            ctx.report_progress(2.0, None).await;
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let client = Client::builder()
+            .on_progress(move |p| tx.send((p.progress, p.total)).unwrap())
+            .connect(&FastMCP::new("s").tool(working))
+            .await
+            .unwrap();
+
+        client.call_tool("working", json!({})).await.unwrap();
+        let mut received = Vec::new();
+        rx.recv_many(&mut received, 2).await;
+
+        assert_eq!(received, [(1.0, Some(2.0)), (2.0, None)]);
+        client.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_request_without_a_progress_token_gets_no_progress() {
+        let raw = Raw::new(|ctx| async move {
+            ctx.report_progress(1.0, None).await;
+            let token = ProgressToken(NumberOrString::Number(0));
+            let sent = ProgressNotificationParam::new(token, 2.0);
+            ctx.peer().notify_progress(sent).await.unwrap();
+            String::new()
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let client = Client::builder()
+            .on_progress(move |p| tx.send(p.progress).unwrap())
+            .connect(raw)
+            .await
+            .unwrap();
+
+        client.call_tool("t", json!({})).await.unwrap();
+
+        assert_eq!(rx.recv().await, Some(2.0));
+        client.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn progress_that_cannot_be_sent_is_logged() {
+        let ctx = escaped(Client::builder()).await;
+        let (logs, _guard) = Logs::capture();
+
+        ctx.report_progress(1.0, None).await;
+
+        assert!(
+            logs.messages()
+                .contains(&"a progress notification could not be sent to the client".to_owned())
+        );
+    }
+}
