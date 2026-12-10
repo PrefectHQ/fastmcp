@@ -143,6 +143,24 @@ $(TYPOS):
 	rm -f "$$archive"; \
 	mv .bin/typos $@
 
+# The MCP conformance suite runs with npx at this version. It needs Node and
+# network access, so `check` does not run it; CI runs it as its own job.
+# renovate: datasource=npm depName=@modelcontextprotocol/conformance
+CONFORMANCE_VERSION := 0.2.0-alpha.12
+
+.PHONY: conformance
+conformance: ## Run the MCP conformance suite against internal/conformance
+	go build -o .bin/conformance-server ./internal/conformance/cmd
+	conformance/run.sh .bin/conformance-server @modelcontextprotocol/conformance@$(CONFORMANCE_VERSION) conformance/expected-failures.yml
+
+# The interop tests start Python FastMCP with `uv run --script`, which
+# installs the version pinned in interop/testdata/skills_python.py. They
+# need uv and network access, so they are behind the interop build tag and
+# `check` does not run them; CI runs them as their own job.
+.PHONY: interop
+interop: ## Run the skills interop tests against Python FastMCP (needs uv)
+	go test -tags interop -race -count=1 ./interop/...
+
 .PHONY: clean
 clean: ## Remove build and coverage output
 	rm -rf .bin $(COVER_PROFILE)
