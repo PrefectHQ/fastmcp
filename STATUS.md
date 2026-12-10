@@ -1,6 +1,6 @@
 # FastMCP maintenance status
 
-As of 2026-12-10T13:03:44Z. Generated twice a day by [maintenance-status](https://github.com/PrefectHQ/fastmcp/actions/workflows/maintenance-status.yml); machine-readable as [status.json](status.json). How the project is run: [Development guide](https://github.com/PrefectHQ/fastmcp/blob/main/docs/development/contributing.mdx#maintenance-and-automation).
+As of 2026-12-10T21:03:01Z. Generated twice a day by [maintenance-status](https://github.com/PrefectHQ/fastmcp/actions/workflows/maintenance-status.yml); machine-readable as [status.json](status.json). How the project is run: [Development guide](https://github.com/PrefectHQ/fastmcp/blob/main/docs/development/contributing.mdx#maintenance-and-automation).
 
 | automation | state | last ok | runs on | cadence |
 |---|---|---|---|---|
@@ -18,7 +18,7 @@ As of 2026-12-10T13:03:44Z. Generated twice a day by [maintenance-status](https:
 | [docs deploy](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-docs.yml) | ok | 2026-12-09 | github-actions | on each docs publication |
 | [contributor queue](https://github.com/PrefectHQ/fastmcp/pulls?q=is%3Apr+is%3Aopen+label%3Amissing-issue-link) | ok | 2026-12-10 | github-actions | twice daily |
 
-**Contributor queue:** 4 PRs waiting on assignment; the oldest has waited 53 days, and 4 have waited more than a week.
+**Contributor queue:** 4 PRs waiting on assignment; the oldest has waited 54 days, and 4 have waited more than a week.
 
 **Needs a maintainer's judgment:**
 
