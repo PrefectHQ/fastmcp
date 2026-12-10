@@ -1,0 +1,143 @@
+package fastmcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// discardLogger is what Logger returns when there is no client to send to.
+var discardLogger = slog.New(slog.DiscardHandler)
+
+// Logger returns a logger that sends each record to the client as a
+// notifications/message notification. The client chooses the lowest level
+// it receives, per request, with the io.modelcontextprotocol/logLevel _meta
+// key; when it sends none, it receives nothing.
+//
+// Outside a request, as in a unit test that calls a handler directly,
+// Logger returns a logger that discards every record.
+func Logger(ctx context.Context) *slog.Logger {
+	r, ok := requestFrom(ctx)
+	if !ok {
+		return discardLogger
+	}
+	ss := r.session()
+	if ss == nil {
+		return discardLogger
+	}
+	//nolint:staticcheck // SA1019: 2026-07-28 deprecates logging, but clients still read log notifications.
+	return slog.New(requestLogHandler{ctx: ctx, next: mcp.NewLoggingHandler(ss, nil)})
+}
+
+// requestLogHandler passes the request's context to the SDK's handler in
+// place of the one the caller logs with. The SDK reads the client's chosen
+// level from the request's context, and logger.Info passes
+// context.Background, so without this every record would be dropped.
+type requestLogHandler struct {
+	ctx  context.Context
+	next slog.Handler
+}
+
+func (h requestLogHandler) Enabled(_ context.Context, level slog.Level) bool {
+	return h.next.Enabled(h.ctx, level)
+}
+
+func (h requestLogHandler) Handle(_ context.Context, rec slog.Record) error {
+	return h.next.Handle(h.ctx, rec)
+}
+
+func (h requestLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return requestLogHandler{ctx: h.ctx, next: h.next.WithAttrs(attrs)}
+}
+
+func (h requestLogHandler) WithGroup(name string) slog.Handler {
+	return requestLogHandler{ctx: h.ctx, next: h.next.WithGroup(name)}
+}
+
+// Progress sends a progress notification to the client. A total of 0
+// means the total is unknown, and an empty message is left out.
+//
+// Progress does nothing when the client did not ask for progress on this
+// request, and outside a request. A notification that fails to send does
+// not fail the handler, because progress is advisory.
+func Progress(ctx context.Context, progress, total float64, message string) {
+	r, ok := requestFrom(ctx)
+	if !ok {
+		return
+	}
+	token := r.progressToken()
+	ss := r.session()
+	if token == nil || ss == nil {
+		return
+	}
+	_ = ss.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
+		ProgressToken: token,
+		Progress:      progress,
+		Total:         total,
+		Message:       message,
+	})
+}
+
+// RequestID returns the JSON-RPC id of the request being handled, or ""
+// outside a request.
+func RequestID(ctx context.Context) string {
+	r, ok := requestFrom(ctx)
+	if !ok {
+		return ""
+	}
+	return r.id()
+}
+
+// Headers returns the HTTP headers of the request being handled. It returns
+// nil on stdio, in memory, and outside a request.
+func Headers(ctx context.Context) http.Header {
+	r, ok := requestFrom(ctx)
+	if !ok {
+		return nil
+	}
+	return r.header()
+}
+
+// SetState stores value under key for the next round of this call. When
+// the handler ends the round by asking for input, with [Elicit] or
+// [NeedInput], the value goes to the client sealed in the request state,
+// and [State] returns it when the client calls again. A value set in a
+// round that ends any other way is dropped.
+//
+// SetState returns an error when value does not marshal to JSON. Outside a
+// request it stores nothing.
+func SetState(ctx context.Context, key string, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("fastmcp: state %q does not marshal to JSON: %w", key, err)
+	}
+	if r, ok := requestFrom(ctx); ok {
+		r.putState(key, raw)
+	}
+	return nil
+}
+
+// State returns the value stored under key with [SetState], in this round
+// or an earlier one, decoded as T. It returns false when nothing is stored
+// under key, when the stored value does not decode as T, and outside a
+// request.
+func State[T any](ctx context.Context, key string) (T, bool) {
+	var value T
+	r, ok := requestFrom(ctx)
+	if !ok {
+		return value, false
+	}
+	raw, ok := r.getState(key)
+	if !ok {
+		return value, false
+	}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		var zero T
+		return zero, false
+	}
+	return value, true
+}
