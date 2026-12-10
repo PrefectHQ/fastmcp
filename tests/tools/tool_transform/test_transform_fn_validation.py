@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 import pytest
 from mcp_types import TextContent
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 from pydantic import ValidationError as PydanticValidationError
 
 from fastmcp import FastMCP
@@ -23,7 +23,7 @@ from fastmcp.server.transforms import Namespace
 from fastmcp.tools import Tool, forward
 from fastmcp.tools.base import ToolResult
 from fastmcp.tools.function_tool import _ToolBodyError
-from fastmcp.tools.tool_transform import ArgTransform
+from fastmcp.tools.tool_transform import ArgTransform, forward_raw
 from fastmcp.utilities.types import get_cached_typeadapter
 
 
@@ -430,6 +430,67 @@ async def test_kwargs_transform_fn_still_forwards_to_the_parent():
     tool = Tool.from_tool(PARENT, transform_fn=passthrough)
 
     assert _text(await tool.run(VALID)) == "parent p=Point when=date"
+
+
+def _dated(when: datetime.date, ident: uuid.UUID) -> str:
+    return f"parent when={type(when).__name__} ident={type(ident).__name__}"
+
+
+async def _forwards_kwargs(when: datetime.date, **kwargs: Any) -> ToolResult:
+    return await forward(when=when, **kwargs)
+
+
+async def _forwards_kwargs_raw(when: datetime.date, **kwargs: Any) -> ToolResult:
+    return await forward_raw(when=when, **kwargs)
+
+
+@pytest.mark.parametrize("transform_fn", [_forwards_kwargs, _forwards_kwargs_raw])
+async def test_strict_forwarding_of_received_and_kwargs_values(transform_fn):
+    """A converted value forwarded with raw `**kwargs` values still passes strict validation."""
+    mcp = FastMCP(strict_input_validation=True)
+    mcp.add_tool(
+        Tool.from_tool(
+            Tool.from_function(_dated), name="dated", transform_fn=transform_fn
+        )
+    )
+
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "dated",
+            {"when": "2024-03-01", "ident": "12345678-1234-5678-1234-567812345678"},
+        )
+
+    assert _text(result) == "parent when=date ident=UUID"
+
+
+async def test_strict_forwarding_keeps_changed_values():
+    def parent(code: str, p: Point, ident: uuid.UUID) -> str:
+        return f"parent code={code} p={p.x},{p.y} ident={type(ident).__name__}"
+
+    async def transform(
+        code: Annotated[str, AfterValidator(str.lower)], p: Point, ident: uuid.UUID
+    ) -> ToolResult:
+        p.x = 9
+        return await forward(code=code, p=p, ident=ident)
+
+    mcp = FastMCP(strict_input_validation=True)
+    mcp.add_tool(
+        Tool.from_tool(
+            Tool.from_function(parent), name="changed", transform_fn=transform
+        )
+    )
+
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "changed",
+            {
+                "code": "ABC",
+                "p": {"x": 1, "y": 2},
+                "ident": "12345678-1234-5678-1234-567812345678",
+            },
+        )
+
+    assert _text(result) == "parent code=abc p=9,2 ident=UUID"
 
 
 async def test_annotated_kwargs_values_are_validated():
