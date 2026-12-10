@@ -19,6 +19,7 @@ from fastmcp.experimental.transforms.code_mode import (
     _ensure_async,
 )
 from fastmcp.server.context import Context
+from fastmcp.server.transforms.namespace import Namespace
 from fastmcp.tools.base import Tool, ToolResult
 
 requires_monty = pytest.mark.skipif(
@@ -659,6 +660,47 @@ async def test_code_mode_call_tool_reaches_backend_after_meta_tool_rename() -> N
         {"result": "docs:invoices"},
         {"result": "rows:SELECT 1"},
     ]
+
+
+async def test_code_mode_call_tool_compares_names_below_a_namespace() -> None:
+    """A renamed meta-tool under a namespace doesn't shadow a backend tool.
+
+    The discovery tool is published as `api_api_search`, so the backend
+    `search`, published as `api_search`, stays reachable.
+    """
+    mcp = FastMCP("CodeMode Namespaced")
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    mcp.add_transform(
+        CodeMode(
+            sandbox_provider=_UnsafeTestSandboxProvider(),
+            discovery_tools=[Search(name="api_search"), GetSchemas()],
+        )
+    )
+    mcp.add_transform(Namespace("api"))
+
+    code = "return await call_tool('api_search', {'query': 'invoices'})"
+    result = await _run_tool(mcp, "api_execute", {"code": code})
+    assert _unwrap_result(result) == {"result": "docs:invoices"}
+
+
+async def test_code_mode_call_tool_names_clash_below_a_namespace() -> None:
+    """A clash still raises when a namespace renames both tools alike."""
+    mcp = FastMCP("CodeMode Namespaced Clash")
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+    mcp.add_transform(Namespace("api"))
+
+    code = "return await call_tool('api_search', {'query': 'invoices'})"
+    with pytest.raises(ToolError, match="CodeMode's own 'search' tool uses that name"):
+        await _run_tool(mcp, "api_execute", {"code": code})
 
 
 # ---------------------------------------------------------------------------
