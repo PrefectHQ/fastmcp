@@ -10,24 +10,30 @@
 
 use proc_macro::TokenStream;
 
-mod placeholder;
+mod prompt;
+mod resource;
+mod tool;
 
-/// Returns the item it is applied to without changes.
-///
-/// This attribute exists so the macros crate has a tested public item while
-/// the library's real macros are designed.  It accepts no arguments.
-///
-/// ```
-/// #[fastmcp_rs_macros::placeholder]
-/// fn answer() -> u8 {
-///     42
-/// }
-///
-/// assert_eq!(answer(), 42);
-/// ```
+/// Registers a function as an MCP tool.
 #[proc_macro_attribute]
-pub fn placeholder(attr: TokenStream, item: TokenStream) -> TokenStream {
-    placeholder::expand(attr.into(), item.into())
+pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
+    tool::expand(attr.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Registers a function as an MCP resource or resource template.
+#[proc_macro_attribute]
+pub fn resource(attr: TokenStream, item: TokenStream) -> TokenStream {
+    resource::expand(attr.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Registers a function as an MCP prompt.
+#[proc_macro_attribute]
+pub fn prompt(attr: TokenStream, item: TokenStream) -> TokenStream {
+    prompt::expand(attr.into(), item.into())
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
