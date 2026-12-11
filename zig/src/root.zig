@@ -1022,13 +1022,16 @@ fn toolResult(comptime R: type, arena: Allocator, value: R) !schema.Outcome(sche
         .content = try arena.dupe(schema.Content, &.{.fromText(try found.message(arena, "Tool result"))}),
         .isError = true,
     } };
-    const text = if (comptime schema_gen.isObject(R))
-        try mcp.json_text.valueAlloc(arena, value, .{})
+    // The text is the value itself; only structuredContent wraps a
+    // non-object, as python FastMCP does.
+    const text = try mcp.json_text.valueAlloc(arena, value, .{});
+    const structured_text = if (comptime schema_gen.isObject(R))
+        text
     else
         try mcp.json_text.valueAlloc(arena, .{ .result = value }, .{});
     return .{ .complete = .{
         .content = try arena.dupe(schema.Content, &.{.fromText(text)}),
-        .structuredContent = .{ .raw = text },
+        .structuredContent = .{ .raw = structured_text },
     } };
 }
 
