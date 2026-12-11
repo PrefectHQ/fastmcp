@@ -85,9 +85,10 @@ fn write_then_rename(dir: &Dir, temp: &str, file: &str, data: &[u8]) -> io::Resu
 /// On Windows, `std::fs::rename` retries a rename that fails with
 /// `ERROR_ACCESS_DENIED` by opening the file by name and renaming it through
 /// the handle.  A losing delete can open the file before the winner's
-/// rename and then move it away from the winner's claimed name, so the
-/// winner can find its claim gone before it reads or removes it.  The call
-/// whose remove succeeds is the one that took the entry; any other loses.
+/// rename and then move it away from the winner's claimed name, so two
+/// calls can each claim the same file under different names.  The call
+/// whose remove succeeds is the one that took the entry; any other loses,
+/// and [`remove`] makes sure only one remove of a file can succeed.
 pub(crate) fn take(root: &Dir, dir: &str, file: &str) -> io::Result<Option<Vec<u8>>> {
     let Some(dir) = collection(root, dir)? else {
         return Ok(None);
@@ -131,15 +132,80 @@ fn read_claimed(dir: &Dir, claimed: &str, file: &str) -> io::Result<Option<Vec<u
     }
 }
 
-/// Removes the file this call claimed, and returns whether it was still
-/// there to remove.
+/// Removes the file this call claimed, and returns whether this call was
+/// the one that removed it.
 fn remove_claimed(dir: &Dir, claimed: &str) -> io::Result<bool> {
-    match dir.remove_file(claimed) {
+    match remove(dir, claimed) {
         Err(error) if taken(&error, cfg!(windows)) => return Ok(false),
         result => result?,
     }
     Ok(true)
 }
+
+/// Removes `name`.  A rename on Unix is atomic, so only the call that
+/// claimed the file knows a name for it.
+#[cfg(not(windows))]
+fn remove(dir: &Dir, name: &str) -> io::Result<()> {
+    dir.remove_file(name)
+}
+
+/// Removes `name` so that, of several calls holding a name for the same
+/// file, at most one succeeds.
+///
+/// `std::fs::remove_file` cannot promise that on Windows: `DeleteFileW`
+/// opens the file and then marks it for deletion, and std retries an
+/// access-denied delete the same way through a handle it opens by name.
+/// Two calls that each hold a handle to one file can both mark it, and
+/// both succeed.  This opens the file with delete access and without
+/// `FILE_SHARE_DELETE`, so while the handle is open no other handle can
+/// rename or delete the file, and the open fails while another handle has
+/// delete access.  `FILE_FLAG_DELETE_ON_CLOSE` removes the file when the
+/// handle closes, so the one open that succeeds is the one remove.  A file
+/// that is already marked for deletion fails the open with access denied.
+///
+/// A losing delete's rename holds its handle only for one rename, so a
+/// sharing violation is retried for up to [`SHARED_RETRIES`] waits of
+/// [`SHARED_WAIT`].  `FILE_FLAG_OPEN_REPARSE_POINT` removes a link itself,
+/// as `remove_file` does, not the file it leads to.
+#[cfg(windows)]
+fn remove(dir: &Dir, name: &str) -> io::Result<()> {
+    use cap_std::fs::OpenOptionsExt;
+
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_WRITE: u32 = 0x2;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+
+    let mut options = OpenOptions::new();
+    options
+        .access_mode(DELETE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT);
+    let mut waits = 0;
+    loop {
+        match dir.open_with(name, &options) {
+            Err(error)
+                if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+                    && waits < SHARED_RETRIES =>
+            {
+                waits += 1;
+                std::thread::sleep(SHARED_WAIT);
+            }
+            result => return result.map(drop),
+        }
+    }
+}
+
+/// How many times [`remove`] waits for another handle to let go of a file
+/// before it gives up with the sharing violation.
+#[cfg(windows)]
+const SHARED_RETRIES: u32 = 1000;
+
+/// How long [`remove`] waits each time.
+#[cfg(windows)]
+const SHARED_WAIT: std::time::Duration = std::time::Duration::from_millis(1);
 
 const ERROR_ACCESS_DENIED: i32 = 5;
 const ERROR_DELETE_PENDING: i32 = 303;
@@ -313,6 +379,29 @@ mod tests {
         dir.rename(&claimed, &dir, "thief.tmp").unwrap();
 
         assert!(!super::remove_claimed(&dir, &claimed).unwrap());
+    }
+
+    /// A losing delete's rename on Windows holds a handle with delete
+    /// access to the claimed file.  While it does, the winner's remove
+    /// cannot open the file, so it waits for that handle to close.
+    #[cfg(windows)]
+    #[test]
+    fn a_remove_waits_for_a_handle_with_delete_access() {
+        use cap_std::fs::{OpenOptions, OpenOptionsExt};
+
+        let (_tmp, dir) = collection();
+        let claimed = super::claim(&dir, "k.json").unwrap().unwrap();
+        let thief = dir
+            .open_with(&claimed, OpenOptions::new().access_mode(0x0001_0000))
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(thief);
+        });
+
+        assert!(super::remove_claimed(&dir, &claimed).unwrap());
+        release.join().unwrap();
+        assert!(!dir.exists(&claimed));
     }
 
     #[test]
