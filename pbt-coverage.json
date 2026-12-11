@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-11T23:27:49+00:00",
- "source_commit": "f654eb8db329ede2a6545a55073aece9e0d2958a",
+ "generated_at": "2026-12-11T23:49:18+00:00",
+ "source_commit": "61decd696ae441650528bc307f5168504017bc86",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -1813,10 +1813,10 @@
    "module": "fastmcp.resources.template",
    "path": "fastmcp_slim/fastmcp/resources/template.py",
    "public": true,
-   "statements": 312,
-   "hit": 241,
-   "functions": 34,
-   "functions_hit": 26,
+   "statements": 326,
+   "hit": 254,
+   "functions": 35,
+   "functions_hit": 27,
    "symbols": [
     {
      "name": "ResourceTemplate",
@@ -2066,7 +2066,7 @@
    "module": "fastmcp.server.auth.oauth_proxy.proxy",
    "path": "fastmcp_slim/fastmcp/server/auth/oauth_proxy/proxy.py",
    "public": true,
-   "statements": 773,
+   "statements": 776,
    "hit": 272,
    "functions": 40,
    "functions_hit": 20,
@@ -2074,7 +2074,7 @@
     {
      "name": "OAuthProxy",
      "kind": "class",
-     "statements": 751,
+     "statements": 754,
      "hit": 272
     }
    ],
@@ -3541,7 +3541,7 @@
    "module": "fastmcp.server.providers.openapi.components",
    "path": "fastmcp_slim/fastmcp/server/providers/openapi/components.py",
    "public": true,
-   "statements": 156,
+   "statements": 158,
    "hit": 39,
    "functions": 17,
    "functions_hit": 7,
@@ -3561,7 +3561,7 @@
     {
      "name": "OpenAPITool",
      "kind": "class",
-     "statements": 39,
+     "statements": 41,
      "hit": 25
     }
    ],
@@ -3850,8 +3850,8 @@
    "module": "fastmcp.server.sessions",
    "path": "fastmcp_slim/fastmcp/server/sessions.py",
    "public": true,
-   "statements": 102,
-   "hit": 20,
+   "statements": 105,
+   "hit": 23,
    "functions": 29,
    "functions_hit": 3,
    "symbols": [
@@ -5010,10 +5010,10 @@
    "module": "fastmcp.utilities.openapi.director",
    "path": "fastmcp_slim/fastmcp/utilities/openapi/director.py",
    "public": false,
-   "statements": 389,
-   "hit": 205,
-   "functions": 26,
-   "functions_hit": 16,
+   "statements": 408,
+   "hit": 217,
+   "functions": 27,
+   "functions_hit": 19,
    "symbols": [],
    "tests": 2,
    "test_ids": [
