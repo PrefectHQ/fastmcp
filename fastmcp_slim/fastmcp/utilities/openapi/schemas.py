@@ -985,6 +985,15 @@ def _combine_schemas(route: HTTPRoute) -> dict[str, Any]:
     return schema
 
 
+def _is_binary_string_schema(schema: dict[str, Any]) -> bool:
+    """Raw file content, declared with `format: binary`.
+
+    `contentMediaType` and `contentEncoding` describe data inside a JSON string,
+    which is still an ordinary JSON string with its own output schema.
+    """
+    return schema.get("type") == "string" and schema.get("format") == "binary"
+
+
 def extract_output_schema_from_responses(
     responses: dict[str, ResponseInfo],
     schema_definitions: dict[str, Any] | None = None,
@@ -995,9 +1004,10 @@ def extract_output_schema_from_responses(
 
     This function finds the first successful response (200, 201, 202, 204) with a
     JSON-compatible content type and extracts its schema. If the schema is not an
-    object type, it wraps it to comply with MCP requirements. When any successful
-    response has no content, there is no output schema, since the operation may
-    answer without a body.
+    object type, it wraps it to comply with MCP requirements. Responses without a
+    JSON body (files, text) get no output schema. When any successful response has
+    no content, there is no output schema, since the operation may answer without
+    a body.
 
     Args:
         responses: Dictionary of ResponseInfo objects keyed by status code
@@ -1047,21 +1057,32 @@ def extract_output_schema_from_responses(
         "text/json",
     ]
 
+    # Declared types may carry parameters or odd casing (`Application/JSON;
+    # charset=utf-8`), so compare on the bare lowercase media type.
+    bare_types = {
+        content_type.split(";")[0].strip().lower(): content_schema
+        for content_type, content_schema in reversed(
+            list(response_info.content_schema.items())
+        )
+    }
+
     schema = None
     for content_type in json_compatible_types:
-        if content_type in response_info.content_schema:
-            schema = response_info.content_schema[content_type]
+        if content_type in bare_types:
+            schema = bare_types[content_type]
             break
 
-    # If no JSON-compatible type found, try the first available content type
-    if schema is None and response_info.content_schema:
-        first_content_type = next(iter(response_info.content_schema))
-        schema = response_info.content_schema[first_content_type]
-        logger.debug(
-            f"Using non-JSON content type for output schema: {first_content_type}"
-        )
+    # Any other structured-syntax JSON type (e.g. application/vnd.acme+json)
+    if schema is None:
+        for content_type, content_schema in bare_types.items():
+            if content_type.endswith("+json"):
+                schema = content_schema
+                break
 
-    if not schema or not isinstance(schema, dict):
+    # Non-JSON bodies (files, text) are returned as content blocks rather than
+    # structured output, so they get no output schema. A JSON media type whose
+    # schema is a binary string describes file content, not a JSON document.
+    if not schema or not isinstance(schema, dict) or _is_binary_string_schema(schema):
         return None
 
     # Convert refs if needed
