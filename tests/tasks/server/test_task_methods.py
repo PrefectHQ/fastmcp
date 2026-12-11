@@ -8,8 +8,11 @@ the task helpers because there is no client task-submission API until Phase 4.
 from __future__ import annotations
 
 import asyncio
+import logging
+from datetime import timedelta
 
 import pytest
+from docket import Worker
 from docket.execution import Execution
 from fastmcp_tasks.models import UpdateTaskResult
 from mcp.shared.exceptions import MCPError
@@ -212,6 +215,53 @@ async def test_worker_keeps_running_after_task_with_unhashable_default():
 
         final = await run_task(mcp, "quick_tool", {"value": 21}, timeout=2)
         assert final.status == "completed"
+
+
+async def test_worker_crash_fails_stranded_tasks_and_recovers(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """A worker that stops must fail its queued tasks, log the crash, and restart.
+
+    The first ``run_forever`` raises instead of processing, as the
+    unhashable-default crash did before pydocket 0.33.1. The task queued at
+    that moment must reach ``failed`` rather than sitting in ``working``, a
+    task submitted after the crash must complete on the restarted worker,
+    and the crash must be logged while the server still runs.
+    """
+    mcp = FastMCP("worker-crash-test")
+    mcp.add_extension(TasksExtension(reconnection_delay=timedelta(0)))
+
+    @mcp.tool(task=True)
+    async def quick_tool(value: int) -> int:
+        return value * 2
+
+    crash_now = asyncio.Event()
+    real_run_forever = Worker.run_forever
+    starts = 0
+
+    async def dying_first_run(self: Worker) -> None:
+        nonlocal starts
+        starts += 1
+        if starts == 1:
+            await crash_now.wait()
+            raise RuntimeError("worker died (test)")
+        await real_run_forever(self)
+
+    monkeypatch.setattr(Worker, "run_forever", dying_first_run)
+
+    with caplog.at_level(logging.ERROR, logger="fastmcp_tasks.lifespan"):
+        async with running_task_server(mcp):
+            created = await submit_task(mcp, "quick_tool", {"value": 21})
+            crash_now.set()
+
+            stranded = await wait_for_task(mcp, created.task_id)
+            assert stranded.status == "failed"
+
+            recovered = await run_task(mcp, "quick_tool", {"value": 21})
+            assert recovered.status == "completed"
+
+    assert "worker died (test)" in caplog.text
+    assert starts >= 2
 
 
 async def test_tasks_update_acks_empty():
