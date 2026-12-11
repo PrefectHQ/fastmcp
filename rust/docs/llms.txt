@@ -17,6 +17,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Storage](storage.md): Keep server state in a key-value store, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP writes.
 - [Middleware](middleware.md): Run code around every request a server answers, to log it, check it, change its arguments or result, retry it, or turn its errors into others.
 - [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own axum application.
+- [Server Cards](server-cards.md): Publish a JSON document at `<endpoint>/server-card` that tells a client or registry where the server is and which protocol versions it speaks, before any connection.
 - [Authentication](auth.md): Require a bearer token on every HTTP request, verify it as a JWT, by introspection, or against several sources, and serve the metadata that tells clients where to get one.
 
 ## Clients and testing

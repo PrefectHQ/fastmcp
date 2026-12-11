@@ -1,9 +1,10 @@
 //! Serving a server over stateless Streamable HTTP.
 
+mod abort;
 mod guard;
+mod route;
 
 use std::{
-    collections::HashMap,
     convert::Infallible,
     fmt,
     future::Future,
@@ -18,12 +19,11 @@ use axum::{
     extract::{ConnectInfo, Request, connect_info::Connected},
     http::{Method, StatusCode},
     response::{IntoResponse, Response},
-    routing::MethodRouter,
     serve::IncomingStream,
 };
 use bytes::Bytes;
-use futures::{FutureExt, future::BoxFuture};
-use http_body_util::{BodyExt, Full, combinators::BoxBody};
+use futures::future::BoxFuture;
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited, combinators::BoxBody};
 use rmcp::transport::{
     StreamableHttpServerConfig, StreamableHttpService,
     streamable_http_server::session::never::NeverSessionManager,
@@ -31,12 +31,22 @@ use rmcp::transport::{
 use tokio::{net::TcpListener, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 
-use self::guard::{Guard, Mode, Refusal, is_loopback};
-use super::{HttpConfig, settings::Protection};
+pub use self::route::Route;
+pub(crate) use self::route::{path_problem, route_key};
+use self::{
+    abort::AbortableListener,
+    guard::{Guard, Mode, Refusal, is_loopback},
+    route::Routes,
+};
+use super::{
+    HttpConfig,
+    card::{CardService, card_path},
+    settings::Protection,
+};
 use crate::{
     Error, FastMCP,
-    auth::{AuthRoute, Bearer},
-    server::handler::Handler,
+    auth::Bearer,
+    server::{Frozen, handler::Handler},
 };
 
 /// Logged when the server binds a non-loopback address with no settings,
@@ -57,6 +67,12 @@ pub struct HttpService {
     /// Cancelled by [`shutdown`](Self::shutdown); the handlers of this
     /// service see it as cancellation.
     shutdown: CancellationToken,
+    card: Option<CardService>,
+    /// Runs a notification through the server's middleware.
+    frozen: Frozen,
+    /// The most bytes of a POST body, which is read whole to see whether it
+    /// is a notification.
+    body_limit: usize,
 }
 
 impl fmt::Debug for HttpService {
@@ -83,7 +99,8 @@ impl HttpService {
     /// Answers `request`, after the Host and Origin checks and, when the
     /// server has an auth provider, the bearer token check, which puts the
     /// verified token in the request's extensions for
-    /// [`Context::access_token`](crate::Context::access_token).
+    /// [`Context::access_token`](crate::Context::access_token).  A request
+    /// for the Server Card gets the card instead, with no token check.
     async fn handle<B>(
         &self,
         mut request: http::Request<B>,
@@ -93,10 +110,19 @@ impl HttpService {
         B::Error: fmt::Display,
     {
         let guard = self.guard.as_deref();
-        if let Some((status, reason)) =
-            guard.and_then(|guard| check(guard, &request, Guard::refusal))
-        {
+        let card = self.card.as_ref().filter(|card| card.is_for(&request));
+        // The card is public metadata that pages on any origin read, so it
+        // gets Python's checks alone, as a public route does.
+        let rule = if card.is_some() {
+            Guard::python_refusal
+        } else {
+            Guard::refusal
+        };
+        if let Some((status, reason)) = guard.and_then(|guard| check(guard, &request, rule)) {
             return refusal(status, reason);
+        }
+        if let Some(card) = card {
+            return card.respond(&request);
         }
         // Python's stateless endpoint serves POST and DELETE alone, and
         // Starlette answers any other method with 405 before the bearer
@@ -108,8 +134,45 @@ impl HttpService {
                 Err(response) => return response,
             }
         }
-        self.inner.handle(request).await
+        if request.method() != Method::POST {
+            return self.inner.handle(request).await;
+        }
+        let (parts, body) = request.into_parts();
+        let bytes = match Limited::new(body.map_err(|error| error.to_string()), self.body_limit)
+            .collect()
+            .await
+        {
+            Ok(collected) => collected.to_bytes(),
+            Err(error) if error.is::<LengthLimitError>() => {
+                return refusal(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large");
+            }
+            Err(_) => return refusal(StatusCode::BAD_REQUEST, "Bad Request"),
+        };
+        // rmcp answers a notification with 202 and never passes it on in
+        // stateless mode, so the middleware sees it here, as Python's
+        // middleware sees it, before rmcp answers.
+        if let Some((method, params)) = notification(&bytes) {
+            self.frozen.handler().notify(method, params).await;
+        }
+        self.inner
+            .handle(http::Request::from_parts(parts, Full::new(bytes)))
+            .await
     }
+}
+
+/// The method and parameters of `body` when it is one JSON-RPC
+/// notification: an object with a method and no `id`.
+fn notification(body: &[u8]) -> Option<(String, Option<serde_json::Value>)> {
+    let serde_json::Value::Object(mut message) = serde_json::from_slice(body).ok()? else {
+        return None;
+    };
+    if message.contains_key("id") {
+        return None;
+    }
+    let serde_json::Value::String(method) = message.remove("method")? else {
+        return None;
+    };
+    Some((method, message.remove("params")))
 }
 
 /// The refusal that `rule`, one of [`Guard`]'s checks, gives `request`.
@@ -132,7 +195,7 @@ fn check<B>(
 
 /// The host the request is for: its `Host` header, or the authority of its
 /// URI when it has none, as an HTTP/2 request does.
-fn request_host<B>(request: &http::Request<B>) -> &str {
+pub(super) fn request_host<B>(request: &http::Request<B>) -> &str {
     let header = request.headers().get(http::header::HOST);
     let header = header.and_then(|value| value.to_str().ok());
     let authority = request.uri().authority().map(http::uri::Authority::as_str);
@@ -176,6 +239,12 @@ where
 /// service decides from the host in its [`HttpConfig`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalAddress(pub Option<IpAddr>);
+
+impl Connected<IncomingStream<'_, AbortableListener>> for LocalAddress {
+    fn connect_info(stream: IncomingStream<'_, AbortableListener>) -> Self {
+        Self(stream.io().local_addr().ok().map(|address| address.ip()))
+    }
+}
 
 impl Connected<IncomingStream<'_, TcpListener>> for LocalAddress {
     fn connect_info(stream: IncomingStream<'_, TcpListener>) -> Self {
@@ -236,8 +305,9 @@ impl FastMCP {
     pub fn http_service(&self) -> Result<HttpService, Error> {
         self.service(
             None,
-            &HttpConfig::default().path,
+            &HttpConfig::default(),
             None,
+            CancellationToken::new(),
             CancellationToken::new(),
         )
     }
@@ -259,32 +329,52 @@ impl FastMCP {
     /// The errors of [`http_service`](Self::http_service).
     pub fn http_service_with(&self, config: &HttpConfig) -> Result<HttpService, Error> {
         let guard = guard(config, &config.host);
-        self.service(guard, &config.path, None, CancellationToken::new())
+        self.service(
+            guard,
+            config,
+            None,
+            CancellationToken::new(),
+            CancellationToken::new(),
+        )
     }
 
     /// The endpoint as a service.  Each handler it makes holds a clone of
     /// `in_flight`, so its receiver sees the channel close only once every
     /// request has finished and the service is gone, and its handlers see
-    /// `shutdown` as cancellation.
+    /// `shutdown` as cancellation.  Cancelling `abort` ends the request
+    /// tasks at once, dropping their handlers.
     fn service(
         &self,
         guard: Option<Guard>,
-        mcp_path: &str,
+        http: &HttpConfig,
         in_flight: Option<mpsc::Sender<()>>,
         shutdown: CancellationToken,
+        abort: CancellationToken,
     ) -> Result<HttpService, Error> {
+        let mcp_path = &http.path;
         let bearer = self
             .auth_provider()
             .map(|p| Arc::new(Bearer::new(p, mcp_path)));
         let mut frozen = self.freeze(true)?;
         frozen.shutdown = shutdown.clone();
+        frozen.abort = abort.clone();
         // rmcp's own checks are off: an empty list there allows every
         // value, and the guard applies the Python rules instead.
         let config = StreamableHttpServerConfig::default()
+            .with_max_request_body_bytes(http.max_request_body_bytes)
+            .with_cancellation_token(abort)
             .with_legacy_session_mode(false)
             .with_stateless_protocol_metadata_required(true)
             .disable_allowed_hosts()
             .disable_allowed_origins();
+        let card = self
+            .card_config()
+            .map(|config| {
+                let handler = frozen.handler();
+                CardService::new(config, frozen.server.clone(), &handler, mcp_path)
+            })
+            .transpose()?;
+        let notifier = frozen.clone();
         let inner = StreamableHttpService::new(
             move || Ok(frozen.handler().holding(in_flight.clone())),
             Arc::new(NeverSessionManager::default()),
@@ -295,6 +385,9 @@ impl FastMCP {
             guard: guard.map(Arc::new),
             bearer,
             shutdown,
+            card,
+            frozen: notifier,
+            body_limit: http.max_request_body_bytes,
         })
     }
 
@@ -322,10 +415,13 @@ impl FastMCP {
     /// of requests in flight see
     /// [`Context::cancelled`](crate::Context::cancelled).  Each handler's
     /// result still goes to its client, whether the handler stops early or
-    /// runs to its end, and this waits for every one.
+    /// runs to its end, and this waits for every one, for at most
+    /// [`HttpConfig::shutdown_timeout`].
     ///
     /// It logs `listening on http://<address><path>` when it starts.  The
-    /// endpoint is `config`'s path.  With an auth provider, the provider's
+    /// endpoint is `config`'s path, and the Server Card, when the server has
+    /// one, is at that path plus `/server-card`.  The routes added with
+    /// [`route`](Self::route) and, with an auth provider, the provider's
     /// routes, such as its protected resource metadata, are served at their
     /// own paths from the root, and every other path is 404.  The Host and
     /// Origin checks follow the address each connection arrives on, as
@@ -354,24 +450,54 @@ impl FastMCP {
         // response before its handler returns, and the client gets a 500
         // with no result.
         let token = CancellationToken::new();
-        let routes = AuthRoutes::new(self, &config.path, guard.clone())?;
-        let service = self.service(guard, &config.path, Some(in_flight), token.clone())?;
+        let routes = Routes::new(self, &config, guard.clone())?;
+        let abort = CancellationToken::new();
+        let service = self.service(
+            guard,
+            &config,
+            Some(in_flight),
+            token.clone(),
+            abort.clone(),
+        )?;
         let running = self.start().await?;
+        let timeout = config.shutdown_timeout;
         let path: Arc<str> = config.path.into();
         tracing::info!("listening on http://{address}{path}");
         let app = Router::new()
             .fallback(move |request| endpoint(service.clone(), path, routes.clone(), request));
+        let deadline = token.clone();
         let stopped = async move {
             shutdown.await;
             token.cancel();
         };
         let app = app.into_make_service_with_connect_info::<LocalAddress>();
-        let served = axum::serve(listener, app)
-            .with_graceful_shutdown(stopped)
-            .await;
-        // The router, and with it the service's clone of the sender, is gone
-        // now, so this returns once the last handler has dropped its clone.
-        finished.recv().await;
+        let listener = AbortableListener::new(listener, abort.clone());
+        let serve = axum::serve(listener, app).with_graceful_shutdown(stopped);
+        let drained = async {
+            let served = serve.await;
+            // The router, and with it the service's clone of the sender, is
+            // gone now, so this returns once the last handler has dropped
+            // its clone.
+            finished.recv().await;
+            served
+        };
+        // The wait for handlers that ignore cancellation ends at the
+        // deadline, so that one stuck request cannot keep a container from
+        // stopping, and the connections still open are cut.
+        let late = async {
+            deadline.cancelled().await;
+            tokio::time::sleep(timeout).await;
+        };
+        let served = tokio::select! {
+            served = drained => served,
+            () = late => {
+                tracing::warn!(?timeout, "requests were still in flight at the shutdown timeout");
+                // Cutting the connections ends their tasks and drops the
+                // handlers, so nothing runs once the extensions stop.
+                abort.cancel();
+                Ok(())
+            }
+        };
         running.stop().await;
         Ok(served?)
     }
@@ -404,81 +530,13 @@ fn stop_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
     })
 }
 
-/// The routes of a server's auth provider, by path, each behind the Host
-/// and Origin checks.
-#[derive(Clone)]
-struct AuthRoutes(Arc<HashMap<String, GuardedRoute>>);
-
-impl AuthRoutes {
-    fn new(server: &FastMCP, mcp_path: &str, guard: Option<Guard>) -> Result<Self, Error> {
-        let guard = guard.map(Arc::new);
-        let routes = server.provider_routes(mcp_path)?.into_iter().map(|route| {
-            let path = route.path().to_owned();
-            (path, GuardedRoute::new(&route, guard.clone()))
-        });
-        Ok(Self(Arc::new(routes.collect())))
-    }
-}
-
-/// One provider route behind the Host and Origin checks.
-#[derive(Clone)]
-struct GuardedRoute {
-    handler: MethodRouter,
-    public: bool,
-    guard: Option<Arc<Guard>>,
-}
-
-impl GuardedRoute {
-    fn new(route: &AuthRoute, guard: Option<Arc<Guard>>) -> Self {
-        let public = route.is_public();
-        let handler = route.handler().clone();
-        Self {
-            handler,
-            public,
-            guard,
-        }
-    }
-
-    async fn handle(mut self, request: Request<Body>) -> Response {
-        let guard = self.guard.as_deref();
-        // Only reading public metadata skips the spec's Origin check, so a
-        // route with side effects stays closed to pages on other origins.
-        let reading = [Method::GET, Method::HEAD, Method::OPTIONS].contains(request.method());
-        let rule = if reading && self.public {
-            Guard::python_refusal
-        } else {
-            Guard::refusal
-        };
-        if let Some((status, reason)) = guard.and_then(|guard| check(guard, &request, rule)) {
-            return refusal(status, reason).into_response();
-        }
-        // A method router is always ready, so it is called without waiting.
-        let response = tower_service::Service::call(&mut self.handler, request).await;
-        response.unwrap_or_else(|never| match never {})
-    }
-}
-
-impl tower_service::Service<Request<Body>> for GuardedRoute {
-    type Response = Response;
-    type Error = Infallible;
-    type Future = BoxFuture<'static, Result<Response, Infallible>>;
-
-    fn poll_ready(&mut self, _: &mut TaskContext<'_>) -> Poll<Result<(), Infallible>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn call(&mut self, request: Request<Body>) -> Self::Future {
-        Box::pin(self.clone().handle(request).map(Ok))
-    }
-}
-
 impl FastMCP {
     /// The routes of the provider that [`auth`](Self::auth) set, as a
     /// router to merge at the root of an application that mounts
     /// [`http_service_with`](Self::http_service_with) at `config`'s path.
     /// Each route answers at its exact path, behind the Host and Origin
     /// checks that `config` gives the endpoint; a GET, HEAD, or OPTIONS
-    /// request to a route made with [`AuthRoute::public`] gets Python's
+    /// request to a route made with [`AuthRoute::public`](crate::auth::AuthRoute::public) gets Python's
     /// checks alone.  The router has no routes when the server has no
     /// provider.
     ///
@@ -495,29 +553,44 @@ impl FastMCP {
     ///
     /// Returns [`Error::InvalidAuthRoute`] when two routes have one path or
     /// a path is one the router would read as a pattern, as
-    /// [`AuthRoute::new`] says.
+    /// [`AuthRoute::new`](crate::auth::AuthRoute::new) says.
     pub fn auth_routes(&self, config: &HttpConfig) -> Result<Router, Error> {
-        let routes = AuthRoutes::new(self, &config.path, guard(config, &config.host))?;
-        let routes = routes.0.iter();
-        Ok(routes.fold(Router::new(), |router, (path, route)| {
-            router.route_service(path, route.clone())
-        }))
+        let routes = Routes::new(self, config, guard(config, &config.host))?;
+        Ok(routes.auth_router())
+    }
+
+    /// The routes that [`route`](Self::route) added, as a router to merge
+    /// at the root of an application that mounts
+    /// [`http_service_with`](Self::http_service_with) at `config`'s path.
+    /// Each route answers at its exact path, behind the Host and Origin
+    /// checks that `config` gives the endpoint, and a request body over
+    /// `config`'s limit is refused by handlers that read it with an
+    /// extractor.  The router has no routes when none were added.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidRoute`] when a route's path is not usable or
+    /// is another route's, an auth route's, or the endpoint's.
+    pub fn custom_routes(&self, config: &HttpConfig) -> Result<Router, Error> {
+        let routes = Routes::new(self, config, guard(config, &config.host))?;
+        Ok(routes.custom_router())
     }
 }
 
-/// Serves `request` when its path is exactly `path`, or the auth route at
-/// its path.  The comparison is exact so that any configured path works,
-/// which axum's route syntax does not promise.
+/// Serves `request` when its path is exactly `path`, or the Server Card's,
+/// or the route at its path.  The comparison is exact so that any configured
+/// path works, which axum's route syntax does not promise.
 async fn endpoint(
     service: HttpService,
     path: Arc<str>,
-    routes: AuthRoutes,
+    routes: Routes,
     request: Request<Body>,
 ) -> Response {
     let requested = request.uri().path();
-    if requested == &*path {
+    let card = service.card.is_some() && requested == card_path(&path);
+    if requested == &*path || card {
         service.handle(request).await.into_response()
-    } else if let Some(route) = routes.0.get(requested) {
+    } else if let Some(route) = routes.get(requested) {
         route.clone().handle(request).await
     } else {
         StatusCode::NOT_FOUND.into_response()

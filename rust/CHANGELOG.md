@@ -30,6 +30,31 @@ the `client-auth` feature.
   serves a request.  The server declares the `logging` capability, because
   any handler can send log messages, and puts its name and version in the
   `_meta` of every result, under `io.modelcontextprotocol/serverInfo`.
+- Custom HTTP routes with `FastMCP::route(Route::new(path, handler))`,
+  Python's `custom_route`: served at their exact paths from the root by
+  `run_http` and `serve_http`, merged into an application with
+  `custom_routes(&config)`, with no bearer token and the endpoint's Host and
+  Origin checks, or Python's alone for reading a `Route::public`.  Serving
+  fails with `Error::InvalidRoute` for a path the router would read as a
+  pattern or one that two routes, an auth route, or the endpoint share.
+- A request body limit, `HttpConfig::max_request_body_bytes`, 4 MiB by
+  default, which answers 413 at the endpoint and applies to custom routes
+  that read the body with an axum extractor.  `HttpConfig::shutdown_timeout`,
+  30 seconds by default, ends `serve_http`'s wait for handlers that ignore
+  cancellation, cuts the open connections, and drops the handlers.
+- Server Cards (SEP-2127) with `FastMCP::server_card(ServerCardConfig::new(
+  name, description))`, served at `<endpoint>/server-card` with CORS, an
+  `ETag` and `If-None-Match`, `Cache-Control`, and `application/mcp-server-card+json`,
+  without a bearer token, built on each request from the values
+  `server/discover` reports.  The types `ServerCard`, `Remote`, and the rest
+  in `fastmcp::transport::card` follow the extension's `schema.ts`, and
+  `ServerCard::validate` checks its `schema.json`; [docs/server-cards.md](docs/server-cards.md)
+  documents the JSON shape.
+- Client notifications over HTTP run through the middleware's `on_message`
+  and `on_notification`, as Python runs them, before rmcp answers 202.
+- `FASTMCP_MASK_ERROR_DETAILS` sets the initial `mask_error_details` of a
+  new server, read as Python reads a boolean setting; a value that is not a
+  boolean makes serving fail with `Error::Settings`.
 - Tools from functions with `#[tool]` or from closures with `Tool::new`,
   registered with `tools![..]`.  The input schema comes from the parameter
   types through schemars, with descriptions from doc comments, defaults,

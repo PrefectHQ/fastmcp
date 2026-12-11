@@ -37,6 +37,9 @@ struct Middleware;
 #[doc = include_str!("../../../docs/running.md")]
 struct Running;
 
+#[doc = include_str!("../../../docs/server-cards.md")]
+struct ServerCards;
+
 #[doc = include_str!("../../../docs/storage.md")]
 struct Storage;
 

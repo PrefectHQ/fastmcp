@@ -20,7 +20,7 @@ use tokio::{
 use tower::ServiceExt;
 
 use super::{
-    AuthRoutes, HttpService, LocalAddress, UNLISTED_WARNING, endpoint, guard,
+    HttpService, LocalAddress, Routes, UNLISTED_WARNING, endpoint, guard,
     guard::{Guard, Mode},
 };
 use crate::{
@@ -32,6 +32,10 @@ use crate::{
 };
 
 mod auth;
+mod card;
+mod limits;
+mod notify;
+mod routes;
 
 #[derive(Deserialize, JsonSchema)]
 struct Numbers {
@@ -275,7 +279,7 @@ async fn the_endpoint_answers_404_for_another_path() {
     let request = Request::get("/other").body(Body::empty()).unwrap();
 
     let server = server();
-    let routes = AuthRoutes::new(&server, "/mcp", None).unwrap();
+    let routes = Routes::new(&server, &HttpConfig::default(), None).unwrap();
 
     let response = endpoint(service, "/mcp".into(), routes, request).await;
 

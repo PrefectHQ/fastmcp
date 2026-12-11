@@ -4,14 +4,25 @@
 //! variables select, and stdio when none is set.  [`FastMCP::run_stdio`] and
 //! [`FastMCP::run_http`] choose one in code.  With the `http-server` feature,
 //! [`FastMCP::http_service`] returns a [`HttpService`] to mount in an
-//! existing axum or tower application.
+//! existing axum or tower application.  [`FastMCP::route`] adds routes
+//! beside the endpoint, and [`FastMCP::server_card`] publishes a Server Card
+//! at `<endpoint>/server-card`.
 
 #[cfg(feature = "http-server")]
+pub mod card;
+#[cfg(feature = "http-server")]
 mod http;
+#[cfg(feature = "http-server")]
+mod options;
 mod settings;
 
 #[cfg(feature = "http-server")]
-pub use http::{HttpService, LocalAddress};
+pub use http::{HttpService, LocalAddress, Route};
+#[cfg(feature = "http-server")]
+pub(crate) use http::{path_problem as route_path_problem, route_key};
+#[cfg(feature = "http-server")]
+pub(crate) use options::HttpOptions;
+pub(crate) use settings::mask_error_details_setting;
 pub use settings::{HttpConfig, Settings, SettingsError, Transport};
 
 use crate::{Error, FastMCP};

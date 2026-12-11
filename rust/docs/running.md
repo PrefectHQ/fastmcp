@@ -22,11 +22,13 @@ server by value:
 | `instructions` | Text that tells a model how to use the server. |
 | `version` | The version clients see. The default is the fastmcp-rs version. |
 | `state` | A value that handlers read with a `State<T>` parameter; see [Tools](tools.md). |
-| `mask_error_details` | Hides the text of unexpected tool errors from clients; see [Tools](tools.md). |
+| `mask_error_details` | Hides the text of unexpected tool errors from clients; see [Tools](tools.md). A new server starts with the setting of `FASTMCP_MASK_ERROR_DETAILS`. |
 | `list_page_size` | The most items in one page of a list result. |
 | `cache` | The cache lifetime and scope that results advertise. |
 | `request_state_key`, `request_state_keys`, `request_state_ttl` | How request state is sealed; see [Request state](#request-state). |
 | `auth` | A provider that verifies a bearer token on every HTTP request; see [Authentication](auth.md). |
+| `route` | An HTTP route beside the endpoint, such as a health check; see [Custom routes](#custom-routes). |
+| `server_card` | Publishes a Server Card at `<endpoint>/server-card`; see [Server Cards](server-cards.md). |
 | `tool`, `tools`, `resource`, `resources`, `prompt`, `prompts`, `skill`, `skills` | The components. |
 
 A component registered under a name that is already taken replaces the
@@ -334,6 +336,18 @@ as unset:
 | `FASTMCP_HTTP_ALLOWED_ORIGINS` | A JSON array of browser origins to allow besides the server's own | none |
 | `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto`, to force the Host and Origin checks on, off, or to what the bind and lists call for | `auto`: the checks that the connection and the lists call for |
 
+One more variable is read when a server is made, not when it is served,
+so it applies over stdio and in memory too:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `FASTMCP_MASK_ERROR_DETAILS` | `true` or `false`, as the `mask_error_details` builder method takes; `1`, `yes`, `on`, `t`, and `y` also mean true, and `0`, `no`, `off`, `f`, and `n` false | `false` |
+
+A value that is none of those makes every way of serving return
+`Error::Settings`, as Python refuses to start with one, because a
+security setting must not fail open. Calling `mask_error_details` explicitly
+overrides the variable and clears the error.
+
 So the same binary serves HTTP when you start it like this:
 
 ```sh
@@ -401,6 +415,84 @@ every request and serve the routes that tell clients where to get one;
 crate. An application that mounts `http_service_with(&config)` serves
 those routes, behind the same Host and Origin checks, with
 `auth_routes(&config)`.
+
+### Custom routes
+
+`route` adds an HTTP route beside the MCP endpoint, for a health check, a
+status page, or a webhook receiver. It is Python FastMCP's `custom_route`.
+A `Route` pairs an exact path with an axum `MethodRouter`:
+
+```rust no_run
+use axum::routing::get;
+use fastmcp::{FastMCP, transport::{HttpConfig, Route}};
+
+#[tokio::main]
+async fn main() -> Result<(), fastmcp::Error> {
+    let mcp = FastMCP::new("bookings")
+        .route(Route::new("/health", get(|| async { "ok" })));
+    mcp.run_http(HttpConfig::default()).await
+}
+```
+
+`run_http`, `serve_http`, and `run` serve the route at `/health` from the
+root of the server, whatever the endpoint's path. The route needs no
+bearer token, even when the server has an auth provider, so a load balancer
+can reach it. It gets the same Host and Origin checks as the endpoint,
+which keeps a page on another origin from sending it requests.
+`Route::public` makes a route that browser pages on other origins read, such
+as a status document: its GET, HEAD, and OPTIONS requests get Python
+FastMCP's checks alone, as an auth provider's metadata routes do, and every
+other method gets the endpoint's checks.
+
+A path is matched exactly. It must start with `/`, and a segment that
+starts with `:` or `*`, or a path with `{` or `}`, is an error, because the
+router would read it as a capture; a handler that needs more of the path
+reads it from its request. Paths are compared without a trailing slash,
+because an application that nests the endpoint registers both forms.
+Serving fails with `Error::InvalidRoute` when a path is not usable, when two
+routes share one, or when a route has the path of the endpoint, of the
+Server Card, or of an auth provider's route.
+
+An application that mounts `http_service_with(&config)` merges
+`custom_routes(&config)` into its router, which gives the routes the same
+checks as `auth_routes(&config)` gives the provider's:
+
+```rust
+use axum::{Router, body::Body, http::Request, routing::get};
+use fastmcp::{FastMCP, transport::{HttpConfig, Route}};
+use tower::ServiceExt;
+
+#[tokio::main]
+async fn main() {
+    let config = HttpConfig::default();
+    let mcp = FastMCP::new("bookings")
+        .route(Route::new("/health", get(|| async { "ok" })));
+    let app = Router::new()
+        .nest_service("/mcp", mcp.http_service_with(&config).unwrap())
+        .merge(mcp.custom_routes(&config).unwrap());
+
+    let request = Request::get("/health").header("host", "localhost").body(Body::empty()).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+
+    assert_eq!(response.status(), 200);
+}
+```
+
+### Request body limit
+
+The endpoint reads at most 4 MiB of request body and answers a larger one
+with 413 Payload Too Large. `HttpConfig::max_request_body_bytes` changes the
+limit. Handlers of custom routes and of an auth provider's routes get the
+same limit when they read the body with an axum extractor such as `Bytes`, which rejects a larger body with
+413; a handler that reads `Request::body` itself sets its own.
+
+```rust
+use fastmcp::transport::HttpConfig;
+
+fn main() {
+    let _config = HttpConfig::default().max_request_body_bytes(1024 * 1024);
+}
+```
 
 ### Host and Origin checks
 
@@ -493,7 +585,11 @@ requests in flight see cancellation through `ctx.is_cancelled()` and
 as a normal response, whether the handler stops early or runs to its end.
 The server returns `Ok(())` once every one of those responses is sent and
 the open connections have closed. A handler that ignores cancellation
-therefore delays shutdown until it finishes. A client that tries to
+therefore delays shutdown, until it finishes or until
+`HttpConfig::shutdown_timeout`, 30 seconds by default, runs out. Then
+`serve_http` logs a warning, cuts the open connections, which drops the
+handlers still running, stops the extensions, and returns `Ok(())` with
+those requests unanswered. A client that tries to
 connect after shutdown starts finds the port closed.
 
 `serve_http` installs no signal handler, so pass a future that resolves on

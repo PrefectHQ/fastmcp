@@ -416,6 +416,18 @@ the like). When something the registry cannot see changes, call
 reaches clients that called `Client::subscribe(uri)`. A skill that changes
 on disk sends nothing unless you call `notify_resources_changed`.
 
+`FastMCP::route(Route::new("/health", axum::routing::get(handler)))` adds a
+route beside the endpoint, as Python's `custom_route` does. It needs no
+bearer token and gets the Host and Origin checks; `Route::public` lets
+pages on other origins read it. An application that mounts the service
+merges `custom_routes(&config)`. `HttpConfig::max_request_body_bytes`
+changes the 4 MiB body limit, `HttpConfig::shutdown_timeout` the 30 seconds
+that shutdown waits for requests in flight, and `FASTMCP_MASK_ERROR_DETAILS`
+sets `mask_error_details` for a new server. `server_card(ServerCardConfig::new(
+"com.example/weather", "Forecasts."))` publishes a Server Card at
+`<endpoint>/server-card`, with CORS and an `ETag`, built from the live
+`server/discover` values. Read `docs/server-cards.md`.
+
 ## Authentication
 
 Over HTTP, `FastMCP::auth(provider)` requires a bearer token on every

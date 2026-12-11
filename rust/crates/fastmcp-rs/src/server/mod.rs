@@ -76,6 +76,10 @@ impl std::fmt::Debug for FastMCP {
 #[derive(Clone)]
 pub(crate) struct Options {
     pub(crate) mask_error_details: bool,
+    /// Why `FASTMCP_MASK_ERROR_DETAILS` could not be read, which stops the
+    /// server from serving: a security setting must not fail open.  An
+    /// explicit [`FastMCP::mask_error_details`] clears it.
+    pub(crate) mask_env_error: Option<crate::transport::SettingsError>,
     pub(crate) list_page_size: Option<NonZeroUsize>,
     pub(crate) cache: Option<(Duration, protocol::CacheScope)>,
     pub(crate) request_state_keys: Option<(Vec<u8>, Vec<Vec<u8>>)>,
@@ -84,6 +88,10 @@ pub(crate) struct Options {
     /// [`FastMCP::auth`].
     #[cfg(feature = "http-server")]
     pub(crate) auth: Option<crate::auth::DynAuthProvider>,
+    /// The custom routes and the Server Card, from [`FastMCP::route`] and
+    /// [`FastMCP::server_card`].
+    #[cfg(feature = "http-server")]
+    pub(crate) http: crate::transport::HttpOptions,
 }
 
 // Written by hand so that the request-state keys never reach a log.
@@ -105,6 +113,15 @@ impl std::fmt::Debug for Options {
 impl FastMCP {
     /// A server with this name and no components.
     pub fn new(name: impl Into<String>) -> Self {
+        Self::with_env(name, |variable| std::env::var(variable).ok())
+    }
+
+    /// A server whose environment settings come from `lookup`.
+    pub(crate) fn with_env(
+        name: impl Into<String>,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let mask = crate::transport::mask_error_details_setting(lookup);
         Self {
             handle: ServerHandle::new(Components {
                 name: name.into(),
@@ -116,13 +133,16 @@ impl FastMCP {
                 skills: crate::skills::Registry::default(),
                 state: StateMap::default(),
                 options: Options {
-                    mask_error_details: false,
+                    mask_error_details: *mask.as_ref().unwrap_or(&false),
+                    mask_env_error: mask.err(),
                     list_page_size: None,
                     cache: None,
                     request_state_keys: None,
                     request_state_ttl: REQUEST_STATE_TTL,
                     #[cfg(feature = "http-server")]
                     auth: None,
+                    #[cfg(feature = "http-server")]
+                    http: crate::transport::HttpOptions::default(),
                 },
                 extensions: crate::extension::Extensions::default(),
                 middleware: crate::middleware::Stack::default(),
@@ -189,9 +209,17 @@ impl FastMCP {
     /// Replaces the text of unexpected tool errors with a generic message,
     /// so that internal details do not reach the client.  Errors made with
     /// [`ToolError::new`](crate::tools::ToolError::new) keep their text.
+    /// A new server starts with the setting of the
+    /// `FASTMCP_MASK_ERROR_DETAILS` environment variable, which is off when
+    /// the variable is not set.  A value that is not a boolean makes every
+    /// way of serving fail with [`Error::Settings`] until this is called, as
+    /// Python refuses to start with one.
     #[must_use]
     pub fn mask_error_details(self, mask: bool) -> Self {
-        self.configure(|c| c.options.mask_error_details = mask)
+        self.configure(|c| {
+            c.options.mask_error_details = mask;
+            c.options.mask_env_error = None;
+        })
     }
 
     /// Splits list results into pages of this many items.  A size of 0
@@ -261,6 +289,9 @@ impl FastMCP {
     pub(crate) fn freeze(&self, over_http: bool) -> Result<Frozen, Error> {
         {
             let components = self.handle.read();
+            if let Some(error) = components.options.mask_env_error.clone() {
+                return Err(error.into());
+            }
             components.missing_state()?;
             components.tools.check_headers()?;
             capabilities::warn_shadowed(&components);
@@ -273,6 +304,7 @@ impl FastMCP {
         let frozen = Frozen {
             server: self.handle.clone(),
             shutdown: CancellationToken::new(),
+            abort: CancellationToken::new(),
         };
         self.handle.mark_serving();
         Ok(frozen)
@@ -303,6 +335,9 @@ pub(crate) struct Frozen {
     /// Cancelled when the server shuts down, which handlers see through
     /// [`Context::cancelled`](crate::Context::cancelled).
     pub(crate) shutdown: CancellationToken,
+    /// Cancelled when the HTTP server gives up on requests still running,
+    /// which drops their handlers.
+    pub(crate) abort: CancellationToken,
 }
 
 impl Frozen {
@@ -468,6 +503,38 @@ mod tests {
         let mcp = FastMCP::new("s").request_state_key("a-secret-key-of-at-least-32-bytes");
 
         assert!(!format!("{mcp:?}").contains("a-secret-key"));
+    }
+
+    #[rstest::rstest]
+    #[case::stdio("stdio")]
+    #[case::memory("memory")]
+    #[tokio::test]
+    async fn an_unreadable_mask_variable_stops_the_server_from_serving(#[case] how: &str) {
+        let mcp = FastMCP::with_env("s", |_| Some("enabled".to_owned()));
+
+        let error = match how {
+            "stdio" => mcp
+                .serve_io(tokio::io::empty(), tokio::io::sink())
+                .await
+                .unwrap_err(),
+            _ => mcp.freeze(false).unwrap_err(),
+        };
+
+        assert!(matches!(error, crate::Error::Settings(_)), "{error}");
+    }
+
+    #[test]
+    fn the_builder_overrides_an_unreadable_mask_variable() {
+        let mcp = FastMCP::with_env("s", |_| Some("enabled".to_owned())).mask_error_details(true);
+
+        assert!(mcp.freeze(false).is_ok());
+    }
+
+    #[test]
+    fn a_readable_mask_variable_sets_the_option() {
+        let mcp = FastMCP::with_env("s", |_| Some("yes".to_owned()));
+
+        assert!(mcp.handle().read().options.mask_error_details);
     }
 
     #[test]

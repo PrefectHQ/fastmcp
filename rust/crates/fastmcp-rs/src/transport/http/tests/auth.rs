@@ -13,7 +13,7 @@ use crate::{
     auth::tests::TableProvider,
     transport::HttpConfig,
     transport::http::{
-        AuthRoutes, endpoint,
+        Routes, endpoint,
         guard::{Guard, Mode},
     },
 };
@@ -40,7 +40,7 @@ fn request(method: Method, path: &str, host: &str, origin: Option<&str>) -> Requ
 async fn status(guard: Option<Guard>, request: Request<Body>) -> StatusCode {
     let server = server().auth(provider());
     let service = server.http_service().unwrap();
-    let routes = AuthRoutes::new(&server, "/mcp", guard).unwrap();
+    let routes = Routes::new(&server, &HttpConfig::default(), guard).unwrap();
     endpoint(service, "/mcp".into(), routes, request)
         .await
         .status()
