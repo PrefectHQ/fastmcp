@@ -19,6 +19,7 @@ var publicPackages = []string{
 	"store", "store/storetest", "store/file", "store/encrypted", "store/redis",
 	"oauth",
 	"middleware",
+	"otel",
 }
 
 // exported returns the exported identifiers that the package's non-test

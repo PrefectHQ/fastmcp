@@ -51,7 +51,9 @@ const sdkModule = "github.com/modelcontextprotocol/go-sdk"
 //   - server.capabilities is the constant that Python reports, not what
 //     this server advertises.
 func (s *Server) Manifest(ctx context.Context) ([]byte, error) {
-	ctx = context.WithValue(ctx, manifestListingKey{}, true)
+	// The listing is the server's own work, not a request, so a
+	// Telemetry records none of it.
+	ctx = untraced(context.WithValue(ctx, manifestListingKey{}, true))
 	m := &mountedServer{child: s, listsOwn: true}
 	tools, err := m.ListTools(ctx)
 	if err != nil {

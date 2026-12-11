@@ -20,6 +20,7 @@ Servers:
 - [Authorization server](oauth.md)
 - [Auth checks](auth-checks.md)
 - [Middleware](middleware.md)
+- [Telemetry](telemetry.md)
 - [Extending](extending.md)
 - [Storage](storage.md)
 
