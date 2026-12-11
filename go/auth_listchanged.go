@@ -145,7 +145,7 @@ func (s *Server) listen(ctx context.Context, req *mcp.SubscriptionsListenRequest
 	l := &listener{
 		view: func(method string) [sha256.Size]byte {
 			list := listRequests[method](req.Session, req.Extra)
-			res, err := s.serveChain(untraced(withRequest(ctx, &request{server: s, src: newLiveSource(method, list)})), method, list, terminal)
+			res, err := s.serveChain(untraced(withRequest(ctx, &request{server: s, src: newLiveSource(method, list), rules: newCallerRulesCache()})), method, list, terminal)
 			if err != nil {
 				return sha256.Sum256([]byte("error: " + err.Error()))
 			}

@@ -4,7 +4,9 @@ description: Keep server-side state, such as OAuth registrations and tokens, in 
 ---
 
 Some server features keep state between requests: an OAuth proxy keeps
-client registrations, authorization codes, and upstream tokens. They keep it
+client registrations, authorization codes, and upstream tokens, and
+[sessions](sessions.md) keep each caller's session state and visibility
+rules, in the store `fastmcp.WithSessionStore` gives. They keep it
 in a `store.Store`, a key-value store of JSON objects grouped into
 collections, with an optional time to live. It is the Go form of the
 [py-key-value](https://github.com/strawgate/py-key-value) interface that

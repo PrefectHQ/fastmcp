@@ -111,12 +111,13 @@ func (m Match) check(s *Server) {
 }
 
 // visibilityRules returns the rules that apply to the request in ctx, in
-// the order they apply. This is the seam per-caller rules plug into: they
-// apply after the server's own, so they override them.
-func (s *Server) visibilityRules(context.Context) []visibilityRule {
+// the order they apply: the server's own, then those of the caller (see
+// EnableComponents), which override them.
+func (s *Server) visibilityRules(ctx context.Context) []visibilityRule {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.visibility
+	rules := s.visibility
+	s.mu.Unlock()
+	return slices.Concat(rules, s.callerRules(ctx))
 }
 
 // A componentView is what visibility rules read of a component.

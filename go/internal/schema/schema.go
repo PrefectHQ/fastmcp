@@ -113,6 +113,7 @@ func build[T any]() (*jsonschema.Schema, error) {
 	if err := applyTags(reflect.TypeFor[T](), s, false, map[string]string{}); err != nil {
 		return nil, err
 	}
+	applyDescriptions(reflect.TypeFor[T](), s)
 	return s, nil
 }
 

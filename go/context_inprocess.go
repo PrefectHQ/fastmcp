@@ -156,6 +156,11 @@ func serveInProcess[R mcp.Result](ctx context.Context, method string,
 	ctx = context.WithValue(ctx, inProcessDepthKey{}, depth+1)
 	session, _ := state.req.GetSession().(*mcp.ServerSession)
 	req := build(session, state.req.GetExtra())
+	if r, inRequest := requestFrom(ctx); inRequest && r.rules != nil {
+		// A handler can run long after its request read the caller's
+		// rules, so each call in process reads them again.
+		r.rules.forget()
+	}
 	res, err := state.server.serveChain(ctx, method, req, state.terminal)
 	if err != nil {
 		return zero, err

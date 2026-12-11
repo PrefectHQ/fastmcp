@@ -70,6 +70,12 @@ type request struct {
 
 	mu     sync.Mutex
 	values map[string]json.RawMessage
+
+	// rules are the caller's visibility rules this request read, shared
+	// with the requests begun inside it, or nil for a request that did
+	// not arrive from a client, such as a detached one, which reads them
+	// each time.
+	rules *callerRulesCache
 }
 
 type requestKey struct{}
@@ -81,6 +87,9 @@ func begin[P mcp.Params](ctx context.Context, s *Server, req *mcp.ServerRequest[
 ) (context.Context, *request, error) {
 	b = boundToCaller(ctx, b)
 	r := &request{server: s, src: sourceOf(ctx, b.Method, req), call: b, responses: responses}
+	if outer, ok := requestFrom(ctx); ok {
+		r.rules = outer.rules
+	}
 	if state != "" {
 		env, err := s.unseal(state, b)
 		if err != nil {

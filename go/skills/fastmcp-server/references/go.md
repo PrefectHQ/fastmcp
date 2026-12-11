@@ -210,6 +210,25 @@ show the newest the caller may use, and a request names another in
 `_meta.fastmcp.version`. `s.AddVersionFilter(fastmcp.VersionFilter{LT:
 "2.0"})` limits the versions served. Read `docs/visibility.md`.
 
+## Sessions
+
+MCP 2026-07-28 keeps nothing between requests, so state that lasts across
+calls goes in session state. `fastmcp.UserSession(ctx)` returns the
+caller's own session, keyed by the token's client ID, issuer, and subject;
+without a token it returns `fastmcp.ErrSessionAuth`. For several sessions
+per user, add `s.AddProvider(fastmcp.SessionProvider())`, which serves
+`create_session` and `end_session`, take a `fastmcp.SessionID` field in
+the tool's arguments, and resolve it with `fastmcp.GetSession(ctx, id)`,
+which returns `fastmcp.ErrInvalidSession` for an ID the caller did not
+create. A `*fastmcp.SessionState` has `Set`, `Get`, `Delete`, `Clear`, and
+`End`; `fastmcp.SessionValue[T]` decodes a value.
+`fastmcp.EnableComponents(ctx, m)`, `DisableComponents`, and
+`ResetVisibility` change what the caller alone sees. `fastmcp.WithSessionStore`
+picks the store, in Python FastMCP's layout. `WithSessionTTL` (24h),
+`WithMaxSessionSize` (1 MiB), `WithMaxCallerSessions` (100), and
+`WithMaxCallerRules` (256) limit sessions
+and rules; zero turns one off. Read `docs/sessions.md`.
+
 ## Composition and duplicates
 
 `parent.Mount(child, fastmcp.WithNamespace("weather"))` serves `child`'s

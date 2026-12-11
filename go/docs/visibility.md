@@ -43,6 +43,11 @@ such stand-in.
 lists may have changed. A client hears of it only when a list it may see
 did change.
 
+A handler can also enable and disable components for its caller alone,
+with `fastmcp.EnableComponents` and `fastmcp.DisableComponents`. Those
+rules apply after the server's own. See
+[Sessions](sessions.md#rules-for-one-caller).
+
 ## Selecting components
 
 A `Match` selects components by `Names` (a name, or a resource's URI, or a
@@ -176,7 +181,9 @@ is set. Unlike `Disable`, a filter cannot be overridden by `Enable`.
   its providers and mounted servers. Python's `enable` and `disable` are
   transforms in the order they were added among other transforms.
 - Rules apply to the whole server. Rules for one caller, Python's
-  `ctx.enable_components`, are not part of this release.
+  `ctx.enable_components`, are `fastmcp.EnableComponents`,
+  `fastmcp.DisableComponents`, and `fastmcp.ResetVisibility`; see
+  [Sessions](sessions.md#rules-for-one-caller).
 - A mounted server's resource template does not answer in place of a
   disabled template with the same key, as Python's does; only tools,
   prompts, and fixed resources have stand-ins.
