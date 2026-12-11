@@ -9,20 +9,42 @@ authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-# Unpublished until its workstream gives it code.
-publish = false
 
 [lib]
 name = "fastmcp_oauth"
 
 [dependencies]
-fastmcp-rs.workspace = true
+fastmcp-rs = { workspace = true, features = ["http-server"] }
 fastmcp-rs-auth.workspace = true
 fastmcp-rs-store-file.workspace = true
 fastmcp-rs-store-encrypted.workspace = true
 oauth2.workspace = true
-hkdf.workspace = true
-pbkdf2.workspace = true
+axum.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "net"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+base64.workspace = true
+rand.workspace = true
+url.workspace = true
+percent-encoding.workspace = true
+psl.workspace = true
+subtle.workspace = true
+httpdate.workspace = true
+futures.workspace = true
+
+[dev-dependencies]
+fastmcp-rs = { workspace = true, features = ["http-server", "http-client"] }
+fastmcp-rs-auth = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "process", "io-util", "net"] }
+rstest.workspace = true
+tower.workspace = true
+futures.workspace = true
+reqwest.workspace = true
 
 [lints]
 workspace = true

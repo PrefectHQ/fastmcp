@@ -335,7 +335,9 @@ the `client-auth` feature.
   MCP spec requires the check.  `fastmcp_auth::ssrf` fetches URLs from
   untrusted input: https only, every resolved address checked again at
   connect time, no redirects or proxies, and caps on the body, the header
-  count, and time.  The `testing` feature adds `RsaKeyPair` and
+  count, and time.  A `ConnectGate` given to `Fetcher::connect_gate` sees
+  the checked addresses before each fetch connects and can refuse the
+  fetch with `ssrf::Error::Limited`.  The `testing` feature adds `RsaKeyPair` and
   `FakeIdp`, a fake identity provider with key rotation, introspection,
   and faults.  The tests replay about 180 JWT, 46 introspection, 9
   `MultiAuth`, and 33 HTTP cases that Python FastMCP 4.2.8 judged, written
@@ -344,6 +346,61 @@ the `client-auth` feature.
   counts `active` only when it is `true`, the SSRF fetcher refuses
   `fec0::/10`, a list or object client ID is refused, and a failed
   metadata forward answers 500 without the upstream error.
+- The `fastmcp-rs-oauth` crate (`fastmcp_oauth`), an OAuth 2.1
+  authorization server that the MCP server serves itself
+  ([docs/authorization-server.md](docs/authorization-server.md)), the
+  port of Python FastMCP's `OAuthProvider` and the MCP SDK's handlers.
+  `AuthorizationServer` serves RFC 8414 metadata, `/authorize`, `/token`
+  with the authorization code, refresh token, and SEP-990 identity
+  assertion grants, RFC 7591 `/register`, RFC 7009 `/revoke`, and RFC 9728
+  protected resource metadata, over an `OAuthProvider` that stores
+  clients, codes, and tokens; `InMemoryOAuthProvider` is one for tests.
+  The endpoints require PKCE S256 and compare the verifier and client
+  secrets in constant time, bind a code to its client and redirect URI,
+  and authenticate clients with `client_secret_basic`,
+  `client_secret_post`, or `none`.  Options add the RFC 9207 `iss`
+  parameter to redirects and the page for an unknown client ID that
+  Python FastMCP's OAuth proxy serves.  `cimd(CimdClientManager)` resolves
+  client ID metadata documents through the SSRF fetcher and accepts their
+  clients' `private_key_jwt` assertions, with single-flight fetches
+  capped at 128 at once (32 of them kept for refreshes of cached
+  documents), 4 per registrable domain, and 32 per resolved address,
+  counted together with `jwks_uri` key set fetches,
+  failures cached for 30 seconds, a stale document served for up to an
+  hour (`max_staleness`) when its refresh is refused or fails, key sets
+  cached by URL alone and fetched only while a request waits for them, a
+  `jti` record capped per client and shared through a `Store`, and
+  document scopes narrowed to the registration's valid scopes, or else
+  the required scopes.  A document stays fresh for at most an hour, one
+  registrable domain holds at most a sixteenth of the cache, and a full
+  cache evicts from the domain that holds the most, stale documents
+  first, then the least recently used.
+  Redirect URIs have at most 2048 characters, and a redirect URI pattern
+  with more than 8 runs of `*` matches nothing.  `fastmcp_oauth::redirect` holds
+  Python's redirect URI checks, and `fastmcp_oauth::keys` derives the
+  signing and storage keys as Python's OAuth proxy does.  The tests replay
+  151 HTTP requests and the redirect, URL, and key decisions of Python
+  FastMCP 4.2.8, written by `interop/oauth_vectors.py`, and the MCP
+  conformance suite's `authorization-server-metadata-endpoint` and
+  `authorization-code-grant` scenarios pass.  Where Python accepts more,
+  this crate refuses on purpose: a cross-origin request to `/token`,
+  `/register`, or `/revoke` is refused by the server's Origin check;
+  registration refuses redirect URIs the client's `application_type` may
+  not use, such as `javascript:`, stores no `jwks` or `jwks_uri`, and
+  reads at most 64 KiB; an authorization request for another RFC 8707
+  resource gets `invalid_target`, and an access token not issued for this
+  server's MCP endpoint is refused; and the
+  identity assertion grant is for confidential clients unless
+  `identity_assertion_public_clients` allows public ones; and a document
+  client ID with a user, a password, a fragment, or a dot segment is not
+  resolved.  `iss` is in
+  redirects by default, `/revoke` requires a `client_secret` member only
+  from a `client_secret_post` client, `InMemoryOAuthProvider` keeps the
+  SHA-256 hash of a client's secret in `ClientInfo::client_secret_sha256`
+  (serialized as `fastmcp_client_secret_sha256` and left out of the
+  registration response), an expired access token in
+  `InMemoryOAuthProvider` leaves its refresh token, and a replayed code or
+  rotated refresh token revokes the tokens that came from the same code.
 - `FastMCP::on_request_span`, which sees each request's `tracing` span
   before the request runs in it, for a telemetry bridge.
 - `fastmcp::protocol`, the rmcp protocol types this API uses,

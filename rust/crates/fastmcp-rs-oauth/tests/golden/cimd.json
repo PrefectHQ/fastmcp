@@ -1,0 +1,1002 @@
+{
+ "generated_with": "fastmcp 4.2.8, mcp 2.3.0",
+ "url": "https://client.example.com/oauth/metadata.json",
+ "documents": [
+  {
+   "name": "minimal",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ]
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "no client_id",
+   "document": {
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "client_id not a URL",
+   "document": {
+    "client_id": "not a url",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "no redirect_uris",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example"
+   },
+   "valid": false
+  },
+  {
+   "name": "empty redirect_uris",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": []
+   },
+   "valid": false
+  },
+  {
+   "name": "blank redirect_uri",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     " "
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "empty redirect_uri",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     ""
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "redirect_uri without scheme",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "localhost:3000/cb"
+    ]
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "localhost:3000/cb"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "relative redirect_uri",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "/cb"
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "http redirect_uri without host",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http:///cb"
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "private-use scheme",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "com.example.app:/cb"
+    ]
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "com.example.app:/cb"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "redirect_uris not a list",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": "http://localhost/cb"
+   },
+   "valid": false
+  },
+  {
+   "name": "redirect_uri not a string",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     1
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "auth none",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none"
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "auth private_key_jwt",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "private_key_jwt",
+    "jwks_uri": "https://client.example.com/jwks.json"
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "private_key_jwt",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": "https://client.example.com/jwks.json",
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "auth client_secret_post",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "client_secret_post"
+   },
+   "valid": false
+  },
+  {
+   "name": "auth client_secret_basic",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "client_secret_basic"
+   },
+   "valid": false
+  },
+  {
+   "name": "auth client_secret_jwt",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "client_secret_jwt"
+   },
+   "valid": false
+  },
+  {
+   "name": "auth unknown",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "tls_client_auth"
+   },
+   "valid": false
+  },
+  {
+   "name": "auth null",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": null
+   },
+   "valid": false
+  },
+  {
+   "name": "grant_types",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "grant_types": [
+     "authorization_code",
+     "refresh_token"
+    ]
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code",
+     "refresh_token"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "scope",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "scope": "read write"
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": "read write",
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "client_uri",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "client_uri": "https://client.example.com"
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": "https://client.example.com/",
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "client_uri invalid",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "client_uri": "not a url"
+   },
+   "valid": false
+  },
+  {
+   "name": "logo_uri ftp",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "logo_uri": "ftp://client.example.com/logo.png"
+   },
+   "valid": false
+  },
+  {
+   "name": "jwks inline",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "jwks": {
+     "keys": []
+    }
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": {
+     "keys": []
+    },
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "jwks not an object",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "jwks": [
+     1
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "contacts",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "contacts": [
+     "a@example.com"
+    ]
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": [
+     "a@example.com"
+    ],
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "unknown member",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "extra_member": true
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "client_name not a string",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": 5,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ]
+   },
+   "valid": false
+  },
+  {
+   "name": "client_id with trailing slash",
+   "document": {
+    "client_id": "https://client.example.com/oauth/metadata.json/",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ]
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json/",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "client_id upper-case host",
+   "document": {
+    "client_id": "https://CLIENT.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ]
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": true
+  },
+  {
+   "name": "client_id other",
+   "document": {
+    "client_id": "https://other.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ]
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "https://other.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": false
+  },
+  {
+   "name": "client_id http",
+   "document": {
+    "client_id": "http://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ]
+   },
+   "valid": true,
+   "parsed": {
+    "client_id": "http://client.example.com/oauth/metadata.json",
+    "client_name": "Example",
+    "client_uri": null,
+    "logo_uri": null,
+    "redirect_uris": [
+     "http://localhost:*/callback"
+    ],
+    "token_endpoint_auth_method": "none",
+    "grant_types": [
+     "authorization_code"
+    ],
+    "response_types": [
+     "code"
+    ],
+    "scope": null,
+    "contacts": null,
+    "tos_uri": null,
+    "policy_uri": null,
+    "jwks_uri": null,
+    "jwks": null,
+    "software_id": null,
+    "software_version": null
+   },
+   "matches_url": false
+  },
+  {
+   "name": "not an object",
+   "document": [
+    1,
+    2
+   ],
+   "valid": false
+  }
+ ],
+ "client_ids": [
+  {
+   "client_id": "https://client.example.com/oauth/metadata.json",
+   "cimd": true
+  },
+  {
+   "client_id": "https://client.example.com/",
+   "cimd": false
+  },
+  {
+   "client_id": "https://client.example.com",
+   "cimd": false
+  },
+  {
+   "client_id": "http://client.example.com/metadata.json",
+   "cimd": false
+  },
+  {
+   "client_id": "HTTPS://client.example.com/metadata.json",
+   "cimd": true
+  },
+  {
+   "client_id": "https:///metadata.json",
+   "cimd": false
+  },
+  {
+   "client_id": "https://client.example.com/a?b=c",
+   "cimd": true
+  },
+  {
+   "client_id": "client-123",
+   "cimd": false
+  },
+  {
+   "client_id": "",
+   "cimd": false
+  },
+  {
+   "client_id": "00000000-0000-4000-8000-000000000000",
+   "cimd": false
+  },
+  {
+   "client_id": "https://client.example.com:8443/m",
+   "cimd": true
+  }
+ ],
+ "cache": [
+  {
+   "headers": {},
+   "now": 1700000000.0,
+   "expires_at": 1700003600.0,
+   "freshness_lifetime": 3600.0,
+   "no_store": false,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Cache-Control": "max-age=60"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700000060.0,
+   "freshness_lifetime": 60.0,
+   "no_store": false,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Cache-Control": "public, max-age=120"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700000120.0,
+   "freshness_lifetime": 120.0,
+   "no_store": false,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Cache-Control": "max-age=-5"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700000000.0,
+   "freshness_lifetime": 0.0,
+   "no_store": false,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Cache-Control": "max-age=abc"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700003600.0,
+   "freshness_lifetime": 3600.0,
+   "no_store": false,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Cache-Control": "no-store"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700003600.0,
+   "freshness_lifetime": 3600.0,
+   "no_store": true,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Cache-Control": "no-cache"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700003600.0,
+   "freshness_lifetime": 3600.0,
+   "no_store": false,
+   "must_revalidate": true,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Cache-Control": "no-cache, max-age=30"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700000030.0,
+   "freshness_lifetime": 30.0,
+   "no_store": false,
+   "must_revalidate": true,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Cache-Control": "MAX-AGE=45, No-Store"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700000045.0,
+   "freshness_lifetime": 45.0,
+   "no_store": true,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Expires": "Tue, 14 Nov 2023 22:14:20 GMT"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700000060.0,
+   "freshness_lifetime": 60.0,
+   "no_store": false,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Expires": "Tue, 14 Nov 2023 22:13:20 GMT"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700000000.0,
+   "freshness_lifetime": 0.0,
+   "no_store": false,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Expires": "garbage"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700003600.0,
+   "freshness_lifetime": 3600.0,
+   "no_store": false,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "Expires": "Tue, 14 Nov 2023 22:14:20 GMT",
+    "Cache-Control": "max-age=10"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700000010.0,
+   "freshness_lifetime": 10.0,
+   "no_store": false,
+   "must_revalidate": false,
+   "etag": null,
+   "last_modified": null
+  },
+  {
+   "headers": {
+    "ETag": "\"abc\"",
+    "Last-Modified": "Tue, 14 Nov 2023 22:00:00 GMT"
+   },
+   "now": 1700000000.0,
+   "expires_at": 1700003600.0,
+   "freshness_lifetime": 3600.0,
+   "no_store": false,
+   "must_revalidate": false,
+   "etag": "\"abc\"",
+   "last_modified": "Tue, 14 Nov 2023 22:00:00 GMT"
+  }
+ ]
+}

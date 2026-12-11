@@ -443,3 +443,12 @@ without one it accepts tokens issued for any service, which the MCP spec
 forbids, and logs a warning. A handler reads the verified token with
 `ctx.access_token()`. Test with the `testing` feature's `FakeIdp`, which
 serves keys and introspection on a loopback port. Read `docs/auth.md`.
+
+A server that issues its own tokens uses the `fastmcp-rs-oauth` package,
+whose library is `fastmcp_oauth`: `AuthorizationServer::builder(provider,
+base_url)` serves the OAuth 2.1 endpoints (metadata, `/authorize`,
+`/token`, and with options `/register` and `/revoke`) and verifies the
+tokens it issued, over an `OAuthProvider` that stores clients, codes, and
+tokens. `InMemoryOAuthProvider` approves every request at once, for tests.
+A provider's code exchange must remove the code atomically and refuse the
+second caller. Read `docs/authorization-server.md`.

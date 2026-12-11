@@ -82,7 +82,29 @@ pub struct Fetcher {
     timeout: Duration,
     overall_timeout: Duration,
     require_path: bool,
+    gate: Option<Arc<dyn ConnectGate>>,
     pub(crate) hooks: Hooks,
+}
+
+/// Decides whether a fetch may connect, once its host has resolved and
+/// every address passed [`is_allowed`], and before the connection opens.
+/// It sees the addresses the fetch will dial, which a host name does not
+/// tell: many names can point at one server.  A gate that caps the
+/// fetches running against each address keeps slow servers from holding
+/// every fetch a caller allows.
+///
+/// A fetch through a trusted proxy (`FASTMCP_SSRF_TRUST_PROXY`) resolves
+/// nothing, so the gate does not see it.
+pub trait ConnectGate: fmt::Debug + Send + Sync {
+    /// Admits a fetch that will connect to one of `addrs`, with a value
+    /// the fetch holds until it ends, as a slot to release on drop, or
+    /// refuses it with a message that the fetch returns as
+    /// [`Error::Limited`].
+    ///
+    /// # Errors
+    ///
+    /// The message to refuse the fetch with.
+    fn admit(&self, addrs: &[IpAddr]) -> Result<Box<dyn Send>, String>;
 }
 
 impl Default for Fetcher {
@@ -92,6 +114,7 @@ impl Default for Fetcher {
             timeout: DEFAULT_TIMEOUT,
             overall_timeout: DEFAULT_OVERALL_TIMEOUT,
             require_path: false,
+            gate: None,
             hooks: Hooks::default(),
         }
     }
@@ -157,6 +180,14 @@ impl Fetcher {
         self
     }
 
+    /// Asks `gate` before each fetch connects; the [`ConnectGate`] says
+    /// when.
+    #[must_use]
+    pub fn connect_gate(mut self, gate: Arc<dyn ConnectGate>) -> Self {
+        self.gate = Some(gate);
+        self
+    }
+
     /// Sends a GET to `url` and returns the body of a 200 response.
     ///
     /// # Errors
@@ -202,6 +233,8 @@ impl Fetcher {
         statuses: &[u16],
     ) -> Result<Response, Error> {
         let target = self.target(raw).await?;
+        // Held until the fetch returns, body read included.
+        let _admitted = self.admit(&target.route)?;
         let client = self.client(target.route).map_err(failed(raw))?;
         let mut request = client.get(target.url);
         for (name, value) in headers.iter().filter(|(name, _)| *name != header::HOST) {
@@ -236,6 +269,16 @@ impl Fetcher {
             headers: response.headers().clone(),
             body,
         })
+    }
+
+    /// The connect gate's admission of a fetch that will dial `route`.
+    fn admit(&self, route: &Route) -> Result<Option<Box<dyn Send>>, Error> {
+        match (&self.gate, route) {
+            (Some(gate), Route::Pinned(addrs)) => {
+                gate.admit(addrs).map(Some).map_err(Error::Limited)
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Checks `raw` in the order Python's `validate_url` does, so a URL with

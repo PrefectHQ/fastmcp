@@ -605,6 +605,14 @@ private address. Each connect and read has a timeout, 10 seconds by
 default, and the whole fetch has another, 30 seconds by default.
 `ssrf::is_allowed` answers for one address.
 
+`Fetcher::connect_gate` takes a `ConnectGate`, which the fetcher asks
+before each fetch connects, with the addresses it checked. The gate
+returns a value the fetch holds until it ends, or a refusal, which the
+fetch returns as `ssrf::Error::Limited`. The client metadata document
+manager uses one to cap the fetches running against each address. A
+fetch through a trusted proxy, below, resolves nothing and does not ask
+the gate.
+
 ```rust
 use std::net::IpAddr;
 
@@ -698,6 +706,7 @@ These are deliberate, and each one refuses something Python accepts:
 turns on `jsonwebtoken`'s `rust_crypto` feature can install whichever
 provider it wants, before or after building a verifier.
 
-The `fastmcp-rs-auth` crate covers the resource server. The OAuth proxy,
-the authorization server base, and the named identity providers are not
-part of it yet.
+The `fastmcp-rs-auth` crate covers the resource server. A server that
+issues its own tokens uses the `fastmcp-rs-oauth` crate, which
+[Authorization server](authorization-server.md) describes. The OAuth
+proxy and the named identity providers are not part of either yet.

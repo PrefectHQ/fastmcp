@@ -24,7 +24,7 @@ default:
     @just --list
 
 # Run every check that CI runs.
-check: fmt-check lint test features doc deny spell actionlint msrv cov
+check: fmt-check lint crates test features doc deny spell actionlint msrv cov
 
 # Format the code.
 fmt:
@@ -37,6 +37,14 @@ fmt-check:
 # Run clippy on every target, failing on any warning.
 lint:
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+# Run clippy on each package's library on its own, failing on any warning.
+# `lint` builds the workspace at once, so each dependency gets the union of
+# the features every package asks for; here each package's dependencies get
+# only the features it asks for, which finds code that a feature leaves
+# unused.
+crates:
+    cargo hack clippy --workspace --locked -- -D warnings
 
 # The Redis store's tests use the Redis server that FASTMCP_TEST_REDIS_URL
 # names, or one that scripts/with-redis.sh starts with docker, and skip
@@ -111,6 +119,13 @@ conformance:
         @modelcontextprotocol/conformance@{{ conformance_version }} \
         conformance/expected-failures.yml
 
+# Run the MCP conformance suite's authorization server scenarios against
+# fastmcp-rs-oauth's in-memory authorization server.  Needs Node and network
+# access.
+conformance-authorization:
+    cargo test --package fastmcp-rs-oauth --test conformance_authorization \
+        --all-features --locked -- --ignored
+
 # Run the interop tests against Python FastMCP: skills in both directions,
 # the client against a Python server that requires a token, the stores'
 # golden files, file trees and Redis entries, and Python's verdicts on the
@@ -124,4 +139,6 @@ interop:
         --package fastmcp-rs-store-redis --test interop_python --all-features --locked \
         -- --ignored
     cargo test --package fastmcp-rs-auth --test interop_python --all-features --locked \
+        -- --ignored
+    cargo test --package fastmcp-rs-oauth --test interop_python --all-features --locked \
         -- --ignored
