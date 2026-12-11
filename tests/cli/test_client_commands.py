@@ -36,6 +36,7 @@ from fastmcp.client.transports.http import StreamableHttpTransport
 from fastmcp.client.transports.sse import SSETransport
 from fastmcp.client.transports.stdio import NodeStdioTransport, StdioTransport
 from fastmcp.mcp_config import RemoteMCPServer
+from fastmcp.prompts import Message
 from fastmcp.settings import Settings
 from fastmcp.utilities.tests import temporary_settings
 
@@ -871,6 +872,11 @@ def _build_test_server() -> FastMCP:
         """Ask about a topic."""
         return f"Tell me about {topic}"
 
+    @server.prompt
+    def listen() -> list[Message]:
+        audio = mcp_types.AudioContent(type="audio", data="YWJj", mime_type="audio/wav")
+        return [Message(audio)]
+
     return server
 
 
@@ -1034,6 +1040,13 @@ class TestCallCommandCLI:
         await call_command("fake://server", "ask", "topic=Python", prompt=True)
         captured = capsys.readouterr()
         assert "Python" in captured.out
+
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_call_audio_prompt(self, capsys: pytest.CaptureFixture[str]):
+        await call_command("fake://server", "listen", prompt=True)
+        assert (
+            capsys.readouterr().out.strip() == "user:\n  [Audio: audio/wav, ~3 bytes]"
+        )
 
     @pytest.mark.usefixtures("_patch_client")
     async def test_call_prompt_json(self, capsys: pytest.CaptureFixture[str]):
