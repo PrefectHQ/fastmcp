@@ -442,8 +442,11 @@ def _binary_content(
         return ImageContent(type="image", data=data, mime_type=mime_type)
     if mime_type.startswith("audio/"):
         return AudioContent(type="audio", data=data, mime_type=mime_type)
-    # The query string is dropped: it may carry values that should not be echoed.
-    uri = str(response.request.url.copy_with(query=None, fragment=None))
+    # Credentials and the query string are dropped: they should not be echoed.
+    url = response.request.url.copy_with(
+        username=None, password=None, query=None, fragment=None
+    )
+    uri = str(url)
     return EmbeddedResource(
         type="resource",
         resource=BlobResourceContents(uri=uri, mime_type=mime_type, blob=data),

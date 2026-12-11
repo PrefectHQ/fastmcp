@@ -1055,16 +1055,25 @@ def extract_output_schema_from_responses(
         "text/json",
     ]
 
+    # Declared types may carry parameters or odd casing (`Application/JSON;
+    # charset=utf-8`), so compare on the bare lowercase media type.
+    bare_types = {
+        content_type.split(";")[0].strip().lower(): content_schema
+        for content_type, content_schema in reversed(
+            list(response_info.content_schema.items())
+        )
+    }
+
     schema = None
     for content_type in json_compatible_types:
-        if content_type in response_info.content_schema:
-            schema = response_info.content_schema[content_type]
+        if content_type in bare_types:
+            schema = bare_types[content_type]
             break
 
     # Any other structured-syntax JSON type (e.g. application/vnd.acme+json)
     if schema is None:
-        for content_type, content_schema in response_info.content_schema.items():
-            if content_type.split(";")[0].strip().lower().endswith("+json"):
+        for content_type, content_schema in bare_types.items():
+            if content_type.endswith("+json"):
                 schema = content_schema
                 break
 

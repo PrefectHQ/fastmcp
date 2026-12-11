@@ -47,6 +47,9 @@ def test_non_json_success_response_has_no_output_schema(content: dict[str, Any])
         pytest.param({"application/json": ITEM}, id="json"),
         pytest.param({"application/hal+json": ITEM}, id="json-compatible"),
         pytest.param({"application/vnd.acme+json": ITEM}, id="vendor-json"),
+        pytest.param({"application/json; charset=utf-8": ITEM}, id="json-parameter"),
+        pytest.param({"Application/JSON": ITEM}, id="json-mixed-case"),
+        pytest.param({"Application/Vnd.Acme+JSON": ITEM}, id="vendor-json-mixed-case"),
         pytest.param({"application/zip": BINARY, "application/json": ITEM}, id="mixed"),
     ],
 )

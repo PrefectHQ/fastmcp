@@ -93,10 +93,13 @@ def _app(blob: bytes) -> FastAPI:
 
 
 async def _call(
-    openapi_version: str, tool: str, blob: bytes = b""
+    openapi_version: str,
+    tool: str,
+    blob: bytes = b"",
+    base_url: str = "http://test",
 ) -> tuple[Any, dict[str, Any]]:
     async with httpx2.AsyncClient(
-        base_url="http://test", transport=httpx2.ASGITransport(app=_app(blob))
+        base_url=base_url, transport=httpx2.ASGITransport(app=_app(blob))
     ) as http:
         server = FastMCP.from_openapi(openapi_spec=_spec(openapi_version), client=http)
         async with Client(server) as client:
@@ -114,6 +117,13 @@ async def test_binary_body_is_returned_as_blob_resource(openapi_version: str):
     assert base64.b64decode(resource.resource.blob) == ZIP_BYTES
     assert str(resource.resource.uri) == "http://test/archive"
     assert tools["get_archive"].output_schema is None
+
+
+async def test_blob_resource_uri_omits_credentials():
+    result, _ = await _call("3.1.0", "get_archive", base_url="http://user:secret@test")
+
+    (resource,) = [c for c in result.content if isinstance(c, EmbeddedResource)]
+    assert str(resource.resource.uri) == "http://test/archive"
 
 
 @pytest.mark.parametrize("openapi_version", ["3.0.3", "3.1.0"])
