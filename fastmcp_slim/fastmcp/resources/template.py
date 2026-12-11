@@ -234,6 +234,29 @@ def build_regex(template: str) -> re.Pattern[str] | None:
         return None
 
 
+def _repeated_template_params(uri_template: str) -> list[str]:
+    """Return the names a template captures more than once, as written.
+
+    Parses the template the way `build_regex` does: query expressions (`{?a}`,
+    `{&a}`) are removed first, and each remaining brace expression is a
+    placeholder whose capture group `template_param_key` names.
+    """
+    template_without_query = re.sub(r"\{[?&][^}]+\}", "", uri_template)
+    names = [
+        part[1:-1].removesuffix("*")
+        for part in re.split(r"(\{[^}]+\})", template_without_query)
+        if part.startswith("{") and part.endswith("}")
+    ]
+    groups = [template_param_key(name) for name in names]
+    return sorted(
+        {
+            name
+            for name, group in zip(names, groups, strict=True)
+            if groups.count(group) > 1
+        }
+    )
+
+
 def match_uri_template(
     uri: str,
     uri_template: str,
@@ -800,6 +823,20 @@ class FunctionResourceTemplate(ResourceTemplate):
                     f"Use one or the other, not both."
                 )
             seen[normalized] = raw_name
+
+        # A parameter captured more than once compiles to a duplicate regex
+        # group, so `build_regex` cannot build a pattern and every read misses
+        # the template: the server would advertise a template it can never
+        # match. The collision check above cannot see this: it compares
+        # distinct raw names and normalizes only hyphens.
+        if build_regex(uri_template) is None:
+            names = " and ".join(
+                f"'{name}'" for name in _repeated_template_params(uri_template)
+            )
+            raise ValueError(
+                f"URI template captures a parameter more than once ({names}), "
+                "so it would never match a URI. Use distinct parameter names."
+            )
 
         path_params = {p.replace("-", "_") for p in raw_path_params}
         query_params = {p.replace("-", "_") for p in raw_query_params}
