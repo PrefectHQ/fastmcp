@@ -254,8 +254,10 @@ func New(name string, opts ...ServerOption) *Server {
 	// comes first, so that every layer can push on the request's stream
 	// and no push follows the response.
 	// httpScope comes before them all, because the HTTP endpoint runs the
-	// notifications it receives through the chain itself.
-	s.mcp.AddReceivingMiddleware(httpScope, push.Scope, s.running.track, s.dispatch)
+	// notifications it receives through the chain itself. stdioScope comes
+	// next, so that every layer sees the context that Run's shutdown
+	// timeout ends.
+	s.mcp.AddReceivingMiddleware(httpScope, stdioScope, push.Scope, s.running.track, s.dispatch)
 	for _, setup := range cfg.setup {
 		setup(s)
 	}

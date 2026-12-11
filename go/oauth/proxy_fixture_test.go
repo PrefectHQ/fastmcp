@@ -24,8 +24,22 @@ import (
 )
 
 // proxySigningKey is the JWT signing key the test proxies derive their
-// key from, so a test can forge the proxy's tokens.
+// key from, as the Python proxy in the interop tests does.
 const proxySigningKey = "test-signing-key"
+
+// proxyKey is the key oauth.DeriveSigningKey derives from proxySigningKey,
+// which the test proxies sign with and a test forges their tokens with.
+// The derivation runs PBKDF2 for a million rounds, which takes seconds
+// under the race detector, so the proxies are given the key it derives.
+const proxyKey = "2xoTorDFH12mTI5ip81htH7vx4LuwGHGDy7uSig-WvA="
+
+func TestProxyKeyIsDerivedFromProxySigningKey(t *testing.T) {
+	t.Parallel()
+	key, err := oauth.DeriveSigningKey(oauth.SigningKeyOptions{JWTSigningKey: proxySigningKey})
+	if string(key) != proxyKey || err != nil {
+		t.Errorf("DeriveSigningKey = %q, %v, want %q", key, err, proxyKey)
+	}
+}
 
 // quiet discards the warnings the proxies log about their test options.
 var quiet = slog.New(slog.DiscardHandler)
@@ -95,7 +109,7 @@ func newProxyFixture(t *testing.T, mutate ...func(*oauth.ProxyOptions)) *proxyFi
 		TokenVerifier:                 clockedVerifier{verifier, f.clock},
 		BaseURL:                       "http://localhost:8000",
 		Store:                         f.store,
-		JWTSigningKey:                 proxySigningKey,
+		JWTSigningKeyBytes:            []byte(proxyKey),
 		Consent:                       oauth.ConsentDisabled,
 		// Most tests register clients with any redirect URI, which
 		// a proxy without a consent page allows only when told to.
@@ -273,11 +287,7 @@ func (f *proxyFixture) verify(token string) string {
 // forge signs claims with the test proxies' key, as the proxy would.
 func forge(t *testing.T, claims jwt.MapClaims) string {
 	t.Helper()
-	key, err := oauth.DeriveSigningKey(oauth.SigningKeyOptions{JWTSigningKey: proxySigningKey})
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(proxyKey))
 	if err != nil {
 		t.Fatal(err)
 	}

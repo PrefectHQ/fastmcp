@@ -4,6 +4,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -13,7 +14,7 @@ import (
 // it, and must still track the requests on the lines after it.
 func TestStdioReaderDropsOverlongLine(t *testing.T) {
 	t.Parallel()
-	calls := newStdioCalls()
+	calls := newStdioCalls(time.Hour)
 	// Closed, so that the read at EOF returns without waiting for the
 	// request to be answered.
 	calls.close()

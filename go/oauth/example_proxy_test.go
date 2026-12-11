@@ -115,7 +115,8 @@ func ExampleProxy_VerifyToken() {
 func ExampleProxyOptions() {
 	// Python FastMCP's default storage: files under its data directory,
 	// encrypted with a key derived from the JWT signing key. A Go proxy
-	// with the same options reads what a Python proxy wrote.
+	// with the same options reads what a Python proxy wrote. The proxy
+	// takes the derived key as it is, so the slow derivation runs once.
 	signingKey, err := oauth.DeriveSigningKey(oauth.SigningKeyOptions{JWTSigningKey: "a long random secret"})
 	if err != nil {
 		panic(err)
@@ -142,7 +143,7 @@ func ExampleProxyOptions() {
 		UpstreamTokenEndpoint:         accounts + "/oauth/token",
 		UpstreamClientID:              "my-app",
 		UpstreamClientSecret:          "upstream-secret",
-		JWTSigningKey:                 "a long random secret",
+		JWTSigningKeyBytes:            signingKey,
 		TokenVerifier:                 exampleVerifier(),
 		BaseURL:                       "https://mcp.example.com",
 		AllowedClientRedirectURIs:     []string{"http://localhost:*", "https://claude.ai/api/mcp/auth_callback"},

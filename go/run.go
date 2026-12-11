@@ -51,14 +51,14 @@ func WithIO(r io.ReadCloser, w io.WriteCloser) RunOption {
 	return func(c *runConfig) { c.transport, c.reader, c.writer = "stdio", r, w }
 }
 
-// ShutdownTimeout sets how long [Server.Run] waits for HTTP requests in
-// progress to finish after its context ends. Requests still running then
-// are cut off: their connections close, their handlers' contexts end, and
-// Run returns an error that wraps [context.DeadlineExceeded]. Run still
-// waits for each handler to return, a route's included, because Go cannot
-// stop a goroutine, so a handler that ignores its context delays Run's
-// return. The default is 30
-// seconds.
+// ShutdownTimeout sets how long [Server.Run] waits for requests in
+// progress to finish after its context ends or, over stdio, after the
+// client closes its end, whichever comes first. Requests still running then
+// are cut off: their handlers' contexts end, their responses are dropped,
+// over HTTP their connections close, and Run returns an error that wraps
+// [context.DeadlineExceeded]. Run still waits for each handler to return, a
+// route's included, because Go cannot stop a goroutine, so a handler that
+// ignores its context delays Run's return. The default is 30 seconds.
 func ShutdownTimeout(d time.Duration) RunOption {
 	return func(c *runConfig) { c.shutdownTimeout = d }
 }
@@ -81,7 +81,10 @@ func WithHandlerOptions(opts ...HandlerOption) RunOption {
 //
 // Run serves stdio on standard input and output by default, and returns
 // when the client closes its end, once it has answered every request it
-// read before then. The environment can select HTTP:
+// read before then or [ShutdownTimeout] has cut off the rest. A client that
+// exits mid-request looks the same as one that only closed its end, so the
+// timeout is also what ends the handlers of a client that has gone. The
+// environment can select HTTP:
 //
 //   - FASTMCP_TRANSPORT is "stdio", "http", or "streamable-http".
 //   - FASTMCP_HOST and FASTMCP_PORT give the address, by default
@@ -168,12 +171,21 @@ func listenerHost(ln net.Listener) string {
 }
 
 func (s *Server) runStdio(ctx context.Context, cfg runConfig) error {
-	ctx = withStdio(ctx)
-	transport, lines := newStdioCalls().transport(cfg.reader, cfg.writer, s.pushTimeout())
+	calls := newStdioCalls(cfg.shutdownTimeout)
+	stopAfter := context.AfterFunc(ctx, calls.stopping)
+	defer stopAfter()
+	ctx = context.WithValue(withStdio(ctx), stdioCutoffKey{}, calls.cutoff)
+	transport, lines := calls.transport(cfg.reader, cfg.writer, s.pushTimeout())
 	err := s.MCP().Run(withTransport(push.WithLineWriter(ctx, lines), transportStdio), transport)
+	cutCalls := calls.stopped()
 	// The context never ends, so the wait returns only once the handlers
 	// have, and never fails.
 	_ = s.waitForHandlers(context.WithoutCancel(ctx))
+	// Once the timeout cuts off a handler, a response it writes to a client
+	// that has gone fails, and the cutoff is the error to report.
+	if cutCalls {
+		return fmt.Errorf("fastmcp: shutting down stdio: %w", context.DeadlineExceeded)
+	}
 	// The SDK returns the context's error when ctx ends, which is how a
 	// caller asks Run to stop, not a failure.
 	if err != nil && !errors.Is(err, ctx.Err()) {
