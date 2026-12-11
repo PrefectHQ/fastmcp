@@ -735,6 +735,49 @@ def _create_numeric_type(
     return Annotated[base, Field(**constraints)] if constraints else base  # type: ignore[return-value]  # ty:ignore[invalid-type-form]
 
 
+def _matches_json_schema_type(value: Any, schema_type: str | list[str] | None) -> bool:
+    """Return whether a value belongs to the JSON Schema type, or any listed type.
+
+    JSON Schema keeps booleans distinct from numbers and treats a float with
+    no fractional part as an integer, matching how the schema validator does.
+    """
+    if isinstance(schema_type, str):
+        types = [schema_type]
+    elif isinstance(schema_type, list):
+        types = schema_type
+    else:
+        return True
+
+    known_types = {"null", "boolean", "integer", "number", "string", "array", "object"}
+    for type_name in types:
+        if type_name == "null" and value is None:
+            return True
+        if type_name == "boolean" and isinstance(value, bool):
+            return True
+        if type_name == "integer":
+            if isinstance(value, float):
+                if value.is_integer():
+                    return True
+            elif isinstance(value, int) and not isinstance(value, bool):
+                return True
+        if (
+            type_name == "number"
+            and isinstance(value, (int, float))
+            and not isinstance(value, bool)
+        ):
+            return True
+        if type_name == "string" and isinstance(value, str):
+            return True
+        if type_name == "array" and isinstance(value, list):
+            return True
+        if type_name == "object" and isinstance(value, Mapping):
+            return True
+        if type_name not in known_types:
+            # An unknown type name cannot constrain a known JSON value.
+            return True
+    return False
+
+
 def _create_enum(name: str, values: list[Any]) -> Any:
     """Create enum type from list of values."""
     if not values:
@@ -1177,10 +1220,19 @@ def _convert_schema(
         return resolved_refs[ref]
 
     if "const" in schema:
+        if not _matches_json_schema_type(schema["const"], schema.get("type")):
+            return _UnsatisfiableType  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
         return _create_enum(f"Const_{len(_classes)}", [schema["const"]])
 
     if "enum" in schema:
-        return _create_enum(f"Enum_{len(_classes)}", schema["enum"])
+        values = schema["enum"]
+        if "type" in schema:
+            values = [
+                value
+                for value in values
+                if _matches_json_schema_type(value, schema.get("type"))
+            ]
+        return _create_enum(f"Enum_{len(_classes)}", values)
 
     # Handle anyOf unions
     if "anyOf" in schema:
