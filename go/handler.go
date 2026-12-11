@@ -320,7 +320,7 @@ func (s *Server) endpoint(auth *authSetup, limit int64) http.Handler {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(w, s.stopWithHTTPServer(r))
 	})
 }
 

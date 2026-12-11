@@ -6,6 +6,9 @@ extend-exclude = [
   "auth/testdata/*_vectors.json",
   "auth/ssrf/testdata/ip_vectors.json",
   "oauth/testdata/keys.json",
+  # Base64 signatures, and a punycode host, in Python's webhook vectors.
+  "events/testdata/webhook_vectors.json",
+  "events/testdata/webhook_vectors.py",
 ]
 
 [default.extend-words]

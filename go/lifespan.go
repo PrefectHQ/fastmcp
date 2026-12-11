@@ -79,6 +79,7 @@ func (s *Server) startParts(ctx context.Context) error {
 	s.started = started
 	s.everStarted.Store(true)
 	s.shutDown.Store(false)
+	s.stop.reset()
 	return nil
 }
 
@@ -135,6 +136,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			return s.waitForHandlers(ctx)
 		}
 		s.shutDown.Store(true)
+		s.stop.stop()
 		waitErr := s.waitForHandlers(ctx)
 		err := stopAll(ctx, s.started)
 		s.started = nil

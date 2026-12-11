@@ -176,6 +176,9 @@ func (s *Server) runStdio(ctx context.Context, cfg runConfig) error {
 	defer stopAfter()
 	ctx = context.WithValue(withStdio(ctx), stdioCutoffKey{}, calls.cutoff)
 	transport, lines := calls.transport(cfg.reader, cfg.writer, s.pushTimeout())
+	// go-sdk's Run waits for the handlers before it returns, so handlers
+	// that wait for Stopping learn of the stop when ctx ends.
+	defer context.AfterFunc(ctx, s.stop.stop)()
 	err := s.MCP().Run(withTransport(push.WithLineWriter(ctx, lines), transportStdio), transport)
 	cutCalls := calls.stopped()
 	// The context never ends, so the wait returns only once the handlers
@@ -229,7 +232,7 @@ func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error 
 		_ = ln.Close()
 		return err
 	}
-	stopping := make(chan struct{})
+	stopping := s.stop.channel()
 	srv := &http.Server{
 		// Python's checks cover every path, as Python's guard is
 		// middleware around the whole app. The MCP endpoint and every
@@ -242,7 +245,7 @@ func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error 
 		// Each request's context carries stopping, which ends its
 		// subscriptions/listen, if it is one, when shutdown starts.
 		BaseContext: func(net.Listener) context.Context {
-			return context.WithValue(context.Background(), stoppingKey{}, (<-chan struct{})(stopping))
+			return context.WithValue(context.Background(), stoppingKey{}, stopping)
 		},
 	}
 
@@ -266,7 +269,7 @@ func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error 
 
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.shutdownTimeout)
 	defer cancel()
-	close(stopping)
+	s.stop.stop()
 	err = srv.Shutdown(shutdownCtx)
 	// Shutdown waits for requests in progress but does not end them, so
 	// Close cuts off the connections of any still running at the timeout.

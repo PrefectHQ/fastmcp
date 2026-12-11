@@ -575,7 +575,10 @@ environment variables above. Your
 program then owns the listener, TLS, middleware, and shutdown. When the
 server has [extensions or providers](extending.md#lifespan) with a
 lifespan, call `Start` before your HTTP server starts and `Shutdown` after
-it stops:
+it stops. When your `http.Server` begins its `Shutdown`, the handler closes
+`fastmcp.Stopping`, so requests that stay open until the server stops,
+such as an [event stream](events.md#delivery) or a `subscriptions/listen`,
+end, and your server's `Shutdown` does not wait for them:
 
 ```go
 func ExampleServer_Handler() {

@@ -129,6 +129,52 @@ progress waits for it to finish, or until its own context ends.
 [Skills](skills.md) are served by an extension of this kind, which
 `AddSkill` registers with the first skill.
 
+### Requests that stay open
+
+A handler that holds its request open until the client goes away, such
+as one that streams events, would keep `Shutdown` waiting until its
+context ends. `fastmcp.Stopping(ctx)` returns a channel that is closed
+when the server starts to shut down: when `Shutdown` begins, when `Run`
+starts to stop its HTTP server or its stdio context ends, or when the
+`http.Server` that serves `Handler` begins its `Shutdown`. Such a
+handler selects on it and returns:
+
+```go
+func (w *watchExtension) wait(ctx context.Context, _ *watchParams) (*watchResult, error) {
+	close(w.waiting)
+	select {
+	case <-fastmcp.Stopping(ctx):
+		return &watchResult{Reason: "server stopping"}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+```
+
+### Request headers
+
+A Streamable HTTP client copies what a request acts on into headers, so
+that a proxy can route it without reading the body: the name into
+`Mcp-Name`, and each argument the input schema marks with
+`x-mcp-header` into an `Mcp-Param-*` header. go-sdk checks these for
+`tools/call`. A custom method that names what it acts on calls
+`fastmcp.CheckRequestHeaders` with the name, its input schema, and the
+arguments. When a header does not match, it returns error -32020, which
+the server answers with HTTP status 400, as Python FastMCP does. Over
+stdio and in memory there are no headers, and it returns nil:
+
+```go
+deploy := fastmcp.CustomMethod("deploy/run", func(ctx context.Context, p *deployParams) (*deployResult, error) {
+	// Over HTTP, a request whose Mcp-Name is not p.Name, or whose
+	// Mcp-Param-Region does not mirror the region argument, fails
+	// here with -32020 and status 400.
+	if err := fastmcp.CheckRequestHeaders(ctx, p.Name, deploySchema, p.Arguments); err != nil {
+		return nil, err
+	}
+	return &deployResult{Deployed: p.Name}, nil
+})
+```
+
 ## Providers
 
 A provider serves components that the server does not hold in its own

@@ -20,6 +20,7 @@ var publicPackages = []string{
 	"oauth",
 	"middleware",
 	"otel",
+	"events",
 }
 
 // exported returns the exported identifiers that the package's non-test

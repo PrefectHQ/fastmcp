@@ -211,6 +211,23 @@ one and logs a warning; `fastmcp.WithOnDuplicate(fastmcp.DuplicateError)`
 panics instead, as Python's `on_duplicate="error"` raises. Read
 `docs/extending.md` and `docs/running.md`.
 
+## Events
+
+The `events` package serves the events extension: `x := events.New()`,
+then `fastmcp.WithExtension(x)`. `events.Define[T](x, "deploy.finished")`
+adds an event type whose payload is the struct `T`, and its `Emit(ctx,
+payload)` records an event; `events.DefineFiltered` adds arguments that a
+filter, given the caller's context, checks each event against. Clients poll or stream every type unless
+`events.WithoutPush` turns streams off. `SetReader` reads a type's events
+from an upstream instead of the log, and `x.Source(name, fn)` runs a
+background loop that emits events and saves its position. Processes that
+share a log through `events.WithLog` serve the same cursors and run each
+source once. `events.WithWebhooks` adds webhook delivery, which needs an
+auth provider. A custom method that holds its request open selects on
+`fastmcp.Stopping(ctx)`, and one that names what it acts on calls
+`fastmcp.CheckRequestHeaders`. Read `docs/events.md` and
+`docs/extending.md`.
+
 ## Storage
 
 Server-side state, such as OAuth registrations and tokens, goes in a

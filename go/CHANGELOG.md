@@ -261,6 +261,35 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   and list the event types again after a header mismatch. `Client.Close`
   ends open subscriptions and task polls first, with an error that wraps
   `mcp.ErrConnectionClosed`.
+- The `events` package serves the `io.modelcontextprotocol/events`
+  extension, as Python FastMCP's `fastmcp-events` does, and its methods
+  `events/list`, `events/poll`, `events/stream`, `events/subscribe`, and
+  `events/unsubscribe`. `events.Define` and `events.DefineFiltered` add an
+  event type with a payload struct and, for the second, arguments that a
+  filter checks each event against, with the caller's context so it can
+  keep each caller to its own events; `Type.Emit` records an event, and
+  `Type.SetReader` reads a type's events from an upstream instead. Events
+  live in a `Log`, by default a `MemoryLog` of the newest 1000 per type,
+  which processes can share. `Extension.Source` runs a background loop that
+  emits events and saves its position, under a lease in the log, and
+  `RunSources` runs the sources in a worker instead. A stream reads at most
+  500 events at a time, sends a heartbeat at the interval the client asks
+  for between 1 and 60 seconds, and ends with -32000 when the server shuts
+  down, so clients reopen it from their cursor. A server holds at most 100
+  streams per caller and 10,000 in all (`WithStreamLimits`), and errors
+  that are not JSON-RPC errors reach clients masked. `WithWebhooks` adds webhook
+  delivery: signed Standard Webhooks POSTs to a verified HTTPS callback,
+  with retries, SSRF checks, per-client and per-host limits, and state in a
+  `store.Store` that replicas share, under Python FastMCP's keys.
+  `VerifyWebhook` and `NewWebhookSecret` serve receivers.
+- `Stopping`, a channel closed when the server starts to shut down, so a
+  handler that holds its request open, such as an event stream, returns
+  and `Shutdown` does not wait for it. Under `Handler`, it also closes
+  when the `http.Server` begins its `Shutdown`, which ends open streams
+  and `subscriptions/listen` requests.
+- `CheckRequestHeaders`, which checks a custom method's `Mcp-Name` and
+  `Mcp-Param-*` headers against its params as go-sdk checks a
+  `tools/call`'s, and refuses a mismatch with -32020 and HTTP status 400.
 - `client.WithTimeout`, which bounds each response, each round of a call
   that asks for input on its own, and a call that runs as a background
   task as a whole, elicitation included, and fails with `ErrTimeout`.
