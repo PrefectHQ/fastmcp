@@ -266,13 +266,13 @@ func (s *Server) endpoint(auth *authSetup) http.Handler {
 	}
 	// push.Handler wraps each POST's response writer so that the request's
 	// handlers can push notifications go-sdk has no API for.
-	h := push.Handler(mcp.NewStreamableHTTPHandler(
+	h := s.taggedHTTP(push.Handler(mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return s.mcp },
 		// The guard replaces the SDK's own loopback check, which refuses
 		// every Host that is not a loopback name and so would also refuse
 		// the hosts AllowedHosts lists.
 		&mcp.StreamableHTTPOptions{Stateless: true, PropagateRequestCancellation: true, DisableLocalhostProtection: true},
-	), s.pushTimeout())
+	), s.pushTimeout()))
 	if auth == nil {
 		return h
 	}

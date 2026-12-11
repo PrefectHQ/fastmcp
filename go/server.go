@@ -58,6 +58,14 @@ type Server struct {
 	// serving is set once anything can send requests to the server.
 	serving atomic.Bool
 
+	// everStarted is set when Start first succeeds, and warnedNotStarted
+	// when Handler or InMemory has warned that it never ran, so that the
+	// warning is logged once.
+	everStarted atomic.Bool
+	// shutDown is set when Shutdown begins and cleared by Start.
+	shutDown         atomic.Bool
+	warnedNotStarted atomic.Bool
+
 	// mu guards the fields below it, which registration writes and request
 	// handlers read.
 	mu sync.Mutex

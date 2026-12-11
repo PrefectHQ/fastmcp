@@ -22,11 +22,22 @@ var discardLogger = slog.New(slog.DiscardHandler)
 // Logger returns a logger that discards every record. In a context from
 // [Detach], it writes to the sink's Log handler.
 func Logger(ctx context.Context) *slog.Logger {
+	return LoggerNamed(ctx, "")
+}
+
+// LoggerNamed is [Logger] with a name that the client sees as the "logger"
+// field of each notification, as Python FastMCP's logger_name does. An
+// empty name sends no logger field.
+//
+// The levels beyond slog's four are go-sdk's [mcp.LevelNotice],
+// [mcp.LevelCritical], [mcp.LevelAlert], and [mcp.LevelEmergency]; log at
+// one with [slog.Logger.Log].
+func LoggerNamed(ctx context.Context, name string) *slog.Logger {
 	r, ok := requestFrom(ctx)
 	if !ok {
 		return discardLogger
 	}
-	h := r.src.logHandler(ctx)
+	h := r.src.logHandler(ctx, name)
 	if h == nil {
 		return discardLogger
 	}
@@ -110,24 +121,31 @@ func AllHeaders(ctx context.Context) http.Header {
 	return r.src.header().Clone()
 }
 
+// credentialHeaders are the headers that hold a credential, by canonical
+// name. [Headers] withholds them, and printing a [RequestSnapshot] redacts
+// them, with others that [isCredentialHeader] finds by name.
+var credentialHeaders = []string{"Authorization", "Cookie", "Proxy-Authorization", "Proxy-Authenticate", "Set-Cookie"}
+
 // withheldHeaders are the headers [Headers] leaves out, by canonical name.
 var withheldHeaders = map[string]struct{}{
-	"Host":                {},
-	"Content-Length":      {},
-	"Content-Type":        {},
-	"Connection":          {},
-	"Transfer-Encoding":   {},
-	"Upgrade":             {},
-	"Te":                  {},
-	"Keep-Alive":          {},
-	"Expect":              {},
-	"Accept":              {},
-	"Authorization":       {},
-	"Cookie":              {},
-	"Proxy-Authenticate":  {},
-	"Proxy-Authorization": {},
-	"Proxy-Connection":    {},
-	"Mcp-Session-Id":      {},
+	"Host":              {},
+	"Content-Length":    {},
+	"Content-Type":      {},
+	"Connection":        {},
+	"Transfer-Encoding": {},
+	"Upgrade":           {},
+	"Te":                {},
+	"Keep-Alive":        {},
+	"Expect":            {},
+	"Accept":            {},
+	"Proxy-Connection":  {},
+	"Mcp-Session-Id":    {},
+}
+
+func init() {
+	for _, name := range credentialHeaders {
+		withheldHeaders[name] = struct{}{}
+	}
 }
 
 // SetState stores value under key for the next round of this call. When

@@ -75,7 +75,7 @@ type requestKey struct{}
 func begin[P mcp.Params](ctx context.Context, s *Server, req *mcp.ServerRequest[P], b binding,
 	responses mcp.InputResponseMap, state string,
 ) (context.Context, *request, error) {
-	r := &request{server: s, src: sourceOf(ctx, req), call: b, responses: responses}
+	r := &request{server: s, src: sourceOf(ctx, b.Method, req), call: b, responses: responses}
 	if state != "" {
 		env, err := s.unseal(state, b)
 		if err != nil {

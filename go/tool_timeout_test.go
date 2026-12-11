@@ -166,6 +166,7 @@ func lateServer(release <-chan struct{}, finished chan<- error, behavior string)
 		// the request, so only the gate stops what is sent with it.
 		kept := context.WithoutCancel(ctx)
 		logger := fastmcp.Logger(kept)
+		named := fastmcp.LoggerNamed(kept, "late")
 		<-release
 		var pushErr error
 		defer func() { finished <- pushErr }()
@@ -173,6 +174,7 @@ func lateServer(release <-chan struct{}, finished chan<- error, behavior string)
 		pushErr = p.Notify(context.Background(), "notifications/test", map[string]int{"n": 1})
 		fastmcp.Progress(kept, 1, 2, "late")
 		logger.Info("late")
+		named.Info("late")
 		_ = fastmcp.SetState(ctx, "k", "v")
 		if behavior == "panic" {
 			panic("late panic")
@@ -244,4 +246,36 @@ func TestAToolThatPanicsBeforeTheDeadlineIsAToolError(t *testing.T) {
 	if want := `{"content":[{"type":"text","text":"fastmcp: the handler panicked: boom"}],"isError":true}`; resultJSON(t, res) != want {
 		t.Fatalf("got %s", resultJSON(t, res))
 	}
+}
+
+func TestATimedOutHandlerCannotReadResourcesAfterShutdown(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		readErr := make(chan error, 1)
+		s := fastmcp.New("late", withTestStateKey(), quiet())
+		fastmcp.AddResource(s, "app://config", func(context.Context) (string, error) { return "x", nil })
+		fastmcp.AddTool(s, "stuck", func(ctx context.Context, _ noParams) (string, error) {
+			kept := context.WithoutCancel(ctx)
+			<-release
+			_, err := fastmcp.ReadResource(kept, "app://config")
+			readErr <- err
+			return "", err
+		}, fastmcp.Timeout(time.Second))
+		if err := s.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		c := rawTransports["memory"](t, s)
+		c.send(t, toolCall(5, "stuck", map[string]any{}))
+		c.untilResponse(t, 5)
+
+		if err := s.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+
+		if err := <-readErr; !errors.Is(err, fastmcp.ErrShutdown) {
+			t.Fatalf("got %v", err)
+		}
+	})
 }

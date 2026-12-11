@@ -331,3 +331,105 @@ func TestStartCalledDuringAShutdownRunsOnceItFinishes(t *testing.T) {
 		t.Fatalf("got %v, journal %q", err, j.list())
 	}
 }
+
+// requestOverHTTP connects a client to s's handler.
+func requestOverHTTP(t *testing.T, s *fastmcp.Server) {
+	t.Helper()
+	web := httptest.NewServer(s.Handler())
+	t.Cleanup(web.Close)
+	connectHTTP(t, web.URL)
+}
+
+// notStartedWarnings counts the warnings that a server with extensions
+// logs after serve, which builds a handler or a connection from it, and
+// the optional start, which runs before.
+func notStartedWarnings(t *testing.T, start bool, serve func(*fastmcp.Server)) int {
+	t.Helper()
+	logs := newLogRecorder()
+	var j journal
+	s := fastmcp.New("life", logs.logger(), withTestStateKey(), fastmcp.WithExtension(recordingExtension{id: "a", journal: &j}))
+	if start {
+		if err := s.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Shutdown(context.WithoutCancel(t.Context())) })
+	}
+	serve(s)
+	return logs.warnings()
+}
+
+// serveEach sends s one client over each of the transports named, "http"
+// for its handler and "memory" for InMemory, in order.
+func serveEach(t *testing.T, s *fastmcp.Server, transports ...string) {
+	t.Helper()
+	for _, name := range transports {
+		if name == "http" {
+			requestOverHTTP(t, s)
+		} else {
+			connect(t, s)
+		}
+	}
+}
+
+func TestHandlerAndInMemoryWarnOnceWhenExtensionsWereNeverStarted(t *testing.T) {
+	t.Parallel()
+	for name, transports := range map[string][]string{
+		"Handler":           {"http", "http"},
+		"InMemory":          {"memory", "memory"},
+		"Handler, InMemory": {"http", "memory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := notStartedWarnings(t, false, func(s *fastmcp.Server) { serveEach(t, s, transports...) })
+
+			if got != 1 {
+				t.Fatalf("got %d warnings", got)
+			}
+		})
+	}
+}
+
+func TestHandlerDoesNotWarnWhenTheLifespanStarted(t *testing.T) {
+	t.Parallel()
+
+	got := notStartedWarnings(t, true, func(s *fastmcp.Server) { serveEach(t, s, "http", "memory") })
+
+	if got != 0 {
+		t.Fatalf("got %d warnings", got)
+	}
+}
+
+func TestHandlerDoesNotWarnWithoutExtensionsOrWithOnlySkills(t *testing.T) {
+	t.Parallel()
+	logs := newLogRecorder()
+	plain := fastmcp.New("plain", logs.logger(), withTestStateKey())
+	skilled := fastmcp.New("skilled", logs.logger(), withTestStateKey())
+	skilled.AddSkill(newSkill(t, "tidy", nil))
+
+	requestOverHTTP(t, plain)
+	requestOverHTTP(t, skilled)
+
+	if got := logs.warnings(); got != 0 {
+		t.Fatalf("got %d warnings", got)
+	}
+}
+
+func TestBuildingAHandlerBeforeStartDoesNotWarn(t *testing.T) {
+	t.Parallel()
+	logs := newLogRecorder()
+	var j journal
+	s := fastmcp.New("life", logs.logger(), withTestStateKey(), fastmcp.WithExtension(recordingExtension{id: "a", journal: &j}))
+	web := httptest.NewServer(s.Handler())
+	t.Cleanup(web.Close)
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Shutdown(context.WithoutCancel(t.Context())) })
+
+	connectHTTP(t, web.URL)
+
+	if got := logs.warnings(); got != 0 {
+		t.Fatalf("got %d warnings", got)
+	}
+}

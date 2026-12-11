@@ -3,6 +3,7 @@ package fastmcp_test
 import (
 	"context"
 	"io"
+	"iter"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -59,6 +60,18 @@ func (h logRecorder) WithGroup(string) slog.Handler { return h }
 
 func (h logRecorder) logger() fastmcp.ServerOption {
 	return fastmcp.WithLogger(slog.New(h))
+}
+
+// errors returns the error records kept so far. Call it only after the
+// server has stopped logging.
+func (h logRecorder) errors() iter.Seq[slog.Record] {
+	return func(yield func(slog.Record) bool) {
+		for range len(h.records) {
+			if r := <-h.records; r.Level == slog.LevelError && !yield(r) {
+				return
+			}
+		}
+	}
 }
 
 // warnings counts the warnings recorded so far. Call it only after the
