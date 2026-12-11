@@ -59,3 +59,12 @@ async def test_explicit_false_still_disables_guard_on_loopback():
         await _status_for_rebound_request("127.0.0.1", host_origin_protection=False)
         == 200
     )
+
+
+async def test_rejected_host_logs_how_to_allow_it(caplog):
+    with caplog.at_level("DEBUG", logger="fastmcp.server.http"):
+        assert await _status_for_rebound_request("127.0.0.1") == 421
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "attacker.example:8000" in warnings[0].getMessage()
+    assert "FASTMCP_HTTP_ALLOWED_HOSTS" in warnings[0].getMessage()

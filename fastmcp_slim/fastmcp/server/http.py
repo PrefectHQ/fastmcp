@@ -247,6 +247,7 @@ class HostOriginGuardMiddleware:
         self.mode = mode
         self.has_explicit_allowed_hosts = allowed_hosts is not None
         self.has_explicit_allowed_origins = allowed_origins is not None
+        self._warned_rejected_host = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -260,6 +261,7 @@ class HostOriginGuardMiddleware:
             host,
             self._allowed_hosts_for_scope(scope),
         ):
+            self._log_rejected_host(host)
             response = Response("Misdirected Request", status_code=421)
             await response(scope, receive, send)
             return
@@ -284,6 +286,22 @@ class HostOriginGuardMiddleware:
             return
 
         await self.app(scope, receive, send)
+
+    def _log_rejected_host(self, host: str) -> None:
+        # A tunnel or reverse proxy that forwards its public Host header gets a
+        # bare 421, so tell the operator once how to allow it.
+        if self._warned_rejected_host:
+            logger.debug("Rejected request with Host header %r", host)
+            return
+        self._warned_rejected_host = True
+        logger.warning(
+            "Rejected a request with Host header %r (421 Misdirected Request). "
+            "If this server is reached through a tunnel or reverse proxy, add "
+            "that hostname with allowed_hosts (FASTMCP_HTTP_ALLOWED_HOSTS), or "
+            "set host_origin_protection=False to turn off the Host and Origin "
+            "guard.",
+            host,
+        )
 
     def _should_validate_host(self, scope: Scope) -> bool:
         if self.mode == "strict" or self.has_explicit_allowed_hosts:
