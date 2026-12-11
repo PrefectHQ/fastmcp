@@ -18,7 +18,7 @@ from typing_extensions import Unpack
 import fastmcp as fastmcp
 from fastmcp.client.auth.bearer import BearerAuth
 from fastmcp.client.auth.oauth import OAuth
-from fastmcp.client.dependencies import get_http_headers
+from fastmcp.client.dependencies import get_forwardable_http_headers
 from fastmcp.client.transports.base import ClientTransport, SessionKwargs
 from fastmcp.exceptions import FastMCPDeprecationWarning
 from fastmcp.utilities.timeout import normalize_timeout_to_timedelta
@@ -155,7 +155,7 @@ class StreamableHttpTransport(ClientTransport):
         # plain Client used inside a server tool handler doesn't accidentally
         # leak the caller's credentials to an unrelated remote server.
         if self.forward_incoming_headers:
-            headers = get_http_headers(include={"authorization"}) | self.headers
+            headers = get_forwardable_http_headers() | self.headers
         else:
             headers = dict(self.headers)
 
