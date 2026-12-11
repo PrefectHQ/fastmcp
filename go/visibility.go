@@ -202,10 +202,26 @@ func disabledItem[T any](ctx context.Context, s *Server, item T) bool {
 // sdkTool returns the tool by name in the SDK's registry, which holds the
 // server's own tools and any added through [Server.MCP].
 func (s *Server) sdkTool(ctx context.Context, session *mcp.ServerSession, extra *mcp.RequestExtra, name string) (*mcp.Tool, bool) {
-	res, _ := s.sdk(ctx, "tools/list", &mcp.ListToolsRequest{Session: s.sessionOr(session), Extra: extra, Params: &mcp.ListToolsParams{}})
-	list, _ := res.(*mcp.ListToolsResult)
-	return first(list.Tools, func(t *mcp.Tool) bool { return t.Name == name })
+	return cachedTool(ctx, sdkListKey{s, session}, name, func() []*mcp.Tool {
+		res, _ := s.sdk(ctx, "tools/list", &mcp.ListToolsRequest{Session: s.sessionOr(session), Extra: extra, Params: &mcp.ListToolsParams{}})
+		list, _ := res.(*mcp.ListToolsResult)
+		return list.Tools
+	})
 }
+
+// sdkListKey and boundListKey key a server's SDK list, and its list with
+// the tools that bind headers as their authors wrote them, in a lookup
+// cache.
+type (
+	sdkListKey struct {
+		server  *Server
+		session *mcp.ServerSession
+	}
+	boundListKey struct {
+		server  *Server
+		session *mcp.ServerSession
+	}
+)
 
 // sessionOr returns session, or when it is nil, as it is for a check
 // made outside a request, a session of s's SDK server, which the SDK

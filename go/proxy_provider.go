@@ -189,6 +189,14 @@ func (p *ProxyProvider) CallTool(ctx context.Context, req *mcp.CallToolRequest) 
 	}, true, nil
 }
 
+// ForbidsTasks reports that none of the backend's tools run as background
+// tasks, as Python FastMCP forbids tasks on a proxy's components: the
+// backend runs the tool, and a task would hold a backend connection for
+// as long as it runs. It makes the provider a tasks.Forbidder, so the
+// tasks extension runs a proxied tool's calls at once and does not list
+// the tool as a task.
+func (p *ProxyProvider) ForbidsTasks(context.Context, string) bool { return true }
+
 // detached reports whether ctx is a request that [Detach] made, such as
 // a background task's.
 func detached(ctx context.Context) bool {

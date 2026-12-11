@@ -250,6 +250,17 @@ func withClientCall(ctx context.Context) context.Context {
 	return context.WithValue(ctx, clientCallKey{}, b)
 }
 
+// Mounted reports whether ctx is in a request that a mounted server is
+// serving for the server that [Server.Mount] mounted it on: in the
+// mounted server's middleware, its tools/call interceptors, and its
+// handlers. The client's request reached the outermost server, so an
+// extension uses Mounted to tell a call the client made from one that a
+// parent server passed on, as Python FastMCP's tasks extension does.
+func Mounted(ctx context.Context) bool {
+	_, ok := ctx.Value(clientCallKey{}).(binding)
+	return ok
+}
+
 // clientCall returns the call withClientCall recorded.
 func clientCall(ctx context.Context) binding {
 	b, _ := ctx.Value(clientCallKey{}).(binding)
@@ -262,14 +273,16 @@ func clientCall(ctx context.Context) binding {
 // mounted on the child, which are asked the same way, so checking a call
 // shows no middleware a tools/list the client never sent.
 func (m *mountedServer) lookupTool(ctx context.Context, name string) (*mcp.Tool, bool) {
-	req := &mcp.ListToolsRequest{Session: m.child.mountSession(), Extra: callerExtra(ctx), Params: &mcp.ListToolsParams{}}
-	// The SDK lists its registry whole, in one page, and fails only for a
-	// bad cursor, which this request does not send.
-	res, _ := m.child.listBoundTools(m.child.sdk)(ctx, "tools/list", req)
-	if list, ok := res.(*mcp.ListToolsResult); ok {
-		if tool, found := first(list.Tools, func(t *mcp.Tool) bool { return t.Name == name }); found {
-			return tool, true
-		}
+	session := m.child.mountSession()
+	if tool, found := cachedTool(ctx, boundListKey{m.child, session}, name, func() []*mcp.Tool {
+		req := &mcp.ListToolsRequest{Session: session, Extra: callerExtra(ctx), Params: &mcp.ListToolsParams{}}
+		// The SDK lists its registry whole, in one page, and fails only
+		// for a bad cursor, which this request does not send.
+		res, _ := m.child.listBoundTools(m.child.sdk)(ctx, "tools/list", req)
+		list, _ := res.(*mcp.ListToolsResult)
+		return list.Tools
+	}); found {
+		return tool, true
 	}
 	for i, p := range m.child.currentProviders() {
 		if tool, found := m.child.providerTool(ctx, i, p, name); found {

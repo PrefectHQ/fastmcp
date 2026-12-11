@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -20,11 +21,48 @@ func listedTool(ctx context.Context, p Provider, name string) (*mcp.Tool, bool) 
 	if l, ok := p.(toolLooker); ok {
 		return l.lookupTool(ctx, name)
 	}
-	tools, err := p.ListTools(ctx)
-	if err != nil {
-		return nil, false
+	list := func() []*mcp.Tool {
+		tools, err := p.ListTools(ctx)
+		if err != nil {
+			return nil
+		}
+		return tools
 	}
-	return first(tools, func(t *mcp.Tool) bool { return t != nil && t.Name == name })
+	// A provider is a cache key only as a pointer: comparing other values
+	// may panic on a field that cannot be compared.
+	if reflect.ValueOf(p).Kind() != reflect.Pointer {
+		return first(list(), func(t *mcp.Tool) bool { return t != nil && t.Name == name })
+	}
+	return cachedTool(ctx, p, name, list)
+}
+
+// cachedTool returns the tool by name that list returns, calling list
+// once per request whose ctx has a lookup cache, under key, so that
+// looking up every tool of a list reads each list once, not once a tool.
+func cachedTool(ctx context.Context, key any, name string, list func() []*mcp.Tool) (*mcp.Tool, bool) {
+	cache, ok := ctx.Value(toolLookupsKey{}).(*toolLookups)
+	if !ok {
+		return first(list(), func(t *mcp.Tool) bool { return t != nil && t.Name == name })
+	}
+	cache.mu.Lock()
+	byName, cached := cache.lists[key]
+	cache.mu.Unlock()
+	if !cached {
+		byName = map[string]*mcp.Tool{}
+		for _, t := range list() {
+			if t == nil {
+				continue
+			}
+			if _, seen := byName[t.Name]; !seen {
+				byName[t.Name] = t
+			}
+		}
+		cache.mu.Lock()
+		cache.lists[key] = byName
+		cache.mu.Unlock()
+	}
+	tool, found := byName[name]
+	return tool, found
 }
 
 // toolLookups remembers, for one request, the tools that providers were
@@ -34,6 +72,8 @@ func listedTool(ctx context.Context, p Provider, name string) (*mcp.Tool, bool) 
 type toolLookups struct {
 	mu    sync.Mutex
 	found map[toolLookup]foundTool
+	// lists holds whole lists by name, by what read them (see cachedTool).
+	lists map[any]map[string]*mcp.Tool
 }
 
 // toolLookup is one provider of one server, by its position in the
@@ -56,7 +96,7 @@ func withToolLookups(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(toolLookupsKey{}).(*toolLookups); ok {
 		return ctx
 	}
-	return context.WithValue(ctx, toolLookupsKey{}, &toolLookups{found: map[toolLookup]foundTool{}})
+	return context.WithValue(ctx, toolLookupsKey{}, &toolLookups{found: map[toolLookup]foundTool{}, lists: map[any]map[string]*mcp.Tool{}})
 }
 
 // providerTool returns what listedTool returns for p, the provider at

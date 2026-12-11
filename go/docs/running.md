@@ -174,6 +174,8 @@ warning when a component replaces another under the same name, the original
 error when `WithMaskErrorDetails` hides it from a client, and the URL when
 HTTP starts. These messages stay on the server. To send log messages to the
 client, use `fastmcp.Logger` in a handler; see [Context](context.md).
+`s.Logger()` returns the server's logger, for an extension whose work
+outlives its request, such as a background task.
 
 ```go
 func ExampleWithLogger() {

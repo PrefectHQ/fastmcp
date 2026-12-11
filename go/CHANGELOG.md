@@ -298,6 +298,36 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   Python FastMCP's `call_tool_task` does. `Wait` returns a task that ended
   before the status asked for, and gives up after 300 seconds.
   `ErrNotATask` and `ErrRawUnsupported`.
+- Server background tasks in the `tasks` package (the
+  `io.modelcontextprotocol/tasks` extension), as Python FastMCP's
+  `fastmcp-tasks` serves them in memory: `tasks.New` with `Tool` and a
+  `Mode` of `Forbidden`, `Optional`, or `Required` runs a tool's calls as
+  tasks, served with `tasks/get`, `tasks/update`, and `tasks/cancel`.
+  What the tool asks with `Elicit` or `NeedInput` becomes the task's input
+  requests, and `Progress` its status message. `TTL`, `Concurrency`, and
+  `PollInterval` default to Python's 15 minutes, 10, and 5 seconds, and
+  `MaxTasks` and `MaxTasksPerCaller`, which Python lacks, refuse a task
+  past 1000 on the server or 100 for one caller. A missing or hidden
+  tool, and bad arguments, get the call's own error at once. A mounted
+  server's tools run as tasks of the parent's extension, by the mounted
+  server's modes. A provider that implements `tasks.Forbidder` forbids
+  tasks for its tools, which then run at once; `ProxyProvider` forbids
+  them for every proxied tool, as Python's proxy does. tools/list marks each tool
+  that runs as a task with `execution.taskSupport`, as Python does. `Server.Shutdown` cancels
+  running tasks and waits for them.
+- `Mounted(ctx)` reports whether a request is one a parent server passed
+  on to a mounted one, `RequestSink.StateTTL` sets how long the request
+  state of a detached handler's input round lasts, and `Server.Logger`
+  returns the logger `WithLogger` sets. `ToolProvider(ctx, name)` returns
+  the provider that serves a tool, through namespaces, renames, and
+  mounted servers, and the provider's own name for the tool.
+  `Server.MountedTool` returns the mounted server that serves a tool, and
+  `Server.Extension` an extension by identifier. An extension that
+  implements `ToolAdvertiser` adds fields to the tools a client lists. A
+  provider that wraps another implements `ToolOwner` so that
+  `ToolProvider` looks through it, and `CheckToolCallHeaders` checks a
+  call's Mcp-Param headers before an extension answers it. A task whose tool panics is logged
+  with its stack, as a call in the foreground is.
 - Client event subscriptions (the `io.modelcontextprotocol/events`
   extension), opted into with `WithEventsExtension` as in Python FastMCP:
   `SubscribeEvents` returns an `EventSubscription` whose `Events` channel

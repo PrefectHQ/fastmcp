@@ -133,15 +133,17 @@ func (s *Server) checkOwnHeaders(ctx context.Context, req *mcp.CallToolRequest) 
 // without calling next never reaches the routing, so dispatch checks the
 // headers itself afterward (see checkUnroutedCall).
 type sentCall struct {
+	// server is the server the client sent the call to.
+	server *Server
 	req    *mcp.CallToolRequest
 	routed atomic.Bool
 }
 
 type sentKey struct{}
 
-// withSentCall returns ctx carrying a copy of req, when req is a
-// tools/call.
-func withSentCall(ctx context.Context, req mcp.Request) context.Context {
+// withSentCall returns ctx carrying a copy of req, which the client sent
+// s, when req is a tools/call.
+func withSentCall(ctx context.Context, s *Server, req mcp.Request) context.Context {
 	call, ok := req.(*mcp.CallToolRequest)
 	if !ok || call.Params == nil {
 		return ctx
@@ -155,7 +157,7 @@ func withSentCall(ctx context.Context, req mcp.Request) context.Context {
 		extra.Header = call.Extra.Header.Clone()
 		sent.Extra = &extra
 	}
-	return context.WithValue(ctx, sentKey{}, &sentCall{req: &sent})
+	return context.WithValue(ctx, sentKey{}, &sentCall{server: s, req: &sent})
 }
 
 // markRouted records that the call in ctx reached the routing, which
@@ -190,13 +192,41 @@ func (s *Server) checkUnroutedCall(ctx context.Context) error {
 	if !ok || sent.routed.Load() {
 		return nil
 	}
-	req := sent.req
-	name := req.Params.Name
-	if s.hidden(ctx, "tool", name) {
+	return s.checkSentCall(ctx, sent.req)
+}
+
+// CheckToolCallHeaders checks the Mcp-Param-* headers of the tools/call in
+// ctx, as the client sent it, against the tool the call reaches, as the
+// server checks them before the tool runs: a mismatch is a HeaderMismatch
+// (-32020) *jsonrpc.Error, which the server answers with HTTP status 400.
+// A tool the caller may not see is not checked, so the answer does not
+// show that it exists, and a context that holds no tools/call has nothing
+// to check. An extension that answers a call in place of the tool, as the
+// tasks extension does when it creates a task, checks first, so that a
+// call the server refuses leaves nothing behind.
+func CheckToolCallHeaders(ctx context.Context) error {
+	sent, ok := ctx.Value(sentKey{}).(*sentCall)
+	if !ok {
 		return nil
 	}
-	tool := s.reachedTool(ctx, req.Session, req.Extra, name)
-	if disabledItem(ctx, s, tool) || s.middlewareDenies(ctx, tool) {
+	return sent.server.checkSentCall(ctx, sent.req)
+}
+
+// checkSentCall checks the headers of req, a tools/call the client sent
+// s, against the tool it reaches, when the caller may see it.
+func (s *Server) checkSentCall(ctx context.Context, req *mcp.CallToolRequest) error {
+	name := req.Params.Name
+	// The call reaches the tool that the routing screens it to: none for
+	// a tool the caller may not see, or the twin that stands in for a
+	// disabled one.
+	twin, tool, refused := s.screenTool(ctx, req.Session, req.Extra, name)
+	if refused {
+		return nil
+	}
+	if twin == nil {
+		tool = s.reachedTool(ctx, req.Session, req.Extra, name)
+	}
+	if s.middlewareDenies(ctx, tool) {
 		return nil
 	}
 	s.mu.Lock()

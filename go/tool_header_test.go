@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	fastmcp "github.com/prefectlabs/fastmcp-go"
 )
 
@@ -65,5 +67,33 @@ func TestMCPHeaderTagMakesTheServerCheckTheParamHeader(t *testing.T) {
 				t.Fatalf("status %d, want %d: %s", got, c.want, body)
 			}
 		})
+	}
+}
+
+// headerChecker is middleware that refuses a tools/call whose headers
+// CheckToolCallHeaders refuses, before the layers after it run.
+type headerChecker struct{ fastmcp.BaseMiddleware }
+
+func (headerChecker) OnCallTool(ctx context.Context, req *mcp.CallToolRequest, next fastmcp.CallNext[*mcp.CallToolRequest, mcp.Result]) (mcp.Result, error) {
+	if err := fastmcp.CheckToolCallHeaders(ctx); err != nil {
+		return nil, err
+	}
+	return next(ctx, req)
+}
+
+func TestCheckToolCallHeadersSkipsAToolThatAuthMiddlewareDenies(t *testing.T) {
+	t.Parallel()
+	answers := map[string]string{}
+	for name, region := range map[string]string{"mismatched": "eu-west1", "matching": "us-west1"} {
+		s := fastmcp.New("web", withTestStateKey(), fastmcp.WithMiddleware(headerChecker{}, fastmcp.NewAuthMiddleware(fastmcp.RequireScopes("admin"))))
+		fastmcp.AddTool(s, "deploy", func(context.Context, regionArgs) (string, error) { return "ok", nil })
+		web := httptest.NewServer(s.Handler())
+		t.Cleanup(web.Close)
+		status, body := callWithHeaders(t, web.URL, http.Header{"Mcp-Param-Region": {region}})
+		answers[name] = http.StatusText(status) + " " + body
+	}
+
+	if answers["mismatched"] != answers["matching"] || !strings.Contains(answers["mismatched"], "Authorization failed") {
+		t.Fatalf("%q", answers)
 	}
 }

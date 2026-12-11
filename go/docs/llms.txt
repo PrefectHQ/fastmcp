@@ -2,7 +2,7 @@
 
 > FastMCP for Go builds Model Context Protocol (MCP) servers and clients in Go, on the official MCP Go SDK. It speaks MCP protocol version 2026-07-28 only.
 
-These pages ship in the module's `docs/` directory, so they match the version a project builds with. The API reference is `go doc github.com/prefectlabs/fastmcp-go` and its subpackages `client`, `skills`, `fastmcptest`, `auth`, `auth/authtest`, `auth/ssrf`, `events`, and `store` with its own subpackages, and of the separate modules `github.com/prefectlabs/fastmcp-go/oauth`, with its subpackage `oauth/providers`, and `github.com/prefectlabs/fastmcp-go/otel`.
+These pages ship in the module's `docs/` directory, so they match the version a project builds with. The API reference is `go doc github.com/prefectlabs/fastmcp-go` and its subpackages `client`, `skills`, `fastmcptest`, `auth`, `auth/authtest`, `auth/ssrf`, `events`, `tasks`, and `store` with its own subpackages, and of the separate modules `github.com/prefectlabs/fastmcp-go/oauth`, with its subpackage `oauth/providers`, and `github.com/prefectlabs/fastmcp-go/otel`.
 
 ## Servers
 
@@ -27,6 +27,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Extending](extending.md): Add protocol extensions with their own methods and lifespan, serve components from providers, mount other servers, and run handlers after the request has ended.
 - [Proxy](proxy.md): Serve another MCP server's tools, resources, and prompts through this one, reached by URL, as a program on stdio, or over any transport, with its progress, logs, and requests for input passed through.
 - [Events](events.md): Offer event types that clients subscribe to, and deliver each event by poll, by push over an open stream, or by webhook, from your code, an upstream reader, or a background source.
+- [Background tasks](tasks.md): Run long tool calls as background tasks that a client polls, answers input for, and cancels, with the tasks extension that Python FastMCP's fastmcp-tasks serves.
 - [Storage](storage.md): Keep server-side state, such as OAuth registrations and tokens, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP uses.
 
 ## Clients and testing

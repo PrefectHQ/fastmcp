@@ -239,7 +239,14 @@ before the namespace. `AddProvider` takes the same options, and the
 server checks a provider tool's arguments and `Mcp-Param-*` headers as it
 checks its own. A component added under a taken name replaces the earlier
 one and logs a warning; `fastmcp.WithOnDuplicate(fastmcp.DuplicateError)`
-panics instead, as Python's `on_duplicate="error"` raises. Read
+panics instead, as Python's `on_duplicate="error"` raises.
+`fastmcp.Mounted(ctx)` reports whether a request reached a mounted
+server through its parent, and `fastmcp.ToolProvider(ctx, name)`
+returns the provider that serves a tool and its own name for it;
+`s.MountedTool` and `s.Extension(id)` reach a mounted server's
+extensions, and a `fastmcp.ToolAdvertiser` extension adds fields to
+listed tools. A provider that wraps another implements
+`fastmcp.ToolOwner` so `ToolProvider` sees through it. Read
 `docs/extending.md` and `docs/running.md`.
 
 ## Proxy
@@ -274,6 +281,29 @@ auth provider. A custom method that holds its request open selects on
 `fastmcp.Stopping(ctx)`, and one that names what it acts on calls
 `fastmcp.CheckRequestHeaders`. Read `docs/events.md` and
 `docs/extending.md`.
+
+## Background tasks
+
+The `tasks` package runs tool calls as background tasks under the
+`io.modelcontextprotocol/tasks` extension, as Python FastMCP's
+`fastmcp-tasks` does. Register `fastmcp.WithExtension(tasks.New(
+tasks.Tool("report", tasks.Optional)))`; the mode is `tasks.Forbidden`,
+`Optional` (a task when the client declares the extension), or `Required`
+(error -32021 when it does not). The tool's code does not change:
+`fastmcp.Elicit` and `NeedInput` become the task's input requests,
+answered with `tasks/update`, and `fastmcp.Progress` becomes its status
+message. A tool error completes the task with `isError`; a `*jsonrpc.Error`
+fails it. `tasks.TTL`, `Concurrency`, and the tool option `PollInterval`
+default to 15 minutes, 10, and 5 seconds; `MaxTasks` (1000) and
+`MaxTasksPerCaller` (100) refuse more with error -32000. A missing or
+hidden tool, or bad arguments, get the call's error at once. A tool
+whose provider implements `tasks.Forbidder`, as `ProxyProvider` does,
+runs at once. tools/list shows `execution.taskSupport` for Optional and
+Required tools. A mounted
+server's `tasks.Tool` modes apply under its own tool names, and the
+parent's extension holds those tasks. Call `Server.Start` (or `Run`)
+before serving tasks; `Shutdown` cancels them and waits. Tasks live in
+memory, so one process serves them. Read `docs/tasks.md`.
 
 ## Storage
 

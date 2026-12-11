@@ -46,4 +46,12 @@ npx --yes "$suite" server --url "$url" --requirements 2026-07-28 --expected-fail
 for scenario in sep-2640-skills-directory sep-2640-skills-enumeration sep-2640-skills-manifest http-custom-header-server-validation; do
 	npx --yes "$suite" server --url "$url" --scenario "$scenario" --expected-failures "$expected" || status=1
 done
+# The tasks extension's scenarios are not in --requirements either. Each
+# one is named so it is scored, against expected failures of its own.
+# The suite skips every check of tasks-status-notifications for now; it
+# is named so that it counts once the suite checks it.
+tasks_expected=$(dirname "$expected")/tasks-expected-failures.yml
+for scenario in tasks-capability-negotiation tasks-lifecycle tasks-wire-fields tasks-request-state-removal tasks-mrtr-input tasks-request-headers tasks-dispatch-and-envelope tasks-required-task-error tasks-mrtr-composition tasks-status-notifications; do
+	npx --yes "$suite" server --url "$url" --scenario "$scenario" --expected-failures "$tasks_expected" || status=1
+done
 exit "$status"

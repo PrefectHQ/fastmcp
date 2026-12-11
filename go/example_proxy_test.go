@@ -366,3 +366,13 @@ func ExampleProxyProvider_Stop() {
 	fmt.Println(weatherProvider().Stop(context.Background()))
 	// Output: <nil>
 }
+
+func ExampleProxyProvider_ForbidsTasks() {
+	backend := fastmcp.New("weather")
+	p := fastmcp.NewProxyProvider(fastmcp.ProxyTransport(backend.InMemory()))
+
+	// The tasks extension asks a provider whether it forbids tasks for a
+	// tool; a proxy forbids them for every tool.
+	fmt.Println(p.ForbidsTasks(context.Background(), "forecast"))
+	// Output: true
+}
