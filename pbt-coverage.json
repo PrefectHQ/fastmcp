@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-11T12:37:34+00:00",
- "source_commit": "b141a8d256f62dd42b6b5a2944dfed362f9fec5a",
+ "generated_at": "2026-12-11T20:45:52+00:00",
+ "source_commit": "16d5683426c4f3fbe507a64385eac05a27f37ed8",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -2840,9 +2840,9 @@
    "module": "fastmcp.server.http",
    "path": "fastmcp_slim/fastmcp/server/http.py",
    "public": false,
-   "statements": 250,
+   "statements": 257,
    "hit": 0,
-   "functions": 36,
+   "functions": 37,
    "functions_hit": 0,
    "symbols": [],
    "tests": 0,
