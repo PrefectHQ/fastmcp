@@ -1,8 +1,9 @@
 import inspect
 import json
+import logging
 import time
 from typing import Any, cast
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import mcp_types
@@ -675,6 +676,29 @@ class TestResourceTemplates:
         async with Client(proxy_server) as proxy_client:
             proxy_result = await proxy_client.list_resource_templates()
         assert proxy_result == result
+
+    async def test_template_that_could_never_match_is_not_listed(self, caplog):
+        """A backend may advertise a template the proxy cannot match. Listing it
+        would only offer clients a template that fails on every read."""
+        upstream = MagicMock(spec=Client)
+        upstream.__aenter__ = AsyncMock(return_value=upstream)
+        upstream.__aexit__ = AsyncMock(return_value=False)
+        upstream.list_resource_templates.return_value = [
+            mcp_types.ResourceTemplate(
+                name="broken", uri_template="data://user/{user_id}/{user_id}"
+            ),
+            mcp_types.ResourceTemplate(
+                name="get_user", uri_template="data://user/{user_id}"
+            ),
+        ]
+        provider = ProxyProvider(lambda: upstream)
+
+        with caplog.at_level(logging.WARNING, logger="fastmcp.server.providers.proxy"):
+            templates = await provider._list_resource_templates()
+
+        assert [t.name for t in templates] == ["get_user"]
+        assert "Skipping resource template" in caplog.text
+        assert "data://user/{user_id}/{user_id}" in caplog.text
 
     @pytest.mark.parametrize("id", [1, 2, 3])
     async def test_read_resource_template(self, proxy_server: FastMCPProxy, id: int):

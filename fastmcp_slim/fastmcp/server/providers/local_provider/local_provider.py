@@ -29,7 +29,7 @@ from typing import Literal, TypeVar
 
 from fastmcp.prompts.base import Prompt
 from fastmcp.resources.base import Resource
-from fastmcp.resources.template import ResourceTemplate
+from fastmcp.resources.template import ResourceTemplate, _require_matchable_template
 from fastmcp.server.providers.base import Provider
 from fastmcp.server.providers.local_provider.decorators import (
     PromptDecoratorMixin,
@@ -184,6 +184,11 @@ class LocalProvider(
         Returns:
             The component that was added (or existing if on_duplicate="ignore").
         """
+        # A template built without a factory, as `add_template` accepts, has
+        # not been checked for a parameter it captures more than once.
+        if isinstance(component, ResourceTemplate):
+            _require_matchable_template(component.uri_template)
+
         existing = self._components.get(component.key)
         if existing:
             if self._on_duplicate == "error":

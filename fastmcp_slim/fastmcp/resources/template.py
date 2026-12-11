@@ -261,6 +261,18 @@ def _repeated_template_params(uri_template: str) -> list[str]:
     )
 
 
+def _require_matchable_template(uri_template: str) -> None:
+    """Refuse a template that captures a parameter twice; it never matches a URI."""
+    if build_regex(uri_template) is None:
+        names = " and ".join(
+            f"'{name}'" for name in _repeated_template_params(uri_template)
+        )
+        raise ValueError(
+            f"URI template captures a parameter more than once ({names}), "
+            "so it would never match a URI. Use distinct parameter names."
+        )
+
+
 def match_uri_template(
     uri: str,
     uri_template: str,
@@ -636,6 +648,7 @@ class ResourceTemplate(FastMCPComponent):
         """Creates a FastMCP ResourceTemplate from a raw MCP ResourceTemplate object."""
         # Note: This creates a simple ResourceTemplate instance. For function-based templates,
         # the original function is lost, which is expected for remote templates.
+        _require_matchable_template(mcp_template.uri_template)
         return cls(
             uri_template=mcp_template.uri_template,
             name=mcp_template.name,
@@ -828,19 +841,9 @@ class FunctionResourceTemplate(ResourceTemplate):
                 )
             seen[normalized] = raw_name
 
-        # A parameter captured more than once compiles to a duplicate regex
-        # group, so `build_regex` cannot build a pattern and every read misses
-        # the template: the server would advertise a template it can never
-        # match. The collision check above cannot see this: it compares
-        # distinct raw names and normalizes only hyphens.
-        if build_regex(uri_template) is None:
-            names = " and ".join(
-                f"'{name}'" for name in _repeated_template_params(uri_template)
-            )
-            raise ValueError(
-                f"URI template captures a parameter more than once ({names}), "
-                "so it would never match a URI. Use distinct parameter names."
-            )
+        # The collision check above compares distinct names and normalizes
+        # only hyphens, so it misses `{tenant}/{tenant}` and `{a.b}`/`{a_b}`.
+        _require_matchable_template(uri_template)
 
         path_params = {p.replace("-", "_") for p in raw_path_params}
         query_params = {p.replace("-", "_") for p in raw_query_params}

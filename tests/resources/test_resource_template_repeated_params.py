@@ -4,6 +4,7 @@ import itertools
 import re
 
 import pytest
+from mcp_types import ResourceTemplate as SDKResourceTemplate
 
 from fastmcp import FastMCP
 from fastmcp.resources import ResourceTemplate
@@ -87,3 +88,31 @@ class TestRepeatedParameter:
             uri_template = f"test://{left}{right}"
             refused = _is_refused_as_repeated(uri_template)
             assert refused == (build_regex(uri_template) is None), uri_template
+
+
+class TestTemplatesNotBuiltFromAFunction:
+    """Templates a server receives rather than registers are refused the same way."""
+
+    def test_building_from_an_mcp_template_is_refused(self):
+        with pytest.raises(
+            ValueError, match=r"captures a parameter more than once \('tenant'\)"
+        ):
+            ResourceTemplate.from_mcp_template(
+                SDKResourceTemplate(
+                    name="remote", uri_template="test://{tenant}/{tenant}"
+                )
+            )
+
+    def test_a_name_shared_by_path_and_query_is_still_accepted(self):
+        template = ResourceTemplate.from_mcp_template(
+            SDKResourceTemplate(name="remote", uri_template="test://{tenant}{?tenant}")
+        )
+        assert template.matches("test://acme") == {"tenant": "acme"}
+
+    def test_adding_a_template_built_by_hand_is_refused(self):
+        """`add_template` is how a template built without a factory is registered."""
+        template = ResourceTemplate(
+            uri_template="test://{tenant}/{tenant}", name="hand_built", parameters={}
+        )
+        with pytest.raises(ValueError, match="captures a parameter more than once"):
+            FastMCP().add_template(template)
