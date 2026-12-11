@@ -120,6 +120,8 @@ test "tools list carries derived schemas" {
     const listed = (try f.harness.client.listTools(a, null)).result;
     const tools = listed.get("tools").?.array.items;
     try testing.expectEqual(@as(usize, 5), tools.len);
+    // a list may depend on who asks: shared caching is opt-in.
+    try testing.expectEqualStrings("private", listed.get("cacheScope").?.string);
 
     const add = tools[0].object;
     try testing.expectEqualStrings("add", add.get("name").?.string);

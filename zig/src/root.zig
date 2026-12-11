@@ -323,7 +323,8 @@ pub const RunOptions = struct {
 ///   and other errors are JSON-RPC errors, as for resources. `.{}` only
 ///   advertises.
 /// - `.cache_ttl_ms`, `.cache_scope`: caching hints on the lists, which
-///   never change at run time (default: `0`, `.public`).
+///   never change at run time (default: `0`, `.private`, as python FastMCP:
+///   a list may depend on who asks, so a shared cache is opt-in).
 pub fn Server(comptime App: type, comptime spec: anytype) type {
     const Spec = @TypeOf(spec);
     const tools = if (@hasField(Spec, "tools")) spec.tools else .{};
@@ -333,7 +334,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
     const resource_names = @typeInfo(@TypeOf(resources)).@"struct".field_names;
     const prompt_names = @typeInfo(@TypeOf(prompts)).@"struct".field_names;
     const cache_ttl_ms: u64 = if (@hasField(Spec, "cache_ttl_ms")) spec.cache_ttl_ms else 0;
-    const cache_scope: schema.CacheScope = if (@hasField(Spec, "cache_scope")) spec.cache_scope else .public;
+    const cache_scope: schema.CacheScope = if (@hasField(Spec, "cache_scope")) spec.cache_scope else .private;
 
     const tool_list = comptime blk: {
         var list: [tool_names.len]schema.Tool = undefined;
