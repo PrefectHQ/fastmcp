@@ -19,6 +19,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own axum application.
 - [Server Cards](server-cards.md): Publish a JSON document at `<endpoint>/server-card` that tells a client or registry where the server is and which protocol versions it speaks, before any connection.
 - [Authentication](auth.md): Require a bearer token on every HTTP request, verify it as a JWT, by introspection, or against several sources, and serve the metadata that tells clients where to get one.
+- [Authorization server](authorization-server.md): Issue tokens from the MCP server itself, with the OAuth 2.1 endpoints the MCP authorization spec names, over storage you provide or in memory.
 
 ## Clients and testing
 

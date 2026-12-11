@@ -45,7 +45,6 @@ futures = "0.3.34"
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 sha2 = "0.11.3"
-url = "2"
 base64 = "0.23.1"
 yaml_serde = "0.10.7"
 regex = { version = "1.13.2", default-features = false, features = ["std"] }
@@ -69,6 +68,15 @@ oauth2 = { version = "5.0.0", default-features = false }
 hkdf = "0.13.0"
 pbkdf2 = "0.13.0"
 hmac = "0.13.0"
+# The authorization server parses URLs with the same crate pydantic's AnyUrl
+# uses, so it normalizes a redirect URI exactly as Python FastMCP does.
+url = "2.5.9"
+percent-encoding = "2.3.2"
+subtle = "2.6.1"
+httpdate = "1.0.3"
+# The registrable domain of a client ID metadata document's host, which
+# caps how many of its fetches run at once.
+psl = "2.1.276"
 # The fake identity provider's RSA keys.  jsonwebtoken already builds it.
 aws-lc-rs = "1.19.0"
 

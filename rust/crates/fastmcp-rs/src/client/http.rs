@@ -9,7 +9,7 @@ use rmcp::transport::{
     StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
 };
 
-use super::{ClientBuilder, ClientError, ConnectOptions, ConnectTarget, Connection, connect_error};
+use super::{ClientBuilder, ClientError, ConnectOptions, ConnectTarget, Connection};
 
 /// The headers the protocol and the transport own: `Accept`, `Content-Type`,
 /// `Last-Event-Id`, and every name that starts with `Mcp-`.  A setting that
@@ -208,7 +208,7 @@ fn same_origin_client() -> Result<reqwest::Client, ClientError> {
         }
     });
     let client = reqwest::Client::builder().redirect(policy).build();
-    client.map_err(connect_error)
+    client.map_err(super::connect_error)
 }
 
 fn is_http_url(target: &str) -> bool {

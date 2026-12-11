@@ -1,4 +1,14 @@
 [files]
-# Python FastMCP's verdicts, written by interop/jwt_vectors.py and
-# interop/ip_vectors.py: base64url tokens and IPv6 addresses, not prose.
-extend-exclude = ["crates/fastmcp-rs-auth/tests/golden/"]
+# Python FastMCP's verdicts, written by interop/jwt_vectors.py,
+# interop/ip_vectors.py, and interop/oauth_vectors.py: base64url tokens,
+# keys, and IPv6 addresses, not prose.
+extend-exclude = [
+    "crates/fastmcp-rs-auth/tests/golden/",
+    "crates/fastmcp-rs-oauth/tests/golden/",
+]
+
+[default.extend-words]
+# Apple's itms-services URL scheme, in Python's urllib.parse.uses_netloc.
+itms = "itms"
+# Part of a base64url key coordinate in fastmcp-rs-oauth's JWK tests.
+Stik = "Stik"

@@ -16,6 +16,7 @@ use self::servers::{TlsServer, connect_proxy, response, silent_listener, tls_ser
 use super::{Fetcher, Hooks};
 use crate::ssrf::Error;
 
+mod gate;
 mod servers;
 
 /// A lookup hook that answers every host with `addrs`.
