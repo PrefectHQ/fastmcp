@@ -226,6 +226,7 @@ fn checkElicitSchema(comptime T: type) void {
 pub const ToolOptions = struct {
     /// Defaults to the method name.
     name: ?[]const u8 = null,
+    /// Defaults to the name in title case (`search_notes` → `Search Notes`).
     title: ?[]const u8 = null,
     description: ?[]const u8 = null,
     annotations: ?schema.ToolAnnotations = null,
@@ -345,7 +346,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             const R = sig.Result;
             tool.* = .{
                 .name = options.name orelse method,
-                .title = options.title,
+                .title = options.title orelse defaultTitle(options.name orelse method),
                 .description = options.description,
                 .inputSchema = .{ .raw = schema_gen.of(sig.Args) },
                 .outputSchema = if (structured(R)) .{ .raw = outputSchema(R) } else null,
@@ -990,6 +991,33 @@ fn coerce(comptime T: type, comptime value: anytype) T {
         else => {},
     }
     return value;
+}
+
+/// A display title from a tool's name, as python FastMCP derives one
+/// (`name.replace("_", " ").replace("-", " ").title()`): some clients drop a
+/// tool with no title instead of falling back to its name.
+fn defaultTitle(comptime name: []const u8) []const u8 {
+    return comptime blk: {
+        var out: [name.len]u8 = undefined;
+        var after_letter = false;
+        for (name, &out) |c, *o| {
+            const ch = if (c == '_' or c == '-') ' ' else c;
+            o.* = if (std.ascii.isAlphabetic(ch))
+                (if (after_letter) std.ascii.toLower(ch) else std.ascii.toUpper(ch))
+            else
+                ch;
+            after_letter = std.ascii.isAlphabetic(ch);
+        }
+        const final = out;
+        break :blk &final;
+    };
+}
+
+test defaultTitle {
+    try std.testing.expectEqualStrings("Add", defaultTitle("add"));
+    try std.testing.expectEqualStrings("Search Notes", defaultTitle("search_notes"));
+    try std.testing.expectEqualStrings("Get Http Status", defaultTitle("get-HTTP_status"));
+    try std.testing.expectEqualStrings("V2Sync", defaultTitle("v2sync"));
 }
 
 fn isString(comptime T: type) bool {

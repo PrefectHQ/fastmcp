@@ -127,6 +127,7 @@ test "tools list carries derived schemas" {
 
     const add = tools[0].object;
     try testing.expectEqualStrings("add", add.get("name").?.string);
+    try testing.expectEqualStrings("Add", add.get("title").?.string);
     const add_input = add.get("inputSchema").?.object;
     try testing.expectEqual(@as(usize, 2), add_input.get("required").?.array.items.len);
     const add_output = add.get("outputSchema").?.object;
