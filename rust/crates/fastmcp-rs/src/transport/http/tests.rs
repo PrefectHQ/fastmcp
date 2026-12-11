@@ -592,6 +592,27 @@ async fn serve_http_logs_the_address_it_listens_on() {
     );
 }
 
+/// Raises the signal at this test process.  `stop_signal` has installed its
+/// handlers by then, so the process is not terminated.
+#[cfg(unix)]
+#[rstest]
+#[case::interrupt("INT")]
+#[case::terminate("TERM")]
+#[tokio::test]
+async fn stop_signal_resolves_when_the_process_is_signaled(#[case] signal: &str) {
+    let stopped = super::stop_signal().unwrap();
+
+    let sent = std::process::Command::new("kill")
+        .args(["-s", signal, &std::process::id().to_string()])
+        .status()
+        .unwrap();
+
+    assert!(sent.success());
+    tokio::time::timeout(std::time::Duration::from_secs(10), stopped)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn run_http_fails_when_the_port_is_taken() {
     let held = listener().await;

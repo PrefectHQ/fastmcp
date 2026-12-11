@@ -21,6 +21,18 @@ pub trait ContextSink: Send + Sync + 'static {
         std::future::ready(())
     }
 
+    /// A log message from a [named logger](crate::Context::logger).  The
+    /// default drops the name and calls [`log`](Self::log).
+    fn log_named(
+        &self,
+        logger: &str,
+        level: LogLevel,
+        data: Value,
+    ) -> impl Future<Output = ()> + Send {
+        let _ = logger;
+        self.log(level, data)
+    }
+
     /// Progress the handler reported: `progress` out of `total`, when the
     /// total is known, with an optional message.
     fn progress(
@@ -38,7 +50,12 @@ impl ContextSink for () {}
 
 /// The object-safe form of [`ContextSink`] that a context stores.
 pub(super) trait DynSink: Send + Sync {
-    fn log(&self, level: LogLevel, data: Value) -> BoxFuture<'_, ()>;
+    fn log<'a>(
+        &'a self,
+        level: LogLevel,
+        logger: Option<&'a str>,
+        data: Value,
+    ) -> BoxFuture<'a, ()>;
     fn progress(
         &self,
         progress: f64,
@@ -48,8 +65,16 @@ pub(super) trait DynSink: Send + Sync {
 }
 
 impl<S: ContextSink> DynSink for S {
-    fn log(&self, level: LogLevel, data: Value) -> BoxFuture<'_, ()> {
-        ContextSink::log(self, level, data).boxed()
+    fn log<'a>(
+        &'a self,
+        level: LogLevel,
+        logger: Option<&'a str>,
+        data: Value,
+    ) -> BoxFuture<'a, ()> {
+        match logger {
+            Some(logger) => ContextSink::log_named(self, logger, level, data).boxed(),
+            None => ContextSink::log(self, level, data).boxed(),
+        }
     }
 
     fn progress(

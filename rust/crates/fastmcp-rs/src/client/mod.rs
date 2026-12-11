@@ -464,7 +464,8 @@ impl Client {
 
 impl ConnectTarget for &FastMCP {
     async fn connect(self, options: ConnectOptions) -> Result<Connection, ClientError> {
-        let frozen = self.freeze(false).map_err(connect_error)?;
+        let mut frozen = self.freeze(false).map_err(connect_error)?;
+        frozen.transport = Some(crate::context::TransportKind::Memory);
         let (client, server) = tokio::io::duplex(64 * 1024);
         let server = tokio::spawn(async move { frozen.serve(server).await });
         let mut connection = Connection::over(client, options).await?;

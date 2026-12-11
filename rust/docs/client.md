@@ -589,7 +589,10 @@ async fn main() {
 
     client.call_tool("export_notes", json!({})).await.unwrap();
 
-    assert_eq!(log_rx.recv().await, Some(json!("exporting")));
+    assert_eq!(
+        log_rx.recv().await,
+        Some(json!({ "msg": "exporting", "extra": null }))
+    );
     assert_eq!(progress_rx.recv().await, Some((1.0, Some(1.0))));
     client.close().await.unwrap();
 }

@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{AccessToken, Context, Source};
+use super::{
+    AccessToken, Context, Source, TransportKind,
+    redact::{REDACTED, is_credential_header},
+};
 use crate::protocol;
 
 /// What a detached [`Context`] knows about the request it was made from:
@@ -12,7 +15,10 @@ use crate::protocol;
 ///
 /// The snapshot carries every header, credentials included, and the
 /// access token, because a detached handler must see what a live one sees.
-/// Store it as carefully as a token.
+/// Store it as carefully as a token.  Its `Debug` output replaces every
+/// header whose name contains `auth`, `cookie`, `token`, `secret`,
+/// `password`, `session`, `credential`, `api-key`, or `apikey`, and the
+/// token; serializing it keeps them.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
@@ -29,20 +35,26 @@ pub struct RequestSnapshot {
     pub http_headers: Option<Vec<(String, String)>>,
     /// The access token the request was authenticated with.
     pub access_token: Option<AccessToken>,
+    /// How the request's client connected, when the server knew.
+    #[serde(default)]
+    pub transport: Option<TransportKind>,
 }
 
-/// Headers whose values are credentials, which [`RequestSnapshot`]'s
-/// `Debug` output leaves out.
-const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie", "proxy-authorization"];
-
 // Written by hand so that credentials never reach a log: the access token
-// redacts itself, and the credential headers are redacted here.
+// redacts itself, and every header whose name says it carries a credential,
+// such as `x-api-key`, is redacted here.
 impl std::fmt::Debug for RequestSnapshot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let headers = self.http_headers.as_ref().map(|headers| {
             let redacted = headers.iter().map(|(name, value)| {
-                let credential = CREDENTIAL_HEADERS.contains(&&*name.to_ascii_lowercase());
-                (name, if credential { "<redacted>" } else { value })
+                (
+                    name,
+                    if is_credential_header(name) {
+                        REDACTED
+                    } else {
+                        value
+                    },
+                )
             });
             redacted.collect::<Vec<_>>()
         });
@@ -52,6 +64,7 @@ impl std::fmt::Debug for RequestSnapshot {
             .field("meta", &self.meta)
             .field("http_headers", &headers)
             .field("access_token", &self.access_token)
+            .field("transport", &self.transport)
             .finish()
     }
 }
@@ -67,6 +80,7 @@ impl Context {
                 meta: request.meta.clone(),
                 http_headers: self.header_pairs(),
                 access_token: self.access_token(),
+                transport: self.inner.transport,
             },
             Source::Detached { snapshot, .. } => RequestSnapshot::clone(snapshot),
         }

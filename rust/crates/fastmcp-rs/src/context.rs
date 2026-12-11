@@ -1,26 +1,32 @@
 //! The per-request [`Context`] that handlers receive.
 
 mod access_token;
+mod extract;
 #[cfg(feature = "http-server")]
 mod headers;
+mod inprocess;
 mod kind;
 mod logging;
+mod meta;
 mod progress;
+mod redact;
 mod sink;
 mod snapshot;
+mod transport;
+mod values;
 
 pub use access_token::AccessToken;
+pub use extract::FromContext;
 pub use kind::RequestKind;
-pub use logging::LogLevel;
+pub use logging::{LogLevel, Logger};
 pub use sink::ContextSink;
 pub use snapshot::RequestSnapshot;
+pub use transport::TransportKind;
 
 use std::{
-    any::{Any, TypeId},
     borrow::Cow,
-    collections::HashMap,
     fmt::Write,
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 
@@ -29,7 +35,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use self::sink::DynSink;
+use self::{sink::DynSink, values::Values};
 use crate::{
     Error,
     elicitation::{Round, state::Codec},
@@ -66,16 +72,21 @@ struct Inner {
     codec: Arc<Codec>,
     input_responses: Option<protocol::InputResponses>,
     request_state: Option<String>,
+    transport: Option<TransportKind>,
+    /// How many in-process calls deep this request is: 0 for a request
+    /// from a client.
+    depth: usize,
     /// Shared with the contexts made from this one for the same request, so
-    /// a value a middleware stores reaches the handler.
-    values: Arc<Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>>,
+    /// a value a middleware stores reaches the handler.  An in-process call
+    /// has a layer of its own over its caller's.
+    values: Arc<Values>,
     round: Mutex<Round>,
     /// The request's HTTP headers without credentials, filtered on the
     /// first call to [`Context::http_headers`].
     #[cfg(feature = "http-server")]
     http_headers: std::sync::OnceLock<Option<http::HeaderMap>>,
-    /// Every header of a detached request, built from its snapshot on the
-    /// first call to [`Context::all_http_headers`].
+    /// Every header of the request, with the credentials marked sensitive,
+    /// built on the first call to [`Context::all_http_headers`].
     #[cfg(feature = "http-server")]
     all_http_headers: std::sync::OnceLock<Option<http::HeaderMap>>,
 }
@@ -154,6 +165,8 @@ impl Context {
             shutdown: frozen.shutdown.clone(),
             codec: frozen.server.codec()?,
             values: Arc::default(),
+            transport: frozen.transport,
+            depth: 0,
         };
         Ok(Self::build(Source::Live(context), parts, request))
     }
@@ -183,6 +196,8 @@ impl Context {
             shutdown: CancellationToken::new(),
             codec: server.codec()?,
             values: Arc::default(),
+            transport: snapshot.transport,
+            depth: 0,
         };
         let method = Cow::Owned(snapshot.method.clone());
         let source = Source::Detached {
@@ -208,6 +223,8 @@ impl Context {
                 codec: parts.codec,
                 input_responses: request.input_responses,
                 request_state: request.request_state,
+                transport: parts.transport,
+                depth: parts.depth,
                 values: parts.values,
                 round: Mutex::default(),
                 #[cfg(feature = "http-server")]
@@ -222,12 +239,26 @@ impl Context {
     /// arguments, and input answers, with everything else from this one.
     /// Values stored with [`Context::insert`] are shared with it.
     pub(crate) fn for_call(&self, request: Incoming<'_>) -> Self {
+        let values = Arc::clone(&self.inner.values);
+        self.for_call_with(request, self.inner.depth, values)
+    }
+
+    /// A context for an in-process call `depth` calls deep, which stores
+    /// values in a layer of its own over this request's.
+    pub(crate) fn for_nested_call(&self, request: Incoming<'_>, depth: usize) -> Self {
+        let values = Arc::new(Values::over(&self.inner.values));
+        self.for_call_with(request, depth, values)
+    }
+
+    fn for_call_with(&self, request: Incoming<'_>, depth: usize, values: Arc<Values>) -> Self {
         let inner = &self.inner;
         let parts = Parts {
             server: inner.server.clone(),
             shutdown: inner.shutdown.clone(),
             codec: Arc::clone(&inner.codec),
-            values: Arc::clone(&inner.values),
+            values,
+            transport: inner.transport,
+            depth,
         };
         Self::build(inner.source.clone(), parts, request)
     }
@@ -298,22 +329,14 @@ impl Context {
     /// context can read it with [`Context::get`].  A second value of the
     /// same type replaces the first.
     pub fn insert<T: Send + Sync + 'static>(&self, value: T) {
-        let mut values = self
-            .inner
-            .values
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        values.insert(TypeId::of::<T>(), Box::new(value));
+        self.inner.values.insert(value);
     }
 
     /// A clone of the value of type `T` stored with [`Context::insert`].
+    /// An in-process call, such as [`Context::read_resource`], reads the
+    /// values its caller stored, and what it stores does not replace them.
     pub fn get<T: Clone + 'static>(&self) -> Option<T> {
-        let values = self
-            .inner
-            .values
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        values.get(&TypeId::of::<T>())?.downcast_ref::<T>().cloned()
+        self.inner.values.get()
     }
 
     /// A clone of the server's state value of type `T`, registered with
@@ -369,19 +392,20 @@ impl Context {
     /// an upstream server that trusts the same identity provider.
     #[cfg(feature = "http-server")]
     pub fn all_http_headers(&self) -> Option<&http::HeaderMap> {
-        match &self.inner.source {
-            Source::Live(request) => {
-                let parts = request.extensions.get::<http::request::Parts>();
-                parts.map(|parts| &parts.headers)
-            }
-            Source::Detached { snapshot, .. } => {
-                let headers = self.inner.all_http_headers.get_or_init(|| {
+        let headers = self
+            .inner
+            .all_http_headers
+            .get_or_init(|| match &self.inner.source {
+                Source::Live(request) => {
+                    let parts = request.extensions.get::<http::request::Parts>();
+                    parts.map(|parts| headers::marked(parts.headers.clone()))
+                }
+                Source::Detached { snapshot, .. } => {
                     let pairs = snapshot.http_headers.as_deref();
-                    pairs.map(headers::from_pairs)
-                });
-                headers.as_ref()
-            }
-        }
+                    pairs.map(|pairs| headers::marked(headers::from_pairs(pairs)))
+                }
+            });
+        headers.as_ref()
     }
 
     /// The live peer, or the sink of a detached context.
@@ -427,7 +451,11 @@ impl Context {
         self.inner.server.read().options.request_state_ttl
     }
 
-    pub(crate) fn mask_error_details(&self) -> bool {
+    /// Whether the server hides the text of unexpected errors from
+    /// clients, as [`FastMCP::mask_error_details`](crate::FastMCP::mask_error_details)
+    /// sets.  Code that writes errors somewhere a client can read, such as
+    /// a logging middleware, hides details exactly when the server does.
+    pub fn mask_error_details(&self) -> bool {
         self.inner.server.read().options.mask_error_details
     }
 
@@ -451,7 +479,9 @@ struct Parts {
     server: ServerHandle,
     shutdown: CancellationToken,
     codec: Arc<Codec>,
-    values: Arc<Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>>,
+    values: Arc<Values>,
+    transport: Option<TransportKind>,
+    depth: usize,
 }
 
 /// Where a context's log messages and progress go.

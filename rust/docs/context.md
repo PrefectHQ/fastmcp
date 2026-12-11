@@ -1,6 +1,6 @@
 ---
 title: Context
-description: Log to the client, report progress, read the request's ID, share values within a request, and notice when the client cancels.
+description: Log to the client, report progress, read the request's ID, _meta, and client, call the server's own components, share values within a request, and notice when the client cancels.
 ---
 
 A handler sometimes needs more than its arguments. A long import should
@@ -31,12 +31,19 @@ request.
 | `ctx.server()` | Returns the `ServerHandle` of the server answering the request. |
 | `ctx.access_token()` | Returns the access token the request was authenticated with, when the server authenticates requests. |
 | `ctx.snapshot()` | Captures the request, so that background work can restore it as a detached context. |
+| `ctx.log_extra(level, message, extra)`, `ctx.log_data(level, data)`, and `ctx.logger(name)` | Send a message with extra data, send any data as it is, and log under a name that the client sees as the notification's `logger`. |
+| `ctx.meta()`, `ctx.client_id()`, `ctx.client_extension(id)`, `ctx.client_supports_extension(id)` | Read the request's `_meta`, its `client_id` key, and the extensions the client declared. |
+| `ctx.transport()` | Returns how the client connected, as a `TransportKind`. |
+| `ctx.mask_error_details()` | Says whether the server hides the text of unexpected errors. |
+| `ctx.list_tools()`, `list_resources()`, `list_resource_templates()`, `list_prompts()`, `read_resource(uri)`, `get_prompt(name, arguments)` | Call the server's own components, as a client would. |
+| `ctx.extract::<T>()` | Makes a `T` that implements `FromContext` from the request. |
 
 ## Logging
 
 `ctx.info` and its siblings send a `notifications/message` notification to
-the client, with the message as its data. Each one is `async`, so `.await`
-it:
+the client. The data is `{"msg": <message>, "extra": null}`, the shape that
+Python FastMCP's `LogData` has, so a client written against Python reads
+`data["msg"]`. Each method is `async`, so `.await` it:
 
 ```rust
 use fastmcp::{Context, FastMCP, client::Client, tool, tools};
@@ -63,7 +70,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     client.call_tool("import_contacts", json!({ "source": "crm" })).await?;
 
-    assert_eq!(rx.recv().await, Some(json!("importing contacts from crm")));
+    assert_eq!(
+        rx.recv().await,
+        Some(json!({ "msg": "importing contacts from crm", "extra": null }))
+    );
     client.close().await?;
     Ok(())
 }
@@ -319,6 +329,148 @@ its handlers see cancellation too, but there the server sends each
 handler's result to its client and waits for every handler to finish, as
 [Running](running.md#shutting-down) describes.
 
+## Extra data and named loggers
+
+`ctx.log_extra(level, message, extra)` sends `{"msg": <message>, "extra":
+<extra>}`, where `extra` is any value that serializes to JSON, as Python
+FastMCP's `extra` argument does. `ctx.logger(name)` returns a logger whose
+messages carry `name` as the notification's `logger` field, as Python's
+`logger_name` does; it has the same `log`, `log_extra`, and `log_data`
+methods. `ctx.log_data(level, data)` sends `data` exactly as it is, with no
+`msg` and `extra` around it, for a client that expects another shape. A
+value that cannot be serialized to JSON is logged with `tracing` and sent
+as `null`.
+
+```rust
+use fastmcp::{Context, FastMCP, LogLevel, client::Client, tool, tools};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+/// Import contacts from another system.
+#[tool]
+async fn import_contacts(ctx: Context) -> String {
+    let logger = ctx.logger("importer");
+    logger
+        .log_extra(LogLevel::Info, "imported", json!({ "count": 3 }))
+        .await;
+    "done".to_owned()
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("contacts").tools(tools![import_contacts]);
+    let (tx, mut rx) = mpsc::unbounded_channel::<(Option<String>, Value)>();
+    let client = Client::builder()
+        .on_log(move |message| {
+            let _ = tx.send((message.logger, message.data));
+        })
+        .connect(&mcp)
+        .await?;
+
+    client.call_tool("import_contacts", json!({})).await?;
+
+    let (logger, data) = rx.recv().await.unwrap();
+    assert_eq!(logger.as_deref(), Some("importer"));
+    assert_eq!(data, json!({ "msg": "imported", "extra": { "count": 3 } }));
+    client.close().await?;
+    Ok(())
+}
+```
+
+A [detached](#background-work) context passes the name to its
+`ContextSink::log_named`, which by default drops the name and calls `log`.
+A sink receives the data as the client would.
+
+## What the client declared
+
+`ctx.meta()` is the request's `_meta`. `ctx.client_id()` reads its
+`client_id` key, as Python FastMCP's `client_id` does. It is a label the
+client chooses and not an identity: any client can send any value, so do
+not authorize on it. The OAuth client a token was issued to is
+`ctx.access_token()`'s `client_id`.
+
+`ctx.client_extension(id)` returns the settings the client declared for an
+MCP extension, such as `io.modelcontextprotocol/ui`, or `None` when it did
+not declare it, and `ctx.client_supports_extension(id)` returns a `bool`. A
+2026-07-28 client repeats its capabilities with each request, so both read
+this request's.
+
+`ctx.transport()` returns how the client connected: `TransportKind::Stdio`
+from `run_stdio`, `TransportKind::StreamableHttp` over HTTP, and
+`TransportKind::Memory` for a `Client` connected to the server value in the
+same process. Its `as_str()` gives the names Python FastMCP uses, and
+`"memory"`. It is `None` for a connection the server did not make, such as
+a byte stream a program passes to `serve_io`.
+
+## Calling the server's own components
+
+A handler can call the server it runs in, as a client would: `ctx.read_resource(uri)`
+and `ctx.get_prompt(name, arguments)` run a resource or prompt, and
+`ctx.list_tools()`, `list_resources()`, `list_resource_templates()`, and
+`list_prompts()` return the whole list, with no paging. Use them to build one
+resource from another:
+
+```rust
+use fastmcp::{
+    Context, FastMCP,
+    client::Client,
+    resources::{Params, Resource, ResourceError},
+};
+
+async fn names(_: Context, _: Params) -> String {
+    "ada, grace".to_owned()
+}
+
+async fn greeting(ctx: Context, _: Params) -> Result<String, ResourceError> {
+    let names = ctx.read_resource("contacts://names").await?;
+    Ok(format!("read {} item of names", names.contents.len()))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("contacts")
+        .resource(Resource::new("contacts://names", names)?)
+        .resource(Resource::new("contacts://greeting", greeting)?);
+    let client = Client::connect(&mcp).await?;
+
+    let read = client.read_resource("contacts://greeting").await?;
+
+    assert_eq!(read.contents.len(), 1);
+    client.close().await?;
+    Ok(())
+}
+```
+
+These calls run through the server's [middleware](middleware.md), as a
+request from a client does, and keep the request's caller, so a resource
+that answers by token sees the same token. They return a `RequestError`.
+When the server hides the text of unexpected errors
+(`mask_error_details`), an unexpected error from `read_resource` comes back as
+`Error reading resource '<uri>'`, and one from `get_prompt` as `Error
+rendering prompt '<name>'`, as Python FastMCP raises them; the lists use
+`Error listing tools` and its siblings. A protocol error or an error built with
+a message passes unchanged. A middleware or resource can also store values with
+`ctx.insert`: a call gets a layer of its own, so what it stores does not
+replace the caller's values, and it reads the caller's. A middleware that calls
+one of them from the hook of the same method calls itself: calls nest at most
+32 deep, and a resource that reads itself fails with an error at that depth.
+A resource or prompt that asks the client for input fails the call, because
+an in-process call has no client to ask. Once the server's lifespan has
+stopped (its last `Running` or connection ended, until it starts again), every
+call fails, including one from a detached context that outlived its request.
+A server that never started, or that an embedded `http_service` serves without
+`start`, is not stopped.
+
+## Making values from the request
+
+A type that implements `FromContext` can be made from the context by type,
+so that code shared by many handlers takes what it needs the way an axum
+handler takes extractors. `ctx.extract::<T>().await` makes one. Build what a handler authorizes
+on, such as a tenant, from the verified access token, not from `client_id`.
+`Context`, `State<T>`, and `AccessToken` implement it, and so does `Option<T>`, which
+is `None` when `T` cannot be made. The attribute macros do not fill in a
+`FromContext` parameter; take a `Context` and call `extract`.
+
 ## HTTP headers
 
 `ctx.http_headers()` returns the headers of the HTTP request that carried
@@ -402,6 +554,15 @@ async fn main() {
 }
 ```
 
-The snapshot holds every header and the access token, credentials
-included, because a detached handler must see what the live one saw. Store
-it as carefully as a token.
+The snapshot holds every header, the access token, and the transport,
+credentials included, because a detached handler must see what the live one
+saw. Store it as carefully as a token. Printing a snapshot with `{:?}`
+replaces the access token and every header whose name contains `auth`,
+`cookie`, `token`, `secret`, `password`, `session`, `credential`,
+`api-key`, `apikey`, `subscription-key`, `functions-key`, or `dpop`, with `_`
+read as `-`; so does printing an `AccessToken`, which also
+replaces any claim that holds the bearer token. `all_http_headers` marks
+those headers sensitive, and keeps any mark your application set, so printing
+its map shows `Sensitive`. The list of names is a deny-list: name a credential
+header differently and it prints, so mark it sensitive in your own layer. Serializing
+keeps every value, which is how a snapshot is stored.

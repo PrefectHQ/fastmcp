@@ -122,8 +122,14 @@ A `Context` parameter gives the handler its request:
 progress, and `ctx.http_headers()` returns the HTTP request's headers, minus
 credentials such as `authorization` and `cookie`, as a
 `fastmcp::http::HeaderMap`, or `None` over stdio and in memory;
-`ctx.all_http_headers()` keeps the credentials. Read
-`docs/context.md`.
+`ctx.all_http_headers()` keeps the credentials. `ctx.client_id()`,
+`ctx.client_extension(id)`, `ctx.transport()`, and `ctx.meta()` read what the
+client sent; `ctx.logger(name)`, `ctx.log_extra(level, msg, extra)`, and
+`ctx.log_data(level, data)` send named and structured logs (`ctx.log` sends
+Python's `{"msg", "extra"}` shape); `ctx.read_resource(uri).await`,
+`ctx.get_prompt(name, args).await`, and `ctx.list_tools().await` call the
+server's own components through its middleware; and `ctx.extract::<T>()`
+makes any `FromContext` type. Read `docs/context.md`.
 
 The macros find the library through the `fastmcp-rs` dependency in the
 package's `Cargo.toml`, under whatever name it has there. A package that

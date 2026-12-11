@@ -36,7 +36,9 @@ impl FastMCP {
     /// Returns [`Error::MissingState`] when a component needs state that was
     /// never registered, and [`Error::Serve`] when the connection fails.
     pub async fn run_stdio(&self) -> Result<(), Error> {
-        self.serve_io(tokio::io::stdin(), tokio::io::stdout()).await
+        let stdio = Some(crate::context::TransportKind::Stdio);
+        self.serve_as(stdio, tokio::io::stdin(), tokio::io::stdout())
+            .await
     }
 
     /// Serves this server over the transport that the `FASTMCP_*`

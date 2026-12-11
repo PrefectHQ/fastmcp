@@ -5,6 +5,7 @@
     reason = "2026-07-28 deprecates logging, which fastmcp still offers"
 )]
 
+use serde::Serialize;
 use serde_json::Value;
 
 use super::Output;
@@ -87,24 +88,115 @@ impl Context {
 
     /// Sends a log message to the client.
     ///
+    /// The message goes out as Python `FastMCP`'s `LogData` does:
+    /// `{"msg": <message>, "extra": null}`, so a client written against
+    /// Python reads `data["msg"]`.  [`Context::log_extra`] fills `extra`,
+    /// and [`Context::log_data`] sends any value as it is.
+    ///
     /// The client names the least severe level it wants in each request's
     /// `_meta`, and a client that names none receives no log messages, so
     /// a message below that level is dropped.  A message that cannot be sent
     /// is logged with `tracing` and does not fail the handler.  A detached
     /// context sends the message to its sink.
     pub async fn log(&self, level: LogLevel, message: impl Into<String>) {
+        self.send_log(level, None, log_record(message.into(), Value::Null))
+            .await;
+    }
+
+    /// Sends a log message with extra structured data, as Python
+    /// `FastMCP`'s `extra` argument does: `{"msg": <message>, "extra":
+    /// <extra>}`.  See [`Context::log`].
+    pub async fn log_extra(
+        &self,
+        level: LogLevel,
+        message: impl Into<String>,
+        extra: impl Serialize,
+    ) {
+        let extra = to_value(extra);
+        self.send_log(level, None, log_record(message.into(), extra))
+            .await;
+    }
+
+    /// Sends `data` as the log message's data exactly as it is, with no
+    /// `msg` and `extra` around it.  A value that cannot be serialized to
+    /// JSON is logged with `tracing` and sent as `null`.  Otherwise it
+    /// behaves as [`Context::log`].
+    pub async fn log_data(&self, level: LogLevel, data: impl Serialize) {
+        self.send_log(level, None, to_value(data)).await;
+    }
+
+    /// A logger whose messages carry `name` as the `logger` field of each
+    /// notification, as Python `FastMCP`'s `logger_name` does.
+    pub fn logger(&self, name: impl Into<String>) -> Logger {
+        Logger {
+            context: self.clone(),
+            name: name.into(),
+        }
+    }
+
+    async fn send_log(&self, level: LogLevel, logger: Option<&str>, data: Value) {
         if !wanted(level, self.log_level().map(LogLevel::from_protocol)) {
             return;
         }
-        let data = Value::String(message.into());
         let peer = match self.output() {
             Output::Peer(peer) => peer,
-            Output::Sink(sink) => return sink.log(level, data).await,
+            Output::Sink(sink) => return sink.log(level, logger, data).await,
         };
-        let params = LoggingMessageNotificationParam::new(level.protocol(), data);
+        let mut params = LoggingMessageNotificationParam::new(level.protocol(), data);
+        params.logger = logger.map(str::to_owned);
         if let Err(error) = peer.notify_logging_message(params).await {
             tracing::warn!(%error, "a log message could not be sent to the client");
         }
+    }
+}
+
+/// `{"msg": message, "extra": extra}`, Python's `LogData`.
+fn log_record(message: String, extra: Value) -> Value {
+    let mut record = serde_json::Map::new();
+    record.insert("msg".to_owned(), Value::String(message));
+    record.insert("extra".to_owned(), extra);
+    Value::Object(record)
+}
+
+fn to_value(data: impl Serialize) -> Value {
+    serde_json::to_value(data).unwrap_or_else(|error| {
+        tracing::warn!(%error, "log data could not be serialized to JSON, so null was sent");
+        Value::Null
+    })
+}
+
+/// A named source of log messages, from [`Context::logger`].
+#[derive(Clone, Debug)]
+pub struct Logger {
+    context: Context,
+    name: String,
+}
+
+impl Logger {
+    /// Sends a log message with this logger's name.  See [`Context::log`].
+    pub async fn log(&self, level: LogLevel, message: impl Into<String>) {
+        let data = log_record(message.into(), Value::Null);
+        self.context.send_log(level, Some(&self.name), data).await;
+    }
+
+    /// Sends a message with extra data and this logger's name.  See
+    /// [`Context::log_extra`].
+    pub async fn log_extra(
+        &self,
+        level: LogLevel,
+        message: impl Into<String>,
+        extra: impl Serialize,
+    ) {
+        let data = log_record(message.into(), to_value(extra));
+        self.context.send_log(level, Some(&self.name), data).await;
+    }
+
+    /// Sends `data` as it is with this logger's name.  See
+    /// [`Context::log_data`].
+    pub async fn log_data(&self, level: LogLevel, data: impl Serialize) {
+        self.context
+            .send_log(level, Some(&self.name), to_value(data))
+            .await;
     }
 }
 
@@ -195,11 +287,23 @@ mod tests {
         assert_eq!(
             received,
             [
-                (LoggingLevel::Debug, json!("debug")),
-                (LoggingLevel::Info, json!("info")),
-                (LoggingLevel::Warning, json!("warning")),
-                (LoggingLevel::Error, json!("error")),
-                (LoggingLevel::Critical, json!("critical")),
+                (
+                    LoggingLevel::Debug,
+                    json!({ "msg": "debug", "extra": null })
+                ),
+                (LoggingLevel::Info, json!({ "msg": "info", "extra": null })),
+                (
+                    LoggingLevel::Warning,
+                    json!({ "msg": "warning", "extra": null })
+                ),
+                (
+                    LoggingLevel::Error,
+                    json!({ "msg": "error", "extra": null })
+                ),
+                (
+                    LoggingLevel::Critical,
+                    json!({ "msg": "critical", "extra": null })
+                ),
             ]
         );
         client.close().await.unwrap();
