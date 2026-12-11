@@ -481,12 +481,13 @@ mod tests {
     #[test]
     fn a_deep_folder_inside_a_skill_does_not_overflow_the_stack() {
         let (_temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
-        let deep = "d/".repeat(1000);
+        // Short enough that the path stays under macOS's 1024-byte limit.
+        let deep = "d/".repeat(300);
         fs::create_dir_all(root.join(&deep)).unwrap();
         fs::write(root.join(&deep).join("x.md"), "x").unwrap();
 
         let skill = std::thread::Builder::new()
-            .stack_size(128 * 1024)
+            .stack_size(32 * 1024)
             .spawn(move || read(&root, Limits::DEFAULT))
             .unwrap()
             .join()
@@ -496,8 +497,21 @@ mod tests {
         assert_eq!(skill.files().len(), 2);
     }
 
+    /// Windows refuses to open a directory as a file before the check that
+    /// names it, so only the refusal is the same on every OS.
     #[test]
-    fn a_file_that_became_something_else_after_it_was_listed_is_refused() {
+    fn a_file_that_became_a_folder_after_it_was_listed_is_refused() {
+        let (_temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
+        fs::create_dir(root.join("x.md")).unwrap();
+
+        let result = read_file(&entry(&root, "x.md"), &BTreeMap::new(), Limits::DEFAULT);
+
+        assert!(result.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_became_a_folder_is_named_as_not_regular() {
         let (_temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
         fs::create_dir(root.join("x.md")).unwrap();
 

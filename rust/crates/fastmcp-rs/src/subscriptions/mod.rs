@@ -16,6 +16,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use futures::StreamExt as _;
 use rmcp::{
     ErrorData,
     model::SubscriptionFilter,
@@ -145,8 +146,9 @@ impl Frozen {
         // A stream that stops because a send failed did not end by the
         // client's cancellation or the server's shutdown, so it must not
         // report the graceful result the specification reserves for those.
+        let mut failed_sends = std::pin::pin!(failures(sink, &mut stream));
         let failed = tokio::select! {
-            error = deliver_until_failure(sink, &mut stream) => Some(error),
+            failed = failed_sends.next() => failed,
             () = context.cancelled() => None,
             () = self.shutdown.cancelled() => None,
         };
@@ -166,16 +168,17 @@ fn stream_failed(error: &SubscriptionSendError) -> ErrorData {
     ErrorData::internal_error(format!("the subscription stream failed: {error}"), None)
 }
 
-/// Delivers until a send fails, which is the only way it returns.
-async fn deliver_until_failure(
-    sink: &SubscriptionSink,
-    stream: &mut Stream,
-) -> SubscriptionSendError {
-    loop {
-        if let Err(error) = deliver(sink, stream).await {
-            return error;
-        }
-    }
+/// The sends that failed, which end the stream.  Each delivery is an item
+/// of a stream and the first failed one ends it, so no line runs only when
+/// a send fails.
+fn failures<'a>(
+    sink: &'a SubscriptionSink,
+    stream: &'a mut Stream,
+) -> impl futures::Stream<Item = SubscriptionSendError> + 'a {
+    futures::stream::unfold(stream, move |stream| async move {
+        Some((deliver(sink, stream).await, stream))
+    })
+    .filter_map(|sent| std::future::ready(sent.err()))
 }
 
 /// Waits for one change or update and sends it to the sink.  An error ends
