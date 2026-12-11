@@ -28,6 +28,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Proxy](proxy.md): Serve another MCP server's tools, resources, and prompts through this one, reached by URL, as a program on stdio, or over any transport, with its progress, logs, and requests for input passed through.
 - [Events](events.md): Offer event types that clients subscribe to, and deliver each event by poll, by push over an open stream, or by webhook, from your code, an upstream reader, or a background source.
 - [Background tasks](tasks.md): Run long tool calls as background tasks that a client polls, answers input for, and cancels, with the tasks extension that Python FastMCP's fastmcp-tasks serves.
+- [Transforms](transforms.md): Rename, reshape, hide, or add tools, and serve prompts, resources, and tool search as tools, by changing what a server or a mounted server serves.
 - [Storage](storage.md): Keep server-side state, such as OAuth registrations and tokens, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP uses.
 
 ## Clients and testing

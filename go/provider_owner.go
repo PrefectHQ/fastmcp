@@ -7,10 +7,11 @@ import (
 )
 
 // ToolProvider returns the provider whose tool a tools/call for name
-// runs, and the provider's own name for the tool, through the namespaces
-// and renames of [Server.AddProvider] and into mounted servers. It
-// returns false for a tool a server registered itself, for a name nobody
-// serves, and outside a request. An extension uses it to ask the provider
+// runs, and the provider's own name for the tool, through the server's
+// transforms, the namespaces, renames, and transforms of
+// [Server.AddProvider], and into mounted servers. It returns false for a
+// tool a server registered itself, for a tool a transform serves of its
+// own, for a name nobody serves, and outside a request. An extension uses it to ask the provider
 // about the tool, through an interface of its own that the provider may
 // implement, as the tasks extension asks whether a tool may run as a
 // task.
@@ -27,8 +28,8 @@ func ToolProvider(ctx context.Context, name string) (Provider, string, bool) {
 }
 
 // MountedTool returns the server mounted on s that serves s's tool name,
-// and that server's name for the tool, through the namespaces and renames
-// of [Server.Mount]. It returns false for a tool s or one of its own
+// and that server's name for the tool, through s's transforms and the
+// namespaces, renames, and transforms of [Server.Mount]. It returns false for a tool s or one of its own
 // providers serves, for a name nobody serves, and outside a request. The
 // mounted server may serve the tool from a server mounted on it in turn;
 // ask it with its own MountedTool. An extension uses it to ask the mounted
@@ -59,8 +60,8 @@ type namedAt struct {
 	name   string
 }
 
-// toolPath walks s's tool name as the routing finds it: past a tool the
-// caller may not see, to the twin that stands in for a disabled one, else
+// toolPath walks s's tool name as the routing finds it: through s's
+// transforms to the name below them, past a tool the caller may not see, to the twin that stands in for a disabled one, else
 // s's own tools first, then each provider in order, through every
 // provider that serves another's tools. It returns false outside a request and for a name
 // nobody serves.
@@ -69,18 +70,31 @@ func (s *Server) toolPath(ctx context.Context, name string) (toolPath, bool) {
 	if !ok {
 		return toolPath{}, false
 	}
-	session, extra := s.mountSession(), callerExtra(ctx)
-	if state.server == s {
-		session, _ = state.req.GetSession().(*mcp.ServerSession)
-	}
+	session, extra := s.lookupSession(ctx, state)
 	var path toolPath
 	found := s.walkTool(withToolLookups(ctx), session, extra, name, &path)
 	return path, found
 }
 
+// lookupSession returns the session and transport details that s finds
+// tools with for the request in state: the request's own on the server it
+// reached, and s's mount session with the caller's details on a server
+// mounted below it.
+func (s *Server) lookupSession(ctx context.Context, state *chainState) (*mcp.ServerSession, *mcp.RequestExtra) {
+	session, extra := s.mountSession(), callerExtra(ctx)
+	if state.server == s {
+		session, _ = state.req.GetSession().(*mcp.ServerSession)
+	}
+	return session, extra
+}
+
 // walkTool adds s and what serves its tool name to path.
 func (s *Server) walkTool(ctx context.Context, session *mcp.ServerSession, extra *mcp.RequestExtra, name string, path *toolPath) bool {
 	path.servers = append(path.servers, namedAt{s, name})
+	name, served := s.toolNameBelow(ctx, session, extra, name)
+	if !served {
+		return false
+	}
 	twin, _, refused := s.screenTool(ctx, session, extra, name)
 	switch {
 	case refused:

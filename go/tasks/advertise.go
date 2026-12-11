@@ -36,7 +36,7 @@ func (e *Extension) AdvertiseTool(ctx context.Context, tool *mcp.Tool) map[strin
 // one mounted on it. It returns "" when no server on the way gives one.
 func modeAt(ctx context.Context, s *fastmcp.Server, e *Extension, name string) Mode {
 	if e != nil {
-		if tc, ok := e.cfg.tools[name]; ok {
+		if tc, ok := e.toolConfig(ctx, s, name); ok {
 			return tc.mode
 		}
 	}
@@ -47,4 +47,25 @@ func modeAt(ctx context.Context, s *fastmcp.Server, e *Extension, name string) M
 	ext, _ := child.Extension(ExtensionID)
 	childExt, _ := ext.(*Extension)
 	return modeAt(ctx, child, childExt, inner)
+}
+
+// toolConfig returns e's setting for s's tool name: by that name, or else
+// by the name of the tool below s's transforms, so that a setting follows
+// its tool through a rename, as Python FastMCP's task setting on a tool
+// does.
+func (e *Extension) toolConfig(ctx context.Context, s *fastmcp.Server, name string) (toolConfig, bool) {
+	if tc, ok := e.cfg.tools[name]; ok {
+		return tc, true
+	}
+	if s == nil {
+		// Outside a request no server serves the tool, so no transform
+		// renamed it.
+		return toolConfig{}, false
+	}
+	below, ok := s.ToolNameBeforeTransforms(ctx, name)
+	if !ok || below == name {
+		return toolConfig{}, false
+	}
+	tc, ok := e.cfg.tools[below]
+	return tc, ok
 }

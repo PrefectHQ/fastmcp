@@ -73,8 +73,9 @@ func (s *Server) Mount(child *Server, opts ...ProviderOption) {
 type ProviderOption func(*providerConfig)
 
 type providerConfig struct {
-	namespace Namespace
-	toolNames map[string]string
+	namespace  Namespace
+	toolNames  map[string]string
+	transforms []Transform
 }
 
 // WithNamespace serves the provider's components in [Namespace](prefix).
@@ -95,6 +96,7 @@ func WithToolNames(names map[string]string) ProviderOption {
 
 // wrap returns p as the options serve it.
 func (c providerConfig) wrap(p Provider) Provider {
+	p = transformProvider(p, c.transforms)
 	if len(c.toolNames) > 0 {
 		p = renameTools(p, c.toolNames)
 	}
@@ -268,28 +270,13 @@ func clientCall(ctx context.Context) binding {
 }
 
 // lookupTool finds the child's tool by name as the child's routing
-// resolves it: in the child's own registry, then in its providers in
-// order. It runs no middleware, neither the child's nor that of servers
-// mounted on the child, which are asked the same way, so checking a call
-// shows no middleware a tools/list the client never sent.
+// resolves it: through the child's transforms, to its own registry and
+// then its providers in order. It runs no middleware, neither the
+// child's nor that of servers mounted on the child, which are asked the
+// same way, so checking a call shows no middleware a tools/list the
+// client never sent.
 func (m *mountedServer) lookupTool(ctx context.Context, name string) (*mcp.Tool, bool) {
-	session := m.child.mountSession()
-	if tool, found := cachedTool(ctx, boundListKey{m.child, session}, name, func() []*mcp.Tool {
-		req := &mcp.ListToolsRequest{Session: session, Extra: callerExtra(ctx), Params: &mcp.ListToolsParams{}}
-		// The SDK lists its registry whole, in one page, and fails only
-		// for a bad cursor, which this request does not send.
-		res, _ := m.child.listBoundTools(m.child.sdk)(ctx, "tools/list", req)
-		list, _ := res.(*mcp.ListToolsResult)
-		return list.Tools
-	}); found {
-		return tool, true
-	}
-	for i, p := range m.child.currentProviders() {
-		if tool, found := m.child.providerTool(ctx, i, p, name); found {
-			return tool, true
-		}
-	}
-	return nil, false
+	return m.child.transformedTool(ctx, m.child.mountSession(), callerExtra(ctx), name)
 }
 
 // list runs a list request through the child and returns its result.

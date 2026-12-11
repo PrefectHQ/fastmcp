@@ -66,6 +66,36 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   for the backend's instructions; and `WithProxySkills` serves the
   backend's skills, at most 1,000 and 64 MiB, reading again only those
   that changed.
+- Transforms, as Python FastMCP's `add_transform`: `Server.AddTransform`,
+  `WithTransforms` for one provider or mounted server, and the
+  `fastmcp.Transform` interface with `BaseTransform`. The `transform`
+  package has `Tools` (Python's `ToolTransform` and `ArgTransform`, with
+  `Forward` for `forward()`), `PromptsAsTools`, `ResourcesAsTools`,
+  `RegexSearch`, and `BM25Search`. `NewTool` builds a tool a transform
+  serves, and `CallTool` calls a tool of the same server from a handler.
+  `LookupTool` finds a tool a search transform leaves out of the list, so
+  `AuthMiddleware`, usage, and telemetry see it.
+- Visibility rules, the server's and the caller's, judge tools,
+  resources, templates, and prompts as the server's transforms serve
+  them, on every path, a handler's own calls included, so a renamed
+  component is enabled or disabled under its new name and key, and is
+  completed under the name the transforms list it by. A
+  tools/call over HTTP has its `Mcp-Param-*` headers checked once,
+  against the tool the client called, and a handler's `CallTool` is not
+  checked against the client's headers.
+- `ToolProvider` and `Server.MountedTool` follow a tool through the
+  server's transforms and those of a provider or mounted server, so a
+  renamed tool maps to its provider and that provider's name for it.
+  `Server.ToolNameBeforeTransforms` returns a tool's name below the
+  server's transforms, and a `tasks.Tool` mode follows its tool through a
+  rename, in the tools list and on a call.
+- A handler's `CallTool` never makes a task: an optional tool runs at
+  once and a required one refuses the call with a tool error, as in
+  Python FastMCP. `CalledInProcess(ctx)` reports whether a tools/call is
+  one that a handler made.
+- `ReadResource` and `GetPrompt` from a handler pass a component's input
+  requests on to the client as a `NeedInput` error, in place of an error
+  that no client could answer.
 - `Server.Manifest`, the JSON that Python FastMCP's `fastmcp inspect
   --format fastmcp` prints for a server: its identity and every tool,
   prompt, resource, and template, with tags, icons, annotations, and

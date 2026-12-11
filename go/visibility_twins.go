@@ -30,7 +30,7 @@ func shownTwin[T any](ctx context.Context, s *Server, disabled componentView, fi
 			continue
 		}
 		v := viewOf(any(item))
-		if v.kind == disabled.kind && v.address == disabled.address && v.version == disabled.version && !s.disabled(ctx, v) {
+		if v.kind == disabled.kind && v.address == disabled.address && v.version == disabled.version && !s.disabled(ctx, any(item)) {
 			return p, item, true
 		}
 	}

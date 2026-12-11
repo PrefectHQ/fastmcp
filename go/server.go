@@ -104,6 +104,9 @@ type Server struct {
 	// providers serve components outside the SDK's registry, in the order
 	// they were added.
 	providers []Provider
+	// transforms change every component the server serves, in the order
+	// they were added.
+	transforms []Transform
 	// extensions are the registered extensions in registration order, and
 	// methods maps each custom method to the identifier of the extension
 	// that serves it.

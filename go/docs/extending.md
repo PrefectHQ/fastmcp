@@ -373,6 +373,9 @@ passed on to the mounted server, in the mounted server's middleware,
 interceptors, and handlers. The client's request reached the parent, so
 an extension uses it to tell the client's own call from one a parent
 passed on, as the [tasks extension](tasks.md#mounted-servers) does.
+`fastmcp.CalledInProcess(ctx)` reports whether a tools/call is one that a
+handler made of its own server with `fastmcp.CallTool`, rather than one
+the client sent, so an interceptor can act on the client's call only.
 
 `s.MountedTool(ctx, name)` returns the server mounted on `s` that serves
 the tool, and that server's name for it, or false for a tool `s` or one

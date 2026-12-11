@@ -22,6 +22,7 @@ var publicPackages = []string{
 	"otel",
 	"events",
 	"tasks",
+	"transform",
 }
 
 // exported returns the exported identifiers that the package's non-test

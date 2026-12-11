@@ -116,6 +116,9 @@ func (s *Server) checkOwnHeaders(ctx context.Context, req *mcp.CallToolRequest) 
 	case bound && tool == b.registered:
 		tool = b.listed
 	}
+	if !claimHeaderCheck(ctx) {
+		return nil
+	}
 	if err := checkParamHeaders(sentRequest(ctx, req), tool); err != nil {
 		return refuseWithStatus(ctx, http.StatusBadRequest, err)
 	}
@@ -132,11 +135,21 @@ func (s *Server) checkOwnHeaders(ctx context.Context, req *mcp.CallToolRequest) 
 // arguments does not change the outcome. Middleware that answers a call
 // without calling next never reaches the routing, so dispatch checks the
 // headers itself afterward (see checkUnroutedCall).
+//
+// The headers are checked once, by the first layer that finds the tool
+// the call reaches (see claimHeaderCheck): that is the tool the client
+// called, as the server's transforms serve it, with the arguments the
+// client sent, and a server mounted below it, or a transform below that
+// renamed the tool's arguments, does not check them again against its
+// own form of the tool.
 type sentCall struct {
 	// server is the server the client sent the call to.
-	server *Server
-	req    *mcp.CallToolRequest
-	routed atomic.Bool
+	server  *Server
+	req     *mcp.CallToolRequest
+	routed  atomic.Bool
+	checked atomic.Bool
+	// inProcess is set when a handler made the call with [CallTool].
+	inProcess bool
 }
 
 type sentKey struct{}
@@ -160,6 +173,41 @@ func withSentCall(ctx context.Context, s *Server, req mcp.Request) context.Conte
 	return context.WithValue(ctx, sentKey{}, &sentCall{server: s, req: &sent})
 }
 
+// claimHeaderCheck reports whether the caller is the first to check the
+// Mcp-Param-* headers of the call in ctx, and records that they are
+// checked. A call that ctx carries no sentCall for is checked wherever it
+// is asked.
+func claimHeaderCheck(ctx context.Context) bool {
+	sent, ok := ctx.Value(sentKey{}).(*sentCall)
+	return !ok || sent.checked.CompareAndSwap(false, true)
+}
+
+// withInProcessCall returns ctx for req, a request a handler makes of its
+// own server, with a sentCall of its own: the client sent neither its
+// arguments nor the HTTP headers it carries from the handler's request, so
+// its headers are not checked, and it does not mark the client's call
+// routed or checked.
+func withInProcessCall(ctx context.Context, s *Server, req mcp.Request) context.Context {
+	call, isCall := req.(*mcp.CallToolRequest)
+	if !isCall {
+		return ctx
+	}
+	sent := &sentCall{server: s, req: call, inProcess: true}
+	sent.checked.Store(true)
+	return context.WithValue(ctx, sentKey{}, sent)
+}
+
+// CalledInProcess reports whether the tools/call that ctx belongs to is one
+// a handler made of its own server with [CallTool], such as a search
+// transform's call_tool, rather than one a client sent. It is for a
+// [Extension.InterceptToolCall] that acts only on the client's own call, as the
+// tasks extension does: a call in process returns its result to the
+// handler that made it, so it cannot become a task.
+func CalledInProcess(ctx context.Context) bool {
+	sent, ok := ctx.Value(sentKey{}).(*sentCall)
+	return ok && sent.inProcess
+}
+
 // markRouted records that the call in ctx reached the routing, which
 // checks its headers.
 func markRouted(ctx context.Context) {
@@ -181,6 +229,33 @@ func sentRequest(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallToolReq
 	checked.Params = &params
 	checked.Extra = sent.req.Extra
 	return &checked
+}
+
+// calledTool returns the tool that req, a tools/call, would reach, as the
+// client lists it, and false when the caller may not use it: through the
+// server's transforms, or else in its own registry or its providers.
+func (s *Server) calledTool(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Tool, bool) {
+	name := req.Params.Name
+	if len(s.currentTransforms()) > 0 {
+		return s.transformedTool(ctx, s.sessionOr(req.Session), req.Extra, name)
+	}
+	// The call reaches the tool that the routing screens it to: none for
+	// a tool the caller may not see, or the twin that stands in for a
+	// disabled one.
+	twin, twinTool, refused := s.screenTool(ctx, req.Session, req.Extra, name)
+	switch {
+	case refused:
+		return nil, false
+	case twin != nil:
+		return twinTool, true
+	}
+	tool := s.reachedTool(ctx, req.Session, req.Extra, name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b, bound := s.boundTools[name]; bound && b.registered == tool {
+		return b.listed, true
+	}
+	return tool, true
 }
 
 // checkUnroutedCall checks the headers of a tools/call that middleware
@@ -209,31 +284,21 @@ func CheckToolCallHeaders(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
+	if sent.checked.Load() {
+		// The routing checked the call already, or it is a call a handler
+		// made in-process, which the client sent no headers for.
+		return nil
+	}
 	return sent.server.checkSentCall(ctx, sent.req)
 }
 
 // checkSentCall checks the headers of req, a tools/call the client sent
 // s, against the tool it reaches, when the caller may see it.
 func (s *Server) checkSentCall(ctx context.Context, req *mcp.CallToolRequest) error {
-	name := req.Params.Name
-	// The call reaches the tool that the routing screens it to: none for
-	// a tool the caller may not see, or the twin that stands in for a
-	// disabled one.
-	twin, tool, refused := s.screenTool(ctx, req.Session, req.Extra, name)
-	if refused {
+	tool, found := s.calledTool(ctx, req)
+	if !found || s.middlewareDenies(ctx, tool) {
 		return nil
 	}
-	if twin == nil {
-		tool = s.reachedTool(ctx, req.Session, req.Extra, name)
-	}
-	if s.middlewareDenies(ctx, tool) {
-		return nil
-	}
-	s.mu.Lock()
-	if b, bound := s.boundTools[name]; bound && b.registered == tool {
-		tool = b.listed
-	}
-	s.mu.Unlock()
 	if err := checkParamHeaders(req, tool); err != nil {
 		return refuseWithStatus(ctx, http.StatusBadRequest, err)
 	}

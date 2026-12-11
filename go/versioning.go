@@ -258,8 +258,7 @@ func (v *versionedComponents) keysOf(kind string) []string {
 // visibility rules and version filters leave it enabled, and its auth
 // checks pass.
 func (v *versionedComponents) usable(ctx context.Context, e *versionEntry) bool {
-	view := viewOf(e.def)
-	if v.s.disabled(ctx, view) {
+	if v.s.disabled(ctx, e.def) {
 		return false
 	}
 	return len(e.checks) == 0 || !(componentAuth{e.checks, e.def}).denies(ctx)
