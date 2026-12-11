@@ -13,6 +13,8 @@ pub(crate) struct Registry {
 
 impl Registry {
     pub(crate) fn add(&mut self, prompt: Prompt) {
+        prompt.warn_undeclared_completers();
+        let prompt = prompt.titled();
         if let Some(index) = self.prompts.iter().position(|p| p.name() == prompt.name()) {
             tracing::warn!(
                 prompt = prompt.name(),
@@ -43,6 +45,16 @@ impl Registry {
             .iter()
             .find(|prompt| prompt.name() == name)
             .cloned()
+    }
+
+    /// The prompt named `name`, without copying it.
+    pub(crate) fn find(&self, name: &str) -> Option<&Prompt> {
+        self.prompts.iter().find(|prompt| prompt.name() == name)
+    }
+
+    /// Whether any prompt completes an argument.
+    pub(crate) fn completes(&self) -> bool {
+        self.prompts.iter().any(Prompt::completes)
     }
 
     pub(crate) fn required_state(&self) -> Vec<StateRequirement> {

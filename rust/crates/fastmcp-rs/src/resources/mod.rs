@@ -29,6 +29,7 @@ pub use self::{
 };
 use crate::{
     Context, FastMCP, ProtocolError, ServerHandle,
+    completion::Completers,
     elicitation::{begin_round, end_round},
     middleware::{RequestError, Subject},
     protocol::{self, JsonObject},
@@ -79,6 +80,7 @@ pub struct Resource {
     allow_traversal: Vec<String>,
     handler: Handler,
     state: Vec<StateRequirement>,
+    completers: Completers,
 }
 
 impl Resource {
@@ -137,6 +139,7 @@ impl Resource {
             allow_traversal: Vec::new(),
             handler,
             state: Vec::new(),
+            completers: Completers::default(),
         }
     }
 

@@ -19,6 +19,9 @@ struct Resources;
 #[doc = include_str!("../../../docs/prompts.md")]
 struct Prompts;
 
+#[doc = include_str!("../../../docs/completion.md")]
+struct Completion;
+
 #[doc = include_str!("../../../docs/skills.md")]
 struct Skills;
 

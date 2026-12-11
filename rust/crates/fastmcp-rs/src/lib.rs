@@ -101,7 +101,7 @@ pub mod apps;
 pub mod auth;
 #[cfg(feature = "client")]
 pub mod client;
-mod completion;
+pub mod completion;
 mod context;
 pub mod elicitation;
 mod error;

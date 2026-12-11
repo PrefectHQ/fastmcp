@@ -10,6 +10,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Tools](tools.md): Expose Rust functions as operations that a model can call, with schemas built from Rust types.
 - [Resources](resources.md): Serve content that clients read by URI, from fixed resources and URI templates.
 - [Prompts](prompts.md): Offer reusable message templates that users pick and fill in.
+- [Completion](completion.md): Suggest values for a prompt's arguments and a resource template's variables while the user types.
 - [Skills](skills.md): Ship Agent Skills with a server, so clients can read the instructions for a task alongside the tools that do it.
 - [Context](context.md): Log to the client, report progress, read the request's ID, share values within a request, and notice when the client cancels.
 - [Elicitation](elicitation.md): Ask the user for input in the middle of a tool call, resource read, or prompt, and keep values between rounds.

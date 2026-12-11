@@ -735,7 +735,8 @@ async fn main() -> Result<(), ClientError> {
 argument. It takes a `Reference` that names the prompt or template, the
 argument, its value so far, and the values already chosen for the other
 arguments, and returns rmcp's `CompletionInfo`. A server that does not
-serve completion answers with method-not-found.
+serve completion answers with method-not-found. [Completion](completion.md)
+shows the server side.
 
 ```rust no_run
 use std::collections::HashMap;

@@ -51,6 +51,9 @@ pub(crate) fn server_config(
     // Any handler can send `notifications/message` through its `Context`,
     // and the spec requires a server that does to declare `logging`.
     capabilities.logging = Some(JsonObject::new());
+    // Completion is declared while something can answer, as Python
+    // registers its handler only once a completion handler exists.
+    capabilities.completions = components.completes().then(JsonObject::new);
     // A template's URI stands in for the resources it serves, so that a
     // `ui://` template alone advertises the MCP Apps extension.
     let mut resources = components.resources.list();
