@@ -7,25 +7,26 @@ use rstest::rstest;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
+#[cfg(feature = "http-client")]
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
-use tokio::{
-    net::TcpListener,
-    sync::{Notify, oneshot},
-    task::JoinHandle,
-};
+use tokio::{net::TcpListener, sync::oneshot};
+#[cfg(feature = "http-client")]
+use tokio::{sync::Notify, task::JoinHandle};
 use tower::ServiceExt;
 
 use super::{
     HttpService, LocalAddress, Routes, UNLISTED_WARNING, endpoint, guard,
     guard::{Guard, Mode},
 };
+#[cfg(feature = "http-client")]
+use crate::client::ClientError;
 use crate::{
     Context, Error, FastMCP,
-    client::{Client, ClientError},
+    client::Client,
     server::{lifespan::NOT_STARTED_WARNING, logs::Logs},
     tools::Tool,
     transport::{HttpConfig, settings::Protection},
@@ -616,6 +617,7 @@ async fn listener() -> TcpListener {
     TcpListener::bind("127.0.0.1:0").await.unwrap()
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn a_client_calls_a_tool_over_a_socket() {
     let listener = listener().await;
@@ -686,6 +688,7 @@ async fn run_http_fails_when_the_port_is_taken() {
 
 /// Serves `mcp` on a socket until `stop` fires, from a task that returns
 /// what `serve_http` returned.
+#[cfg(feature = "http-client")]
 async fn serving(mcp: FastMCP) -> (String, oneshot::Sender<()>, JoinHandle<Result<(), Error>>) {
     let listener = listener().await;
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
@@ -699,6 +702,7 @@ async fn serving(mcp: FastMCP) -> (String, oneshot::Sender<()>, JoinHandle<Resul
 }
 
 /// Calls `tool` over HTTP from a task that returns the result's text.
+#[cfg(feature = "http-client")]
 async fn calling(url: &str, tool: &'static str) -> JoinHandle<Result<String, ClientError>> {
     let client = Client::connect(url).await.unwrap();
     tokio::spawn(async move {
@@ -708,6 +712,7 @@ async fn calling(url: &str, tool: &'static str) -> JoinHandle<Result<String, Cli
     })
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn a_call_in_flight_at_shutdown_sees_cancellation_and_gets_its_result() {
     let (started, mut waiting) = tokio::sync::mpsc::unbounded_channel();
@@ -729,6 +734,7 @@ async fn a_call_in_flight_at_shutdown_sees_cancellation_and_gets_its_result() {
     assert!(serving.await.unwrap().is_ok());
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn serve_http_waits_for_a_handler_that_ignores_cancellation() {
     let (started, mut waiting) = tokio::sync::mpsc::unbounded_channel();
@@ -869,6 +875,7 @@ async fn all_http_headers_keeps_every_header(#[case] name: &str) {
     assert!(header_seen(true, name).await);
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn serve_http_runs_the_lifespan_around_serving() {
     let (mcp, mut received) = crate::server::lifespan::tests::recorded();
@@ -971,6 +978,7 @@ async fn an_embedded_service_warns_once_when_its_extensions_never_started(
     assert_eq!(warned.count(), warnings, "{messages:?}");
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn shutting_down_an_embedded_service_ends_its_listen_streams() {
     let service = server().http_service().unwrap();

@@ -34,8 +34,10 @@ use fastmcp::{
 use rstest::rstest;
 use serde_json::{Value, json};
 
+#[cfg(feature = "http-client")]
 mod auth;
 mod checks;
+#[cfg(feature = "http-client")]
 mod completion;
 mod listen;
 mod lookups;

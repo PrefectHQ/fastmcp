@@ -1,15 +1,19 @@
 //! The request body limit and the shutdown timeout.
 
+#[cfg(feature = "http-client")]
 use std::{sync::Arc, time::Duration};
 
 use axum::http::StatusCode;
-use tokio::{
-    net::TcpListener,
-    sync::{Notify, mpsc, oneshot},
-};
+use tokio::net::TcpListener;
+#[cfg(feature = "http-client")]
+use tokio::sync::{Notify, mpsc, oneshot};
 
-use super::{Numbers, calling, list_tools_body, server};
-use crate::{Context, server::logs::Logs, tools::Tool, transport::HttpConfig};
+#[cfg(feature = "http-client")]
+use super::{Numbers, calling};
+use super::{list_tools_body, server};
+use crate::transport::HttpConfig;
+#[cfg(feature = "http-client")]
+use crate::{Context, server::logs::Logs, tools::Tool};
 
 #[test]
 fn the_default_limit_is_4_mib() {
@@ -42,6 +46,7 @@ async fn the_endpoint_reads_a_body_within_the_limit() {
     assert_eq!(status, StatusCode::OK);
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn serve_http_gives_up_on_a_handler_that_never_finishes() {
     let (logs, _guard) = Logs::capture();
@@ -79,14 +84,17 @@ async fn serve_http_gives_up_on_a_handler_that_never_finishes() {
 }
 
 /// Tells `dropped` when the future that owns it is dropped.
+#[cfg(feature = "http-client")]
 struct DropSignal(Arc<Notify>);
 
+#[cfg(feature = "http-client")]
 impl Drop for DropSignal {
     fn drop(&mut self) {
         self.0.notify_one();
     }
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn serve_http_drops_the_handlers_it_gave_up_on() {
     let dropped = Arc::new(Notify::new());

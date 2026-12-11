@@ -2,11 +2,11 @@
 //! golden file `tests/testdata/python-collection.json` holds what Python's
 //! `PydanticAdapter` stores; `interop/store_python.py` writes it.
 
+#![cfg(feature = "testing")]
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers fail the test the same way the tests do"
 )]
-#![cfg(feature = "testing")]
 
 use std::{collections::BTreeMap, time::Duration};
 

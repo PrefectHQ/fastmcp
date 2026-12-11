@@ -7,30 +7,37 @@
     reason = "test helpers fail the test the same way the tests do"
 )]
 
+#[cfg(feature = "http-client")]
 use std::collections::HashMap;
 
+#[cfg(feature = "http-client")]
 use fastmcp::{
-    AccessToken, Context, FastMCP,
-    auth::{
-        AuthCheck, AuthContext, AuthMiddleware, AuthProvider, AuthorizationError, Component,
-        VerifyError, require_roles, require_scopes, restrict_tag,
-    },
+    AccessToken,
+    auth::{AuthProvider, AuthorizationError, VerifyError, require_roles, restrict_tag},
+    protocol::{ArgumentInfo, CompleteRequestParams, Reference},
+    transport::HttpConfig,
+};
+use fastmcp::{
+    Context, FastMCP,
+    auth::{AuthCheck, AuthContext, AuthMiddleware, Component, require_scopes},
     client::Client,
     prompts::{Arguments, Prompt},
-    protocol::{ArgumentInfo, CompleteRequestParams, Reference},
     resources::{Params, Resource},
     skills::Skill,
     tools::Tool,
-    transport::HttpConfig,
 };
 use rstest::rstest;
+#[cfg(feature = "http-client")]
 use serde_json::{Value, json};
+#[cfg(feature = "http-client")]
 use tokio::net::TcpListener;
 
 /// Accepts each token in its table, with its scopes and claims.
+#[cfg(feature = "http-client")]
 #[derive(Clone, Default)]
 struct Tokens(HashMap<&'static str, AccessToken>);
 
+#[cfg(feature = "http-client")]
 impl Tokens {
     fn standard() -> Self {
         Self::default()
@@ -48,6 +55,7 @@ impl Tokens {
     }
 }
 
+#[cfg(feature = "http-client")]
 impl AuthProvider for Tokens {
     fn verify_token(
         &self,
@@ -60,11 +68,13 @@ impl AuthProvider for Tokens {
 
 /// A server serving `mcp` with [`Tokens::standard`] on a socket, and
 /// clients that call it with a token.
+#[cfg(feature = "http-client")]
 struct Served {
     url: String,
     _stop: tokio::sync::oneshot::Sender<()>,
 }
 
+#[cfg(feature = "http-client")]
 impl Served {
     async fn start(mcp: FastMCP) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -116,6 +126,7 @@ async fn tool_names(client: &Client) -> Vec<String> {
         .collect()
 }
 
+#[cfg(feature = "http-client")]
 async fn call(client: &Client, name: &str) -> Result<String, String> {
     match client.call_tool_raw(name, json!({})).await {
         Ok(result) => {
@@ -130,6 +141,7 @@ async fn call(client: &Client, name: &str) -> Result<String, String> {
     }
 }
 
+#[cfg(feature = "http-client")]
 async fn read(client: &Client, uri: &str) -> Result<String, String> {
     match client.read_resource(uri).await {
         Ok(result) => Ok(serde_json::to_value(&result.contents[0]).unwrap()["text"]
@@ -152,6 +164,7 @@ fn guarded_server() -> FastMCP {
         .prompt(prompt("confess").auth([admin_only(), require_scopes(["read"])]))
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::reader("reader", vec!["search"])]
 #[case::admin("admin", vec!["purge", "search"])]
@@ -167,6 +180,7 @@ async fn a_guarded_tool_is_listed_only_for_callers_who_pass(
     assert_eq!(names, expected);
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn a_hidden_tool_answers_as_an_unknown_one() {
     let served = Served::start(guarded_server()).await;
@@ -181,6 +195,7 @@ async fn a_hidden_tool_answers_as_an_unknown_one() {
     );
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn an_admin_calls_the_guarded_tool() {
     let served = Served::start(guarded_server()).await;
@@ -190,6 +205,7 @@ async fn an_admin_calls_the_guarded_tool() {
     assert_eq!(result, Ok("ran purge".to_owned()));
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::reader("reader", vec!["notes://public"], vec!["files://{id}"])]
 #[case::admin("admin", vec!["notes://audit", "notes://public"], vec!["files://{id}", "secret://{id}"])]
@@ -216,6 +232,7 @@ async fn guarded_resources_and_templates_are_listed_only_for_callers_who_pass(
     );
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::hidden_fixed("notes://audit", "notes://missing")]
 #[case::hidden_template("secret://1", "missing://1")]
@@ -233,6 +250,7 @@ async fn a_hidden_resource_reads_as_an_unknown_uri(#[case] hidden: &str, #[case]
     );
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::reader("reader", "visible")]
 #[case::admin("admin", "hidden")]
@@ -251,6 +269,7 @@ async fn a_read_skips_a_hidden_template_for_the_next_that_matches(
     assert_eq!(body, Ok(expected.to_owned()));
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::reader("reader", vec!["greet"], false)]
 #[case::admin("admin", vec!["confess", "greet"], true)]
@@ -275,6 +294,7 @@ async fn a_guarded_prompt_is_seen_and_got_only_by_callers_who_pass(
     );
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn a_hidden_prompt_answers_as_an_unknown_one() {
     let served = Served::start(guarded_server()).await;
@@ -296,6 +316,7 @@ async fn in_memory_there_is_no_token_so_a_guarded_tool_is_hidden() {
     assert_eq!(tool_names(&client).await, vec!["search"]);
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::none("none", vec!["search"])]
 #[case::reader("reader", vec!["search"])]
@@ -317,6 +338,7 @@ async fn auth_middleware_with_restrict_tag_filters_the_list(
     assert_eq!(names, expected);
 }
 
+#[cfg(feature = "http-client")]
 fn layered() -> FastMCP {
     FastMCP::new("s")
         .middleware(AuthMiddleware::new(require_scopes(["read"])))
@@ -324,6 +346,7 @@ fn layered() -> FastMCP {
         .tool(tool("purge").tags(["admin"]))
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::lacks_both(
     "none",
@@ -345,6 +368,7 @@ async fn a_scope_refusal_names_every_scope_of_the_layers_it_reaches(
     assert_eq!(result, Err(expected.to_owned()));
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn a_scope_refusal_names_no_scope_behind_an_opaque_layer() {
     let mcp = FastMCP::new("s")
@@ -366,6 +390,7 @@ async fn a_scope_refusal_names_no_scope_behind_an_opaque_layer() {
     );
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::opaque_denial(AuthCheck::new(|_: &AuthContext<'_>| false), "purge", "Authorization failed for tool 'purge': not found or not authorized")]
 #[case::unknown_tool(require_scopes(["read"]), "nothing", "Authorization failed for tool 'nothing': not found or not authorized")]
@@ -388,6 +413,7 @@ async fn other_refusals_name_no_scope(
     assert_eq!(result, Err(expected.to_owned()));
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn auth_middleware_treats_a_hidden_tool_as_unknown() {
     let mcp = guarded_server().middleware(AuthMiddleware::new(require_scopes(["read"])));
@@ -401,6 +427,7 @@ async fn auth_middleware_treats_a_hidden_tool_as_unknown() {
     );
 }
 
+#[cfg(feature = "http-client")]
 fn read_scope_server() -> FastMCP {
     FastMCP::new("s")
         .middleware(AuthMiddleware::new(restrict_tag("admin", ["admin"])))
@@ -411,6 +438,7 @@ fn read_scope_server() -> FastMCP {
         .skill(Skill::new("demo", "A demo skill.", "Body").unwrap())
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::fixed(
     "reader",
@@ -445,6 +473,7 @@ async fn auth_middleware_checks_the_resource_a_read_reaches(
     );
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::without_scope("none", "skill://demo/SKILL.md", false)]
 #[case::with_scope("reader", "skill://demo/SKILL.md", true)]
@@ -466,6 +495,7 @@ async fn auth_middleware_checks_a_skill_file(
     assert_eq!(result.is_ok(), allowed);
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::reader("reader", false)]
 #[case::admin("admin", true)]
@@ -480,6 +510,7 @@ async fn auth_middleware_checks_a_prompt(#[case] token: &str, #[case] allowed: b
     assert_eq!((listed.len() == 1, result.is_ok()), (allowed, allowed));
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::reader("reader", 1, 0)]
 #[case::admin("admin", 2, 1)]
@@ -503,6 +534,7 @@ async fn auth_middleware_filters_resource_lists(
     );
 }
 
+#[cfg(feature = "http-client")]
 #[rstest]
 #[case::denied_prompt(
     "reader",
@@ -550,6 +582,7 @@ async fn auth_middleware_refuses_a_completion_of_a_denied_component_as_unknown(
     );
 }
 
+#[cfg(feature = "http-client")]
 #[tokio::test]
 async fn a_component_check_sees_the_component_and_its_tags() {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
