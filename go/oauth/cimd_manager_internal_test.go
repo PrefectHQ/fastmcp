@@ -230,15 +230,14 @@ func TestCIMDRedirectsRefuseAClientWithoutADocument(t *testing.T) {
 	checkRedirect(t, got, err, "", "Client has no CIMD document")
 }
 
-// jwksClient returns a client whose document names the IDP's JWKS, and a
-// manager that fetches it directly, since the ssrf package refuses the
-// IDP's loopback address.
+// jwksManager returns a client whose document names the IDP's JWKS, and a
+// manager that fetches it over plain HTTP, since the ssrf package refuses
+// the IDP's loopback address.
 func jwksManager(t *testing.T, clock *testClock) (*CIMDManager, *Client, *authtest.IDP) {
 	t.Helper()
 	idp := authtest.New()
 	t.Cleanup(idp.Close)
-	m := NewCIMDManager(CIMDOptions{Now: clock.Now})
-	m.jwksClient = &http.Client{}
+	m := NewCIMDManager(CIMDOptions{Now: clock.Now, Fetcher: &CIMDFetcher{send: (&docHost{client: http.DefaultClient}).send}})
 	client := &Client{ClientID: testDocURL, CIMD: &CIMDDocument{
 		ClientID:                testDocURL,
 		RedirectURIs:            []string{"http://localhost:*/callback"},

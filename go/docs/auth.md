@@ -286,9 +286,11 @@ The verifier refuses a token when:
 A JWKS is cached for an hour. A token with an unknown `kid` fetches it
 again, at most once every `JWKSRefreshInterval`, 30 seconds by default, so
 key rotation works without a flood of fetches. One fetch runs at a time,
-and a token whose key is cached never waits for it. The fetch runs to the
-end even when the client that caused it disconnects, so a client cannot
-use up the refresh interval with a fetch that never completes.
+and a token whose key is cached never waits for it. A request waits for the
+fetch only until its context ends, so a client that disconnects gets its
+answer at once. The fetch runs on for up to 30 seconds without it and fills
+the cache, so a client cannot use up the refresh interval with a fetch that
+never completes.
 When the JWKS URI comes from untrusted input, set `SSRFSafe`, which fetches
 it through the `auth/ssrf` package: https only, and never a private or
 loopback address.
@@ -437,7 +439,10 @@ with the document of the first URL that answers, cached for five minutes,
 as Python FastMCP's Auth0 and Descope providers do. When no URL answers,
 the client gets 500 with a body that says only that the fetch failed, and
 the reason, which can name internal addresses, goes to
-`RemoteAuthOptions.Logger`.
+`RemoteAuthOptions.Logger`. One fetch runs at a time, and a request waits
+for it only until its context ends. The fetch runs on without the request,
+up to 5 seconds for each URL, so a client that disconnects does not fail it
+for the others.
 
 ## Tokens from several sources
 
@@ -489,8 +494,9 @@ accepts. Neither belongs in production.
 
 To test a server against a real token flow, the `auth/authtest` package
 runs a fake identity provider. It signs tokens with any claims, serves its
-JWKS, its metadata, and an introspection endpoint, rotates its keys, and
-fails on demand:
+JWKS, its metadata and OpenID Connect discovery document, an introspection
+endpoint, and an authorization code flow with PKCE, refresh, and
+revocation, rotates its keys, and fails on demand:
 
 ```go
 // jwksVerifier returns a verifier of idp's tokens that fetches its JWKS on
@@ -581,6 +587,6 @@ func (p apiKeys) VerifyToken(_ context.Context, token string) (*fastmcp.Verified
   writes it as it is.
 - The `auth/ssrf` package refuses the deprecated IPv6 site-local range,
   `fec0::/10`, which Python allows.
-- OAuth proxies, Python FastMCP's `OAuthProxy`, are not ported. An
-  authorization server of your own, Python FastMCP's `OAuthProvider`, is
+- OAuth proxies, Python FastMCP's `OAuthProxy` and `OIDCProxy`, and an
+  authorization server of your own, Python FastMCP's `OAuthProvider`, are
   in the separate `oauth` module; see [Authorization server](oauth.md).

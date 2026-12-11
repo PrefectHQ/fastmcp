@@ -293,8 +293,8 @@ and `NewJWTVerifier` logs a warning without it. A custom provider embeds
 When the MCP endpoint is not at `/mcp`, pass `fastmcp.MCPPath`, and with
 your own mux serve the provider's routes with `fastmcp.AuthRoutes`; `Run`
 serves them itself. Test against `auth/authtest`, a fake identity
-provider with key rotation, introspection, and faults. OAuth proxies are
-not ported. Read `docs/auth.md`.
+provider with key rotation, introspection, an authorization code flow,
+and faults. Read `docs/auth.md`.
 
 Per-component checks are `fastmcp.Authorize(checks...)`, an option of
 `AddTool`, `AddResource`, `AddResourceTemplate`, and `AddPrompt`, as
@@ -328,4 +328,11 @@ oauth.StoreBackendOptions{}), opts)` with a file or Redis store. A custom
 handlers check clients, redirect URIs, PKCE (S256 only), scopes, and
 credentials before the backend sees a request. A browser-based client on
 another origin needs `fastmcp.AllowedOrigins` for the token and
-registration endpoints. Read `docs/oauth.md`.
+registration endpoints. For a provider without dynamic registration,
+such as GitHub or Google, `oauth.NewProxy(oauth.ProxyOptions{...})` is
+Python's `OAuthProxy` and `oauth.NewOIDCProxy` its `OIDCProxy`; both
+need a `Store`, `Consent` must be `ConsentExternal` or
+`ConsentDisabled`, since there is no consent page yet, and
+`AllowedClientRedirectURIs` is required, such as
+`[]string{"http://localhost:*"}`, so a client cannot send a user's code
+anywhere. Read `docs/oauth.md`.

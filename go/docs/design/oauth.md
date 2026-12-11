@@ -66,6 +66,17 @@ with its own answer, in `departures` in `oauth/http_vectors_test.go`.
   `redirect_validation.py`, checked against `redirect.json`. URLs are
   parsed with a port of Python's `urlparse` and of the WHATWG parser that
   pydantic uses, checked against `urls.json`.
+- **Departs from Python:** a `redirect_uri` longer than 2048 bytes gets
+  `invalid_request` at the authorization and token endpoints before it is
+  parsed, and `MatchesAllowedPattern` matches nothing to a URI or pattern
+  that long. A client's document writes the patterns its redirect URIs are
+  matched against, and anyone can send a redirect URI up to the 4 MiB body
+  limit, so without the caps one request could cost seconds of CPU
+  (`TestEndpointsRefuseAnOverlongRedirectURI`). Python's `fnmatch` becomes
+  a regular expression; the port places each run of characters between
+  stars once, at its leftmost match, so a match costs at most the URI's
+  length times the pattern's, and no more for many stars. Its answers are
+  Python's, checked against `urls.json`.
 - A redirect URI or client URL whose host is not ASCII is refused. Python
   converts it with IDNA; refusing it closes homograph tricks.
 - **Departs from Python:** the provider adds `iss` (RFC 9207) to every
@@ -99,6 +110,13 @@ with its own answer, in `departures` in `oauth/http_vectors_test.go`.
   `ClientRegistration.ValidScopes` as well as `CIMDOptions.ValidScopes`.
   Python's `OAuthProxy` passes its valid scopes to its CIMD manager; the Go
   options are separate, so the provider applies both.
+- When neither `ClientRegistration.ValidScopes` nor
+  `CIMDOptions.ValidScopes` is set, the scopes a document names are
+  narrowed to `RequiredScopes`, and with no required scopes a document
+  client gets no scope, as Python's `OAuthProxy` gives its manager
+  `valid_scopes or required_scopes`. A `DefaultScope` the server sets for
+  a document that names none is kept
+  (`TestDocumentScopesFallBackToTheRequiredScopes`).
 - Documents are fetched through `auth/ssrf`: https only, every resolved
   address checked against private, loopback, link-local, and other
   internal ranges, connections pinned to the checked addresses, no
@@ -108,18 +126,28 @@ with its own answer, in `departures` in `oauth/http_vectors_test.go`.
   ignoring a trailing slash.
 - A `jwks_uri` in a document must be https with a host that is not a
   blocked IP literal when the document is fetched, and the key set is
-  fetched through `auth/ssrf` too.
+  fetched through `auth/ssrf` too, at most 64 KiB, under the limits on
+  fetches of new documents below. The verifier's fetch outlives the
+  request, and a client can need a new verifier for each assertion by
+  naming another algorithm or token endpoint, so without the limits
+  requests that hang up at once would pile up connections
+  (`TestJWKSFetchesShareTheDocumentFetchLimits`).
 - Concurrent requests for one URL share one fetch. That fetch runs on
   `context.WithoutCancel` with its own 30-second deadline, so a client
   that disconnects cannot fail it for the others. No lock is held during
   a network call. The cache keeps at most 1000 documents and follows
-  `Cache-Control`, `Expires`, `ETag`, and `Last-Modified`.
+  `Cache-Control`, `Expires`, `ETag`, and `Last-Modified`. When it is full
+  it drops the document stored first, as Python does, so a new document
+  is always cached, however long the others asked to be kept
+  (`TestAFullCacheOfLongLivedDocumentsTakesANewOne`). The cost: documents
+  an attacker publishes can push others out, which are then fetched again.
 - **Departs from Python:** fetches are limited. Anyone can name a
   document on a host that answers slowly, and the fetch outlives the
   request that started it, so without limits requests that hang up at
   once would pile up connections and goroutines
   (`TestCIMDFetchesAreCapped`).
-  - At most 256 fetches of documents that are not cached run at once.
+  - At most 256 fetches of documents that are not cached, and of key
+    sets, run at once.
     Refreshes of cached documents may use 64 more slots, so slow fetches
     of new documents cannot starve them
     (`TestACachedDocumentsRefreshHasReservedSlots`).
@@ -127,11 +155,15 @@ with its own answer, in `departures` in `oauth/http_vectors_test.go`.
     Public Suffix List (`golang.org/x/net/publicsuffix`), so many
     hostnames under one domain share a limit: holding 256 slots takes 64
     domains.
-  - At most 4 connections are open to one address. The count comes from
+  - At most 64 connections are open to one address. The count comes from
     `ssrf.Fetcher.Admit`, which sees each address the fetch dials, so a
     host whose DNS answers one address to a lookup and another to the
     fetch cannot charge its connections to someone else's address
-    (`TestAdmitCountsTheAddressDialedNotAnEarlierLookup`).
+    (`TestAdmitCountsTheAddressDialedNotAnEarlierLookup`). Many clients
+    serve their documents from a shared CDN or static hosting address,
+    so the limit is 16 domains' worth: a few slow domains on that
+    address leave room for the others, and holding it takes 16 domains
+    (`TestHoldingASharedAddressTakesManyDomains`).
   - A request past a limit resolves to no client without fetching. A
     failed fetch is remembered for 10 seconds, for up to 1000 URLs, and a
     request for that URL in that time fails without fetching; a refusal
@@ -310,3 +342,216 @@ with its own answer, in `departures` in `oauth/http_vectors_test.go`.
   derivations (PBKDF2 with a million iterations, and HKDF), checked
   against `keys.json`. An empty `JWTSigningKey` or `UpstreamClientSecret`
   counts as unset, where Python would derive a key from the empty string.
+
+## The OAuth proxy
+
+`Proxy` ports Python FastMCP's `OAuthProxy` and `OIDCProxy`. The cross
+language tests in `oauth/proxy_python_interop_test.go` register a client
+on a Python proxy, finish its login on a Go proxy over the same Redis, and
+have Python verify the Go proxy's token and refresh its grant.
+
+### Tokens
+
+- The proxy issues its own tokens, HS256 JWTs signed with the key
+  `DeriveSigningKey` derives. A token carries `iss` (the proxy's issuer),
+  `aud` (the MCP endpoint's resource URL), `client_id`, `scope`, `exp`,
+  `iat`, and `jti`; a refresh token also carries `token_use: refresh` and
+  `grant`, the grant's ID. `VerifyToken` accepts only an access token with
+  all of them, signed with HS256 by that key, and refuses a refresh token,
+  another resource's token, and an expired one. **Departs from Python:**
+  a token without `exp` is refused.
+- A token is a reference: its `jti` maps to the grant, whose record holds
+  the upstream tokens, so retiring the mapping or ending the grant stops
+  the token even though its signature still verifies.
+- Upstream tokens never reach a client. The callback redirect carries the
+  proxy's code, and the token endpoint answers with the proxy's tokens
+  only. The tests check every client response for the upstream tokens.
+- On each MCP request the grant's upstream access token, or the token
+  `ProxyHooks.VerificationToken` names, goes to `TokenVerifier`. With
+  `AlternateVerification`, the verified token takes the upstream access
+  token's value, scopes, and expiry, and the proxy checks
+  `RequiredScopes` against the upstream scopes when the verifier has no
+  required scopes of its own, as for an ID token.
+- An upstream access token that has expired, or expires within
+  `TokenExpiryThreshold`, is refreshed during the request, under a lock
+  per grant so that one process refreshes a grant once at a time. The
+  locks are not shared by replicas: when a refresh fails, the proxy reads
+  the grant again, since another replica may have rotated the upstream
+  refresh token, and the grant as read decides. A grant that is gone or
+  cannot be read then refuses the token, even when the upstream token
+  still verifies within the threshold, since the grant may have been
+  revoked. A process keeps at most 10,000 locks, dropping the least
+  recently used.
+- **Departs from Python:** a store failure while verifying a token
+  answers 500 rather than refusing the token, so an outage is not
+  reported to clients as a bad token. The exception is a store failure
+  during a refresh while verifying, which refuses the token with 401, as
+  in Python: the proxy cannot tell whether the grant still stands
+  (`TestTransparentRefreshReportsStoreFailures`).
+
+### Codes and refresh tokens
+
+- The callback's code lasts five minutes, is bound to the client and its
+  PKCE challenge, and is redeemed by deleting it, so only one of several
+  requests that present it redeems it, across replicas. An upstream token
+  response whose `expires_in` is not positive is refused before the code
+  is used up.
+- **Departs from Python:** a code also records the issuer and resource of
+  the proxy that issued it, and a proxy refuses a code that names another
+  (`TestProxyRefusesACodeAnotherProxyIssued`). Without this, two MCP
+  servers whose proxies share a store and an upstream app redeem each
+  other's codes, so a client authorized for one gets tokens for the
+  other. Python's `ClientCode` has neither field, and pydantic ignores
+  them when it reads a Go code; a code without them, which Python wrote,
+  is accepted, so the binding holds only between Go proxies. A Go proxy
+  and a Python proxy for different MCP servers still redeem each other's
+  codes, so servers that mix the two must not share a store, or must give
+  each server its own (`TestProxyRefusesACodeAnotherProxyIssued` covers
+  only Go proxies).
+- **Departs from Python:** a lifetime in an upstream token response,
+  `expires_in` or `refresh_expires_in`, is capped at ten years, and a
+  number past the int64 range reads as 2^62 seconds before the cap.
+  Without the cap, a provider's `expires_in` above about 9.2 billion
+  seconds overflows the store TTL to a negative duration, which the store
+  refuses after the code is used up. A negative lifetime in a refresh
+  while verifying reads as 0, so the upstream token counts as expired
+  and is refreshed again, where it would otherwise overflow to an expiry
+  centuries away. A stored refresh expiry, which a Python proxy can write
+  past any `time.Duration`, is capped the same way, so it does not wrap
+  to a one-second refresh token.
+- A claims hook (`ExtractUpstreamClaims`) that panics fails like one that
+  returns an error. A refresh calls it after the upstream provider may
+  have rotated its refresh token, and the rotated token is stored either
+  way (`TestClientRefreshKeepsTheRotatedTokenWhenAHookPanics`).
+- Refresh tokens are kept under their SHA-256 hash, never their value. A
+  refresh is redeemed by deleting the hash after the upstream refresh
+  succeeds, so a failed upstream refresh leaves the token usable and only
+  one of several concurrent refreshes rotates it.
+- **Departs from Python:** a client's refresh takes the grant's lock, the
+  one a refresh while verifying takes, and under it checks that its
+  refresh token is still live and reads the grant again. So concurrent
+  refreshes of one grant in a process present the upstream refresh token
+  once, and a client's refresh after a refresh while verifying presents
+  the rotated upstream token
+  (`TestProxyRefreshesUpstreamOnceForConcurrentRefreshes`). Python locks
+  only the refresh while verifying, so the others present a spent
+  upstream refresh token, which a rotating provider refuses and one with
+  reuse detection, such as Auth0 or Okta, takes as a replay that ends the
+  token family. The locks do not span replicas.
+- A rotated refresh token is recorded under its hash. Presenting it again
+  within 60 seconds is refused as a duplicate, such as a retried refresh.
+  Later, it ends the grant: the proxy asks the upstream provider to revoke
+  the upstream refresh token, writes an ended-grant marker, and deletes
+  the grant's upstream tokens. **Departs from Python:** the rotation
+  record is deleted once the grant has ended, as `StoreBackend` deletes
+  spent records, so presenting the token again costs one lookup.
+- The ended-grant marker is checked after a refresh writes the grant's
+  tokens and when a token is verified, so a refresh that races the end of
+  a grant cannot bring it back.
+- Revoking a refresh token ends its grant, before its record is deleted,
+  so a revocation interrupted by a store failure can be retried. Revoking
+  an access token deletes its `jti` mapping. Revocation accepts only a
+  token the proxy signed for the client that presents it.
+- Upstream revocation is best effort, as in Python: a failure is logged.
+
+### The callback
+
+- The callback answers an unknown or expired transaction, or a request
+  without a code or error, with a 400 page, and never redirects.
+- **Departs from Python:** before it redirects, with a code or with an
+  error, it resolves the transaction's client again and checks the
+  redirect URI against that client's rule, so a pattern removed, or a
+  client deleted, since the authorization request takes effect. Python
+  checks only `AllowedClientRedirectURIs`.
+- An error from the upstream provider goes on to the client's redirect
+  URI, with the client's state and `iss`, when the transaction is known.
+  **Departs from Python:** the error ends the transaction, so its state
+  cannot be replayed at the callback to redirect a browser again for 15
+  minutes without the upstream provider
+  (`TestProxyCallbackErrorConsumesTheTransaction`).
+- **Departs from Python:** a failed upstream token exchange answers a 500
+  page without the provider's error text, which can carry internal
+  details. The page is rendered with `html/template` and sent with
+  `Cache-Control: no-store` and `X-Frame-Options: DENY`.
+
+### Redirect URIs
+
+Python FastMCP's proxy departs from the exact matching that OAuth 2.1
+section 4.1.1 and the MCP specification ask for, and the port keeps each
+departure for parity:
+
+- With `AllowedClientRedirectURIs`, a client may use any redirect URI
+  that matches a pattern, whether or not it registered it. A pattern such
+  as `https://*.example.com/*` admits every host it matches.
+- Without patterns, a loopback redirect URI matches a registered one on
+  any port, as RFC 8252 section 7.3 allows for native apps.
+- The upstream provider's client ID is accepted as a client that never
+  registered, for clients that skip registration. It accepts any redirect
+  URI the patterns allow, or, without patterns, any URI with a safe
+  scheme, which only `InsecureAllowAnyClientRedirectURI` allows.
+
+Registration still refuses unsafe redirect URIs, as the provider does.
+
+### Upstream requests
+
+- The proxy sends its own PKCE challenge upstream unless
+  `SkipPKCEForwarding` is set, and the client's `resource` unless
+  `SkipResourceForwarding` is set. The client's PKCE challenge never
+  leaves the proxy.
+- Upstream requests do not follow redirects, are bounded by 30 seconds,
+  and read at most 1 MiB. Client credentials go in a Basic header as
+  authlib sends them, unescaped, or in the body.
+- The `OIDCProxy` discovery document is fetched without following
+  redirects, within 10 seconds by default and 1 MiB, and is kept for five
+  minutes for up to 128 URLs; a failure is not kept. `NewOIDCProxy`
+  refuses a document without an issuer, since the default verifier would
+  then accept tokens without `iss`.
+- **Departs from Python:** the strict checks refuse a document whose
+  `issuer` is not one it could have been discovered from at the URL it
+  was fetched from, ignoring the query (OpenID Connect Discovery 1.0
+  section 4.3, RFC 8414 section 3.3). A host that serves a document
+  naming another issuer would otherwise point the proxy's verifier at
+  that issuer's tokens. Python does not check this, so the check accepts
+  every form a real provider uses (`TestCheckIssuer`): the issuer with
+  `/.well-known/openid-configuration` or
+  `/.well-known/oauth-authorization-server` appended, or inserted after
+  its host as RFC 8414 does; and an issuer with a path segment in braces,
+  such as Azure's multi-tenant `https://login.microsoftonline.com/{tenantid}/v2.0`,
+  where any one segment of the URL, such as `common`, stands for it.
+  `DiscoveryOptions.SkipIssuerCheck` turns off only this check, for a
+  provider that fits none of these; `SkipStrictChecks`, Python's
+  `strict=False`, turns off every check. A document fetched through a
+  redirect names the redirect's target, so it needs `SkipIssuerCheck`.
+
+### Consent
+
+The consent page that protects against a confused deputy is not in this
+version. `NewProxy` refuses `ConsentRequired`, the zero value, and
+`ConsentRemember`, so every proxy runs with `ConsentExternal` or
+`ConsentDisabled`, and `ConsentDisabled` logs Python's warning.
+
+The upstream provider's consent screen does not stand in for the proxy's,
+as Python's own docstring says: it names the proxy's app, not the MCP
+client or its redirect URI, and GitHub and Google skip it for an app the
+user approved before. Without a consent page and with any redirect URI
+allowed, one link gives an attacker a user's tokens: the attacker
+registers a client that redirects to them, or uses the upstream client
+ID, sends the user an `/authorize` link with the attacker's PKCE
+challenge, and redeems the code the callback sends to the attacker's
+redirect URI.
+
+**Departs from Python:** `NewProxy` refuses a proxy without a consent
+page whose `AllowedClientRedirectURIs` is nil, unless
+`InsecureAllowAnyClientRedirectURI` is set, which logs a warning, and the
+upstream client ID accepts any safe redirect URI only with that option.
+Python allows any redirect URI in every consent mode.
+
+The proxy's patterns also apply to every client resolved from a client
+ID metadata document, on top of whatever its CIMD manager allows, at
+authorization and at the callback. A manager the operator builds, such
+as one with a shared `ReplayStore`, carries no patterns unless given
+them, and without this a document listing an attacker's redirect URI
+would bring the attack back (`TestProxyAppliesItsPatternsToDocumentClients`).
+The proxy applies them in `Provider.client`, where every lookup of a
+client goes, rather than refusing a manager without patterns, which
+could not see a manager's patterns change later.

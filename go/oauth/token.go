@@ -133,9 +133,7 @@ func validateTokenRequest(f form) (string, string) {
 		case !present && slices.Contains(requiredGrantFields, field):
 			errs.add(grant+"."+field, msgRequired)
 		case present && field == "redirect_uri":
-			if _, valid := normalizeURL(value); !valid {
-				errs.add(grant+"."+field, urlMessage(value))
-			}
+			checkRedirectURI(&errs, grant+"."+field, value)
 		}
 	}
 	return grant, errs.String()

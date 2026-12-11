@@ -1,10 +1,12 @@
 package oauth
 
 import (
+	"bytes"
 	"container/list"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/mail"
@@ -22,6 +24,7 @@ import (
 // Limits of the document fetch and cache, Python FastMCP's.
 const (
 	cimdMaxSize        = 5120
+	cimdMaxJWKSSize    = 64 << 10
 	cimdMaxEntries     = 1000
 	cimdDefaultTTL     = time.Hour
 	cimdDefaultTimeout = 10 * time.Second
@@ -35,13 +38,17 @@ const (
 //
 // The per-domain limit counts registrable domains, so many hostnames under
 // one domain share it, and the per-address limit counts the addresses the
-// fetches dial. Refreshes of cached documents have slots of their own, so
-// slow fetches of new documents cannot starve them.
+// fetches dial. Many clients' documents share a CDN or static hosting
+// address, so the per-address limit is 16 domains' worth: a few slow
+// domains on a shared address leave room for the others there, and the
+// fetches for new documents still need 4 addresses to hold. Refreshes of
+// cached documents have slots of their own, so slow fetches of new
+// documents cannot starve them.
 const (
 	cimdMaxFetches        = 256
 	cimdReservedRefreshes = 64
 	cimdMaxDomainFetches  = 4
-	cimdMaxAddressFetches = 4
+	cimdMaxAddressFetches = 16 * cimdMaxDomainFetches
 	cimdMaxFailures       = 1000
 	cimdFailureLifetime   = 10 * time.Second
 	// cimdMaxStale is how long past its expiry a cached document is still
@@ -64,12 +71,12 @@ var errCIMDBusy = errors.New("oauth: too many client ID metadata documents are b
 // Requests for a URL that is already being fetched wait for that fetch
 // rather than starting another. The fetch runs apart from the request that
 // started it, so a client that hangs up does not fail it for the others.
-// At most 256 fetches of new documents run at once, plus 64 refreshes of
-// cached ones; at most 4 run to one registrable domain, such as
-// example.com or example.co.uk, and at most 4 connections are open to one
-// address. A request past a limit fails without fetching. A URL whose
-// fetch failed is not fetched again for 10 seconds; the request fails with
-// the same error.
+// At most 256 fetches of new documents and key sets run at once, plus 64
+// refreshes of cached documents; at most 4 run to one registrable domain,
+// such as example.com or example.co.uk, and at most 64 connections are
+// open to one address. A request past a limit fails without fetching. A
+// URL whose fetch failed is not fetched again for 10 seconds; the request
+// fails with the same error.
 //
 // When a cached document has expired and cannot be refreshed, because a
 // limit refused the fetch or the host could not be reached or answered
@@ -203,10 +210,7 @@ func (f *CIMDFetcher) Fetch(ctx context.Context, clientIDURL string) (*CIMDDocum
 			call.doc, call.err = f.refresh(fetchCtx, clientIDURL)
 			f.mu.Lock()
 			delete(f.inflight, clientIDURL)
-			f.running--
-			if f.domainRunning[domain]--; f.domainRunning[domain] == 0 {
-				delete(f.domainRunning, domain)
-			}
+			f.finishLocked(domain)
 			// A busy refusal says nothing about the host, so it is not
 			// remembered.
 			if call.err != nil && !errors.Is(call.err, errCIMDBusy) {
@@ -228,6 +232,74 @@ func (f *CIMDFetcher) Fetch(ctx context.Context, clientIDURL string) (*CIMDDocum
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// finishLocked gives back the slots of a fetch to domain.
+func (f *CIMDFetcher) finishLocked(domain string) {
+	f.running--
+	if f.domainRunning[domain]--; f.domainRunning[domain] == 0 {
+		delete(f.domainRunning, domain)
+	}
+}
+
+// fetchJWKS fetches the key set at a document's jwks_uri with the limits
+// of a fetch of a new document: a slot of those for new documents, one of
+// its registrable domain's, and its connections counted against the
+// address limit. The verifier runs it apart from the request, so without
+// them assertions that each need a new verifier would each hold a
+// connection for up to 30 seconds after the client hung up.
+func (f *CIMDFetcher) fetchJWKS(ctx context.Context, rawURL string) ([]byte, error) {
+	domain := fetchDomain(rawURL)
+	f.mu.Lock()
+	f.initLocked()
+	if f.running >= cimdMaxFetches || f.domainRunning[domain] >= cimdMaxDomainFetches {
+		f.mu.Unlock()
+		return nil, errCIMDBusy
+	}
+	f.running++
+	f.domainRunning[domain]++
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.finishLocked(domain)
+	}()
+	send := f.send
+	if send == nil {
+		fetcher := &ssrf.Fetcher{MaxSize: cimdMaxJWKSSize, Timeout: f.timeout(), OverallTimeout: cimdOverallTimeout, Admit: f.admit}
+		send = fetcher.FetchResponse
+	}
+	resp, err := send(ctx, rawURL, nil, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+// A cimdJWKSTransport serves the key set requests of the verifier for one
+// jwks_uri through fetchJWKS. It fetches uri, the one URL the verifier asks
+// for.
+type cimdJWKSTransport struct {
+	fetcher *CIMDFetcher
+	uri     string
+}
+
+func (t cimdJWKSTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	body, err := t.fetcher.fetchJWKS(req.Context(), t.uri)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{
+		Status:        "200 OK",
+		StatusCode:    http.StatusOK,
+		Proto:         "HTTP/1.1",
+		ProtoMajor:    1,
+		ProtoMinor:    1,
+		Header:        http.Header{},
+		Body:          io.NopCloser(bytes.NewReader(body)),
+		ContentLength: int64(len(body)),
+		Request:       req,
+	}, nil
 }
 
 func (f *CIMDFetcher) initLocked() {
@@ -384,12 +456,15 @@ func (f *CIMDFetcher) sender() func(context.Context, string, http.Header, ...int
 	if f.send != nil {
 		return f.send
 	}
-	timeout := f.Timeout
-	if timeout <= 0 {
-		timeout = cimdDefaultTimeout
-	}
-	fetcher := &ssrf.Fetcher{MaxSize: cimdMaxSize, Timeout: timeout, OverallTimeout: cimdOverallTimeout, RequirePath: true, Admit: f.admit}
+	fetcher := &ssrf.Fetcher{MaxSize: cimdMaxSize, Timeout: f.timeout(), OverallTimeout: cimdOverallTimeout, RequirePath: true, Admit: f.admit}
 	return fetcher.FetchResponse
+}
+
+func (f *CIMDFetcher) timeout() time.Duration {
+	if f.Timeout <= 0 {
+		return cimdDefaultTimeout
+	}
+	return f.Timeout
 }
 
 // store caches an entry, or drops the URL's entry when the response said

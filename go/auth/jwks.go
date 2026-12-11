@@ -30,7 +30,7 @@ const (
 	// may name, as in Python.
 	defaultKID = "_default"
 	// jwksFetchTimeout bounds a refresh, which runs detached from the
-	// request that started it.
+	// requests that wait for it and can outlive all of them.
 	jwksFetchTimeout = 30 * time.Second
 )
 
@@ -44,14 +44,12 @@ type jwksCache struct {
 	interval time.Duration
 	fetch    func(ctx context.Context) ([]byte, error)
 
-	// refreshing holds one token while a refresh runs, so a burst of
-	// tokens with a new key costs one fetch. It is held across the fetch;
-	// mu is not, so a token whose key is cached never waits for a refresh.
-	// It is a channel rather than a mutex so that a test can see a caller
-	// waiting on it.
-	refreshing chan struct{}
-	// mu guards the fields below.
-	mu          sync.Mutex
+	// mu guards the fields below. It is not held across a fetch, so a
+	// token whose key is cached never waits for a refresh.
+	mu sync.Mutex
+	// refreshing is the refresh in flight, or nil. A burst of tokens with
+	// a new key waits for this one rather than each fetching the set.
+	refreshing  *jwksRefresh
 	keys        map[string]any
 	fetchedAt   time.Time
 	attemptedAt time.Time
@@ -59,7 +57,7 @@ type jwksCache struct {
 }
 
 func newJWKSCache(opts JWTOptions, kty string) *jwksCache {
-	c := &jwksCache{uri: opts.JWKSURI, kty: kty, interval: opts.JWKSRefreshInterval, refreshing: make(chan struct{}, 1)}
+	c := &jwksCache{uri: opts.JWKSURI, kty: kty, interval: opts.JWKSRefreshInterval}
 	if c.interval == 0 {
 		c.interval = defaultJWKSRefreshInterval
 	}
@@ -102,32 +100,66 @@ func get(ctx context.Context, client *http.Client, uri string) ([]byte, error) {
 	return body, err
 }
 
+// jwksRefresh is one fetch of the set, which closes done when it ends.
+type jwksRefresh struct {
+	done chan struct{}
+	key  any
+	err  error
+}
+
 // key returns the key for a token whose header names kid: the key with
 // that kid, or for a kid that is empty or missing, the only key in the set.
 // It looks in the cache before it waits for a refresh, as Python does.
+//
+// The fetch runs in its own goroutine, detached from every caller and
+// bounded by jwksFetchTimeout, and each caller waits for it only until its
+// own context ends. A client that hangs up gets its answer at once, but
+// the fetch goes on: cancelling it would use up the refresh slot without
+// fetching a set, which keeps a newly rotated key out for the whole
+// refresh interval. A stuck endpoint holds one goroutine per verifier for
+// at most jwksFetchTimeout.
 func (c *jwksCache) key(ctx context.Context, kid string) (any, error) {
-	if key, ok := c.fresh(kid); ok {
-		return key, nil
-	}
-	c.refreshing <- struct{}{}
-	defer func() { <-c.refreshing }()
-	// Another refresh may have fetched the key while this one waited.
-	if key, ok := c.fresh(kid); ok {
-		return key, nil
-	}
-	c.mu.Lock()
-	if c.attempted && time.Since(c.attemptedAt) < c.interval {
+	for {
+		if key, ok := c.fresh(kid); ok {
+			return key, nil
+		}
+		c.mu.Lock()
+		r, started := c.refreshing, false
+		if r == nil {
+			if c.attempted && time.Since(c.attemptedAt) < c.interval {
+				c.mu.Unlock()
+				return nil, errors.New("no matching fresh JWKS key; refresh available shortly")
+			}
+			c.attempted, c.attemptedAt = true, time.Now()
+			r, started = &jwksRefresh{done: make(chan struct{})}, true
+			c.refreshing = r
+			go c.run(context.WithoutCancel(ctx), r, kid)
+		}
 		c.mu.Unlock()
-		return nil, errors.New("no matching fresh JWKS key; refresh available shortly")
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-r.done:
+		}
+		if started {
+			return r.key, r.err
+		}
+		// A refresh this caller joined may have fetched its key; if not,
+		// the loop starts another one when the interval allows.
 	}
-	c.attempted, c.attemptedAt = true, time.Now()
-	c.mu.Unlock()
-	// The fetch outlives the request that started it: a client that hangs
-	// up would otherwise fail the fetch and use up the refresh slot, which
-	// keeps a newly rotated key out for the whole refresh interval.
-	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jwksFetchTimeout)
+}
+
+// run fetches the set for r under jwksFetchTimeout, then clears the
+// refresh in flight before it closes done, so a caller that wakes on done
+// never joins a refresh that has ended.
+func (c *jwksCache) run(ctx context.Context, r *jwksRefresh, kid string) {
+	ctx, cancel := context.WithTimeout(ctx, jwksFetchTimeout)
 	defer cancel()
-	return c.refresh(fetchCtx, kid)
+	r.key, r.err = c.refresh(ctx, kid)
+	c.mu.Lock()
+	c.refreshing = nil
+	c.mu.Unlock()
+	close(r.done)
 }
 
 // fresh returns the cached key for kid while the set is less than jwksTTL

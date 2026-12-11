@@ -90,12 +90,12 @@ func (h *docHost) requestHeaders() []http.Header {
 
 // send fetches as ssrf.Fetcher.FetchResponse does, from the test server.
 func (h *docHost) send(ctx context.Context, rawURL string, header http.Header, statuses ...int) (*ssrf.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil) //nolint:gosec // The URL is the test server's.
 	if err != nil {
 		return nil, err
 	}
 	req.Header = header
-	resp, err := h.client.Do(req)
+	resp, err := h.client.Do(req) //nolint:gosec // The URL is the test server's.
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ssrf.ErrFetch, err)
 	}

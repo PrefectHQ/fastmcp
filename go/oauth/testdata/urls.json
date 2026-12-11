@@ -1630,6 +1630,96 @@
    "name": "/\n",
    "pattern": "/?",
    "match": true
+  },
+  {
+   "name": "/b",
+   "pattern": "/[a-c]",
+   "match": true
+  },
+  {
+   "name": "/-",
+   "pattern": "/[a-c-e]",
+   "match": true
+  },
+  {
+   "name": "/d",
+   "pattern": "/[a-c-e]",
+   "match": false
+  },
+  {
+   "name": "/b",
+   "pattern": "/[c-a]",
+   "match": false
+  },
+  {
+   "name": "/b",
+   "pattern": "/[!c-a]",
+   "match": true
+  },
+  {
+   "name": "/b",
+   "pattern": "/[!c-ab]",
+   "match": false
+  },
+  {
+   "name": "/c",
+   "pattern": "/[!c-ab]",
+   "match": true
+  },
+  {
+   "name": "/-",
+   "pattern": "/[c-?!--]",
+   "match": false
+  },
+  {
+   "name": "/c",
+   "pattern": "/[c-?!--]",
+   "match": true
+  },
+  {
+   "name": "/é",
+   "pattern": "/?",
+   "match": true
+  },
+  {
+   "name": "/é",
+   "pattern": "/[é]",
+   "match": true
+  },
+  {
+   "name": "/x/a/y/b/z",
+   "pattern": "/x/*/y/*/z",
+   "match": true
+  },
+  {
+   "name": "/x/a/y/b",
+   "pattern": "/x/*/y/*/z",
+   "match": false
+  },
+  {
+   "name": "/a",
+   "pattern": "/a*a",
+   "match": false
+  },
+  {
+   "name": "/abab",
+   "pattern": "/*ab*ab",
+   "match": true
+  },
+  {
+   "name": "/aXbXc",
+   "pattern": "/a*b*c",
+   "match": true
+  },
+  {
+   "name": "/acb",
+   "pattern": "/a*b*c",
+   "match": false
+  },
+  {
+   "name": "/abc",
+   "pattern": "/*x*",
+   "match": false
   }
  ]
 }
