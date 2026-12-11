@@ -1,22 +1,22 @@
 # FastMCP maintenance status
 
-As of 2026-12-10T21:03:01Z. Generated twice a day by [maintenance-status](https://github.com/PrefectHQ/fastmcp/actions/workflows/maintenance-status.yml); machine-readable as [status.json](status.json). How the project is run: [Development guide](https://github.com/PrefectHQ/fastmcp/blob/main/docs/development/contributing.mdx#maintenance-and-automation).
+As of 2026-12-11T13:03:46Z. Generated twice a day by [maintenance-status](https://github.com/PrefectHQ/fastmcp/actions/workflows/maintenance-status.yml); machine-readable as [status.json](status.json). How the project is run: [Development guide](https://github.com/PrefectHQ/fastmcp/blob/main/docs/development/contributing.mdx#maintenance-and-automation).
 
 | automation | state | last ok | runs on | cadence |
 |---|---|---|---|---|
-| [issue-link gate](https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml) | ok | 2026-12-10 | github-actions | on each external PR change and each issue assignment |
-| [contributor CI approval](https://github.com/PrefectHQ/fastmcp/actions/workflows/approve-contributor-ci.yml) | ok | 2026-12-10 | github-actions | every 30 minutes |
+| [issue-link gate](https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml) | ok | 2026-12-11 | github-actions | on each external PR change and each issue assignment |
+| [contributor CI approval](https://github.com/PrefectHQ/fastmcp/actions/workflows/approve-contributor-ci.yml) | ok | 2026-12-11 | github-actions | every 30 minutes |
 | [labeling](https://github.com/PrefectHQ/fastmcp/actions/workflows/marvin-label-triage.yml) | off | 2026-11-18 | github-actions | on each new issue or PR |
-| [PR type labels](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-pr-type.yml) | ok | 2026-12-10 | github-actions | on each new or edited PR |
-| [issue type labels](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-issue-type.yml) | ok | 2026-12-10 | github-actions | on each new issue |
+| [PR type labels](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-pr-type.yml) | ok | 2026-12-11 | github-actions | on each new or edited PR |
+| [issue type labels](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-issue-type.yml) | ok | 2026-12-11 | github-actions | on each new issue |
 | [duplicate detection](https://github.com/PrefectHQ/fastmcp/actions/workflows/marvin-dedupe-issues.yml) | off | 2026-11-18 | github-actions | on each new issue |
-| [auto-close](https://github.com/PrefectHQ/fastmcp/actions/workflows/auto-close-duplicates.yml) | ok | 2026-12-10 | github-actions | daily |
+| [auto-close](https://github.com/PrefectHQ/fastmcp/actions/workflows/auto-close-duplicates.yml) | ok | 2026-12-11 | github-actions | daily |
 | [CI failure analysis](https://github.com/PrefectHQ/fastmcp/actions/workflows/marvin-test-failure.yml) | off | 2026-11-18 | github-actions | after each failed PR run |
-| [maintainer commands](https://github.com/PrefectHQ/fastmcp/actions/workflows/marvin-comment-on-issue.yml) | degraded | 2026-12-10 | github-actions | on a maintainer's comment |
-| [upgrade checks](https://github.com/PrefectHQ/fastmcp/actions/workflows/run-upgrade-checks.yml) | ok | 2026-12-10 | github-actions | nightly |
+| [maintainer commands](https://github.com/PrefectHQ/fastmcp/actions/workflows/marvin-comment-on-issue.yml) | degraded | — | github-actions | on a maintainer's comment |
+| [upgrade checks](https://github.com/PrefectHQ/fastmcp/actions/workflows/run-upgrade-checks.yml) | ok | 2026-12-11 | github-actions | nightly |
 | [release publishing](https://github.com/PrefectHQ/fastmcp/actions/workflows/publish-fastmcp-slim.yml) | ok | 2026-12-09 | github-actions | on each release |
-| [docs deploy](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-docs.yml) | ok | 2026-12-09 | github-actions | on each docs publication |
-| [contributor queue](https://github.com/PrefectHQ/fastmcp/pulls?q=is%3Apr+is%3Aopen+label%3Amissing-issue-link) | ok | 2026-12-10 | github-actions | twice daily |
+| [docs deploy](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-docs.yml) | ok | 2026-12-11 | github-actions | on each docs publication |
+| [contributor queue](https://github.com/PrefectHQ/fastmcp/pulls?q=is%3Apr+is%3Aopen+label%3Amissing-issue-link) | ok | 2026-12-11 | github-actions | twice daily |
 
 **Contributor queue:** 4 PRs waiting on assignment; the oldest has waited 54 days, and 4 have waited more than a week.
 
