@@ -128,6 +128,22 @@ func TestSearchNotesRejectsEmptyQuery(t *testing.T) {
 `fastmcptest.Transports()` runs the same test over memory, stdio, and HTTP.
 See `docs/testing.md`.
 
+## Component metadata and apps
+
+Server identity is `WithTitle`, `WithDescription`, `WithWebsiteURL`, and
+`WithIcons`. `Icons` works on every component; `ResourceAnnotations`,
+`Size`, and `CacheHint` on resources. `App(fastmcp.AppConfig{...})` sets the
+typed `_meta.ui` (`CSP`, `Permissions`, `Domain`, `PrefersBorder`,
+`Visibility`); a tool's page must be a `ui://` URI, and `s.CheckAppLinks()`
+finds pages nobody serves. Read a component's tags with
+`fastmcp.ComponentTags(meta)` or `fastmcp.HasTag(meta, tag)`, never by
+asserting `[]string`, because tags decoded from JSON are a `[]any`.
+`Timeout(d)` limits a tool call: it answers at the limit and cancels the
+handler's context, and a handler that ignores `ctx` keeps running unseen. Match the failure
+with `errors.Is(err, fastmcp.ErrToolTimeout)`. `AddFileResource`, `AddDirectoryResource`, and `AddFeedbackTool` cover
+files, directory listings, and agent feedback. Read `docs/apps.md`,
+`docs/resources.md`, and `docs/tools.md`.
+
 ## Skills
 
 Build a skill with `skills.FromFS` over an `embed.FS`, or with `skills.New`

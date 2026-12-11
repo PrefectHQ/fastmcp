@@ -26,6 +26,7 @@ type serverConfig struct {
 	env          func(string) string
 	auth         AuthProvider
 	pushTimeout  time.Duration
+	display      serverDisplay
 	// setup runs, in order, on the new server once New has built it, for
 	// options that act on the server rather than configure it, such as
 	// WithExtension.
@@ -247,6 +248,7 @@ type toolConfig struct {
 	inputSchema        *jsonschema.Schema
 	outputSchema       *jsonschema.Schema
 	ui                 string
+	metadata
 }
 
 type resourceConfig struct {
@@ -255,6 +257,7 @@ type resourceConfig struct {
 	meta                         map[string]any
 	exempt                       []string
 	completers                   map[string]CompleteFunc
+	metadata
 }
 
 type promptConfig struct {
@@ -262,6 +265,7 @@ type promptConfig struct {
 	tags               []string
 	meta               map[string]any
 	completers         map[string]CompleteFunc
+	metadata
 }
 
 func newToolConfig(opts []ToolOption) toolConfig {
@@ -289,18 +293,16 @@ func newPromptConfig(opts []PromptOption) promptConfig {
 }
 
 // wireMeta returns the tool's _meta: its Meta entries, plus fastmcp.tags
-// and ui.resourceUri when they are set.
+// and the ui entries of App and UI when they are set.
 func (c toolConfig) wireMeta() mcp.Meta {
-	meta := wireMeta(c.meta, c.tags)
-	if c.ui != "" {
-		meta = withNested(meta, "ui", "resourceUri", c.ui)
-	}
-	return meta
+	return withApp(wireMeta(c.meta, c.tags), c.app, c.ui)
 }
 
 // wireMeta returns the resource's _meta: its Meta entries, plus
-// fastmcp.tags when it has tags.
-func (c resourceConfig) wireMeta() mcp.Meta { return wireMeta(c.meta, c.tags) }
+// fastmcp.tags when it has tags, and the ui entries of App.
+func (c resourceConfig) wireMeta() mcp.Meta {
+	return withApp(wireMeta(c.meta, c.tags), c.app, "")
+}
 
 // wireMeta returns the prompt's _meta: its Meta entries, plus fastmcp.tags
 // when it has tags.

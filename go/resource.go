@@ -1,6 +1,7 @@
 package fastmcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,10 @@ const MIMETypeApp = "text/html;profile=mcp-app"
 // error, whose message [WithMaskErrorDetails] hides unless the error wraps
 // an [*Error]. A panic in fn is such an error too, and the server logs it
 // with its stack.
+//
+// AddResource panics when [App] sets ResourceURI or Visibility, or when
+// [CacheHint] has a negative TTL or a scope other than "public" and
+// "private".
 func AddResource[Out any](s *Server, uri string,
 	fn func(context.Context) (Out, error), opts ...ResourceOption,
 ) {
@@ -38,6 +43,7 @@ func AddResource[Out any](s *Server, uri string,
 	if len(cfg.completers) > 0 {
 		panic(fmt.Sprintf("fastmcp: resource %q has no parameters to complete; use a resource template", uri))
 	}
+	cfg.mustBeValid("resource", uri)
 	convert, mimeType := contentsFor[Out](uri, cfg.mimeType)
 	s.register("resource", uri)
 	// Deferred, so subscribers hear of the change once the SDK has it.
@@ -49,8 +55,11 @@ func AddResource[Out any](s *Server, uri string,
 		Description: cfg.description,
 		MIMEType:    mimeType,
 		Meta:        cfg.wireMeta(),
+		Annotations: cfg.resourceAnnotations,
+		Size:        cfg.size,
+		Icons:       cfg.icons,
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		return readResource(ctx, s, req, mimeType, convert, fn)
+		return readResource(ctx, s, req, mimeType, cfg.cache, convert, fn)
 	})
 }
 
@@ -116,7 +125,7 @@ var errRawRequestState = errors.New("fastmcp: a handler result set RequestState;
 // readResource runs one round of a resource handler, for fixed resources
 // and templates alike.
 func readResource[Out any](ctx context.Context, s *Server, req *mcp.ReadResourceRequest, mimeType string,
-	convert toContents[Out], fn func(context.Context) (Out, error),
+	hint *mcp.Cacheable, convert toContents[Out], fn func(context.Context) (Out, error),
 ) (*mcp.ReadResourceResult, error) {
 	uri := req.Params.URI
 	b := binding{Method: "resources/read", Name: uri}
@@ -138,7 +147,24 @@ func readResource[Out any](ctx context.Context, s *Server, req *mcp.ReadResource
 	if state != "" {
 		return &mcp.ReadResourceResult{InputRequests: requests, RequestState: state}, nil
 	}
+	applyHint(res, hint)
 	return res, nil
+}
+
+// applyHint gives res the resource's cache hint, unless the handler set a
+// TTL or a scope on the result itself.
+func applyHint(res *mcp.ReadResourceResult, hint *mcp.Cacheable) {
+	if hint == nil || res == nil || res.CacheScope != "" || res.TTLMs != 0 {
+		return
+	}
+	res.Cacheable = *hint
+}
+
+// mustBeValid panics when the resource options contradict each other.
+func (c resourceConfig) mustBeValid(kind, key string) {
+	if err := cmp.Or(c.validateApp(), c.checkCache()); err != nil {
+		panic(fmt.Sprintf("fastmcp: %s %q: %v", kind, key, err))
+	}
 }
 
 // isAppURI reports whether uri is in the ui:// scheme, which names an MCP

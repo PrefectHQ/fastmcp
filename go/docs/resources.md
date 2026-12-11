@@ -434,6 +434,93 @@ func ExampleExemptParams() {
 }
 ```
 
+## Metadata
+
+Resources and templates take the options every component takes, plus
+three of their own:
+
+| Option | Effect |
+| --- | --- |
+| `Icons(icons...)` | Icons that clients show beside the resource. |
+| `ResourceAnnotations(a)` | An `mcp.Annotations`: who the resource is for, how important it is, and when it last changed. |
+| `Size(bytes)` | The size of the contents in bytes, which a host can show or use to estimate context. Fixed resources only. |
+| `CacheHint(ttl, scope)` | How long a client may keep each read, and who may keep it. It replaces the server's `WithCache` default for this resource. |
+
+```go
+func ExampleCacheHint() {
+	s := fastmcp.New("notes")
+	fastmcp.AddResource(s, "notes://readme", func(context.Context) (string, error) { return "hi", nil },
+		fastmcp.CacheHint(30*time.Second, "private"))
+	c := mustConnect(s)
+	res, _ := c.ReadResource(context.Background(), "notes://readme")
+	fmt.Println(res.TTLMs, res.CacheScope)
+	_ = c.Close()
+	// Output: 30000 private
+}
+```
+
+A handler that returns an `*mcp.ReadResourceResult` can set `TTLMs` or
+`CacheScope` on it, which replaces the hint for that read. A TTL of zero
+with no scope counts as not set, so set the scope to ask for zero.
+
+## Files and directories
+
+`fastmcp.AddFileResource` serves a file by absolute path, read on every read:
+
+```go
+func ExampleAddFileResource() {
+	dir, _ := os.MkdirTemp("", "notes")
+	defer func() { _ = os.RemoveAll(dir) }()
+	_ = os.WriteFile(filepath.Join(dir, "readme.txt"), []byte("Notes live here."), 0o600)
+
+	s := fastmcp.New("notes")
+	fastmcp.AddFileResource(s, "notes://readme", filepath.Join(dir, "readme.txt"))
+	c := mustConnect(s)
+	res, _ := c.ReadResource(context.Background(), "notes://readme")
+	fmt.Println(res.Contents[0].Text)
+	_ = c.Close()
+	// Output: Notes live here.
+}
+```
+
+The MIME type is `text/plain` unless `MIMEType` says otherwise. A file with
+a `text/*`, JSON, XML, or JavaScript type is sent as text, and any other
+file as a blob. A text file whose bytes are not UTF-8 fails the read, as in
+Python. A file that cannot be read fails the read with a message that names
+the file and not the cause, which the server logs. The message carries the
+absolute path to every client, as Python's does, and `WithMaskErrorDetails`
+does not hide it.
+
+`fastmcp.AddDirectoryResource` serves the list of files in a directory as
+JSON. A `fastmcp.DirectoryListing` chooses whether to descend into
+subdirectories and which files to keep, by a `path.Match` pattern:
+
+```go
+func ExampleAddDirectoryResource() {
+	dir, _ := os.MkdirTemp("", "notes")
+	defer func() { _ = os.RemoveAll(dir) }()
+	_ = os.WriteFile(filepath.Join(dir, "a.md"), nil, 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "b.txt"), nil, 0o600)
+
+	s := fastmcp.New("notes")
+	fastmcp.AddDirectoryResource(s, "notes://files", dir, fastmcp.DirectoryListing{Pattern: "*.md"})
+	c := mustConnect(s)
+	res, _ := c.ReadResource(context.Background(), "notes://files")
+	fmt.Println(res.Contents[0].Text)
+	_ = c.Close()
+	// Output:
+	// {
+	//   "files": [
+	//     "a.md"
+	//   ]
+	// }
+}
+```
+
+Names are relative to the directory, sorted, and use forward slashes. With
+`Recursive`, a pattern matches the end of a path, so `*.md` keeps Markdown
+files at any depth, and a subdirectory that cannot be read is skipped. The pattern has no `**`.
+
 ## Errors
 
 A function that returns an error wrapping `fastmcp.ErrNotFound` answers the

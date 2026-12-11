@@ -1,10 +1,12 @@
 package fastmcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -47,9 +49,14 @@ import (
 //
 // AddTool panics when a schema cannot be built from In or Out, when the
 // input schema's type is not "object", or when a schema given with
-// [InputSchema] or [OutputSchema] does not resolve.
+// [InputSchema] or [OutputSchema] does not resolve, when the page given
+// with [UI] or [App] is not a ui:// URI, or when [App] sets a visibility
+// other than [VisibleToModel] and [VisibleToApp].
 func AddTool[In, Out any](s *Server, name string, fn func(context.Context, In) (Out, error), opts ...ToolOption) {
 	cfg := newToolConfig(opts)
+	if err := cmp.Or(cfg.validateApp(), cfg.checkTimeout()); err != nil {
+		panic(fmt.Sprintf("fastmcp: tool %q: %v", name, err))
+	}
 	input, err := buildSchema(cfg.inputSchema, schema.For[In])
 	if err != nil {
 		panic(fmt.Sprintf("fastmcp: tool %q: input schema: %v", name, err))
@@ -69,6 +76,7 @@ func AddTool[In, Out any](s *Server, name string, fn func(context.Context, In) (
 		Description: cfg.description,
 		Annotations: cfg.annotations,
 		Meta:        cfg.wireMeta(),
+		Icons:       cfg.icons,
 		InputSchema: input.JSON(),
 	}
 	// The SDK reads a nil *jsonschema.Schema in this interface field as a
@@ -76,7 +84,8 @@ func AddTool[In, Out any](s *Server, name string, fn func(context.Context, In) (
 	if output != nil {
 		tool.OutputSchema = output.JSON()
 	}
-	t := &toolCall[In, Out]{server: s, name: name, fn: fn, input: input, convert: convert}
+	t := &toolCall[In, Out]{server: s, name: name, fn: fn, input: input, convert: convert, timeout: cfg.timeout}
+	s.linkApp(name, cfg)
 	s.register("tool", name)
 	s.mcp.AddTool(tool, t.handle)
 	s.changed("tool")
@@ -156,6 +165,8 @@ type toolCall[In, Out any] struct {
 	fn      func(context.Context, In) (Out, error)
 	input   *schema.Schema
 	convert func(Out) (*ToolResult, error)
+	// timeout limits fn, and is zero when the tool has no limit.
+	timeout time.Duration
 }
 
 func (t *toolCall[In, Out]) handle(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -208,7 +219,7 @@ func (t *toolCall[In, Out]) decode(raw json.RawMessage) (In, error) {
 // input becomes a NeedInput error, so that finish seals the round state for
 // it as it does for the handler's own NeedInput.
 func (t *toolCall[In, Out]) run(ctx context.Context, args In) (*ToolResult, error) {
-	out, err := t.fn(ctx, args)
+	out, err := t.callWithTimeout(ctx, args)
 	if err != nil {
 		return nil, err
 	}

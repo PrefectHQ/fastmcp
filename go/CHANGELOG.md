@@ -12,6 +12,23 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Added
 
+- Server `WithTitle`, `WithDescription`, `WithWebsiteURL`, and `WithIcons`;
+  `Icons` on tools, resources, templates, and prompts; `ResourceAnnotations`,
+  `Size`, and `CacheHint` on resources.
+- A typed `AppConfig` for `_meta.ui`, set with `App`: `CSP`, `Permissions`,
+  `Domain`, `PrefersBorder`, and `Visibility`. Registering checks that a
+  tool's page is a `ui://` URI, `Server.CheckAppLinks` finds links to pages
+  nobody serves, and `ModelVisible` reads visibility.
+- `ComponentTags` and `HasTag` read a component's tags from `_meta`, whether
+  it was registered here or decoded from JSON.
+- `Timeout(d)`, a per-tool time limit that cancels the handler's context and
+  answers the call at the limit with Python FastMCP's message, and drops
+  what a late handler returns, sends, or panics with. The error matches
+  `ErrToolTimeout` and not `context.DeadlineExceeded`.
+- `AddFileResource` and `AddDirectoryResource`, and `AddFeedbackTool`.
+- A cache hint set on a resource's own result is no longer replaced by
+  `WithCache`.
+
 - A server, `fastmcp.New`, with a name, version, and instructions.
 - Tools from typed Go functions with `fastmcp.AddTool`. The input schema
   comes from the argument struct's `json`, `jsonschema`, `default`, and

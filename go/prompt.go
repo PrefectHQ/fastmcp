@@ -59,6 +59,7 @@ func AddPrompt[Args, Out any](s *Server, name string,
 		Description: cfg.description,
 		Arguments:   arguments,
 		Meta:        cfg.wireMeta(),
+		Icons:       cfg.icons,
 	}, func(ctx context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 		args, err := strargs.Decode[Args](req.Params.Arguments)
 		if err != nil {
