@@ -103,11 +103,10 @@ type Provider struct {
 	base, issuer string
 	metadata     []byte
 
-	// resources are the resource URLs of the MCP endpoints the provider
-	// served routes for, normalized; a token issued for another resource
-	// is not accepted.
+	// resources maps the canonical form of the resource URL of each MCP
+	// endpoint the provider served routes for to the URL as advertised.
 	mu        sync.Mutex
-	resources map[string]bool
+	resources map[string]string
 }
 
 // NewProvider returns a provider that serves backend, or an error when
@@ -132,7 +131,7 @@ func NewProvider(backend Backend, opts Options) (*Provider, error) {
 		opts:             opts,
 		base:             strings.TrimRight(base, "/"),
 		issuer:           issuer,
-		resources:        map[string]bool{},
+		resources:        map[string]string{},
 	}
 	metadata, err := p.buildMetadata()
 	if err != nil {
@@ -175,28 +174,69 @@ func (p *Provider) EndpointURL(path string) string {
 
 // VerifyToken returns the access token the backend issued, or an error
 // that wraps [fastmcp.ErrInvalidToken] when the backend does not know it
-// or it was issued for another resource. A token issued with an RFC 8707
-// resource is accepted only for the resource URL of an MCP endpoint
-// [Provider.Routes] served, so a token meant for one server does not work
-// at another that shares the backend.
+// or it was not issued for this server. Once [Provider.Routes] has served
+// an MCP endpoint, a token must name that endpoint's resource URL as its
+// RFC 8707 resource, so a token meant for one server does not work at
+// another that shares the backend; before that, only a token without a
+// resource is accepted. Resources are compared in their canonical form.
 func (p *Provider) VerifyToken(ctx context.Context, token string) (*fastmcp.VerifiedToken, error) {
 	verified, err := p.backend.LoadAccessToken(ctx, token)
 	if err != nil {
 		return nil, err
 	}
-	if verified == nil || verified.Resource != "" && !p.servesResource(verified.Resource) {
+	if verified == nil || !p.acceptsResource(verified.Resource) {
 		return nil, fastmcp.ErrInvalidToken
 	}
 	return verified, nil
 }
 
-// servesResource reports whether resource is the resource URL of an MCP
-// endpoint the provider served routes for.
-func (p *Provider) servesResource(resource string) bool {
-	normalized, ok := normalizeURL(resource)
+// acceptsResource reports whether a token issued for resource is for this
+// server: one of the resources it serves, or none when it serves none.
+func (p *Provider) acceptsResource(resource string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return ok && p.resources[normalized]
+	if len(p.resources) == 0 {
+		return resource == ""
+	}
+	_, ok := p.resources[canonicalResource(resource)]
+	return ok
+}
+
+// targetResource returns the resource a request for resource is bound to:
+// the served URL it names, or, when it names none and the provider serves
+// exactly one, that one. It returns false for a resource the provider
+// does not serve.
+func (p *Provider) targetResource(resource string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if resource == "" {
+		if len(p.resources) == 1 {
+			for _, served := range p.resources {
+				return served, true
+			}
+		}
+		return "", true
+	}
+	_, ok := p.resources[canonicalResource(resource)]
+	return resource, ok
+}
+
+// canonicalResource returns a resource URL in the form the MCP
+// specification calls canonical, for comparison: normalized as a browser
+// reads it, so the scheme and host are lowercase and a default port is
+// dropped, and without a trailing slash on its path, which the
+// specification says implementations should not depend on. A resource
+// that is not a URL is returned as given, and so matches only itself.
+func canonicalResource(resource string) string {
+	normalized, ok := normalizeURL(resource)
+	if !ok {
+		return resource
+	}
+	end := strings.IndexAny(normalized, "?#")
+	if end < 0 {
+		end = len(normalized)
+	}
+	return strings.TrimRight(normalized[:end], "/") + normalized[end:]
 }
 
 // ScopesSupported returns the scopes clients may register, or the
@@ -229,11 +269,9 @@ func (p *Provider) Routes(mcpPath string) []fastmcp.AuthRoute {
 		routes = append(routes, fastmcp.AuthRoute{Path: "/revoke", Handler: route(cors(limitBody(http.HandlerFunc(p.revoke)), http.MethodPost, http.MethodOptions), http.MethodPost, http.MethodOptions)})
 	}
 	if resource := p.ResourceURL(mcpPath); resource != "" {
-		if normalized, ok := normalizeURL(resource); ok {
-			p.mu.Lock()
-			p.resources[normalized] = true
-			p.mu.Unlock()
-		}
+		p.mu.Lock()
+		p.resources[canonicalResource(resource)] = resource
+		p.mu.Unlock()
 		// The resource URL and the issuer are normalized URLs, so the
 		// metadata serializes.
 		prm, _ := auth.NewProtectedResourceRoute(auth.ProtectedResourceMetadata{

@@ -23,7 +23,7 @@ func TestDialRefusesAnAddressTheCheckRefuses(t *testing.T) {
 
 	var f Fetcher
 	addr := netip.MustParseAddrPort(ln.Addr().String())
-	conn, err := f.dialAddr(addr)(t.Context(), "tcp", "example.com:443")
+	conn, err := f.dialAddr(addr, &openConns{})(t.Context(), "tcp", "example.com:443")
 	if !errors.Is(err, ErrUnsafeURL) {
 		t.Fatalf("dial error = %v, want ErrUnsafeURL", err)
 	}

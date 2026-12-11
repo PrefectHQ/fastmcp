@@ -287,9 +287,13 @@ have the `authorization_code` grant and the `code` response type, and may
 not have the JWT bearer grant. A client ID URL with a username, a
 password, a fragment, or a `.` or `..` path segment is not a document URL.
 
-At most 64 documents are fetched at once, and at most 4 from one host; a
-request past either limit gets an unknown client. A URL whose fetch failed
-is not fetched again for 10 seconds.
+At most 256 new documents are fetched at once, plus 64 refreshes of
+cached ones; at most 4 from one registrable domain, such as `example.com`
+or `example.co.uk`; and at most 4 connections are open to one address. A
+request past a limit gets an unknown client. A URL whose fetch failed is
+not fetched again for 10 seconds. A cached document that has expired is
+still used, for up to an hour, while it cannot be refreshed because of a
+limit or because its host is down.
 
 Each assertion's `jti` is remembered until the assertion expires, so it is
 accepted once. Servers behind a load balancer share the record when
@@ -308,6 +312,13 @@ own mux, serve `Provider.Routes` and the MCP handler; see
 
 Every endpoint refuses a body over 4 MiB with 413, and every response that
 carries a code, token, or secret has `Cache-Control: no-store`.
+
+Each token is bound to the server's resource URL, the RFC 8707 `resource`
+its protected resource metadata names. An authorization request that names
+another resource gets `invalid_target`, and one that names none is bound
+to the server's. `VerifyToken` accepts only a token for this server, so two
+servers that share a store do not accept each other's tokens. Resources are
+compared with the scheme and host lowercase and without a trailing slash.
 
 ## Where Go and Python differ
 
@@ -332,7 +343,9 @@ carries a code, token, or secret has `Cache-Control: no-store`.
     does not keep `jwks` or `jwks_uri`.
   - Revocation does not require a `client_secret` field from a public
     client.
-  - `VerifyToken` refuses a token issued for another server's `resource`.
+  - Tokens are bound to the server's `resource`: `/authorize` refuses
+    another server's, and `VerifyToken` refuses a token for another
+    server or for none.
   - The JWT bearer grant needs a confidential client unless
     `IdentityAssertionPublicClients` is set.
   - Redirects carry `iss` unless `OmitIssuerFromRedirects` is set.

@@ -237,6 +237,10 @@ func (b *StoreBackend) spend(ctx context.Context, key string, tokens *Token, ttl
 // revokeSpent revokes the tokens that replaced the spent code or refresh
 // token with key, and the tokens that replaced those in turn, when it was
 // spent; a code or token that was never issued revokes nothing.
+//
+// It deletes each spent record once it has revoked what the record names,
+// so presenting the same spent code or token again costs one lookup
+// rather than another walk of the chain.
 func (b *StoreBackend) revokeSpent(ctx context.Context, key string) error {
 	for range maxReuseChain {
 		pair, ok, err := b.spent.Get(ctx, key)
@@ -247,6 +251,9 @@ func (b *StoreBackend) revokeSpent(ctx context.Context, key string) error {
 			break
 		}
 		if err := b.revokePair(ctx, pair.Access, pair.Refresh); err != nil {
+			return err
+		}
+		if _, err := b.spent.Delete(ctx, key); err != nil {
 			return err
 		}
 		key = pair.Refresh

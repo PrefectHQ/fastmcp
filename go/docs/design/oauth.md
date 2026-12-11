@@ -114,14 +114,38 @@ with its own answer, in `departures` in `oauth/http_vectors_test.go`.
   that disconnects cannot fail it for the others. No lock is held during
   a network call. The cache keeps at most 1000 documents and follows
   `Cache-Control`, `Expires`, `ETag`, and `Last-Modified`.
-- **Departs from Python:** at most 64 fetches run at once, and at most 4
-  to one host. A request past either limit resolves to no client without
-  fetching. A failed fetch is remembered for 10 seconds, for up to 1000
-  URLs, and a request for that URL in that time fails without fetching.
-  Anyone can name a document on a host that answers slowly, and the fetch
-  outlives the request that started it, so without the limits requests
-  that hang up at once would pile up connections and goroutines
+- **Departs from Python:** fetches are limited. Anyone can name a
+  document on a host that answers slowly, and the fetch outlives the
+  request that started it, so without limits requests that hang up at
+  once would pile up connections and goroutines
   (`TestCIMDFetchesAreCapped`).
+  - At most 256 fetches of documents that are not cached run at once.
+    Refreshes of cached documents may use 64 more slots, so slow fetches
+    of new documents cannot starve them
+    (`TestACachedDocumentsRefreshHasReservedSlots`).
+  - At most 4 fetches run to one registrable domain, found with the
+    Public Suffix List (`golang.org/x/net/publicsuffix`), so many
+    hostnames under one domain share a limit: holding 256 slots takes 64
+    domains.
+  - At most 4 connections are open to one address. The count comes from
+    `ssrf.Fetcher.Admit`, which sees each address the fetch dials, so a
+    host whose DNS answers one address to a lookup and another to the
+    fetch cannot charge its connections to someone else's address
+    (`TestAdmitCountsTheAddressDialedNotAnEarlierLookup`).
+  - A request past a limit resolves to no client without fetching. A
+    failed fetch is remembered for 10 seconds, for up to 1000 URLs, and a
+    request for that URL in that time fails without fetching; a refusal
+    by a limit is not remembered.
+  - A cached document that has expired is still served, for up to an
+    hour past its expiry, when its refresh is refused by a limit or fails
+    to reach the host or gets an error status, unless its response said
+    `no-cache` or `must-revalidate`. A refresh that gets an invalid
+    document, or a URL that is no longer safe to fetch, is not covered
+    by the old document. A client that deletes its document can still
+    authorize for up to that hour.
+  - What is left: an attacker with enough domains can still hold every
+    slot for new documents, so a client whose document is not cached is
+    refused while the attack lasts.
 - A fetch failure resolves to no client and is logged; the client sees an
   unknown client. Fetched text never reaches a response.
 - A document client's redirect URI must match the document's
@@ -204,21 +228,37 @@ with its own answer, in `departures` in `oauth/http_vectors_test.go`.
   up to 1,000 rotations (RFC 9700 section 4.14.2). Either means a copy is
   in someone else's hands. `StoreBackend` remembers each spent code for
   the code lifetime and each rotated refresh token for the refresh token
-  lifetime, or 30 days when refresh tokens do not expire.
+  lifetime, or 30 days when refresh tokens do not expire. The walk
+  deletes each spent record as it revokes what the record names, so
+  presenting the same spent token again costs one lookup
+  (`TestReplayingTheStartOfALongRefreshChainIsCheapAfterTheFirstTime`).
 - **Departs from Python:** an expired access token is deleted when it is
   presented, and its refresh token is kept. Python deletes both, so a
   client that sends an expired access token before it refreshes has to
   log in again.
 - Access tokens are opaque and checked against the backend on every MCP
   request.
-- **Departs from Python:** `VerifyToken` refuses a token issued for an RFC
-  8707 `resource` other than the resource URL of an MCP endpoint whose
-  routes the provider served, compared after normalizing both. Python
-  records the resource and never checks it, so two servers that share a
-  store accepted each other's tokens. A token issued without a resource
-  is still accepted by any provider over the same backend; give each
-  server its own store to separate them.
-  The authorization request's `resource` is not checked.
+- **Departs from Python:** every token is bound to one server's RFC 8707
+  `resource`. Python records the resource and never checks it, so two
+  servers that share a store accepted each other's tokens.
+  - Once `Routes` has served an MCP endpoint, `VerifyToken` accepts only a
+    token whose resource is that endpoint's resource URL. A token without
+    a resource is refused too, so a token issued by another provider over
+    the same store is refused whether or not it names a resource. Before
+    `Routes` is called, only a token without a resource is accepted.
+  - The authorization request and the JWT bearer grant refuse a
+    `resource` that is not one of the server's with `invalid_target`
+    (RFC 8707 section 2), so the client learns at once. A request that
+    names no resource is bound to the server's resource URL when it
+    serves exactly one, so clients that leave `resource` out keep
+    working; the backend's `AuthorizationParams.Resource` and
+    `IdentityAssertionParams.Resource` then carry that URL, where Python
+    passes none.
+  - Resources are compared in the MCP specification's canonical form:
+    the scheme and host lowercase, a default port dropped, and no
+    trailing slash on the path, as the specification asks
+    implementations not to depend on one. So
+    `HTTPS://A.example.com:443/mcp/` matches `https://a.example.com/mcp`.
 
 ## Revocation
 

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/publicsuffix"
+
 	"github.com/prefectlabs/fastmcp-go/auth/ssrf"
 )
 
@@ -30,11 +32,21 @@ const (
 // a document URL on a host that answers slowly, so without them the
 // server would hold a connection and a goroutine for each such request,
 // even after the client hangs up.
+//
+// The per-domain limit counts registrable domains, so many hostnames under
+// one domain share it, and the per-address limit counts the addresses the
+// fetches dial. Refreshes of cached documents have slots of their own, so
+// slow fetches of new documents cannot starve them.
 const (
-	cimdMaxFetches      = 64
-	cimdMaxHostFetches  = 4
-	cimdMaxFailures     = 1000
-	cimdFailureLifetime = 10 * time.Second
+	cimdMaxFetches        = 256
+	cimdReservedRefreshes = 64
+	cimdMaxDomainFetches  = 4
+	cimdMaxAddressFetches = 4
+	cimdMaxFailures       = 1000
+	cimdFailureLifetime   = 10 * time.Second
+	// cimdMaxStale is how long past its expiry a cached document is still
+	// served when it cannot be refreshed.
+	cimdMaxStale = time.Hour
 )
 
 // errCIMDBusy is the error of a fetch that was not started because too
@@ -52,9 +64,18 @@ var errCIMDBusy = errors.New("oauth: too many client ID metadata documents are b
 // Requests for a URL that is already being fetched wait for that fetch
 // rather than starting another. The fetch runs apart from the request that
 // started it, so a client that hangs up does not fail it for the others.
-// At most 64 fetches run at once, and at most 4 to one host; a request
-// past either limit fails without fetching. A URL whose fetch failed is
-// not fetched again for 10 seconds; the request fails with the same error.
+// At most 256 fetches of new documents run at once, plus 64 refreshes of
+// cached ones; at most 4 run to one registrable domain, such as
+// example.com or example.co.uk, and at most 4 connections are open to one
+// address. A request past a limit fails without fetching. A URL whose
+// fetch failed is not fetched again for 10 seconds; the request fails with
+// the same error.
+//
+// When a cached document has expired and cannot be refreshed, because a
+// limit refused the fetch or the host could not be reached or answered
+// with an error status, the cached document is served for up to an hour
+// past its expiry, unless its response required revalidation. A refresh
+// that gets an invalid document fails.
 //
 // The zero value is ready to use. A CIMDFetcher is safe for concurrent use
 // and must not be copied after first use.
@@ -85,9 +106,10 @@ type CIMDFetcher struct {
 	inflight map[string]*cimdFetch
 	// running counts the fetches running, and hostRunning those to each
 	// host.
-	running     int
-	hostRunning map[string]int
-	failures    map[string]cimdFailure
+	running       int
+	domainRunning map[string]int
+	addressOpen   map[netip.Addr]int
+	failures      map[string]cimdFailure
 }
 
 // A cimdFailure is a failed fetch, remembered until it may be retried.
@@ -141,28 +163,36 @@ func (f *CIMDFetcher) now() time.Time {
 // first, Fetch returns its error and the fetch goes on for later requests.
 func (f *CIMDFetcher) Fetch(ctx context.Context, clientIDURL string) (*CIMDDocument, error) {
 	f.mu.Lock()
-	if f.entries == nil {
-		f.entries, f.order, f.inflight = map[string]*list.Element{}, list.New(), map[string]*cimdFetch{}
-		f.hostRunning, f.failures = map[string]int{}, map[string]cimdFailure{}
-	}
+	f.initLocked()
 	now := f.now()
-	if e := f.lookupLocked(clientIDURL); e != nil && !e.policy.mustRevalidate && now.Before(e.policy.expiresAt) {
+	cached := f.lookupLocked(clientIDURL)
+	if cached != nil && !cached.policy.mustRevalidate && now.Before(cached.policy.expiresAt) {
 		f.mu.Unlock()
-		return e.doc.clone(), nil
+		return cached.doc.clone(), nil
+	}
+	// stale is the cached document that may stand in for one that cannot
+	// be fetched, or nil.
+	var stale *CIMDDocument
+	if cached != nil && !cached.policy.mustRevalidate && now.Before(cached.policy.expiresAt.Add(cimdMaxStale)) {
+		stale = cached.doc
 	}
 	if failure, ok := f.failures[clientIDURL]; ok && now.Before(failure.until) {
 		f.mu.Unlock()
-		return nil, failure.err
+		return serveStale(stale, failure.err)
 	}
 	call, running := f.inflight[clientIDURL]
 	if !running {
-		host := fetchHost(clientIDURL)
-		if f.running >= cimdMaxFetches || f.hostRunning[host] >= cimdMaxHostFetches {
+		domain := fetchDomain(clientIDURL)
+		limit := cimdMaxFetches
+		if cached != nil {
+			limit += cimdReservedRefreshes
+		}
+		if f.running >= limit || f.domainRunning[domain] >= cimdMaxDomainFetches {
 			f.mu.Unlock()
-			return nil, errCIMDBusy
+			return serveStale(stale, errCIMDBusy)
 		}
 		f.running++
-		f.hostRunning[host]++
+		f.domainRunning[domain]++
 		call = &cimdFetch{done: make(chan struct{})}
 		f.inflight[clientIDURL] = call
 		// The fetch keeps ctx's values but not its cancellation, and has
@@ -174,12 +204,14 @@ func (f *CIMDFetcher) Fetch(ctx context.Context, clientIDURL string) (*CIMDDocum
 			f.mu.Lock()
 			delete(f.inflight, clientIDURL)
 			f.running--
-			if f.hostRunning[host]--; f.hostRunning[host] == 0 {
-				delete(f.hostRunning, host)
+			if f.domainRunning[domain]--; f.domainRunning[domain] == 0 {
+				delete(f.domainRunning, domain)
 			}
-			if call.err != nil {
+			// A busy refusal says nothing about the host, so it is not
+			// remembered.
+			if call.err != nil && !errors.Is(call.err, errCIMDBusy) {
 				f.rememberFailureLocked(clientIDURL, call.err)
-			} else {
+			} else if call.err == nil {
 				delete(f.failures, clientIDURL)
 			}
 			f.mu.Unlock()
@@ -190,7 +222,7 @@ func (f *CIMDFetcher) Fetch(ctx context.Context, clientIDURL string) (*CIMDDocum
 	select {
 	case <-call.done:
 		if call.err != nil {
-			return nil, call.err
+			return serveStale(stale, call.err)
 		}
 		return call.doc.clone(), nil
 	case <-ctx.Done():
@@ -198,14 +230,60 @@ func (f *CIMDFetcher) Fetch(ctx context.Context, clientIDURL string) (*CIMDDocum
 	}
 }
 
-// fetchHost returns the host a fetch of rawURL connects to, for the limit
-// on fetches to one host.
-func fetchHost(rawURL string) string {
+func (f *CIMDFetcher) initLocked() {
+	if f.entries == nil {
+		f.entries, f.order, f.inflight = map[string]*list.Element{}, list.New(), map[string]*cimdFetch{}
+		f.domainRunning, f.addressOpen, f.failures = map[string]int{}, map[netip.Addr]int{}, map[string]cimdFailure{}
+	}
+}
+
+// serveStale returns stale in place of a fetch that failed with err, when
+// there is a stale document and err is a refusal or a failure to reach
+// the host; otherwise it returns err. An invalid document, or a URL that
+// is no longer safe to fetch, is an answer about the client, not an
+// outage, so the stale document does not stand in for it.
+func serveStale(stale *CIMDDocument, err error) (*CIMDDocument, error) {
+	if stale != nil && (errors.Is(err, errCIMDBusy) || errors.Is(err, ssrf.ErrFetch)) && !errors.Is(err, ErrInvalidCIMD) {
+		return stale.clone(), nil
+	}
+	return nil, err
+}
+
+// fetchDomain returns the registrable domain of the host a fetch of rawURL
+// connects to, such as example.co.uk for a.b.example.co.uk, for the limit
+// on fetches to one domain. A host that is an address, or is itself a
+// public suffix, is its own domain.
+func fetchDomain(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return rawURL
 	}
-	return strings.ToLower(u.Hostname())
+	host := strings.ToLower(u.Hostname())
+	domain, err := publicsuffix.EffectiveTLDPlusOne(host)
+	if err != nil {
+		return host
+	}
+	return domain
+}
+
+// admit counts a connection a fetch is about to open to addr, and refuses
+// it when cimdMaxAddressFetches are already open. It is the ssrf.Fetcher's
+// Admit, which sees the address the fetch dials.
+func (f *CIMDFetcher) admit(addr netip.Addr) (func(), error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.initLocked()
+	if f.addressOpen[addr] >= cimdMaxAddressFetches {
+		return nil, errCIMDBusy
+	}
+	f.addressOpen[addr]++
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.addressOpen[addr]--; f.addressOpen[addr] == 0 {
+			delete(f.addressOpen, addr)
+		}
+	}, nil
 }
 
 // rememberFailureLocked remembers that a fetch of rawURL failed, so it is
@@ -310,7 +388,7 @@ func (f *CIMDFetcher) sender() func(context.Context, string, http.Header, ...int
 	if timeout <= 0 {
 		timeout = cimdDefaultTimeout
 	}
-	fetcher := &ssrf.Fetcher{MaxSize: cimdMaxSize, Timeout: timeout, OverallTimeout: cimdOverallTimeout, RequirePath: true}
+	fetcher := &ssrf.Fetcher{MaxSize: cimdMaxSize, Timeout: timeout, OverallTimeout: cimdOverallTimeout, RequirePath: true, Admit: f.admit}
 	return fetcher.FetchResponse
 }
 
