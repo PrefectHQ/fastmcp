@@ -142,6 +142,13 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     steps:
+      # The instrumented build under target/llvm-cov-target is several times
+      # the size of a normal build, and rust-cache needs room to clean and
+      # archive it in its post step.  Without this the runner's disk fills
+      # there, after the tests have passed.  These toolchains are preinstalled
+      # and unused here.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
