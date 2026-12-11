@@ -1,0 +1,54 @@
+---
+title: fastmcp.server.auth.providers.authplane
+sidebarTitle: authplane
+description: "Authplane authentication provider for FastMCP."
+---
+
+
+Authplane authentication provider for FastMCP.
+
+## Classes
+
+### `AuthplaneAuthProvider` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/authplane.py#L62" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+
+Authplane authentication provider.
+
+[Authplane](https://github.com/AuthPlane/authserver) is a self-hosted
+OAuth 2.1 authorization server for the Model Context Protocol, shipped as a
+single Go binary. It implements the MCP Authorization specification
+(2025-11-25): Dynamic Client Registration (RFC 7591), Client ID Metadata
+Documents, Resource Indicators (RFC 8707), and JWT access tokens (RFC 9068).
+
+Because Authplane supports DCR, MCP clients can register themselves at
+runtime — no pre-provisioned `client_id` is needed for the FastMCP server
+operator to hand out.
+
+This provider makes the FastMCP server a resource server: it verifies
+incoming JWTs against the Authplane JWKS and serves Protected Resource
+Metadata (RFC 9728) pointing clients at the Authplane instance.
+
+Audience binding
+    Authplane audience-binds every access token to the resource URI the
+    client asked for (RFC 8707), so a token minted for one MCP server cannot
+    be replayed against another. This provider enforces that binding
+    automatically: once FastMCP reports the path the MCP endpoint is mounted
+    at, the verifier's expected audience is set to the resulting resource
+    URL. Pass `audience` explicitly to override.
+
+
+**Methods:**
+
+#### `set_mcp_path` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/authplane.py#L199" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+set_mcp_path(self, mcp_path: str | None) -> None
+```
+
+Bind the expected token audience to this server's resource URL.
+
+Authplane issues tokens whose `aud` is the RFC 8707 resource indicator
+the client requested — the full MCP endpoint URL. That URL is only known
+once FastMCP reports where the endpoint is mounted, which is what this
+hook is for.
+

@@ -192,6 +192,7 @@
             "group": "providers",
             "pages": [
               "python-sdk/fastmcp-server-auth-providers-auth0",
+              "python-sdk/fastmcp-server-auth-providers-authplane",
               "python-sdk/fastmcp-server-auth-providers-aws",
               "python-sdk/fastmcp-server-auth-providers-azure",
               "python-sdk/fastmcp-server-auth-providers-clerk",
@@ -347,6 +348,7 @@
     "group": "fastmcp.tools",
     "pages": [
       "python-sdk/fastmcp-tools-base",
+      "python-sdk/fastmcp-tools-feedback",
       "python-sdk/fastmcp-tools-function_parsing",
       "python-sdk/fastmcp-tools-function_tool",
       "python-sdk/fastmcp-tools-tool_transform"
