@@ -6,6 +6,103 @@ rss: true
 tag: NEW
 ---
 
+<Update label="v4.2.9" description="2026-12-11">
+
+**[v4.2.9: The Whole Nine Yards](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.9)**
+
+**A server started with `run()` on `127.0.0.1` or `localhost` now rejects requests whose `Host` or `Origin` names another host, with a `421`.** Tunnels such as ngrok and reverse proxies that forward their public hostname are refused until you allow them: list the hostname in `FASTMCP_HTTP_ALLOWED_HOSTS` (or pass `allowed_hosts`), or set `host_origin_protection=False` to turn the check off. Servers bound to other addresses, and apps served through `http_app()`, behave as before.
+
+This release also ships security fixes. A task submitted to a mounted server now runs through that server's middleware. Resource templates that split one path segment among several variables reject long non-matching URIs quickly, and a value that ends in its own delimiter (`a.b.` against `{name}.{ext}`) no longer matches. OpenAPI tools reject an object for a parameter whose schema doesn't allow one. Webhook receivers' responses are read only up to a size limit. ID-JAG principals and task scopes are keyed by the asserting issuer, which changes the task keys of tokens that carry both `iss` and `sub`, so tasks started before the upgrade can't be looked up after it. Tokens without a subject no longer share session state.
+
+It also adds an Authplane auth provider and a feedback submission tool, and `fastmcp-slim[client]` now installs `pyyaml`.
+
+Thanks to our 32 contributors, including 18 first-time contributors.
+
+### Enhancements ✨
+* Import fastmcp-ts history under ts/ (3 of 3) by [@zzstoatzz](https://github.com/zzstoatzz), [@TylerWanner](https://github.com/TylerWanner), [@tdubbdoteth](https://github.com/tdubbdoteth), [@dcheepurupalli](https://github.com/dcheepurupalli), [@Juupeee](https://github.com/Juupeee), and [@pcbeingused33](https://github.com/pcbeingused33) in [#7178](https://github.com/PrefectHQ/fastmcp/pull/7178)
+* Wire the TypeScript package in ts/ into the repository by [@zzstoatzz](https://github.com/zzstoatzz) in [#7182](https://github.com/PrefectHQ/fastmcp/pull/7182)
+* Add a feedback submission tool by [@jlowin](https://github.com/jlowin) in [#6858](https://github.com/PrefectHQ/fastmcp/pull/6858)
+* Add Authplane auth provider by [@zzstoatzz](https://github.com/zzstoatzz) and [@muralx](https://github.com/muralx) in [#6729](https://github.com/PrefectHQ/fastmcp/pull/6729)
+* Check skill files against one resource listing per skills/list by [@zzstoatzz](https://github.com/zzstoatzz), [@juanluisdb](https://github.com/juanluisdb), and [@vinod-codes](https://github.com/vinod-codes) in [#7218](https://github.com/PrefectHQ/fastmcp/pull/7218)
+* Log how to allow a Host the loopback guard rejects by [@zzstoatzz](https://github.com/zzstoatzz) in [#7251](https://github.com/PrefectHQ/fastmcp/pull/7251)
+* events: cap how much of a webhook receiver's answer is read by [@zzstoatzz](https://github.com/zzstoatzz) and [@SaaSforUS](https://github.com/SaaSforUS) in [#7256](https://github.com/PrefectHQ/fastmcp/pull/7256)
+* auth: key ID-JAG principals and task scopes by the asserting issuer by [@zzstoatzz](https://github.com/zzstoatzz) and [@SaaSforUS](https://github.com/SaaSforUS) in [#7257](https://github.com/PrefectHQ/fastmcp/pull/7257)
+### Fixes 🐞
+* server: guard Host and Origin by default when run() binds to loopback by [@zzstoatzz](https://github.com/zzstoatzz) and [@prajoti-rane](https://github.com/prajoti-rane) in [#7193](https://github.com/PrefectHQ/fastmcp/pull/7193)
+* Give a naive emit timestamp its offset when it is emitted by [@zzstoatzz](https://github.com/zzstoatzz) and [@chrikrah](https://github.com/chrikrah) in [#7207](https://github.com/PrefectHQ/fastmcp/pull/7207)
+* Honor version pins on hashed app-backend tool calls by [@zzstoatzz](https://github.com/zzstoatzz) and [@Kiko0301](https://github.com/Kiko0301) in [#7211](https://github.com/PrefectHQ/fastmcp/pull/7211)
+* Name the clash when CodeMode call_tool hits a shadowed backend tool by [@zzstoatzz](https://github.com/zzstoatzz) and [@xiaoyuCR7](https://github.com/xiaoyuCR7) in [#7215](https://github.com/PrefectHQ/fastmcp/pull/7215)
+* Send extra OpenAPI arguments to JSON bodies that allow additionalProperties by [@zzstoatzz](https://github.com/zzstoatzz) and [@juemimgcd](https://github.com/juemimgcd) in [#7216](https://github.com/PrefectHQ/fastmcp/pull/7216)
+* Fix uv init call in UVEnvironment.prepare and clean up ephemeral env on failure by [@jay23606](https://github.com/jay23606) in [#7151](https://github.com/PrefectHQ/fastmcp/pull/7151)
+* Replay stored events without the fields the live stream left unset by [@AarnavNoble](https://github.com/AarnavNoble) in [#6933](https://github.com/PrefectHQ/fastmcp/pull/6933)
+* Treat an omitted sampling tool_choice mode as auto in the OpenAI and Anthropic handlers by [@Caezarr](https://github.com/Caezarr) in [#6913](https://github.com/PrefectHQ/fastmcp/pull/6913)
+* Install pyyaml with fastmcp-slim[client] so read_skill works by [@RjyavardhanSingh](https://github.com/RjyavardhanSingh) in [#6922](https://github.com/PrefectHQ/fastmcp/pull/6922)
+* fix(events): validate webhook URL/port and clamp large ttl_ms without overflow by [@nizamudheenti](https://github.com/nizamudheenti) in [#7093](https://github.com/PrefectHQ/fastmcp/pull/7093)
+* Convert OpenAPI subschemas under Draft 2020-12 applicator keywords by [@xgbtxy](https://github.com/xgbtxy) in [#7101](https://github.com/PrefectHQ/fastmcp/pull/7101)
+* Preserve binary downloads in HttpResource by [@snehp2307](https://github.com/snehp2307) in [#7096](https://github.com/PrefectHQ/fastmcp/pull/7096)
+* fix(cli): avoid UnicodeEncodeError on redirected Windows output by [@vineoy](https://github.com/vineoy) in [#6854](https://github.com/PrefectHQ/fastmcp/pull/6854)
+* tasks: run mounted servers' middleware around task submission by [@zzstoatzz](https://github.com/zzstoatzz) and [@0xCoDSnet](https://github.com/0xCoDSnet) in [#7254](https://github.com/PrefectHQ/fastmcp/pull/7254)
+* resources: bound matching of segments split among variables by [@zzstoatzz](https://github.com/zzstoatzz), [@Taihei-Shimamine](https://github.com/Taihei-Shimamine), and [@YusefSyed](https://github.com/YusefSyed) in [#7255](https://github.com/PrefectHQ/fastmcp/pull/7255)
+* sessions: key subjectless tokens' principal to the access token by [@zzstoatzz](https://github.com/zzstoatzz) and [@jm424](https://github.com/jm424) in [#7258](https://github.com/PrefectHQ/fastmcp/pull/7258)
+* openapi: reject object arguments for parameters whose schema excludes objects by [@zzstoatzz](https://github.com/zzstoatzz) and [@gh0stsh3ll56](https://github.com/gh0stsh3ll56) in [#7259](https://github.com/PrefectHQ/fastmcp/pull/7259)
+### Docs 📚
+* Docs: add a quotable OAuth capability summary to the client OAuth page (CON-213) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7224](https://github.com/PrefectHQ/fastmcp/pull/7224)
+* Docs: add a tested two-second timeout handler to Calling Tools (CON-215) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7226](https://github.com/PrefectHQ/fastmcp/pull/7226)
+* Docs: state the in-process testing answer at the top of the testing guide (CON-212) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7223](https://github.com/PrefectHQ/fastmcp/pull/7223)
+* Docs: add table, chart and form examples to the Tools page (CON-214) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7225](https://github.com/PrefectHQ/fastmcp/pull/7225)
+* Document deploying a server from a repository subdirectory to FastMCP Gateway by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#6940](https://github.com/PrefectHQ/fastmcp/pull/6940)
+* Make the new testing and tools examples runnable on their own by [@zzstoatzz](https://github.com/zzstoatzz) and [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7232](https://github.com/PrefectHQ/fastmcp/pull/7232)
+### Other Changes 🦾
+* Prepare for importing fastmcp-ts under ts/ by [@zzstoatzz](https://github.com/zzstoatzz) in [#7172](https://github.com/PrefectHQ/fastmcp/pull/7172)
+* Import fastmcp-ts history under ts/ (1 of 3) by [@zzstoatzz](https://github.com/zzstoatzz) in [#7173](https://github.com/PrefectHQ/fastmcp/pull/7173)
+* Import fastmcp-ts history under ts/ (2 of 3) by [@zzstoatzz](https://github.com/zzstoatzz), [@kisg](https://github.com/kisg), and [@andreafspeziale](https://github.com/andreafspeziale) in [#7174](https://github.com/PrefectHQ/fastmcp/pull/7174)
+* docs: Fix Host and Origin protection default in HTTP guide by @mintlify[bot] in https://github.com/PrefectHQ/fastmcp/pull/7242
+
+## New Contributors
+* @0xCoDSnet made their first contribution in [#7254](https://github.com/PrefectHQ/fastmcp/pull/7254)
+* @C00ldudeNoonan made their first contribution in [#6940](https://github.com/PrefectHQ/fastmcp/pull/6940)
+* @Caezarr made their first contribution in [#6913](https://github.com/PrefectHQ/fastmcp/pull/6913)
+* @gh0stsh3ll56 made their first contribution in [#7259](https://github.com/PrefectHQ/fastmcp/pull/7259)
+* @jay23606 made their first contribution in [#7151](https://github.com/PrefectHQ/fastmcp/pull/7151)
+* @jm424 made their first contribution in [#7258](https://github.com/PrefectHQ/fastmcp/pull/7258)
+* @juanluisdb made their first contribution in [#7218](https://github.com/PrefectHQ/fastmcp/pull/7218)
+* @juemimgcd made their first contribution in [#7216](https://github.com/PrefectHQ/fastmcp/pull/7216)
+* @muralx made their first contribution in [#6729](https://github.com/PrefectHQ/fastmcp/pull/6729)
+* @nizamudheenti made their first contribution in [#7093](https://github.com/PrefectHQ/fastmcp/pull/7093)
+* @prajoti-rane made their first contribution in [#7193](https://github.com/PrefectHQ/fastmcp/pull/7193)
+* @RjyavardhanSingh made their first contribution in [#6922](https://github.com/PrefectHQ/fastmcp/pull/6922)
+* @SaaSforUS made their first contribution in [#7256](https://github.com/PrefectHQ/fastmcp/pull/7256)
+* @snehp2307 made their first contribution in [#7096](https://github.com/PrefectHQ/fastmcp/pull/7096)
+* @Taihei-Shimamine made their first contribution in [#7255](https://github.com/PrefectHQ/fastmcp/pull/7255)
+* @vineoy made their first contribution in [#6854](https://github.com/PrefectHQ/fastmcp/pull/6854)
+* @vinod-codes made their first contribution in [#7218](https://github.com/PrefectHQ/fastmcp/pull/7218)
+* @xgbtxy made their first contribution in [#7101](https://github.com/PrefectHQ/fastmcp/pull/7101)
+
+**Full Changelog**: [v4.2.8...v4.2.9](https://github.com/PrefectHQ/fastmcp/compare/v4.2.8...v4.2.9)
+
+</Update>
+
+<Update label="v3.4.14" description="2026-12-11">
+
+**[v3.4.14: Life of Pi](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.14)**
+
+**A server started with `run()` on `127.0.0.1` or `localhost` now rejects requests whose `Host` or `Origin` names another host, with a `421`.** Tunnels such as ngrok and reverse proxies that forward their public hostname are refused until you allow them: list the hostname in `FASTMCP_HTTP_ALLOWED_HOSTS` (or pass `allowed_hosts`), or set `host_origin_protection=False` to turn the check off. Servers bound to other addresses, and apps served through `http_app()`, behave as before.
+
+This release also ships security fixes from 4.2.9. Resource templates that split one path segment among several variables reject long non-matching URIs quickly, and a value that ends in its own delimiter no longer matches. OpenAPI tools reject an object for a parameter whose schema doesn't allow one.
+
+Thanks to our 5 contributors.
+
+### Enhancements ✨
+* [3.x] server: guard Host and Origin by default when run() binds to loopback by [@zzstoatzz](https://github.com/zzstoatzz) and [@prajoti-rane](https://github.com/prajoti-rane) in [#7260](https://github.com/PrefectHQ/fastmcp/pull/7260)
+### Fixes 🐞
+* [3.x] resources: bound matching of segments split among variables by [@zzstoatzz](https://github.com/zzstoatzz), [@Taihei-Shimamine](https://github.com/Taihei-Shimamine), and [@YusefSyed](https://github.com/YusefSyed) in [#7261](https://github.com/PrefectHQ/fastmcp/pull/7261)
+* [3.x] openapi: reject object arguments for parameters whose schema excludes objects by [@zzstoatzz](https://github.com/zzstoatzz) and [@gh0stsh3ll56](https://github.com/gh0stsh3ll56) in [#7262](https://github.com/PrefectHQ/fastmcp/pull/7262)
+
+
+**Full Changelog**: [v3.4.13...v3.4.14](https://github.com/PrefectHQ/fastmcp/compare/v3.4.13...v3.4.14)
+
+</Update>
+
 <Update label="v4.2.8" description="2026-12-09">
 
 **[v4.2.8: You Shall Not Passthrough](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.8)**
