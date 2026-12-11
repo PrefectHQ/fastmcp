@@ -30,13 +30,13 @@ fn collection(root: &Dir, name: &str) -> io::Result<Option<Dir>> {
 }
 
 /// The contents of `file` in collection `dir`, or `None` when either does
-/// not exist.
+/// not exist or another call is removing the file.
 pub(crate) fn read(root: &Dir, dir: &str, file: &str) -> io::Result<Option<Vec<u8>>> {
     let Some(dir) = collection(root, dir)? else {
         return Ok(None);
     };
     match dir.read(file) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) if gone(&error) => Ok(None),
         result => result.map(Some),
     }
 }
@@ -77,27 +77,92 @@ fn write_then_rename(dir: &Dir, temp: &str, file: &str, data: &[u8]) -> io::Resu
 }
 
 /// Takes `file` in collection `dir` and returns what it held, or `None`
-/// when there was no file.  It first renames the file to a name of its
-/// own, so of several callers only one gets it, then reads and removes it.
-/// Something it cannot read, such as a directory, is renamed back.
+/// when there was no file or another call took it first.  It first renames
+/// the file to a name of its own, so of several callers only one gets it,
+/// then reads and removes it.  Something it cannot read, such as a
+/// directory, is renamed back.
+///
+/// On Windows, `std::fs::rename` retries a rename that fails with
+/// `ERROR_ACCESS_DENIED` by opening the file by name and renaming it through
+/// the handle.  A losing delete can open the file before the winner's
+/// rename and then move it away from the winner's claimed name, so the
+/// winner can find its claim gone before it reads or removes it.  The call
+/// whose remove succeeds is the one that took the entry; any other loses.
 pub(crate) fn take(root: &Dir, dir: &str, file: &str) -> io::Result<Option<Vec<u8>>> {
     let Some(dir) = collection(root, dir)? else {
         return Ok(None);
     };
+    let Some(claimed) = claim(&dir, file)? else {
+        return Ok(None);
+    };
+    consume(&dir, &claimed, file)
+}
+
+/// Renames `file` to a new name of this call's own and returns that name,
+/// or `None` when there is no file to take or another call is taking it.
+fn claim(dir: &Dir, file: &str) -> io::Result<Option<String>> {
     let claimed = temp_name();
-    match dir.rename(file, &dir, &claimed) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+    match dir.rename(file, dir, &claimed) {
+        Err(error) if gone(&error) => return Ok(None),
         result => result?,
     }
-    let data = match dir.read(&claimed) {
-        Ok(data) => data,
-        Err(error) => {
-            let _ = dir.rename(&claimed, &dir, file);
-            return Err(error);
-        }
+    Ok(Some(claimed))
+}
+
+/// Reads and removes the file this call claimed, and returns what it held,
+/// or `None` when another call took it first.
+fn consume(dir: &Dir, claimed: &str, file: &str) -> io::Result<Option<Vec<u8>>> {
+    let Some(data) = read_claimed(dir, claimed, file)? else {
+        return Ok(None);
     };
-    dir.remove_file(&claimed)?;
-    Ok(Some(data))
+    Ok(remove_claimed(dir, claimed)?.then_some(data))
+}
+
+/// Reads the file this call claimed, or returns `None` when another call
+/// took it.
+fn read_claimed(dir: &Dir, claimed: &str, file: &str) -> io::Result<Option<Vec<u8>>> {
+    match dir.read(claimed) {
+        Ok(data) => Ok(Some(data)),
+        Err(error) if gone(&error) => Ok(None),
+        Err(error) => {
+            let _ = dir.rename(claimed, dir, file);
+            Err(error)
+        }
+    }
+}
+
+/// Removes the file this call claimed, and returns whether it was still
+/// there to remove.
+fn remove_claimed(dir: &Dir, claimed: &str) -> io::Result<bool> {
+    match dir.remove_file(claimed) {
+        Err(error) if gone(&error) => return Ok(false),
+        result => result?,
+    }
+    Ok(true)
+}
+
+/// Whether `error` means another call renamed or removed the file first.
+fn gone(error: &io::Error) -> bool {
+    error.kind() == ErrorKind::NotFound || being_removed(error)
+}
+
+/// Windows reports a file that another handle is deleting, or has deleted
+/// while this call held it open, as `ERROR_ACCESS_DENIED` or
+/// `ERROR_DELETE_PENDING`.  A file a permission denies counts too, which
+/// the store cannot tell apart.
+#[cfg(windows)]
+fn being_removed(error: &io::Error) -> bool {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_DELETE_PENDING: i32 = 303;
+    matches!(
+        error.raw_os_error(),
+        Some(ERROR_ACCESS_DENIED | ERROR_DELETE_PENDING)
+    )
+}
+
+#[cfg(not(windows))]
+fn being_removed(_error: &io::Error) -> bool {
+    false
 }
 
 /// Removes the files of entries that have expired at `now`, in every
@@ -168,6 +233,7 @@ fn temp_name() -> String {
 mod tests {
     use std::{
         ffi::OsStr,
+        io,
         time::{Duration, SystemTime},
     };
 
@@ -200,5 +266,72 @@ mod tests {
         super::remove_if_same(&dir, name, &read).unwrap();
 
         assert_eq!(dir.exists("k.json"), kept);
+    }
+
+    /// A collection directory holding the file `k.json`.
+    fn collection() -> (tempfile::TempDir, Dir) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = Dir::open_ambient_dir(tmp.path(), ambient_authority()).unwrap();
+        dir.write("k.json", "{}").unwrap();
+        (tmp, dir)
+    }
+
+    /// On Windows, a losing delete's rename can open the file by name and
+    /// rename it through the handle after the winner has claimed it, so
+    /// the file leaves the winner's claimed name.  Here the thief strikes
+    /// before the winner reads: the claim is gone, and the delete loses.
+    #[test]
+    fn a_delete_whose_claim_is_taken_before_it_reads_loses() {
+        let (_tmp, dir) = collection();
+        let claimed = super::claim(&dir, "k.json").unwrap().unwrap();
+        dir.rename(&claimed, &dir, "thief.tmp").unwrap();
+
+        assert_eq!(super::consume(&dir, &claimed, "k.json").unwrap(), None);
+        assert!(!dir.exists("k.json"));
+    }
+
+    #[test]
+    fn a_delete_whose_claim_is_not_taken_wins() {
+        let (_tmp, dir) = collection();
+        let claimed = super::claim(&dir, "k.json").unwrap().unwrap();
+
+        assert_eq!(
+            super::consume(&dir, &claimed, "k.json").unwrap(),
+            Some(b"{}".to_vec())
+        );
+        assert!(!dir.exists(&claimed));
+    }
+
+    /// The same, with the thief striking after the read: the remove finds
+    /// nothing, and the delete loses to the thief, which removes the file.
+    #[test]
+    fn a_delete_whose_claim_is_taken_before_it_removes_loses() {
+        let (_tmp, dir) = collection();
+        let claimed = super::claim(&dir, "k.json").unwrap().unwrap();
+        assert!(
+            super::read_claimed(&dir, &claimed, "k.json")
+                .unwrap()
+                .is_some()
+        );
+        dir.rename(&claimed, &dir, "thief.tmp").unwrap();
+
+        assert!(!super::remove_claimed(&dir, &claimed).unwrap());
+    }
+
+    #[test]
+    fn a_claim_of_a_missing_file_is_none() {
+        let (_tmp, dir) = collection();
+        assert_eq!(super::claim(&dir, "missing.json").unwrap(), None);
+    }
+
+    /// Windows reports a file that another handle is deleting or renaming
+    /// with these codes, which elsewhere mean other things.
+    #[rstest]
+    #[case::not_found(io::ErrorKind::NotFound.into(), true)]
+    #[case::access_denied(io::Error::from_raw_os_error(5), cfg!(windows))]
+    #[case::delete_pending(io::Error::from_raw_os_error(303), cfg!(windows))]
+    #[case::other(io::Error::other("disk on fire"), false)]
+    fn gone_means_another_call_took_the_file(#[case] error: io::Error, #[case] gone: bool) {
+        assert_eq!(super::gone(&error), gone);
     }
 }
