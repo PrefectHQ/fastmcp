@@ -23,6 +23,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Authentication](auth.md): Require a bearer token on every HTTP request, verify it as a JWT, by introspection, or against several sources, and serve the metadata that tells clients where to get one.
 - [Auth checks](auth-checks.md): Decide which tools, resources, and prompts each caller can see and use, by scope, role, tag, or a check of your own.
 - [Authorization server](authorization-server.md): Issue tokens from the MCP server itself, with the OAuth 2.1 endpoints the MCP authorization spec names, over storage you provide or in memory.
+- [OAuth proxy](oauth-proxy.md): Let MCP clients sign in through an identity provider without dynamic client registration, such as GitHub or Google, with the proxy as their authorization server.
 
 ## Clients and testing
 

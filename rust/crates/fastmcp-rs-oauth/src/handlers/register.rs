@@ -74,7 +74,7 @@ async fn handle<P: OAuthProvider>(shared: &Shared<P>, request: Request<Body>) ->
         Ok((_, body)) => body,
         Err(response) => return response,
     };
-    let client = match prepare(&body, &options) {
+    let client = match prepare(&body, &options, shared.config.public_registration) {
         Ok(client) => client,
         Err(response) => return response,
     };
@@ -83,9 +83,17 @@ async fn handle<P: OAuthProvider>(shared: &Shared<P>, request: Request<Body>) ->
 }
 
 /// The client to register for the metadata in `body`, checked, with an
-/// ID and a secret issued; or the answer that refuses it.
-fn prepare(body: &[u8], options: &ClientRegistrationOptions) -> Result<ClientInfo, Response> {
+/// ID and a secret issued; or the answer that refuses it.  A `public`
+/// registration makes every client public, whatever it asks for.
+fn prepare(
+    body: &[u8],
+    options: &ClientRegistrationOptions,
+    public: bool,
+) -> Result<ClientInfo, Response> {
     let mut client = parse(body).map_err(|description| refuse(&description))?;
+    if public {
+        client.token_endpoint_auth_method = Some("none".to_owned());
+    }
     let method = client
         .token_endpoint_auth_method
         .get_or_insert_with(|| "client_secret_post".to_owned());
@@ -400,8 +408,57 @@ fn now() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use axum::{body::Body, http::Request};
+    use fastmcp::auth::AuthProvider as _;
+    use http_body_util::BodyExt as _;
+    use serde_json::{Value, json};
+    use tower::ServiceExt as _;
+
     use super::response_body;
-    use crate::ClientInfo;
+    use crate::{
+        AuthorizationServer, ClientInfo, ClientRegistrationOptions, InMemoryOAuthProvider,
+    };
+
+    #[tokio::test]
+    async fn public_registration_issues_no_secret_whatever_the_client_asks() {
+        let server =
+            AuthorizationServer::builder(InMemoryOAuthProvider::new(), "http://localhost:8000")
+                .client_registration(ClientRegistrationOptions::new())
+                .public_registration()
+                .build()
+                .unwrap();
+        let route = server
+            .routes("/mcp")
+            .into_iter()
+            .find(|r| r.path() == "/register");
+        let metadata = json!({
+            "redirect_uris": ["http://localhost:3000/callback"],
+            "token_endpoint_auth_method": "client_secret_post",
+        });
+        let request = Request::post("/register")
+            .header("content-type", "application/json")
+            .body(Body::from(metadata.to_string()))
+            .unwrap();
+
+        let response = route
+            .unwrap()
+            .handler()
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap();
+
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            (
+                body["token_endpoint_auth_method"].as_str(),
+                body.get("client_secret")
+            ),
+            (Some("none"), None),
+            "{body}"
+        );
+    }
 
     /// The hash of a secret is the provider's to keep; the registration
     /// response gives the client its secret and nothing derived from it.
@@ -411,7 +468,7 @@ mod tests {
         client.client_secret = Some("s3cret".to_owned());
         client.client_secret_sha256 = Some("ab".repeat(32));
 
-        let body: serde_json::Value = serde_json::from_str(&response_body(&client)).unwrap();
+        let body: Value = serde_json::from_str(&response_body(&client)).unwrap();
 
         assert_eq!(
             (

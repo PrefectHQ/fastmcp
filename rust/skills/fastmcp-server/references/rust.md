@@ -531,3 +531,13 @@ tokens it issued, over an `OAuthProvider` that stores clients, codes, and
 tokens. `InMemoryOAuthProvider` approves every request at once, for tests.
 A provider's code exchange must remove the code atomically and refuse the
 second caller. Read `docs/authorization-server.md`.
+
+For a provider without dynamic client registration, such as GitHub or
+Google, use `OAuthProxy::builder(authorize_url, token_url, client_id,
+verifier, base_url)`, or `OidcProxyBuilder::new(config_url, client_id,
+base_url).discover().await?` for an OIDC provider. It needs a `store`, a
+`consent` of `Consent::External` or `Consent::Disabled`, and
+`allowed_client_redirect_uris` such as `["http://localhost:*"]`; `build`
+refuses otherwise. Register `<base_url>/auth/callback` with the
+provider's app. Customize per provider with `ProxyHooks`. Read
+`docs/oauth-proxy.md`.

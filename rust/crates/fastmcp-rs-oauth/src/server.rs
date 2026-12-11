@@ -104,9 +104,26 @@ pub struct AuthorizationServerBuilder<P> {
     unknown_client_help: bool,
     token_endpoint_auth_methods: Option<Vec<String>>,
     cimd: Option<CimdClientManager>,
+    document_patterns: Option<Vec<String>>,
+    public_registration: bool,
 }
 
 impl<P: OAuthProvider> AuthorizationServerBuilder<P> {
+    /// Requires every redirect URI of a client resolved from a client ID
+    /// metadata document to match `patterns` too, whatever its manager
+    /// allows.
+    pub(crate) fn document_patterns(mut self, patterns: Option<Vec<String>>) -> Self {
+        self.document_patterns = patterns;
+        self
+    }
+
+    /// Registers every client as a public client, with no secret, for a
+    /// server that never authenticates its clients.
+    pub(crate) fn public_registration(mut self) -> Self {
+        self.public_registration = true;
+        self
+    }
+
     /// Serves the protected resource metadata, and builds the resource URL,
     /// from `url` instead of the base URL.
     pub fn resource_base_url(mut self, url: impl Into<String>) -> Self {
@@ -256,6 +273,8 @@ impl<P: OAuthProvider> AuthorizationServerBuilder<P> {
             issuer_in_redirects: self.issuer_in_redirects,
             unknown_client_help: self.unknown_client_help,
             cimd: cimd(self.cimd, valid_scopes),
+            document_patterns: self.document_patterns,
+            public_registration: self.public_registration,
             resource: OnceLock::new(),
         };
         config.metadata =
@@ -321,6 +340,10 @@ pub(crate) struct Config {
     pub(crate) issuer_in_redirects: bool,
     pub(crate) unknown_client_help: bool,
     pub(crate) cimd: Option<CimdClientManager>,
+    /// Patterns every document client's redirect URIs must also match.
+    document_patterns: Option<Vec<String>>,
+    /// Whether registration issues no secrets, whatever the client asks.
+    pub(crate) public_registration: bool,
     /// The resource URL of the MCP endpoint, which the server learns when
     /// it serves its routes, and which every token it accepts must name.
     resource: OnceLock<String>,
@@ -461,7 +484,15 @@ impl<P: OAuthProvider> Shared<P> {
         client_id: &str,
     ) -> Result<Option<ClientInfo>, ProviderError> {
         match &self.config.cimd {
-            Some(cimd) if cimd.is_cimd_client_id(client_id) => Ok(cimd.get_client(client_id).await),
+            Some(cimd) if cimd.is_cimd_client_id(client_id) => {
+                let client = cimd.get_client(client_id).await;
+                Ok(client.map(|mut client| {
+                    client
+                        .required_patterns
+                        .clone_from(&self.config.document_patterns);
+                    client
+                }))
+            }
             _ => self.provider.get_client(client_id).await,
         }
     }
@@ -510,6 +541,8 @@ impl<P: OAuthProvider> AuthorizationServer<P> {
             unknown_client_help: false,
             token_endpoint_auth_methods: None,
             cimd: None,
+            document_patterns: None,
+            public_registration: false,
         }
     }
 
@@ -521,6 +554,29 @@ impl<P: OAuthProvider> AuthorizationServer<P> {
     /// The issuer, as the metadata advertises it.
     pub fn issuer(&self) -> &str {
         &self.shared.config.issuer
+    }
+
+    /// The client with `client_id`, as the endpoints resolve it.
+    pub(crate) async fn client(
+        &self,
+        client_id: &str,
+    ) -> Result<Option<ClientInfo>, ProviderError> {
+        self.shared.client(client_id).await
+    }
+
+    /// The resource URL of the MCP endpoint, once the server has served
+    /// its routes.
+    pub(crate) fn resource(&self) -> Option<&str> {
+        self.shared.config.resource.get().map(String::as_str)
+    }
+
+    /// The redirect back to a client at `uri` with `params` and the issuer
+    /// (RFC 9207), as Python `FastMCP`'s `OAuthProxy` sends it from its
+    /// callback.
+    pub(crate) fn issuer_redirect(&self, uri: &str, params: &[(&str, &str)]) -> String {
+        // Only an `iss` in `params` makes this fail, and no caller passes it.
+        crate::redirect::build_client_redirect(uri, params, &self.shared.config.issuer)
+            .unwrap_or_default()
     }
 
     /// The authorization server metadata route at `path`.

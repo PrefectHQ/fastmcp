@@ -113,6 +113,16 @@ pub struct ClientInfo {
         skip_serializing_if = "Option::is_none"
     )]
     pub client_secret_sha256: Option<String>,
+    /// The OAuth proxy's redirect rule for a client it registered, in place
+    /// of an exact match with a registered URI.
+    #[serde(skip)]
+    pub(crate) proxy_redirects: Option<ProxyRedirects>,
+    /// Patterns that every redirect URI must also match, whatever the rest
+    /// of the rule allows.  The OAuth proxy sets them on clients resolved
+    /// from a client ID metadata document, so a manager built without
+    /// patterns cannot let a document send a user's code anywhere.
+    #[serde(skip)]
+    pub(crate) required_patterns: Option<Vec<String>>,
 }
 
 impl ClientInfo {
@@ -144,6 +154,8 @@ impl ClientInfo {
             issuer: None,
             cimd: None,
             client_secret_sha256: None,
+            proxy_redirects: None,
+            required_patterns: None,
         }
     }
 
@@ -186,9 +198,29 @@ impl ClientInfo {
     ///
     /// The message of the SDK's `InvalidRedirectUriError`.
     pub fn validate_redirect_uri(&self, requested: Option<&str>) -> Result<String, String> {
+        let uri = self.resolve_redirect_uri(requested)?;
+        match &self.required_patterns {
+            Some(patterns) if !redirect::validate_redirect_uri(Some(&uri), Some(patterns)) => Err(
+                format!("Redirect URI '{uri}' does not match allowed patterns."),
+            ),
+            _ => Ok(uri),
+        }
+    }
+
+    /// The redirect URI the client's own rule resolves.
+    fn resolve_redirect_uri(&self, requested: Option<&str>) -> Result<String, String> {
         if let Some(cimd) = &self.cimd {
             return cimd.validate_redirect_uri(self.application_type.as_deref(), requested);
         }
+        if let Some(rule) = &self.proxy_redirects {
+            return rule.validate(self, requested);
+        }
+        self.registered_redirect_uri(requested)
+    }
+
+    /// The MCP SDK's rule: `requested` when the client registered exactly
+    /// that URI, or the only registered URI for a request that names none.
+    fn registered_redirect_uri(&self, requested: Option<&str>) -> Result<String, String> {
         let registered = self.redirect_uris.as_deref().unwrap_or_default();
         match requested {
             Some(uri) if registered.iter().any(|r| r == uri) => Ok(uri.to_owned()),
@@ -218,6 +250,68 @@ impl ClientInfo {
             .map(StoredSecret::Plain)
             .or_else(|| present(self.client_secret_sha256.as_ref()).map(StoredSecret::Sha256))
     }
+}
+
+/// The OAuth proxy's redirect rule for a client it registered: Python
+/// `FastMCP`'s `ProxyDCRClient.validate_redirect_uri` for a client without
+/// a client ID metadata document.  With patterns, a redirect URI must match
+/// one; without, it must be one the client registered, on any port when it
+/// is loopback, since a native client listens on whatever port is free.
+/// Unsafe schemes, and URIs the client's `application_type` forbids, are
+/// refused either way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProxyRedirects {
+    /// The proxy's `allowed_client_redirect_uris`.
+    pub(crate) patterns: Option<Vec<String>>,
+    /// Allows any redirect URI when there are no patterns, for the client
+    /// the proxy makes up for its upstream client ID, which is public.  It
+    /// is set only when the proxy runs with
+    /// `insecure_allow_any_client_redirect_uri`.
+    pub(crate) unregistered: bool,
+}
+
+impl ProxyRedirects {
+    fn validate(&self, client: &ClientInfo, requested: Option<&str>) -> Result<String, String> {
+        let patterns = self.patterns.as_deref();
+        let application_type = client.application_type.as_deref();
+        let Some(uri) = requested else {
+            let resolved = client.registered_redirect_uri(None)?;
+            if !redirect::validate_redirect_uri(Some(&resolved), patterns) {
+                return Err(format!(
+                    "Redirect URI '{resolved}' does not match allowed patterns."
+                ));
+            }
+            check_application_type(&resolved, application_type)?;
+            return Ok(resolved);
+        };
+        if !redirect::validate_redirect_uri(Some(uri), None) {
+            return Err(format!("Redirect URI '{uri}' uses an unsafe scheme."));
+        }
+        check_application_type(uri, application_type)?;
+        let registered = client.redirect_uris.as_deref().unwrap_or_default();
+        let allowed = match patterns {
+            Some(_) => redirect::validate_redirect_uri(Some(uri), patterns),
+            None => self.unregistered || redirect::matches_registered_redirect_uri(uri, registered),
+        };
+        match (allowed, patterns) {
+            (true, _) => Ok(uri.to_owned()),
+            (false, Some(_)) => Err(format!(
+                "Redirect URI '{uri}' does not match allowed patterns."
+            )),
+            (false, None) => Err(format!("Redirect URI '{uri}' not registered for client")),
+        }
+    }
+}
+
+/// Python `FastMCP`'s `ProxyDCRClient._enforce_application_type`.
+fn check_application_type(uri: &str, application_type: Option<&str>) -> Result<(), String> {
+    if redirect::is_allowed_for_application_type(uri, application_type) {
+        return Ok(());
+    }
+    let application_type = application_type.unwrap_or("None");
+    Err(format!(
+        "Redirect URI '{uri}' is not allowed for application_type '{application_type}'."
+    ))
 }
 
 /// What a provider keeps of a client's secret.
@@ -492,7 +586,7 @@ pub fn construct_redirect_uri(base: &str, params: &[(&str, Option<&str>)]) -> St
 mod tests {
     use rstest::rstest;
 
-    use super::ClientInfo;
+    use super::{ClientInfo, ProxyRedirects};
     use crate::cimd::{CimdClient, CimdDocument};
 
     fn registered(uris: &[&str]) -> ClientInfo {
@@ -512,6 +606,16 @@ mod tests {
         client
     }
 
+    /// A client the OAuth proxy registered, under its loopback patterns.
+    fn proxy_client() -> ClientInfo {
+        let mut client = registered(&["http://localhost:3000/cb"]);
+        client.proxy_redirects = Some(ProxyRedirects {
+            patterns: Some(vec!["http://localhost:*".to_owned()]),
+            unregistered: false,
+        });
+        client
+    }
+
     #[rstest]
     #[case::registered(registered(&["http://a/cb"]), Some("http://a/cb"), Ok("http://a/cb"))]
     #[case::not_registered(registered(&["http://a/cb"]), Some("http://b/cb"), Err("Redirect URI 'http://b/cb' not registered for client"))]
@@ -526,6 +630,16 @@ mod tests {
         from_document(),
         Some("http://localhost/cb"),
         Ok("http://localhost/cb")
+    )]
+    #[case::proxy_pattern(
+        proxy_client(),
+        Some("http://localhost:3000/x"),
+        Ok("http://localhost:3000/x")
+    )]
+    #[case::proxy_outside_the_patterns(
+        proxy_client(),
+        Some("https://evil.example/cb"),
+        Err("Redirect URI 'https://evil.example/cb' does not match allowed patterns.")
     )]
     fn a_redirect_uri_is_one_the_client_registered(
         #[case] client: ClientInfo,

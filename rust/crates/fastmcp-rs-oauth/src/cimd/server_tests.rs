@@ -631,3 +631,26 @@ async fn a_refused_redirect_uri_is_matched_once() {
         (StatusCode::BAD_REQUEST, 1)
     );
 }
+
+/// A server's own redirect patterns, such as an `OAuthProxy`'s, apply to
+/// every document client, whatever the manager allows.
+#[rstest]
+#[case::no_patterns(None, StatusCode::FOUND)]
+#[case::matching(Some("http://localhost:*"), StatusCode::FOUND)]
+#[case::not_matching(Some("https://app.example.com/*"), StatusCode::BAD_REQUEST)]
+#[tokio::test]
+async fn a_servers_document_patterns_apply_to_document_clients(
+    #[case] pattern: Option<&str>,
+    #[case] expected: StatusCode,
+) {
+    let server = AuthorizationServer::builder(InMemoryOAuthProvider::new(), BASE)
+        .required_scopes(["read"])
+        .cimd(manager(|b| b))
+        .document_patterns(pattern.map(|p| vec![p.to_owned()]))
+        .build()
+        .unwrap();
+
+    let answer = authorize(&router(&server), PUBLIC_URL, "read", REDIRECT).await;
+
+    assert_eq!(answer.status, expected);
+}
