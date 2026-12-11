@@ -1,6 +1,7 @@
 """Tests for OpenAPI feature support in OpenAPIProvider."""
 
 import json
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -1686,6 +1687,99 @@ class TestNonIdentifierPathParameterNames:
                 for uri, path in expected_paths.items():
                     result = (await mcp_client.read_resource(uri))[0]
                     assert json.loads(result.text) == {"path": path}
+
+
+class TestCollidingPathParameterNames:
+    """Two path parameters whose names normalize to the same capture group
+    would make a template that never matches, so that route is skipped."""
+
+    @staticmethod
+    def _get_op(op_id, *params):
+        return {
+            "get": {
+                "operationId": op_id,
+                "summary": op_id,
+                "parameters": [
+                    {
+                        "name": param,
+                        "in": "path",
+                        "required": True,
+                        "schema": {"type": "string"},
+                    }
+                    for param in params
+                ],
+                "responses": {"200": {"description": "ok"}},
+            }
+        }
+
+    @pytest.fixture
+    def colliding_spec(self):
+        return {
+            "openapi": "3.0.3",
+            "info": {"title": "t", "version": "1"},
+            "servers": [{"url": "https://api.example.com"}],
+            "paths": {
+                "/compare/{report-id}/with/{report_id}": self._get_op(
+                    "compare", "report-id", "report_id"
+                ),
+                "/reports/{report_id}": self._get_op("report", "report_id"),
+            },
+        }
+
+    async def test_colliding_path_params_skip_only_that_route(
+        self, colliding_spec, caplog
+    ):
+        route_maps = [RouteMap(methods=["GET"], mcp_type=MCPType.RESOURCE_TEMPLATE)]
+
+        def respond(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, json={"path": request.url.path})
+
+        async with httpx2.AsyncClient(
+            base_url="https://api.example.com",
+            transport=httpx2.MockTransport(respond),
+        ) as client:
+            with caplog.at_level(
+                logging.WARNING, logger="fastmcp.server.providers.openapi.provider"
+            ):
+                provider = OpenAPIProvider(
+                    openapi_spec=colliding_spec, client=client, route_maps=route_maps
+                )
+            mcp = FastMCP("Test")
+            mcp.add_provider(provider)
+            async with Client(mcp) as mcp_client:
+                templates = await mcp_client.list_resource_templates()
+                assert [t.name for t in templates] == ["report"]
+
+                result = (await mcp_client.read_resource("resource://report/7"))[0]
+                assert json.loads(result.text) == {"path": "/reports/7"}
+
+        assert "Skipping resource template" in caplog.text
+        assert "/compare/{report-id}/with/{report_id}" in caplog.text
+
+    async def test_skipped_route_leaves_its_name_to_the_next_route(self):
+        """A skipped route must not reserve the name a later route needs."""
+        same_name_spec = {
+            "openapi": "3.0.3",
+            "info": {"title": "t", "version": "1"},
+            "servers": [{"url": "https://api.example.com"}],
+            "paths": {
+                "/compare/{report-id}/with/{report_id}": self._get_op(
+                    "same", "report-id", "report_id"
+                ),
+                "/reports/{report_id}": self._get_op("same", "report_id"),
+            },
+        }
+        route_maps = [RouteMap(methods=["GET"], mcp_type=MCPType.RESOURCE_TEMPLATE)]
+
+        async with httpx2.AsyncClient(base_url="https://api.example.com") as client:
+            provider = OpenAPIProvider(
+                openapi_spec=same_name_spec, client=client, route_maps=route_maps
+            )
+
+        templates = await provider._list_resource_templates()
+        assert [(t.name, t.uri_template) for t in templates] == [
+            ("same", "resource://same/{report_id}")
+        ]
 
 
 class TestCookieParameterEncoding:

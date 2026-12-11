@@ -189,6 +189,16 @@ def template_param_key(name: str) -> str:
     return key
 
 
+def _template_parts(uri_template: str) -> list[str]:
+    """Split a template into placeholders and the literal text between them.
+
+    Query expressions (`{?a}`, `{&b}`) take no part in path matching and are
+    removed first, so they are never among the placeholders.
+    """
+    without_query = re.sub(r"\{[?&][^}]+\}", "", uri_template)
+    return [part for part in re.split(r"(\{[^}]+\})", without_query) if part]
+
+
 @functools.lru_cache(maxsize=4096)
 def build_regex(template: str) -> re.Pattern[str] | None:
     """Build regex pattern for URI template, handling RFC 6570 syntax.
@@ -206,15 +216,11 @@ def build_regex(template: str) -> re.Pattern[str] | None:
     Returns None if the template produces an invalid regex (e.g. two
     parameter names that normalize to the same group).
     """
-    # Remove query parameter syntax for path matching
-    template_without_query = re.sub(r"\{[?&][^}]+\}", "", template)
-
-    parts = re.split(r"(\{[^}]+\})", template_without_query)
     pattern = ""
     # Past a literal `?` a placeholder is a query value: it may be empty, may
     # hold `/`, and ends at the next `&`.
     in_query = False
-    for part in parts:
+    for part in _template_parts(template):
         if part.startswith("{") and part.endswith("}"):
             name = part[1:-1]
             if in_query:
@@ -232,6 +238,39 @@ def build_regex(template: str) -> re.Pattern[str] | None:
         return re.compile(f"^{pattern}$")
     except re.error:
         return None
+
+
+def _repeated_template_params(uri_template: str) -> list[str]:
+    """Return the names a template captures more than once, as written.
+
+    Each placeholder `build_regex` turns into a capture group contributes a
+    name, keyed the way `template_param_key` names that group.
+    """
+    names = [
+        part[1:-1].removesuffix("*")
+        for part in _template_parts(uri_template)
+        if part.startswith("{") and part.endswith("}")
+    ]
+    groups = [template_param_key(name) for name in names]
+    return sorted(
+        {
+            name
+            for name, group in zip(names, groups, strict=True)
+            if groups.count(group) > 1
+        }
+    )
+
+
+def _require_matchable_template(uri_template: str) -> None:
+    """Refuse a template that captures a parameter twice; it never matches a URI."""
+    if build_regex(uri_template) is None:
+        names = " and ".join(
+            f"'{name}'" for name in _repeated_template_params(uri_template)
+        )
+        raise ValueError(
+            f"URI template captures a parameter more than once ({names}), "
+            "so it would never match a URI. Use distinct parameter names."
+        )
 
 
 def match_uri_template(
@@ -609,6 +648,7 @@ class ResourceTemplate(FastMCPComponent):
         """Creates a FastMCP ResourceTemplate from a raw MCP ResourceTemplate object."""
         # Note: This creates a simple ResourceTemplate instance. For function-based templates,
         # the original function is lost, which is expected for remote templates.
+        _require_matchable_template(mcp_template.uri_template)
         return cls(
             uri_template=mcp_template.uri_template,
             name=mcp_template.name,
@@ -800,6 +840,10 @@ class FunctionResourceTemplate(ResourceTemplate):
                     f"Use one or the other, not both."
                 )
             seen[normalized] = raw_name
+
+        # The collision check above compares distinct names and normalizes
+        # only hyphens, so it misses `{tenant}/{tenant}` and `{a.b}`/`{a_b}`.
+        _require_matchable_template(uri_template)
 
         path_params = {p.replace("-", "_") for p in raw_path_params}
         query_params = {p.replace("-", "_") for p in raw_query_params}

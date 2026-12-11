@@ -57,7 +57,7 @@ from fastmcp.resources.base import (
     ResourceContent,
     ResourceResult,
 )
-from fastmcp.resources.template import forward_uri
+from fastmcp.resources.template import _require_matchable_template, forward_uri
 from fastmcp.server.context import Context
 from fastmcp.server.dependencies import (
     FastMCPRequestContext,
@@ -739,6 +739,7 @@ class ProxyTemplate(ResourceTemplate):
         identity: ProxyIdentity = "proxy",
     ) -> ProxyTemplate:  # ty:ignore[incompatible-method-override]
         """Factory method to create a ProxyTemplate from a raw MCP template schema."""
+        _require_matchable_template(mcp_template.uri_template)
 
         return cls(
             client_factory=client_factory,
@@ -1238,12 +1239,26 @@ class ProxyProvider(Provider):
             client = await self._get_client()
             async with client:
                 mcp_templates = await client.list_resource_templates()
-                templates = [
-                    ProxyTemplate.from_mcp_template(
-                        self.client_factory, t, identity=self.identity
-                    )
-                    for t in mcp_templates
-                ]
+                templates = []
+                for mcp_template in mcp_templates:
+                    try:
+                        templates.append(
+                            ProxyTemplate.from_mcp_template(
+                                self.client_factory,
+                                mcp_template,
+                                identity=self.identity,
+                            )
+                        )
+                    except ValueError as error:
+                        # The backend is not necessarily FastMCP, so it cannot
+                        # be asked to refuse the template itself. The proxy
+                        # could never match it, and listing it would only
+                        # advertise a template that fails on every read.
+                        logger.warning(
+                            "Skipping resource template %r from the remote server: %s",
+                            mcp_template.uri_template,
+                            error,
+                        )
         except MCPError as e:
             if e.error.code == METHOD_NOT_FOUND:
                 templates = []

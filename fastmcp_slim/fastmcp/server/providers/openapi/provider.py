@@ -14,6 +14,7 @@ from jsonschema_path import SchemaPath
 from fastmcp._warnings import FastMCPDeprecationWarning
 from fastmcp.prompts import Prompt
 from fastmcp.resources import Resource, ResourceTemplate
+from fastmcp.resources.template import _require_matchable_template
 from fastmcp.server.providers.base import Provider
 from fastmcp.server.providers.openapi.components import (
     ForwardClientHeaders,
@@ -384,12 +385,25 @@ class OpenAPIProvider(Provider):
         tags: set[str],
     ) -> None:
         """Create and register an OpenAPIResourceTemplate."""
-        template_name = self._get_unique_name(name, "resource_template")
-
         path_params = sorted(p.name for p in route.parameters if p.location == "path")
+        placeholders = "/".join(f"{{{p}}}" for p in path_params)
+        try:
+            # Only the path parameters can make the template unmatchable, so
+            # the route's name need not be reserved to find out.
+            _require_matchable_template(placeholders)
+        except ValueError as error:
+            # Two path parameters can normalize to the same capture group
+            # (`{report-id}` and `{report_id}`), and the template could then
+            # never match. One such route must not take the other routes down.
+            logger.warning(
+                f"Skipping resource template for {route.method} {route.path}: {error}"
+            )
+            return
+
+        template_name = self._get_unique_name(name, "resource_template")
         uri_template_str = f"resource://{template_name}"
         if path_params:
-            uri_template_str += "/" + "/".join(f"{{{p}}}" for p in path_params)
+            uri_template_str += f"/{placeholders}"
 
         base_description = (
             route.description or route.summary or f"Template for {route.path}"
