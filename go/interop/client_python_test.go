@@ -49,16 +49,16 @@ func startPython(t *testing.T) string {
 	return "http://127.0.0.1:" + strings.TrimSpace(port) + "/mcp"
 }
 
-func answerWith(text string) func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-	return func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+func answerWith(text string) func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+	return func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"value": text}}, nil
 	}
 }
 
 // model answers every sampling request with the text of its first message.
-func model(_ context.Context, req *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
+func model(_ context.Context, messages []*mcp.SamplingMessage, _ *mcp.CreateMessageParams) (*mcp.CreateMessageResult, error) {
 	prompt := ""
-	if text, ok := req.Params.Messages[0].Content.(*mcp.TextContent); ok {
+	if text, ok := messages[0].Content.(*mcp.TextContent); ok {
 		prompt = text.Text
 	}
 	return &mcp.CreateMessageResult{Model: "stub", Role: "assistant", Content: &mcp.TextContent{Text: "echo " + prompt}}, nil
@@ -80,8 +80,8 @@ func TestGoClientAnswersPythonServerRequests(t *testing.T) {
 	url := startPython(t)
 	ctx := timeout(t)
 	c, err := client.Connect(ctx, client.HTTP(url, client.WithBearerToken("s3cret")),
-		client.WithSampling(model),
-		client.WithElicitation(answerWith("blue")),
+		client.WithSamplingHandler(model),
+		client.WithElicitationHandler(answerWith("blue")),
 		client.WithRoots(&mcp.Root{URI: "file:///work", Name: "work"}))
 	if err != nil {
 		t.Fatal(err)

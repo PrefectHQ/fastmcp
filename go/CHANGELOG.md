@@ -206,8 +206,8 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   skills methods; and handlers for elicitation, logging, and progress. The
   client declares the skills extension, keeps capabilities an option sets,
   and passes a command's standard error through to its own.
-- Client handlers and calls beyond elicitation: `WithSampling` and
-  `WithSamplingTools`, `WithRoots` with `AddRoots` and `RemoveRoots`,
+- Client handlers and calls beyond elicitation: `WithSamplingHandler` and
+  `WithSamplingToolsHandler`, `WithRoots` with `AddRoots` and `RemoveRoots`,
   `WithToolListChanged`, `WithPromptListChanged`,
   `WithResourceListChanged`, and `WithResourceUpdated` with `Subscribe`
   and `Unsubscribe`, `Complete`, `Instructions`, and `Capabilities`.
@@ -222,11 +222,54 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   `WithExtension`, which declare the extension and let it register custom
   methods and middleware on the SDK client, and `WithMiddleware`.
 - Client details: `WithHeader` and `WithBearerToken` send only to the
-  server's origin and ignore `Accept`, `Content-Type`, and `Mcp-` headers;
+  server's origin, and `Connect` returns `ErrReservedHeader` when
+  `WithHeader` names `Accept`, `Content-Type`, or an `Mcp-` header;
   the roots capability has no list-changed flag, because 2026-07-28 has no
   such notification; `Subscribe` returns `ErrSubscribeUnsupported` when the
   server does not advertise `resources.subscribe`; and a handler option
   declares its capability only where `WithCapabilities` leaves it unset.
+- Client handler options named and shaped as Python FastMCP's callbacks:
+  `WithElicitationHandler(ctx, message, params)`,
+  `WithSamplingHandler(ctx, messages, params)`,
+  `WithSamplingToolsHandler`, `WithLogHandler(ctx, message)`, and
+  `WithProgressHandler(ctx, progress, total, message)`. The elicitation
+  capability declares form and URL modes.
+- Client background tasks (the `io.modelcontextprotocol/tasks`
+  extension): `CallTool` follows a task to its result, answering its input
+  requests with the elicitation handler, and `CallToolTask` returns a
+  `ToolTask` with `ID`, `Status`, `Wait`, `Result`, and `Cancel`, as
+  Python FastMCP's `call_tool_task` does. `Wait` returns a task that ended
+  before the status asked for, and gives up after 300 seconds.
+  `ErrNotATask` and `ErrRawUnsupported`.
+- Client event subscriptions (the `io.modelcontextprotocol/events`
+  extension), opted into with `WithEventsExtension` as in Python FastMCP:
+  `SubscribeEvents` returns an `EventSubscription` whose `Events` channel
+  delivers each `Event`, with `Done`, `Cursor`, `Truncated`, `Err`, and
+  `Close`, or `ErrEventsNotNegotiated`. As Python FastMCP does, the client
+  gives a stream 90 seconds to start and three heartbeats of silence,
+  reopens a dead or cut-off stream from its cursor up to four times with
+  backoff, drops replayed events by ID, and logs error frames. A reader
+  1024 events behind ends the subscription with `ErrEventBacklogFull`,
+  and a transport error ends it. `ListEvents` returns each `EventType`;
+  `SubscribeEvents` polls with `events/poll` a type that offers no push
+  delivery, or whose stream the server refuses as Unsupported. Over HTTP,
+  event requests carry `Mcp-Name` and the `Mcp-Param-*` headers of the
+  type's `x-mcp-header` arguments, encoded as Python FastMCP encodes them,
+  and list the event types again after a header mismatch. `Client.Close`
+  ends open subscriptions and task polls first, with an error that wraps
+  `mcp.ErrConnectionClosed`.
+- `client.WithTimeout`, which bounds each response, each round of a call
+  that asks for input on its own, and a call that runs as a background
+  task as a whole, elicitation included, and fails with `ErrTimeout`.
+- `client.WithListenEnded` reports the end of the `subscriptions/listen`
+  stream, `ReopenListChanged` opens the list-changed stream again, and
+  `Subscribe` resubscribes a resource whose stream ended.
+- Roots must be `file://` URIs: `Connect` with `WithRoots`, and
+  `AddRoots`, return `ErrRootNotFile` for any other, so `AddRoots` now
+  returns an error.
+- `Server.InMemory` returns an `*InMemoryTransport`, whose connections the
+  client package reads to see the notifications a handler sends with
+  `SendNotification`.
 - The `fastmcptest` package: `Connect`, `Transports`, and `Recorder`.
 - Server extensions (SEP-2133), as Python FastMCP's `ServerExtension`:
   the `Extension` interface, `BaseExtension`, and `WithExtension`. An

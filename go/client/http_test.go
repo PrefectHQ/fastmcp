@@ -2,6 +2,7 @@ package client_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -184,17 +185,19 @@ func TestBearerTokenIsNotSentToAnotherOrigin(t *testing.T) {
 	}
 }
 
-func TestHeadersCannotReplaceProtocolHeaders(t *testing.T) {
+func TestConnectRefusesAHeaderTheProtocolSets(t *testing.T) {
 	t.Parallel()
-	ts := headerEcho(t, "Mcp-Protocol-Version", "Mcp-Method", "Content-Type")
+	for _, name := range []string{"Mcp-Protocol-Version", "mcp-method", "Content-Type", "accept"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ts := headerEcho(t)
 
-	got := callHeaders(t, client.HTTP(ts.URL,
-		client.WithHeader("Mcp-Protocol-Version", "1999-01-01"),
-		client.WithHeader("mcp-method", "nope"),
-		client.WithHeader("Content-Type", "text/plain")))
+			_, err := client.Connect(t.Context(), client.HTTP(ts.URL, client.WithHeader(name, "nope")))
 
-	if want := "Mcp-Protocol-Version: 2026-07-28\nMcp-Method: tools/call\nContent-Type: application/json"; got != want {
-		t.Fatalf("got %q, want %q", got, want)
+			if !errors.Is(err, client.ErrReservedHeader) || !strings.Contains(err.Error(), name) {
+				t.Fatalf("got %v", err)
+			}
+		})
 	}
 }
 
@@ -205,5 +208,61 @@ func TestAnEndpointThatIsNotAURLSendsNoHeaders(t *testing.T) {
 
 	if err == nil {
 		t.Fatal("connected to something that is not a URL")
+	}
+}
+
+// jsonServer serves headerEcho's tool with JSON responses instead of SSE
+// streams, and answers a tools/call for "garbled" with a body that is not
+// JSON-RPC.
+func jsonServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	s := mcp.NewServer(&mcp.Implementation{Name: "json", Version: "1"}, nil)
+	s.AddTool(&mcp.Tool{Name: "plain", InputSchema: object()}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "plain"}}}, nil
+	})
+	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Mcp-Name") == "garbled" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("not json"))
+			return
+		}
+		sdk.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func TestToolCallsReadJSONResponses(t *testing.T) {
+	t.Parallel()
+	ts := jsonServer(t)
+	c, err := client.Connect(t.Context(), client.HTTP(ts.URL, client.WithHTTPClient(ts.Client())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+
+	got, err := client.CallToolAs[string](t.Context(), c, "plain", nil)
+	_, garbledErr := c.CallTool(t.Context(), "garbled", nil)
+
+	if err != nil || got != "plain" || garbledErr == nil {
+		t.Fatalf("got %q, %v; garbled %v", got, err, garbledErr)
+	}
+}
+
+func TestAToolCallFailsWhenTheServerIsGone(t *testing.T) {
+	t.Parallel()
+	ts := jsonServer(t)
+	c, err := client.Connect(t.Context(), client.HTTP(ts.URL, client.WithHTTPClient(ts.Client())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	ts.CloseClientConnections()
+	ts.Close()
+
+	if _, err := c.CallTool(t.Context(), "plain", nil); err == nil {
+		t.Fatal("called a tool on a server that is gone")
 	}
 }

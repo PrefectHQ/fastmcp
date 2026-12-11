@@ -115,11 +115,21 @@ for a server that does not speak 2026-07-28. Read `docs/protocol.md` before
 relying on server-to-client requests.
 
 To call a server from Go, `client.Connect` takes an `mcp.Transport` and
-options: `WithElicitation`, `WithSampling`, `WithRoots`, the list-changed
-handlers, `WithExtension`, and `WithMiddleware`. `client.HTTP(url, ...)`
-takes `WithBearerToken`, `WithHeader`, and `WithOAuth` (an SDK
-`auth.OAuthHandler`; the package runs no OAuth flow). `c.Session()` is the
-SDK session for anything else. Read `docs/client.md`.
+options: `WithElicitationHandler`, `WithSamplingHandler`,
+`WithLogHandler`, `WithProgressHandler` (Python FastMCP's callback names
+and arguments), `WithRoots` (`file://` URIs only), the list-changed
+handlers with `WithListenEnded`, `WithTimeout` (per response, per round
+of an input request), `WithExtension`, and `WithMiddleware`.
+`client.HTTP(url, ...)` takes `WithBearerToken`, `WithHeader` (an
+`Mcp-`, `Accept`, or `Content-Type` header is an `ErrReservedHeader`),
+and `WithOAuth` (an SDK `auth.OAuthHandler`; the package runs no OAuth
+flow). `c.CallTool` follows a background task of the tasks extension to
+its result, `c.CallToolTask` returns the task, and `c.SubscribeEvents`
+subscribes to the events extension's events once `WithEventsExtension`
+opts in, by push or by polls as the event type offers, reconnecting from
+the cursor as Python FastMCP does; `c.ListEvents` lists the event types.
+`c.Session()` is the SDK
+session for anything else. Read `docs/client.md`.
 
 ## Testing
 

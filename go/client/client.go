@@ -7,14 +7,18 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"iter"
+	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -34,6 +38,26 @@ var ErrUnsupportedProtocol = errors.New("unsupported MCP protocol version")
 type Client struct {
 	sdk     *mcp.Client
 	session *mcp.ClientSession
+	// tapped says whether the client reads raw messages below the SDK; see
+	// raw.go.
+	tapped bool
+	// elicit is the SDK's form of the [WithElicitationHandler] handler,
+	// or nil.
+	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)
+	listen *listenWatch
+	// timeout is the [WithTimeout] limit, or zero.
+	timeout time.Duration
+	// events says whether the client declared the events extension; see
+	// [WithEventsExtension].
+	events bool
+	// logger receives the warnings of event subscriptions.
+	logger *slog.Logger
+	// paramHeaders holds, by event name, the arguments the last
+	// [Client.ListEvents] found to travel in Mcp-Param headers.
+	eventsMu     sync.Mutex
+	paramHeaders map[string][]paramHeader
+	// life is what Close ends before it closes the session.
+	life *lifetime
 }
 
 // An Option configures a [Client].
@@ -48,31 +72,59 @@ type settings struct {
 	hasRoots   bool
 	extensions []Extension
 	middleware []mcp.Middleware
+	// err is the first invalid option's error.
+	err error
+	// timeout bounds each response; see [WithTimeout].
+	timeout time.Duration
+	// listenEnded is the [WithListenEnded] handler, or nil.
+	listenEnded func(context.Context, *mcp.SubscriptionsListenParams, error)
+	// tapped is set by Connect when the transport is tapped.
+	tapped bool
+	// events is set by [WithEventsExtension].
+	events bool
 }
 
-// WithElicitation sets the handler that answers a server's requests for
-// input, including the input requests of a tool call, prompt, or resource
-// read. The client advertises the elicitation capability only when this
-// option is given. The client calls the handler from several goroutines at
-// once when a server sends several input requests, or when calls run in
-// parallel, so a handler that asks a single user must serialize itself.
-func WithElicitation(h func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)) Option {
-	return func(s *settings) { s.sdk.ElicitationHandler = h }
+// WithElicitationHandler sets the handler that answers a server's requests
+// for input, including the input requests of a tool call, prompt, or
+// resource read and of a background task, as Python FastMCP's
+// elicitation_handler does. message is what the server asks, and params
+// the whole request: a form request's schema, or a URL request's URL. The
+// client advertises the elicitation capability, in form and URL modes,
+// only when this option is given. The client calls the handler from
+// several goroutines at once when a server sends several input requests,
+// or when calls run in parallel, so a handler that asks a single user must
+// serialize itself.
+func WithElicitationHandler(h func(ctx context.Context, message string, params *mcp.ElicitParams) (*mcp.ElicitResult, error)) Option {
+	return func(s *settings) {
+		s.sdk.ElicitationHandler = func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			return h(ctx, req.Params.Message, req.Params)
+		}
+	}
 }
 
-// WithProgress sets the handler for progress notifications. With it, the
-// client sends a progress token with every tool call, prompt, and resource
-// read.
-func WithProgress(h func(context.Context, *mcp.ProgressNotificationClientRequest)) Option {
-	return func(s *settings) { s.sdk.ProgressNotificationHandler = h }
+// WithProgressHandler sets the handler for progress notifications, as
+// Python FastMCP's progress_handler does. total is 0 when the server does
+// not know it, and message is "" when it sends none. With it, the client
+// sends a progress token with every tool call, prompt, and resource read.
+func WithProgressHandler(h func(ctx context.Context, progress, total float64, message string)) Option {
+	return func(s *settings) {
+		s.sdk.ProgressNotificationHandler = func(ctx context.Context, req *mcp.ProgressNotificationClientRequest) {
+			h(ctx, req.Params.Progress, req.Params.Total, req.Params.Message)
+		}
+	}
 }
 
-// WithLogging sets the handler for log messages. With it, the client asks
-// for messages at every level on each request.
-func WithLogging(h func(context.Context, *mcp.LoggingMessageRequest)) Option {
+// WithLogHandler sets the handler for log messages, as Python FastMCP's
+// log_handler does. With it, the client asks for messages at every level
+// on each request.
+func WithLogHandler(h func(ctx context.Context, message *mcp.LoggingMessageParams)) Option { //nolint:staticcheck // SA1019: see below
 	// 2026-07-28 deprecates logging, but servers still send log messages
 	// to clients that ask for them.
-	return func(s *settings) { s.sdk.LoggingMessageHandler = h } //nolint:staticcheck // SA1019: see above
+	return func(s *settings) {
+		s.sdk.LoggingMessageHandler = func(ctx context.Context, req *mcp.LoggingMessageRequest) { //nolint:staticcheck // SA1019: see above
+			h(ctx, req.Params)
+		}
+	}
 }
 
 // Connect connects to the server at target and negotiates protocol version
@@ -88,36 +140,54 @@ func Connect(ctx context.Context, target mcp.Transport, opts ...Option) (*Client
 	for _, opt := range opts {
 		opt(&set)
 	}
+	if set.err != nil {
+		return nil, set.err
+	}
 	if set.sdk.CreateMessageHandler != nil && set.sdk.CreateMessageWithToolsHandler != nil { //nolint:staticcheck // SA1019: see sampling.go
 		return nil, errors.New("client: set only one of the sampling handlers, CreateMessageHandler and CreateMessageWithToolsHandler")
 	}
+	target, set.tapped = tapTransport(target)
 	set.sdk.Capabilities = set.capabilities()
 
 	sdk := mcp.NewClient(&mcp.Implementation{Name: "fastmcp-go", Version: fastmcp.Version()}, &set.sdk)
 	addSkillMethods(sdk)
+	addTaskMethods(sdk)
+	addEventMethods(sdk)
 	sdk.AddRoots(set.roots...) //nolint:staticcheck // SA1019: see roots.go
 	for _, e := range set.extensions {
 		e.Register(sdk)
 	}
-	if set.sdk.LoggingMessageHandler != nil { //nolint:staticcheck // SA1019: see WithLogging
+	if set.sdk.LoggingMessageHandler != nil { //nolint:staticcheck // SA1019: see WithLogHandler
 		sdk.AddSendingMiddleware(requestLogs)
 	}
 	if set.sdk.ProgressNotificationHandler != nil {
 		sdk.AddSendingMiddleware(requestProgress())
 	}
+	// The SDK opens the list-changed stream while it connects, so the
+	// watch is in place before that.
+	listen := newListenWatch(set.listenEnded)
+	sdk.AddSendingMiddleware(listen.middleware)
+	if set.timeout > 0 {
+		sdk.AddSendingMiddleware(timeoutMiddleware(set.timeout, set.tapped))
+	}
 	sdk.AddSendingMiddleware(set.middleware...)
 
 	cs, err := sdk.Connect(ctx, target, &mcp.ClientSessionOptions{ProtocolVersion: protocolVersion})
 	if err != nil {
+		listen.stop()
 		return nil, err
 	}
 	// The SDK falls back to the initialize handshake of 2025-11-25 when
 	// server/discover fails, and no option turns that off.
 	if got := cs.InitializeResult().ProtocolVersion; got != protocolVersion {
+		listen.stop()
 		err := fmt.Errorf("%w: the server negotiated %s, and this client speaks only %s", ErrUnsupportedProtocol, got, protocolVersion)
 		return nil, errors.Join(err, cs.Close())
 	}
-	return &Client{sdk: sdk, session: cs}, nil
+	return &Client{
+		sdk: sdk, session: cs, tapped: set.tapped, elicit: set.sdk.ElicitationHandler, listen: listen, timeout: set.timeout,
+		events: set.events && set.tapped, logger: cmp.Or(set.sdk.Logger, slog.Default()), life: newLifetime(),
+	}, nil
 }
 
 // capabilities returns the capabilities the client declares: those
@@ -145,8 +215,23 @@ func (s *settings) capabilities() *mcp.ClientCapabilities {
 		sampling.Tools = &mcp.SamplingToolsCapabilities{} //nolint:staticcheck // SA1019: see sampling.go
 		declared.Sampling = &sampling                     //nolint:staticcheck // SA1019: see sampling.go
 	}
+	if s.sdk.ElicitationHandler != nil && declared.Elicitation == nil {
+		// As Python's SDK does, a handler declares both modes; go-sdk
+		// declares only form mode.
+		declared.Elicitation = &mcp.ElicitationCapabilities{Form: &mcp.FormElicitationCapabilities{}, URL: &mcp.URLElicitationCapabilities{}}
+	}
 	declared.Extensions = maps.Clone(declared.Extensions)
 	declared.AddExtension(skills.ExtensionID, nil)
+	if s.tapped {
+		// The client can follow a task and a push subscription only when
+		// it reads the raw messages of the transport. As in Python
+		// FastMCP, tasks are declared on every client and events only on
+		// request.
+		declared.AddExtension(tasksExtensionID, nil)
+		if s.events {
+			declared.AddExtension(eventsExtensionID, nil)
+		}
+	}
 	for _, e := range s.extensions {
 		declared.AddExtension(e.Identifier(), e.Settings())
 	}
@@ -158,7 +243,7 @@ func (s *settings) capabilities() *mcp.ClientCapabilities {
 // the request names a level.
 func requestLogs(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		setMeta(req.GetParams(), mcp.MetaKeyLogLevel, "debug") //nolint:staticcheck // SA1019: see WithLogging
+		setMeta(req.GetParams(), mcp.MetaKeyLogLevel, "debug") //nolint:staticcheck // SA1019: see WithLogHandler
 		return next(ctx, method, req)
 	}
 }
@@ -207,8 +292,15 @@ func Command(name string, args ...string) mcp.Transport {
 	return &mcp.CommandTransport{Command: cmd}
 }
 
-// Close ends the connection.
-func (c *Client) Close() error { return c.session.Close() }
+// Close ends the connection. It first ends the event subscriptions the
+// client holds and the task polls it is running, which then report an
+// error that wraps [mcp.ErrConnectionClosed], because the connection
+// cannot close while their requests are in flight.
+func (c *Client) Close() error {
+	c.endWork()
+	c.listen.stop()
+	return c.session.Close()
+}
 
 // ProtocolVersion returns the negotiated protocol version, which is always
 // 2026-07-28.
@@ -253,13 +345,13 @@ func (c *Client) ListPrompts(ctx context.Context) ([]*mcp.Prompt, error) {
 }
 
 // ReadResource reads the resource at uri. When the server asks for input,
-// the client answers with the [WithElicitation] handler and retries.
+// the client answers with the [WithElicitationHandler] handler and retries.
 func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourceResult, error) {
 	return c.session.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
 }
 
 // GetPrompt renders the named prompt with args. When the server asks for
-// input, the client answers with the [WithElicitation] handler and retries.
+// input, the client answers with the [WithElicitationHandler] handler and retries.
 func (c *Client) GetPrompt(ctx context.Context, name string, args map[string]string) (*mcp.GetPromptResult, error) {
 	return c.session.GetPrompt(ctx, &mcp.GetPromptParams{Name: name, Arguments: args})
 }

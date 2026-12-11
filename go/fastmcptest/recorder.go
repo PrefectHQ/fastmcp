@@ -33,11 +33,12 @@ func NewRecorder() *Recorder {
 // them to [Connect] or [client.Connect].
 func (r *Recorder) Options() []client.Option {
 	return []client.Option{
-		client.WithLogging(func(_ context.Context, req *mcp.LoggingMessageRequest) {
-			r.record(func() { r.logs = append(r.logs, req.Params) })
+		client.WithLogHandler(func(_ context.Context, message *mcp.LoggingMessageParams) { //nolint:staticcheck // SA1019: see Recorder.logs
+			r.record(func() { r.logs = append(r.logs, message) })
 		}),
-		client.WithProgress(func(_ context.Context, req *mcp.ProgressNotificationClientRequest) {
-			r.record(func() { r.progress = append(r.progress, req.Params) })
+		client.WithProgressHandler(func(_ context.Context, progress, total float64, message string) {
+			p := &mcp.ProgressNotificationParams{Progress: progress, Total: total, Message: message}
+			r.record(func() { r.progress = append(r.progress, p) })
 		}),
 	}
 }

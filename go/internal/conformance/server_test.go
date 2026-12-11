@@ -148,10 +148,10 @@ var answers = map[string]map[string]any{
 }
 
 func answering(action string) client.Option {
-	return client.WithElicitation(func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	return client.WithElicitationHandler(func(_ context.Context, message string, _ *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		// A copy, because the SDK fills defaults into the content in place,
 		// and parallel tests answer with the same map.
-		return &mcp.ElicitResult{Action: action, Content: maps.Clone(answers[req.Params.Message])}, nil
+		return &mcp.ElicitResult{Action: action, Content: maps.Clone(answers[message])}, nil
 	})
 }
 
@@ -184,7 +184,7 @@ func TestInputRequiredToolsCompleteWithAnswers(t *testing.T) {
 //
 //nolint:staticcheck // SA1019: see above
 func sampling() client.Option {
-	return client.WithSampling(func(context.Context, *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
+	return client.WithSamplingHandler(func(context.Context, []*mcp.SamplingMessage, *mcp.CreateMessageParams) (*mcp.CreateMessageResult, error) {
 		return &mcp.CreateMessageResult{Model: "test", Role: "assistant", Content: &mcp.TextContent{Text: "Hi"}}, nil
 	})
 }
@@ -218,7 +218,7 @@ func TestSamplingAndRootsToolsCompleteWithAnswers(t *testing.T) {
 //nolint:staticcheck // SA1019: see sampling
 func TestSamplingToolReadsAnAnswerThatIsNotText(t *testing.T) {
 	t.Parallel()
-	image := client.WithSampling(func(context.Context, *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
+	image := client.WithSamplingHandler(func(context.Context, []*mcp.SamplingMessage, *mcp.CreateMessageParams) (*mcp.CreateMessageResult, error) {
 		return &mcp.CreateMessageResult{Model: "test", Role: "assistant", Content: &mcp.ImageContent{Data: []byte{1}, MIMEType: "image/png"}}, nil
 	})
 	c := fastmcptest.Connect(t, conformance.New(), image)

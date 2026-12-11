@@ -225,10 +225,10 @@ func ExampleWithStateKey() {
 	defer web.Close()
 
 	ctx := context.Background()
-	approve := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	approve := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"approve": true}}, nil
 	}
-	c, err := client.Connect(ctx, client.HTTP(web.URL), client.WithElicitation(approve))
+	c, err := client.Connect(ctx, client.HTTP(web.URL), client.WithElicitationHandler(approve))
 	if err != nil {
 		panic(err)
 	}
@@ -249,10 +249,10 @@ func ExampleWithStateTTL() {
 	})
 
 	ctx := context.Background()
-	approve := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	approve := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"approve": true}}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(approve))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(approve))
 	if err != nil {
 		panic(err)
 	}

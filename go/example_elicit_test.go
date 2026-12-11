@@ -35,14 +35,14 @@ func ExampleElicit_client() {
 	fastmcp.AddTool(s, "deploy", deploy)
 
 	ctx := context.Background()
-	approve := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		fmt.Println("asked:", req.Params.Message)
+	approve := func(_ context.Context, message string, _ *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+		fmt.Println("asked:", message)
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{
 			"approve": true,
 			"reason":  "hotfix",
 		}}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(approve))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(approve))
 	if err != nil {
 		panic(err)
 	}
@@ -65,10 +65,10 @@ func ExampleElicited() {
 	})
 
 	ctx := context.Background()
-	dismiss := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	dismiss := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "cancel"}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(dismiss))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(dismiss))
 	if err != nil {
 		panic(err)
 	}
@@ -83,10 +83,10 @@ func ExampleElicited_Accepted() {
 	fastmcp.AddTool(s, "deploy", deploy)
 
 	ctx := context.Background()
-	decline := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	decline := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "decline"}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(decline))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(decline))
 	if err != nil {
 		panic(err)
 	}

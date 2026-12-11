@@ -44,10 +44,10 @@ func answerAda() client.Option {
 		"Who is asking?": {"name": "Ada"},
 		"Greet Ada?":     {"yes": true},
 	}
-	return client.WithElicitation(func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	return client.WithElicitationHandler(func(_ context.Context, message string, _ *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		// A copy, because the SDK fills defaults into the content in place,
 		// and parallel calls on one client answer with the same map.
-		return &mcp.ElicitResult{Action: "accept", Content: maps.Clone(answers[req.Params.Message])}, nil
+		return &mcp.ElicitResult{Action: "accept", Content: maps.Clone(answers[message])}, nil
 	})
 }
 

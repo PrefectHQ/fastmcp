@@ -3,6 +3,7 @@ package client_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -37,11 +38,11 @@ func newSummarizer() *fastmcp.Server {
 	return s
 }
 
-func ExampleWithSampling() {
+func ExampleWithSamplingHandler() {
 	// The handler stands in for a model. A real client sends
-	// req.Params.Messages to one and returns its answer.
-	model := func(_ context.Context, req *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
-		if text, ok := req.Params.Messages[0].Content.(*mcp.TextContent); ok {
+	// messages to one and returns its answer.
+	model := func(_ context.Context, messages []*mcp.SamplingMessage, _ *mcp.CreateMessageParams) (*mcp.CreateMessageResult, error) {
+		if text, ok := messages[0].Content.(*mcp.TextContent); ok {
 			fmt.Println("asked:", text.Text)
 		}
 		return &mcp.CreateMessageResult{
@@ -52,7 +53,7 @@ func ExampleWithSampling() {
 	}
 
 	ctx := context.Background()
-	c, err := client.Connect(ctx, newSummarizer().InMemory(), client.WithSampling(model))
+	c, err := client.Connect(ctx, newSummarizer().InMemory(), client.WithSamplingHandler(model))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -66,10 +67,10 @@ func ExampleWithSampling() {
 	// Ship it on Friday. <nil>
 }
 
-func ExampleWithSamplingTools() {
+func ExampleWithSamplingToolsHandler() {
 	// The handler receives the tools the server offers the model, in
-	// req.Params.Tools, and may answer with several content blocks.
-	model := func(context.Context, *mcp.CreateMessageWithToolsRequest) (*mcp.CreateMessageWithToolsResult, error) {
+	// params.Tools, and may answer with several content blocks.
+	model := func(context.Context, []*mcp.SamplingMessageV2, *mcp.CreateMessageWithToolsParams) (*mcp.CreateMessageWithToolsResult, error) {
 		return &mcp.CreateMessageWithToolsResult{
 			Model:   "stub",
 			Role:    "assistant",
@@ -78,7 +79,7 @@ func ExampleWithSamplingTools() {
 	}
 
 	ctx := context.Background()
-	c, err := client.Connect(ctx, newSummarizer().InMemory(), client.WithSamplingTools(model))
+	c, err := client.Connect(ctx, newSummarizer().InMemory(), client.WithSamplingToolsHandler(model))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -129,7 +130,9 @@ func ExampleClient_AddRoots() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	c.AddRoots(&mcp.Root{URI: "file:///home/me/notes", Name: "notes"})
+	if err = c.AddRoots(&mcp.Root{URI: "file:///home/me/notes", Name: "notes"}); err != nil {
+		log.Fatal(err)
+	}
 	got, err := client.CallToolAs[string](ctx, c, "roots", nil)
 	fmt.Println(got, err)
 	if err := c.Close(); err != nil {
@@ -152,4 +155,11 @@ func ExampleClient_RemoveRoots() {
 		log.Fatal(err)
 	}
 	// Output: "" <nil>
+}
+
+func ExampleErrRootNotFile() {
+	_, err := client.Connect(context.Background(), newSummarizer().InMemory(),
+		client.WithRoots(&mcp.Root{URI: "https://example.com/repo"}))
+	fmt.Println(errors.Is(err, client.ErrRootNotFile))
+	// Output: true
 }

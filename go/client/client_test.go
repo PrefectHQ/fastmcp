@@ -149,7 +149,7 @@ func capabilityTool(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolR
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 }
 
-func acceptYes(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+func acceptYes(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 	return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"yes": true}}, nil
 }
 
@@ -165,7 +165,7 @@ func TestClientAdvertisesOnlyTheCapabilitiesItHandles(t *testing.T) {
 		want string
 	}{
 		{"none", nil, "roots=false elicitation=false sampling=false skills=true"},
-		{"elicitation", []client.Option{client.WithElicitation(acceptYes)}, "roots=false elicitation=true sampling=false skills=true"},
+		{"elicitation", []client.Option{client.WithElicitationHandler(acceptYes)}, "roots=false elicitation=true sampling=false skills=true"},
 		{"caller's capabilities", []client.Option{client.WithCapabilities(callerCaps)}, "roots=false elicitation=false sampling=true skills=true"},
 	}
 	for _, tc := range cases {
@@ -203,7 +203,7 @@ func TestElicitationHandlerAnswersInputRequests(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("confirm")
 	addTool(s, "delete", confirmTool)
-	c := connect(t, s, client.WithElicitation(acceptYes))
+	c := connect(t, s, client.WithElicitationHandler(acceptYes))
 
 	got, err := client.CallToolAs[string](t.Context(), c, "delete", nil)
 

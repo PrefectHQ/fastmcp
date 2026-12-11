@@ -2,6 +2,7 @@ package client_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -121,4 +122,12 @@ func ExampleWithTransport() {
 	}
 	web.Close()
 	// Output: notes
+}
+
+func ExampleErrReservedHeader() {
+	// The client sets Mcp-Session-Id itself.
+	_, err := client.Connect(context.Background(), client.HTTP("http://127.0.0.1:1/mcp",
+		client.WithHeader("Mcp-Session-Id", "mine")))
+	fmt.Println(errors.Is(err, client.ErrReservedHeader))
+	// Output: true
 }

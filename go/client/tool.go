@@ -30,7 +30,14 @@ func (e *ToolCallError) Error() string { return e.Message }
 // CallTool calls the named tool with args, which must marshal to a JSON
 // object; nil sends no arguments. It returns a [*ToolCallError] when the result
 // has isError set. When the server asks for input, the client answers with
-// the [WithElicitation] handler and retries.
+// the [WithElicitationHandler] handler and retries.
+//
+// When the server runs the call as a background task, CallTool polls the
+// task until it ends, answering its input requests with the
+// [WithElicitationHandler] handler, and returns the call's result, as Python
+// FastMCP's call_tool does; a task that failed or was cancelled returns a
+// [*ToolCallError]. Use [Client.CallToolTask] to return as soon as the task
+// starts.
 func (c *Client) CallTool(ctx context.Context, name string, args any) (*mcp.CallToolResult, error) {
 	res, err := c.CallToolRaw(ctx, name, args)
 	if err != nil {
@@ -45,7 +52,15 @@ func (c *Client) CallTool(ctx context.Context, name string, args any) (*mcp.Call
 // CallToolRaw is [Client.CallTool] without the isError check: a result
 // with isError set is returned with a nil error.
 func (c *Client) CallToolRaw(ctx context.Context, name string, args any) (*mcp.CallToolResult, error) {
-	return c.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	call := &rawCall{}
+	res, err := c.session.CallTool(withRawCall(ctx, call), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		return nil, err
+	}
+	if task, ok := asTask(call.lastResult()); ok {
+		return c.finishTaskWithin(ctx, task.ID)
+	}
+	return res, nil
 }
 
 // CallToolAs calls the named tool like [Client.CallTool] and decodes its

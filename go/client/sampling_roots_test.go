@@ -3,6 +3,7 @@ package client_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -45,12 +46,12 @@ func describeSample(r mcp.InputResponse) string {
 	return "unexpected response"
 }
 
-func sampleAnswer(_ context.Context, req *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
-	text := textOf(req.Params.Messages[0].Content)
+func sampleAnswer(_ context.Context, messages []*mcp.SamplingMessage, _ *mcp.CreateMessageParams) (*mcp.CreateMessageResult, error) {
+	text := textOf(messages[0].Content)
 	return &mcp.CreateMessageResult{Model: "stub", Role: "assistant", Content: &mcp.TextContent{Text: "reply to " + text}}, nil
 }
 
-func sampleAnswerWithTools(context.Context, *mcp.CreateMessageWithToolsRequest) (*mcp.CreateMessageWithToolsResult, error) {
+func sampleAnswerWithTools(context.Context, []*mcp.SamplingMessageV2, *mcp.CreateMessageWithToolsParams) (*mcp.CreateMessageWithToolsResult, error) {
 	return &mcp.CreateMessageWithToolsResult{Model: "stub-tools", Role: "assistant", Content: []mcp.Content{&mcp.TextContent{Text: "tools reply"}}}, nil
 }
 
@@ -58,7 +59,7 @@ func TestSamplingHandlerAnswersInputRequests(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("sampler")
 	addTool(s, "ask", asksTool(sampleRequest(), describeSample))
-	c := connect(t, s, client.WithSampling(sampleAnswer))
+	c := connect(t, s, client.WithSamplingHandler(sampleAnswer))
 
 	got, err := client.CallToolAs[string](t.Context(), c, "ask", nil)
 
@@ -71,7 +72,7 @@ func TestSamplingToolsHandlerAnswersInputRequests(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("sampler")
 	addTool(s, "ask", asksTool(sampleRequest(), describeSample))
-	c := connect(t, s, client.WithSamplingTools(sampleAnswerWithTools))
+	c := connect(t, s, client.WithSamplingToolsHandler(sampleAnswerWithTools))
 
 	got, err := client.CallToolAs[string](t.Context(), c, "ask", nil)
 
@@ -87,8 +88,8 @@ func TestTheLastSamplingOptionWins(t *testing.T) {
 		opts []client.Option
 		want string
 	}{
-		{"tools last", []client.Option{client.WithSampling(sampleAnswer), client.WithSamplingTools(sampleAnswerWithTools)}, "stub-tools: tools reply"},
-		{"plain last", []client.Option{client.WithSamplingTools(sampleAnswerWithTools), client.WithSampling(sampleAnswer)}, "stub: reply to Say hi"},
+		{"tools last", []client.Option{client.WithSamplingHandler(sampleAnswer), client.WithSamplingToolsHandler(sampleAnswerWithTools)}, "stub-tools: tools reply"},
+		{"plain last", []client.Option{client.WithSamplingToolsHandler(sampleAnswerWithTools), client.WithSamplingHandler(sampleAnswer)}, "stub: reply to Say hi"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -123,7 +124,9 @@ func TestRootsAreOfferedAndChangeable(t *testing.T) {
 	ctx := t.Context()
 
 	first, firstErr := client.CallToolAs[string](ctx, c, "ask", nil)
-	c.AddRoots(&mcp.Root{URI: "file:///b", Name: "b"})
+	if err := c.AddRoots(&mcp.Root{URI: "file:///b", Name: "b"}); err != nil {
+		t.Fatal(err)
+	}
 	second, secondErr := client.CallToolAs[string](ctx, c, "ask", nil)
 	c.RemoveRoots("file:///a")
 	third, thirdErr := client.CallToolAs[string](ctx, c, "ask", nil)
@@ -170,7 +173,7 @@ func TestSamplingToolsCapabilityIsAdvertised(t *testing.T) {
 		text := "tools=" + boolText(caps.Sampling != nil && caps.Sampling.Tools != nil) //nolint:staticcheck // SA1019: this client still declares sampling
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 	})
-	c := connect(t, s, client.WithSamplingTools(sampleAnswerWithTools))
+	c := connect(t, s, client.WithSamplingToolsHandler(sampleAnswerWithTools))
 
 	got, err := client.CallToolAs[string](t.Context(), c, "caps", nil)
 
@@ -211,7 +214,9 @@ func TestChangingRootsSendsNoNotification(t *testing.T) {
 	methods := recordMethods(s)
 	c := connectRaw(t, s, client.WithRoots(&mcp.Root{URI: "file:///a"}))
 
-	c.AddRoots(&mcp.Root{URI: "file:///b"})
+	if err := c.AddRoots(&mcp.Root{URI: "file:///b"}); err != nil {
+		t.Fatal(err)
+	}
 	c.RemoveRoots("file:///a")
 	_, err := c.ListTools(t.Context())
 
@@ -234,5 +239,43 @@ func TestRootsCapabilityHasNoListChanged(t *testing.T) {
 
 	if err != nil || got != "declared=true listChanged=false" {
 		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestRootsMustBeFileURIs(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		roots [][]*mcp.Root
+		want  string
+	}{
+		{"one", [][]*mcp.Root{{{URI: "https://example.com"}}}, "https://example.com"},
+		{"the first of two", [][]*mcp.Root{{{URI: "file:///ok"}, {URI: "/tmp"}}, {{URI: "data:,x"}}}, "/tmp"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var opts []client.Option
+			for _, roots := range tc.roots {
+				opts = append(opts, client.WithRoots(roots...))
+			}
+
+			_, err := client.Connect(t.Context(), fastmcp.New("roots").InMemory(), opts...)
+
+			if !errors.Is(err, client.ErrRootNotFile) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAddRootsRefusesARootThatIsNotAFileURI(t *testing.T) {
+	t.Parallel()
+	c := connect(t, fastmcp.New("roots"), client.WithRoots())
+
+	err := c.AddRoots(&mcp.Root{URI: "file:///a"}, &mcp.Root{URI: "s3://bucket"})
+
+	if !errors.Is(err, client.ErrRootNotFile) {
+		t.Fatalf("got %v", err)
 	}
 }
