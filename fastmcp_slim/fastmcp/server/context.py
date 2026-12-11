@@ -495,38 +495,14 @@ class Context:
             )
             return
 
-        # Background: Update Docket execution progress (stored in Redis)
-        # This makes progress visible via tasks/get and notifications/tasks/status
-        from fastmcp.server.dependencies import is_docket_available
+        # Background: hand progress to the task engine, which stores it where
+        # tasks/get and notifications/tasks/status can read it. Without a task
+        # engine installed there is nowhere to report it.
+        from fastmcp.server import dependencies
 
-        if not is_docket_available():
-            return
-
-        try:
-            from docket.dependencies import current_execution
-
-            execution = current_execution.get()
-
-            # Update progress in Redis using Docket's progress API.
-            # Docket only exposes increment() (relative), so we compute
-            # the delta from the last reported value stored on this execution.
-            # Docket rejects a total below 1, e.g. an empty batch reporting
-            # total=0, so leave the default total in place in that case.
-            if total is not None and int(total) >= 1:
-                await execution.progress.set_total(int(total))
-
-            current = int(progress)
-            last: int = getattr(execution, "_fastmcp_last_progress", 0)
-            delta = current - last
-            if delta > 0:
-                await execution.progress.increment(delta)
-            execution._fastmcp_last_progress = current  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
-
-            if message is not None:
-                await execution.progress.set_message(message)
-        except LookupError:
-            # Not running in Docket worker context - no progress tracking available
-            pass
+        reporter = dependencies._background_progress_reporter
+        if reporter is not None:
+            await reporter(progress, total, message)
 
     async def _paginate_list(
         self,

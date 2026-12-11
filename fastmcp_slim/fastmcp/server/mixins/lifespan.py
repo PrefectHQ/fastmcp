@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 import weakref
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING
 import anyio
 from uncalled_for import SharedContext
 
+from fastmcp._warnings import FastMCPDeprecationWarning
 from fastmcp.utilities.logging import get_logger
 
 if TYPE_CHECKING:
@@ -48,8 +50,21 @@ class LifespanMixin:
         not own their own Docket — they share the root's via ``_current_docket``
         ContextVar inheritance — so accessing ``.docket`` on a mounted child
         returns None even while its tasks run on the root's Docket.
+
+        Deprecated: the task runtime belongs to the tasks package. Use
+        `fastmcp_tasks.runtime.get_docket(server)` instead.
         """
-        return self._docket
+        warnings.warn(
+            "`FastMCP.docket` is deprecated; use "
+            "`fastmcp_tasks.runtime.get_docket(server)` instead.",
+            FastMCPDeprecationWarning,
+            stacklevel=2,
+        )
+        try:
+            from fastmcp_tasks.runtime import get_docket
+        except ImportError:
+            return None
+        return get_docket(self)
 
     @asynccontextmanager
     async def _shared_context_lifespan(self: FastMCP) -> AsyncGenerator[None, None]:

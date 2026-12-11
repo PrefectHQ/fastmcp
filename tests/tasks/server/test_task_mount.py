@@ -26,6 +26,7 @@ import mcp_types as mt
 import pytest
 from docket import Docket
 from fastmcp_tasks.dependencies import CurrentDocket
+from fastmcp_tasks.runtime import get_docket
 from mcp_types import Tool as MCPTool
 from mcp_types import ToolExecution
 
@@ -592,8 +593,8 @@ class TestMountedDocketOwnership:
     async def test_mounted_child_does_not_own_docket(self, parent_server, child_server):
         """The parent owns the Docket; the mounted child does not."""
         async with running_task_server(parent_server):
-            assert parent_server.docket is not None
-            assert child_server.docket is None
+            assert get_docket(parent_server) is not None
+            assert get_docket(child_server) is None
 
 
 class TestSlowMountedTaskCancellation:

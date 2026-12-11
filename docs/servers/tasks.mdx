@@ -83,7 +83,7 @@ For fine-grained control over task execution behavior, use `TaskConfig` instead 
 
 ```python
 from fastmcp import FastMCP
-from fastmcp.utilities.tasks import TaskConfig
+from fastmcp_tasks import TaskConfig
 from fastmcp_tasks import TasksExtension
 
 mcp = FastMCP("MyServer")
@@ -120,7 +120,7 @@ When a client polls for task status, the server can suggest how frequently to ch
 ```python
 from datetime import timedelta
 from fastmcp import FastMCP
-from fastmcp.utilities.tasks import TaskConfig
+from fastmcp_tasks import TaskConfig
 from fastmcp_tasks import TasksExtension
 
 mcp = FastMCP("MyServer")

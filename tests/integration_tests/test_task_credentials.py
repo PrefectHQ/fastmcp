@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from docket import Docket
+from fastmcp_tasks.runtime import get_docket
 from redis.asyncio import Redis
 from redis.credentials import CredentialProvider
 from redis.exceptions import AuthenticationError, ConnectionError
@@ -141,8 +142,9 @@ async def test_static_credentials_do_not_refresh(
     async with Client(server) as client:
         assert (await client.call_tool("double", {"value": 21})).data == 42
         await rotate(redis_backend, password, "second")
-        assert server.docket is not None
-        async with server.docket.redis() as redis:
+        docket = get_docket(server)
+        assert docket is not None
+        async with docket.redis() as redis:
             with pytest.raises(AuthenticationError):
                 await redis.get("after-rotation")
 
@@ -157,8 +159,9 @@ async def test_invalid_provider_credentials_are_rejected(
     password.write_text("wrong")
     server = task_server(f"redis://127.0.0.1:{free_port}/0", FileCredentials(password))
     async with server._lifespan_manager():
-        assert server.docket is not None
-        async with server.docket.redis() as redis:
+        docket = get_docket(server)
+        assert docket is not None
+        async with docket.redis() as redis:
             with pytest.raises(AuthenticationError):
                 await redis.get("invalid-credentials")
 

@@ -7,6 +7,7 @@ import pytest
 from docket import Docket
 from docket.worker import Worker
 from fastmcp_tasks.dependencies import CurrentDocket, CurrentWorker
+from fastmcp_tasks.runtime import get_docket
 from redis.credentials import CredentialProvider, StreamingCredentialProvider
 
 from fastmcp import FastMCP
@@ -27,7 +28,7 @@ async def test_docket_not_initialized_without_task_components():
 
     async with Client(mcp) as client:
         # Without a task=True tool, the lifespan never takes the Docket branch.
-        assert mcp.docket is None
+        assert get_docket(mcp) is None
 
         result = await client.call_tool("regular_tool", {})
         assert result.data == "no docket needed"
@@ -224,3 +225,29 @@ async def test_provider_and_url_credentials_are_rejected():
     with pytest.raises(ValueError, match="not both"):
         async with mcp._lifespan_manager():
             pytest.fail("Conflicting credentials must not start the task backend")
+
+
+class _EqualByName(FastMCP):
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, FastMCP) and other.name == self.name
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+async def test_docket_runtime_is_kept_per_server_identity():
+    """Servers with value equality and no hash each get their own runtime."""
+    first = _EqualByName("same")
+    second = _EqualByName("same")
+    for server in (first, second):
+        server.add_extension(TasksExtension())
+
+        @server.tool(task=True)
+        async def slow() -> str:
+            return HUZZAH
+
+    async with Client(first), Client(second):
+        first_docket = get_docket(first)
+        second_docket = get_docket(second)
+        assert first_docket is not None
+        assert second_docket is not None
+        assert first_docket is not second_docket
