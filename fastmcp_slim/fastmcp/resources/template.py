@@ -40,6 +40,21 @@ def extract_query_params(uri_template: str) -> set[str]:
     return set()
 
 
+#: Longest path segment matched against a template segment holding two or more
+#: variables. Splitting one segment among several variables backtracks
+#: polynomially in its length, so a longer segment is not a match.
+MAX_SHARED_SEGMENT_LENGTH = 256
+
+
+@functools.lru_cache(maxsize=4096)
+def _has_shared_segment(template: str) -> bool:
+    """Whether any path segment of `template` holds two or more variables."""
+    path = re.sub(r"\{\?[^}]+\}", "", template)
+    return any(
+        len(re.findall(r"\{[^}]+\}", segment)) >= 2 for segment in path.split("/")
+    )
+
+
 def build_regex(template: str) -> re.Pattern[str] | None:
     """Build regex pattern for URI template, handling RFC 6570 syntax.
 
@@ -59,6 +74,9 @@ def build_regex(template: str) -> re.Pattern[str] | None:
 
     parts = re.split(r"(\{[^}]+\})", template_without_query)
     pattern = ""
+    # The literal between this variable and the previous one, if any.
+    preceding = ""
+    after_variable = False
     for part in parts:
         if part.startswith("{") and part.endswith("}"):
             name = part[1:-1]
@@ -68,9 +86,21 @@ def build_regex(template: str) -> re.Pattern[str] | None:
                 pattern += f"(?P<{group}>.+)"
             else:
                 group = name.replace("-", "_")
-                pattern += f"(?P<{group}>[^/]+)"
+                # A value never holds the delimiter between it and the previous
+                # variable: a greedy match leaves it to the variable on the
+                # left. Excluding it keeps `{a}.{b}.{c}` from backtracking
+                # polynomially.
+                delimiter = preceding[-1:]
+                if delimiter.isalnum() or delimiter in "/%":
+                    delimiter = ""
+                excluded = "/" + delimiter
+                pattern += f"(?P<{group}>[^{re.escape(excluded)}]+)"
+            preceding = ""
+            after_variable = True
         else:
             pattern += re.escape(part)
+            preceding = part if after_variable else ""
+            after_variable = False
     try:
         return re.compile(f"^{pattern}$")
     except re.error:
@@ -90,6 +120,10 @@ def match_uri_template(uri: str, uri_template: str) -> dict[str, str] | None:
     # Match path parameters
     regex = build_regex(uri_template)
     if regex is None:
+        return None
+    if _has_shared_segment(uri_template) and any(
+        len(segment) > MAX_SHARED_SEGMENT_LENGTH for segment in uri_path.split("/")
+    ):
         return None
     match = regex.match(uri_path)
     if not match:
