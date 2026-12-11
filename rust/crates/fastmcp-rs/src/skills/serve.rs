@@ -79,6 +79,9 @@ impl ServerHandle {
     fn add_skill_component(&self, add: impl FnOnce(&mut Registry)) {
         let first = self.update(Changed::RESOURCES, |components| {
             let first = components.skills.is_empty();
+            if first {
+                components.skills.providers_before = components.providers.list().len();
+            }
             add(&mut components.skills);
             first
         });
@@ -189,9 +192,18 @@ pub(crate) struct Registry {
     skills: Vec<Skill>,
     sources: Vec<Source>,
     reported: Arc<Reported>,
+    /// How many providers the server had when its first skill or source
+    /// was added.  The skills' resources are listed after that many
+    /// providers' and before the rest, as Python lists them: a skills
+    /// provider and the mounts sit in the order they were added.
+    providers_before: usize,
 }
 
 impl Registry {
+    pub(crate) fn providers_before(&self) -> usize {
+        self.providers_before
+    }
+
     pub(crate) fn add(&mut self, skill: Skill) {
         if let Some(index) = self.skills.iter().position(|s| s.name() == skill.name()) {
             tracing::warn!(skill = skill.name(), "replacing a skill registered earlier");

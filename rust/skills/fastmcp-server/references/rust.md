@@ -510,6 +510,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+`mcp.manifest().await` returns a `Manifest`, the content of Python's
+`fastmcp inspect --format fastmcp` for the same server: identity, tools,
+prompts, resources, templates, tags, icons, annotations, and `_meta`, as a
+caller with no token sees them through the middleware. `to_json()` prints it
+indented by two spaces. Read `docs/manifest.md`.
+
 ## Authentication
 
 Over HTTP, `FastMCP::auth(provider)` requires a bearer token on every

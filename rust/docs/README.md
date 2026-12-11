@@ -21,6 +21,7 @@ Servers:
 - [Built-in middleware](builtin-middleware.md)
 - [Running](running.md)
 - [Server Cards](server-cards.md)
+- [Manifest](manifest.md)
 
 Clients and testing:
 
