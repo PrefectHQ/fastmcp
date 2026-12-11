@@ -146,7 +146,9 @@ main.mount(calendar, namespace="calendar")
 
 Namespacing uses [transforms](/servers/transforms/transforms) under the hood.
 
-A namespaced tool's [UI resource](/apps/low-level) reference gets the same prefix as the resource itself, so it must name a resource served by the mounted server; Prefab renderer references are left unchanged.
+A namespaced tool's [UI resource](/apps/low-level) reference gets the same prefix as the resource itself, so it normally names a resource served by the mounted server; Prefab renderer references are left unchanged.
+
+Declare the URI as the mounted server knows it, without the prefix, because mounting adds it. To use a UI that only the parent serves, register it on the parent at the prefixed URI, such as `ui://api/shared/view.html` for `namespace="api"`.
 
 Resource and template URIs without `://`, such as `urn:example:config`, remain unchanged and can be read using their listed identifiers. Namespaces do not isolate these URIs from collisions; equal identifiers use the normal [provider resolution order](#conflict-resolution).
 
