@@ -14,3 +14,7 @@ extend-exclude = [
 [default.extend-words]
 # itms-services is a URL scheme that Python's urllib.parse lists.
 itms = "itms"
+
+[default]
+# Commit hashes in PARITY.md, which can contain short words such as "ba".
+extend-ignore-re = ["\\b[0-9a-f]{7,40}\\b"]
