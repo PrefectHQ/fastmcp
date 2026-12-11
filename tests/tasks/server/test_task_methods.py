@@ -217,16 +217,17 @@ async def test_worker_keeps_running_after_task_with_unhashable_default():
         assert final.status == "completed"
 
 
-async def test_worker_crash_fails_stranded_tasks_and_recovers(
+async def test_worker_crash_at_startup_queued_task_completes_after_restart(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    """A worker that stops must fail its queued tasks, log the crash, and restart.
+    """A worker that stops before claiming must log, restart, and drain the queue.
 
     The first ``run_forever`` raises instead of processing, as the
-    unhashable-default crash did before pydocket 0.33.1. The task queued at
-    that moment must reach ``failed`` rather than sitting in ``working``, a
-    task submitted after the crash must complete on the restarted worker,
-    and the crash must be logged while the server still runs.
+    unhashable-default crash did before pydocket 0.33.1. The crash must be
+    logged while the server still runs (not only at shutdown), and the task
+    queued at that moment must complete on the restarted worker: queued
+    executions belong to no worker yet, so the steward never fails them —
+    whichever worker claims one next owns its outcome.
     """
     mcp = FastMCP("worker-crash-test")
     mcp.add_extension(TasksExtension(reconnection_delay=timedelta(0)))
@@ -254,14 +255,130 @@ async def test_worker_crash_fails_stranded_tasks_and_recovers(
             created = await submit_task(mcp, "quick_tool", {"value": 21})
             crash_now.set()
 
-            stranded = await wait_for_task(mcp, created.task_id)
-            assert stranded.status == "failed"
+            queued = await wait_for_task(mcp, created.task_id)
+            assert queued.status == "completed"
 
             recovered = await run_task(mcp, "quick_tool", {"value": 21})
             assert recovered.status == "completed"
 
     assert "worker died (test)" in caplog.text
     assert starts >= 2
+
+
+async def test_worker_dying_after_claim_fails_its_task(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """A worker that dies after claiming must fail that task, not strand it.
+
+    The first claim raises after the real claim lands, simulating the
+    unhashable-default crash at execution pickup: the execution is claimed
+    by the dying worker and will never finish. It must reach ``failed``
+    (not sit in ``working``), the crash must be logged, and the restarted
+    worker must run the next task.
+    """
+    mcp = FastMCP("worker-dies-after-claim-test")
+    mcp.add_extension(
+        TasksExtension(reconnection_delay=timedelta(0), worker_name="dying-worker")
+    )
+
+    @mcp.tool(task=True)
+    async def quick_tool(value: int) -> int:
+        return value * 2
+
+    real_claim = Execution.claim
+    claims = 0
+
+    async def dying_claim(self: Execution, worker: str) -> bool:
+        nonlocal claims
+        claimed = await real_claim(self, worker)
+        claims += 1
+        if worker == "dying-worker" and claimed and claims == 1:
+            raise RuntimeError("worker died after claiming (test)")
+        return claimed
+
+    monkeypatch.setattr(Execution, "claim", dying_claim)
+
+    with caplog.at_level(logging.ERROR, logger="fastmcp_tasks.lifespan"):
+        async with running_task_server(mcp):
+            created = await submit_task(mcp, "quick_tool", {"value": 21})
+            final = await wait_for_task(mcp, created.task_id)
+            assert final.status == "failed"
+
+            recovered = await run_task(mcp, "quick_tool", {"value": 21})
+            assert recovered.status == "completed"
+
+    assert "worker died after claiming (test)" in caplog.text
+
+
+async def test_dying_worker_never_fails_healthy_workers_task(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """One server's worker crash must not fail a task another worker claimed.
+
+    Two servers share one queue (memory backend, same name). The healthy
+    server's worker claims a blocking task; the other server's worker then
+    dies and its supervisor sweeps. Stream delivery is the ownership
+    record, so the healthy worker's pending execution is never touched:
+    it must still report ``working`` after the sweep and ``completed``
+    once released.
+    """
+    healthy = FastMCP("crash-race-healthy")
+    healthy.add_extension(
+        TasksExtension(
+            url="memory://", name="crash-race-shared", worker_name="healthy-worker"
+        )
+    )
+    dying = FastMCP("crash-race-dying")
+    dying.add_extension(
+        TasksExtension(
+            url="memory://",
+            name="crash-race-shared",
+            worker_name="dying-worker",
+            reconnection_delay=timedelta(0),
+        )
+    )
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    for server in (healthy, dying):
+
+        @server.tool(task=True)
+        async def blocking_tool() -> str:
+            started.set()
+            await release.wait()
+            return "done"
+
+    crash_now = asyncio.Event()
+    restarted = asyncio.Event()
+    real_run_forever = Worker.run_forever
+    dying_starts = 0
+
+    async def dying_first_run(self: Worker) -> None:
+        nonlocal dying_starts
+        if getattr(self, "name", None) == "dying-worker":
+            dying_starts += 1
+            if dying_starts == 1:
+                await crash_now.wait()
+                raise RuntimeError("dying worker (test)")
+            restarted.set()
+        await real_run_forever(self)
+
+    monkeypatch.setattr(Worker, "run_forever", dying_first_run)
+
+    async with running_task_server(healthy), running_task_server(dying):
+        created = await submit_task(healthy, "blocking_tool", {})
+        await started.wait()
+
+        crash_now.set()
+        await restarted.wait()
+
+        during = await get_task(healthy, created.task_id)
+        assert during.status == "working"
+
+        release.set()
+        final = await wait_for_task(healthy, created.task_id)
+        assert final.status == "completed"
 
 
 async def test_tasks_update_acks_empty():

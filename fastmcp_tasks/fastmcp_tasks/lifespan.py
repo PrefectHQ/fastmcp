@@ -105,53 +105,37 @@ async def docket_lifespan(
                 stopping = asyncio.Event()
 
                 async def fail_stranded_executions(reason: str) -> int:
-                    """Fail executions our stopped worker left behind.
+                    """Fail executions our stopped worker claimed and stranded.
 
-                    A queued execution will never be claimed while no worker
-                    runs, and one claimed by this worker will never finish:
-                    left alone, both report ``working`` until their TTL
-                    expires. Executions claimed by another worker, already
-                    terminal, and executions scheduled for the future are
-                    left alone — the restarted worker can still run the last
-                    kind. Returns how many were marked failed.
+                    Only executions pending under our worker's consumer name
+                    are touched. Stream delivery is the ownership record:
+                    Redis gives each message to one consumer, and a pending
+                    message cannot be claimed by another worker until the
+                    redelivery timeout — far longer than this sweep takes —
+                    so a healthy worker's task can never be failed here.
+                    Queued executions are deliberately left alone: the
+                    restarted worker claims and runs them, and a queued
+                    task that crashes the worker is failed on that cycle,
+                    when the stop leaves it claimed by the dead worker.
+                    Returns how many were marked failed.
                     """
-                    from datetime import UTC, datetime
-
                     from docket.execution import ExecutionState
 
                     snapshot = await docket.snapshot()
-                    now = datetime.now(UTC)
-                    stranded: list[tuple[Any, bool]] = []
-                    for execution in snapshot.future:
-                        when = getattr(execution, "when", None)
-                        if when is not None:
-                            if when.tzinfo is None:
-                                when = when.replace(tzinfo=UTC)
-                            if when > now:
-                                continue
-                        stranded.append((execution, False))
                     own_worker_name = getattr(worker, "name", None)
-                    stranded.extend(
-                        (execution, True)
+                    stranded = [
+                        execution
                         for execution in snapshot.running
                         if execution.worker == own_worker_name
-                    )
+                    ]
                     failed = 0
-                    for execution, claimed_by_us in stranded:
+                    for execution in stranded:
                         try:
                             await execution.sync()
-                            # Another worker may have claimed a queued
-                            # execution since the snapshot (it reads RUNNING
-                            # now); terminal ones are already finished. An
-                            # execution claimed by our dead worker reads
-                            # RUNNING too, and is exactly what must fail.
                             if execution.state in (
                                 ExecutionState.COMPLETED,
                                 ExecutionState.FAILED,
                                 ExecutionState.CANCELLED,
-                            ) or (
-                                execution.state == ExecutionState.RUNNING
-                                and not claimed_by_us
                             ):
                                 continue
                             # Cancel by key first: snapshot executions carry
