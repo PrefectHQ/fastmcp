@@ -68,10 +68,11 @@ func (s *Server) AddSkillsProvider(p SkillsProvider) {
 	s.AddProvider(p)
 }
 
-// skillCatalog returns every served skill by path.
+// skillCatalog returns every served skill by path that the request in ctx
+// may read.
 func (s *Server) skillCatalog(ctx context.Context) map[string]*skills.Skill {
 	catalog, _ := s.claimedSkills(ctx)
-	return catalog
+	return s.readableSkills(ctx, catalog)
 }
 
 // claimedSkills returns every served skill by path: the server's own,

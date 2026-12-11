@@ -55,7 +55,7 @@ func AddResource[Out any](s *Server, uri string,
 	s.register("resource", uri)
 	// Deferred, so subscribers hear of the change once the SDK has it.
 	defer s.changed("resource")
-	s.mcp.AddResource(&mcp.Resource{
+	resource := &mcp.Resource{
 		URI:         uri,
 		Name:        uri,
 		Title:       cfg.title,
@@ -65,7 +65,9 @@ func AddResource[Out any](s *Server, uri string,
 		Annotations: cfg.resourceAnnotations,
 		Size:        cfg.size,
 		Icons:       cfg.icons,
-	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	}
+	defer s.authorizeComponent("resource", uri, cfg.auth, resource)()
+	s.mcp.AddResource(resource, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		return readResource(ctx, s, req, mimeType, cfg.cache, convert, fn)
 	})
 }

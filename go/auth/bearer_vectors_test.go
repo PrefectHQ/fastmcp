@@ -138,7 +138,7 @@ func TestBearerAuthAnswersAsPythonDoes(t *testing.T) {
 			for name, value := range c.Headers {
 				req.Header[http.CanonicalHeaderKey(name)] = []string{value}
 			}
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := ownClient(t).Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}

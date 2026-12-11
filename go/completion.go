@@ -184,6 +184,9 @@ func (s *Server) checkReference(ctx context.Context, req *mcp.CompleteRequest, n
 	if ref.Type == "ref/resource" {
 		kind, name = "resource template", ref.URI
 	}
+	if s.hidden(ctx, kind, name) {
+		return unknownComponent(kind, name)
+	}
 	s.mu.Lock()
 	known := s.registered[componentKey{kind, name}]
 	s.mu.Unlock()
@@ -209,7 +212,7 @@ func (s *Server) checkReference(ctx context.Context, req *mcp.CompleteRequest, n
 			}
 		}
 	}
-	return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("unknown %s %q", kind, name)}
+	return unknownComponent(kind, name)
 }
 
 // candidates asks the argument's completer, or else the server's handler.

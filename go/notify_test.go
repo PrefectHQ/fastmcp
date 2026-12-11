@@ -130,7 +130,7 @@ func TestAddingAProviderSendsEveryListChanged(t *testing.T) {
 	s := fastmcp.New("provider")
 	_, got := listening(t, s)
 
-	s.AddProvider(fastmcp.BaseProvider{})
+	s.AddProvider(fixedProvider{name: "p", tools: []string{"t"}, prompts: []string{"p"}, resources: []string{"test://r"}})
 
 	seen := map[string]bool{}
 	for len(seen) < 3 {

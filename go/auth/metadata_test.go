@@ -123,7 +123,7 @@ func TestRemoteAuthProviderServesItsMetadataThroughTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := ownClient(t).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

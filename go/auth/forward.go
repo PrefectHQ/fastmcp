@@ -56,6 +56,7 @@ func newMetadataForwarder(opts RemoteAuthOptions) *metadataForwarder {
 	client := opts.HTTPClient
 	if client == nil {
 		client = &http.Client{
+			Transport:     ownTransport(),
 			Timeout:       forwardedMetadataTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}

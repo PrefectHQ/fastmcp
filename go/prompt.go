@@ -61,14 +61,16 @@ func AddPrompt[Args, Out any](s *Server, name string,
 	s.register("prompt", name)
 	// Deferred, so subscribers hear of the change once the SDK has it.
 	defer s.changed("prompt")
-	s.mcp.AddPrompt(&mcp.Prompt{
+	prompt := &mcp.Prompt{
 		Name:        name,
 		Title:       cfg.title,
 		Description: cfg.description,
 		Arguments:   arguments,
 		Meta:        cfg.wireMeta(),
 		Icons:       cfg.icons,
-	}, func(ctx context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+	}
+	defer s.authorizeComponent("prompt", name, cfg.auth, prompt)()
+	s.mcp.AddPrompt(prompt, func(ctx context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 		args, err := strargs.Decode[Args](req.Params.Arguments)
 		if err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}

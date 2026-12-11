@@ -94,6 +94,7 @@ func AddTool[In, Out any](s *Server, name string, fn func(context.Context, In) (
 	t := &toolCall[In, Out]{server: s, name: name, fn: fn, input: input, convert: convert, timeout: cfg.timeout}
 	s.linkApp(name, cfg)
 	s.register("tool", name)
+	defer s.authorizeComponent("tool", name, cfg.auth, tool)()
 	s.mcp.AddTool(tool, t.handle)
 	s.changed("tool")
 }

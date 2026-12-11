@@ -227,12 +227,13 @@ func (e deferringExtension) InterceptToolCall(ctx context.Context, req *mcp.Call
 
 // bodyTee records the body of every HTTP response a client reads.
 type bodyTee struct {
+	base   http.RoundTripper
 	mu     sync.Mutex
 	bodies strings.Builder
 }
 
 func (b *bodyTee) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := http.DefaultTransport.RoundTrip(req)
+	resp, err := b.base.RoundTrip(req)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +261,7 @@ func TestAnInterceptorReturnsItsOwnResultAndRunsTheToolLater(t *testing.T) {
 	})
 	web := httptest.NewServer(s.Handler())
 	t.Cleanup(web.Close)
-	tee := &bodyTee{}
+	tee := &bodyTee{base: ownTransport(t)}
 	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
 	transport := &mcp.StreamableClientTransport{Endpoint: web.URL, HTTPClient: &http.Client{Transport: tee}}
 	cs, err := c.Connect(t.Context(), transport, &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})

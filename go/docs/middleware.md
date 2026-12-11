@@ -9,6 +9,9 @@ result comes back. Use it for work that applies to many components at
 once: logging, timing, authorization, hiding components from lists, or
 answering some requests without running the handler. It is the Go form of
 Python FastMCP's `Middleware`, with the same hooks and the same order.
+For authorization by scope, role, or tag, use the built-in
+`fastmcp.NewAuthMiddleware`, which [Auth checks](auth-checks.md)
+describes.
 
 ## Writing middleware
 

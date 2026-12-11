@@ -162,6 +162,7 @@ func listenerHost(ln net.Listener) string {
 }
 
 func (s *Server) runStdio(ctx context.Context, cfg runConfig) error {
+	ctx = withStdio(ctx)
 	transport, lines := newStdioCalls().transport(cfg.reader, cfg.writer, s.pushTimeout())
 	err := s.MCP().Run(withTransport(push.WithLineWriter(ctx, lines), transportStdio), transport)
 	// The context never ends, so the wait returns only once the handlers

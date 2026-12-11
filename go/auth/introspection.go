@@ -100,6 +100,7 @@ func NewIntrospectionTokenVerifier(opts IntrospectionOptions) (*IntrospectionTok
 	client := opts.HTTPClient
 	if client == nil {
 		client = &http.Client{
+			Transport:     ownTransport(),
 			Timeout:       opts.Timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}

@@ -255,9 +255,10 @@ func TestJWTVerifierFetchesTheJWKSWithTheGivenClient(t *testing.T) {
 	t.Parallel()
 	idp := newIDP(t)
 	var sent atomic.Int32
+	transport := ownTransport(t)
 	client := &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
 		sent.Add(1)
-		return http.DefaultTransport.RoundTrip(r)
+		return transport.RoundTrip(r)
 	})}
 	v := jwksVerifier(t, idp, auth.JWTOptions{HTTPClient: client})
 
