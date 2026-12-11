@@ -19,6 +19,8 @@ use std::{collections::BTreeSet, fmt, panic::AssertUnwindSafe, sync::Arc};
 use serde_json::Value;
 
 pub(crate) use self::access::{Access, OverStdio};
+#[cfg(feature = "http-server")]
+pub(crate) use self::caller::with_caller_calling;
 pub(crate) use self::caller::{current_caller, with_caller};
 pub(crate) use self::header::caller_tool;
 pub(crate) use self::injection::injected_access;

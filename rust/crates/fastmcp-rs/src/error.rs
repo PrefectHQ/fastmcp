@@ -38,13 +38,34 @@ pub enum Error {
         /// What is wrong.
         reason: String,
     },
-    /// A server extension failed to start, so the server did not serve.
+    /// A server extension or a provider failed to start, so the server did
+    /// not serve.  A provider's identifier is `provider ` and its type, or
+    /// `mounted server ` and the server's name.
     #[error("extension {identifier} failed to start: {source}")]
     ExtensionStart {
         /// The extension's identifier.
         identifier: String,
         /// The error its start returned.
         source: crate::extension::StartError,
+    },
+    /// A component has the name or URI of one already registered, and the
+    /// server's [`OnDuplicate`](crate::providers::OnDuplicate) is `Error`.
+    #[error("a {kind} named {key} is already registered")]
+    DuplicateComponent {
+        /// `tool`, `resource`, or `prompt`.
+        kind: &'static str,
+        /// The name or URI.
+        key: String,
+    },
+    /// A mount would make a server serve its own components, directly or
+    /// through servers mounted below it, so every request for them would
+    /// loop.
+    #[error("mounting {child} on {parent} would make {parent} serve its own components")]
+    MountLoop {
+        /// The server mounted on.
+        parent: String,
+        /// The server mounted.
+        child: String,
     },
     /// A resource's URI template is not valid.
     #[error(transparent)]

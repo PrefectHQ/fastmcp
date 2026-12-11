@@ -156,7 +156,7 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    fn new(extension: Arc<dyn DynExtension>, lifespan: bool) -> Self {
+    pub(crate) fn new(extension: Arc<dyn DynExtension>, lifespan: bool) -> Self {
         Self {
             identifier: extension.identifier().into(),
             methods: extension.methods().into(),
@@ -342,9 +342,15 @@ impl FastMCP {
     /// taking the registry's lock.  `lifespan` says whether it is an
     /// application's extension.
     pub(crate) fn add_extension(&self, extension: Arc<dyn DynExtension>, lifespan: bool) {
+        self.handle().add_extension(extension, lifespan);
+    }
+}
+
+impl ServerHandle {
+    /// Registers `extension`, as [`FastMCP::add_extension`] does.
+    pub(crate) fn add_extension(&self, extension: Arc<dyn DynExtension>, lifespan: bool) {
         let entry = Entry::new(extension, lifespan);
-        let handle = self.handle();
-        handle.update(Changed::NONE, |components| {
+        self.update(Changed::NONE, |components| {
             components.extensions.add(entry);
         });
     }

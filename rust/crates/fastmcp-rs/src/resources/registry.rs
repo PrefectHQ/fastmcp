@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use super::{Params, Resource};
-use crate::{ProtocolError, protocol, server::state::StateRequirement};
+use crate::{ProtocolError, protocol, providers::Duplicates, server::state::StateRequirement};
 
 /// The resources and templates a server serves, in registration order.
 /// A replacement takes the place of the one it replaces, as a key of a
@@ -11,20 +11,31 @@ use crate::{ProtocolError, protocol, server::state::StateRequirement};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Registry {
     resources: Vec<Resource>,
+    pub(crate) duplicates: Duplicates,
 }
 
 impl Registry {
+    /// Adds `resource`, or does what the server's
+    /// [`OnDuplicate`](crate::providers::OnDuplicate) says with one whose
+    /// URI is taken.
     pub(crate) fn add(&mut self, resource: Resource) {
         resource.warn_undeclared_completers();
-        if let Some(index) = self.resources.iter().position(|r| r.uri == resource.uri) {
-            tracing::warn!(
-                uri = resource.uri,
-                "replacing a resource registered earlier"
-            );
-            self.resources[index] = resource;
+        let Some(index) = self.resources.iter().position(|r| r.uri == resource.uri) else {
+            self.resources.push(resource);
             return;
+        };
+        if self.duplicates.replaces("resource", &resource.uri) {
+            self.resources[index] = resource;
         }
-        self.resources.push(resource);
+    }
+
+    /// Adds `resource` as [`add`](Self::add) does, unless its URI is taken
+    /// and the server refuses duplicates.
+    pub(crate) fn try_add(&mut self, resource: Resource) -> Result<(), crate::Error> {
+        let taken = self.resources.iter().any(|r| r.uri == resource.uri);
+        self.duplicates.check("resource", &resource.uri, taken)?;
+        self.add(resource);
+        Ok(())
     }
 
     /// The resource or template registered at `uri` as clients list it,
@@ -102,6 +113,6 @@ impl Registry {
 
 /// The error for a URI that no resource serves, with the URI in `data` as
 /// SEP-2164 asks.
-fn unknown(uri: &str) -> ProtocolError {
+pub(crate) fn unknown(uri: &str) -> ProtocolError {
     ProtocolError::not_found(format!("unknown resource: {uri}")).with_data(json!({ "uri": uri }))
 }

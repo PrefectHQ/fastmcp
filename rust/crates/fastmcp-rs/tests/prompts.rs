@@ -194,11 +194,11 @@ fn gone() -> Result<String, PromptError> {
 #[rstest]
 #[case::panic_in_the_future(
     Prompt::new("p", |_: Context, _: Arguments| async { boom() }),
-    "the prompt failed with an unexpected error (-32603)"
+    "Error rendering prompt 'p' (-32603)"
 )]
 #[case::panic_before_the_future(
     Prompt::new("p", |_: Context, _: Arguments| std::future::ready(boom())),
-    "the prompt failed with an unexpected error (-32603)"
+    "Error rendering prompt 'p' (-32603)"
 )]
 #[case::protocol_error_by_question_mark(
     Prompt::new("p", |_: Context, _: Arguments| async { gone() }),

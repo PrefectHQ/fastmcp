@@ -37,7 +37,7 @@ where
 fn recover(
     outcome: std::thread::Result<Result<Completion, RequestError>>,
 ) -> Result<Completion, RequestError> {
-    outcome.unwrap_or_else(|_| Err(RequestError::new(Subject::Request.masked())))
+    outcome.unwrap_or_else(|_| Err(RequestError::new(Subject::Request.masked(""))))
 }
 
 /// The completers of one component, by the name of the argument each

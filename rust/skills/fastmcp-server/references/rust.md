@@ -155,9 +155,9 @@ A tool that returns `Result<_, ToolError>` reports failure two ways.
 `ToolError::new("...")` is a message written for the caller: the client gets
 a result with `isError: true` and that text. Any other error converts into a
 `ToolError` with `?` as an unexpected error, and with
-`FastMCP::mask_error_details(true)` the client sees only `the tool failed
-with an unexpected error`, while the server logs the real error with
-`tracing`. A panic in a handler is caught and reported with the same masked
+`FastMCP::mask_error_details(true)` the client sees only `Error calling
+tool 'name'`, as Python FastMCP sends, while the server logs the real error
+with `tracing`. A panic in a handler is caught and reported with the same masked
 message, on a `#[tool(blocking)]` thread too. A `ProtocolError`, such as
 `ProtocolError::invalid_params(..)`, answers with a JSON-RPC error instead
 of a result, and it converts with `?` or `ToolError::protocol`; masking
@@ -196,7 +196,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(matches!(empty, Err(ClientError::Tool(e)) if e.message() == "text must not be empty"));
     assert!(matches!(
         invalid,
-        Err(ClientError::Tool(e)) if e.message() == "the tool failed with an unexpected error"
+        Err(ClientError::Tool(e)) if e.message() == "Error calling tool 'parse_count'"
     ));
     assert!(matches!(long, Err(ClientError::Protocol(e)) if e.code() == -32602));
     assert!(matches!(
@@ -417,6 +417,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Read `docs/storage.md`.
+
+## Composition
+
+`FastMCP::mount(&child, Some("ns"))` serves another server's components as
+`ns_name` and `scheme://ns/rest`, with the child's middleware and masking
+applied to each request that reaches it; `None` keeps their names.
+`mount_with_tool_names` also renames the child's tools, as Python's
+`tool_names` does, and a child's skills are served by the parent's skills
+extension. A
+`Provider` (from `fastmcp::providers`) serves components from anywhere: add
+it with `add_provider(provider, namespace)`, and return `Ok(None)` from a
+call, read, or get it does not serve. The server's own components come
+first, then providers in the order added. `on_duplicate(OnDuplicate::Error)`
+refuses a second component with a taken name. Read `docs/composition.md`.
 
 ## Running
 

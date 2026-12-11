@@ -53,6 +53,7 @@ impl Operation for ListResources {
         let mut resources: Vec<_> = listed.into_iter().filter_map(Listed::resource).collect();
         resources.retain(|resource| !catalog.serves(&resource.uri));
         resources.extend(catalog.resources());
+        let resources = crate::providers::list_resources(&ctx, resources).await;
         Ok(ListResourcesResult::with_all_items(resources))
     }
 }
@@ -87,15 +88,12 @@ impl Operation for ListResourceTemplates {
         )
     }
 
-    fn answer(
-        self,
-        ctx: Context,
-    ) -> impl Future<Output = Result<ListResourceTemplatesResult, RequestError>> + Send {
+    async fn answer(self, ctx: Context) -> Result<ListResourceTemplatesResult, RequestError> {
         let access = Access::of(&ctx);
         let templates = listed(ctx.server(), &access);
         let templates = templates.into_iter().filter_map(Listed::template).collect();
-        let result = ListResourceTemplatesResult::with_all_items(templates);
-        std::future::ready(Ok(result))
+        let templates = crate::providers::list_resource_templates(&ctx, templates).await;
+        Ok(ListResourceTemplatesResult::with_all_items(templates))
     }
 }
 
@@ -133,10 +131,10 @@ impl Operation for ReadResource {
         let result = match (skill, found) {
             (Some(result), _) => Ok(ReadResourceResponse::Complete(result)),
             (None, Ok((resource, params))) => resource.read(&self.0.uri, params, ctx).await,
-            (None, Err(error)) => Err(catalog
-                .and_then(|catalog| catalog.failure(&ctx))
-                .unwrap_or(error)
-                .into()),
+            (None, Err(error)) => {
+                let unserved = catalog.and_then(|catalog| catalog.failure(&ctx));
+                crate::providers::read_resource(self.0, ctx, unserved.unwrap_or(error)).await
+            }
         };
         // Only a finished read carries cache hints; a request for input is
         // not cacheable.  A hint that the resource or its handler set stays,
@@ -167,14 +165,14 @@ impl Listed {
         }
     }
 
-    fn resource(self) -> Option<protocol::Resource> {
+    pub(crate) fn resource(self) -> Option<protocol::Resource> {
         match self {
             Self::Resource(resource) => Some(resource),
             Self::Template(_) => None,
         }
     }
 
-    fn template(self) -> Option<protocol::ResourceTemplate> {
+    pub(crate) fn template(self) -> Option<protocol::ResourceTemplate> {
         match self {
             Self::Template(template) => Some(template),
             Self::Resource(_) => None,
@@ -189,6 +187,15 @@ fn listed(server: &ServerHandle, access: &Access) -> Vec<Listed> {
     let registry = server.read().resources.clone();
     let visible = registry.iter().filter(|r| r.visible_to(access));
     visible.map(Resource::listed).collect()
+}
+
+/// [`answering`], else the resource or template at `uri` that the first of
+/// the server's providers whose lookup finds one serves.
+pub(crate) async fn served(ctx: &Context, access: &Access, uri: &str) -> Option<Listed> {
+    match answering(ctx.server(), access, uri) {
+        Some(listed) => Some(listed),
+        None => crate::providers::found_resource(ctx.server(), uri, ctx).await,
+    }
 }
 
 /// The resource or template that answers a read of `uri` for the caller of
@@ -257,4 +264,26 @@ impl Resource {
         }
         access.allows(&self.auth, self.listed().component())
     }
+}
+
+/// The first of `templates` whose URI template is `uri`, as a completion
+/// names it, or else the first that serves `uri`, as Python looks a
+/// template up.
+pub(crate) fn template_for(
+    templates: Vec<protocol::ResourceTemplate>,
+    uri: &str,
+) -> Option<protocol::ResourceTemplate> {
+    let named = templates
+        .iter()
+        .position(|template| template.uri_template == uri);
+    let found = named.or_else(|| templates.iter().position(|template| serves(template, uri)));
+    found.and_then(|index| templates.into_iter().nth(index))
+}
+
+/// Whether `template` serves `uri`.
+fn serves(template: &protocol::ResourceTemplate, uri: &str) -> bool {
+    let parsed = super::template::Template::parse(&template.uri_template)
+        .ok()
+        .flatten();
+    parsed.is_some_and(|parsed| parsed.params(&template.uri_template, uri, &[]).is_some())
 }

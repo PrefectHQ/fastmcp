@@ -101,7 +101,7 @@ impl Handler {
             let span = super::span::request_span(&ctx);
             let chain = crate::middleware::run(ctx.server(), operation, ctx.clone());
             let chain = crate::auth::with_caller(caller, chain.instrument(span));
-            O::settle(chain.await, ctx.mask_error_details())
+            O::settle(chain.await, ctx.mask_error_details(), ctx.component())
         };
         // A handler sees a cancelled request through its context and may
         // finish, but a handler that ignores it would run on after the HTTP

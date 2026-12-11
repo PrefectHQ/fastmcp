@@ -142,11 +142,7 @@ fn unexpected_tool() -> tools::Tool {
 }
 
 #[rstest]
-#[case::masked(
-    true,
-    "unexpected",
-    Err("the tool failed with an unexpected error (isError)")
-)]
+#[case::masked(true, "unexpected", Err("Error calling tool 'unexpected' (isError)"))]
 #[case::unmasked(false, "unexpected", Err("the disk is full (isError)"))]
 #[case::message(true, "fails", Err("the inner tool refused (isError)"))]
 #[case::protocol(true, "missing", Err("unknown tool: missing (-32602)"))]

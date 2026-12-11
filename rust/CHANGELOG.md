@@ -70,6 +70,34 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   `complete` and `argument_title` once for each name; a name that is not
   a template variable or prompt argument is a compile error.
 
+- Composition, Python's `mount`, `add_provider`, and `Namespace`:
+  `FastMCP::mount(&child, namespace)` and `ServerHandle::mount` serve a
+  live child's components through the parent, with the child's
+  middleware running inside the parent's, the child's masking applied
+  before its errors leave it, the child's list changes forwarded to the
+  parent's listeners, and the child's lifespan held while the parent's
+  runs.  A mounted server's skills are served by the parent's skills
+  extension.  `mount_with_tool_names` renames a mounted server's tools,
+  as Python's `tool_names` does.  A mount that loops fails with
+  `Error::MountLoop`, and a parent fails to serve with the error its
+  mounted server would refuse to serve with.  The `Provider` trait serves
+  components from anywhere, added with `add_provider(provider,
+  namespace)`, and found by its `get_tool`, `get_prompt`,
+  `get_resource`, and `get_resource_template` lookups; a provider whose
+  lookup fails is logged and skipped, and its tools get the
+  `Mcp-Param-*` header check, with HTTP 400, that rmcp gives the
+  server's own.  Auth checks apply to mounted components as Python
+  applies them: the child's own checks and `AuthMiddleware`, then the
+  parent's `AuthMiddleware` under the parent's names, on lists, calls,
+  reads, gets, completion, and list-change notifications.  The parent's
+  completer completes a mounted prompt's or template's arguments.
+  `Namespace` names `ns_name` and `scheme://ns/rest`, as Python does, and
+  an empty namespace is none.  A change that reaches a server by two
+  paths is announced once.
+- `FastMCP::on_duplicate(OnDuplicate)`: `Warn` (the default, as in
+  Python), `Replace`, `Ignore`, or `Error`, under which the `add_*`
+  methods return `Error::DuplicateComponent` and a builder's duplicate
+  stops the server from serving.
 - `FastMCP`, a server with a name, instructions, and a version, shared
   `State<T>` values that handlers take as parameters, error masking with
   `mask_error_details`, list pagination with `list_page_size`, cache hints
@@ -143,7 +171,8 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   and tags, sent in `_meta.fastmcp.tags` as Python FastMCP sends them.
 - Errors: `ToolError::new` for a message the model always sees, any other
   error through `?` as an unexpected error, which `mask_error_details`
-  hides, and `ProtocolError` for a JSON-RPC error, which converts with `?`
+  hides behind Python's text naming the component, as in `Error calling
+  tool 'search'`, and `ProtocolError` for a JSON-RPC error, which converts with `?`
   into every component's error type and is never masked.  A panic in any
   handler, including a `#[tool(blocking)]` function, becomes a masked
   error instead of stopping the server.

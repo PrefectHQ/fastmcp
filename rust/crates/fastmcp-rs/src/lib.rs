@@ -108,6 +108,7 @@ mod error;
 pub mod extension;
 pub mod middleware;
 pub mod prompts;
+pub mod providers;
 pub mod resources;
 mod server;
 pub mod skills;

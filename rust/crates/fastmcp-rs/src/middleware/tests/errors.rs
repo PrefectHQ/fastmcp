@@ -77,7 +77,7 @@ fn failing(mask: bool, seen: &Seen) -> FastMCP {
 }
 
 #[rstest]
-#[case::masked(true, "the tool failed with an unexpected error")]
+#[case::masked(true, "Error calling tool 'fails'")]
 #[case::unmasked(false, "upstream refused")]
 #[tokio::test]
 async fn middleware_sees_a_tool_failure_as_an_error_with_its_cause(
@@ -114,8 +114,8 @@ fn get_fails(client: &Client) -> BoxFuture<'_, String> {
 }
 
 #[rstest]
-#[case::resource(read_fails, "the resource failed with an unexpected error (-32603)")]
-#[case::prompt(get_fails, "the prompt failed with an unexpected error (-32603)")]
+#[case::resource(read_fails, "Error reading resource 'file:///fails' (-32603)")]
+#[case::prompt(get_fails, "Error rendering prompt 'fails' (-32603)")]
 #[tokio::test]
 async fn middleware_sees_a_read_or_get_failure_with_its_cause(
     #[case] request: Failing,
@@ -400,12 +400,12 @@ fn an_error_shows_its_message(
 fn an_unexpected_error_is_logged_for_its_subject(#[case] subject: Subject, #[case] log: &str) {
     let (logs, _guard) = Logs::capture();
 
-    let error = RequestError::from(refused()).into_protocol(subject, true);
+    let error = RequestError::from(refused()).into_protocol(subject, true, "x");
 
     assert_eq!(
         (error, logs.messages()),
         (
-            ProtocolError::internal(subject.masked()),
+            ProtocolError::internal(subject.masked("x")),
             vec![log.to_owned()]
         )
     );
@@ -416,7 +416,7 @@ fn a_protocol_error_in_a_call_stays_a_protocol_error() {
     let error = RequestError::protocol(ProtocolError::invalid_params("bad"));
 
     assert_eq!(
-        format!("{:?}", error.tool_response(true)),
+        format!("{:?}", error.tool_response(true, "t")),
         format!(
             "{:?}",
             Err::<CallToolResponse, _>(ProtocolError::invalid_params("bad"))

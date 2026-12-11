@@ -43,6 +43,7 @@ pub(crate) struct Components {
     /// it does once anything can complete and keeps declaring, so that a
     /// client that read it is not later answered with method-not-found.
     pub(crate) completion_declared: bool,
+    pub(crate) providers: crate::providers::Providers,
     pub(crate) state: StateMap,
     pub(crate) options: Options,
     pub(crate) extensions: Extensions,
@@ -131,7 +132,7 @@ pub(crate) struct Shared {
     /// The codec for the request-state key the options name, computed the
     /// first time a request asks after a change.
     codec: Cached<Codec>,
-    changes: ChangeBus,
+    pub(crate) changes: Arc<ChangeBus>,
     /// The resource URIs that `notify_resource_updated` announced.
     pub(crate) updates: crate::subscriptions::Updates,
     pub(crate) lifespan: Lifespan,
@@ -165,7 +166,7 @@ impl ServerHandle {
                 components: RwLock::new(components),
                 info: Cached::default(),
                 codec: Cached::default(),
-                changes: ChangeBus::default(),
+                changes: Arc::default(),
                 updates: crate::subscriptions::Updates::default(),
                 lifespan: Lifespan::default(),
                 serving: AtomicBool::new(false),
@@ -179,64 +180,91 @@ impl ServerHandle {
         self.read().name.clone()
     }
 
-    /// Registers a tool on the running server.  A tool with the same name
-    /// replaces the earlier one.  Clients see it on their next list.
+    /// Registers a tool on the running server.  A tool with the name of one
+    /// registered earlier replaces it, unless the server's
+    /// [`OnDuplicate`](crate::providers::OnDuplicate) says otherwise.
+    /// Clients see it on their next list.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidTool`] when the tool's `x-mcp-header`
     /// annotations are not valid, its output schema does not describe an
-    /// object, or its app page is not a `ui://` URI; and
+    /// object, or its app page is not a `ui://` URI;
     /// [`Error::MissingState`] when it needs a `State<T>` the server does
-    /// not have.  The server is unchanged then.
+    /// not have; and [`Error::DuplicateComponent`] when the name is taken
+    /// and the server refuses duplicates.  The server is unchanged then.
     pub fn add_tool(&self, tool: Tool) -> Result<(), Error> {
         tool.check_header()?;
         self.read().check_state(tool.required_state())?;
-        self.update_touching(|components| {
+        self.add_unless_duplicate(Changed::TOOLS, |components| {
             let added = tool.guarded();
             let touched = Touched::new([components.tools.guarded(added.key()), Some(added)]);
-            components.tools.add(tool);
-            Some((Changed::TOOLS, touched))
-        });
-        Ok(())
+            components.tools.try_add(tool)?;
+            Ok(touched)
+        })
     }
 
     /// Registers a resource or resource template on the running server.  One
-    /// with the same URI replaces the earlier one.
+    /// with the URI of one registered earlier replaces it, unless the
+    /// server's [`OnDuplicate`](crate::providers::OnDuplicate) says
+    /// otherwise.
     ///
     /// # Errors
     ///
     /// Returns [`Error::MissingState`] when the resource needs a `State<T>`
-    /// the server does not have.  The server is unchanged then.
+    /// the server does not have, and [`Error::DuplicateComponent`] when the
+    /// URI is taken and the server refuses duplicates.  The server is
+    /// unchanged then.
     pub fn add_resource(&self, resource: Resource) -> Result<(), Error> {
         self.read().check_state(resource.required_state())?;
-        self.update_touching(|components| {
+        self.add_unless_duplicate(Changed::RESOURCES, |components| {
             let added = resource.guarded();
             let replaced = components.resources.guarded(added.key());
             let touched = Touched::new([replaced, Some(added)]);
-            components.resources.add(resource);
-            Some((Changed::RESOURCES, touched))
-        });
-        Ok(())
+            components.resources.try_add(resource)?;
+            Ok(touched)
+        })
     }
 
-    /// Registers a prompt on the running server.  A prompt with the same
-    /// name replaces the earlier one.
+    /// Registers a prompt on the running server.  A prompt with the name of
+    /// one registered earlier replaces it, unless the server's
+    /// [`OnDuplicate`](crate::providers::OnDuplicate) says otherwise.
     ///
     /// # Errors
     ///
     /// Returns [`Error::MissingState`] when the prompt needs a `State<T>`
-    /// the server does not have.  The server is unchanged then.
+    /// the server does not have, and [`Error::DuplicateComponent`] when the
+    /// name is taken and the server refuses duplicates.  The server is
+    /// unchanged then.
     pub fn add_prompt(&self, prompt: Prompt) -> Result<(), Error> {
         self.read().check_state(prompt.required_state())?;
-        self.update_touching(|components| {
+        self.add_unless_duplicate(Changed::PROMPTS, |components| {
             let added = prompt.guarded();
             let replaced = components.prompts.guarded(added.key());
             let touched = Touched::new([replaced, Some(added)]);
-            components.prompts.add(prompt);
-            Some((Changed::PROMPTS, touched))
+            components.prompts.try_add(prompt)?;
+            Ok(touched)
+        })
+    }
+
+    /// Makes `add`'s change, unless it refuses a duplicate, and tells the
+    /// subscribers that may see a component it touched.  The check and the
+    /// change share one write lock, so two concurrent adds of one name
+    /// cannot both pass the check.
+    fn add_unless_duplicate(
+        &self,
+        changed: Changed,
+        add: impl FnOnce(&mut Components) -> Result<Touched, Error>,
+    ) -> Result<(), Error> {
+        let mut refused = None;
+        self.update_touching(|components| match add(components) {
+            Ok(touched) => Some((changed, touched)),
+            Err(error) => {
+                refused = Some(error);
+                None
+            }
         });
-        Ok(())
+        refused.map_or(Ok(()), Err)
     }
 
     /// Whether the server has been served or started.
@@ -247,6 +275,27 @@ impl ServerHandle {
     pub(crate) fn mark_serving(&self) {
         self.shared.serving.store(true, Ordering::Release);
         self.clear_stopped();
+    }
+
+    /// Checks that the server can serve: its environment's masking setting
+    /// parses, every component's state is registered, every tool's headers
+    /// are valid, no builder duplicate was refused, the extensions fit
+    /// together, and the request-state key can be used.  Every server
+    /// mounted below it is checked too, since it serves through this one
+    /// and would refuse to serve alone.
+    pub(crate) fn check_serving(&self) -> Result<(), Error> {
+        {
+            let components = self.read();
+            if let Some(error) = components.options.mask_env_error.clone() {
+                return Err(error.into());
+            }
+            components.missing_state()?;
+            components.tools.check_headers()?;
+            crate::providers::refused_duplicates(&components)?;
+        }
+        self.extensions().check()?;
+        self.codec()?;
+        self.providers().served().try_for_each(Self::check_serving)
     }
 
     /// The server's extensions, cloned out of the registry, so that the

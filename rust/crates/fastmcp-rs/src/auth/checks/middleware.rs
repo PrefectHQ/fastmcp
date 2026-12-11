@@ -132,7 +132,7 @@ impl Middleware for AuthMiddleware {
             let injected = super::injection::reached_tool(&ctx, &params.name);
             let tool = match injected {
                 Some(tool) => Some(tool.definition().clone()),
-                None => tools::serve::visible(ctx.server(), &access, &params.name),
+                None => tools::serve::served(&ctx, &access, &params.name).await,
             };
             let name = ("tool", &*params.name);
             self.authorize(&ctx, &access, name, tool.as_ref().map(Component::Tool))?;
@@ -158,13 +158,11 @@ impl Middleware for AuthMiddleware {
         ctx: Context,
         next: Next<GetPromptRequestParams, GetPromptResponse>,
     ) -> Result<GetPromptResponse, RequestError> {
+        // Over stdio every check passes, so nothing is looked up.  The
+        // option keeps both transports on the same lines.
         let access = Access::of(&ctx);
-        let authorized = (access.checked()).then(|| {
-            let prompt = prompts::serve::visible(ctx.server(), &access, &params.name);
-            let name = ("prompt", &*params.name);
-            self.authorize(&ctx, &access, name, prompt.as_ref().map(Component::Prompt))
-        });
-        authorized.transpose()?;
+        let get = (access.checked()).then(|| self.authorize_get(&ctx, &access, &params.name));
+        OptionFuture::from(get).await.unwrap_or(Ok(()))?;
         next.run(params, ctx).await
     }
 
@@ -222,7 +220,7 @@ impl Middleware for AuthMiddleware {
     ) -> Result<CompleteResult, RequestError> {
         let access = Access::of(&ctx);
         let allows = |component: Component<'_>| self.allows(&access, component);
-        completion::serve::permit(ctx.server(), &access, &params.r#ref, allows)?;
+        completion::serve::permit(&ctx, &access, &params.r#ref, allows).await?;
         next.run(params, ctx).await
     }
 }
@@ -241,6 +239,19 @@ impl AuthMiddleware {
         let refusal =
             checked.then(|| self.authorize(ctx, access, ("tool", tool.name()), Some(component)));
         refusal.unwrap_or(Ok(()))
+    }
+
+    /// Refuses a get of the prompt `name` unless the checks allow it for the
+    /// caller of `access`.
+    async fn authorize_get(
+        &self,
+        ctx: &Context,
+        access: &Access,
+        name: &str,
+    ) -> Result<(), RequestError> {
+        let prompt = prompts::serve::served(ctx, access, name).await;
+        let component = prompt.as_ref().map(Component::Prompt);
+        self.authorize(ctx, access, ("prompt", name), component)
     }
 
     /// Refuses a read of `uri` unless the checks allow the resource,
@@ -263,7 +274,7 @@ impl AuthMiddleware {
                 return self.authorize(ctx, access, name, file.as_ref().map(Component::Resource));
             }
         }
-        let found = resources::serve::answering(ctx.server(), access, uri);
+        let found = resources::serve::served(ctx, access, uri).await;
         let component = found.as_ref().map(resources::serve::Listed::component);
         self.authorize(ctx, access, name, component)
     }

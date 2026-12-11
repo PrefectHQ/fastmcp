@@ -61,7 +61,7 @@ impl ServerHandle {
             // Extensions that a cancelled start left behind, which its
             // task has not stopped yet.
             stop_all(&mut state.started, STOP_TIMEOUT).await;
-            let extensions = self.extensions().list().to_vec();
+            let extensions = crate::providers::lifespan_entries(self);
             let started = start_all(self, extensions, &mut state.started).await;
             cancelled.disarm();
             started?;

@@ -227,7 +227,7 @@ mod tests {
     #[case::masked(
         ResourceError::from(std::fmt::Error),
         true,
-        ProtocolError::internal("the resource failed with an unexpected error")
+        ProtocolError::internal("Error reading resource 'data://r'")
     )]
     fn errors_become_protocol_errors(
         #[case] error: ResourceError,
@@ -235,7 +235,7 @@ mod tests {
         #[case] protocol: ProtocolError,
     ) {
         assert_eq!(
-            RequestError::from(error).into_protocol(Subject::Resource, mask),
+            RequestError::from(error).into_protocol(Subject::Resource, mask, "data://r"),
             protocol
         );
     }
@@ -245,7 +245,7 @@ mod tests {
         let (logs, _guard) = Logs::capture();
 
         let error = RequestError::from(ResourceError::from(std::fmt::Error));
-        let _ = error.into_protocol(Subject::Resource, true);
+        let _ = error.into_protocol(Subject::Resource, true, "data://r");
 
         assert_eq!(
             logs.messages(),
@@ -274,7 +274,8 @@ mod tests {
     ) {
         let converted = ResourceError::from(error).into_outcome();
 
-        let settled = converted.map(|error| error.into_protocol(Subject::Resource, false));
+        let settled =
+            converted.map(|error| error.into_protocol(Subject::Resource, false, "data://r"));
         assert_eq!(settled.map_err(|_| ()), outcome);
     }
 
@@ -285,7 +286,7 @@ mod tests {
         let converted = RequestError::from(error);
 
         assert_eq!(
-            converted.into_protocol(Subject::Resource, false),
+            converted.into_protocol(Subject::Resource, false, "data://r"),
             ProtocolError::internal("the resource is waiting on input from the client")
         );
     }
@@ -315,8 +316,11 @@ mod tests {
         assert_eq!(
             (
                 format!("{error:?}"),
-                RequestError::from(ResourceError::from(error))
-                    .into_protocol(Subject::Resource, true)
+                RequestError::from(ResourceError::from(error)).into_protocol(
+                    Subject::Resource,
+                    true,
+                    "data://r"
+                )
             ),
             (
                 "ParamError(ResourceError(\"no State<u8> was registered\"))".to_owned(),

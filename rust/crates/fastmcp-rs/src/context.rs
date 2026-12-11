@@ -283,6 +283,34 @@ impl Context {
         (limited, expired)
     }
 
+    /// This request's context inside `server`, a server mounted on the one
+    /// answering it: the same request, client, values, and cancellation,
+    /// with `server`'s registry, options, and request-state key, so a
+    /// mounted server's handlers and middleware see their own server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::RequestStateKey`] when `server`'s request-state key
+    /// cannot be used.
+    pub(crate) fn for_server(
+        &self,
+        server: &ServerHandle,
+        request: Incoming<'_>,
+    ) -> Result<Self, Error> {
+        let inner = &self.inner;
+        let parts = Parts {
+            server: server.clone(),
+            shutdown: inner.shutdown.clone(),
+            codec: server.codec()?,
+            values: Arc::clone(&inner.values),
+            transport: inner.transport,
+            depth: inner.depth,
+        };
+        let mut ctx = Self::build(inner.source.clone(), parts, request);
+        ctx.expired = self.expired.child_token();
+        Ok(ctx)
+    }
+
     /// The JSON-RPC id of the request.
     pub fn request_id(&self) -> protocol::RequestId {
         match &self.inner.source {

@@ -315,7 +315,7 @@ fn panicking_early() -> Tool {
     Tool::new("t", |_: Context, _: Empty| std::future::ready(boom()))
 }
 
-const MASKED: &str = "the tool failed with an unexpected error";
+const MASKED: &str = "Error calling tool 't'";
 
 #[rstest]
 #[case::explicit(false, failing(explicit), "city must not be empty")]

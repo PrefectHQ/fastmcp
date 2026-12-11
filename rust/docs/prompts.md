@@ -250,7 +250,8 @@ error, which `Client::get_prompt` returns as `ClientError::Protocol`.
 - Any other error type that implements `std::error::Error` converts into a
   `PromptError` with `?`, as an unexpected error. With
   `mask_error_details(true)` on the server, the client sees
-  `the prompt failed with an unexpected error` in place of its message, and
+  `Error rendering prompt 'name'`, which names the prompt, in place of its
+  message, as Python FastMCP sends, and
   the server logs the original through `tracing`.
 
 A function that panics does not stop the server; the client gets an

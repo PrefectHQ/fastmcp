@@ -48,7 +48,8 @@ pub(crate) trait Hooked: Operation {
     }
 
     /// What the client receives for the outcome of the whole chain.
-    /// `mask` hides the text of unexpected errors.
+    /// `mask` hides the text of unexpected errors, and the masked text
+    /// names `name`, the component the client asked for.
     ///
     /// # Errors
     ///
@@ -56,8 +57,9 @@ pub(crate) trait Hooked: Operation {
     fn settle(
         outcome: Result<Self::Output, RequestError>,
         mask: bool,
+        name: &str,
     ) -> Result<Self::Output, ProtocolError> {
-        outcome.map_err(|error| error.into_protocol(Self::SUBJECT, mask))
+        outcome.map_err(|error| error.into_protocol(Self::SUBJECT, mask, name))
     }
 }
 

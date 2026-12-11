@@ -99,9 +99,10 @@ impl From<RequestError> for PromptError {
     }
 }
 
-/// The error a prompt reports when its handler panics.
-pub(crate) fn panicked() -> PromptError {
-    PromptError::new(Subject::Prompt.masked())
+/// The error a prompt reports when its handler panics, which names the
+/// prompt `name`.
+pub(crate) fn panicked(name: &str) -> PromptError {
+    PromptError::new(Subject::Prompt.masked(name))
 }
 
 /// A [`ProtocolError`] reaches the client as that JSON-RPC error, whether
@@ -181,7 +182,7 @@ mod tests {
     #[case::unexpected_masked(
         PromptError::from(std::fmt::Error),
         true,
-        ProtocolError::internal("the prompt failed with an unexpected error")
+        ProtocolError::internal("Error rendering prompt 'p'")
     )]
     #[case::protocol(
         PromptError::protocol(ProtocolError::not_found("x")),
@@ -194,9 +195,9 @@ mod tests {
         ProtocolError::invalid_params(r#"invalid arguments: "n" is missing"#)
     )]
     #[case::panicked(
-        panicked(),
+        panicked("p"),
         true,
-        ProtocolError::internal("the prompt failed with an unexpected error")
+        ProtocolError::internal("Error rendering prompt 'p'")
     )]
     fn errors_become_protocol_errors(
         #[case] error: PromptError,
@@ -204,7 +205,7 @@ mod tests {
         #[case] expected: ProtocolError,
     ) {
         assert_eq!(
-            RequestError::from(error).into_protocol(Subject::Prompt, mask),
+            RequestError::from(error).into_protocol(Subject::Prompt, mask, "p"),
             expected
         );
     }
@@ -213,7 +214,11 @@ mod tests {
     fn an_unexpected_error_is_logged() {
         let (logs, _guard) = Logs::capture();
 
-        RequestError::from(PromptError::from(std::fmt::Error)).into_protocol(Subject::Prompt, true);
+        RequestError::from(PromptError::from(std::fmt::Error)).into_protocol(
+            Subject::Prompt,
+            true,
+            "p",
+        );
 
         assert_eq!(
             logs.messages(),
@@ -242,7 +247,7 @@ mod tests {
     ) {
         let converted = PromptError::from(error).into_outcome();
 
-        let settled = converted.map(|error| error.into_protocol(Subject::Prompt, false));
+        let settled = converted.map(|error| error.into_protocol(Subject::Prompt, false, "p"));
         assert_eq!(settled.map_err(|_| ()), outcome);
     }
 
@@ -253,7 +258,7 @@ mod tests {
         let converted = RequestError::from(error);
 
         assert_eq!(
-            converted.into_protocol(Subject::Prompt, false),
+            converted.into_protocol(Subject::Prompt, false, "p"),
             ProtocolError::internal("the prompt is waiting on input from the client")
         );
     }
