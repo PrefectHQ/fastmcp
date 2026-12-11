@@ -343,6 +343,16 @@ func TestTheSessionProviderListsItsTools(t *testing.T) {
 	}
 }
 
+func TestTheSessionProviderAdvertisesWrappedStringResults(t *testing.T) {
+	t.Parallel()
+	tool := listedTool(t, connect(t, sessionCartServer()), "create_session")
+
+	want := `{"properties":{"result":{"type":"string"}},"required":["result"],"type":"object","x-fastmcp-wrap-result":true}`
+	if got := wireJSON(t, tool.OutputSchema); got != want {
+		t.Fatalf("output schema %s", got)
+	}
+}
+
 // pythonSessionKey is the key Python FastMCP stores the session id of
 // the scopeTokens caller token under.
 func pythonSessionKey(token, id string) string {

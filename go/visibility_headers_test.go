@@ -161,8 +161,20 @@ func TestAToolsParamHeadersAreCheckedAsTheSDKChecksThem(t *testing.T) {
 				answers[kind] = postCall(t, web.URL, c.body, header)
 			}
 
-			if answers["own"] != answers["direct"] || answers["versioned"] != answers["direct"] {
+			if answers["own"] != answers["versioned"] {
 				t.Fatalf("own: %s\nversioned: %s\ndirect: %s", answers["own"], answers["versioned"], answers["direct"])
+			}
+			if name == "matching" || name == "Base64" {
+				// FastMCP wraps typed string results; a tool added directly to the SDK keeps its raw result.
+				if !strings.HasPrefix(answers["own"], "OK ") ||
+					!strings.Contains(answers["own"], `"structuredContent":{"result":"ran"}`) ||
+					!strings.HasPrefix(answers["direct"], "OK ") ||
+					!strings.Contains(answers["direct"], `"content":[{"type":"text","text":"ran"}]`) ||
+					strings.Contains(answers["direct"], `"structuredContent"`) {
+					t.Fatalf("own: %s\ndirect: %s", answers["own"], answers["direct"])
+				}
+			} else if answers["own"] != answers["direct"] {
+				t.Fatalf("own: %s\ndirect: %s", answers["own"], answers["direct"])
 			}
 		})
 	}

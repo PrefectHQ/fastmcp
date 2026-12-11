@@ -150,7 +150,10 @@ cover-gate: ## Fail if the coverage in COVER_PROFILE is below COVER_MIN
 			for (b in stmts) { total += stmts[b]; if (b in hit) covered += stmts[b] } \
 			if (total == 0) { printf "%s: total coverage: 0 of 0 statements (no code yet)\n", mod; exit 0 } \
 			printf "%s: total coverage: %d of %d statements (%.3f%%, minimum %s%%)\n", mod, covered, total, 100 * covered / total, min; \
-			if (covered * 100 < min * total) { print mod ": coverage is below the minimum"; exit 1 } \
+			if (covered * 100 < min * total) { \
+				for (b in stmts) if (!(b in hit)) printf "uncovered: %s (%d statements)\n", b, stmts[b]; \
+				print mod ": coverage is below the minimum"; exit 1 \
+			} \
 		}' $(COVER_PROFILE)
 
 .PHONY: cover-html

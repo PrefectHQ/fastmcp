@@ -56,7 +56,7 @@ func TestDuplicateToolReplacesTheFirstAndWarns(t *testing.T) {
 	}
 	got := resultJSON(t, callTool(t, cs, "greet", nil))
 
-	if len(list.Tools) != 1 || got != `{"content":[{"type":"text","text":"second"}]}` {
+	if len(list.Tools) != 1 || got != `{"content":[{"type":"text","text":"second"}],"structuredContent":{"result":"second"}}` {
 		t.Fatalf("tools %v, result %s", list.Tools, got)
 	}
 	if w := logs.replaced(); !slices.Equal(w, []string{"tool greet"}) {
@@ -196,8 +196,8 @@ func servedTexts(t *testing.T, s *fastmcp.Server) []string {
 
 func TestOnDuplicateChoosesWhichComponentServesAndWhetherToWarn(t *testing.T) {
 	t.Parallel()
-	first := []string{`{"content":[{"type":"text","text":"first"}]}`, "first", "first", "user: first"}
-	second := []string{`{"content":[{"type":"text","text":"second"}]}`, "second", "second", "user: second"}
+	first := []string{`{"content":[{"type":"text","text":"first"}],"structuredContent":{"result":"first"}}`, "first", "first", "user: first"}
+	second := []string{`{"content":[{"type":"text","text":"second"}],"structuredContent":{"result":"second"}}`, "second", "second", "user: second"}
 	warned := []string{"tool greet", "resource config://greeting", "resource template note://{id}", "prompt review"}
 	cases := map[string]struct {
 		opts     []fastmcp.ServerOption

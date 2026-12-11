@@ -64,8 +64,9 @@ func (c *Client) CallToolRaw(ctx context.Context, name string, args any) (*mcp.C
 }
 
 // CallToolAs calls the named tool like [Client.CallTool] and decodes its
-// structuredContent into a T. When T is string and the result has no
-// structured content, it returns the text of the first content block.
+// structuredContent into a T. It unwraps a result marked by FastMCP as a
+// non-object result. When T is string and the result has no structured
+// content, it returns the text of the first content block.
 func CallToolAs[T any](ctx context.Context, c *Client, name string, args any) (T, error) {
 	var out T
 	res, err := c.CallTool(ctx, name, args)
@@ -81,9 +82,21 @@ func CallToolAs[T any](ctx context.Context, c *Client, name string, args any) (T
 		*s = text
 		return out, nil
 	}
+	structured := res.StructuredContent
+	if meta, ok := res.Meta["fastmcp"].(map[string]any); ok && meta["wrap_result"] == true {
+		wrapped, ok := structured.(map[string]any)
+		if !ok {
+			return out, fmt.Errorf("tool %q marked its result as wrapped without an object", name)
+		}
+		value, ok := wrapped["result"]
+		if !ok {
+			return out, fmt.Errorf("tool %q marked its result as wrapped without a result", name)
+		}
+		structured = value
+	}
 	// The SDK decodes structuredContent into JSON values, which always
 	// marshal.
-	raw := must.Value(json.Marshal(res.StructuredContent))
+	raw := must.Value(json.Marshal(structured))
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return out, fmt.Errorf("decoding the result of tool %q: %w", name, err)
 	}

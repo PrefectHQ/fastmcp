@@ -127,7 +127,8 @@ func TestASearchAnswersAsPythonsDoes(t *testing.T) {
 	none := rawCall(t, c, "search_tools", map[string]any{"pattern": "nothing"})
 
 	tool := `{"name":"get_weather","title":"Get Weather","description":"Get the weather for a city.",` +
-		`"inputSchema":{"type":"object","properties":{"city":{"type":"string","description":"City name"}},"required":["city"],"additionalProperties":false}}`
+		`"inputSchema":{"type":"object","properties":{"city":{"type":"string","description":"City name"}},"required":["city"],"additionalProperties":false},` +
+		`"outputSchema":{"type":"object","properties":{"result":{"type":"string"}},"required":["result"],"x-fastmcp-wrap-result":true}}`
 	wantFound := `{"content":[{"type":"text","text":` + quote(`[`+tool+`]`) + `}],"fastmcp":{"wrap_result":true},` +
 		`"structuredContent":{"result":[` + sorted(tool) + `]}}`
 	wantNone := `{"content":[],"fastmcp":{"wrap_result":true},"structuredContent":{"result":[]}}`

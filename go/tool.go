@@ -29,13 +29,15 @@ import (
 //
 // What the client receives depends on Out:
 //
-//   - string: one text block, and no output schema.
+//   - string: one text block, and a wrapped structured result.
 //   - [*ToolResult]: the result as fn built it. A nil result has no content.
 //   - [mcp.Content] or any type that implements it, such as the result of
 //     [Text] or [Image]: one content block.
 //   - []mcp.Content: those content blocks.
-//   - any other type: an output schema built from Out, the value as
+//   - an object type: an output schema built from Out, the value as
 //     structuredContent, and the value's JSON as a text block.
+//   - another data type: an object output schema with a result property,
+//     structuredContent wrapped under result, and the value as text.
 //
 // An error from fn is a tool error (isError) whose text is the error's
 // message, unless the server masks it (see [WithMaskErrorDetails]). An
@@ -64,8 +66,7 @@ func AddTool[In, Out any](s *Server, name string, fn func(context.Context, In) (
 	if !input.IsObject() {
 		panic(fmt.Sprintf(`fastmcp: tool %q: the input schema's type must be "object"`, name))
 	}
-	convert, derive := resultConverter[Out]()
-	output, err := buildSchema(cfg.outputSchema, derive)
+	convert, output, err := resultShape[Out](cfg.outputSchema)
 	if err != nil {
 		panic(fmt.Sprintf("fastmcp: tool %q: output schema: %v", name, err))
 	}
@@ -127,11 +128,6 @@ var contentType = reflect.TypeFor[mcp.Content]()
 func resultConverter[Out any]() (func(Out) (*ToolResult, error), func() (*schema.Schema, error)) {
 	out := reflect.TypeFor[Out]()
 	switch {
-	case out == reflect.TypeFor[string]():
-		return func(v Out) (*ToolResult, error) {
-			text, _ := any(v).(string)
-			return contentResult(Text(text)), nil
-		}, nil
 	case out == reflect.TypeFor[*ToolResult]():
 		return func(v Out) (*ToolResult, error) {
 			if res, _ := any(v).(*ToolResult); res != nil {

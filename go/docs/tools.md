@@ -242,11 +242,12 @@ What the client receives depends on the function's result type:
 
 | Result type | What the client receives |
 | --- | --- |
-| `string` | One text block, and no output schema. |
+| `string` | One text block and an object output schema whose `result` property holds the string. |
 | `*fastmcp.ToolResult` | The result as the function built it. A nil result has no content. |
 | `mcp.Content`, or a type that implements it, such as `*mcp.TextContent` | One content block. |
 | `[]mcp.Content` | Those content blocks. |
-| Any other type | An output schema built from the type, the value as `structuredContent`, and the value's JSON as a text block. |
+| Object type | An output schema built from the type, the value as `structuredContent`, and the value's JSON as a text block. |
+| Other data type | An object output schema with a `result` property, the value in `structuredContent.result`, and the value as text. |
 
 ### Structured results
 
@@ -309,8 +310,9 @@ Go value.
 
 ### Text
 
-A tool that returns a `string` sends one text block and has no output
-schema.
+A tool that returns a `string` sends the string as a text block. Its output
+schema has a `result` property and `x-fastmcp-wrap-result: true`. The call
+returns `structuredContent.result` with `_meta.fastmcp.wrap_result: true`.
 
 ```go
 type GreetArgs struct {
@@ -337,7 +339,7 @@ func ExampleAddTool_text() {
 	text, _ := res.Content[0].(*mcp.TextContent)
 	fmt.Println(text.Text, res.StructuredContent)
 	_ = c.Close()
-	// Output: Hello, Ada! <nil>
+	// Output: Hello, Ada! map[result:Hello, Ada!]
 }
 ```
 

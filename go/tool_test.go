@@ -70,7 +70,7 @@ func greet(context.Context, addArgs) (string, error) {
 	return "hello", nil
 }
 
-func TestStringResultIsOneTextBlock(t *testing.T) {
+func TestStringResultIsWrappedStructuredContentAndText(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("tools")
 	fastmcp.AddTool(s, "greet", greet)
@@ -78,12 +78,15 @@ func TestStringResultIsOneTextBlock(t *testing.T) {
 
 	res := callTool(t, cs, "greet", map[string]any{"a": 1})
 
-	if got := resultJSON(t, res); got != `{"content":[{"type":"text","text":"hello"}]}` {
+	if got := resultJSON(t, res); got != `{"content":[{"type":"text","text":"hello"}],"structuredContent":{"result":"hello"}}` {
 		t.Fatalf("got %s", got)
+	}
+	if got := wireJSON(t, res.Meta["fastmcp"]); got != `{"wrap_result":true}` {
+		t.Fatalf("meta %s", got)
 	}
 }
 
-func TestStringResultHasNoOutputSchema(t *testing.T) {
+func TestStringResultAdvertisesWrappedOutputSchema(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("tools")
 	fastmcp.AddTool(s, "greet", greet)
@@ -91,8 +94,9 @@ func TestStringResultHasNoOutputSchema(t *testing.T) {
 
 	tool := listedTool(t, cs, "greet")
 
-	if tool.OutputSchema != nil {
-		t.Fatalf("got %v", tool.OutputSchema)
+	want := `{"properties":{"result":{"type":"string"}},"required":["result"],"type":"object","x-fastmcp-wrap-result":true}`
+	if got := wireJSON(t, tool.OutputSchema); got != want {
+		t.Fatalf("got %s", got)
 	}
 }
 
@@ -128,7 +132,7 @@ func TestStructResultAdvertisesItsOutputSchema(t *testing.T) {
 	}
 }
 
-func TestPrimitiveResultIsRawStructuredContent(t *testing.T) {
+func TestPrimitiveResultIsWrappedStructuredContent(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("tools")
 	fastmcp.AddTool(s, "count", func(context.Context, struct{}) (int, error) { return 42, nil })
@@ -136,9 +140,12 @@ func TestPrimitiveResultIsRawStructuredContent(t *testing.T) {
 
 	res := callTool(t, cs, "count", nil)
 
-	want := `{"content":[{"type":"text","text":"42"}],"structuredContent":42}`
+	want := `{"content":[{"type":"text","text":"42"}],"structuredContent":{"result":42}}`
 	if got := resultJSON(t, res); got != want {
 		t.Fatalf("got %s", got)
+	}
+	if got := wireJSON(t, res.Meta["fastmcp"]); got != `{"wrap_result":true}` {
+		t.Fatalf("meta %s", got)
 	}
 }
 
@@ -150,7 +157,8 @@ func TestPrimitiveResultAdvertisesItsOutputSchema(t *testing.T) {
 
 	tool := listedTool(t, cs, "count")
 
-	if got := wireJSON(t, tool.OutputSchema); got != `{"type":"integer"}` {
+	want := `{"properties":{"result":{"type":"integer"}},"required":["result"],"type":"object","x-fastmcp-wrap-result":true}`
+	if got := wireJSON(t, tool.OutputSchema); got != want {
 		t.Fatalf("got %s", got)
 	}
 }

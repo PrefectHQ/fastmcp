@@ -42,9 +42,10 @@ type sessionTool struct {
 // whose handler returns a string.
 func newSessionTool[In any](name, description string, fn func(context.Context, In) (string, error)) sessionTool {
 	input := must.Value(schema.For[In]())
-	convert, _ := resultConverter[string]()
+	// A string and its wrapper have fixed schemas, so resultShape cannot fail.
+	convert, output, _ := resultShape[string](nil)
 	return sessionTool{
-		def: &mcp.Tool{Name: name, Description: description, InputSchema: input.JSON()},
+		def: &mcp.Tool{Name: name, Description: description, InputSchema: input.JSON(), OutputSchema: output.JSON()},
 		call: func(s *Server) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return (&toolCall[In, string]{server: s, name: name, fn: fn, input: input, convert: convert}).handle
 		},

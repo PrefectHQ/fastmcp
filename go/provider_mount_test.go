@@ -114,7 +114,7 @@ func TestMountServesTheComponentsOfTheChildInItsNamespace(t *testing.T) {
 	templated := readContents(t, main, "data://weather/cities/Rome")
 	prompt, err := getPrompt(t, main, "weather_brief", map[string]string{"city": "Lima"})
 
-	if tool != `{"content":[{"type":"text","text":"Sunny in Oslo"}]}` {
+	if tool != `{"content":[{"type":"text","text":"Sunny in Oslo"}],"structuredContent":{"result":"Sunny in Oslo"}}` {
 		t.Fatalf("tool %s", tool)
 	}
 	if fixed.Text != "London, Paris" || fixed.URI != "data://weather/cities" {
@@ -155,7 +155,7 @@ func TestServerComponentsWinOverAMountWithoutNamespace(t *testing.T) {
 
 	got := resultJSON(t, callTool(t, connect(t, main), "forecast", map[string]any{"city": "x"}))
 
-	if got != `{"content":[{"type":"text","text":"main"}]}` {
+	if got != `{"content":[{"type":"text","text":"main"}],"structuredContent":{"result":"main"}}` {
 		t.Fatalf("got %s", got)
 	}
 }
@@ -172,7 +172,7 @@ func TestToolAddedToTheChildAfterServingIsListedWithListChanged(t *testing.T) {
 	if event := <-got; event != "tools" {
 		t.Fatalf("got %q", event)
 	}
-	if res := resultJSON(t, callTool(t, cs, "dyn_later", nil)); res != `{"content":[{"type":"text","text":"added later"}]}` {
+	if res := resultJSON(t, callTool(t, cs, "dyn_later", nil)); res != `{"content":[{"type":"text","text":"added later"}],"structuredContent":{"result":"added later"}}` {
 		t.Fatalf("got %s", res)
 	}
 }
@@ -261,7 +261,7 @@ func TestLookupsInsideAMountedServerFindItsOwnComponents(t *testing.T) {
 
 	got := resultJSON(t, callTool(t, connect(t, main), "c_who", nil))
 
-	if got != `{"content":[{"type":"text","text":"who"}]}` {
+	if got != `{"content":[{"type":"text","text":"who"}],"structuredContent":{"result":"who"}}` {
 		t.Fatalf("got %s", got)
 	}
 }
@@ -292,7 +292,7 @@ func TestMountedHandlersSeeTheClientsRequest(t *testing.T) {
 
 	got := resultJSON(t, callTool(t, cs, "client", nil))
 
-	if got != `{"content":[{"type":"text","text":"com.example/x"}]}` {
+	if got != `{"content":[{"type":"text","text":"com.example/x"}],"structuredContent":{"result":"com.example/x"}}` {
 		t.Fatalf("got %s", got)
 	}
 }
