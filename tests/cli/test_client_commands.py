@@ -253,6 +253,59 @@ class TestParseToolArguments:
         )
         assert result == {"query": "hello", "limit": 20}
 
+    def test_local_ref_parsed_as_json(self):
+        """A ``$ref`` param is coerced by its definition, here an object."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "tree": {"$ref": "#/$defs/Node"},
+                "extra": {"anyOf": [{"$ref": "#/$defs/Node"}, {"type": "null"}]},
+                "label": {"$ref": "#/$defs/Label"},
+            },
+            "$defs": {
+                "Node": {"type": "object", "properties": {"name": {"type": "string"}}},
+                "Label": {"type": "string"},
+            },
+        }
+
+        result = parse_tool_arguments(
+            ('tree={"name": "a"}', 'extra={"name": "b"}', 'label={"x": 1}'),
+            None,
+            schema,
+        )
+
+        assert result == {
+            "tree": {"name": "a"},
+            "extra": {"name": "b"},
+            "label": '{"x": 1}',
+        }
+
+    def test_local_refs_resolve_against_the_whole_input_schema(self):
+        """Refs are resolved before nullability and union checks, through union
+        branches, and for pointers outside ``$defs``."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "count": {"anyOf": [{"$ref": "#/$defs/Count"}, {"type": "null"}]},
+                "pet": {"$ref": "#/$defs/Pet"},
+                "template": {"type": "object"},
+                "copy": {"$ref": "#/properties/template"},
+            },
+            "$defs": {
+                "Count": {"type": "integer"},
+                "Pet": {"oneOf": [{"$ref": "#/$defs/Cat"}, {"$ref": "#/$defs/Dog"}]},
+                "Cat": {"type": "object", "properties": {"lives": {"type": "integer"}}},
+                "Dog": {"type": "object", "properties": {"good": {"type": "boolean"}}},
+            },
+        }
+
+        result = parse_tool_arguments(
+            ("count=null", 'pet={"good": true}', 'copy={"a": 1}'), None, schema
+        )
+
+        assert result == {"count": None, "pet": {"good": True}, "copy": {"a": 1}}
+        assert parse_tool_arguments(("count=3",), None, schema) == {"count": 3}
+
     def test_value_containing_equals(self):
         result = parse_tool_arguments(("query=a=b=c",), None, self.SCHEMA)
         assert result == {"query": "a=b=c"}
@@ -824,6 +877,7 @@ class Dog(BaseModel):
 
 
 class Node(BaseModel):
+    name: str = ""
     children: list["Node"] = []
 
 
@@ -855,6 +909,15 @@ def _build_test_server() -> FastMCP:
     def maybe(n: int | None = 5) -> str:
         """Return repr of an optional int."""
         return repr(n)
+
+    @server.tool
+    def count_nodes(tree: Node, extra: Node | None = None) -> int:
+        """Count the nodes of a recursive tree, which keeps a ``$ref`` schema."""
+
+        def count(node: Node) -> int:
+            return 1 + sum(count(child) for child in node.children)
+
+        return count(tree) + (count(extra) if extra else 0)
 
     @server.tool
     def describe(pet: Annotated[Cat | Dog, Field(discriminator="kind")]) -> str:
@@ -1082,6 +1145,22 @@ class TestCallCommandCLI:
         data = json.loads(capsys.readouterr().out)
         assert data["is_error"] is False
         assert data["structured_content"] == {"result": "None"}
+
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_call_recursive_model_object(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        """A JSON object reaches a ``$ref`` model param, optional or not, as a dict."""
+        await call_command(
+            "fake://server",
+            "count_nodes",
+            'tree={"name": "a", "children": [{"name": "b"}]}',
+            'extra={"name": "c"}',
+            json_output=True,
+        )
+        data = json.loads(capsys.readouterr().out)
+        assert data["is_error"] is False
+        assert data["structured_content"] == {"result": 3}
 
     @pytest.mark.usefixtures("_patch_client")
     async def test_call_discriminated_union_object(
