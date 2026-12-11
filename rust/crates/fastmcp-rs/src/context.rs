@@ -58,6 +58,10 @@ use crate::{
 #[derive(Clone)]
 pub struct Context {
     inner: Arc<Inner>,
+    /// Cancelled when a time limit ends the call this context runs.  It is
+    /// not part of `inner` because each attempt of a call, such as one a
+    /// retry starts, has a limit of its own.
+    expired: CancellationToken,
 }
 
 struct Inner {
@@ -211,6 +215,7 @@ impl Context {
     fn build(source: Source, parts: Parts, request: Incoming<'_>) -> Self {
         let server_name = parts.server.name();
         Self {
+            expired: CancellationToken::new(),
             inner: Arc::new(Inner {
                 source,
                 server: parts.server,
@@ -260,7 +265,21 @@ impl Context {
             transport: inner.transport,
             depth,
         };
-        Self::build(inner.source.clone(), parts, request)
+        let mut call = Self::build(inner.source.clone(), parts, request);
+        call.expired = self.expired.child_token();
+        call
+    }
+
+    /// This context with a time limit of its own: expiring it makes
+    /// [`is_cancelled`](Self::is_cancelled) true for it and the contexts of
+    /// the calls made from it, and leaves this context alone.
+    pub(crate) fn with_limit(&self) -> (Self, CancellationToken) {
+        let expired = self.expired.child_token();
+        let limited = Self {
+            inner: Arc::clone(&self.inner),
+            expired: expired.clone(),
+        };
+        (limited, expired)
     }
 
     /// The JSON-RPC id of the request.
@@ -346,19 +365,26 @@ impl Context {
         shared.downcast_ref::<T>().cloned()
     }
 
-    /// Whether the client has cancelled this request, or the server is
-    /// shutting down.
+    /// Whether the client has cancelled this request, the server is
+    /// shutting down, or a time limit has ended this call.
+    ///
+    /// A tool that does blocking work, which dropping its future cannot
+    /// stop, checks this between steps to stop when its time limit passes
+    /// ([`Tool::timeout`](crate::tools::Tool::timeout)).
     pub fn is_cancelled(&self) -> bool {
-        self.request_token().is_cancelled() || self.inner.shutdown.is_cancelled()
+        self.request_token().is_cancelled()
+            || self.inner.shutdown.is_cancelled()
+            || self.expired.is_cancelled()
     }
 
     /// Waits until the client cancels this request, the connection closes,
-    /// or the server starts to shut down.  For a detached context, until
-    /// the token it was made with is cancelled.
+    /// the server starts to shut down, or a time limit ends this call.  For
+    /// a detached context, until the token it was made with is cancelled.
     pub async fn cancelled(&self) {
         tokio::select! {
             () = self.request_token().cancelled() => {}
             () = self.inner.shutdown.cancelled() => {}
+            () = self.expired.cancelled() => {}
         }
     }
 

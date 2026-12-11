@@ -5,6 +5,7 @@
 //! [`FastMCP::tools`](crate::FastMCP::tools).
 
 mod args;
+pub(crate) mod attempts;
 mod content;
 pub(crate) mod error;
 mod header;
@@ -13,7 +14,7 @@ mod result;
 pub(crate) mod schema;
 pub(crate) mod serve;
 
-use std::{panic::AssertUnwindSafe, sync::Arc};
+use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
 use futures::{FutureExt, future::BoxFuture};
 use schemars::JsonSchema;
@@ -63,6 +64,7 @@ pub struct Tool {
     definition: protocol::Tool,
     handler: Handler,
     state: Vec<StateRequirement>,
+    timeout: Option<Duration>,
 }
 
 impl Tool {
@@ -94,6 +96,7 @@ impl Tool {
             definition,
             handler,
             state: Vec::new(),
+            timeout: None,
         }
     }
 
@@ -177,6 +180,33 @@ impl Tool {
         self.meta(meta)
     }
 
+    /// Ends a call that runs longer than `limit`.  The client gets a tool
+    /// error, "Tool 'name' execution timed out after 5.0s".
+    ///
+    /// An async handler's future is dropped at the deadline, so it stops at
+    /// its next `.await`.  A `#[tool(blocking)]` function is not stopped: it
+    /// keeps running on its thread after the answer.
+    /// [`Context::is_cancelled`] becomes true at the deadline, so a function
+    /// that holds its `Context` can check it between steps and stop itself.
+    /// A handler that blocks the thread without awaiting and without
+    /// `blocking` cannot be stopped either.
+    ///
+    /// The limit applies to each round of a call that returns an
+    /// input-required result and to each round a background task runs, since
+    /// every round runs the handler.  The
+    /// [`ToolTimeoutMiddleware`](crate::middleware::ToolTimeoutMiddleware)
+    /// limits only the request that the client sent.
+    ///
+    /// Python `FastMCP` answers with a JSON-RPC error (-32000) instead.
+    /// Here the timeout is a tool error, as for the middleware, and
+    /// [`RetryMiddleware`](crate::middleware::RetryMiddleware) does not retry
+    /// it by default.
+    #[must_use]
+    pub fn timeout(mut self, limit: Duration) -> Tool {
+        self.timeout = Some(limit);
+        self
+    }
+
     /// Records that the handler reads `State<T>`, so that serving the server
     /// fails early when no `T` was registered.
     #[doc(hidden)]
@@ -210,10 +240,25 @@ impl Tool {
 
     pub(crate) fn call(
         &self,
-        ctx: Context,
+        ctx: &Context,
         arguments: protocol::JsonObject,
     ) -> BoxFuture<'static, Result<ToolResult, ToolError>> {
-        (self.handler)(ctx, arguments)
+        let (ctx, expired) = ctx.with_limit();
+        let handler = Arc::clone(&self.handler);
+        let name = self.name().to_owned();
+        let timeout = self.timeout;
+        async move {
+            let call = attempts::tracked(&ctx, handler(ctx.clone(), arguments));
+            let Some(limit) = timeout else {
+                return call.await;
+            };
+            crate::middleware::within(limit, call, move || {
+                expired.cancel();
+                ToolError::new(crate::middleware::timed_out_message(&name, limit))
+            })
+            .await
+        }
+        .boxed()
     }
 }
 

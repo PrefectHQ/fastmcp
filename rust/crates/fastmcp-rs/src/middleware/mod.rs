@@ -25,6 +25,7 @@
 //! details of unexpected errors when
 //! [`mask_error_details`](FastMCP::mask_error_details) is set.
 
+mod builtin;
 mod chain;
 mod error;
 mod hooks;
@@ -37,6 +38,15 @@ use std::{fmt, sync::Arc};
 
 use futures::{FutureExt, future::BoxFuture};
 
+pub use self::builtin::{
+    Access, DereferenceRefsMiddleware, DetailedTimingMiddleware, ErrorClass,
+    ErrorHandlingMiddleware, InjectedTool, LoggingMiddleware, ResponseLimitingMiddleware,
+    RetryMiddleware, StructuredLoggingMiddleware, TimingMiddleware, ToolInjectionMiddleware,
+    ToolTimeoutMiddleware, Usage, UsageMiddleware, UsageRecorder, UserId, is_transient,
+};
+pub(crate) use self::builtin::{InjectedCall, timed_out_message, within};
+#[cfg(feature = "rate-limit")]
+pub use self::builtin::{RateLimitingMiddleware, SlidingWindowRateLimitingMiddleware};
 pub(crate) use self::chain::{Hooked, run};
 pub(crate) use self::error::{Kind as ErrorKind, Subject};
 pub use self::{

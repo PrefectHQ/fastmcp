@@ -446,6 +446,44 @@ sets `mask_error_details` for a new server. `server_card(ServerCardConfig::new(
 `<endpoint>/server-card`, with CORS and an `ETag`, built from the live
 `server/discover` values. Read `docs/server-cards.md`.
 
+## Built-in middleware
+
+The ports of Python's `fastmcp.server.middleware` are in
+`fastmcp::middleware`: `LoggingMiddleware`, `StructuredLoggingMiddleware`,
+`TimingMiddleware`, `DetailedTimingMiddleware`, `ErrorHandlingMiddleware`,
+`RetryMiddleware`, `ResponseLimitingMiddleware`, `ToolTimeoutMiddleware`,
+`ToolInjectionMiddleware`, `UsageMiddleware`, `DereferenceRefsMiddleware`,
+and, with the `rate-limit` feature, `RateLimitingMiddleware` and
+`SlidingWindowRateLimitingMiddleware`. Each is a builder added with
+`FastMCP::middleware`; the first added runs outermost. They log through
+`tracing`, follow `mask_error_details` when they write an error's text, and
+`Tool::timeout(duration)` ends one tool's call at a deadline with a tool
+error; a `#[tool(blocking)]` function keeps running, with `ctx.is_cancelled()`
+true, and no retry starts while it does. `RetryMiddleware` retries a tool call
+by default only for an `idempotent` or `read_only` tool. Key a rate limit by
+the token's `subject`, not its `client_id`. Read `docs/builtin-middleware.md`.
+
+```rust
+use fastmcp::{
+    FastMCP,
+    client::Client,
+    middleware::{ErrorHandlingMiddleware, LoggingMiddleware, RetryMiddleware},
+};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("service")
+        .middleware(LoggingMiddleware::new())
+        .middleware(ErrorHandlingMiddleware::new())
+        .middleware(RetryMiddleware::new().max_retries(2));
+    let client = Client::connect(&mcp).await?;
+
+    client.list_tools().await?;
+    client.close().await?;
+    Ok(())
+}
+```
+
 ## Authentication
 
 Over HTTP, `FastMCP::auth(provider)` requires a bearer token on every

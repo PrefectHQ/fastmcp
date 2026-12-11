@@ -55,6 +55,10 @@ http-body-util = "0.1.5"
 bytes = "1.12.2"
 tower-service = "0.3.3"
 
+# Rate limiting.  Default features off: the keyed limiter needs only `std`
+# and `dashmap`, and the monotonic clock needs no extra crate.
+governor = { version = "0.10.4", default-features = false, features = ["std", "dashmap"] }
+
 # Background tasks.  The `memory` feature runs an in-process Redis (Lua 5.4,
 # built from C), so tasks work with no server and the tests run everywhere.
 docket-rs = { version = "0.7.1", features = ["memory"] }
