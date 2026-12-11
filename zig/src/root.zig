@@ -287,8 +287,8 @@ pub const RunOptions = struct {
 ///
 /// - `.name`, `.version` (required), `.title`, `.description`,
 ///   `.website_url`, `.icons` (`[]const schema.Icon`), `.instructions`
-/// - `.tools`: method name → `ToolOptions`. A tool may return `void`, a
-///   string (text content), `[]const schema.Content`, `schema.CallToolResult`
+/// - `.tools`: method name → `ToolOptions`. A tool may return `void`,
+///   `[]const schema.Content`, `schema.CallToolResult`
 ///   or `schema.Outcome(schema.CallToolResult)` as they are, or any other
 ///   serializable value, which becomes `structuredContent` with a derived
 ///   `outputSchema` (non-objects are wrapped as `{"result": ...}`). Errors
@@ -998,7 +998,7 @@ fn isString(comptime T: type) bool {
 
 /// Whether a tool returning `R` reports `structuredContent`.
 fn structured(comptime R: type) bool {
-    return !(R == void or isString(R) or R == []const schema.Content or
+    return !(R == void or R == []const schema.Content or
         R == schema.CallToolResult or R == schema.Outcome(schema.CallToolResult));
 }
 
@@ -1017,7 +1017,12 @@ fn toolResult(comptime R: type, arena: Allocator, value: R) !schema.Outcome(sche
     if (R == schema.CallToolResult) return .{ .complete = value };
     if (R == void) return .{ .complete = .{ .content = &.{} } };
     if (R == []const schema.Content) return .{ .complete = .{ .content = value } };
-    if (comptime isString(R)) return .{ .complete = .{ .content = try arena.dupe(schema.Content, &.{.fromText(value)}) } };
+    // A string is its own text, and `{"result": ...}` in structuredContent
+    // beside it, as python FastMCP sends for a `str` return.
+    if (comptime isString(R)) return .{ .complete = .{
+        .content = try arena.dupe(schema.Content, &.{.fromText(value)}),
+        .structuredContent = .{ .raw = try mcp.json_text.valueAlloc(arena, .{ .result = value }, .{}) },
+    } };
     if (try nonFinite(arena, value)) |found| return .{ .complete = .{
         .content = try arena.dupe(schema.Content, &.{.fromText(try found.message(arena, "Tool result"))}),
         .isError = true,

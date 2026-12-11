@@ -49,9 +49,10 @@ pub fn main(init: std.process.Init) !void {
   (`*App`), the context (`*fastmzp.Context`) and one argument struct. the
   struct is the tool's `inputSchema`: fields are required unless optional or
   defaulted, defaults are advertised, `pub const docs` describes fields.
-- **the return type is the result.** a string is text content. any other
-  serializable value is `structuredContent` with a derived `outputSchema`
-  (non-objects wrapped as `{"result": ...}`, as FastMCP does).
+- **the return type is the result.** any serializable value is
+  `structuredContent` with a derived `outputSchema` (non-objects wrapped as
+  `{"result": ...}`, as FastMCP does) and text content beside it: a string
+  as itself, anything else as JSON.
   `schema.CallToolResult` and `schema.Outcome(...)` (multi round-trip) pass
   through untouched.
 - **errors are results.** `return ctx.fail("no space for {s}", .{key})`
