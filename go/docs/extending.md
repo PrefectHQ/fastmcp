@@ -242,6 +242,9 @@ lists the tools of each provider before the one that serves the call, once
 per call, as Python FastMCP's `get_tool` does; a provider that lists over
 the network makes that round trip for each call.
 
+`fastmcp.NewProxyProvider` is a provider of another MCP server's
+components; [Proxy](proxy.md) describes it.
+
 `AddProvider` takes the same options as `Mount`, below:
 `WithNamespace` and `WithToolNames`. `fastmcp.Namespace(prefix).Provider`
 wraps a provider in a namespace without adding it:

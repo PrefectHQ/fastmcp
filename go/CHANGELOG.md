@@ -34,7 +34,26 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   gets too. The check compares the headers with the arguments the client
   sent, whatever middleware does with the call, and the `x-mcp-header`
   keyword binds a header only when spelled exactly, as go-sdk reads it.
-
+- `NewProxy` and `NewProxyProvider`, Python FastMCP's `create_proxy` and
+  `ProxyProvider`: a server or provider that serves another MCP server's
+  tools, resources, templates, and prompts. `ProxyURL` connects once per
+  request and forwards the caller's headers, with `Authorization` only
+  when the proxy verified no token (`WithBackendHeader`,
+  `WithBackendHTTPClient`, `WithoutForwardedHeaders`), and accepts
+  messages of up to 1 MiB. `ProxyCommand` shares one stdio process that
+  gets only the environment variables Python's MCP SDK passes
+  (`WithCommandEnv`, `WithCommandDir`), is killed when it does not start
+  in time (`WithCommandStartTimeout`), when the server shuts down while
+  it starts, or when it outlives the shutdown's deadline, and restarts
+  with a growing delay, during which requests fail at once.
+  `ProxyTransport` takes any transport. Progress is matched by token; logs, list changes, and
+  requests for input pass through, with the backend's `requestState`
+  sealed by the front server for the caller; lookups use the backend's
+  lists, of at most 250 pages, for `WithProxyCacheTTL` (5 minutes);
+  errors follow Python FastMCP's server; discovery waits at most 5 seconds
+  for the backend's instructions; and `WithProxySkills` serves the
+  backend's skills, at most 1,000 and 64 MiB, reading again only those
+  that changed.
 - `Server.Manifest`, the JSON that Python FastMCP's `fastmcp inspect
   --format fastmcp` prints for a server: its identity and every tool,
   prompt, resource, and template, with tags, icons, annotations, and

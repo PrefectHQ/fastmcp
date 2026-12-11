@@ -24,6 +24,7 @@ Servers:
 - [Middleware](middleware.md)
 - [Telemetry](telemetry.md)
 - [Extending](extending.md)
+- [Proxy](proxy.md)
 - [Events](events.md)
 - [Storage](storage.md)
 
