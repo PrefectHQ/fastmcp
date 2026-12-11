@@ -15,9 +15,10 @@ use rmcp::{
         GetTaskParams, GetTaskResult, ListPromptsResult, ListResourceTemplatesResult,
         ListResourcesResult, ListSkillsResult, ListToolsResult, PaginatedRequestParams,
         ProtocolVersion, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult,
-        ReadResourceRequestParams, ReadResourceResponse, ServerConfig, UpdateTaskParams,
+        ReadResourceRequestParams, ReadResourceResponse, ServerConfig, SubscriptionFilter,
+        UpdateTaskParams,
     },
-    service::RequestContext,
+    service::{RequestContext, SubscriptionContext},
 };
 use serde_json::Value;
 
@@ -37,6 +38,8 @@ const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[ProtocolVersion::V_2026_07_28];
 #[derive(Clone, Debug)]
 pub(crate) struct Handler {
     frozen: Frozen,
+    /// The `subscriptions/listen` streams accepted by this handler.
+    pending: crate::subscriptions::Pending,
     /// Held while this handler, or a request task that shares it, is
     /// alive, so that `serve_http` can wait for handlers to finish.
     #[cfg(feature = "http-server")]
@@ -47,6 +50,7 @@ impl Handler {
     pub(crate) fn new(frozen: Frozen) -> Self {
         Self {
             frozen,
+            pending: crate::subscriptions::Pending::default(),
             #[cfg(feature = "http-server")]
             _in_flight: None,
         }
@@ -80,6 +84,17 @@ impl ServerHandler for Handler {
     /// annotations.  Without it rmcp skips that validation.
     fn get_tool(&self, name: &str) -> Option<protocol::Tool> {
         self.frozen.server.read().tools.definition(name)
+    }
+
+    fn accepted_subscription_filter(
+        &self,
+        requested: &SubscriptionFilter,
+    ) -> Option<SubscriptionFilter> {
+        Some(self.pending.accept(&self.frozen.server, requested))
+    }
+
+    async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
+        self.frozen.listen(&self.pending, context).await
     }
 
     async fn list_tools(

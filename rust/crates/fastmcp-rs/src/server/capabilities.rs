@@ -35,10 +35,19 @@ pub(crate) fn server_config(
     extensions: Vec<(String, JsonObject)>,
 ) -> ServerConfig {
     let mut capabilities = ServerCapabilities::default();
-    capabilities.tools = (!components.tools.is_empty()).then(ToolsCapability::default);
-    capabilities.resources = (!components.resources.is_empty() || !components.skills.is_empty())
-        .then(ResourcesCapability::default);
-    capabilities.prompts = (!components.prompts.is_empty()).then(PromptsCapability::default);
+    // Components can come and go while the server serves, and every list
+    // change reaches a `subscriptions/listen` stream, so the three lists
+    // are always advertised, with the notifications they can send.
+    let mut tools = ToolsCapability::default();
+    tools.list_changed = Some(true);
+    capabilities.tools = Some(tools);
+    let mut resources = ResourcesCapability::default();
+    resources.list_changed = Some(true);
+    resources.subscribe = Some(true);
+    capabilities.resources = Some(resources);
+    let mut prompts = PromptsCapability::default();
+    prompts.list_changed = Some(true);
+    capabilities.prompts = Some(prompts);
     // Any handler can send `notifications/message` through its `Context`,
     // and the spec requires a server that does to declare `logging`.
     capabilities.logging = Some(JsonObject::new());

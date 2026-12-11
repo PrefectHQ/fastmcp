@@ -174,6 +174,24 @@ the `client-auth` feature.
   Every list is sorted by key, and its cursor names the last key of the
   page before, so a client paging while the server changes repeats
   nothing.
+- Dynamic components and change notifications.  `ServerHandle` gains
+  `remove_tool`, `remove_resource`, and `remove_prompt`, which return
+  whether a component was removed and announce the change only then, and
+  `notify_tools_changed`, `notify_prompts_changed`,
+  `notify_resources_changed`, and `notify_resource_updated(uri)`.  The
+  server answers `subscriptions/listen` over the change bus, so every add,
+  remove, and notify reaches the streams that asked for it with
+  `notifications/*/list_changed` and `notifications/resources/updated`, and
+  the server advertises `listChanged` for tools, resources, and prompts and
+  `subscribe` for resources.  A server now advertises the `tools`,
+  `resources`, and `prompts` capabilities even when a list is empty,
+  because components can arrive later.  Removing a resource at a skill
+  file's URI removes nothing and leaves the skill served.  The conformance
+  An embedded `HttpService` ends its listen streams when the application
+  calls `HttpService::shutdown()` from its graceful-shutdown future.  The
+  conformance server's two trigger tools make the five `server-stateless` listen
+  checks pass, and `scripts/conformance.sh` fails when any of them is
+  skipped.
 - Server extensions (`fastmcp::extension`), the port of Python FastMCP's
   `ServerExtension`: `FastMCP::extension` registers a `ServerExtension`
   that advertises settings under `capabilities.extensions`, serves request

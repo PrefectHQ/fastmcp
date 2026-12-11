@@ -25,6 +25,9 @@ builder returns `Self`; `extension` is refused outright.
 | `FastMCP::handle() -> ServerHandle` | The shared registry. |
 | `ServerHandle::name()` | The server's name. |
 | `ServerHandle::add_tool`, `add_resource`, `add_prompt` | Add a component, with the checks serving runs; each returns `Result<(), Error>`. |
+| `ServerHandle::remove_tool`, `remove_resource`, `remove_prompt` | Remove a component; each returns whether there was one, and announces the change only then. |
+| `ServerHandle::notify_tools_changed`, `notify_prompts_changed`, `notify_resources_changed` | Announce a list change that the registry did not make. |
+| `ServerHandle::notify_resource_updated(uri)` | Announce that a resource's contents changed. |
 | `ServerHandle::subscribe() -> Changes` | A receiver of list changes. |
 | `ServerHandle::call_tool(params, ctx)` | Runs a tool the way `tools/call` ends, with no middleware or interceptor. |
 
@@ -43,10 +46,10 @@ settings, and a cached value whose generation is not current is never
 used.  The request-state codec is cached the same way, so live and
 detached contexts seal with the key the options name now.
 
-The `listChanged` and `subscribe` capability flags stay off.  Turning them
-on before `subscriptions/listen` and `resources/subscribe` exist fails
-three checks of the conformance scenario `server-stateless`; the
-workstream that adds listen sets them.
+The server always advertises `tools`, `resources`, and `prompts`, with
+`listChanged` on each and `subscribe` on resources, because components can
+arrive after the first `server/discover` and the change bus feeds every
+`subscriptions/listen` stream.  See [Subscriptions](#subscriptions).
 
 ## Change bus
 
@@ -55,6 +58,37 @@ workstream that adds listen sets them.
 bus is a `tokio::sync::broadcast` channel with room for 64 changes; a
 receiver that falls further behind gets `Changed::ALL`, which means every
 list may have changed.  A change to options alone publishes nothing.
+
+## Subscriptions
+
+`subscriptions/listen` is the only way a 2026-07-28 client hears a change;
+`resources/subscribe` is legacy and rmcp answers it with method not found.
+rmcp parses the request, reduces the client's filter to the capabilities
+the server advertises, sends the acknowledgment, tags each notification
+with the subscription ID, and rejects one the filter leaves out.  The code
+is in `subscriptions/`.
+
+`accepted_subscription_filter` accepts the request and, at that moment,
+subscribes a receiver to the change bus and one to the bus of
+`notify_resource_updated` URIs, and queues them on the `Handler` with the
+filter.  `listen` takes them back.  rmcp makes one handler for each
+stateless request, so over HTTP the queue holds only that request's stream:
+streams of other clients cannot take it, and an acknowledgment that fails
+leaves nothing behind.  Over stdio one handler serves the connection, and
+its queue holds that connection's accepted streams.  The receivers are made
+before the acknowledgment so that a change made the moment the client reads
+it is not lost.  The stream sends the notifications of each change to its
+sink and ignores the ones its filter leaves out.  A receiver that lagged is
+told every list changed, or that every URI it watches changed.  The stream
+ends when the client cancels, or when the shutdown token is cancelled,
+which ends it with rmcp's graceful result; a failed send ends it with an
+error instead.  `serve_http` cancels the token when it shuts down, and an
+embedded `HttpService` cancels it in `HttpService::shutdown()`, which the
+application calls from its graceful-shutdown future.
+
+Anything that changes a list, such as the provider and mount work to come,
+publishes through `ServerHandle::update` or `notify_*` and reaches the
+streams with no further code.
 
 ## Dispatch
 

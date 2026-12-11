@@ -110,6 +110,8 @@ pub(crate) struct Shared {
     /// first time a request asks after a change.
     codec: Cached<Codec>,
     changes: ChangeBus,
+    /// The resource URIs that `notify_resource_updated` announced.
+    pub(crate) updates: crate::subscriptions::Updates,
     pub(crate) lifespan: Lifespan,
     /// Set the first time the server is served or its lifespan starts.
     /// From then on a builder checks a change before it makes it, and the
@@ -142,6 +144,7 @@ impl ServerHandle {
                 info: Cached::default(),
                 codec: Cached::default(),
                 changes: ChangeBus::default(),
+                updates: crate::subscriptions::Updates::default(),
                 lifespan: Lifespan::default(),
                 serving: AtomicBool::new(false),
                 random_keys: (rand::random::<[u8; 32]>().to_vec(), Vec::new()),
@@ -248,6 +251,32 @@ impl ServerHandle {
         };
         self.shared.changes.publish(changed);
         result
+    }
+
+    /// Changes the components when `change` returns the lists that changed,
+    /// and tells subscribers.  A `change` that returns `None` changed
+    /// nothing, so the generation stays and no one is told.
+    pub(crate) fn update_when(
+        &self,
+        change: impl FnOnce(&mut Components) -> Option<Changed>,
+    ) -> Option<Changed> {
+        let changed = {
+            let mut components = self.write();
+            let changed = change(&mut components);
+            components.generation += u64::from(changed.is_some());
+            changed
+        };
+        if let Some(changed) = changed {
+            self.shared.changes.publish(changed);
+        }
+        changed
+    }
+
+    /// Tells subscribers that `changed` lists changed, though no component
+    /// did.  The capabilities do not depend on it, so they are not computed
+    /// again.
+    pub(crate) fn announce(&self, changed: Changed) {
+        self.shared.changes.publish(changed);
     }
 
     /// What the server tells clients about itself, computed from the

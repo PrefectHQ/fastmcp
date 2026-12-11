@@ -95,6 +95,13 @@ impl Changes {
             Err(RecvError::Closed) => None,
         }
     }
+
+    /// The next change if one is waiting, for tests that check that
+    /// nothing more was announced.
+    #[cfg(test)]
+    pub(crate) fn try_recv(&mut self) -> Option<Changed> {
+        self.receiver.try_recv().ok()
+    }
 }
 
 #[cfg(test)]

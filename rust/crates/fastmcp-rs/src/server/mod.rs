@@ -5,6 +5,7 @@ mod capabilities;
 pub(crate) mod changes;
 pub(crate) mod dispatch;
 pub(crate) mod handle;
+mod handle_changes;
 pub(crate) mod handler;
 pub(crate) mod identity;
 pub(crate) mod lifespan;

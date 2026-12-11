@@ -884,3 +884,33 @@ async fn an_embedded_service_warns_once_when_its_extensions_never_started(
     let warned = messages.iter().filter(|m| *m == NOT_STARTED_WARNING);
     assert_eq!(warned.count(), warnings, "{messages:?}");
 }
+
+#[tokio::test]
+async fn shutting_down_an_embedded_service_ends_its_listen_streams() {
+    let service = server().http_service().unwrap();
+    let app = Router::new().route_service("/mcp", service.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let served = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<LocalAddress>(),
+        )
+        .with_graceful_shutdown(async move {
+            drop(stopped.await);
+            service.shutdown();
+        })
+        .await
+    });
+    let client = Client::builder()
+        .on_tool_list_changed(|| {})
+        .connect(format!("http://{address}/mcp"))
+        .await
+        .unwrap();
+
+    stop.send(()).unwrap();
+
+    served.await.unwrap().unwrap();
+    drop(client);
+}

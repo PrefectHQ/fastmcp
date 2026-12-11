@@ -26,8 +26,12 @@ impl Registry {
         self.resources.push(resource);
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.resources.is_empty()
+    /// Removes the resource or template registered at `uri`, and says
+    /// whether there was one.
+    pub(crate) fn remove(&mut self, uri: &str) -> bool {
+        let before = self.resources.len();
+        self.resources.retain(|resource| resource.uri != uri);
+        self.resources.len() != before
     }
 
     pub(crate) fn list(&self) -> Vec<protocol::Resource> {
