@@ -313,6 +313,8 @@ class OpenAPITool(Tool):
             )
 
             _forward_client_headers(request, self._forward_client_headers)
+        except ValidationError:
+            raise
         except Exception as e:
             raise ValueError(
                 f"Error building request for {self._route.method.upper()} "
