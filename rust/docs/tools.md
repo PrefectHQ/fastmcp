@@ -604,6 +604,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## Timeouts
+
+`Tool::timeout(duration)` ends a call of that tool that runs longer: the
+handler's future is dropped at the deadline, so an async handler stops at
+its next `.await`, and the client receives a tool error, "Tool 'name'
+execution timed out after 5.0s". `ToolTimeoutMiddleware` sets a default for
+every tool; see [Built-in middleware](builtin-middleware.md).
+
+A `#[tool(blocking)]` function is not stopped: it keeps running on its
+thread after the client has the answer. At the deadline `ctx.is_cancelled()`
+becomes true, so a blocking function that takes the `Context` and checks it
+between steps can stop itself. A retry never starts another attempt while
+blocking work from an earlier one is still running.
+
 ## Tools without macros
 
 `Tool::new` builds a tool from a name and a closure, without the `macros`

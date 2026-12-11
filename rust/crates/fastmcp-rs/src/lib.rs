@@ -71,6 +71,7 @@
 //! | `http-server` | yes | `FastMCP::run`, `FastMCP::run_http`, `FastMCP::serve_http`, `FastMCP::http_service`, `FastMCP::auth`, the `auth` module, `Context::http_headers`, and `Context::all_http_headers` |
 //! | `http-client` | no | URL targets for the client, over reqwest with rustls |
 //! | `testing` | no | `store::testing`, the checks every key-value store passes |
+//! | `rate-limit` | no | `RateLimitingMiddleware` and `SlidingWindowRateLimitingMiddleware` |
 //!
 //! # Protocol
 //!
@@ -197,7 +198,9 @@ pub mod __private {
     pub async fn spawn_blocking<T: Send + 'static>(
         f: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, ToolError> {
-        tokio::task::spawn_blocking(f).await.map_err(resume_panic)
+        tokio::task::spawn_blocking(crate::tools::attempts::counted(f))
+            .await
+            .map_err(resume_panic)
     }
 
     fn resume_panic(error: tokio::task::JoinError) -> ToolError {

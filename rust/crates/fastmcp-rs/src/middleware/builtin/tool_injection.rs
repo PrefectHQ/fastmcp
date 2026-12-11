@@ -1,0 +1,191 @@
+//! [`ToolInjectionMiddleware`].
+
+use std::sync::Arc;
+
+use crate::{
+    Context,
+    middleware::{Middleware, Next, RequestError},
+    protocol::{self, CallToolRequestParams, CallToolResponse},
+    tools::Tool,
+};
+
+/// What an [`InjectedTool`]'s guard says about a caller.
+#[derive(Debug)]
+pub enum Access {
+    /// The caller sees the tool and may call it.
+    Allowed,
+    /// The caller does not see the tool and cannot call it.  The server
+    /// answers as if the middleware did not provide it, so a registered tool
+    /// of the same name stays.
+    Hidden,
+    /// The caller sees that the name is taken but may not call it: the tool
+    /// is not listed, the registered tool of the same name is not listed
+    /// either, and a call fails with this error.  A refused injected tool
+    /// shadows the registered one, so a caller cannot reach the registered
+    /// tool by being refused the injected one.
+    Refused(RequestError),
+}
+
+type Guard = Arc<dyn Fn(&Context) -> Access + Send + Sync>;
+
+/// A [`Tool`] that [`ToolInjectionMiddleware`] lists and calls, with an
+/// optional guard that decides who may use it.
+#[derive(Clone)]
+pub struct InjectedTool {
+    tool: Tool,
+    guard: Option<Guard>,
+}
+
+impl std::fmt::Debug for InjectedTool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InjectedTool")
+            .field("tool", &self.tool.name())
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<Tool> for InjectedTool {
+    fn from(tool: Tool) -> Self {
+        Self { tool, guard: None }
+    }
+}
+
+impl InjectedTool {
+    /// Decides, for each request, whether the caller may see and call the
+    /// tool.  Without a guard every caller may.
+    #[must_use]
+    pub fn guard(mut self, guard: impl Fn(&Context) -> Access + Send + Sync + 'static) -> Self {
+        self.guard = Some(Arc::new(guard));
+        self
+    }
+
+    fn access(&self, ctx: &Context) -> Access {
+        self.guard
+            .as_ref()
+            .map_or(Access::Allowed, |guard| guard(ctx))
+    }
+}
+
+/// Lists tools that no component of the server provides, and calls them
+/// when a client asks.  It is Python `FastMCP`'s `ToolInjectionMiddleware`.
+///
+/// An injected tool takes a registered tool's place in the list when they
+/// share a name, and answers calls to that name, unless its guard hides it
+/// from the caller.  When several injecting middleware provide a name, the
+/// one added first wins.  When two tools given to one middleware share a
+/// name, the last wins.
+///
+/// The call goes down the chain as any `tools/call` does, and the server
+/// runs the injected tool where it would run a registered one.  So the
+/// middleware added after this one, and the server's extensions, see the
+/// call and its errors, and a timeout or rate limit applies to it.
+/// Middleware added before this one sees the call too, but
+/// [`ServerHandle::get_tool`](crate::ServerHandle::get_tool) reads only
+/// registered tools and finds nothing for an injected name; a check that
+/// looks a tool up there belongs after this middleware, or in the tool's
+/// [guard](InjectedTool::guard).  [`tool`](Self::tool) finds injected tools.
+///
+/// An injected tool cannot run as a background task, because the task runs
+/// in a context that has no injected tool, and
+/// [`RetryMiddleware`](super::RetryMiddleware) does not retry its calls by
+/// default, since it finds no annotations to read.
+#[derive(Clone, Debug)]
+pub struct ToolInjectionMiddleware {
+    tools: Vec<InjectedTool>,
+}
+
+impl ToolInjectionMiddleware {
+    /// A middleware that injects `tools`.
+    pub fn new<T: Into<InjectedTool>>(tools: impl IntoIterator<Item = T>) -> Self {
+        let mut injected: Vec<InjectedTool> = Vec::new();
+        for tool in tools.into_iter().map(Into::into) {
+            match injected
+                .iter_mut()
+                .find(|known| known.tool.name() == tool.tool.name())
+            {
+                Some(known) => *known = tool,
+                None => injected.push(tool),
+            }
+        }
+        Self { tools: injected }
+    }
+
+    /// The definitions of the injected tools, one for each name, in the
+    /// order the names were first given.
+    pub fn tools(&self) -> Vec<protocol::Tool> {
+        self.tools
+            .iter()
+            .map(|injected| injected.tool.definition().clone())
+            .collect()
+    }
+
+    /// The definition of the injected tool with this name.
+    pub fn tool(&self, name: &str) -> Option<protocol::Tool> {
+        self.find(name)
+            .map(|injected| injected.tool.definition().clone())
+    }
+
+    fn find(&self, name: &str) -> Option<&InjectedTool> {
+        self.tools
+            .iter()
+            .find(|injected| injected.tool.name() == name)
+    }
+}
+
+impl Middleware for ToolInjectionMiddleware {
+    async fn on_list_tools(
+        &self,
+        ctx: Context,
+        next: Next<(), Vec<protocol::Tool>>,
+    ) -> Result<Vec<protocol::Tool>, RequestError> {
+        let mut listed = next.run((), ctx.clone()).await?;
+        let mut added = Vec::new();
+        for injected in &self.tools {
+            let allowed = match injected.access(&ctx) {
+                Access::Hidden => continue,
+                Access::Allowed => true,
+                Access::Refused(_) => false,
+            };
+            let name = injected.tool.name();
+            listed.retain(|tool| tool.name != name);
+            if allowed {
+                added.push(injected.tool.definition().clone());
+            }
+        }
+        listed.extend(added);
+        Ok(listed)
+    }
+
+    async fn on_call_tool(
+        &self,
+        params: CallToolRequestParams,
+        ctx: Context,
+        next: Next<CallToolRequestParams, CallToolResponse>,
+    ) -> Result<CallToolResponse, RequestError> {
+        let Some(injected) = self.find(&params.name) else {
+            return next.run(params, ctx).await;
+        };
+        match injected.access(&ctx) {
+            Access::Hidden => return next.run(params, ctx).await,
+            Access::Refused(error) => return Err(error),
+            Access::Allowed => {}
+        }
+        // An outer injecting middleware that allowed the name has already
+        // set the tool, and it wins.
+        if ctx
+            .get::<InjectedCall>()
+            .is_none_or(|set| set.0.name() != params.name)
+        {
+            ctx.insert(InjectedCall(injected.tool.clone()));
+        }
+        next.run(params, ctx).await
+    }
+}
+
+/// The injected tool that answers the current `tools/call`, which
+/// [`ServerHandle::call_tool`](crate::ServerHandle::call_tool) runs in place
+/// of a registered tool of the same name.  It is stored in the request's
+/// values, so middleware added after the injecting one, and the server's
+/// extensions, handle the call as they handle any other.
+#[derive(Clone)]
+pub(crate) struct InjectedCall(pub(crate) Tool);

@@ -166,10 +166,7 @@ client would have received, masked and logged the same way.
   resource authorization rule overrides; it runs before
   `on_read_resource`.  A list hook can filter on a definition's tags.
   Python's server-level `_check_resource_access` has no public port yet.
-- Built-in middleware (17): logging, timing, rate limiting, error
-  handling, and retry need only the public API above.
-  `tests/errors.rs` has a retry and an error-mapping middleware written
-  against it.
+- Built-in middleware (17): see "Built-in middleware" below.
 - Completion (8): `completion/complete` runs `on_complete` and today
   answers -32601 at its terminal function in `completion/serve.rs`.
 - Tasks (24): see Task results.
@@ -195,3 +192,53 @@ client would have received, masked and logged the same way.
 - `server/discover` runs through `dispatch`, so it gets a span and the
   server's identity in `_meta`, and `on_discover` can change its result.
   `Context::kind()` reports `RequestKind::Custom` for it.
+
+## Built-in middleware
+
+`middleware/builtin/` holds the ports of Python's built-ins, one file per
+middleware, all written against the public hooks.  They are re-exported
+from `fastmcp::middleware`.
+
+- Logging, timing, rate limiting, error handling, and retry use the generic
+  hooks, which can pass on, refuse, observe, and run a request again.
+  Response limiting, tool injection, usage, and dereferencing need a
+  typed hook, because they read or change a result.
+- Retry runs `next.run(message.clone())` again.  It reads the error's
+  `cause()` chain, so a handler's `io::Error` is found under whatever wraps
+  it.  The wait races `ctx.cancelled()`.
+- Text of an error: `Context::mask_error_details` is crate-private, so
+  only the built-ins apply the masking rule (`builtin::visible_text`): a
+  message or a protocol error is shown, and an unexpected error is hidden
+  when the server masks, unless the middleware has `error_details(true)`.
+  A notification has no `Context`, and its errors are hidden by default.
+- A tool timeout (`Tool::timeout`, `ToolTimeoutMiddleware`) shares
+  `builtin::within` and `timed_out_message`.  Dropping the handler's future
+  at the deadline cancels an async handler at its next `.await`.  It does
+  not stop a `#[tool(blocking)]` function: dropping a `JoinHandle` leaves
+  the closure running on the blocking pool, and so it does for any
+  closure run through `tokio::task::spawn_blocking`.  What does happen at
+  the deadline is that the call's `Context` (a `with_limit` copy that the
+  timeout owns) becomes cancelled, so `ctx.is_cancelled()` and
+  `ctx.cancelled()` are true, and a function that checks them stops
+  itself.  `tools::attempts` counts the blocking closures that
+  `__private::spawn_blocking` starts for each attempt, in a task-local, and
+  registers the count in the request's values, so `RetryMiddleware` refuses
+  to start another attempt while an earlier one's count is above zero.  A
+  closure run with `tokio::task::spawn_blocking` directly is not counted.
+  The answer is a tool error, not Python's JSON-RPC -32000, so it is a
+  message and `is_transient` never matches it.
+- Tool injection sets the injected tool in the request's values
+  (`InjectedCall`) and calls `next`; `ServerHandle::call_tool`, the end of
+  the chain, runs it in place of a registered tool of that name.  So the
+  middleware after the injecting one, and the extensions, handle the call.
+  That matches Python, where the server's own lookup finds injected tools.
+  `ServerHandle::get_tool` has no request to read, so it does not find
+  them; workstream 15's auth middleware must resolve a tool through
+  `Context` when it runs before the injecting middleware.  The guard
+  (`Access`) is a stand-in for the auth checks of workstream 15, which
+  should replace it with `AuthCheck`.
+- Rate limiting: the token bucket is `governor`'s keyed GCRA limiter, with
+  `retain_recent` every 256 requests; the sliding window is a
+  `VecDeque` of `tokio::time::Instant` per client, swept at the same
+  rate.  Tests move time with `FakeRelativeClock` and with tokio's paused
+  clock.

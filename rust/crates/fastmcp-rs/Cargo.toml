@@ -43,6 +43,9 @@ testing = []
 # flow or one that expires.
 client-auth = ["http-client", "rmcp/auth", "dep:reqwest"]
 
+# RateLimitingMiddleware and SlidingWindowRateLimitingMiddleware.
+rate-limit = ["dep:governor"]
+
 [dependencies]
 fastmcp-rs-macros = { workspace = true, optional = true }
 rmcp = { workspace = true, features = [
@@ -62,6 +65,7 @@ thiserror.workspace = true
 futures.workspace = true
 tracing.workspace = true
 sha2.workspace = true
+hmac.workspace = true
 url.workspace = true
 base64.workspace = true
 yaml_serde.workspace = true
@@ -76,6 +80,7 @@ axum = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
+governor = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The store crates depend on this one; they are here for the examples in
@@ -84,6 +89,8 @@ fastmcp-rs-store-encrypted = { path = "../fastmcp-rs-store-encrypted" }
 fastmcp-rs-store-file = { path = "../fastmcp-rs-store-file" }
 fastmcp-rs-store-redis = { path = "../fastmcp-rs-store-redis" }
 rstest.workspace = true
+# start_paused tests of retry delays and rate limits.
+tokio = { workspace = true, features = ["test-util"] }
 insta.workspace = true
 tower.workspace = true
 tempfile.workspace = true

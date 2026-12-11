@@ -7,7 +7,7 @@ use crate::{
     context::Incoming,
     elicitation::drive,
     extension::ToolCallNext,
-    middleware::RequestError,
+    middleware::{InjectedCall, RequestError},
     protocol::{CallToolRequestParams, CallToolResponse, ListToolsResult, PaginatedRequestParams},
     server::{
         Options,
@@ -90,14 +90,20 @@ impl ServerHandle {
         params: CallToolRequestParams,
         ctx: Context,
     ) -> Result<CallToolResponse, RequestError> {
-        let tool = self.read().tools.get(&params.name).cloned();
+        let injected = ctx
+            .get::<InjectedCall>()
+            .filter(|call| call.0.name() == params.name);
+        let tool = match injected {
+            Some(call) => Some(call.0),
+            None => self.read().tools.get(&params.name).cloned(),
+        };
         let tool = tool.ok_or_else(|| unknown(&params.name))?;
         let arguments = params.arguments.unwrap_or_default();
         let request = Incoming::method(Cow::Borrowed("tools/call"))
             .on(&params.name, Some(&arguments))
             .answering(params.input_responses, params.request_state);
         let ctx = ctx.for_call(request);
-        drive(&ctx, |ctx| tool.call(ctx, arguments.clone())).await
+        drive(&ctx, |ctx| tool.call(&ctx, arguments.clone())).await
     }
 }
 

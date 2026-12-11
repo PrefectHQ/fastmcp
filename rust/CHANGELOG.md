@@ -13,13 +13,31 @@ and serves and speaks only MCP 2026-07-28, statelessly;
 [docs/protocol.md](docs/protocol.md) describes what older clients and
 servers see.  The minimum supported Rust version is 1.99.  Its direct
 dependencies are rmcp, tokio, tokio-util, schemars, serde, serde_json,
-thiserror, futures, tracing, sha2, base64, yaml_serde, regex, and rand,
+thiserror, futures, tracing, sha2, hmac, base64, yaml_serde, regex, and rand,
 with axum, http, http-body-util, bytes, and tower-service for the
-`http-server` feature, http for the `http-client` feature, and reqwest for
-the `client-auth` feature.
+`http-server` feature, http for the `http-client` feature, reqwest for
+the `client-auth` feature, and governor for the `rate-limit` feature.
 
 ### Added
 
+- Python FastMCP's built-in middleware, in `fastmcp::middleware`:
+  `LoggingMiddleware` and `StructuredLoggingMiddleware`, `TimingMiddleware`
+  and `DetailedTimingMiddleware`, `ErrorHandlingMiddleware`,
+  `RetryMiddleware`, `ResponseLimitingMiddleware`, `ToolTimeoutMiddleware`,
+  `ToolInjectionMiddleware`, `UsageMiddleware` with its `UsageRecorder`, and
+  `DereferenceRefsMiddleware`, which is opt-in because `schemars` already
+  inlines the schemas this crate builds.  With the new `rate-limit`
+  feature, which adds `governor`, `RateLimitingMiddleware` and
+  `SlidingWindowRateLimitingMiddleware`.  The built-ins write an error's
+  text as far as the server's `mask_error_details` lets the client see it.
+  A tool timeout is a tool error, and `RetryMiddleware` does not retry it
+  by default.  `Tool::timeout` gives one tool a deadline; it cancels an
+  async handler, and for a `blocking` tool it makes `ctx.is_cancelled()`
+  true while the function keeps running, and no retry starts while it does.
+  Unlike Python, `RetryMiddleware` retries a tool call by default only when
+  the tool is `idempotent` or `read_only`.  An injected tool runs at the end
+  of the chain, so middleware after `ToolInjectionMiddleware` handles it.  See
+  [docs/builtin-middleware.md](docs/builtin-middleware.md).
 - `FastMCP`, a server with a name, instructions, and a version, shared
   `State<T>` values that handlers take as parameters, error masking with
   `mask_error_details`, list pagination with `list_page_size`, cache hints
