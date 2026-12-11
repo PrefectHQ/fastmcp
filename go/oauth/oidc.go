@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -266,12 +267,18 @@ func matchesIssuerURL(candidate, fetched []string) bool {
 		return false
 	}
 	for i, segment := range candidate {
-		templated := i > 2 && len(segment) > 2 && segment[0] == '{' && segment[len(segment)-1] == '}'
+		templated := i > 2 && isTemplateSegment(segment)
 		if segment != fetched[i] && (!templated || fetched[i] == "") {
 			return false
 		}
 	}
 	return true
+}
+
+// isTemplateSegment reports whether a path segment is a template in
+// braces, such as {tenantid}.
+func isTemplateSegment(segment string) bool {
+	return len(segment) > 2 && segment[0] == '{' && segment[len(segment)-1] == '}'
 }
 
 // fetchDiscovery GETs the document.
@@ -433,7 +440,22 @@ func newOIDCVerifier(config *OIDCConfiguration, opts OIDCProxyOptions) (TokenVer
 	if config.Issuer == "" {
 		return nil, errors.New("oauth: the OIDC configuration names no issuer to verify tokens against")
 	}
+	// A multi-tenant issuer, such as Azure's
+	// https://login.microsoftonline.com/{tenantid}/v2.0, stands for every
+	// tenant's issuer, and no token names the template itself, so the
+	// default verifier would refuse every token. Accepting any tenant
+	// would let any tenant's users in, so the operator names the tenants.
+	if templatedIssuer(config.Issuer) {
+		return nil, fmt.Errorf("oauth: the OIDC configuration's issuer %q stands for many tenants; set NewTokenVerifier, or Proxy.TokenVerifier, to a verifier that names the issuers of the tenants to accept", config.Issuer)
+	}
 	return auth.NewJWTVerifier(jwtOpts)
+}
+
+// templatedIssuer reports whether a path segment of issuer is a template
+// in braces, which the issuer check lets stand for any one segment.
+func templatedIssuer(issuer string) bool {
+	segments := strings.Split(issuer, "/")
+	return slices.ContainsFunc(segments[min(3, len(segments)):], isTemplateSegment)
 }
 
 // withAudience returns params with audience set, unless params sets it.

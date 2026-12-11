@@ -223,6 +223,9 @@ writes a Go type, wrapping a slice or other non-object as `{"items": ...}`.
 A time to live must be positive; pass `store.NoExpiry` for a value that
 stays until deleted. `Delete` reports whether this call removed a value
 that had not expired, so use it, not `Get`, to consume a single-use value.
+`PutIfAbsent` stores only when no live value is there and reports
+whether it did, so use it, not `Get` then `Put`, to claim a key once.
+A `store.Store` you write yourself needs it too.
 The formats match Python FastMCP's, so either can read the other's store.
 Read `docs/storage.md`.
 
@@ -358,8 +361,12 @@ another origin needs `fastmcp.AllowedOrigins` for the token and
 registration endpoints. For a provider without dynamic registration,
 such as GitHub or Google, `oauth.NewProxy(oauth.ProxyOptions{...})` is
 Python's `OAuthProxy` and `oauth.NewOIDCProxy` its `OIDCProxy`; both
-need a `Store`, `Consent` must be `ConsentExternal` or
-`ConsentDisabled`, since there is no consent page yet, and
-`AllowedClientRedirectURIs` is required, such as
-`[]string{"http://localhost:*"}`, so a client cannot send a user's code
-anywhere. Read `docs/oauth.md`.
+need a `Store`. The proxy shows its own consent page by default
+(`Consent` left at `ConsentRequired`), which a production proxy needs: it
+shows the user where a client's code goes and binds the flow to the
+browser that approved. `AllowedClientRedirectURIs`, such as
+`[]string{"http://localhost:*"}`, narrows the redirect URIs further, and
+is required with `ConsentExternal` or `ConsentDisabled`. A multi-tenant
+OIDC issuer needs `NewTokenVerifier` naming the accepted tenants'
+issuers. `ProxyOptions.IdentityAssertion` accepts SEP-990 ID-JAGs. Read
+`docs/oauth.md`.

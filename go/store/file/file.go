@@ -161,6 +161,47 @@ func (s *Store) writeAtomic(name string, data []byte) error {
 	return err
 }
 
+// PutIfAbsent writes value to the file for collection and key unless an
+// entry that has not expired is there. It writes a temporary file and
+// hard-links it to the key's name, which fails when a file is there, so of
+// several callers at once only one links its file. A file whose entry has
+// expired is first taken away as Delete takes it, and the link tried
+// again.
+func (s *Store) PutIfAbsent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	p, err := s.path(collection, key)
+	if err != nil {
+		return false, err
+	}
+	e, err := store.NewEntry(value, ttl)
+	if err != nil {
+		return false, err
+	}
+	data, _ := json.Marshal(e) // An Entry from NewEntry always encodes.
+	if err := s.root.MkdirAll(path.Dir(p), 0o700); err != nil {
+		return false, fmt.Errorf("store/file: %w", err)
+	}
+	tmp := tempName(p)
+	if err := s.root.WriteFile(tmp, data, 0o600); err != nil {
+		return false, fmt.Errorf("store/file: %w", err)
+	}
+	defer func() { _ = s.root.Remove(tmp) }()
+	for {
+		err := s.root.Link(tmp, p)
+		if !errors.Is(err, fs.ErrExist) {
+			return err == nil, wrapError(err)
+		}
+		// Something is there. A live entry wins; an expired one is taken
+		// away, by one caller only, and the link tried again.
+		_, live, err := s.Get(ctx, collection, key)
+		if err == nil && !live {
+			_, err = s.Delete(ctx, collection, key)
+		}
+		if err != nil || live {
+			return false, err
+		}
+	}
+}
+
 // Delete removes the file for collection and key, and reports whether
 // this call removed an entry that had not expired. It first renames the
 // file to a name of its own, so of several callers deleting at once only

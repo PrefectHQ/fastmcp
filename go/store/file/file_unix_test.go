@@ -49,6 +49,9 @@ func TestPutFailsInACollectionItCannotWrite(t *testing.T) {
 	if err := s.Put(t.Context(), "c", "k", json.RawMessage(`{}`), store.NoExpiry); err == nil {
 		t.Error("Put wrote to a read-only directory")
 	}
+	if _, err := s.PutIfAbsent(t.Context(), "c", "k", json.RawMessage(`{}`), store.NoExpiry); err == nil {
+		t.Error("PutIfAbsent wrote to a read-only directory")
+	}
 }
 
 func TestDeleteFailsInACollectionItCannotWrite(t *testing.T) {

@@ -46,6 +46,9 @@ func (p *Proxy) ownTokenClaims(token, use string) (map[string]any, bool) {
 // token.
 func (b *proxyBackend) RevokeAccessToken(ctx context.Context, token *fastmcp.VerifiedToken) error {
 	p := b.p
+	if token.Claims["fastmcp_grant"] == idJAGGrant {
+		return p.revokeIdentityToken(ctx, token.Claims)
+	}
 	upstream, err := p.loadAccessToken(ctx, token.Token)
 	if err != nil {
 		// The upstream verifier could not tell; the token is retired all

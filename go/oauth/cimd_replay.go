@@ -24,9 +24,9 @@ const (
 // accepted twice. It is safe for concurrent use.
 //
 // With a store, the jtis are kept there, so servers that share the store
-// share them. A store has no atomic insert, so two servers that receive
-// the same assertion at the same moment can both accept it; one that
-// receives it later refuses it.
+// share them, and each is recorded with the store's PutIfAbsent, so of
+// several requests that present one assertion at once, on one server or
+// many, only one accepts it.
 //
 // Without a store, each client may have maxPerClient jtis remembered, so
 // one client cannot use up another's room; past that, its assertions are
@@ -95,17 +95,14 @@ func (c *replayCache) remember(ctx context.Context, clientID, jti string, until,
 // so a long jti does not make a long key.
 func (c *replayCache) rememberInStore(ctx context.Context, clientID, jti string, until, now float64) error {
 	key := hashed(clientID + "\x00" + jti)
-	_, seen, err := c.store.Get(ctx, key)
-	if err != nil {
-		return fmt.Errorf("oauth: checking an assertion's jti: %w", err)
-	}
-	if seen {
-		return refuseAssertion("Assertion replay detected: jti %s already used", jti)
-	}
 	// A TTL of zero would keep the jti forever, so it is at least a second.
 	ttl := max(time.Duration((until-now)*float64(time.Second)), time.Second)
-	if err := c.store.Put(ctx, key, until, ttl); err != nil {
+	recorded, err := c.store.PutIfAbsent(ctx, key, until, ttl)
+	if err != nil {
 		return fmt.Errorf("oauth: recording an assertion's jti: %w", err)
+	}
+	if !recorded {
+		return refuseAssertion("Assertion replay detected: jti %s already used", jti)
 	}
 	return nil
 }

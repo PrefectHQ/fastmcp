@@ -32,6 +32,9 @@ func (p *Proxy) loadAccessToken(ctx context.Context, token string) (*fastmcp.Ver
 	if err != nil {
 		return nil, nil //nolint:nilerr // A token that does not verify is not valid, which is not a failure.
 	}
+	if claims["fastmcp_grant"] == idJAGGrant {
+		return p.identityToken(ctx, token, claims)
+	}
 	jti, _ := claims["jti"].(string)
 	upstreamClaims, _ := claims["upstream_claims"].(map[string]any)
 	set, ok, err := p.grantOf(ctx, jti)
@@ -205,15 +208,21 @@ func (p *Proxy) transparentRefresh(ctx context.Context, set UpstreamTokenSet) (U
 	if err != nil {
 		return set, err
 	}
-	_, l := p.applyRefresh(&set, response, scopes)
+	_, l, hookErr := p.applyRefresh(&set, response, scopes)
 	claims, err := p.extractClaims(ctx, set.RawTokenData)
 	if err != nil {
 		p.logger.Debug("Upstream claim extraction failed after refresh", "error", err)
 		claims = nil
 	}
 	set.UpstreamClaims = nonNilClaims(claims)
+	// The refreshed tokens are stored before a hook's failure is
+	// reported, since the provider may have rotated its refresh token.
 	alive, err := p.storeRefreshed(ctx, set, l.storeTTL())
-	if err == nil && !alive {
+	switch {
+	case err != nil:
+	case hookErr != nil:
+		err = hookErr
+	case !alive:
 		err = &TokenError{Code: "invalid_grant", Description: "Grant was revoked"}
 	}
 	return set, err

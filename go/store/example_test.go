@@ -143,6 +143,15 @@ func ExampleMemory_Delete() {
 	// Output: true
 }
 
+// Of several requests that present the same assertion ID, one records it.
+func ExampleMemory_PutIfAbsent() {
+	m := store.NewMemory()
+	first, _ := m.PutIfAbsent(context.Background(), "jtis", "j1", json.RawMessage(`{}`), time.Minute)
+	second, _ := m.PutIfAbsent(context.Background(), "jtis", "j1", json.RawMessage(`{}`), time.Minute)
+	fmt.Println(first, second)
+	// Output: true false
+}
+
 // Client is a record that a Collection stores as JSON.
 type Client struct {
 	ID           string   `json:"client_id"`
@@ -201,6 +210,15 @@ func ExampleCollection_Delete() {
 	_ = clients.Put(ctx, "app", Client{ID: "app"}, store.NoExpiry)
 	first, _ := clients.Delete(ctx, "app")
 	second, _ := clients.Delete(ctx, "app")
+	fmt.Println(first, second)
+	// Output: true false
+}
+
+func ExampleCollection_PutIfAbsent() {
+	ctx := context.Background()
+	clients := store.NewCollection[Client](store.NewMemory(), "clients")
+	first, _ := clients.PutIfAbsent(ctx, "app", Client{ID: "app"}, store.NoExpiry)
+	second, _ := clients.PutIfAbsent(ctx, "app", Client{ID: "other"}, store.NoExpiry)
 	fmt.Println(first, second)
 	// Output: true false
 }

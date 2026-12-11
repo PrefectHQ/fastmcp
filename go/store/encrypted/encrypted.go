@@ -164,8 +164,28 @@ func isObject(data []byte) bool {
 // Put encrypts value with the store's key and puts the envelope in the
 // inner store.
 func (s *Store) Put(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) error {
+	envelope, err := s.seal(value)
+	if err != nil {
+		return err
+	}
+	return s.inner.Put(ctx, collection, key, envelope, ttl)
+}
+
+// PutIfAbsent encrypts value with the store's key and puts the envelope
+// in the inner store unless a value that has not expired is there.
+func (s *Store) PutIfAbsent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	envelope, err := s.seal(value)
+	if err != nil {
+		return false, err
+	}
+	return s.inner.PutIfAbsent(ctx, collection, key, envelope, ttl)
+}
+
+// seal returns the envelope that holds value encrypted with the store's
+// key.
+func (s *Store) seal(value json.RawMessage) (json.RawMessage, error) {
 	if !isObject(value) {
-		return store.ErrInvalidValue
+		return nil, store.ErrInvalidValue
 	}
 	var compact bytes.Buffer
 	_ = json.Compact(&compact, value) // isObject has already parsed value.
@@ -176,7 +196,7 @@ func (s *Store) Put(ctx context.Context, collection, key string, value json.RawM
 		dataField:    base64.StdEncoding.EncodeToString(token),
 		versionField: version,
 	})
-	return s.inner.Put(ctx, collection, key, envelope, ttl)
+	return envelope, nil
 }
 
 // Delete removes the value under collection and key from the inner store,

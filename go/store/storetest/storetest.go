@@ -88,6 +88,10 @@ var checks = []struct {
 	{"GetReturnsACopy", getReturnsACopy, false},
 	{"AwkwardNamesAreDistinct", awkwardNamesAreDistinct, false},
 	{"ConcurrentDeletesHaveOneWinner", concurrentDeletesHaveOneWinner, false},
+	{"PutIfAbsentStoresOnlyWhenAbsent", putIfAbsentStoresOnlyWhenAbsent, false},
+	{"PutIfAbsentRejectsWhatPutRejects", putIfAbsentRejectsWhatPutRejects, false},
+	{"PutIfAbsentReplacesAnExpiredValue", putIfAbsentReplacesAnExpiredValue, true},
+	{"ConcurrentPutIfAbsentHasOneWinner", concurrentPutIfAbsentHasOneWinner, false},
 }
 
 // collection returns a collection name no other check or run uses.
@@ -266,6 +270,54 @@ func concurrentDeletesHaveOneWinner(c checker) {
 	wg.Wait()
 	c.must(errors.Join(errs...))
 	c.expect(wins.Load() == 1, "%d of %d concurrent Deletes reported true, want 1", wins.Load(), deleters)
+}
+
+func putIfAbsentStoresOnlyWhenAbsent(c checker) {
+	coll := collection("put_if_absent")
+	first, err := c.s.PutIfAbsent(c.ctx, coll, "k", json.RawMessage(`{"v":1}`), store.NoExpiry)
+	c.must(err)
+	second, err := c.s.PutIfAbsent(c.ctx, coll, "k", json.RawMessage(`{"v":2}`), store.NoExpiry)
+	c.must(err)
+	got, _, err := c.s.Get(c.ctx, coll, "k")
+	c.must(err)
+	c.expect(first && !second && sameJSON(got, `{"v":1}`), "PutIfAbsent reported %v then %v, and Get read %s", first, second, got)
+}
+
+func putIfAbsentRejectsWhatPutRejects(c checker) {
+	coll := collection("put_if_absent_invalid")
+	_, notObject := c.s.PutIfAbsent(c.ctx, coll, "k", json.RawMessage(`[1]`), store.NoExpiry)
+	_, noTTL := c.s.PutIfAbsent(c.ctx, coll, "k", json.RawMessage(`{}`), 0)
+	c.expect(errors.Is(notObject, store.ErrInvalidValue) && errors.Is(noTTL, store.ErrInvalidTTL), "PutIfAbsent returned %v and %v", notObject, noTTL)
+}
+
+func putIfAbsentReplacesAnExpiredValue(c checker) {
+	coll := collection("put_if_absent_expired")
+	c.must(c.s.Put(c.ctx, coll, "k", json.RawMessage(`{"v":1}`), time.Second))
+	time.Sleep(time.Second)
+	stored, err := c.s.PutIfAbsent(c.ctx, coll, "k", json.RawMessage(`{"v":2}`), time.Hour)
+	c.must(err)
+	got, ok, err := c.s.Get(c.ctx, coll, "k")
+	c.must(err)
+	c.expect(stored && ok && sameJSON(got, `{"v":2}`), "over an expired value, PutIfAbsent reported %v, and Get read %s, %v", stored, got, ok)
+}
+
+func concurrentPutIfAbsentHasOneWinner(c checker) {
+	coll := collection("put_if_absent_race")
+	var wins atomic.Int32
+	errs := make([]error, deleters)
+	var wg sync.WaitGroup
+	for i := range deleters {
+		wg.Go(func() {
+			stored, err := c.s.PutIfAbsent(c.ctx, coll, "jti", json.RawMessage(`{}`), time.Hour)
+			errs[i] = err
+			if stored {
+				wins.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	c.must(errors.Join(errs...))
+	c.expect(wins.Load() == 1, "%d of %d concurrent PutIfAbsents reported true, want 1", wins.Load(), deleters)
 }
 
 // must stops the check when err is not nil.

@@ -182,7 +182,7 @@ func (req *authorizeRequest) fail(w http.ResponseWriter, code, description strin
 			req.redirectURI, _ = req.client.ValidateRedirectURI(requested)
 		}
 	}
-	if req.client != nil && req.redirectURI != "" {
+	if req.client != nil && req.redirectURI != "" && !req.p.uncheckedRedirects {
 		params := []queryParam{{"error", code}, {"error_description", description}}
 		if req.state != nil {
 			params = append(params, queryParam{"state", *req.state})

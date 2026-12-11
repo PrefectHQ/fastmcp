@@ -52,8 +52,7 @@ func TestNewProxyRefusesOptions(t *testing.T) {
 		{"no verifier", func(o *oauth.ProxyOptions) { o.TokenVerifier = nil }, "TokenVerifier"},
 		{"no store", func(o *oauth.ProxyOptions) { o.Store = nil }, "Store"},
 		{"negative TTL", func(o *oauth.ProxyOptions) { o.ClientRegistrationTTL = -time.Second }, "ClientRegistrationTTL"},
-		{"consent page", func(o *oauth.ProxyOptions) { o.Consent = oauth.ConsentRequired }, "consent page"},
-		{"remembered consent", func(o *oauth.ProxyOptions) { o.Consent = oauth.ConsentRemember }, "consent page"},
+		{"unknown consent mode", func(o *oauth.ProxyOptions) { o.Consent = oauth.ConsentDisabled + 1 }, "unknown Consent mode"},
 		{"any redirect URI without consent", func(o *oauth.ProxyOptions) { o.AllowedClientRedirectURIs = nil }, "AllowedClientRedirectURIs"},
 		{"any redirect URI with consent disabled", func(o *oauth.ProxyOptions) {
 			o.AllowedClientRedirectURIs = nil
@@ -274,5 +273,17 @@ func TestProxyRefusesAGrantWithoutAVerificationToken(t *testing.T) {
 	_, tokens := f.login()
 	if got := f.verify(tokens.AccessToken); got != "refused" {
 		t.Errorf("verify = %q, want refused", got)
+	}
+}
+
+// A scope hook that panics during a code exchange fails the exchange.
+func TestScopeHookPanicFailsTheCodeExchange(t *testing.T) {
+	t.Parallel()
+	f := newProxyFixture(t, func(o *oauth.ProxyOptions) {
+		o.Hooks.TranslateScopesFromIDP = func([]string) []string { panic("hook") }
+	})
+	clientID := f.registerClient()
+	if tokens := f.exchange(clientID, f.code(clientID)); tokens.status != http.StatusInternalServerError {
+		t.Errorf("exchange = %d %s", tokens.status, tokens.raw)
 	}
 }

@@ -214,10 +214,9 @@ with its own answer, in `departures` in `oauth/http_vectors_test.go`.
   verifier, or a refresh token.
 - **Departs from Python:** with `CIMDOptions.ReplayStore`, the `jti`
   values are kept in a `store.Store`, with a TTL, so replicas that share
-  the store share them. The store has no atomic insert, so the check is a
-  `Get` then a `Put`: two replicas that receive the same assertion at the
-  same moment can both accept it, and any later replay is refused. A
-  store error answers 500, not a refusal. Without a store, each process
+  the store share them. Each is recorded with the store's `PutIfAbsent`,
+  so of several requests that present one assertion at once, on one
+  replica or many, only one accepts it. A store error answers 500, not a refusal. Without a store, each process
   keeps its own, as in Python, and N replicas accept an assertion up to N
   times.
 - Assertion errors (`ClientAssertionError`) carry Python's messages,
@@ -419,10 +418,13 @@ have Python verify the Go proxy's token and refresh its grant.
   centuries away. A stored refresh expiry, which a Python proxy can write
   past any `time.Duration`, is capped the same way, so it does not wrap
   to a one-second refresh token.
-- A claims hook (`ExtractUpstreamClaims`) that panics fails like one that
-  returns an error. A refresh calls it after the upstream provider may
-  have rotated its refresh token, and the rotated token is stored either
-  way (`TestClientRefreshKeepsTheRotatedTokenWhenAHookPanics`).
+- A claims hook (`ExtractUpstreamClaims`) or scope hook
+  (`TranslateScopesFromIDP`) that panics fails like one that returns an
+  error. A refresh calls both after the upstream provider may have
+  rotated its refresh token, and the rotated token is stored either way
+  (`TestClientRefreshKeepsTheRotatedTokenWhenAHookPanics`,
+  `TestHookPanicAfterARefreshKeepsTheRotatedToken`). The other hooks run
+  before an upstream call or after the store.
 - Refresh tokens are kept under their SHA-256 hash, never their value. A
   refresh is redeemed by deleting the hash after the upstream refresh
   succeeds, so a failed upstream refresh leaves the token usable and only
@@ -488,7 +490,8 @@ departure for parity:
 - The upstream provider's client ID is accepted as a client that never
   registered, for clients that skip registration. It accepts any redirect
   URI the patterns allow, or, without patterns, any URI with a safe
-  scheme, which only `InsecureAllowAnyClientRedirectURI` allows.
+  scheme, which a proxy allows only with the consent page, which shows
+  the user that URI, or with `InsecureAllowAnyClientRedirectURI`.
 
 Registration still refuses unsafe redirect URIs, as the provider does.
 
@@ -522,29 +525,126 @@ Registration still refuses unsafe redirect URIs, as the provider does.
   provider that fits none of these; `SkipStrictChecks`, Python's
   `strict=False`, turns off every check. A document fetched through a
   redirect names the redirect's target, so it needs `SkipIssuerCheck`.
+- The template is never passed to a verifier: `newOIDCVerifier` would
+  pin `iss` to it literally, and every tenant's token names its own
+  issuer, so the default verifier would refuse them all.
+  **Departs from Python:** `NewOIDCProxy` refuses a templated issuer
+  unless `NewTokenVerifier` or `Proxy.TokenVerifier` supplies the
+  verifier, which must name the tenants it accepts
+  (`TestMultiTenantProxyAcceptsTheTenantsItNames`). Accepting any tenant
+  would let every Entra tenant's users in. Python builds the verifier,
+  which then refuses every token.
 
 ### Consent
 
-The consent page that protects against a confused deputy is not in this
-version. `NewProxy` refuses `ConsentRequired`, the zero value, and
-`ConsentRemember`, so every proxy runs with `ConsentExternal` or
-`ConsentDisabled`, and `ConsentDisabled` logs Python's warning.
+The consent page ports Python FastMCP's `ConsentMixin`
+(`oauth/proxy_consent.go`). It closes the confused deputy that the MCP
+security best practices describe: the upstream provider's consent screen
+names the proxy's app, not the MCP client or its redirect URI, and GitHub
+and Google skip it for an app the user approved before, so without the
+proxy's own page one link gives an attacker a user's tokens.
 
-The upstream provider's consent screen does not stand in for the proxy's,
-as Python's own docstring says: it names the proxy's app, not the MCP
-client or its redirect URI, and GitHub and Google skip it for an app the
-user approved before. Without a consent page and with any redirect URI
-allowed, one link gives an attacker a user's tokens: the attacker
-registers a client that redirects to them, or uses the upstream client
-ID, sends the user an `/authorize` link with the attacker's PKCE
-challenge, and redeems the code the callback sends to the attacker's
-redirect URI.
+- `ConsentRequired`, the zero value, shows the page on every
+  authorization. `/authorize` stores the transaction and redirects to
+  `/consent?txn_id=...`, never to the upstream provider.
+- **The binding cookie.** Approving stores a fresh consent token on the
+  transaction and sets a cookie, named for the transaction's hash and
+  HMAC-signed, that carries it. The callback requires that cookie, with
+  a code or with an error, before it does anything else, so a victim sent
+  the upstream URL or the callback for an attacker's transaction gets a
+  403 page, and the code never reaches the attacker's redirect URI
+  (`TestCallbackRefusesABrowserThatDidNotApprove`). This is the spec's
+  "state cookie set only after consent". **Departs from Python:** the
+  error path checks the cookie too, where Python forwards an upstream
+  error first, so the callback cannot redirect a browser that did not
+  approve to a client's URI.
+- **CSRF.** Each render stores a CSRF token under its SHA-256 in
+  `mcp-consent-csrf-tokens`, Python's collection and record, for 15
+  minutes, and sets a signed cookie, named for the token's hash, that
+  names the transaction. A submission needs a stored token for the same
+  transaction that has not expired, and the matching cookie in the
+  browser (double submit), so an attacker's page cannot post the
+  attacker's own form from a victim's browser
+  (`TestConsentPageRefusesForgedSubmissions`). Separate keys and cookie
+  names per render keep a reload from invalidating the form on screen.
+  **Departs from Python:** the submission deletes the token before it
+  acts and acts only when that delete removed it, so of concurrent
+  submissions of one form only one acts
+  (`TestOnlyOneSubmissionOfAConsentFormActs`); Python deletes it after.
+- A browser keeps at most ten consent-state cookies; the oldest, by the
+  time each carries, are expired.
+- **Deny** sends `access_denied` with the client's state and `iss`
+  through the same path as an upstream error. **Departs from Python:** it
+  ends the transaction and re-checks the client's redirect rule, as the
+  error path does.
+- **Framing.** The page and its error pages carry `X-Frame-Options: DENY`
+  and `Content-Security-Policy: frame-ancestors 'none'` headers, since a
+  meta tag cannot carry `frame-ancestors`. The page's own policy, Python's
+  default in a meta tag, allows no script, styles inline, and images
+  over https; it leaves out `form-action` as Python does, because Chrome
+  applies it to the redirects after the submission. `html/template`
+  escapes every value and turns a URL with an unsafe scheme into
+  `#ZgotmplZ` (`TestConsentPageShowsWhatTheUserApproves`).
+- **Cookies** are `HttpOnly`, `SameSite=Lax` (sent on the upstream
+  provider's top-level redirect back), `Path=/`, and over HTTPS
+  `Secure` with the `__Host-` prefix, so a sibling subdomain cannot plant
+  one. Over plain HTTP the prefix is `__`, as in Python. They are signed
+  with HMAC-SHA256 under the upstream client secret, or the JWT signing
+  key without one, in Python's format, so Go and Python replicas behind
+  one host read each other's. Python's cookies from before its
+  per-transaction cookies are not read.
+- **`ConsentRemember`** remembers approvals and denials in signed list
+  cookies of up to 25 keys, for a year. A key is the SHA-256 of the
+  client ID, the normalized redirect URI, and the sorted scopes, Python's
+  `_make_client_key` except that the redirect URI is taken exactly as the
+  page showed it (`TestConsentKeyIsExactOnTheRedirectURI`). **Departs
+  from Python**, which normalizes it, so one approval there covers
+  variants such as another `;params`, fragment, or letter case. A
+  remembered decision covers only what the page showed. It applies only
+  when `Sec-Fetch-Site` is `same-origin`, `same-site`, or `none`, as in
+  Python, so a page on a sibling subdomain counts as the proxy's site; a
+  link
+  from another site, or a browser that sends no header, gets the page. A
+  silent approval sets the binding cookie as a click does.
+  `ConsentRequired` neither sets nor reads these cookies.
+- `/consent` is served only when the proxy shows the page.
 
-**Departs from Python:** `NewProxy` refuses a proxy without a consent
-page whose `AllowedClientRedirectURIs` is nil, unless
-`InsecureAllowAnyClientRedirectURI` is set, which logs a warning, and the
-upstream client ID accepts any safe redirect URI only with that option.
-Python allows any redirect URI in every consent mode.
+**`InsecureAllowAnyClientRedirectURI` is not needed with the page.**
+Python allows any redirect URI in every mode. With the page on, the
+attack the flag guarded against needs the victim to read "Credentials
+will be sent to: https://evil.example/cb" and click Allow in the browser
+that started the flow; a victim sent a link to the upstream provider or
+the callback has no binding cookie. That is the protection the MCP
+security best practices ask of a proxy, so `NewProxy` accepts
+`AllowedClientRedirectURIs` nil under `ConsentRequired` and
+`ConsentRemember`, and the upstream client ID then accepts any safe
+redirect URI, as in Python. The page does not protect a user who approves
+a client they do not recognize; patterns still narrow what a client may
+ask for, and the docs recommend them.
+
+Two gaps remain without patterns, and the proxy closes both. An error at
+`/authorize` would redirect before the page, so a link with a bad request
+would make the proxy an open redirector (RFC 9700 section 4.11.2); the
+proxy answers such an error with 400 when it has no patterns
+(`TestAuthorizeErrorDoesNotRedirectToAnUncheckedURI`). A redirect URI
+with userinfo, such as `https://claude.ai@evil.example/cb`, reads as one
+host on the page and goes to another; the proxy refuses userinfo
+whatever its patterns, and the page shows the host on a line of its own
+(`TestProxyRefusesToRegisterRedirectURIsWithUserinfo`). **Both depart
+from Python.**
+
+The callback consumes the transaction with `Delete` before it issues a
+code, so of two callbacks at once only one issues a code
+(`TestOnlyOneCallbackForATransactionIssuesACode`). `/authorize` caps
+`state` at 4096 bytes and `code_challenge` at 128, since the transaction
+keeps them for 15 minutes; the redirect URI is capped at 2048 and the
+scopes are a subset of the client's. Each render of the page still
+stores a CSRF record: a signed token alone could not be spent once, and
+`/authorize` already writes a transaction per request.
+
+**Departs from Python:** without the page, under `ConsentExternal` or
+`ConsentDisabled`, `NewProxy` refuses `AllowedClientRedirectURIs` nil
+unless `InsecureAllowAnyClientRedirectURI` is set, which logs a warning.
 
 The proxy's patterns also apply to every client resolved from a client
 ID metadata document, on top of whatever its CIMD manager allows, at
@@ -555,3 +655,50 @@ would bring the attack back (`TestProxyAppliesItsPatternsToDocumentClients`).
 The proxy applies them in `Provider.client`, where every lookup of a
 client goes, rather than refusing a manager without patterns, which
 could not see a manager's patterns change later.
+
+### Identity assertions
+
+`ProxyOptions.IdentityAssertion` ports Python FastMCP's SEP-990 support
+(`oauth/identity_assertion.go`, `oauth/proxy_identity.go`).
+
+- The validator reads the JOSE header and payload without the signature
+  first, refuses a `typ` other than `oauth-id-jag+jwt` and an `iss`
+  outside `TrustedIssuers`, and only then fetches keys, so an untrusted
+  issuer never causes a fetch. An issuer's discovery runs once; after a
+  failure the issuer is refused for 30 seconds without another fetch.
+- `auth.JWTVerifier` checks the signature with the issuer's JWKS, the
+  configured asymmetric algorithm, `iss`, `aud` (the proxy's issuer with
+  and without a trailing slash, or `Audience`), `exp`, and `nbf` with 30
+  seconds of skew. The validator then requires `exp`, an `iat` at most 30
+  seconds ahead, a lifetime of at most 300 seconds, a `sub`, the
+  required scopes, `client_id` equal to the authenticated client, and
+  `resource` equal to the MCP endpoint, before it records the `jti`, so
+  an assertion presented by the wrong client is not spent for the right
+  one.
+- A refusal answers `invalid_grant`, "Invalid identity assertion"; the
+  reason is logged and never sent.
+- The access token is the proxy's HS256 JWT with `sub`, `fastmcp_grant:
+  id_jag`, and `assertion_iss`, Python's claims, and no refresh token. It
+  is verified from its own claims, since it names no upstream grant, and
+  a proxy without `IdentityAssertion` refuses it.
+- **Departs from Python:** accepted `jti`s (`mcp-id-jag-jtis`) and
+  revoked tokens (`mcp-revoked-id-jag-tokens`) are kept in the proxy's
+  store until they expire, so replicas that share the store share them.
+  Python keeps both in its process. A `jti` is recorded with
+  `store.Store.PutIfAbsent`, so of several presentations of one
+  assertion at once, on one replica or many, only one gets a token
+  (`TestIdentityAssertionIsAcceptedOnceWhenPresentedAtOnce`).
+- **Departs from Python:** an assertion's scopes are limited to the
+  proxy's `ValidScopes`, and its `exp` is checked again on the proxy's
+  clock (`ProxyOptions.Now`), which also sets how long its `jti` is kept.
+- **Departs from Python:** public clients, which every client registered
+  with the proxy is, are refused with `unauthorized_client` unless
+  `IdentityAssertion.PublicClients` is set, the SDK's rule and the
+  provider's default. Whoever holds a stolen ID-JAG could otherwise
+  redeem it under the public client ID it names.
+- **Departs from Python:** an issuer's discovery document must pass the
+  strict checks and the issuer check; Python reads `jwks_uri` from any
+  JSON object. `JWKSURIs` names the keys of an issuer without a document.
+- **Departs from Python:** an assertion's `resource` is compared in its
+  canonical form, with its query; Python drops the query when the
+  server's resource URL has none.

@@ -86,6 +86,26 @@ func (c Collection[T]) Get(ctx context.Context, key string) (T, bool, error) {
 // Put stores value under key. It expires after ttl, which must be
 // positive, or never when ttl is [NoExpiry].
 func (c Collection[T]) Put(ctx context.Context, key string, value T, ttl time.Duration) error {
+	data, err := c.encode(key, value)
+	if err != nil {
+		return err
+	}
+	return c.store.Put(ctx, c.name, key, data, ttl)
+}
+
+// PutIfAbsent stores value under key unless a value that has not expired
+// is there, and reports whether it stored it. Of several callers at once,
+// at most one sees true.
+func (c Collection[T]) PutIfAbsent(ctx context.Context, key string, value T, ttl time.Duration) (bool, error) {
+	data, err := c.encode(key, value)
+	if err != nil {
+		return false, err
+	}
+	return c.store.PutIfAbsent(ctx, c.name, key, data, ttl)
+}
+
+// encode returns value's JSON as the collection stores it.
+func (c Collection[T]) encode(key string, value T) ([]byte, error) {
 	var data []byte
 	var err error
 	if c.wrap {
@@ -94,9 +114,9 @@ func (c Collection[T]) Put(ctx context.Context, key string, value T, ttl time.Du
 		data, err = json.Marshal(value)
 	}
 	if err != nil {
-		return fmt.Errorf("store: encoding %q in collection %q: %w", key, c.name, err)
+		return nil, fmt.Errorf("store: encoding %q in collection %q: %w", key, c.name, err)
 	}
-	return c.store.Put(ctx, c.name, key, data, ttl)
+	return data, nil
 }
 
 // Delete removes the value under key, and reports whether this call

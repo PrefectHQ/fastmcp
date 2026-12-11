@@ -48,6 +48,13 @@ func (s *armedStore) Put(ctx context.Context, collection, key string, value json
 	return s.Memory.Put(ctx, collection, key, value, ttl)
 }
 
+func (s *armedStore) PutIfAbsent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	if s.fails("put", collection) {
+		return false, errStore
+	}
+	return s.Memory.PutIfAbsent(ctx, collection, key, value, ttl)
+}
+
 func (s *armedStore) Delete(ctx context.Context, collection, key string) (bool, error) {
 	if s.fails("delete", collection) {
 		return false, errStore
@@ -75,7 +82,8 @@ var (
 		clientID := f.registerClient()
 		arm()
 		rec := f.do(http.MethodGet, proxyAuthorizeQuery(clientID), nil)
-		return rec.Code == http.StatusInternalServerError || strings.Contains(rec.Header().Get("Location"), "server_error")
+		// Without patterns the error is answered, not redirected.
+		return rec.Code == http.StatusInternalServerError || strings.Contains(rec.Body.String(), "server_error")
 	}
 	callbackStep = func(f *proxyFixture, arm func()) bool {
 		callback := f.callbackFor(f.upstreamRedirect(f.registerClient()))

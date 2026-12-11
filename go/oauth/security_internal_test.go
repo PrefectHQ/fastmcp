@@ -164,6 +164,10 @@ func (brokenStore) Delete(context.Context, string, string) (bool, error) {
 	return false, errBrokenStore
 }
 
+func (brokenStore) PutIfAbsent(context.Context, string, string, json.RawMessage, time.Duration) (bool, error) {
+	return false, errBrokenStore
+}
+
 func TestAReplayStoreFailureIsNotAnAssertionRefusal(t *testing.T) {
 	t.Parallel()
 	for _, s := range []brokenStore{{getWorks: false}, {getWorks: true}} {

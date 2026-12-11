@@ -216,7 +216,7 @@ func TestApplyRefresh(t *testing.T) {
 				o.Now = func() time.Time { return now }
 			})
 			set := UpstreamTokenSet{RefreshTokenExpiresAt: c.refreshAt}
-			_, l := p.applyRefresh(&set, c.response, nil)
+			_, l, _ := p.applyRefresh(&set, c.response, nil)
 			if l.access != c.wantAccess || l.refresh != c.wantRefresh {
 				t.Errorf("lifetimes = %+v, want access %d and refresh %d", l, c.wantAccess, c.wantRefresh)
 			}
@@ -492,7 +492,7 @@ func TestTranslateScopesNeverReturnsNil(t *testing.T) {
 	p := newInternalProxy(t, nil, func(o *ProxyOptions) {
 		o.Hooks.TranslateScopesFromIDP = func([]string) []string { return nil }
 	})
-	if got := p.translateScopes([]string{"read"}); got == nil || len(got) != 0 {
+	if got, _ := p.translateScopes([]string{"read"}); got == nil || len(got) != 0 {
 		t.Errorf("translateScopes = %#v, want an empty list", got)
 	}
 }

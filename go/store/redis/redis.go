@@ -80,24 +80,75 @@ func liveEntry(data []byte) (store.Entry, bool) {
 // Put sets the Redis key for collection and key to the entry document,
 // with an expiry unless ttl is [store.NoExpiry].
 func (s *Store) Put(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) error {
-	e, err := store.NewEntry(value, ttl)
+	doc, expiry, err := document(collection, key, value, ttl)
 	if err != nil {
 		return err
-	}
-	e.Collection, e.Key = collection, key
-	doc, _ := json.Marshal(e) // An Entry from NewEntry always encodes.
-	// go-redis sends a zero expiration as a SET with no expiry.
-	// py-key-value measures the time left after it builds the entry and
-	// truncates it to whole seconds, with a floor of one, so a TTL of a
-	// minute is usually written as EX 59.
-	var expiry time.Duration
-	if !e.ExpiresAt.IsZero() {
-		expiry = max(time.Until(e.ExpiresAt).Truncate(time.Second), time.Second)
 	}
 	if err := s.client.Set(ctx, redisKey(collection, key), doc, expiry).Err(); err != nil {
 		return fmt.Errorf("store/redis: %w", err)
 	}
 	return nil
+}
+
+// document returns the entry document for value and the Redis expiry to
+// set it with. go-redis sends a zero expiration as a SET with no expiry.
+// py-key-value measures the time left after it builds the entry and
+// truncates it to whole seconds, with a floor of one, so a TTL of a
+// minute is usually written as EX 59.
+func document(collection, key string, value json.RawMessage, ttl time.Duration) ([]byte, time.Duration, error) {
+	e, err := store.NewEntry(value, ttl)
+	if err != nil {
+		return nil, 0, err
+	}
+	e.Collection, e.Key = collection, key
+	doc, _ := json.Marshal(e) // An Entry from NewEntry always encodes.
+	var expiry time.Duration
+	if !e.ExpiresAt.IsZero() {
+		expiry = max(time.Until(e.ExpiresAt).Truncate(time.Second), time.Second)
+	}
+	return doc, expiry, nil
+}
+
+// PutIfAbsent sets the Redis key for collection and key unless it holds an
+// entry that has not expired. It reads the key under WATCH and sets it in
+// MULTI, so the set fails when another client wrote the key in between,
+// and then reads again: another write committed, so the key now most
+// likely holds a live entry and the next read returns. It goes by the document's expiry time, as Get
+// does, not by whether Redis still holds the key.
+func (s *Store) PutIfAbsent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	doc, expiry, err := document(collection, key, value, ttl)
+	if err != nil {
+		return false, err
+	}
+	rk := redisKey(collection, key)
+	for {
+		stored := false
+		err := s.client.Watch(ctx, func(tx *goredis.Tx) error {
+			data, err := tx.Get(ctx, rk).Bytes()
+			if err != nil && !errors.Is(err, goredis.Nil) {
+				return err
+			}
+			if _, live := liveEntry(data); err == nil && live {
+				return nil
+			}
+			_, err = tx.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
+				return pipe.Set(ctx, rk, doc, expiry).Err()
+			})
+			stored = err == nil
+			return err
+		}, rk)
+		if !errors.Is(err, goredis.TxFailedErr) {
+			return stored, wrapError(err)
+		}
+	}
+}
+
+// wrapError prefixes err with the package name, and returns nil for nil.
+func wrapError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("store/redis: %w", err)
 }
 
 // Delete removes the Redis key for collection and key, and reports whether
