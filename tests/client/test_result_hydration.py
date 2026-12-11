@@ -204,6 +204,34 @@ class TestStructuredResultHydration:
         assert result.data.value == expected
         assert type(result.data.value) is type(expected)
 
+    async def test_type_narrows_enum_branch_before_union_hydration(self):
+        mcp = FastMCP()
+
+        @mcp.tool(
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "val": {
+                        "anyOf": [
+                            {"type": "string", "enum": [1, "a"]},
+                            {"type": "number"},
+                        ]
+                    }
+                },
+                "required": ["val"],
+            }
+        )
+        def get_float() -> dict[str, Any]:
+            return {"val": 1.0}
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("get_float", {})
+
+        assert result.structured_content == {"val": 1.0}
+        assert type(result.structured_content["val"]) is float
+        assert result.data.val == 1.0
+        assert type(result.data.val) is float
+
     async def test_annotated_scalar_formats_arrive_as_python_types(self):
         mcp = FastMCP()
 
