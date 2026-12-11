@@ -20,6 +20,7 @@ from pydantic import (
     field_validator,
     validate_call,
 )
+from pydantic import ValidationError as PydanticValidationError
 from pydantic.json_schema import SkipJsonSchema
 
 from fastmcp.exceptions import ValidationError
@@ -630,6 +631,51 @@ class ResourceTemplate(FastMCPComponent):
         }
 
 
+def _validate_template_call(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Validate and bind URI arguments before invoking the resource."""
+    annotation_source = fn.func if isinstance(fn, functools.partial) else fn
+
+    @functools.wraps(annotation_source)
+    def collect_arguments(
+        *args: Any, **kwargs: Any
+    ) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return args, kwargs
+
+    collect_arguments.__signature__ = inspect.signature(fn)  # ty: ignore[missing-attribute]
+    bind_arguments = validate_call(config=ConfigDict(validate_by_name=True))(
+        collect_arguments
+    )
+
+    @functools.wraps(fn)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        try:
+            args, kwargs = bind_arguments(*args, **kwargs)
+        except PydanticValidationError as exc:
+            locations = [error["loc"] for error in exc.errors(include_input=False)]
+            supplied = set(kwargs).union(range(len(args)))
+            # A rejected server-defined default is still a server error.
+            if not locations or any(
+                not loc or loc[0] not in supplied for loc in locations
+            ):
+                raise
+            names = ", ".join(dict.fromkeys(str(loc[0]) for loc in locations))
+            raise ValidationError(
+                f"Invalid resource template arguments: {names}",
+                log_level=logging.WARNING,
+            ) from None
+        return fn(*args, **kwargs)
+
+    if is_coroutine_function(fn):
+
+        @functools.wraps(fn)
+        async def async_call(*args: Any, **kwargs: Any) -> Any:
+            return await call(*args, **kwargs)
+
+        return async_call
+
+    return call
+
+
 class FunctionResourceTemplate(ResourceTemplate):
     """A template for dynamically creating resources."""
 
@@ -928,9 +974,7 @@ class FunctionResourceTemplate(ResourceTemplate):
         parameters = type_adapter.json_schema()
         parameters = compress_schema(parameters, prune_titles=True)
 
-        # Use validate_call on wrapper for runtime type coercion. URI parameters
-        # carry Python parameter names, so accept them for aliased fields too.
-        fn = validate_call(config=ConfigDict(validate_by_name=True))(wrapper_fn)
+        fn = _validate_template_call(wrapper_fn)
 
         # Apply ui:// MIME default, then fall back to text/plain
         resolved_mime = resolve_ui_mime_type(uri_template, mime_type)
