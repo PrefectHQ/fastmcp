@@ -17,6 +17,7 @@ Servers:
 - [Apps](apps.md)
 - [Running](running.md)
 - [Authorization](auth.md)
+- [Authorization server](oauth.md)
 - [Middleware](middleware.md)
 - [Extending](extending.md)
 - [Storage](storage.md)

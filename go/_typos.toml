@@ -5,4 +5,9 @@ extend-exclude = [
   # Base64 tokens and keys, and random IPv6 addresses, read as misspellings.
   "auth/testdata/*_vectors.json",
   "auth/ssrf/testdata/ip_vectors.json",
+  "oauth/testdata/keys.json",
 ]
+
+[default.extend-words]
+# itms-services is a URL scheme that Python's urllib.parse lists.
+itms = "itms"

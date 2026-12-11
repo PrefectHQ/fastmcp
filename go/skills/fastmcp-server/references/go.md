@@ -249,3 +249,23 @@ your own mux serve the provider's routes with `fastmcp.AuthRoutes`; `Run`
 serves them itself. Test against `auth/authtest`, a fake identity
 provider with key rotation, introspection, and faults. OAuth proxies are
 not ported. Read `docs/auth.md`.
+
+## Authorization server
+
+For a server that registers clients and issues its own tokens, use the
+separate module `github.com/prefectlabs/fastmcp-go/oauth`.
+`oauth.NewInMemoryProvider(oauth.Options{BaseURL: ...})` is Python's
+`InMemoryOAuthProvider`; pass it to `fastmcp.WithAuth`. `Options` turns on
+dynamic registration (`ClientRegistration`), revocation, and client ID
+metadata documents (`CIMD`, from `oauth.NewCIMDManager`); `iss` is on
+redirects unless `OmitIssuerFromRedirects` is set. Registration refuses
+redirect URIs that are not loopback http, https, or a native app's own
+scheme. For state that survives restarts or is
+shared by replicas, use `oauth.NewProvider(oauth.NewStoreBackend(store,
+oauth.StoreBackendOptions{}), opts)` with a file or Redis store. A custom
+`oauth.Backend` decides what an authorization request leads to; embed
+`oauth.BaseBackend` and return `*oauth.AuthorizeError` to refuse. The
+handlers check clients, redirect URIs, PKCE (S256 only), scopes, and
+credentials before the backend sees a request. A browser-based client on
+another origin needs `fastmcp.AllowedOrigins` for the token and
+registration endpoints. Read `docs/oauth.md`.

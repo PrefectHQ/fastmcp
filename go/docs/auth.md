@@ -6,7 +6,8 @@ description: Require bearer tokens on HTTP, verify JWTs and opaque tokens, and t
 An MCP server on HTTP can require a bearer token on every request, as the
 authorization section of the MCP spec describes. The server is the OAuth 2.1 resource server: it verifies the
 tokens that an authorization server, such as your identity provider,
-issues. It does not issue tokens itself.
+issues. It does not issue tokens itself; for a server that does, see
+[Authorization server](oauth.md).
 
 FastMCP for Go splits this in two. A provider, a `fastmcp.AuthProvider`,
 verifies tokens and serves the routes that tell a client where to get one.
@@ -579,5 +580,6 @@ func (p apiKeys) VerifyToken(_ context.Context, token string) (*fastmcp.Verified
   writes it as it is.
 - The `auth/ssrf` package refuses the deprecated IPv6 site-local range,
   `fec0::/10`, which Python allows.
-- OAuth proxies and an authorization server of your own, Python FastMCP's
-  `OAuthProxy` and `OAuthProvider`, are not part of this package.
+- OAuth proxies, Python FastMCP's `OAuthProxy`, are not ported. An
+  authorization server of your own, Python FastMCP's `OAuthProvider`, is
+  in the separate `oauth` module; see [Authorization server](oauth.md).

@@ -281,6 +281,28 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   envelope, and key derivations match
   Python FastMCP 4.2.8, checked against golden files Python writes and by
   Python reading what Go wrote.
+- An authorization server of your own in the `oauth` module, Python
+  FastMCP's `OAuthProvider` with the MCP Python SDK's handlers:
+  `oauth.NewProvider` over an `oauth.Backend`, `oauth.NewStoreBackend`
+  over any `store.Store`, and `oauth.NewInMemoryProvider`. It serves
+  RFC 8414 metadata, `/authorize`, `/token` (authorization code with S256
+  PKCE, refresh token rotation, and the SEP-990 JWT bearer grant),
+  `/register` (RFC 7591), `/revoke` (RFC 7009), and the protected resource
+  metadata, with `iss` on client redirects (RFC 9207) and an
+  unregistered-client page. Client authentication covers
+  `client_secret_basic`, `client_secret_post`, `none`, and
+  `private_key_jwt` for clients that use client ID metadata documents,
+  which `oauth.CIMDManager` fetches through `auth/ssrf` and caches.
+  `oauth.DeriveSigningKey` and `oauth.DeriveStorageKey` derive Python
+  FastMCP's OAuth keys. Codes and refresh tokens are single use across
+  replicas through the store's `Delete`. The responses match Python's,
+  checked against vectors Python generates, and the conformance suite's
+  authorization server scenarios pass. Where Python is unsafe, it departs
+  on purpose: it refuses unsafe redirect URIs at registration, checks a
+  token's `resource`, keeps hashed client secrets, revokes the tokens of a
+  reused code or refresh token, caps document fetches and the assertion
+  replay cache, and allows the JWT bearer grant only for confidential
+  clients; `docs/design/oauth.md` lists every departure.
 - Docs in `docs/`, the `fastmcp-server` agent skill with a Go reference,
   and the `kitchen-sink` and `unit-converter` examples. The examples and
   the quickstart's `main` stop on SIGTERM as well as an interrupt, so `Run`
