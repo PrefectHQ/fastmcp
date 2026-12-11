@@ -549,8 +549,36 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   registration response), an expired access token in
   `InMemoryOAuthProvider` leaves its refresh token, and a replayed code or
   rotated refresh token revokes the tokens that came from the same code.
-- `FastMCP::on_request_span`, which sees each request's `tracing` span
-  before the request runs in it, for a telemetry bridge.
+- Telemetry: each request a server answers runs in a `tracing` span with
+  Python FastMCP's name and attributes, renamed after its component, as
+  `tools/call forecast`, and ended as an error with the text the client
+  receives; a request sent through another server's middleware records an
+  internal span, masked as that server masks errors. Concurrent attempts
+  of a request share its server span. A mounted server's
+  component runs in a `delegate` span. When it masks an unexpected error,
+  its warning names the component. A request records
+  `network.transport` `tcp` over HTTP and `pipe` over stdio; and the client
+  records a span for each request it sends.  `fastmcp::telemetry::Telemetry` is the
+  hook trait a bridge implements, registered with `FastMCP::telemetry` and
+  `ClientBuilder::telemetry`; `FastMCP::on_request_span` registers a hook
+  that sees only each request's span.  [docs/telemetry.md](docs/telemetry.md)
+  lists the attributes and where they differ from Python's.
+- `fastmcp-rs-otel`, whose `Telemetry` exports these spans to
+  OpenTelemetry through `tracing-opentelemetry`, continues the trace in a
+  request's `_meta` `traceparent` and `tracestate`, links a different
+  current span with `fastmcp.link.kind=http_ambient` over HTTP, adds an
+  `exception` event to a failure, and sends the client span's trace context
+  with each call, read, and get, including each `skills/get` and each page of
+  `skills/list`. It reads `FASTMCP_TELEMETRY_MODE`
+  (`native`, `propagation_only`, or `off`) with `Telemetry::from_env`, which
+  returns `ModeError` for any other value.  Its `UsageRecorder` records
+  what `UsageMiddleware` reports on the `mcp.server.operation.duration`
+  histogram, with the request's `network.*` attributes, as Python's
+  `UsageMiddleware` does. A dropped operation records its duration with
+  `error.type=cancelled`. Its layer leaves out fastmcp's and rmcp's log
+  events, which write error text a masking server does not send.  An
+  interop test compares its spans with Python FastMCP 4.2.8's, mounted
+  servers included.
 - `fastmcp::protocol`, the rmcp protocol types this API uses,
   `fastmcp::http`, the `http` crate, and `fastmcp::CancellationToken`.
 - `fastmcp::store`, the key-value store a server keeps its own state in:

@@ -472,6 +472,19 @@ sets `mask_error_details` for a new server. `server_card(ServerCardConfig::new(
 `<endpoint>/server-card`, with CORS and an `ETag`, built from the live
 `server/discover` values. Read `docs/server-cards.md`.
 
+For OpenTelemetry, add `fastmcp-rs-otel`: register
+`fastmcp_otel::Telemetry::from_env()?` with `FastMCP::telemetry(..)` and
+`Client::builder().telemetry(..)`, and install its `layer(tracer)` in the
+`tracing` subscriber. Each request gets a span with Python FastMCP's name
+and attributes, as `tools/call forecast`, and the client sends its trace
+context in `_meta`. Each page of `skills/list` and each `skills/get` also
+sends its client span's trace context. `FASTMCP_TELEMETRY_MODE` is `native`,
+`propagation_only`, or `off`. A mounted component runs in a
+`delegate <name>` span. Each server masks its own spans, so enable masking
+on every server whose errors should stay private. For Python's usage metric, pass
+`fastmcp_otel::UsageRecorder::new(&meter_provider)` to
+`UsageMiddleware::new`. Read `docs/telemetry.md`.
+
 ## Built-in middleware
 
 The ports of Python's `fastmcp.server.middleware` are in

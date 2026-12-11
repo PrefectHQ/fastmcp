@@ -35,7 +35,7 @@ for what landed.
 | 13 | Component metadata, `AppConfig` | landed ba00f73 | Metadata, file resources, output wrapping |
 | 14 | Composition | landed 2f83d51 | Providers, `mount`, namespaces |
 | 15 | Auth checks | landed bfa3e96 | `require_scopes`, `require_roles`, `restrict_tag`, `AuthMiddleware` |
-| 16 | Telemetry | built on branch `otel` at 7716b40; rebase and review before landing | Spans, `fastmcp-rs-otel`; review `otel` findings 1 to 6 first (see Open items) |
+| 16 | Telemetry | reviewed on branch `telemetry-ready`; CI and landing pending | Spans, `fastmcp-rs-otel`, usage histogram |
 | 17 | Built-in middleware, tool timeout | landed 1d3383b | Logging, timing, retry, rate limit, tool timeouts |
 | 18 | Context surface | landed 5adaa7b | Request context, in-process calls, redaction |
 | 19 | Manifest | landed 191a305 | `Server::manifest` (inspect JSON) |
@@ -61,7 +61,7 @@ progress.
 
 | Branch | Workstream | State at handoff |
 | --- | --- | --- |
-| `otel` | 16 telemetry | Complete and checked; draft PR #14 needs the review findings settled, a rebase onto main, and a fresh CI probe. |
+| `telemetry-ready` | 16 telemetry | Review passed; run CI and land. The old draft PR #14 is superseded. |
 | `consent` | 20b consent, store `put_if_absent` | Built; the oauth crate's tests pass.  `just check`, conformance and interop not run. |
 | `transforms` | 21 transforms | Does not compile (19 errors after the last edits).  Core lookup was tested before them. |
 | `tasks` | 24 tasks on docket-rs | The crate's tests pass; coverage, conformance fixtures and docs left.  Does not advertise `execution.taskSupport` yet: resolve before landing. |
@@ -81,7 +81,7 @@ conformance at or above its current pass count with its baseline OK, interop
 passing, five shuffled `cargo nextest run` repeats, docs, skill reference
 and CHANGELOG updated.
 
-### 16. Telemetry (built; land it)
+### 16. Telemetry (reviewed; land it)
 
 Python: `S/telemetry.py`, `S/server/telemetry.py`, `S/client/telemetry.py`,
 `S/server/middleware/usage.py`.  Scope `fastmcp` with no version; modes
@@ -95,26 +95,14 @@ for list, call, read, get, `skills/*`, `tasks/*`, `events/*`.  `_meta` carries
 event.  One metric with `UsageMiddleware` only: histogram
 `mcp.server.operation.duration` in seconds for `tools/call` and
 `prompts/get`.  The Go version is `otel/` (a nested module) and `telemetry.go`.
-Landing steps: rebase `otel` onto main, settle the review findings, run the
-draft-PR probe, then push.  Review findings to settle (from
-`review-rs-otel`, the findings are against the `otel` branch):
-1. `resources/read` builds every fixed resource's definition even with no
-   telemetry registered; make it lazy.
-2. A span the OpenTelemetry layer drops still splits a request into two
-   SERVER spans.
-3. A claimed route that is dropped never releases its claim.
-4. The `AtomicBool` claim misbehaves with several routes in one request.
-5. `propagation_only` works only on a `Registry`-based subscriber and fails
-   silently otherwise: document it or make it fail loudly.
-6. The plan's metric (`mcp.server.operation.duration` through
-   `UsageMiddleware`) is not delivered; add it.
-Also: masking follows the span's owning server (Python's behaviour), so a
-parent that masks and a child that does not leaks child text onto child
-spans; docs say to mask on every server.  `masked_for_parent` logs the
-unmasked child error with `tracing::warn!` inside the request span; otel
-drops fastmcp and rmcp log events from span export, but any other
-subscriber still receives it.  Never log unmasked error text inside a span
-that telemetry exports.
+The review findings are resolved: resource definitions remain lazy, the
+request owns its one SERVER span, retries and concurrent attempts share it,
+the usage histogram is present, and panic paths record the wire error.
+`propagation_only` requires a `tracing_subscriber::Registry`-based
+subscriber; `docs/telemetry.md` states that limitation. Masking follows
+each span's owning server, as in Python. Set `mask_error_details(true)` on
+each mounted server whose spans should hide unexpected error text. The
+masked child logs the component name when its error crosses a mount.
 
 ### 20b. Consent and identity assertion
 

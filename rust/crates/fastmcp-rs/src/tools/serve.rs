@@ -113,9 +113,21 @@ impl ServerHandle {
         params: CallToolRequestParams,
         ctx: Context,
     ) -> Result<CallToolResponse, RequestError> {
+        self.run_tool(params, ctx, |_| {}).await
+    }
+
+    /// The terminal call. Only the request's interceptor chain supplies a
+    /// span hook, so a direct in-process call cannot relabel its caller.
+    pub(crate) async fn run_tool(
+        &self,
+        params: CallToolRequestParams,
+        ctx: Context,
+        resolved: fn(&str),
+    ) -> Result<CallToolResponse, RequestError> {
         let injected = ctx
             .get::<InjectedCall>()
             .filter(|call| call.0.name() == params.name);
+        let from_registry = injected.is_none();
         let tool = match injected {
             Some(call) => Some(call.0),
             None => self.read().tools.get(&params.name).cloned(),
@@ -125,6 +137,9 @@ impl ServerHandle {
         let Some(tool) = tool.filter(runnable) else {
             return crate::providers::call_tool(self, params, ctx).await;
         };
+        if from_registry {
+            resolved(tool.name());
+        }
         let arguments = params.arguments.unwrap_or_default();
         let request = Incoming::method(Cow::Borrowed("tools/call"))
             .on(&params.name, Some(&arguments))

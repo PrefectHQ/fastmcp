@@ -1,41 +1,19 @@
-//! The `tracing` span of each request the server answers, and the hooks
-//! that see it before the request runs in it.  A telemetry bridge adds its
-//! attributes and parent context through [`FastMCP::on_request_span`].
+//! The hooks that see each request's `tracing` span.  A telemetry bridge
+//! adds its parent context through [`FastMCP::on_request_span`] or
+//! [`FastMCP::telemetry`]; [`crate::telemetry`] records the spans.
 
-use std::{fmt, sync::Arc};
+use std::sync::Arc;
 
 use super::changes::Changed;
-use crate::{Context, FastMCP};
+use crate::{Context, FastMCP, telemetry::Telemetry};
 
-type Hook = Arc<dyn Fn(&tracing::Span, &Context) + Send + Sync>;
+/// A closure from [`FastMCP::on_request_span`], as a [`Telemetry`] hook.
+struct RequestSpanHook<F>(F);
 
-/// The hooks registered with [`FastMCP::on_request_span`].
-#[derive(Clone, Default)]
-pub(crate) struct SpanHooks(Vec<Hook>);
-
-impl fmt::Debug for SpanHooks {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SpanHooks")
-            .field("len", &self.0.len())
-            .finish()
+impl<F: Fn(&tracing::Span, &Context) + Send + Sync + 'static> Telemetry for RequestSpanHook<F> {
+    fn request_span(&self, span: &tracing::Span, ctx: &Context) {
+        (self.0)(span, ctx);
     }
-}
-
-/// The span a request runs in, named after its method, after each hook has
-/// seen it.  The OpenTelemetry fields are there so that a bridge can record
-/// the span's name and status once the request resolves.
-pub(crate) fn request_span(ctx: &Context) -> tracing::Span {
-    let span = tracing::info_span!(
-        "request",
-        otel.name = ctx.method(),
-        otel.kind = "server",
-        otel.status_code = tracing::field::Empty
-    );
-    let hooks = ctx.server().read().span_hooks.clone();
-    for hook in &hooks.0 {
-        hook(&span, ctx);
-    }
-    span
 }
 
 impl FastMCP {
@@ -47,9 +25,18 @@ impl FastMCP {
         self,
         hook: impl Fn(&tracing::Span, &Context) + Send + Sync + 'static,
     ) -> Self {
-        let hook: Hook = Arc::new(hook);
+        self.telemetry(RequestSpanHook(hook))
+    }
+
+    /// Calls `telemetry`'s hooks with the spans of the server's requests,
+    /// after the hooks registered before it.  A mounted server's requests
+    /// and the requests inside a request are recorded with the hooks of
+    /// the server whose span they run in.
+    #[must_use]
+    pub fn telemetry(self, telemetry: impl Telemetry) -> Self {
+        let hook: Arc<dyn Telemetry> = Arc::new(telemetry);
         self.handle().update(Changed::NONE, |components| {
-            components.span_hooks.0.push(hook);
+            components.telemetry.push(hook);
         });
         self
     }

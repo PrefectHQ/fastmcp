@@ -157,7 +157,7 @@ impl FastMCP {
                 },
                 extensions: crate::extension::Extensions::default(),
                 middleware: crate::middleware::Stack::default(),
-                span_hooks: span::SpanHooks::default(),
+                telemetry: crate::telemetry::Hooks::default(),
                 generation: 0,
             }),
         }

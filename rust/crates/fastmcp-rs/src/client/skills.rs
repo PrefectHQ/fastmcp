@@ -7,6 +7,7 @@ use rmcp::model::{
     GetSkillRequestParams, PaginatedRequestParams, ReadResourceDirectoryRequestParams,
 };
 use serde_json::Value;
+use tracing::Instrument as _;
 
 use super::{Client, ClientError};
 use crate::{
@@ -30,9 +31,12 @@ impl Client {
         let mut seen = HashSet::new();
         let mut cursor = None;
         loop {
-            let params =
-                cursor.map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor)));
-            let page = self.connection.request(service.list_skills(params)).await?;
+            let span = self.connection.span("skills/list", "");
+            let mut params = PaginatedRequestParams::default().with_cursor(cursor);
+            params.meta = self.connection.traced_meta("skills/list", &span);
+            let params = (params.cursor.is_some() || params.meta.is_some()).then_some(params);
+            let list = self.connection.request(service.list_skills(params));
+            let page = span.finish(list.instrument(span.span()).await)?;
             skills.extend(page.skills);
             let Some(next) = page.next_cursor else {
                 return Ok(skills);
@@ -89,13 +93,13 @@ impl Client {
     /// Returns the server's protocol error, which is invalid-params for a
     /// URI it does not serve.
     pub async fn get_skill(&self, uri: &str) -> Result<protocol::Skill, ClientError> {
-        let params = GetSkillRequestParams::new(uri);
-        let service = self.connection().service();
-        Ok(self
+        let span = self.connection.span("skills/get", uri);
+        let mut params = GetSkillRequestParams::new(uri);
+        params.meta = self.connection.traced_meta("skills/get", &span);
+        let get = self
             .connection
-            .request(service.get_skill(params))
-            .await?
-            .skill)
+            .request(self.connection.service().get_skill(params));
+        Ok(span.finish(get.instrument(span.span()).await)?.skill)
     }
 
     /// Reads every file of the skill whose `SKILL.md` is at `uri`, checks

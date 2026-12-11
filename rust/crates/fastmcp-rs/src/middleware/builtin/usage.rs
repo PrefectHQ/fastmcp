@@ -121,7 +121,8 @@ pub struct Usage {
 }
 
 /// Receives a [`Usage`] for every tool call and prompt get.  It is called
-/// on the request's task after the result is known, so it should not block.
+/// on the request's task when the operation returns or is cancelled, so it
+/// should not block.
 /// `fastmcp-rs-otel` implements it with the `mcp.server.operation.duration`
 /// histogram; the [`Context`] is there for the attributes that come from the
 /// request, such as the protocol version and the server's name.
@@ -167,6 +168,30 @@ impl std::fmt::Debug for UsageMiddleware {
 /// request the server could not serve, not a failure of the server.
 const CLIENT_ERROR_CODES: [i32; 5] = [-32700, -32600, -32601, -32602, -32002];
 
+/// A timeout can drop the operation while its future is suspended. The
+/// measurement lives across that await so its duration is still recorded.
+struct Measurement<'a> {
+    ctx: &'a Context,
+    recorder: &'a dyn UsageRecorder,
+    began: Instant,
+    usage: Usage,
+    answered: bool,
+}
+
+impl Drop for Measurement<'_> {
+    fn drop(&mut self) {
+        // A recorder is application code and may itself panic.
+        if std::thread::panicking() {
+            return;
+        }
+        if !self.answered {
+            "cancelled".clone_into(&mut self.usage.error_type);
+        }
+        self.usage.duration = self.began.elapsed();
+        self.recorder.record(self.ctx, &self.usage);
+    }
+}
+
 impl UsageMiddleware {
     /// A middleware that reports to `recorder`, with the user as `user`
     /// says.
@@ -189,16 +214,29 @@ impl UsageMiddleware {
         operation: impl Future<Output = Result<T, RequestError>>,
     ) -> Result<T, RequestError> {
         let began = Instant::now();
-        let outcome = operation.await;
-        let mut usage = Usage {
+        let (user, user_hashed) = self
+            .user
+            .report(ctx.access_token().as_ref())
+            .unwrap_or_default();
+        let usage = Usage {
             method,
             name: name.to_owned(),
-            duration: began.elapsed(),
+            duration: Duration::ZERO,
             error_type: String::new(),
             status_code: String::new(),
-            user: String::new(),
-            user_hashed: false,
+            user,
+            user_hashed,
         };
+        let mut measurement = Measurement {
+            ctx,
+            recorder: &*self.recorder,
+            began,
+            usage,
+            answered: false,
+        };
+        let outcome = operation.await;
+        measurement.answered = true;
+        let usage = &mut measurement.usage;
         match &outcome {
             Ok(result) if failed_result(result) => "tool_error".clone_into(&mut usage.error_type),
             Ok(_) => {}
@@ -209,11 +247,6 @@ impl UsageMiddleware {
                 }
             }
         }
-        if let Some((user, hashed)) = self.user.report(ctx.access_token().as_ref()) {
-            usage.user = user;
-            usage.user_hashed = hashed;
-        }
-        self.recorder.record(ctx, &usage);
         outcome
     }
 }

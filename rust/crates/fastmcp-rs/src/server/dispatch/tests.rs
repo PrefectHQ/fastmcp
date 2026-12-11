@@ -285,3 +285,37 @@ async fn a_request_state_key_that_cannot_be_used_is_an_internal_error() {
     let message = called.unwrap_err().to_string();
     assert!(message.contains("-32603"), "{message}");
 }
+
+struct CheckRegistry {
+    server: std::sync::Weak<crate::server::handle::Shared>,
+    writable: mpsc::UnboundedSender<bool>,
+}
+
+impl crate::telemetry::Telemetry for CheckRegistry {
+    fn failed(&self, _: &tracing::Span, _: &crate::telemetry::Failure) {
+        let server = self.server.upgrade().unwrap();
+        let writable = server.components.try_write().is_ok();
+        self.writable.send(writable).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_failed_mount_calls_telemetry_with_the_registry_unlocked() {
+    let child =
+        FastMCP::new("child").tool(Tool::new("broken", |_: Context, _: JsonObject| async {
+            Err::<String, _>(crate::tools::ToolError::new("failed"))
+        }));
+    let parent = FastMCP::new("parent").mount(&child, None);
+    let (writable, mut reports) = mpsc::unbounded_channel();
+    let hook = CheckRegistry {
+        server: Arc::downgrade(&parent.handle().shared),
+        writable,
+    };
+    let client = Client::connect(&parent.telemetry(hook)).await.unwrap();
+
+    let _ = client.call_tool("broken", json!({})).await.unwrap_err();
+    client.close().await.unwrap();
+
+    let writable: Vec<_> = std::iter::from_fn(|| reports.try_recv().ok()).collect();
+    assert_eq!(writable, [true, true, true]);
+}

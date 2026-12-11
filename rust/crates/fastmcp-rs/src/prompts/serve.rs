@@ -70,6 +70,7 @@ impl Operation for GetPrompt {
             let unknown = super::registry::unknown(&self.0.name);
             return crate::providers::render_prompt(self.0, ctx, unknown).await;
         };
+        crate::telemetry::local_component("prompt", &self.0.name);
         prompt.get(self.0.arguments, ctx).await
     }
 }

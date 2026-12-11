@@ -139,6 +139,31 @@ impl RequestError {
     }
 }
 
+impl RequestError {
+    /// What the client of a server whose masking setting is `mask`
+    /// receives for this error in a request about `subject`, as
+    /// [`tool_response`](Self::tool_response) and
+    /// [`into_protocol`](Self::into_protocol) send it, without logging: the
+    /// text of a tool's failure result, or the JSON-RPC error.
+    pub(crate) fn shown(
+        &self,
+        subject: Subject,
+        mask: bool,
+        name: &str,
+    ) -> Result<String, ProtocolError> {
+        let text = match &self.kind {
+            Kind::Protocol(error) => return Err(error.clone()),
+            Kind::Message(message) => message.clone(),
+            Kind::Unexpected(_) if mask => subject.masked(name),
+            Kind::Unexpected(error) => error.to_string(),
+        };
+        match subject {
+            Subject::Tool => Ok(text),
+            _ => Err(ProtocolError::internal(text)),
+        }
+    }
+}
+
 /// What a request's errors are about, which names it in the log and in the
 /// masked text.
 #[derive(Clone, Copy, Debug)]

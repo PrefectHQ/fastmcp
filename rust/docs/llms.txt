@@ -26,6 +26,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Auth checks](auth-checks.md): Decide which tools, resources, and prompts each caller can see and use, by scope, role, tag, or a check of your own.
 - [Authorization server](authorization-server.md): Issue tokens from the MCP server itself, with the OAuth 2.1 endpoints the MCP authorization spec names, over storage you provide or in memory.
 - [OAuth proxy](oauth-proxy.md): Let MCP clients sign in through an identity provider without dynamic client registration, such as GitHub or Google, with the proxy as their authorization server.
+- [Telemetry](telemetry.md): Record a span for each request a server answers and each request a client sends, with Python FastMCP's names and attributes, and export them to OpenTelemetry with `fastmcp-rs-otel`.
 
 ## Clients and testing
 

@@ -48,7 +48,7 @@ pub(crate) struct Components {
     pub(crate) options: Options,
     pub(crate) extensions: Extensions,
     pub(crate) middleware: crate::middleware::Stack,
-    pub(crate) span_hooks: super::span::SpanHooks,
+    pub(crate) telemetry: crate::telemetry::Hooks,
     /// How many changes the components have had.  A value computed from
     /// them is cached with the generation it was computed from, and is
     /// used only while the generation is the same.

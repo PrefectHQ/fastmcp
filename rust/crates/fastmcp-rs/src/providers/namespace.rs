@@ -212,12 +212,16 @@ impl Provider for Namespaced {
     async fn read_resource(
         &self,
         params: ReadResourceRequestParams,
-        ctx: Context,
+        mut ctx: Context,
     ) -> Result<Option<ReadResourceResponse>, RequestError> {
         // Dispatch looks a URI up before it reads it, so only a caller that
         // skips the lookup reads a URI outside the namespace.
         let outer = params.uri.clone();
         let inner = self.namespace.inner_uri(&params.uri);
+        ctx.provider_template = ctx
+            .provider_template
+            .as_deref()
+            .and_then(|template| self.namespace.inner_uri(template));
         let read = inner.clone().map(|inner| {
             let mut params = params;
             params.uri = inner;

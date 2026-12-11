@@ -230,12 +230,39 @@ delivers.
 
 ## Span seam
 
-Each request runs in a `tracing` span named `request`, with the fields
-`otel.name` (the method), `otel.kind` (`server`), and an empty
-`otel.status_code`.  `FastMCP::on_request_span(hook)` registers a hook
-that sees the span and the context before the request runs in it, so a
-telemetry bridge can set the span's parent from the trace context in
-`_meta` and add its attributes.  The code is in `server/span.rs`.
+`dispatch` runs each request in a `tracing` span with the target
+`fastmcp::telemetry` and the name `request`, whose fields are the
+OpenTelemetry attributes Python FastMCP records, with `otel.name` (the
+method), `otel.kind` (`server`), and `fastmcp.span.seam=true`
+(`telemetry/server.rs`, `RequestTrace`).  The span's outcome is recorded
+after the whole middleware chain, from the error the client receives, so a
+middleware that fails or gives up on a request ends the span as an error,
+and a panic ends it as the internal error.
+
+The terminal function of the chain is `telemetry::route`, which runs the
+component.  It finds the request span in the context, not as the current
+span, so a span a middleware opens does not split the request.  It
+claims the span with a compare-and-swap, renames it after the component,
+and records the component's attributes, as Python's `server_span` does
+inside the middleware; a drop guard releases the claim when the route ends
+or is dropped, as Python's `finally` does, so a retry claims the span
+again.  A request sent through `middleware::run` while the span is
+claimed records an `internal` span, and a route with no request span in
+its context, such as one with a detached context, records a `server` span.
+Those spans record their own outcome, masked as the server that answers
+the route masks errors, because the request span records the outcome only
+of its own server.  The route looks the component up only when a
+subscriber records the span, so a server with no telemetry pays for no
+lookup.
+
+`fastmcp::telemetry::Telemetry` is the hook trait for the work `tracing`
+fields cannot do: setting a span's parent from `_meta`, renaming a span
+after OpenTelemetry built it, adding the `exception` event, and writing a
+client span's trace context into `_meta`.  `FastMCP::telemetry` and
+`ClientBuilder::telemetry` register hooks; `FastMCP::on_request_span(hook)`
+registers a hook with only `request_span`.  The client records its spans in
+`telemetry/client.rs`.  `fastmcp-rs-otel` implements the trait; see
+[telemetry.md](../telemetry.md).
 
 ## Crates
 
