@@ -7,7 +7,7 @@ from mcp.types import TextResourceContents
 from fastmcp import Client, FastMCP
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from fastmcp.server.providers.openapi import MCPType, RouteMap
-from fastmcp.utilities.tests import run_server_async
+from fastmcp.utilities.tests import run_server_async, temporary_settings
 
 
 def create_fastmcp_server_for_headers() -> FastMCP:
@@ -58,6 +58,15 @@ async def sse_server():
     server = create_fastmcp_server_for_headers()
     async with run_server_async(server, transport="sse") as url:
         yield url
+
+
+@pytest.fixture
+async def sse_server_accepting_any_host():
+    """An SSE test server whose clients may send a foreign Host header."""
+    server = create_fastmcp_server_for_headers()
+    with temporary_settings(http_host_origin_protection=False):
+        async with run_server_async(server, transport="sse") as url:
+            yield url
 
 
 @pytest.fixture
@@ -172,10 +181,12 @@ async def test_server_headers_take_precedence_over_client_headers(shttp_server: 
         assert headers["x-server-header"] == "test-abc"
 
 
-async def test_client_with_excluded_header_is_ignored(sse_server: str):
+async def test_client_with_excluded_header_is_ignored(
+    sse_server_accepting_any_host: str,
+):
     async with Client(
         transport=SSETransport(
-            sse_server,
+            sse_server_accepting_any_host,
             headers={
                 "x-server-header": "test-client",
                 "host": "1.2.3.4",

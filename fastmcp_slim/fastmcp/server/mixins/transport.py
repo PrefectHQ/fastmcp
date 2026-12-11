@@ -50,6 +50,20 @@ def _format_host_for_url(host: str) -> str:
     return host
 
 
+def _resolve_host_origin_protection_for_run(
+    *,
+    host: str,
+    host_origin_protection: HostOriginProtection | None,
+    configured: HostOriginProtection | None,
+) -> HostOriginProtection:
+    """An explicit argument or setting wins; otherwise guard loopback binds."""
+    if host_origin_protection is not None:
+        return host_origin_protection
+    if configured is not None:
+        return configured
+    return "auto" if _is_loopback_host(host) else False
+
+
 def _resolve_allowed_hosts_for_run(
     *,
     host: str,
@@ -288,8 +302,10 @@ class TransportMixin:
             stateless: Alias for stateless_http for CLI consistency
             host_origin_protection: Whether to validate Host and Origin headers
                 before requests reach the MCP endpoint. Defaults to
-                settings.http_host_origin_protection. "auto" protects
-                localhost-bound servers and explicit host/origin allowlists.
+                settings.http_host_origin_protection; when that is unset too,
+                a server bound to a loopback host uses "auto" and any other
+                server uses False. "auto" protects localhost-bound servers and
+                explicit host/origin allowlists.
             allowed_hosts: Additional hostnames that may appear in the Host header.
             allowed_origins: Additional browser origins trusted by the request guard.
                 Configure CORS separately when browser JavaScript must read
@@ -310,10 +326,10 @@ class TransportMixin:
 
         host = host if host is not None else fastmcp.settings.host
         port = port if port is not None else fastmcp.settings.port
-        resolved_host_origin_protection = (
-            host_origin_protection
-            if host_origin_protection is not None
-            else fastmcp.settings.http_host_origin_protection
+        resolved_host_origin_protection = _resolve_host_origin_protection_for_run(
+            host=host,
+            host_origin_protection=host_origin_protection,
+            configured=fastmcp.settings.http_host_origin_protection,
         )
         resolved_allowed_hosts = _resolve_allowed_hosts_for_run(
             host=host,
@@ -432,7 +448,7 @@ class TransportMixin:
                 host_origin_protection=(
                     host_origin_protection
                     if host_origin_protection is not None
-                    else fastmcp.settings.http_host_origin_protection
+                    else fastmcp.settings.http_host_origin_protection or False
                 ),
                 allowed_hosts=(
                     allowed_hosts
@@ -456,7 +472,7 @@ class TransportMixin:
                 host_origin_protection=(
                     host_origin_protection
                     if host_origin_protection is not None
-                    else fastmcp.settings.http_host_origin_protection
+                    else fastmcp.settings.http_host_origin_protection or False
                 ),
                 allowed_hosts=(
                     allowed_hosts
