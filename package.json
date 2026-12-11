@@ -4,5 +4,8 @@
   "description": "npm workspace root for the TypeScript packages in this repository. The Python packages are managed by uv in pyproject.toml.",
   "workspaces": [
     "ts"
-  ]
+  ],
+  "scripts": {
+    "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts"
+  }
 }
