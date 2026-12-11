@@ -58,6 +58,19 @@ _JSON_SCHEMA_TYPE_MAP: dict[str, str] = {
 }
 
 
+def _fastmcp_executable() -> str:
+    """Return the ``fastmcp`` entry point installed alongside this interpreter.
+
+    Falls back to a PATH lookup when no sibling exists, e.g. when the
+    interpreter is not inside a venv that installed the console script.
+    """
+    for name in ("fastmcp", "fastmcp.exe"):
+        sibling = Path(sys.executable).with_name(name)
+        if sibling.is_file():
+            return str(sibling)
+    return "fastmcp"
+
+
 def _split_file_object(spec: str) -> tuple[str, str] | None:
     """Split ``file.py:object`` into its path and object name.
 
@@ -127,7 +140,7 @@ def resolve_server_spec(
     if file_object := _split_file_object(spec):
         file_part, obj = file_object
         return StdioTransport(
-            command="fastmcp",
+            command=_fastmcp_executable(),
             args=["run", f"{Path(file_part).resolve()}:{obj}", "--no-banner"],
         )
 
@@ -143,7 +156,7 @@ def resolve_server_spec(
             # Run via `fastmcp run` so scripts don't need mcp.run()
             resolved_path = path.resolve()
             return StdioTransport(
-                command="fastmcp",
+                command=_fastmcp_executable(),
                 args=["run", str(resolved_path), "--no-banner"],
             )
         return NodeStdioTransport(script_path=path.resolve())
