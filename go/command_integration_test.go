@@ -8,6 +8,9 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/prefectlabs/fastmcp-go/client"
 	"github.com/prefectlabs/fastmcp-go/fastmcptest"
@@ -74,6 +77,13 @@ func connectCommand(t *testing.T, opts ...client.Option) *client.Client {
 	// An empty -test.gocoverdir is allowed when coverage is off.
 	coverDir := flag.Lookup("test.gocoverdir").Value.String()
 	target := client.Command(exe, "-fastmcp.serve", "-test.run=^$", "-test.gocoverdir="+coverDir)
+	// Closing the client closes the server's input and waits for it to
+	// exit before it sends SIGTERM. A child built with the race detector
+	// and coverage, on a busy machine, can take longer than the SDK's
+	// default of five seconds to write its counters and exit, and the test
+	// checks that it exits cleanly, not how fast.
+	command, _ := target.(*mcp.CommandTransport)
+	command.TerminateDuration = time.Minute
 	c, err := client.Connect(t.Context(), target, opts...)
 	if err != nil {
 		t.Fatal(err)

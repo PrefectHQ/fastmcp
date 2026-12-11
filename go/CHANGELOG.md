@@ -111,7 +111,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   passes handler options to `Run`. `Run`
   does not return while a handler still runs. Over stdio, when the client
   closes its end, `Run` first answers every request it read before then,
-  which the Go SDK alone does not.
+  which the Go SDK alone does not, for as long as `ShutdownTimeout` allows.
+  It then ends the contexts of the handlers still running, as it does when
+  its context ends, so a client that exits mid-request no longer holds
+  `Run` forever.
 - Host and Origin checks on HTTP, with the rules of Python FastMCP and
   fastmcp-rs, so a web page cannot reach a local server through DNS
   rebinding. On a loopback bind, with a list, or with `auto`, the address
@@ -499,7 +502,8 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 - OpenTelemetry in the `otel` module, with the span names and attributes
   Python FastMCP records: `fastmcp.WithTelemetry(otel.NewTelemetry())`
   records a SERVER span for each request, renamed for the component it
-  reaches, with `delegate` and INTERNAL spans for mounted servers and
+  reaches, or for the tool a call that `ToolTimeoutMiddleware` timed out
+  was on its way to, with `delegate` and INTERNAL spans for mounted servers and
   calls inside a request; `otel.ClientMiddleware` records CLIENT spans and
   sends their trace context in `_meta`; `otel.NewUsageRecorder` records
   the `mcp.server.operation.duration` histogram for `UsageMiddleware`.

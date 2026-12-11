@@ -2,8 +2,10 @@ package fastmcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -22,24 +24,75 @@ import (
 // write their responses. A client that writes a request and then closes its
 // end, as `echo request | server` does, would get no reply. So the reader
 // that stdioCalls wraps returns io.EOF only once every call it passed on has
-// a response written, has been cancelled by the client, or the connection
-// has closed.
+// a response written or has been cancelled by the client, or once the
+// connection has closed or the shutdown timeout has run out.
 //
 // Requests are counted from the bytes on their way to the SDK, not in a
 // middleware, because a request the SDK has read but not yet dispatched is
 // invisible to middleware, and a handler returns before its response is
 // written.
+//
+// Holding back the end also holds back the SDK's cancellation of the
+// handlers, and a client that exits looks the same as one that only closed
+// its end, so stdioCalls bounds the wait: the shutdown timeout starts when
+// the reader reaches the end or Run's context ends, whichever comes first,
+// and when it runs out, stdioCalls ends cutoff, which ends the context of
+// every handler still running (see stdioScope), and releases the reader.
 type stdioCalls struct {
 	mu      sync.Mutex
 	changed sync.Cond
 	pending map[jsonrpc.ID]bool
 	closed  bool
+
+	timeout time.Duration
+	timer   *time.Timer
+	// cutoff ends when the shutdown timeout runs out.
+	cutoff context.Context
+	cut    context.CancelCauseFunc
+	// cutCalls is true when the timeout ran out with calls unanswered.
+	cutCalls bool
 }
 
-func newStdioCalls() *stdioCalls {
-	c := &stdioCalls{pending: map[jsonrpc.ID]bool{}}
+// errStdioCutOff is the cause of a stdio handler's context that the
+// shutdown timeout ended.
+var errStdioCutOff = fmt.Errorf("fastmcp: stdio shutdown timeout ran out: %w", context.DeadlineExceeded)
+
+func newStdioCalls(timeout time.Duration) *stdioCalls {
+	c := &stdioCalls{pending: map[jsonrpc.ID]bool{}, timeout: timeout}
 	c.changed.L = &c.mu
+	c.cutoff, c.cut = context.WithCancelCause(context.Background())
 	return c
+}
+
+// stopping starts the shutdown timeout, unless it has started already.
+func (c *stdioCalls) stopping() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.timer == nil {
+		c.timer = time.AfterFunc(c.timeout, c.cutOff)
+	}
+}
+
+// cutOff ends the context of every handler still running and stops the
+// reader's wait for their responses.
+func (c *stdioCalls) cutOff() {
+	c.mu.Lock()
+	c.cutCalls = c.cutCalls || len(c.pending) > 0 && !c.closed
+	c.closed = true
+	c.changed.Broadcast()
+	c.mu.Unlock()
+	c.cut(errStdioCutOff)
+}
+
+// stopped stops the shutdown timeout, and reports whether it ran out with
+// calls unanswered.
+func (c *stdioCalls) stopped() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.timer != nil {
+		c.timer.Stop()
+	}
+	return c.cutCalls
 }
 
 // transport returns the SDK transport for r and w, with the end of r held
@@ -107,7 +160,8 @@ func (c *stdioCalls) close() {
 	c.changed.Broadcast()
 }
 
-// waitAnswered returns once no call is pending or the connection closed.
+// waitAnswered returns once no call is pending, the connection closed, or
+// the shutdown timeout ran out.
 func (c *stdioCalls) waitAnswered() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -132,6 +186,7 @@ func (r *stdioReader) Read(p []byte) (int, error) {
 		if n > 0 {
 			return n, nil
 		}
+		r.calls.stopping()
 		r.calls.waitAnswered()
 	}
 	return n, err
@@ -184,3 +239,25 @@ func (w stdioWriter) Write(p []byte) (int, error) {
 }
 
 func (w stdioWriter) Close() error { return w.w.Close() }
+
+// stdioCutoffKey keys the context that ends when the shutdown timeout of
+// [Server.Run] over stdio runs out, in the context of every request it
+// serves.
+type stdioCutoffKey struct{}
+
+// stdioScope is a receiving middleware that ends a stdio request's context
+// when the shutdown timeout runs out. go-sdk derives a stdio handler's
+// context from one that never ends, and cancels it only when the client
+// cancels the request or the transport fails, so without this a handler
+// that waits for its context would hold Run forever.
+func stdioScope(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if cutoff, ok := ctx.Value(stdioCutoffKey{}).(context.Context); ok {
+			var cancel context.CancelCauseFunc
+			ctx, cancel = context.WithCancelCause(ctx)
+			defer cancel(nil)
+			defer context.AfterFunc(cutoff, func() { cancel(context.Cause(cutoff)) })()
+		}
+		return next(ctx, method, req)
+	}
+}

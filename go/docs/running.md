@@ -209,6 +209,10 @@ describes. The [Quickstart](quickstart.md) has a complete `main`.
 With no options, `Run` serves stdio on standard input and output, and
 returns when the client closes its end, once it has answered every request
 it read before then, so a request piped in with `echo` gets its response.
+A client that exits mid-request looks the same as one that only closed its
+end, so `Run` waits for those answers only as long as
+`fastmcp.ShutdownTimeout` allows, as [Shutting down](#shutting-down)
+describes, and then ends the contexts of the handlers still running.
 These environment variables select HTTP instead:
 
 | Variable | Meaning | Default |
@@ -519,9 +523,9 @@ func ExampleMaxRequestBodyBytes() {
 When the context ends, `Run` stops accepting requests, ends each open
 `subscriptions/listen` stream with its result, and waits for the requests
 in progress. `fastmcp.ShutdownTimeout` sets how long it waits; the default
-is 30 seconds. Requests still running then are cut off, their handlers'
-contexts end, and `Run` returns an error that wraps
-`context.DeadlineExceeded`. `Run` does not return while any handler is
+is 30 seconds. Over stdio the wait also starts when the client closes its
+end. Requests still running then are cut off, their handlers' contexts
+end, and `Run` returns an error that wraps `context.DeadlineExceeded`. `Run` does not return while any handler is
 still running, a route's handler included, so once it returns, the program
 can close what its handlers use, such as a database. A handler that ignores its context delays `Run`
 until it returns, and `Run` logs `fastmcp: waiting for handlers to return`

@@ -2,8 +2,10 @@ package otel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel/attribute"
@@ -53,10 +55,8 @@ func NewTelemetry(opts ...Option) *Telemetry {
 }
 
 type (
-	// requestSpanKey holds the request's SERVER span, which the route
-	// renames. Route may run on a goroutine of its own, as under
-	// ToolTimeoutMiddleware, so it only calls the span's methods, which
-	// are safe for concurrent use, and records nothing for the request.
+	// requestSpanKey holds the request's *requestSpan, which the route
+	// renames.
 	requestSpanKey struct{}
 	// routeServerKey holds the server whose routing has claimed a span in
 	// the context's request: a later route there is a call inside it.
@@ -88,8 +88,61 @@ func (t *Telemetry) Request(ctx context.Context, s *fastmcp.Server, method strin
 	parent, links := parentOf(ctx, req)
 	ctx, span := t.tracer.Start(parent, method, trace.WithSpanKind(trace.SpanKindServer),
 		trace.WithAttributes(attrs...), trace.WithLinks(links...))
-	ctx = context.WithValue(context.WithValue(ctx, requestSpanKey{}, span), propagatedKey{}, true)
-	return run(ctx, s, span, method, req, next)
+	rs := &requestSpan{span: span}
+	ctx = context.WithValue(context.WithValue(ctx, requestSpanKey{}, rs), propagatedKey{}, true)
+	return run(ctx, s, span, method, req, func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		rs.finish(ctx, s, method, req, err)
+		return res, err
+	})
+}
+
+// requestSpan is a request's SERVER span, which the route names after the
+// component the request reaches.
+//
+// Route may run on a goroutine of its own and finish after the request
+// does: ToolTimeoutMiddleware runs the rest of the chain on one, and
+// answers at its limit whether or not the call has reached the route. The
+// span's name would then depend on which goroutine ran first, so naming
+// and finishing take turns under mu, and a call that timed out before its
+// route named the span is named by finish instead, after the tool it
+// called. The route only calls the span's methods, which are safe for
+// concurrent use, and records nothing else for the request.
+type requestSpan struct {
+	span trace.Span
+	mu   sync.Mutex
+	// named is true once the span has its component's name, and finished
+	// once the request has returned, after which the span is not renamed.
+	named, finished bool
+}
+
+// name renames the span to name and sets each list of attrs on it in
+// turn, unless it is named already or the request has finished.
+func (r *requestSpan) name(name string, attrs ...[]attribute.KeyValue) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.named || r.finished {
+		return
+	}
+	r.named = true
+	r.span.SetName(name)
+	for _, a := range attrs {
+		r.span.SetAttributes(a...)
+	}
+}
+
+// finish marks the request finished. A tool call that timed out before its
+// route named the span was on its way to the tool when the timeout
+// answered, so finish names the span after the tool first, with the
+// attributes the route opens with. The component's own attributes come
+// from a lookup that only the route can make, so the span has none.
+func (r *requestSpan) finish(ctx context.Context, s *fastmcp.Server, method string, req mcp.Request, err error) {
+	if errors.Is(err, fastmcp.ErrToolTimeout) {
+		r.name(routeSpan(ctx, s, method, componentTypes[method], req))
+	}
+	r.mu.Lock()
+	r.finished = true
+	r.mu.Unlock()
 }
 
 // Route renames the request's SERVER span after the component the request
@@ -107,18 +160,16 @@ func (t *Telemetry) Route(ctx context.Context, s *fastmcp.Server, method string,
 		return t.inside(ctx, s, outer, method, componentType, req, next)
 	}
 	ctx = context.WithValue(ctx, routeServerKey{}, s)
-	requestSpan, ok := ctx.Value(requestSpanKey{}).(trace.Span)
+	rs, ok := ctx.Value(requestSpanKey{}).(*requestSpan)
 	// Span values need not be comparable, so the current span is told by
 	// its span context. Request records the route's error on it.
-	if ok && trace.SpanContextFromContext(ctx).Equal(requestSpan.SpanContext()) {
-		if !requestSpan.IsRecording() {
+	if ok && trace.SpanContextFromContext(ctx).Equal(rs.span.SpanContext()) {
+		if !rs.span.IsRecording() {
 			return next(ctx, method, req)
 		}
 		name, attrs := routeSpan(ctx, s, method, componentType, req)
-		requestSpan.SetName(name)
-		requestSpan.SetAttributes(attrs...)
-		requestSpan.SetAttributes(resolve(ctx, req).attrs...)
-		return next(context.WithValue(ctx, routeSpanKey{}, requestSpan), method, req)
+		rs.name(name, attrs, resolve(ctx, req).attrs)
+		return next(context.WithValue(ctx, routeSpanKey{}, rs.span), method, req)
 	}
 	// Without the request's span as the current span, which a middleware
 	// layer that starts a span of its own or a server reached without

@@ -554,7 +554,7 @@ func oidcProxyOptions(idp *authtest.IDP) oauth.OIDCProxyOptions {
 			UpstreamClientSecret: "upstream-secret",
 			BaseURL:              "http://localhost:8000",
 			Store:                store.NewMemory(),
-			JWTSigningKey:        proxySigningKey,
+			JWTSigningKeyBytes:   []byte(proxyKey),
 			Consent:              oauth.ConsentDisabled,
 			// Most tests register clients with any redirect URI.
 			InsecureAllowAnyClientRedirectURI: true,
@@ -606,7 +606,7 @@ func TestNewOIDCProxyRefusesOptionsBeforeDiscovery(t *testing.T) {
 		{"no config URL", func(_ *testing.T, _ *authtest.IDP, o *oauth.OIDCProxyOptions) { o.ConfigURL = "" }, "Missing required config URL"},
 		{"no client ID", func(_ *testing.T, _ *authtest.IDP, o *oauth.OIDCProxyOptions) { o.Proxy.UpstreamClientID = "" }, "Missing required client id"},
 		{"no secret or signing key", func(_ *testing.T, _ *authtest.IDP, o *oauth.OIDCProxyOptions) {
-			o.Proxy.UpstreamClientSecret, o.Proxy.JWTSigningKey = "", ""
+			o.Proxy.UpstreamClientSecret, o.Proxy.JWTSigningKeyBytes = "", nil
 		}, "Either UpstreamClientSecret or a JWT signing key must be provided"},
 		{"no base URL", func(_ *testing.T, _ *authtest.IDP, o *oauth.OIDCProxyOptions) { o.Proxy.BaseURL = "" }, "Missing required base URL"},
 		{"algorithm with a custom verifier", func(t *testing.T, idp *authtest.IDP, o *oauth.OIDCProxyOptions) {
@@ -642,9 +642,12 @@ func TestNewOIDCProxyAcceptsASigningKeyInPlaceOfASecret(t *testing.T) {
 		name   string
 		mutate func(*oauth.OIDCProxyOptions)
 	}{
-		{"key", func(o *oauth.OIDCProxyOptions) { o.Proxy.UpstreamClientSecret = "" }},
+		{"key", func(o *oauth.OIDCProxyOptions) {
+			o.Proxy.UpstreamClientSecret, o.Proxy.JWTSigningKeyBytes = "", nil
+			o.Proxy.JWTSigningKey = proxySigningKey
+		}},
 		{"key bytes", func(o *oauth.OIDCProxyOptions) {
-			o.Proxy.UpstreamClientSecret, o.Proxy.JWTSigningKey = "", ""
+			o.Proxy.UpstreamClientSecret = ""
 			o.Proxy.JWTSigningKeyBytes = []byte("0123456789abcdef0123456789abcdef")
 		}},
 	}

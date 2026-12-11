@@ -49,6 +49,13 @@ the server serves adds `fastmcp.component.type`, `fastmcp.component.key`
 in Python's form, such as `tool:forecast@`, and `fastmcp.provider.type`.
 Notifications get no span.
 
+`ToolTimeoutMiddleware` runs the rest of the chain on a goroutine of its
+own, and answers at its limit whether the call has reached the tool or
+not. A call it times out before the call reaches the tool still gets the
+span name `tools/call {name}` and the attributes in the table, but not
+the component's attributes, which come from looking the tool up when the
+call reaches it.
+
 A failed request sets the span's status to Error, adds an `exception`
 event, and sets `error.type` and `rpc.response.status_code` to the
 JSON-RPC error code. A tool that fails, or a `*fastmcp.Error` from
