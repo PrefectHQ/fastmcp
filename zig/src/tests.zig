@@ -975,3 +975,69 @@ test "elicit: a large float answer is the same in every round" {
         try testing.expectEqual(@as(i64, want), result.get("structuredContent").?.object.get("n").?.integer);
     }
 }
+
+const Board = struct {
+    count: usize = 0,
+
+    pub fn post(app: *Board, ctx: *fastmzp.Context) !usize {
+        app.count += 1;
+        try ctx.notifyResourceUpdated("board://posts");
+        return app.count;
+    }
+
+    pub fn posts(app: *Board) usize {
+        return app.count;
+    }
+};
+
+fn BoardServer(comptime subscriptions: bool) type {
+    return fastmzp.Server(Board, .{
+        .name = "board",
+        .version = "0",
+        .subscriptions = subscriptions,
+        .tools = .{ .post = .{} },
+        .resources = .{ .posts = .{ .uri = "board://posts" } },
+    });
+}
+
+test "subscriptions: a tool's resource update reaches a listener, and so does one from outside a request" {
+    var app: Board = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(BoardServer(true)) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const capabilities = (try h.client.connect(a)).result.get("capabilities").?.object;
+    try testing.expect(capabilities.get("resources").?.object.get("subscribe").?.bool);
+    try testing.expect(capabilities.get("resources").?.object.get("listChanged").?.bool);
+    try testing.expect(capabilities.get("tools").?.object.get("listChanged").?.bool);
+
+    const sub = (try h.client.listen(a, .{ .resource_subscriptions = &.{"board://posts"}, .resources_list_changed = true })).subscription;
+    defer sub.close();
+    const wait: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(2000), .clock = .awake } };
+
+    _ = try h.callText(a, "post", .{});
+    const updated = (try sub.next(a, wait)) orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("board://posts", updated.resource_updated);
+
+    try h.server.notifyResourcesChanged(testing.io);
+    try testing.expect(((try sub.next(a, wait)) orelse return error.TestUnexpectedResult) == .resources_list_changed);
+}
+
+test "subscriptions: off, listen is not served and nothing is advertised" {
+    var app: Board = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(BoardServer(false)) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const capabilities = (try h.client.connect(a)).result.get("capabilities").?.object;
+    try testing.expect(capabilities.get("resources").?.object.get("subscribe") == null);
+    try testing.expectEqual(@as(i64, -32601), (try h.client.listen(a, .{ .resources_list_changed = true })).failure.code);
+    // Publishing with no listen served is harmless.
+    try testing.expectEqualStrings("1", try h.callText(a, "post", .{}));
+}

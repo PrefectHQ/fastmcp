@@ -61,6 +61,11 @@ pub fn main(init: std.process.Init) !void {
   JSON-RPC errors.
 - **resources and templates.** `.resources = .{ .readme = .{ .uri = "x://readme" } }`;
   a URI with `{var}` is a template whose variables fill the argument struct.
+- **change notifications.** `subscriptions/listen` is served by default, as
+  FastMCP does: `ctx.notifyResourceUpdated(uri)` reaches clients subscribed
+  to `uri`, `ctx.notifyResourcesChanged()` those watching the list (the
+  server has both for use outside a request). `.subscriptions = false` turns
+  it off.
 - **prompts.** argument fields are strings (`?[]const u8` for optional);
   return a string (one user message) or `[]const schema.PromptMessage`.
 - **skills.** a `fastmzp.Skill` is a skill's exact bytes plus where it is
