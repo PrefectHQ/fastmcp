@@ -117,6 +117,21 @@ func (s *Server) atBoundary(method string, req mcp.Request, run func() (mcp.Resu
 // [WithMaskErrorDetails] masks the message here, once, after every
 // middleware layer has seen the error; see visible.
 func (s *Server) chainError(req mcp.Request, err error) (mcp.Result, error) {
+	return s.response(req, err, true)
+}
+
+// ErrorResponse returns what s sends a client for err, an error that s's
+// middleware chain or routing returned for req: a tool error result, or
+// an error whose code and message the client receives. It masks err as
+// [WithMaskErrorDetails] makes s mask it, but does not log what it hides.
+// A [Telemetry] uses it to record a failure as the client sees it.
+func (s *Server) ErrorResponse(req mcp.Request, err error) (mcp.Result, error) {
+	return s.response(req, err, false)
+}
+
+// response is chainError, which logs the details that masking hides when
+// logHidden is true.
+func (s *Server) response(req mcp.Request, err error, logHidden bool) (mcp.Result, error) {
 	f, failed := errors.AsType[*failure](err)
 	if _, ok := errors.AsType[*jsonrpc.Error](err); ok && !failed {
 		return nil, err
@@ -125,7 +140,7 @@ func (s *Server) chainError(req mcp.Request, err error) (mcp.Result, error) {
 		return nil, mcp.ResourceNotFoundError(r.Params.URI)
 	}
 	_, shown := errors.AsType[*Error](err)
-	visible := s.visible(f, err)
+	visible := s.visible(f, err, logHidden)
 	if _, ok := req.(*mcp.CallToolRequest); ok && (failed || shown) {
 		return errorResult(visible), nil
 	}

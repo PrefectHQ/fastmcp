@@ -274,6 +274,18 @@ Middleware sees errors before `WithMaskErrorDetails` masks them, so when
 only when the client could see it, unless the options set `ErrorDetails`.
 Read `docs/middleware.md`.
 
+## Telemetry
+
+OpenTelemetry lives in the separate module
+`github.com/prefectlabs/fastmcp-go/otel`, so add it with `go get` first.
+Python instruments every server once OpenTelemetry is installed; in Go,
+give the server `fastmcp.WithTelemetry(otel.NewTelemetry())`, and a client
+`client.WithMiddleware(otel.ClientMiddleware())`, first in the list. Both
+use the global providers unless `otel.WithTracerProvider` says otherwise,
+and record Python's span names and attributes. For Python's duration
+histogram, give `middleware.NewUsageMiddleware` the recorder that
+`otel.NewUsageRecorder()` returns. Read `docs/telemetry.md`.
+
 ## Authorization
 
 Protect an HTTP server with `fastmcp.WithAuth(provider)` in `New`, as

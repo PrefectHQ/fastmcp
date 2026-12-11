@@ -28,6 +28,7 @@ type serverConfig struct {
 	pushTimeout  time.Duration
 	display      serverDisplay
 	onDuplicate  DuplicateBehavior
+	telemetry    Telemetry
 	// setup runs, in order, on the new server once New has built it, for
 	// options that act on the server rather than configure it, such as
 	// WithExtension.

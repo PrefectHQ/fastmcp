@@ -426,6 +426,20 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   `docs/oauth.md` lists. `auth/authtest`'s
   fake identity provider gains an authorization code flow, refresh,
   revocation, and a discovery document.
+- OpenTelemetry in the `otel` module, with the span names and attributes
+  Python FastMCP records: `fastmcp.WithTelemetry(otel.NewTelemetry())`
+  records a SERVER span for each request, renamed for the component it
+  reaches, with `delegate` and INTERNAL spans for mounted servers and
+  calls inside a request; `otel.ClientMiddleware` records CLIENT spans and
+  sends their trace context in `_meta`; `otel.NewUsageRecorder` records
+  the `mcp.server.operation.duration` histogram for `UsageMiddleware`.
+  Each span records an error as its server shows it to a client, so a
+  server that masks errors keeps their details out of its spans. The root
+  package adds the `Telemetry` interface behind `WithTelemetry`, and
+  `Server.Name`, `Server.ErrorResponse`, and `HTTPVersion` for it. `FASTMCP_TELEMETRY_MODE`, `otel.WithMode`, and
+  `otel.Suppress` select Python's `native`, `propagation_only`, and `off`
+  modes. Interop tests check that a Go and a Python server record the same
+  spans for the same requests.
 - Docs in `docs/`, the `fastmcp-server` agent skill with a Go reference,
   and the `kitchen-sink` and `unit-converter` examples. The examples and
   the quickstart's `main` stop on SIGTERM as well as an interrupt, so `Run`

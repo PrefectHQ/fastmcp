@@ -139,13 +139,15 @@ func (s *Server) checkResourceAccess(ctx context.Context, req *mcp.ReadResourceR
 // dispatch runs it around its routing; mounting a server runs the child's
 // chain around the child's routing through it. It puts the chain state in
 // ctx, so lookups inside reach terminal past every layer, and a mounted
-// child's lookups find the child's components, not its parent's.
+// child's lookups find the child's components, not its parent's. The
+// request's Telemetry wraps terminal, inside the middleware, so its Route
+// sees the request as the server routes it; lookups skip it.
 func (s *Server) serveChain(ctx context.Context, method string, req mcp.Request, terminal mcp.MethodHandler) (mcp.Result, error) {
 	s.mu.Lock()
 	chain := slices.Clone(s.middleware)
 	s.mu.Unlock()
 	ctx = context.WithValue(ctx, chainKey{}, &chainState{server: s, terminal: terminal, req: req})
-	h := terminal
+	h := s.routed(ctx, terminal)
 	for _, wrap := range slices.Backward(chain) {
 		h = wrap(h)
 	}

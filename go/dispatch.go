@@ -59,11 +59,13 @@ func (s *Server) dispatch(next mcp.MethodHandler) mcp.MethodHandler {
 		ctx = withRequest(ctx, &request{server: s, src: newLiveSource(method, req)})
 		paged, req, cursor := pagerOf(req)
 		return s.atBoundary(method, req, func() (mcp.Result, error) {
-			res, err := s.serveChain(ctx, method, req, route)
-			if err != nil || paged == nil {
-				return res, err
-			}
-			return paged.page(res, cursor, s.pageSize())
+			return s.traced(ctx, method, req, func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				res, err := s.serveChain(ctx, method, req, route)
+				if err != nil || paged == nil {
+					return res, err
+				}
+				return paged.page(res, cursor, s.pageSize())
+			})
 		})
 	}
 }

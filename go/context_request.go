@@ -37,7 +37,7 @@ func withTransport(ctx context.Context, kind string) context.Context {
 func (s *Server) taggedHTTP(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.warnUnlessStarted()
-		h.ServeHTTP(w, r.WithContext(withTransport(r.Context(), transportHTTP)))
+		h.ServeHTTP(w, r.WithContext(withHTTPVersion(withTransport(r.Context(), transportHTTP), r)))
 	})
 }
 

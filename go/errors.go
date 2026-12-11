@@ -49,8 +49,9 @@ func (f *failure) Unwrap() error { return f.err }
 // With masking on, it is the [*Error] that err wraps, so a message added by
 // wrapping it is hidden too, or else a message that names only the call,
 // or "Internal server error" when there is no call to name; the server
-// logs err in those cases so the details are not lost.
-func (s *Server) visible(f *failure, err error) error {
+// logs err in those cases, when logHidden is true, so the details are not
+// lost.
+func (s *Server) visible(f *failure, err error, logHidden bool) error {
 	if !s.cfg.maskErrors {
 		return err
 	}
@@ -58,11 +59,15 @@ func (s *Server) visible(f *failure, err error) error {
 		return shown
 	}
 	if f == nil {
-		s.logger().Error("fastmcp: an error hidden from the client", "error", err)
+		if logHidden {
+			s.logger().Error("fastmcp: an error hidden from the client", "error", err)
+		}
 		return &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "Internal server error"}
 	}
-	s.logger().Error("handler error hidden from the client",
-		"method", f.call.Method, "name", f.call.Name, "error", err)
+	if logHidden {
+		s.logger().Error("handler error hidden from the client",
+			"method", f.call.Method, "name", f.call.Name, "error", err)
+	}
 	return maskedError(f.call)
 }
 
