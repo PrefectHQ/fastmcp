@@ -26,15 +26,6 @@ def _output_schema(content: dict[str, Any]) -> dict[str, Any] | None:
         pytest.param({"text/markdown": {"type": "string"}}, id="text"),
         pytest.param({"application/octet-stream": BINARY}, id="octet-stream"),
         pytest.param({"application/json": BINARY}, id="json-declared-binary"),
-        pytest.param(
-            {
-                "application/json": {
-                    "type": "string",
-                    "contentMediaType": "application/octet-stream",
-                }
-            },
-            id="json-declared-binary-3.1",
-        ),
     ],
 )
 def test_non_json_success_response_has_no_output_schema(content: dict[str, Any]):
@@ -60,16 +51,21 @@ def test_json_success_response_keeps_output_schema(content: dict[str, Any]):
     assert schema["properties"]["name"] == {"type": "string"}
 
 
-def test_json_string_with_encoded_content_keeps_output_schema():
+@pytest.mark.parametrize(
+    "annotations",
+    [
+        pytest.param({"contentMediaType": "text/html"}, id="media-type"),
+        pytest.param(
+            {"contentEncoding": "base64", "contentMediaType": "application/pdf"},
+            id="encoded-media-type",
+        ),
+    ],
+)
+def test_json_string_with_content_annotations_keeps_output_schema(
+    annotations: dict[str, str],
+):
     schema = _output_schema(
-        {
-            "application/json": {
-                "type": "string",
-                "minLength": 8,
-                "contentEncoding": "base64",
-                "contentMediaType": "application/pdf",
-            }
-        }
+        {"application/json": {"type": "string", "minLength": 8, **annotations}}
     )
 
     assert schema is not None
