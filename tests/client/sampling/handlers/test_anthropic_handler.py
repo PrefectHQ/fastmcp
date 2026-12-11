@@ -19,6 +19,7 @@ from mcp_types import (
     SamplingMessage,
     TextContent,
     TextResourceContents,
+    ToolChoice,
     ToolResultContent,
     ToolUseContent,
 )
@@ -346,6 +347,12 @@ def test_convert_tool_choice_none():
     )
     # Anthropic doesn't have "none", returns None to signal tools should be omitted
     assert result is None
+
+
+def test_convert_tool_choice_without_mode_defaults_to_auto():
+    """`mode` is optional in the MCP schema; leaving it out means auto."""
+    result = AnthropicSamplingHandler._convert_tool_choice_to_anthropic(ToolChoice())
+    assert result == {"type": "auto"}
 
 
 def test_convert_tool_choice_unknown_raises():

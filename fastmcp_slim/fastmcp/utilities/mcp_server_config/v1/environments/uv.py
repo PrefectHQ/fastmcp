@@ -130,12 +130,20 @@ class UVEnvironment(Environment):
         if output_dir is None:
             import tempfile
 
-            output_dir = Path(tempfile.mkdtemp(prefix="fastmcp-env-"))
-            logger.info(f"Creating ephemeral environment in {output_dir}")
+            ephemeral_dir = Path(tempfile.mkdtemp(prefix="fastmcp-env-"))
+            logger.info(f"Creating ephemeral environment in {ephemeral_dir}")
+            try:
+                self._prepare_project(ephemeral_dir)
+            except BaseException:
+                # The caller never receives this path, so remove it on failure
+                shutil.rmtree(ephemeral_dir, ignore_errors=True)
+                raise
         else:
             logger.info(f"Creating persistent environment in {output_dir}")
-            output_dir = Path(output_dir).resolve()
+            self._prepare_project(Path(output_dir).resolve())
 
+    def _prepare_project(self, output_dir: Path) -> None:
+        """Create a uv project in output_dir and install the configured settings."""
         # Initialize the project
         logger.debug(f"Initializing uv project in {output_dir}")
         try:
@@ -143,10 +151,10 @@ class UVEnvironment(Environment):
                 [
                     "uv",
                     "init",
-                    "--project",
-                    str(output_dir),
+                    "--no-workspace",
                     "--name",
                     "fastmcp-env",
+                    str(output_dir),
                 ],
                 check=True,
                 capture_output=True,
