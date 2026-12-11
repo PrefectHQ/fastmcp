@@ -278,6 +278,35 @@ async def test_proxy_ping_surfaces_wrong_remote_path():
                 await client.ping()
 
 
+async def test_proxy_ping_with_modern_backend():
+    """A 2025-11-25 client pings a proxy whose backend negotiated 2026-07-28.
+
+    2026-07-28 dropped `ping` (SEP-2575), so forwarding the front's ping as a
+    backend `ping` returned -32601; the proxy must answer the front itself.
+    """
+    remote = FastMCP("remote")
+    async with run_server_async(remote, transport="http") as url:
+        proxy = create_proxy(StreamableHttpTransport(url), mode="auto")
+
+        async with Client(proxy, mode="legacy") as client:
+            assert await client.ping() is True
+
+
+async def test_proxy_ping_surfaces_wrong_remote_path_with_modern_backend():
+    """In auto mode the ping handler probes the backend with `server/discover`;
+    a wrong backend path must still surface as an error, not a silent success.
+    """
+    remote = FastMCP("remote")
+    async with run_server_async(remote, transport="http") as url:
+        proxy = create_proxy(
+            StreamableHttpTransport(url.removesuffix("/mcp")), mode="auto"
+        )
+
+        async with Client(proxy, mode="legacy") as client:
+            with pytest.raises(MCPError):
+                await client.ping()
+
+
 async def test_proxy_initialize_defers_remote_connection_error():
     port = find_available_port()
     proxy = create_proxy(
