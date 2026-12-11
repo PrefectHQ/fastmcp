@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-10T22:33:35+00:00",
- "source_commit": "06f51918bb8a67805358e5b80fb71475c8943160",
+ "generated_at": "2026-12-11T02:21:33+00:00",
+ "source_commit": "b141a8d256f62dd42b6b5a2944dfed362f9fec5a",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -4920,9 +4920,9 @@
    "module": "fastmcp.utilities.mcp_server_config.v1.environments.uv",
    "path": "fastmcp_slim/fastmcp/utilities/mcp_server_config/v1/environments/uv.py",
    "public": false,
-   "statements": 74,
+   "statements": 79,
    "hit": 0,
-   "functions": 3,
+   "functions": 4,
    "functions_hit": 0,
    "symbols": [],
    "tests": 0,
