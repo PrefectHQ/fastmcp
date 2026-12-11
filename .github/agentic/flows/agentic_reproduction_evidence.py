@@ -24,9 +24,17 @@ def materialize_regression(repository: Path, outcome: dict) -> dict:
     patch = outcome["regression_patch"]
     if git(repository, "rev-parse", "HEAD") != outcome["base_sha"]:
         raise ValueError("Regression checkout differs from its reported baseline")
-    paths = apply_patch(repository, patch)
+    try:
+        paths = apply_patch(repository, patch)
+    except (RuntimeError, ValueError) as error:
+        # A test patch the reproducer garbled is weak evidence, not a broken
+        # run: the reviewer sees it was rejected and judges the rest.
+        return {"status": "rejected", "reason": str(error)[:2000]}
     if any(not path.startswith("tests/") for path in paths):
-        raise ValueError("Reproduction evidence must change tests only")
+        return {
+            "status": "rejected",
+            "reason": "Reproduction evidence must change tests only",
+        }
     return {
         "status": "materialized",
         "base_sha": outcome["base_sha"],
