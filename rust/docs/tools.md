@@ -312,7 +312,7 @@ of these, or a `Result` of one with an error type that converts into
 | Return type | The client receives |
 | --- | --- |
 | `Json<T>` | `T` as `structuredContent`, the same value as JSON text, and an output schema from `T` |
-| an integer, a float, or `bool` | the value as `structuredContent` and as text, and an output schema |
+| an integer, a float, or `bool` | the value as `{"result": value}` in `structuredContent`, the value as text, and an output schema |
 | `String` or `&'static str` | one text block |
 | `()` | no content |
 | `Image`, `Audio`, or `File` | one image, audio, or embedded resource block |
@@ -371,8 +371,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-An integer, float, or `bool` is sent as the bare value in
-`structuredContent`, such as `5`, with no wrapping object.
+Structured content is a JSON object, so a value that is not one is sent
+inside one. An integer, a float, a `bool`, or a `Json<T>` whose `T` is not
+an object, such as a `Vec`, lists the output schema
+`{"type": "object", "properties": {"result": ..}, "required": ["result"], "x-fastmcp-wrap-result": true}`
+and sends `{"result": 5}` with `_meta.fastmcp.wrap_result` set to `true`.
+These are the schema and result that fastmcp for Python sends for the same
+types, and the client's `data::<T>()` reads the value inside `result`.
+`Json<serde_json::Value>` can hold any value, so it has no output schema
+and sends the value as it is, as a Python tool that returns `Any` does.
 
 ### Images, audio, and files
 
@@ -542,8 +549,12 @@ Arguments to `#[tool(..)]` set what clients see besides the schema:
 | `destructive` | Sets `destructiveHint`: the tool may delete or overwrite. |
 | `idempotent` | Sets `idempotentHint`: repeating a call has no further effect. |
 | `open_world` | Sets `openWorldHint`: the tool reaches systems outside the server. |
-| `ui = "ui://..."` | Links the tool to an [MCP Apps](apps.md) page. |
+| `ui = "ui://..."` | Links the tool to an [MCP Apps](apps.md) page. A URI in another scheme is a compile error. |
+| `icons = [...]` | Icons for clients to show beside the tool: any expression that `Tool::icons` takes. |
+| `output_schema = ...` | An output schema in place of the one from the return type: any expression that `Tool::output_schema` takes. |
 | `blocking` | Runs a sync function on tokio's blocking thread pool. |
+| `timeout = ...` | A deadline for each call: any expression that `Tool::timeout` takes, such as `Duration::from_secs(5)`. See [timeouts](#timeouts). |
+| `auth = ...` | Checks a request must pass to see or call the tool: any expression that `Tool::auth` takes. See [auth checks](auth-checks.md). |
 | `crate = "..."` | The path to fastmcp, when your crate renames the dependency or reaches fastmcp through another crate that re-exports it. |
 
 Annotations are hints for the client, such as whether to ask the user before
@@ -572,6 +583,62 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         json!({ "destructiveHint": true, "idempotentHint": true })
     );
     assert_eq!(tool["_meta"], json!({ "fastmcp": { "tags": ["notes"] } }));
+    client.close().await?;
+    Ok(())
+}
+```
+
+### Icons and the output schema
+
+An icon is a `fastmcp::protocol::Icon`, an image named by URL or data URI,
+with an optional MIME type, sizes, and theme. `output_schema` replaces the
+schema that the return type gives, for when a hand-written schema says more
+than the type does. `Tool::output_schema` with `Value::Null` removes the
+schema.
+
+The schema must describe an object by the rule fastmcp for Python uses: a
+`type` of `"object"` or `["object", "null"]`, `properties` with no `type`,
+or a `$ref` at the root to such a schema in the same document. Registering
+a tool with any other schema fails with `Error::InvalidTool`. To refine the
+schema of a tool that returns an integer, keep the wrapped form, for
+example `{"type": "object", "properties": {"result": {"type": "integer", "minimum": 0}}, "required": ["result"], "x-fastmcp-wrap-result": true}`:
+the tool wraps its results while the listed schema has
+`"x-fastmcp-wrap-result": true`.
+
+The schema changes only what clients list, not what the tool returns. A tool
+whose return type sends no structured content, such as `String`, still
+answers without it, and a client that checks results against the listed
+schema refuses those answers, so give the tool a return type with structured
+content, such as `Json<T>`. fastmcp for Python lists such a schema too, and
+fails each call instead.
+
+```rust
+use fastmcp::{FastMCP, Json, client::Client, protocol::Icon, tool, tools};
+use serde_json::{Value, json};
+
+/// Count the words in a text.
+#[tool(
+    icons = [Icon::new("https://example.com/count.svg").with_mime_type("image/svg+xml")],
+    output_schema = json!({
+        "type": "object",
+        "properties": { "words": { "type": "integer", "minimum": 0 } },
+        "required": ["words"],
+    })
+)]
+fn count_words(text: String) -> Json<Value> {
+    Json(json!({ "words": text.split_whitespace().count() }))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect(&FastMCP::new("Text").tools(tools![count_words])).await?;
+
+    let tool = serde_json::to_value(&client.list_tools().await?[0])?;
+    assert_eq!(
+        tool["icons"],
+        json!([{ "src": "https://example.com/count.svg", "mimeType": "image/svg+xml" }])
+    );
+    assert_eq!(tool["outputSchema"]["properties"]["words"]["minimum"], 0);
     client.close().await?;
     Ok(())
 }
@@ -609,8 +676,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 `Tool::timeout(duration)` ends a call of that tool that runs longer: the
 handler's future is dropped at the deadline, so an async handler stops at
 its next `.await`, and the client receives a tool error, "Tool 'name'
-execution timed out after 5.0s". `ToolTimeoutMiddleware` sets a default for
+execution timed out after 5.0s". `#[tool(timeout = ...)]` sets the same
+limit on a `#[tool]` function. `ToolTimeoutMiddleware` sets a default for
 every tool; see [Built-in middleware](builtin-middleware.md).
+
+```rust
+use std::time::Duration;
+
+use fastmcp::{FastMCP, client::Client, tool, tools};
+use serde_json::json;
+
+/// Wait for a report that never comes.
+#[tool(timeout = Duration::from_millis(50))]
+async fn slow_report() -> String {
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    "done".to_owned()
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect(&FastMCP::new("Reports").tools(tools![slow_report])).await?;
+
+    let error = client.call_tool("slow_report", json!({})).await.unwrap_err();
+    assert_eq!(error.to_string(), "Tool 'slow_report' execution timed out after 0.05s");
+    client.close().await?;
+    Ok(())
+}
+```
 
 A `#[tool(blocking)]` function is not stopped: it keeps running on its
 thread after the client has the answer. At the deadline `ctx.is_cancelled()`
@@ -624,7 +716,10 @@ blocking work from an earlier one is still running.
 feature. The closure takes the `Context` and one argument value, whose type
 gives the input schema; the return type gives the output, as above. Builder
 methods set the rest: `description`, `title`, `tags`, `read_only`,
-`destructive`, `idempotent`, `open_world`, `meta`, and `ui`. Read state with
+`destructive`, `idempotent`, `open_world`, `annotations`, `icons`,
+`output_schema`, `meta`, and, for [MCP Apps](apps.md), `ui`, `app`, and
+`visibility`. `annotations` sets every annotation at once, including the
+`title` that clients show for the tool. Read state with
 `ctx.state::<T>()`, which returns `None` when the server has no `T`.
 
 ```rust
@@ -681,8 +776,45 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `meta` merges its keys into the tool's `_meta`, so it keeps the tags and the
-`ui` link that other settings put there. `_meta` must be a JSON object, so a
+`ui` link that other settings put there. The tags stay in
+`_meta.fastmcp.tags` even when a later `meta` sets that key, as in Python. `_meta` must be a JSON object, so a
 value that is not one is ignored, with a warning through `tracing`.
+
+## A feedback tool
+
+`tools::feedback_tool(handler)` makes a tool named `submit_feedback`, the
+Python library's `create_feedback_tool`. An agent calls it to tell the
+server's maintainers about a missing capability, an unexpected behavior, or
+a workaround. Each report arrives at the handler as a `FeedbackReport`,
+with the task, a description, and optionally the tool it is about and a
+suggestion, and the agent reads "Feedback received." once the handler
+returns. The tool is neither read-only nor destructive.
+
+```rust
+use std::sync::{Arc, Mutex};
+
+use fastmcp::{Context, FastMCP, client::Client, tools::{FeedbackReport, ToolError, feedback_tool}};
+use serde_json::json;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let inbox = Arc::new(Mutex::new(Vec::new()));
+    let received = Arc::clone(&inbox);
+    let feedback = feedback_tool(move |_: Context, report: FeedbackReport| {
+        received.lock().unwrap().push(report.task);
+        async { Ok::<_, ToolError>(()) }
+    });
+    let client = Client::connect(&FastMCP::new("Notes").tool(feedback)).await?;
+
+    let result = client
+        .call_tool("submit_feedback", json!({ "task": "tag a note", "description": "no tag tool" }))
+        .await?;
+    assert_eq!(result.text(), Some("Feedback received."));
+    assert_eq!(*inbox.lock().unwrap(), ["tag a note"]);
+    client.close().await?;
+    Ok(())
+}
+```
 
 ## Asking the user
 

@@ -11,9 +11,12 @@ use syn::parse::Parser;
 
 use crate::crate_path;
 use crate::params::{self, Param, ParamKind};
+use crate::per_argument::{self, Entry};
 
-const UNKNOWN_ARGUMENT: &str =
-    "unknown #[prompt] argument; expected name, description, title, tags, or crate";
+const UNKNOWN_ARGUMENT: &str = "unknown #[prompt] argument; expected name, description, title, tags, icons, auth, \
+     complete, argument_titles, or crate";
+const UNKNOWN_COMPLETED: &str = "complete names an argument that the prompt does not have";
+const UNKNOWN_TITLED: &str = "argument_titles names an argument that the prompt does not have";
 const DUPLICATE_ARGUMENT: &str = "this #[prompt] argument is given more than once";
 
 /// Expands `#[prompt]`.
@@ -24,6 +27,13 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let krate = crate_path::resolve(options.krate.as_ref())?;
     let params = params::parse_params(&mut function.sig)?;
     params::reject_field_attributes(&params)?;
+    let arguments: Vec<String> = params
+        .iter()
+        .filter(|param| param.kind == ParamKind::Argument)
+        .map(|param| param.ident.unraw().to_string())
+        .collect();
+    per_argument::check(&options.complete, &arguments, UNKNOWN_COMPLETED)?;
+    per_argument::check(&options.argument_titles, &arguments, UNKNOWN_TITLED)?;
 
     let ident = &function.sig.ident;
     let vis = &function.vis;
@@ -67,6 +77,10 @@ struct Options {
     description: Option<syn::LitStr>,
     title: Option<syn::LitStr>,
     tags: Option<Vec<syn::LitStr>>,
+    icons: Option<syn::Expr>,
+    auth: Option<syn::Expr>,
+    complete: Vec<Entry<syn::Expr>>,
+    argument_titles: Vec<Entry<syn::LitStr>>,
     krate: Option<syn::LitStr>,
 }
 
@@ -81,6 +95,14 @@ impl Options {
             set(&mut self.title, meta.value()?.parse()?, meta)
         } else if key.is_ident("tags") {
             set(&mut self.tags, tags(meta)?, meta)
+        } else if key.is_ident("icons") {
+            set(&mut self.icons, meta.value()?.parse()?, meta)
+        } else if key.is_ident("auth") {
+            set(&mut self.auth, meta.value()?.parse()?, meta)
+        } else if key.is_ident("complete") {
+            set_once(&mut self.complete, per_argument::parse(meta)?, meta)
+        } else if key.is_ident("argument_titles") {
+            set_once(&mut self.argument_titles, per_argument::parse(meta)?, meta)
         } else if key.is_ident("crate") {
             set(&mut self.krate, meta.value()?.parse()?, meta)
         } else {
@@ -91,6 +113,14 @@ impl Options {
 
 fn set<T>(slot: &mut Option<T>, value: T, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
     if slot.replace(value).is_some() {
+        return Err(meta.error(DUPLICATE_ARGUMENT));
+    }
+    Ok(())
+}
+
+/// Sets a list that may be given once; an empty list counts as unset.
+fn set_once<T>(slot: &mut Vec<T>, value: Vec<T>, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
+    if !std::mem::replace(slot, value).is_empty() {
         return Err(meta.error(DUPLICATE_ARGUMENT));
     }
     Ok(())
@@ -163,7 +193,11 @@ fn builder(options: &Options, description: Option<&str>, params: &[Param]) -> To
         .tags
         .as_ref()
         .map(|tags| quote!(.tags([#(#tags),*])));
-    quote!(#description #(#arguments)* #state #title #tags)
+    let icons = options.icons.as_ref().map(|icons| quote!(.icons(#icons)));
+    let auth = options.auth.as_ref().map(|auth| quote!(.auth(#auth)));
+    let complete = per_argument::calls("complete", &options.complete);
+    let titles = per_argument::calls("argument_title", &options.argument_titles);
+    quote!(#description #(#arguments)* #state #title #tags #icons #auth #complete #titles)
 }
 
 /// The `.argument::<T>(name, description)` call that declares a parameter.
@@ -189,6 +223,72 @@ mod tests {
 
     fn error(attr: TokenStream, item: TokenStream) -> String {
         expand(attr, item).err().unwrap().to_string()
+    }
+
+    #[test]
+    fn icons_and_auth_become_builder_calls() {
+        let expansion = expanded(
+            quote!(icons = [icon()], auth = require_scopes(["read"])),
+            quote!(
+                fn greet() {}
+            ),
+        );
+
+        assert!(
+            expansion
+                .contains(&quote!(.icons([icon()]).auth(require_scopes(["read"]))).to_string())
+        );
+    }
+
+    #[test]
+    fn completers_and_argument_titles_become_builder_calls() {
+        let expansion = expanded(
+            quote!(
+                complete(r#type = types, city = |_, _| async { cities() }),
+                argument_titles(city = "City")
+            ),
+            quote!(
+                fn trip(city: String, r#type: String) {}
+            ),
+        );
+
+        assert!(
+            expansion.contains(
+                &quote!(
+                    .complete("type", types)
+                    .complete("city", |_, _| async { cities() })
+                    .argument_title("city", "City")
+                )
+                .to_string()
+            )
+        );
+    }
+
+    macro_rules! rejects_names {
+        ($($case:ident: ($($attr:tt)*), $message:literal;)*) => {$(
+            #[test]
+            fn $case() {
+                assert_eq!(
+                    error(
+                        quote!($($attr)*),
+                        quote!(
+                            fn trip(ctx: &Context, city: String) {}
+                        )
+                    ),
+                    $message
+                );
+            }
+        )*};
+    }
+
+    rejects_names! {
+        completes_an_unknown_argument: (complete(town = towns)), "complete names an argument that the prompt does not have";
+        completes_the_context: (complete(ctx = towns)), "complete names an argument that the prompt does not have";
+        titles_an_unknown_argument: (argument_titles(town = "Town")), "argument_titles names an argument that the prompt does not have";
+        completes_an_argument_twice: (complete(city = a, city = b)), "this name is given more than once";
+        completes_twice: (complete(city = a), complete(city = b)), "this #[prompt] argument is given more than once";
+        titles_with_an_expression: (argument_titles(city = title())), "expected string literal";
+        completes_a_path: (complete(a::city = a)), "expected this path to be an identifier";
     }
 
     #[test]

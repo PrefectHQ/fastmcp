@@ -15,7 +15,9 @@ use crate::crate_path;
 use crate::params::{self, Param, ParamKind};
 
 const UNKNOWN_ARGUMENT: &str = "unknown #[tool] argument; expected name, description, title, \
-     tags, read_only, destructive, idempotent, open_world, ui, blocking, or crate";
+     tags, read_only, destructive, idempotent, open_world, ui, icons, output_schema, auth, \
+     timeout, blocking, or crate";
+const NOT_A_PAGE: &str = "an app page must be a ui:// URI";
 const DUPLICATE_ARGUMENT: &str = "this #[tool] argument is given more than once";
 const FLAG_WITH_VALUE: &str =
     "this #[tool] argument is a flag and takes no value; write it alone to turn it on";
@@ -94,6 +96,10 @@ struct Options {
     idempotent: Option<()>,
     open_world: Option<()>,
     ui: Option<syn::LitStr>,
+    icons: Option<syn::Expr>,
+    output_schema: Option<syn::Expr>,
+    auth: Option<syn::Expr>,
+    timeout: Option<syn::Expr>,
     blocking: Option<()>,
     krate: Option<syn::LitStr>,
 }
@@ -118,7 +124,15 @@ impl Options {
         } else if key.is_ident("open_world") {
             set(&mut self.open_world, flag(meta)?, meta)
         } else if key.is_ident("ui") {
-            set(&mut self.ui, meta.value()?.parse()?, meta)
+            set(&mut self.ui, page(meta)?, meta)
+        } else if key.is_ident("icons") {
+            set(&mut self.icons, meta.value()?.parse()?, meta)
+        } else if key.is_ident("output_schema") {
+            set(&mut self.output_schema, meta.value()?.parse()?, meta)
+        } else if key.is_ident("auth") {
+            set(&mut self.auth, meta.value()?.parse()?, meta)
+        } else if key.is_ident("timeout") {
+            set(&mut self.timeout, meta.value()?.parse()?, meta)
         } else if key.is_ident("blocking") {
             set(&mut self.blocking, flag(meta)?, meta)
         } else if key.is_ident("crate") {
@@ -127,6 +141,17 @@ impl Options {
             Err(meta.error(UNKNOWN_ARGUMENT))
         }
     }
+}
+
+/// Parses `ui = "ui://.."`, which must name a `ui://` page, the check that
+/// registering a tool built without the macro makes at run time.
+fn page(meta: &ParseNestedMeta<'_>) -> syn::Result<syn::LitStr> {
+    let uri: syn::LitStr = meta.value()?.parse()?;
+    let scheme = uri.value().get(..5).map(str::to_ascii_lowercase);
+    if scheme.as_deref() != Some("ui://") {
+        return Err(syn::Error::new(uri.span(), NOT_A_PAGE));
+    }
+    Ok(uri)
 }
 
 /// Checks that a flag such as `read_only` is written alone, without a
@@ -243,7 +268,18 @@ fn builder(options: &Options, description: Option<&str>, params: &[Param]) -> To
         .as_ref()
         .map(|tags| quote!(.tags([#(#tags),*])));
     let ui = options.ui.as_ref().map(|uri| quote!(.ui(#uri)));
-    quote!(#description #state #title #read_only #destructive #idempotent #open_world #tags #ui)
+    let icons = options.icons.as_ref().map(|icons| quote!(.icons(#icons)));
+    let output_schema =
+        (options.output_schema.as_ref()).map(|schema| quote!(.output_schema(#schema)));
+    let auth = options.auth.as_ref().map(|auth| quote!(.auth(#auth)));
+    let timeout = options
+        .timeout
+        .as_ref()
+        .map(|limit| quote!(.timeout(#limit)));
+    quote! {
+        #description #state #title #read_only #destructive #idempotent #open_world #tags #ui
+        #icons #output_schema #auth #timeout
+    }
 }
 
 #[cfg(test)]
@@ -510,6 +546,56 @@ mod tests {
                 .ui("ui://weather/dashboard")
             )
             .to_string()
+        );
+    }
+
+    #[test]
+    fn expression_arguments_become_builder_calls() {
+        assert_eq!(
+            builder_calls(
+                quote!(
+                    timeout = Duration::from_secs(5),
+                    auth = require_scopes(["admin"]),
+                    output_schema = json!({ "type": "object" }),
+                    icons = [Icon::new("https://a.example/i.png")]
+                ),
+                quote!(
+                    fn add() {}
+                )
+            ),
+            quote!(
+                .icons([Icon::new("https://a.example/i.png")])
+                .output_schema(json!({ "type": "object" }))
+                .auth(require_scopes(["admin"]))
+                .timeout(Duration::from_secs(5))
+            )
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn an_app_page_must_be_a_ui_uri() {
+        assert_eq!(
+            error(
+                quote!(ui = "https://a.example/page"),
+                quote!(
+                    fn add() {}
+                )
+            ),
+            "an app page must be a ui:// URI"
+        );
+    }
+
+    #[test]
+    fn an_app_page_must_be_a_string() {
+        assert_eq!(
+            error(
+                quote!(ui = page),
+                quote!(
+                    fn add() {}
+                )
+            ),
+            "expected string literal"
         );
     }
 

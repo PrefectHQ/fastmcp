@@ -1,6 +1,7 @@
 //! The result of a tool call, as the client sees it.
 
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::{client::ClientError, protocol};
 
@@ -17,7 +18,9 @@ impl ToolCallResult {
 
     /// The result's `structuredContent`, decoded as `T`.  Missing structured
     /// content decodes as JSON `null`, so `Option<T>` gives `None` and `()`
-    /// succeeds.
+    /// succeeds.  A result whose `_meta.fastmcp.wrap_result` is `true`
+    /// carries a value that is not an object, such as an integer, as
+    /// `{"result": value}`; `data` decodes the `result` value.
     ///
     /// # Errors
     ///
@@ -25,8 +28,23 @@ impl ToolCallResult {
     /// decode as `T`, including when it is missing and `T` does not accept
     /// `null`.
     pub fn data<T: DeserializeOwned>(&self) -> Result<T, ClientError> {
-        let value = self.result.structured_content.clone().unwrap_or_default();
-        Ok(serde_json::from_value(value)?)
+        Ok(serde_json::from_value(self.structured())?)
+    }
+
+    /// The structured content that [`data`](Self::data) decodes, with a
+    /// wrapped value taken out of `{"result": value}`.  It is not generic,
+    /// so one function record covers every outcome in the coverage report.
+    fn structured(&self) -> Value {
+        let mut value = self.result.structured_content.clone().unwrap_or_default();
+        let meta = self
+            .result
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get("fastmcp"));
+        if meta.and_then(|fastmcp| fastmcp.get("wrap_result")) == Some(&Value::Bool(true)) {
+            value = value.get_mut("result").map_or(Value::Null, Value::take);
+        }
+        value
     }
 
     /// The text of the result's first text block.

@@ -119,7 +119,7 @@ mod tests {
         });
         FastMCP::new("identified")
             .version("1.2.3")
-            .tool(Tool::new("t", |_: Context, _: Empty| async { 1 }))
+            .tool(Tool::new("t", |_: Context, _: Empty| async { "t" }))
             .resource(template)
             .prompt(prompt)
             .skill(skill)

@@ -466,3 +466,38 @@ fn a_template_error_names_the_template() {
         "invalid URI template \"a://{\": a `{` has no matching `}`"
     );
 }
+
+/// What a client reads from a file resource over a file holding `bytes`,
+/// served as `mime_type`: the first item, or the error's text.
+async fn read_file(bytes: &[u8], mime_type: &str) -> Result<Value, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data");
+    std::fs::write(&path, bytes).unwrap();
+    let resource = Resource::file("file://data", &path)
+        .unwrap()
+        .mime_type(mime_type);
+    let client = Client::connect(&FastMCP::new("s").resource(resource))
+        .await
+        .unwrap();
+    let read = client.read_resource("file://data").await;
+    client.close().await.unwrap();
+    read.map(|result| json!(result.contents[0]))
+        .map_err(|error| {
+            error
+                .to_string()
+                .replace(&path.display().to_string(), "<path>")
+        })
+}
+
+#[rstest]
+#[case::text(b"hi", "text/plain", Ok(json!({ "uri": "file://data", "mimeType": "text/plain", "text": "hi" })))]
+#[case::blob(b"hi", "image/png", Ok(json!({ "uri": "file://data", "mimeType": "image/png", "blob": "aGk=" })))]
+#[case::not_utf8(b"\xff", "text/plain", Err("Error reading file <path> (-32603)".to_owned()))]
+#[tokio::test]
+async fn a_file_resource_reads_its_file(
+    #[case] bytes: &[u8],
+    #[case] mime_type: &str,
+    #[case] expected: Result<Value, String>,
+) {
+    assert_eq!(read_file(bytes, mime_type).await, expected);
+}

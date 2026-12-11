@@ -75,12 +75,20 @@ async fn a_tool_adds_through_the_client() {
 }
 
 #[tokio::test]
-async fn an_integer_result_is_raw_structured_content() {
+async fn an_integer_result_is_wrapped_in_an_object() {
     let result = call(returning("t", 5_i64)).await;
 
     assert_eq!(
-        (result.structured_content, result.content),
-        (Some(json!(5)), vec![ContentBlock::text("5")])
+        (
+            result.structured_content,
+            result.content,
+            json!(result.meta.unwrap()["fastmcp"])
+        ),
+        (
+            Some(json!({ "result": 5 })),
+            vec![ContentBlock::text("5")],
+            json!({ "wrap_result": true })
+        )
     );
 }
 
@@ -133,10 +141,12 @@ fn text(text: &str) -> Value {
     text(r#"{"city":"Oslo","high_c":21.5}"#),
     Some(json!({ "city": "Oslo", "high_c": 21.5 }))
 )]
-#[case::float(returning("t", 1.5_f64), text("1.5"), Some(json!(1.5)))]
-#[case::bool(returning("t", true), text("true"), Some(json!(true)))]
+#[case::float(returning("t", 1.5_f64), text("1.5"), Some(json!({ "result": 1.5 })))]
+#[case::bool(returning("t", true), text("true"), Some(json!({ "result": true })))]
+#[case::list(returning("t", Json(vec![1, 2])), text("[1,2]"), Some(json!({ "result": [1, 2] })))]
+#[case::any(returning("t", Json(json!(3))), text("3"), Some(json!(3)))]
 #[case::tool_result(returning("t", full_result()), text("hi"), Some(json!([1])))]
-#[case::ok(returning("t", Ok::<_, Broken>(7_u8)), text("7"), Some(json!(7)))]
+#[case::ok(returning("t", Ok::<_, Broken>(7_u8)), text("7"), Some(json!({ "result": 7 })))]
 #[tokio::test]
 async fn each_return_type_becomes_a_result(
     #[case] tool: Tool,
@@ -162,10 +172,58 @@ async fn a_full_result_keeps_its_meta() {
     assert_eq!(serde_json::to_value(result.meta).unwrap()["k"], "v");
 }
 
+/// The output schema of a tool that returns a value of `schema`.
+fn wrapping(schema: &Value) -> Value {
+    json!({
+        "type": "object",
+        "properties": { "result": schema },
+        "required": ["result"],
+        "x-fastmcp-wrap-result": true
+    })
+}
+
+// A recursive type whose schema is not an object.
+#[derive(Clone, Serialize, JsonSchema)]
+#[expect(
+    dead_code,
+    reason = "only the schema of the recursive variant is under test"
+)]
+enum Expr {
+    Number(i64),
+    Negate(Box<Expr>),
+}
+
 #[rstest]
 #[case::string(returning("t", String::new()), Value::Null)]
-#[case::integer(returning("t", 1_i64), json!({ "type": "integer", "format": "int64" }))]
-#[case::result(returning("t", Ok::<_, Broken>(true)), json!({ "type": "boolean" }))]
+#[case::integer(returning("t", 1_i64), wrapping(&json!({ "type": "integer", "format": "int64" })))]
+#[case::result(returning("t", Ok::<_, Broken>(true)), wrapping(&json!({ "type": "boolean" })))]
+#[case::any(returning("t", Json(json!(1))), Value::Null)]
+#[case::recursive(
+    returning("t", Json(Expr::Number(1))),
+    json!({
+        "type": "object",
+        "properties": {
+            "result": {
+                "oneOf": [
+                    {
+                        "type": "object",
+                        "properties": { "Number": { "type": "integer", "format": "int64" } },
+                        "required": ["Number"],
+                        "additionalProperties": false
+                    },
+                    {
+                        "type": "object",
+                        "properties": { "Negate": { "$ref": "#/properties/result" } },
+                        "required": ["Negate"],
+                        "additionalProperties": false
+                    }
+                ]
+            }
+        },
+        "required": ["result"],
+        "x-fastmcp-wrap-result": true
+    })
+)]
 #[case::json(
     returning("t", forecast()),
     json!({
@@ -180,6 +238,30 @@ async fn a_full_result_keeps_its_meta() {
 #[tokio::test]
 async fn output_schemas_come_from_the_return_type(#[case] tool: Tool, #[case] schema: Value) {
     assert_eq!(listed(tool).await["outputSchema"], schema);
+}
+
+// A recursive type that a list holds, so its schema is in `$defs`.
+#[derive(Clone, Serialize, JsonSchema)]
+struct Node {
+    children: Vec<Node>,
+}
+
+#[tokio::test]
+async fn a_wrapped_schema_keeps_its_definitions_at_the_root() {
+    let schema = listed(returning("t", Json(Vec::<Node>::new()))).await["outputSchema"].clone();
+
+    assert_eq!(
+        (
+            &schema["properties"]["result"]["items"]["properties"]["children"]["items"],
+            &schema["$defs"]["Node"]["properties"]["children"]["items"],
+            schema["properties"]["result"].get("$defs")
+        ),
+        (
+            &json!({ "$ref": "#/$defs/Node" }),
+            &json!({ "$ref": "#/$defs/Node" }),
+            None
+        )
+    );
 }
 
 #[derive(Clone, Debug)]
@@ -357,7 +439,7 @@ async fn a_definition_carries_every_builder_setting() {
                 "required": ["a", "b"],
                 "additionalProperties": false
             },
-            "outputSchema": { "type": "integer", "format": "int64" },
+            "outputSchema": wrapping(&json!({ "type": "integer", "format": "int64" })),
             "annotations": {
                 "readOnlyHint": true,
                 "destructiveHint": false,

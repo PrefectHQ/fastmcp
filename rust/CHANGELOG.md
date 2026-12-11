@@ -38,6 +38,38 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   the tool is `idempotent` or `read_only`.  An injected tool runs at the end
   of the chain, so middleware after `ToolInjectionMiddleware` handles it.  See
   [docs/builtin-middleware.md](docs/builtin-middleware.md).
+- `FastMCP::title`, `description`, `website_url`, and `icons`, sent in
+  `serverInfo`.  `icons` on tools, resources, templates, and prompts, as a
+  builder method and as `icons = [..]` in each attribute; `Tool::annotations`,
+  which sets the annotations' `title` too; `Tool::output_schema` and
+  `#[tool(output_schema = ..)]`, which replace the schema from the return
+  type and must describe an object by Python's `is_object_schema` rule;
+  `annotations` and `size` on resources; and `meta` on prompts.  A tool's
+  or prompt's tags stay in `_meta.fastmcp.tags` whatever `meta` sets.
+- Cache hints per resource with `Resource::cache(ttl, scope)`, and per read
+  with `ResourceResult::ttl` and `ResourceResult::cache_scope`.  Each field
+  comes from the read, else the resource, else `FastMCP::cache`, where
+  before the server's hint replaced every read's.
+- A typed `apps::AppConfig` for `_meta.ui`, set with `Tool::app` and
+  `Resource::app`: `csp`, `permissions`, `domain`, and `prefers_border`.
+  `Tool::visibility` declares who calls a tool, and `apps::model_visible`
+  reads it.  A tool's page must be a `ui://` URI: `#[tool(ui = ..)]` with
+  another scheme does not compile, and `Tool::ui` with one fails
+  registration with `Error::InvalidTool`.  `FastMCP::unserved_app_links`
+  lists tools whose page nothing serves.
+- `Resource::file` and `Resource::directory`, the Python library's
+  `FileResource` and `DirectoryResource`, with a `DirectoryListing` that
+  lists recursively and filters by a glob pattern, `**` included, and never
+  follows a link to a directory; and
+  `tools::feedback_tool`, its `create_feedback_tool`, with
+  `FeedbackReport::new` for testing a handler.
+- The `#[tool]` arguments `auth = ..` and `timeout = ..`, and `auth = ..`
+  on `#[resource]` and `#[prompt]`, which call the builder method of the
+  same name.  `complete(name = ..)` on `#[resource]` and `#[prompt]`, and
+  `argument_titles(name = "..")` on `#[prompt]`, which call
+  `complete` and `argument_title` once for each name; a name that is not
+  a template variable or prompt argument is a compile error.
+
 - `FastMCP`, a server with a name, instructions, and a version, shared
   `State<T>` values that handlers take as parameters, error masking with
   `mask_error_details`, list pagination with `list_page_size`, cache hints
@@ -103,6 +135,9 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   `#[tool(blocking)]` runs a function on tokio's blocking thread pool.
 - Tool results: a `String` is text, a number or a bool is structured
   content, `Json<T>` sends `T` as structured content with an output schema,
+  and a value that is not an object is sent as `{"result": value}` with
+  `_meta.fastmcp.wrap_result`, as Python sends it, which
+  `ToolCallResult::data` unwraps.
   `Image`, `Audio`, and `File` build content blocks, and `ToolResult` builds
   any result by hand.  Tools have titles, the four annotation hints, meta,
   and tags, sent in `_meta.fastmcp.tags` as Python FastMCP sends them.

@@ -112,6 +112,64 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## With the attributes
+
+`#[prompt]` takes `complete(argument = completer)` and
+`argument_titles(argument = "Title")`, and `#[resource]` takes
+`complete(variable = completer)` for a template. Each entry becomes the
+`complete` or `argument_title` call above. Naming an argument the prompt
+does not have, or a variable its URI template does not have, is a compile
+error.
+
+```rust
+use std::collections::HashMap;
+
+use fastmcp::{
+    Context, FastMCP, client::Client, completion::CompletionRequest, prompt, prompts,
+    protocol::Reference, resource, resources,
+};
+
+async fn themes(_: Context, request: CompletionRequest) -> Vec<&'static str> {
+    let themes = ["nature", "night", "love"];
+    themes.into_iter().filter(|theme| theme.starts_with(&request.value)).collect()
+}
+
+/// Write a poem.
+#[prompt(complete(theme = themes), argument_titles(theme = "Theme"))]
+fn write_poem(theme: String) -> String {
+    format!("Write a poem about {theme}.")
+}
+
+/// A note.
+#[resource("notes://{title}", complete(title = themes))]
+fn note(title: String) -> String {
+    format!("A note on {title}.")
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("Poems")
+        .prompts(prompts![write_poem])
+        .resources(resources![note]);
+    let client = Client::connect(&mcp).await?;
+
+    let theme = client
+        .complete(Reference::for_prompt("write_poem"), "theme", "n", HashMap::new())
+        .await?;
+    let title = client
+        .complete(Reference::for_resource("notes://{title}"), "title", "l", HashMap::new())
+        .await?;
+    let listed = client.list_prompts().await?;
+
+    assert_eq!(theme.values, ["nature", "night"]);
+    assert_eq!(title.values, ["love"]);
+    let arguments = listed[0].arguments.as_deref().unwrap_or_default();
+    assert_eq!(arguments[0].title.as_deref(), Some("Theme"));
+    client.close().await?;
+    Ok(())
+}
+```
+
 ## What a completer returns
 
 A completer returns a `Vec` of strings, a `Completion`, or either of those

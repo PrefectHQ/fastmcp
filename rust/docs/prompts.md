@@ -207,6 +207,10 @@ Arguments to `#[prompt(..)]` set what clients see:
 | `description = "..."` | The description, in place of the doc comment. |
 | `title = "..."` | A human-readable title for clients to show. |
 | `tags = ["a", "b"]` | Tags, sent in `_meta.fastmcp.tags`. |
+| `icons = [...]` | Icons for clients to show beside the prompt: any expression that `Prompt::icons` takes. |
+| `complete(arg = ...)` | A completer for each named argument, passed to `Prompt::complete`; see [completion](completion.md).  Naming a parameter that is not a prompt argument is a compile error. |
+| `auth = ...` | Checks a request must pass to see or get the prompt: any expression that `Prompt::auth` takes. See [auth checks](auth-checks.md). |
+| `argument_titles(arg = "...")` | A human-readable title for each named argument, passed to `Prompt::argument_title`. |
 | `crate = "..."` | The path to fastmcp, when your crate renames the dependency or reaches fastmcp through another crate that re-exports it. |
 
 ```rust
@@ -295,7 +299,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 `Prompt::argument::<T>(name, description)`, so that clients can list it,
 and read it in the closure with `arguments.get::<T>(name)`, which returns
 the same invalid-params error as the attribute. Builder methods set
-`description`, `title`, and `tags`.
+`description`, `title`, `tags`, `icons`, and `meta`. `meta` merges its keys
+into the prompt's `_meta`, as `Tool::meta` does. The tags are added when
+the prompt is listed, so they survive any `meta` call, and they replace a
+`fastmcp.tags` key that `meta` set, as in fastmcp for Python.
 
 ```rust
 use fastmcp::{

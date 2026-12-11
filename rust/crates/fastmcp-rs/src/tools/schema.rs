@@ -1,6 +1,7 @@
 //! JSON Schemas for tool arguments and results.
 
 use schemars::{JsonSchema, generate::SchemaSettings};
+use serde_json::Value;
 
 use crate::protocol::JsonObject;
 
@@ -15,6 +16,105 @@ pub(crate) fn schema_for<T: JsonSchema>() -> JsonObject {
     object.remove("$schema");
     object.remove("title");
     object
+}
+
+/// The key that marks an output schema whose results are sent wrapped as
+/// `{"result": value}`, as fastmcp for Python marks them.
+pub(crate) const WRAP_RESULT: &str = "x-fastmcp-wrap-result";
+
+/// The schema of a tool's structured content when it returns `T`.  The
+/// protocol's structured content is an object, so a type whose schema is
+/// not an object, such as an integer or a `Vec`, is listed as
+/// `{"result": T}` with [`WRAP_RESULT`] set, and its values are sent the
+/// same way.  A type whose schema is empty, such as `serde_json::Value`,
+/// accepts any value and gets no output schema, as `Any` does in fastmcp
+/// for Python.  These are the schemas Python lists for the same types.
+pub(crate) fn output_schema<T: JsonSchema>() -> Option<JsonObject> {
+    let schema = schema_for::<T>();
+    (!schema.is_empty()).then(|| wrapped(schema))
+}
+
+/// `schema` itself when it describes an object, or else the object
+/// `{"result": schema}`.  The `$ref`s inside the result's schema must
+/// still resolve: the definitions move to the root, and a reference to the
+/// root itself, which a recursive type has, becomes one to the result.
+fn wrapped(schema: JsonObject) -> JsonObject {
+    if is_object_schema(&schema) {
+        return schema;
+    }
+    let mut schema = Value::Object(schema);
+    point_root_refs_at_result(&mut schema);
+    let definitions = ["$defs", "definitions"].map(|key| {
+        let value = schema.as_object_mut().and_then(|object| object.remove(key));
+        (key, value)
+    });
+    let mut wrapper = serde_json::json!({
+        "type": "object",
+        "properties": { "result": schema },
+        "required": ["result"],
+        WRAP_RESULT: true,
+    });
+    for (key, value) in definitions {
+        if let Some(value) = value {
+            wrapper[key] = value;
+        }
+    }
+    serde_json::from_value(wrapper).unwrap_or_default()
+}
+
+/// Rewrites every `"$ref": "#"` in `schema` to the result's place in the
+/// wrapper.
+fn point_root_refs_at_result(schema: &mut Value) {
+    match schema {
+        Value::Object(object) => {
+            for (key, value) in object.iter_mut() {
+                if key == "$ref" && value == "#" {
+                    *value = "#/properties/result".into();
+                } else {
+                    point_root_refs_at_result(value);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(point_root_refs_at_result),
+        _ => {}
+    }
+}
+
+/// The most `$ref`s [`is_object_schema`] follows from the root, which also
+/// stops a reference cycle.
+const MAX_REF_HOPS: usize = 32;
+
+/// Whether `schema` describes an object, by the rule of fastmcp for
+/// Python's `is_object_schema`: a `type` of `"object"`, or a list of types
+/// that is `"object"` once `"null"` is left out; with no `type`, any
+/// `properties`; and with neither, a local `$ref` to such a schema.
+pub(crate) fn is_object_schema(schema: &JsonObject) -> bool {
+    let root = Value::Object(schema.clone());
+    is_object_at(&root, &root, 0)
+}
+
+fn is_object_at(schema: &Value, root: &Value, hops: usize) -> bool {
+    match schema.get("type") {
+        Some(Value::Array(types)) => {
+            let types: Vec<_> = types
+                .iter()
+                .filter(|t| t.as_str() != Some("null"))
+                .collect();
+            return matches!(types.as_slice(), [only] if only.as_str() == Some("object"));
+        }
+        Some(other) => return other.as_str() == Some("object"),
+        None => {}
+    }
+    if schema.get("properties").is_some() {
+        return true;
+    }
+    let target = schema
+        .get("$ref")
+        .and_then(Value::as_str)
+        .and_then(|reference| reference.strip_prefix('#'))
+        .filter(|pointer| pointer.starts_with('/') && hops < MAX_REF_HOPS)
+        .and_then(|pointer| root.pointer(pointer));
+    target.is_some_and(|target| target.is_object() && is_object_at(target, root, hops + 1))
 }
 
 /// The schema for a tool's arguments, which MCP requires to be an object.

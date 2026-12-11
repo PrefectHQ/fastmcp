@@ -293,7 +293,9 @@ describes both.
 `call_tool` takes the tool's name and its arguments as a JSON object, and
 returns a `ToolCallResult`. Arguments that are not an object, such as
 `json!([1])`, are `ClientError::Decode` before anything is sent.
-`data::<T>()` decodes the result's `structuredContent` into a `T`, `text()`
+`data::<T>()` decodes the result's `structuredContent` into a `T`, or the
+value inside `{"result": ..}` when the result's `_meta.fastmcp.wrap_result`
+is `true`, as it is for a tool that returns an integer. `text()`
 returns the first text block, and `raw()` returns the whole
 `CallToolResult`:
 

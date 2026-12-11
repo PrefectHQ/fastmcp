@@ -14,10 +14,12 @@ use syn::parse::{ParseStream, Parser};
 
 use crate::crate_path;
 use crate::params::{self, Param, ParamKind};
+use crate::per_argument::{self, Entry};
 use crate::uri_template::{self, Part};
 
 const UNKNOWN_ARGUMENT: &str = "unknown #[resource] argument; expected name, description, \
-     title, mime_type, tags, allow_traversal, or crate";
+     title, mime_type, tags, allow_traversal, icons, auth, complete, or crate";
+const UNKNOWN_COMPLETED: &str = "complete names a variable that the URI template does not have";
 const DUPLICATE_ARGUMENT: &str = "this #[resource] argument is given more than once";
 
 /// Expands `#[resource]`.
@@ -33,6 +35,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let variables = variables(template.as_deref());
     let bindings = bindings(&params, &variables, &uri)?;
     check_exempt(options.allow_traversal.as_deref(), &variables)?;
+    per_argument::check(&options.complete, &variables, UNKNOWN_COMPLETED)?;
 
     let ident = &function.sig.ident;
     let vis = &function.vis;
@@ -79,6 +82,9 @@ struct Options {
     mime_type: Option<syn::LitStr>,
     tags: Option<Vec<syn::LitStr>>,
     allow_traversal: Option<Vec<syn::LitStr>>,
+    icons: Option<syn::Expr>,
+    auth: Option<syn::Expr>,
+    complete: Vec<Entry<syn::Expr>>,
     krate: Option<syn::LitStr>,
 }
 
@@ -108,6 +114,12 @@ impl Options {
             set(&mut self.tags, strings(meta)?, meta)
         } else if key.is_ident("allow_traversal") {
             set(&mut self.allow_traversal, strings(meta)?, meta)
+        } else if key.is_ident("icons") {
+            set(&mut self.icons, meta.value()?.parse()?, meta)
+        } else if key.is_ident("auth") {
+            set(&mut self.auth, meta.value()?.parse()?, meta)
+        } else if key.is_ident("complete") {
+            set_once(&mut self.complete, per_argument::parse(meta)?, meta)
         } else if key.is_ident("crate") {
             set(&mut self.krate, meta.value()?.parse()?, meta)
         } else {
@@ -118,6 +130,14 @@ impl Options {
 
 fn set<T>(slot: &mut Option<T>, value: T, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
     if slot.replace(value).is_some() {
+        return Err(meta.error(DUPLICATE_ARGUMENT));
+    }
+    Ok(())
+}
+
+/// Sets a list that may be given once; an empty list counts as unset.
+fn set_once<T>(slot: &mut Vec<T>, value: Vec<T>, meta: &ParseNestedMeta<'_>) -> syn::Result<()> {
+    if !std::mem::replace(slot, value).is_empty() {
         return Err(meta.error(DUPLICATE_ARGUMENT));
     }
     Ok(())
@@ -290,7 +310,10 @@ fn builder(
         .map(|tags| quote!(.tags([#(#tags),*])));
     let allow =
         (options.allow_traversal.as_ref()).map(|names| quote!(.allow_traversal([#(#names),*])));
-    quote!(.name(#name) #description #state #title #mime_type #tags #allow)
+    let icons = options.icons.as_ref().map(|icons| quote!(.icons(#icons)));
+    let auth = options.auth.as_ref().map(|auth| quote!(.auth(#auth)));
+    let complete = per_argument::calls("complete", &options.complete);
+    quote!(.name(#name) #description #state #title #mime_type #tags #allow #icons #auth #complete)
 }
 
 #[cfg(test)]
@@ -341,6 +364,42 @@ mod tests {
                 }
             }
             .to_string()
+        );
+    }
+
+    #[test]
+    fn icons_and_auth_become_builder_calls() {
+        let expansion = expanded(
+            quote!(
+                "config://app",
+                auth = require_scopes(["read"]),
+                icons = [icon()]
+            ),
+            quote!(
+                fn config() {}
+            ),
+        );
+
+        assert!(expansion.contains(
+            &quote!(.name("config").icons([icon()]).auth(require_scopes(["read"]))).to_string()
+        ));
+    }
+
+    #[test]
+    fn completers_become_builder_calls() {
+        let expansion = expanded(
+            quote!(
+                "weather://{city}/{day}",
+                complete(city = cities, day = days)
+            ),
+            quote!(
+                fn weather(city: String, day: String) {}
+            ),
+        );
+
+        assert!(
+            expansion
+                .contains(&quote!(.complete("city", cities).complete("day", days)).to_string())
         );
     }
 
@@ -489,8 +548,11 @@ mod tests {
         missing_uri: (), (fn f() {}), "unexpected end of input, expected string literal";
         uri_not_a_string: (config), (fn f() {}), "expected string literal";
         no_comma: ("a://b" name = "x"), (fn f() {}), "expected `,`";
-        unknown_argument: ("a://b", hidden), (fn f() {}), "unknown #[resource] argument; expected name, description, title, mime_type, tags, allow_traversal, or crate";
+        unknown_argument: ("a://b", hidden), (fn f() {}), "unknown #[resource] argument; expected name, description, title, mime_type, tags, allow_traversal, icons, auth, complete, or crate";
         repeated_argument: ("a://b", title = "x", title = "y"), (fn f() {}), "this #[resource] argument is given more than once";
+        completes_an_unknown_variable: ("a://{x}", complete(y = ys)), (fn f(x: String) {}), "complete names a variable that the URI template does not have";
+        completes_a_fixed_uri: ("a://b", complete(x = xs)), (fn f() {}), "complete names a variable that the URI template does not have";
+        completes_twice: ("a://{x}", complete(x = a), complete(x = b)), (fn f(x: String) {}), "this #[resource] argument is given more than once";
         not_a_function: ("a://b"), (struct S;), "expected `fn`";
         bad_crate: ("a://b", crate = "a b"), (fn f() {}), "unexpected token";
         query: ("items://{id}{?limit}"), (fn f(id: u32) {}), "invalid URI template: a variable must be {name} or {name*}, with a name of letters, digits, `_`, and `-`; query expressions such as {?a,b} are not supported";

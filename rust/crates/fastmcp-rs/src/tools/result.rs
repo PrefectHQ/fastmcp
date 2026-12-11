@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::{
     protocol::{self, JsonObject},
-    tools::{Audio, Content, File, Image, ToolError, schema::schema_for},
+    tools::{Audio, Content, File, Image, ToolError, schema::output_schema},
 };
 
 /// A tool result with full control over its content, structured content,
@@ -46,6 +46,24 @@ impl ToolResult {
     /// a JSON text block for clients that read only text.
     fn json(value: Value) -> Self {
         Self::new([Content::text(value.to_string())]).structured(value)
+    }
+
+    /// The result with its structured content sent as `{"result": value}`
+    /// and `_meta.fastmcp.wrap_result` set, which tells a client to unwrap
+    /// it, as fastmcp for Python does.  A result that has no structured
+    /// content, or that a server has already wrapped, is unchanged.
+    pub(crate) fn wrapped(mut self) -> Self {
+        let fastmcp = self.meta.as_ref().and_then(|meta| meta.get("fastmcp"));
+        if fastmcp.and_then(|f| f.get("wrap_result")) == Some(&Value::Bool(true)) {
+            return self;
+        }
+        let Some(value) = self.structured_content.take() else {
+            return self;
+        };
+        let flag = serde_json::json!({ "fastmcp": { "wrap_result": true } });
+        let flag = flag.as_object().cloned().unwrap_or_default();
+        self.meta = Some(crate::tools::merge(self.meta.unwrap_or_default(), flag));
+        self.structured(serde_json::json!({ "result": value }))
     }
 
     pub(crate) fn into_protocol(self) -> protocol::CallToolResult {
@@ -133,7 +151,7 @@ impl IntoToolResult for File {
 
 impl<T: Serialize + JsonSchema> IntoToolResult for Json<T> {
     fn output_schema() -> Option<JsonObject> {
-        Some(schema_for::<T>())
+        output_schema::<T>()
     }
 
     fn into_tool_result(self) -> Result<ToolResult, ToolError> {
@@ -144,7 +162,7 @@ impl<T: Serialize + JsonSchema> IntoToolResult for Json<T> {
 macro_rules! primitive_results {
     ($($t:ty),*) => {$(
         impl IntoToolResult for $t {
-            fn output_schema() -> Option<JsonObject> { Some(schema_for::<$t>()) }
+            fn output_schema() -> Option<JsonObject> { output_schema::<$t>() }
             fn into_tool_result(self) -> Result<ToolResult, ToolError> { Ok(ToolResult::json(self.into())) }
         }
     )*};
@@ -161,5 +179,38 @@ impl<T: IntoToolResult, E: Into<ToolError>> IntoToolResult for Result<T, E> {
 
     fn into_tool_result(self) -> Result<ToolResult, ToolError> {
         self.map_err(Into::into)?.into_tool_result()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+    use serde_json::{Value, json};
+
+    use super::ToolResult;
+    use crate::tools::Content;
+
+    fn with_meta(meta: Value) -> ToolResult {
+        ToolResult::new([Content::text("5")]).meta(serde_json::from_value(meta).unwrap_or_default())
+    }
+
+    #[rstest]
+    #[case::a_value(
+        with_meta(json!({ "fastmcp": { "tags": ["a"] } })).structured(json!(5)),
+        with_meta(json!({ "fastmcp": { "tags": ["a"], "wrap_result": true } })).structured(json!({ "result": 5 }))
+    )]
+    #[case::already_wrapped(
+        with_meta(json!({ "fastmcp": { "wrap_result": true } })).structured(json!({ "result": 5 })),
+        with_meta(json!({ "fastmcp": { "wrap_result": true } })).structured(json!({ "result": 5 }))
+    )]
+    #[case::no_structured_content(
+        ToolResult::new([Content::text("5")]),
+        ToolResult::new([Content::text("5")])
+    )]
+    fn wrapping_sends_the_value_under_result(
+        #[case] result: ToolResult,
+        #[case] expected: ToolResult,
+    ) {
+        assert_eq!(result.wrapped(), expected);
     }
 }

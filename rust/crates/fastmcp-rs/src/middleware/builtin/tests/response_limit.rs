@@ -232,10 +232,10 @@ async fn the_output_schema_of_a_limited_tool_is_hidden(
     #[case] has_schema: Vec<bool>,
 ) {
     let typed = Tool::new("typed", |_: Context, _: JsonObject| async {
-        Json(json!({ "a": 1 }))
+        Json(JsonObject::from_iter([("a".to_owned(), json!(1))]))
     });
     let typed_too = Tool::new("typed_too", |_: Context, _: JsonObject| async {
-        Json(json!({ "a": 1 }))
+        Json(JsonObject::from_iter([("a".to_owned(), json!(1))]))
     });
     let middleware = match limited {
         Some(names) => ResponseLimitingMiddleware::new().tools(names),
