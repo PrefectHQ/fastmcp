@@ -16,7 +16,7 @@ import (
 const MIMETypeApp = "text/html;profile=mcp-app"
 
 // AddResource registers a resource at uri, whose contents fn returns. The
-// URI is also the resource's name. A resource registered at a URI that is
+// URI is also the resource's name, unless [Name] sets another. A resource registered at a URI that is
 // already registered replaces the earlier one, and the server logs a
 // warning, unless [WithOnDuplicate] says otherwise.
 //
@@ -57,7 +57,7 @@ func AddResource[Out any](s *Server, uri string,
 	defer s.changed("resource")
 	resource := &mcp.Resource{
 		URI:         uri,
-		Name:        uri,
+		Name:        cmp.Or(cfg.name, uri),
 		Title:       cfg.title,
 		Description: cfg.description,
 		MIMEType:    mimeType,

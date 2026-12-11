@@ -12,6 +12,12 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Added
 
+- `Server.Manifest`, the JSON that Python FastMCP's `fastmcp inspect
+  --format fastmcp` prints for a server: its identity and every tool,
+  prompt, resource, and template, with tags, icons, annotations, and
+  `_meta`, as a caller with no token sees them. `Name` names a resource or
+  template, and `ReadOnlyHint` and `IdempotentHint` set a tool hint that
+  `Manifest` shows as false when it is.
 - Server `WithTitle`, `WithDescription`, `WithWebsiteURL`, and `WithIcons`;
   `Icons` on tools, resources, templates, and prompts; `ResourceAnnotations`,
   `Size`, and `CacheHint` on resources.

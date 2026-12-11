@@ -559,6 +559,67 @@ func ExampleWithTitle() {
 }
 ```
 
+## Manifest
+
+`Server.Manifest` returns a JSON description of the server, the same shape
+that `fastmcp inspect --format fastmcp` prints for a Python FastMCP server:
+the server's name, instructions, version, website, and icons, then every
+tool, prompt, resource, and resource template with its tags, icons,
+annotations, `_meta`, and schemas. Use it to review what a server offers,
+to diff one release against another, or to compare a server with its Python
+twin.
+
+```go
+func ExampleServer_Manifest() {
+	s := fastmcp.New("orders", fastmcp.WithVersion("1.4.0"))
+	fastmcp.AddTool(s, "ship", noop, fastmcp.Tags("fulfilment"))
+
+	manifest, err := s.Manifest(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	var doc struct {
+		Server struct{ Name, Version string }
+		Tools  []struct {
+			Key  string
+			Tags []string
+		}
+	}
+	if err := json.Unmarshal(manifest, &doc); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(doc.Server.Name, doc.Server.Version)
+	fmt.Println(doc.Tools[0].Key, doc.Tools[0].Tags)
+	// Output:
+	// orders 1.4.0
+	// tool:ship@ [fulfilment]
+}
+```
+
+The manifest lists components as a caller with no token sees them, as
+Python's does, so the server's middleware runs, mounted servers and
+providers are included, and a component that an [auth check](auth-checks.md)
+refuses to an anonymous caller is left out. Skills appear as the resources
+that serve them. `Manifest` does not start the server's lifespan and does
+not count as serving, so it can run before `AddSkill`.
+
+The output differs from Python's in a few places, because the Go types
+carry less than Python's:
+
+- `environment` names this module's version and the Go SDK's.
+- A template's `parameters` schema has one required string property for
+  each variable.
+- The read-only and idempotent hints print `false` only when set with
+  `ReadOnlyHint(false)` or `IdempotentHint(false)`, and only for the
+  server's own tools, because the SDK's fields cannot tell false from
+  unset. A resource priority of zero prints when set with `SetPriority`.
+- Tags are sorted, and components are listed sorted by name or URI.
+- `server.capabilities` is the fixed value Python prints, not what this
+  server advertises.
+
+A resource or template shows the name that `Name` gives it, which defaults
+to its URI.
+
 ## Request state
 
 A call that asks for input, as described in

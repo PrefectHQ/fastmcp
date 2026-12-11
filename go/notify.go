@@ -106,6 +106,9 @@ func (s *Server) forget(kind, key string) {
 	k := componentKey{kind, key}
 	delete(s.registered, k)
 	delete(s.componentAuth, k)
+	if kind == "tool" {
+		delete(s.falseHints, key)
+	}
 }
 
 // NotifyToolsChanged tells every client listening for tool list changes

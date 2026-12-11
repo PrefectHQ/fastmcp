@@ -206,6 +206,10 @@ func (s *Server) mountSession() *mcp.ServerSession {
 // through its middleware and routing.
 type mountedServer struct {
 	child *Server
+	// listsOwn is set when the server lists its own components through a
+	// mountedServer, as Manifest does, so that they are not marked as
+	// mounted.
+	listsOwn bool
 }
 
 func (m *mountedServer) servedServers() []*Server { return []*Server{m.child} }
@@ -305,7 +309,7 @@ func (m *mountedServer) ListTools(ctx context.Context) ([]*mcp.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return res.Tools, nil
+	return markMounted(ctx, m, res.Tools, func(t *mcp.Tool) *mcp.Meta { return &t.Meta }), nil
 }
 
 func (m *mountedServer) ListResources(ctx context.Context) ([]*mcp.Resource, error) {
@@ -314,7 +318,7 @@ func (m *mountedServer) ListResources(ctx context.Context) ([]*mcp.Resource, err
 	if err != nil {
 		return nil, err
 	}
-	return res.Resources, nil
+	return markMounted(ctx, m, res.Resources, func(r *mcp.Resource) *mcp.Meta { return &r.Meta }), nil
 }
 
 func (m *mountedServer) ListResourceTemplates(ctx context.Context) ([]*mcp.ResourceTemplate, error) {
@@ -325,7 +329,7 @@ func (m *mountedServer) ListResourceTemplates(ctx context.Context) ([]*mcp.Resou
 	if err != nil {
 		return nil, err
 	}
-	return res.ResourceTemplates, nil
+	return markMounted(ctx, m, res.ResourceTemplates, func(t *mcp.ResourceTemplate) *mcp.Meta { return &t.Meta }), nil
 }
 
 func (m *mountedServer) ListPrompts(ctx context.Context) ([]*mcp.Prompt, error) {
@@ -334,7 +338,7 @@ func (m *mountedServer) ListPrompts(ctx context.Context) ([]*mcp.Prompt, error) 
 	if err != nil {
 		return nil, err
 	}
-	return res.Prompts, nil
+	return markMounted(ctx, m, res.Prompts, func(pr *mcp.Prompt) *mcp.Meta { return &pr.Meta }), nil
 }
 
 // CallTool calls the child's tool, and reports false when the child

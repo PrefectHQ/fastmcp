@@ -122,6 +122,10 @@ type Server struct {
 	// componentAuth holds the checks of the server's own components that
 	// have them; see authorizeComponent.
 	componentAuth map[componentKey]componentAuth
+	// falseHints holds, for each tool of the server's own, the hints that
+	// were set to false on purpose, which the manifest shows as false and
+	// not as null.
+	falseHints map[string]falseHints
 	// subscriptions counts the open subscriptions to resources, which
 	// NotifyResourceUpdated delivers through after checking each
 	// subscriber.

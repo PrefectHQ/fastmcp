@@ -204,6 +204,33 @@ func ToolAnnotations(annotations mcp.ToolAnnotations) ToolOption {
 		// place and an option value can be applied to several tools.
 		copied := annotations
 		c.annotations = &copied
+		c.explicitFalse = falseHints{}
+	})
+}
+
+// ReadOnlyHint sets readOnlyHint in the tool's annotations to v. Unlike
+// setting the field of [ToolAnnotations], false counts as set, so
+// [Server.Manifest] shows false where Python FastMCP shows it, and null
+// for a hint nobody set.
+func ReadOnlyHint(v bool) ToolOption {
+	return toolOption(func(c *toolConfig) {
+		if c.annotations == nil {
+			c.annotations = &mcp.ToolAnnotations{}
+		}
+		c.annotations.ReadOnlyHint = v
+		c.explicitFalse.readOnly = !v
+	})
+}
+
+// IdempotentHint sets idempotentHint in the tool's annotations to v, and
+// counts false as set, as [ReadOnlyHint] does.
+func IdempotentHint(v bool) ToolOption {
+	return toolOption(func(c *toolConfig) {
+		if c.annotations == nil {
+			c.annotations = &mcp.ToolAnnotations{}
+		}
+		c.annotations.IdempotentHint = v
+		c.explicitFalse.idempotent = !v
 	})
 }
 
@@ -234,6 +261,13 @@ func MIMEType(mimeType string) ResourceOption {
 	return resourceOption(func(c *resourceConfig) { c.mimeType = mimeType })
 }
 
+// Name sets the name that clients see for a resource or a resource
+// template, which Python FastMCP takes from the function or its name
+// argument. The default is the URI or URI template.
+func Name(name string) ResourceOption {
+	return resourceOption(func(c *resourceConfig) { c.name = name })
+}
+
 // ExemptParams turns off the path traversal screen for the named template
 // variables, so their values may contain "..", start with "/", or name a
 // drive.
@@ -249,12 +283,15 @@ type toolConfig struct {
 	inputSchema        *jsonschema.Schema
 	outputSchema       *jsonschema.Schema
 	ui                 string
+	// explicitFalse records the hints that were set to false on purpose.
+	explicitFalse falseHints
 	metadata
 	auth []AuthCheck
 }
 
 type resourceConfig struct {
 	description, title, mimeType string
+	name                         string
 	tags                         []string
 	meta                         map[string]any
 	exempt                       []string
