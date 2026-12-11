@@ -65,6 +65,7 @@ pub struct Tool {
     handler: Handler,
     state: Vec<StateRequirement>,
     timeout: Option<Duration>,
+    pub(crate) auth: crate::auth::AuthChecks,
 }
 
 impl Tool {
@@ -97,6 +98,7 @@ impl Tool {
             handler,
             state: Vec::new(),
             timeout: None,
+            auth: crate::auth::AuthChecks::default(),
         }
     }
 

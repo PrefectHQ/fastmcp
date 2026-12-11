@@ -2,39 +2,39 @@
 //! middleware.
 //!
 //! Middleware reads a component this way to decide about a request, such
-//! as an authorization check on a tool's tags before it runs.  A lookup
-//! sees the components as the server registered them, before any
-//! middleware filters or adds to a list.
+//! as an authorization check on a tool's tags before it runs.  Inside a
+//! request, a lookup finds a component only when the request's caller
+//! passes the component's own [auth checks](crate::auth), as Python's
+//! `get_tool` does with the current token.  Outside any request, such as
+//! in a task a handler spawned, it finds every component.
 
 use super::ServerHandle;
-use crate::protocol;
+use crate::{auth::current_caller, prompts, protocol, resources, tools};
 
 impl ServerHandle {
-    /// The definition of the tool named `name`, as `tools/list` lists it
-    /// before middleware runs, or `None` when the server has no such tool.
+    /// The definition of the tool named `name`, or `None` when the server
+    /// has no such tool or the request's caller may not see it.
     pub fn get_tool(&self, name: &str) -> Option<protocol::Tool> {
-        self.read().tools.definition(name)
+        tools::serve::found(self, current_caller().as_ref(), name)
     }
 
-    /// The definition of the fixed resource at `uri`, as `resources/list`
-    /// lists it before middleware runs.  A URI that only a template
-    /// serves has none; see [`get_resource_template`](Self::get_resource_template).
+    /// The definition of the fixed resource at `uri`, or `None` when the
+    /// request's caller may not see it.  A URI that only a template serves
+    /// has none; see [`get_resource_template`](Self::get_resource_template).
     pub fn get_resource(&self, uri: &str) -> Option<protocol::Resource> {
-        let resources = self.read().resources.list();
-        resources.into_iter().find(|resource| resource.uri == uri)
+        resources::serve::fixed_at(self, current_caller().as_ref(), uri)
     }
 
     /// The definition of the resource template that serves `uri`, the
-    /// first registered that matches it, or `None` when no template does.
+    /// first registered that matches it of those the request's caller may
+    /// see, or `None` when no such template does.
     pub fn get_resource_template(&self, uri: &str) -> Option<protocol::ResourceTemplate> {
-        self.read().resources.template_for(uri)
+        resources::serve::template_serving(self, current_caller().as_ref(), uri)
     }
 
-    /// The definition of the prompt named `name`, as `prompts/list` lists
-    /// it before middleware runs, or `None` when the server has no such
-    /// prompt.
+    /// The definition of the prompt named `name`, or `None` when the
+    /// server has no such prompt or the request's caller may not see it.
     pub fn get_prompt(&self, name: &str) -> Option<protocol::Prompt> {
-        let prompts = self.read().prompts.list();
-        prompts.into_iter().find(|prompt| prompt.name == name)
+        prompts::serve::found(self, current_caller().as_ref(), name)
     }
 }

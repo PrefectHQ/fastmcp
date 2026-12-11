@@ -2,13 +2,17 @@
 
 use std::borrow::Cow;
 
+use super::Tool;
 use crate::{
     Context, ProtocolError, ServerHandle,
+    auth::{Access, Component, Guarded, Listing},
     context::Incoming,
     elicitation::drive,
     extension::ToolCallNext,
     middleware::{InjectedCall, RequestError},
-    protocol::{CallToolRequestParams, CallToolResponse, ListToolsResult, PaginatedRequestParams},
+    protocol::{
+        self, CallToolRequestParams, CallToolResponse, ListToolsResult, PaginatedRequestParams,
+    },
     server::{
         Options,
         dispatch::Operation,
@@ -45,7 +49,11 @@ impl Operation for ListTools {
         self,
         ctx: Context,
     ) -> impl Future<Output = Result<ListToolsResult, RequestError>> + Send {
-        let tools = ctx.server().read().tools.list();
+        // Checks run user code, so they run on a copy, outside the lock.
+        let registry = ctx.server().read().tools.clone();
+        let access = Access::of(&ctx);
+        let visible = registry.iter().filter(|tool| tool.visible_to(&access));
+        let tools = visible.map(|tool| tool.definition().clone()).collect();
         std::future::ready(Ok(ListToolsResult::with_all_items(tools)))
     }
 }
@@ -61,8 +69,16 @@ impl Operation for CallTool {
     }
 
     /// Runs the extensions' interceptors, the first registered outermost,
-    /// and then the tool.
+    /// and then the tool.  A tool the caller may not see answers as an
+    /// unknown one, and no interceptor stands in for it.  The tool can be
+    /// replaced while the interceptors run, so
+    /// [`ServerHandle::call_tool`] checks the one it runs again.
     async fn answer(self, ctx: Context) -> Result<CallToolResponse, RequestError> {
+        let registered = ctx.server().read().tools.get(&self.0.name).cloned();
+        let hidden = registered.is_some_and(|tool| !tool.visible_to(&Access::of(&ctx)));
+        if hidden {
+            return Err(unknown(&self.0.name).into());
+        }
         let next = ToolCallNext::first(&ctx.server().extensions());
         next.run(self.0, ctx).await
     }
@@ -73,6 +89,12 @@ impl ServerHandle {
     /// the live registry and runs the tool's handler with `params`'s
     /// arguments, ending the round with an input-required result when the
     /// handler asks for input.  No middleware or interceptor runs.
+    ///
+    /// Inside a request, the tool runs only when the request's caller
+    /// passes its [auth checks](crate::auth) and every `AuthMiddleware`'s,
+    /// checked on the copy that runs; otherwise it answers as an unknown
+    /// tool.  Outside any request, such as in a task the handler spawned,
+    /// no check runs.
     ///
     /// `ctx` becomes the context of this call, with its arguments and input
     /// answers from `params`.  A background task runs each round of a tool
@@ -97,13 +119,71 @@ impl ServerHandle {
             Some(call) => Some(call.0),
             None => self.read().tools.get(&params.name).cloned(),
         };
-        let tool = tool.ok_or_else(|| unknown(&params.name))?;
+        let caller = crate::auth::current_caller();
+        let runnable = |tool: &Tool| caller.as_ref().is_none_or(|a| tool.runnable_by(self, a));
+        let tool = tool.filter(runnable).ok_or_else(|| unknown(&params.name))?;
         let arguments = params.arguments.unwrap_or_default();
         let request = Incoming::method(Cow::Borrowed("tools/call"))
             .on(&params.name, Some(&arguments))
             .answering(params.input_responses, params.request_state);
         let ctx = ctx.for_call(request);
         drive(&ctx, |ctx| tool.call(&ctx, arguments.clone())).await
+    }
+}
+
+/// The definition of the tool named `name`, when the caller of `access`
+/// may run it: its own checks and every `AuthMiddleware`'s allow it.
+pub(crate) fn runnable(
+    server: &ServerHandle,
+    access: &Access,
+    name: &str,
+) -> Option<protocol::Tool> {
+    let tool = server.read().tools.get(name).cloned();
+    let tool = tool.filter(|tool| tool.runnable_by(server, access));
+    tool.map(|tool| tool.definition().clone())
+}
+
+/// The definition of the tool named `name`, when the caller of `access`
+/// may see it.
+pub(crate) fn visible(
+    server: &ServerHandle,
+    access: &Access,
+    name: &str,
+) -> Option<protocol::Tool> {
+    found(server, Some(access), name)
+}
+
+/// The definition of the tool named `name`, when `caller` may see it, or
+/// with no caller, whatever its checks.
+pub(crate) fn found(
+    server: &ServerHandle,
+    caller: Option<&Access>,
+    name: &str,
+) -> Option<protocol::Tool> {
+    let tool = server.read().tools.get(name).cloned();
+    let tool = tool.filter(|tool| caller.is_none_or(|access| tool.visible_to(access)));
+    tool.map(|tool| tool.definition().clone())
+}
+
+impl Tool {
+    /// The tool as clients list it, with its checks, for deciding who
+    /// hears that it changed.
+    pub(crate) fn guarded(&self) -> Guarded {
+        Guarded::new(Listing::Tool(self.definition().clone()), self.auth.clone())
+    }
+
+    /// Whether the tool's own checks let the caller of `access` see it.
+    pub(crate) fn visible_to(&self, access: &Access) -> bool {
+        access.allows(&self.auth, Component::Tool(self.definition()))
+    }
+
+    /// Whether the caller of `access` may run this tool: its own checks
+    /// and every `AuthMiddleware` on `server` allow it.  The checks run
+    /// user code, so the caller must not hold the registry's lock.
+    fn runnable_by(&self, server: &ServerHandle, access: &Access) -> bool {
+        let layers = server.read().middleware.auth_checks();
+        let component = Component::Tool(self.definition());
+        self.visible_to(access) && layers.iter().all(|checks| access.allows(checks, component))
     }
 }
 

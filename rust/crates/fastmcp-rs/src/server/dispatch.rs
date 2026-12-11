@@ -91,10 +91,17 @@ impl Handler {
         let aborted = self.frozen().abort.clone();
         let ctx = Context::new(context, self.frozen(), operation.incoming());
         let ctx = ctx.map_err(|error| ProtocolError::internal(error.to_string()))?;
+        if self.frozen().over_stdio() {
+            ctx.insert(crate::auth::OverStdio);
+        }
+        // Lookups and in-process calls that the chain makes read the caller
+        // from this scope; see `auth::checks::caller`.
+        let caller = crate::auth::Access::of(&ctx);
         let answer = async {
             let span = super::span::request_span(&ctx);
             let chain = crate::middleware::run(ctx.server(), operation, ctx.clone());
-            O::settle(chain.instrument(span).await, ctx.mask_error_details())
+            let chain = crate::auth::with_caller(caller, chain.instrument(span));
+            O::settle(chain.await, ctx.mask_error_details())
         };
         // A handler sees a cancelled request through its context and may
         // finish, but a handler that ignores it would run on after the HTTP

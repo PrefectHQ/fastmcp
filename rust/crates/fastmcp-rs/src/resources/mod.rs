@@ -81,6 +81,7 @@ pub struct Resource {
     handler: Handler,
     state: Vec<StateRequirement>,
     completers: Completers,
+    pub(crate) auth: crate::auth::AuthChecks,
 }
 
 impl Resource {
@@ -140,6 +141,7 @@ impl Resource {
             handler,
             state: Vec::new(),
             completers: Completers::default(),
+            auth: crate::auth::AuthChecks::default(),
         }
     }
 

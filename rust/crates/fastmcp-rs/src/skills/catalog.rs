@@ -121,6 +121,25 @@ impl Catalog {
         catalog
     }
 
+    /// This catalog without the skills that have a file the caller of
+    /// `ctx` may not read, as the middleware's access checks decide.  A
+    /// caller sees such a skill nowhere, as if it were not served.
+    pub(crate) async fn readable(mut self, ctx: &Context) -> Catalog {
+        let mut denied = Vec::new();
+        for (path, skill) in &self.skills {
+            for resource in resources(path, skill) {
+                if !crate::middleware::may_read(ctx, &resource.uri).await {
+                    denied.push(path.clone());
+                    break;
+                }
+            }
+        }
+        for path in denied {
+            self.skills.remove(&path);
+        }
+        self
+    }
+
     /// Adds the skills whose paths nothing earlier holds, and returns the
     /// problem for each that is left out.
     fn claim(&mut self, skills: Skills) -> Vec<Problem> {

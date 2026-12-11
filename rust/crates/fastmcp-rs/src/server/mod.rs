@@ -339,7 +339,10 @@ impl FastMCP {
     }
 
     /// Serves this server over a byte stream, such as a pipe, until the
-    /// client closes it.  The server's lifespan runs around it.
+    /// client closes it.  The server's lifespan runs around it.  The peer
+    /// has no token, so an [auth check](crate::auth) that needs one denies,
+    /// as over HTTP without a provider: only
+    /// [`run_stdio`](Self::run_stdio) trusts its peer to pass every check.
     ///
     /// # Errors
     ///
@@ -388,6 +391,13 @@ pub(crate) struct Frozen {
 }
 
 impl Frozen {
+    /// Whether the server serves stdio, as [`run_stdio`](FastMCP::run_stdio)
+    /// does, where every auth check passes.  A stream that
+    /// [`serve_io`](FastMCP::serve_io) serves is not stdio.
+    pub(crate) fn over_stdio(&self) -> bool {
+        self.transport == Some(TransportKind::Stdio)
+    }
+
     /// A handler for one connection or request.  Every transport but an
     /// embedded HTTP service starts the lifespan before it makes one, so
     /// only there can the first handler find that it never started.

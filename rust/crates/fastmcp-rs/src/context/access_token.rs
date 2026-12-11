@@ -88,12 +88,12 @@ impl Context {
 }
 
 #[cfg(feature = "http-server")]
-fn live_token(extensions: &rmcp::model::Extensions) -> Option<AccessToken> {
+pub(crate) fn live_token(extensions: &rmcp::model::Extensions) -> Option<AccessToken> {
     let parts = extensions.get::<http::request::Parts>()?;
     parts.extensions.get::<AccessToken>().cloned()
 }
 
 #[cfg(not(feature = "http-server"))]
-fn live_token(_: &rmcp::model::Extensions) -> Option<AccessToken> {
+pub(crate) fn live_token(_: &rmcp::model::Extensions) -> Option<AccessToken> {
     None
 }

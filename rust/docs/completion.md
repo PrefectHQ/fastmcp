@@ -176,8 +176,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - A reference that names no prompt or template the server has is answered
   with invalid params (-32602), as the specification asks, and no completer
-  runs. Python FastMCP answers with no values. Either way a completer cannot
-  be used to find out which components exist.
+  runs. So is one that names a prompt or template the caller may not see,
+  under its own `auth` checks or `AuthMiddleware`. Python FastMCP answers
+  both with no values. Either way a completer cannot be used to find out
+  which components exist.
 - An argument that nothing completes has no values, with no error.
 - Once the server declares `completions` it keeps declaring it, so a client
   that read the capability is never later answered with method-not-found.

@@ -43,6 +43,9 @@ struct BuiltinMiddleware;
 #[doc = include_str!("../../../docs/running.md")]
 struct Running;
 
+#[doc = include_str!("../../../docs/auth-checks.md")]
+struct AuthChecks;
+
 #[doc = include_str!("../../../docs/server-cards.md")]
 struct ServerCards;
 

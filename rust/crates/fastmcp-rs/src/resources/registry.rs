@@ -27,6 +27,13 @@ impl Registry {
         self.resources.push(resource);
     }
 
+    /// The resource or template registered at `uri` as clients list it,
+    /// with its checks.
+    pub(crate) fn guarded(&self, uri: &str) -> Option<crate::auth::Guarded> {
+        let found = self.resources.iter().find(|resource| resource.uri == uri);
+        found.map(Resource::guarded)
+    }
+
     /// Removes the resource or template registered at `uri`, and says
     /// whether there was one.
     pub(crate) fn remove(&mut self, uri: &str) -> bool {
@@ -35,42 +42,51 @@ impl Registry {
         self.resources.len() != before
     }
 
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Resource> {
+        self.resources.iter()
+    }
+
     pub(crate) fn list(&self) -> Vec<protocol::Resource> {
         let fixed = self.resources.iter().filter(|r| r.template.is_none());
         fixed.map(Resource::definition).collect()
     }
 
-    pub(crate) fn list_templates(&self) -> Vec<protocol::ResourceTemplate> {
-        let templates = self.resources.iter().filter(|r| r.template.is_some());
-        templates.map(Resource::template_definition).collect()
+    /// The fixed resources and the templates that have no auth checks.
+    pub(crate) fn list_unguarded(
+        &self,
+    ) -> (Vec<protocol::Resource>, Vec<protocol::ResourceTemplate>) {
+        let unguarded = self.resources.iter().filter(|r| r.auth.is_empty());
+        let (templates, fixed): (Vec<&Resource>, Vec<&Resource>) =
+            unguarded.partition(|r| r.template.is_some());
+        let fixed = fixed.into_iter().map(Resource::definition).collect();
+        let templates = templates.into_iter().map(Resource::template_definition);
+        (fixed, templates.collect())
     }
 
     /// The resource that serves `uri`, with its parameters: a fixed URI
     /// that equals it, else the first template it matches, in registration
-    /// order.
-    pub(crate) fn find(&self, uri: &str) -> Result<(Resource, Params), ProtocolError> {
+    /// order, of those that `visible` keeps.
+    pub(crate) fn find(
+        &self,
+        uri: &str,
+        visible: impl Fn(&Resource) -> bool,
+    ) -> Result<(Resource, Params), ProtocolError> {
         let fixed = self.resources.iter().filter(|r| r.template.is_none());
         let templates = self.resources.iter().filter(|r| r.template.is_some());
-        let mut candidates = fixed.chain(templates);
+        let mut candidates = fixed.chain(templates).filter(|r| visible(r));
         let found = candidates.find_map(|r| Some((r, r.params(uri)?)));
         let (resource, params) = found.ok_or_else(|| unknown(uri))?;
         Ok((resource.clone(), params?))
     }
 
-    /// The first template that serves `uri`, in registration order.
-    pub(crate) fn template_for(&self, uri: &str) -> Option<protocol::ResourceTemplate> {
-        let mut templates = self.resources.iter().filter(|r| r.template.is_some());
-        let template = templates.find(|r| r.params(uri).is_some());
-        template.map(Resource::template_definition)
-    }
-
-    /// The template a completion request names: the one registered with
-    /// this URI template, else the first that serves this URI, in
-    /// registration order.
-    pub(crate) fn find_template(&self, uri: &str) -> Option<&Resource> {
-        let mut templates = self.resources.iter().filter(|r| r.template.is_some());
-        let named = templates.clone().find(|r| r.uri == uri);
-        named.or_else(|| templates.find(|r| r.params(uri).is_some()))
+    /// The templates a completion request for `uri` may name, in the order
+    /// it looks: those registered with this URI template, then those that
+    /// serve this URI, each in registration order.
+    pub(crate) fn completion_candidates(&self, uri: &str) -> Vec<Resource> {
+        let templates = self.resources.iter().filter(|r| r.template.is_some());
+        let named = templates.clone().filter(|r| r.uri == uri);
+        let serving = templates.filter(|r| r.params(uri).is_some());
+        named.chain(serving).cloned().collect()
     }
 
     /// Whether any template completes a variable.

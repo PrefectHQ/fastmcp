@@ -500,6 +500,17 @@ forbids, and logs a warning. A handler reads the verified token with
 `ctx.access_token()`. Test with the `testing` feature's `FakeIdp`, which
 serves keys and introspection on a loopback port. Read `docs/auth.md`.
 
+Auth checks decide what an authenticated caller may see and use.
+`Tool::auth`, `Resource::auth`, and `Prompt::auth` (and `auth = ...` on the
+attributes) take `fastmcp::auth::require_scopes([...])`,
+`require_roles([...], |claims| claims.get("roles"))`,
+`restrict_tag(tag, [...])`, or `AuthCheck::new(|ctx| ...)`; a caller that
+fails them sees the server as if the component were not registered.
+`.middleware(AuthMiddleware::new(checks))` applies checks to every
+component and refuses with "insufficient scope (required: ...)" when only
+scopes are missing. Over stdio every check passes; in memory there is no
+token. Read `docs/auth-checks.md`.
+
 A server that issues its own tokens uses the `fastmcp-rs-oauth` package,
 whose library is `fastmcp_oauth`: `AuthorizationServer::builder(provider,
 base_url)` serves the OAuth 2.1 endpoints (metadata, `/authorize`,

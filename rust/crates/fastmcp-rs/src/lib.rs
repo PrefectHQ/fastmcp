@@ -98,7 +98,6 @@ extern crate self as fastmcp;
 pub use rmcp::model as protocol;
 
 pub mod apps;
-#[cfg(feature = "http-server")]
 pub mod auth;
 #[cfg(feature = "client")]
 pub mod client;

@@ -141,6 +141,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+To decide which tools, resources, and prompts each caller may see and use,
+by scope, role, or tag, see [Auth checks](auth-checks.md).
+
 ## Reading the token in a handler
 
 `ctx.access_token()` returns the verified `AccessToken` of the request, or
