@@ -116,8 +116,8 @@ go-sdk (resources and templates added through `MCP()`), then the providers
 when go-sdk answers "Resource not found" (-32602, per SEP-2164). If a go-sdk upgrade
 changes those errors, no provider is reached and the provider tests fail.
 go-sdk validates `Mcp-Param-*` headers and input schemas only for its own
-tools, so a provider tool gets neither; composition (workstream 14) owns
-adding that check for provider tools.
+tools, so `callTool` checks a provider tool's call itself;
+`composition.md` describes the check.
 
 ## The change bus
 
@@ -130,7 +130,8 @@ never loses which lists stayed the same. Every `Add*` function, `AddSkill`,
 and `unregister` publish after go-sdk has the change; `AddProvider`
 publishes every list. Workstream 7 registers a synchronous listener
 (`changeBus.listen`, not a subscriber) that makes go-sdk send list-changed
-notifications; workstream 14 forwards a child's changes to its parent.
+notifications; `Mount` forwards a child's changes to its parent
+(`composition.md`).
 
 ## Extensions
 

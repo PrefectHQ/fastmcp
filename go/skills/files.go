@@ -63,6 +63,11 @@ func validateFiles(files map[string][]byte) ([]string, error) {
 	if _, ok := files["SKILL.md"]; !ok {
 		return nil, errors.New("a skill must contain SKILL.md")
 	}
+	// Servers answer a skill's _manifest URI with the manifest they build,
+	// so a file of that name could be listed but never read.
+	if _, ok := files[ManifestFile]; ok {
+		return nil, errors.New("a skill file cannot be named " + ManifestFile + ", which is the name of the skill's manifest")
+	}
 	if err := validateLimits(int64(len(files)), total); err != nil {
 		return nil, err
 	}

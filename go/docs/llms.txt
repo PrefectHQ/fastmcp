@@ -18,7 +18,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Authorization](auth.md): Require bearer tokens on HTTP, verify JWTs and opaque tokens, and tell clients where to get a token.
 - [Authorization server](oauth.md): Make a server its own OAuth authorization server, which registers clients and issues the tokens it then accepts.
 - [Middleware](middleware.md): Run code around every request the server receives, to log, time, authorize, filter lists, or answer a request itself.
-- [Extending](extending.md): Add protocol extensions with their own methods and lifespan, serve components from providers, and run handlers after the request has ended.
+- [Extending](extending.md): Add protocol extensions with their own methods and lifespan, serve components from providers, mount other servers, and run handlers after the request has ended.
 - [Storage](storage.md): Keep server-side state, such as OAuth registrations and tokens, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP uses.
 
 ## Clients and testing

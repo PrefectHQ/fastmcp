@@ -2,6 +2,7 @@ package fastmcp
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -44,7 +45,9 @@ type SkillsProvider interface {
 // files a read returns.
 //
 // When a skill has files that only a later source serves at the same
-// path, those files are neither listed nor readable.
+// path, those files are neither listed nor readable. A later skill whose
+// path lies inside an earlier skill's, or around it, is left out, with a
+// warning, as [skills.Scan] leaves out a nested folder.
 //
 // Like AddSkill, AddSkillsProvider panics when it would register the
 // extension after the server started serving, because that changes the
@@ -77,6 +80,13 @@ func (s *Server) skillCatalog(ctx context.Context) map[string]*skills.Skill {
 // provider as it was added for the rest. A source that fails is logged and
 // left out, as a provider whose list fails is.
 func (s *Server) claimedSkills(ctx context.Context) (map[string]*skills.Skill, map[string]any) {
+	return s.claimedSkillsWith(ctx, nil, nil)
+}
+
+// claimedSkillsWith is claimedSkills with the skills of the source known
+// already, so that a provider that asks which of its skills it owns does
+// not load them a second time, possibly differently.
+func (s *Server) claimedSkillsWith(ctx context.Context, known SkillSource, knownSkills map[string]*skills.Skill) (map[string]*skills.Skill, map[string]any) {
 	s.mu.Lock()
 	catalog := make(map[string]*skills.Skill, len(s.skills))
 	owners := make(map[string]any, len(s.skills))
@@ -90,19 +100,40 @@ func (s *Server) claimedSkills(ctx context.Context) (map[string]*skills.Skill, m
 		if !ok {
 			continue
 		}
-		provided, err := source.Skills(ctx)
+		provided, err := knownSkills, error(nil)
+		if source != known {
+			provided, err = source.Skills(ctx)
+		}
 		if err != nil {
 			s.logger().Warn("a skills provider failed, so its skills are left out", "provider", p, "error", err)
 			continue
 		}
 		for path, skill := range provided {
-			if _, taken := catalog[path]; !taken {
-				catalog[path] = skill
-				owners[path] = p
+			if _, taken := catalog[path]; taken {
+				continue
 			}
+			// A skill inside another's path would have its files under the
+			// other skill's URIs, where the other skill's files win.
+			if other, nested := nestedIn(path, catalog); nested {
+				s.logger().Warn("fastmcp: leaving out a skill that would nest in another", "skill", path, "other", other)
+				continue
+			}
+			catalog[path] = skill
+			owners[path] = p
 		}
 	}
 	return catalog, owners
+}
+
+// nestedIn returns a path of catalog that path lies inside or that lies
+// inside path, and whether there is one.
+func nestedIn(path string, catalog map[string]*skills.Skill) (string, bool) {
+	for other := range catalog {
+		if strings.HasPrefix(path, other+"/") || strings.HasPrefix(other, path+"/") {
+			return other, true
+		}
+	}
+	return "", false
 }
 
 // A SkillLoader returns the skills a [SkillCatalogProvider] serves now,
@@ -146,15 +177,15 @@ func (p *SkillCatalogProvider) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// owns returns the paths of catalog that this provider serves, which are
-// all of them until the provider is added to a server, and then those that
-// no earlier source serves.
-func (p *SkillCatalogProvider) owns(ctx context.Context) func(path string) bool {
+// owns returns the paths of catalog, the skills this provider loaded, that
+// it serves, which are all of them until the provider is added to a
+// server, and then those that no earlier source serves.
+func (p *SkillCatalogProvider) owns(ctx context.Context, catalog map[string]*skills.Skill) func(path string) bool {
 	b := p.bound.Load()
 	if b == nil {
 		return func(string) bool { return true }
 	}
-	_, owners := b.server.claimedSkills(ctx)
+	_, owners := b.server.claimedSkillsWith(ctx, b.owner, catalog)
 	return func(path string) bool { return owners[path] == any(b.owner) }
 }
 
@@ -165,9 +196,11 @@ func NewSkillCatalogProvider(load SkillLoader) *SkillCatalogProvider {
 }
 
 // Skills returns the skills the loader returns, after checking their
-// paths.
+// paths. A loader that panics fails with an error that holds the panic
+// value, so the server leaves this provider's skills out and keeps serving
+// the rest.
 func (p *SkillCatalogProvider) Skills(ctx context.Context) (map[string]*skills.Skill, error) {
-	catalog, err := p.load(ctx)
+	catalog, err := p.loadRecovered(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -175,6 +208,16 @@ func (p *SkillCatalogProvider) Skills(ctx context.Context) (map[string]*skills.S
 		return nil, err
 	}
 	return catalog, nil
+}
+
+// loadRecovered runs the loader, and returns a panic in it as an error.
+func (p *SkillCatalogProvider) loadRecovered(ctx context.Context) (catalog map[string]*skills.Skill, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("fastmcp: the skill loader panicked: %v", v)
+		}
+	}()
+	return p.load(ctx)
 }
 
 // ListResources returns a resource for each file of each skill and for
@@ -185,7 +228,7 @@ func (p *SkillCatalogProvider) ListResources(ctx context.Context) ([]*mcp.Resour
 	if err != nil {
 		return nil, err
 	}
-	owns := p.owns(ctx)
+	owns := p.owns(ctx, catalog)
 	var resources []*mcp.Resource
 	for path, skill := range catalog {
 		if !owns(path) {
@@ -219,7 +262,7 @@ func (p *SkillCatalogProvider) ReadResource(ctx context.Context, req *mcp.ReadRe
 	if !ok {
 		return nil, false, nil
 	}
-	if !p.owns(ctx)(path) {
+	if !p.owns(ctx, catalog)(path) {
 		return nil, true, mcp.ResourceNotFoundError(uri)
 	}
 	var r *mcp.Resource

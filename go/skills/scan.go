@@ -45,7 +45,7 @@ func ScanLogged(logger *slog.Logger, roots ...string) (map[string]*Skill, error)
 				logger.Warn("skipping a skill nested in another skill", "skill", f.path)
 				continue
 			}
-			skill, err := readTree(os.DirFS(filepath.Dir(f.resolved)), filepath.Base(f.resolved))
+			skill, err := readRoot(f.resolved)
 			if err == nil && skill.name != f.name() {
 				err = fmt.Errorf("folder name must match its SKILL.md name %q", skill.name)
 			}

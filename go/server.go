@@ -44,11 +44,19 @@ type Server struct {
 	// changes tells subscribers which component lists changed.
 	changes *changeBus
 
+	// adding serializes adding components, from the duplicate check to
+	// the registration, so that WithOnDuplicate holds for concurrent adds.
+	adding sync.Mutex
+
 	// life is the lock that serializes Start and Shutdown, held by
 	// sending to it. It guards started, the extensions and providers whose
-	// lifespan is running, which is nil when none is.
-	life    chan struct{}
-	started []lifespanPart
+	// lifespan is running, which is nil when none is, and the holders of
+	// that lifespan: the server's own Start, and the parents it is mounted
+	// on that started it.
+	life        chan struct{}
+	started     []lifespanPart
+	selfHeld    bool
+	parentHolds int
 
 	sealer    stateSealer
 	randomKey bool
@@ -70,8 +78,8 @@ type Server struct {
 	// handlers read.
 	mu sync.Mutex
 	// registered holds the key of every component registered through this
-	// package, so that registering a second one under the same key can
-	// warn before the SDK replaces the first.
+	// package, so that registering a second one under the same key follows
+	// the server's duplicate behavior.
 	registered map[componentKey]bool
 	// advertised maps the SDK form of each template whose author wrote
 	// another, such as "git://{git%2Dref}", to the template the SDK lists
@@ -102,6 +110,11 @@ type Server struct {
 	// sentinelMu serializes the add and remove of a list-changed
 	// placeholder.
 	sentinelMu sync.Mutex
+	// mount is what the server needs when it is mounted on others.
+	mount mountState
+	// sdk is go-sdk's handler of every method, which the dispatcher runs
+	// after its routing. New sets it once.
+	sdk mcp.MethodHandler
 	// middlewares are the values added with AddMiddleware, in the order
 	// added, for code that asks every middleware something outside the
 	// chain, such as checkResourceAccess.
@@ -210,23 +223,6 @@ func New(name string, opts ...ServerOption) *Server {
 		setup(s)
 	}
 	return s
-}
-
-// register records a component's key. When the key is already registered
-// it logs a warning, because the SDK replaces the earlier component without
-// a word. This matches Python FastMCP's default, on_duplicate="warn".
-func (s *Server) register(kind, key string) {
-	if key == listChangedSentinel {
-		panic(fmt.Sprintf("fastmcp: %s %q is reserved for list-changed notifications", kind, key))
-	}
-	k := componentKey{kind, key}
-	s.mu.Lock()
-	duplicate := s.registered[k]
-	s.registered[k] = true
-	s.mu.Unlock()
-	if duplicate {
-		s.logger().Warn("fastmcp: replacing a component registered under the same key", "kind", kind, "key", key)
-	}
 }
 
 // changed tells the change bus that the list a component of kind appears

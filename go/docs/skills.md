@@ -176,6 +176,9 @@ The skill is served at its path relative to its root, so
   starts with skills missing.
 - Hidden folders, such as `.git`, are skipped.
 - A symbolic link is followed only when it points at a skill folder.
+  Inside a skill folder, files are read through an `os.Root`, so a file
+  swapped for a link while the folder is read is refused, never read from
+  outside the folder.
 - When a path is below more than one root, the first root wins. A root that
   does not exist holds no skills, and a leading `~` is the home directory.
 
@@ -184,6 +187,10 @@ The folders are read once, when the provider is built.
 while you work on a skill. When that read finds an invalid folder, the
 provider logs the error and keeps serving the last valid skills.
 `provider.Reload` reads the folders on demand and returns the error instead.
+Reloads run one at a time, so the skills served are those of the reload
+that started last, and requests that arrive while a reload runs share it.
+When a reload finds skills that differ from the ones served, the server
+the provider was added to sends `notifications/resources/list_changed`.
 
 `AddSkillsProvider` adds the provider as `AddProvider` does, and registers the
 skills extension, so `skills/list`, `skills/get`, and
@@ -201,11 +208,14 @@ order added. The first skill at a path wins, as a whole: the files only a
 later source has at that path are not in `resources/list`, not in
 `resources/directory/read`, and not readable, so an entry always describes the files a read
 returns. Python FastMCP omits a path that two sources serve; the Go server
-serves the first. A loader that fails makes reads of `skill://` URIs fail
+serves the first. A later skill whose path lies inside an earlier skill's,
+or around it, is left out with a warning, as `skills.Scan` leaves out a
+nested folder. A loader that fails makes reads of `skill://` URIs fail
 with its error, which the server logs.
 
-A provider that reloads, or a loader that returns different skills over
-time, changes `resources/list` without telling subscribed clients.
+A loader that returns different skills over time changes `resources/list`
+without telling subscribed clients; call `NotifyResourcesChanged` when it
+does.
 
 ### Coding assistants
 
@@ -254,9 +264,10 @@ s := fastmcp.New("acme")
 s.AddSkillsProvider(provider)
 ```
 
-A loader that fails, or returns paths that break those rules, leaves its
-skills out of the lists and logs a warning, as a provider whose list fails
-does.
+A loader that fails, panics, or returns paths that break those rules,
+leaves its skills out of the lists and logs a warning, as a provider whose
+list fails does; the server's other skills and resources are served as
+before.
 
 ## What clients see
 

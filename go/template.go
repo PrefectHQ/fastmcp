@@ -40,7 +40,7 @@ import (
 // Clients list the template exactly as it is written here. A template
 // registered under a template string that is already registered replaces
 // the earlier one, keeping its place in the order, and the server logs a
-// warning.
+// warning, unless [WithOnDuplicate] says otherwise.
 //
 // AddResourceTemplate panics when the template uses any other RFC 6570
 // expression, such as {+name} or {?a,b}, names a variable twice, has a
@@ -95,6 +95,13 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 			})
 			return res, true, err
 		},
+	}
+	// Held until the component is registered, so that two adds of one key
+	// cannot both pass admit.
+	s.adding.Lock()
+	defer s.adding.Unlock()
+	if !s.admit("resource template", uriTemplate) {
+		return
 	}
 	s.addCompleters("resource template", uriTemplate, cfg.completers, tmpl.vars)
 	s.register("resource template", uriTemplate)

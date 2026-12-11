@@ -27,6 +27,7 @@ type serverConfig struct {
 	auth         AuthProvider
 	pushTimeout  time.Duration
 	display      serverDisplay
+	onDuplicate  DuplicateBehavior
 	// setup runs, in order, on the new server once New has built it, for
 	// options that act on the server rather than configure it, such as
 	// WithExtension.

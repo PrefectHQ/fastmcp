@@ -18,7 +18,7 @@ const MIMETypeApp = "text/html;profile=mcp-app"
 // AddResource registers a resource at uri, whose contents fn returns. The
 // URI is also the resource's name. A resource registered at a URI that is
 // already registered replaces the earlier one, and the server logs a
-// warning.
+// warning, unless [WithOnDuplicate] says otherwise.
 //
 // Out decides what the client reads. A string is text, with MIME type
 // text/plain. A []byte is a blob, with MIME type application/octet-stream.
@@ -45,6 +45,13 @@ func AddResource[Out any](s *Server, uri string,
 	}
 	cfg.mustBeValid("resource", uri)
 	convert, mimeType := contentsFor[Out](uri, cfg.mimeType)
+	// Held until the component is registered, so that two adds of one key
+	// cannot both pass admit.
+	s.adding.Lock()
+	defer s.adding.Unlock()
+	if !s.admit("resource", uri) {
+		return
+	}
 	s.register("resource", uri)
 	// Deferred, so subscribers hear of the change once the SDK has it.
 	defer s.changed("resource")

@@ -37,7 +37,8 @@ type Skill struct {
 
 // New builds a skill from its name, description, and SKILL.md body, plus
 // supporting files keyed by relative path. New writes the SKILL.md itself,
-// so files must not contain one.
+// so files must not contain one, nor a top-level [ManifestFile], whose URI
+// serves the skill's manifest.
 func New(name, description, instructions string, files map[string][]byte) (*Skill, error) {
 	if err := validateFrontmatter(map[string]any{"name": name, "description": description}); err != nil {
 		return nil, err
@@ -147,20 +148,72 @@ func relativeTo(dir, name string) string {
 	return name[len(dir)+1:]
 }
 
+// readAtMost reads at most n bytes of the file name. It checks the file it
+// opened, not only the entry the walk saw, so a file swapped for a folder
+// or a device between the two is refused.
 func readAtMost(fsys fs.FS, name string, n int64) ([]byte, error) {
 	f, err := fsys.Open(name)
 	if err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, n))
-	return data, errors.Join(err, f.Close())
+	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.Join(err, errors.New("skill file is not a regular file: "+name))
+	}
+	return io.ReadAll(io.LimitReader(f, n))
+}
+
+// readRoot reads the skill in the folder dir through an [os.Root], which
+// refuses any path or symbolic link that leads outside dir. The walk
+// refuses the links it sees, and the root refuses one that replaces a file
+// or folder after the walk saw it, so a skill never serves a file from
+// outside its folder.
+func readRoot(dir string) (*Skill, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return readTree(root.FS(), ".")
 }
 
 // FromDir reads the skill in the directory at path. The directory's name
-// must equal the name in its SKILL.md.
+// must equal the name in its SKILL.md, and the directory must not be a
+// symbolic link. Its files are read through an [os.Root] at the
+// directory, so no file outside it is read, even one swapped for a link
+// while FromDir runs.
 func FromDir(path string) (*Skill, error) {
-	path = filepath.Clean(path)
-	return FromFS(os.DirFS(filepath.Dir(path)), filepath.Base(path))
+	fsys, closeRoot, err := dirFS(path)
+	if err != nil {
+		return nil, err
+	}
+	defer closeRoot()
+	s, err := readTree(fsys, ".")
+	if err != nil {
+		return nil, err
+	}
+	if folder := filepath.Base(filepath.Clean(path)); folder != s.name {
+		return nil, fmt.Errorf("skill folder %q must match its SKILL.md name %q", folder, s.name)
+	}
+	return s, nil
+}
+
+// dirFS returns the files of the directory at path, through a root at the
+// directory, and a function that closes the root. The root follows a link
+// when it opens, so the directory is checked after: it must be the one
+// at path, and not a link.
+func dirFS(path string) (fs.FS, func(), error) {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := os.Lstat(path)
+	opened, statErr := root.Stat(".")
+	if err != nil || statErr != nil || !info.IsDir() || !os.SameFile(info, opened) {
+		_ = root.Close()
+		return nil, nil, errors.Join(err, statErr, errors.New("skill root must be a directory, not a symlink"))
+	}
+	return root.FS(), func() { _ = root.Close() }, nil
 }
 
 // Must returns s, and panics when err is not nil. It is for skills built at

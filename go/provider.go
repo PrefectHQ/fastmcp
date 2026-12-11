@@ -104,10 +104,27 @@ func (BaseProvider) Stop(context.Context) error { return nil }
 // serving; the next list includes its components. [Server.Start] does not
 // start a provider added after it has run, as Python FastMCP does not, so
 // a provider that needs its lifespan is added before the server starts.
-func (s *Server) AddProvider(p Provider) {
+//
+// [WithNamespace] serves p's components in a [Namespace], and
+// [WithToolNames] renames its tools. AddProvider panics when p serves s's
+// own components, through a server mounted on s or below it, because a
+// request would loop.
+func (s *Server) AddProvider(p Provider, opts ...ProviderOption) {
+	var cfg providerConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
+	p = cfg.wrap(p)
+	composing.Lock()
+	if serves(p, s) {
+		composing.Unlock()
+		panic("fastmcp: the provider serves this server's own components, so a request would loop")
+	}
 	s.mu.Lock()
 	s.providers = append(s.providers, p)
 	s.mu.Unlock()
+	s.forwardChanges(p)
+	composing.Unlock()
 	s.changes.publish(everythingChanged)
 }
 

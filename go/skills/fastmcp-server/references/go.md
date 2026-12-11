@@ -188,6 +188,19 @@ and `NotifyResourceUpdated(ctx, uri)` cover changes the server cannot see,
 such as a provider's upstream. Read `docs/prompts.md` and
 `docs/extending.md`.
 
+## Composition and duplicates
+
+`parent.Mount(child, fastmcp.WithNamespace("weather"))` serves `child`'s
+components live through `parent`, as `weather_forecast` and
+`data://weather/cities`; the child's middleware runs inside the parent's,
+and its handlers see the client's request. `WithToolNames` renames tools
+before the namespace. `AddProvider` takes the same options, and the
+server checks a provider tool's arguments and `Mcp-Param-*` headers as it
+checks its own. A component added under a taken name replaces the earlier
+one and logs a warning; `fastmcp.WithOnDuplicate(fastmcp.DuplicateError)`
+panics instead, as Python's `on_duplicate="error"` raises. Read
+`docs/extending.md` and `docs/running.md`.
+
 ## Storage
 
 Server-side state, such as OAuth registrations and tokens, goes in a

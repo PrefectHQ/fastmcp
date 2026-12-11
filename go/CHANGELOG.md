@@ -211,7 +211,34 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   provider's, in lists and in calls alike. The list methods merge them,
   keep the first of each name or URI, sort by it, and page the merged list
   with `WithPageSize`. A provider can be added while the server is
-  serving.
+  serving. Before it calls a provider's tool, the server checks the
+  arguments against the tool's input schema and the `Mcp-Param-*` headers
+  against the arguments, as it does for its own tools.
+- Composition, as Python FastMCP's `mount`: `Server.Mount` serves another
+  server's tools, resources, templates, prompts, and skills live, through
+  the mounted server's middleware, inside the parent's. `WithNamespace`
+  and the `Namespace` type prefix names (`weather_forecast`) and URIs
+  (`data://weather/cities`) and rewrite resource links in results, and
+  `WithToolNames` renames tools; `AddProvider` takes both options. Changes
+  to a mounted server reach the clients listening to every server above
+  it. Its lifespan runs from the first of its holders to start, its
+  parents and its own `Start`, to the last to stop. Its skills reach the
+  parent through its `skills/list` middleware, and a skill that would nest
+  inside another source's skill is left out.
+- `WithOnDuplicate`, as Python FastMCP's `on_duplicate`: a component
+  added under a taken name or URI replaces the earlier one and logs a
+  warning by default, and `DuplicateReplace`, `DuplicateIgnore`, and
+  `DuplicateError` replace it silently, keep the earlier one, or panic.
+- A skills directory provider whose `Reload` finds different skills sends
+  `notifications/resources/list_changed`. Reloads run one at a time, and
+  requests under `SkillsReloadOnRequest` share a reload that is running.
+  `skills.Scan` and `skills.FromDir` read each skill folder through an
+  `os.Root` at the folder, so a file swapped for a link while it is read is
+  refused.
+- A `SkillLoader` that panics leaves its provider's skills out, with a
+  warning, instead of failing every skills request.
+- A skill file named `_manifest` is an error, because the server answers
+  that URI with the skill's manifest.
 - Middleware, as Python FastMCP's `Middleware`: the `Middleware` interface
   with the hooks `OnMessage`, `OnRequest`, `OnNotification`,
   `OnDiscover`, `OnCallTool`, `OnReadResource`, `OnGetPrompt`,
