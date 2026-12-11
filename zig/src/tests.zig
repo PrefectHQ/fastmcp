@@ -158,6 +158,8 @@ test "calling tools" {
 
     const added = (try f.harness.call(a, "add", .{ .a = 2, .b = 40 })).result;
     try testing.expectEqual(@as(i64, 42), added.get("structuredContent").?.object.get("result").?.integer);
+    // the text is the value; only structuredContent wraps it.
+    try testing.expectEqualStrings("42", testing_mod.firstText(added).?);
     try testing.expectEqual(@as(usize, 1), f.app.calls);
 
     try testing.expectEqualStrings("HELLO, NATE", try f.harness.callText(a, "greet", .{ .name = "nate", .shout = true }));
@@ -886,7 +888,7 @@ test "a NaN or infinity in a result is an error that says where" {
         try testing.expect(result.get("isError").?.bool);
         try testing.expectEqualStrings("Tool result contains a non-finite float " ++ case[2] ++ suffix, testing_mod.firstText(result).?);
     }
-    try testing.expectEqualStrings("{\"result\":1.5}", try h.callText(a, "scalar", .{ .kind = "fine" }));
+    try testing.expectEqualStrings("1.5", try h.callText(a, "scalar", .{ .kind = "fine" }));
 
     const resource = (try h.client.readResource(a, "floats://reading")).failure;
     try testing.expectEqualStrings("Resource contains a non-finite float (inf) at $.values[0]" ++ suffix, resource.message);
