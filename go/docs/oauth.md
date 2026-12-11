@@ -7,9 +7,9 @@ description: Make a server its own OAuth authorization server, which registers c
 authorization server issues. The `oauth` package makes the server that
 authorization server too: it registers clients, runs the authorization code
 flow with PKCE, issues and refreshes tokens, and verifies them on each MCP
-request. It ports Python FastMCP's `OAuthProvider` and the MCP Python SDK's
-authorization handlers, and gives the same answers to the same requests,
-down to the error descriptions.
+request. It ports Python FastMCP's `OAuthProvider`, `OAuthProxy`, and
+`OIDCProxy` and the MCP Python SDK's authorization handlers, and gives
+the same answers to the same requests, down to the error descriptions.
 
 The package is a separate module, so a server that does not use it does
 not require its dependencies:
@@ -256,7 +256,9 @@ func ExampleRedirectPolicy() {
 redirect URI patterns, such as `DefaultLocalhostPatterns`. They refuse the
 `javascript:`, `data:`, `file:`, and `vbscript:` schemes, userinfo,
 encoded or dot-segment tricks in the path, and hosts such as
-`localhost.evil.com`.
+`localhost.evil.com`. A redirect URI or pattern longer than 2048 bytes
+matches nothing, and the authorization and token endpoints refuse a
+`redirect_uri` that long with `invalid_request`.
 
 ## Client ID metadata documents
 
@@ -284,21 +286,250 @@ A document's redirect URIs must also match `AllowedRedirectPatterns` when
 it is set. A document URL is always resolved from the document, never from
 the backend. A document gets no more than registration allows: it must
 have the `authorization_code` grant and the `code` response type, and may
-not have the JWT bearer grant. A client ID URL with a username, a
-password, a fragment, or a `.` or `..` path segment is not a document URL.
+not have the JWT bearer grant. The scopes a document names are narrowed
+to `ClientRegistration.ValidScopes`; when neither that nor
+`CIMDOptions.ValidScopes` is set, they are narrowed to `RequiredScopes`,
+so with none of the three set a document client gets no scope, as in
+Python. A client ID URL with a username, a password, a fragment, or a `.`
+or `..` path segment is not a document URL.
 
-At most 256 new documents are fetched at once, plus 64 refreshes of
-cached ones; at most 4 from one registrable domain, such as `example.com`
-or `example.co.uk`; and at most 4 connections are open to one address. A
-request past a limit gets an unknown client. A URL whose fetch failed is
-not fetched again for 10 seconds. A cached document that has expired is
-still used, for up to an hour, while it cannot be refreshed because of a
-limit or because its host is down.
+At most 256 new documents and `jwks_uri` key sets are fetched at once,
+plus 64 refreshes of cached documents; at most 4 from one registrable
+domain, such as `example.com` or `example.co.uk`; and at most 64
+connections are open to one address. A request past a limit gets an
+unknown client. A URL whose fetch failed is not fetched again for 10
+seconds. A cached document that has expired is still used, for up to an
+hour, while it cannot be refreshed because of a limit or because its host
+is down.
 
 Each assertion's `jti` is remembered until the assertion expires, so it is
 accepted once. Servers behind a load balancer share the record when
 `CIMDOptions.ReplayStore` names a store they share; without it, each
 server keeps its own.
+
+## A proxy in front of another identity provider
+
+Providers such as GitHub, Google, and Azure do not let MCP clients
+register themselves. `oauth.NewProxy` returns a `Proxy`, Python FastMCP's
+`OAuthProxy`: an authorization server that MCP clients register with,
+which sends their users to the upstream provider through one OAuth app
+of its own.
+
+```go
+func ExampleNewProxy() {
+	proxy, err := oauth.NewProxy(oauth.ProxyOptions{
+		UpstreamAuthorizationEndpoint: accounts + "/authorize",
+		UpstreamTokenEndpoint:         accounts + "/oauth/token",
+		UpstreamClientID:              "my-app",
+		UpstreamClientSecret:          "upstream-secret",
+		JWTSigningKey:                 "a long random secret",
+		TokenVerifier:                 exampleVerifier(),
+		BaseURL:                       "https://mcp.example.com",
+		// Without a consent page, these patterns are what keep a user's
+		// code from going to a redirect URI an attacker registered.
+		AllowedClientRedirectURIs: []string{"http://localhost:*", "http://127.0.0.1:*", "https://claude.ai/api/mcp/auth_callback"},
+		Store:                     store.NewMemory(),
+		Consent:                   oauth.ConsentExternal,
+	})
+	if err != nil {
+		panic(err)
+	}
+	server := fastmcp.New("notes", fastmcp.WithAuth(proxy))
+	_ = server // server.Run serves the MCP endpoint and the proxy's routes.
+	fmt.Println(proxy.Issuer())
+	// Output: https://mcp.example.com/
+}```
+
+A login runs like this:
+
+1. The client registers with the proxy, which records it as a public
+   client, and sends the user to `/authorize`. The proxy keeps a
+   transaction for 15 minutes and sends the user to the upstream
+   authorization endpoint with its own client ID, its own callback,
+   `/auth/callback` under `BaseURL` (`RedirectPath` changes it), and a
+   PKCE challenge of its own.
+2. The upstream provider sends the user back to the callback. The proxy
+   redeems the provider's code, keeps the provider's tokens, and sends the
+   user to the client's redirect URI with a code of the proxy's, which
+   lasts five minutes, bound to the client's PKCE challenge.
+3. The client redeems that code at `/token` and gets the proxy's own
+   tokens: HS256 JWTs whose `iss` is the proxy, whose `aud` is the MCP
+   endpoint's URL, and whose `jti` names the grant.
+4. On each MCP request, `VerifyToken` checks the proxy's token, looks up
+   the grant's upstream access token, and has `TokenVerifier` verify that.
+   When the upstream token has expired, or expires within
+   `TokenExpiryThreshold`, the proxy refreshes it first.
+
+Upstream tokens never reach a client. The proxy's tokens are signed with a
+key derived from `JWTSigningKey`, or from `UpstreamClientSecret` when
+there is no signing key; changing the key ends every session.
+
+`Store` is required: the proxy keeps clients, transactions, codes, and
+grants there, in Python FastMCP's collections and record formats, so a Go
+proxy and a Python proxy with the same options can share a Redis store, or
+the files Python keeps by default:
+
+```go
+func ExampleProxyOptions() {
+	// Python FastMCP's default storage: files under its data directory,
+	// encrypted with a key derived from the JWT signing key. A Go proxy
+	// with the same options reads what a Python proxy wrote.
+	signingKey, err := oauth.DeriveSigningKey(oauth.SigningKeyOptions{JWTSigningKey: "a long random secret"})
+	if err != nil {
+		panic(err)
+	}
+	storageKey, err := oauth.DeriveStorageKey(signingKey)
+	if err != nil {
+		panic(err)
+	}
+	dir, err := os.MkdirTemp("", "fastmcp")
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	files, err := file.New(filepath.Join(dir, "oauth-proxy", oauth.StorageDirName(storageKey)))
+	if err != nil {
+		panic(err)
+	}
+	encryptedFiles, err := encrypted.New(files, storageKey)
+	if err != nil {
+		panic(err)
+	}
+	_, err = oauth.NewProxy(oauth.ProxyOptions{
+		UpstreamAuthorizationEndpoint: accounts + "/authorize",
+		UpstreamTokenEndpoint:         accounts + "/oauth/token",
+		UpstreamClientID:              "my-app",
+		UpstreamClientSecret:          "upstream-secret",
+		JWTSigningKey:                 "a long random secret",
+		TokenVerifier:                 exampleVerifier(),
+		BaseURL:                       "https://mcp.example.com",
+		AllowedClientRedirectURIs:     []string{"http://localhost:*", "https://claude.ai/api/mcp/auth_callback"},
+		Store:                         encryptedFiles,
+		Consent:                       oauth.ConsentExternal,
+	})
+	fmt.Println(err)
+	// Output: <nil>
+}```
+
+### Refresh tokens and revocation
+
+A refresh redeems the upstream refresh token and rotates the client's: the
+client gets a new access token and refresh token, and the old refresh
+token stops working. It is used up only once the upstream refresh has
+succeeded, so a failed refresh can be retried. Presenting a rotated
+refresh token again within 60 seconds is refused as a duplicate. Later, it
+ends the grant: the proxy asks the upstream provider to revoke its refresh
+token, and every token of the grant stops working, since the newer tokens
+may be in someone else's hands.
+
+Revoking a refresh token at `/revoke` ends its grant the same way.
+Revoking an access token stops that token and asks the upstream provider
+to revoke the upstream access token. `/revoke` is served when
+`UpstreamRevocationEndpoint` is set.
+
+Registrations last forever unless `ClientRegistrationTTL` is set; each
+code or refresh exchange starts a registration's lifetime again.
+
+### Consent
+
+Python FastMCP shows a consent page before it sends the user upstream, so
+that a malicious client cannot get tokens for a user who once authorized
+the upstream app. The upstream provider's own consent screen does not do
+this: it names the proxy's app, not the MCP client or where its code goes,
+and a provider such as GitHub or Google skips it for an app the user
+approved before.
+
+This version has no consent page: `Consent` must be `ConsentExternal`,
+when something in front of the proxy shows the user the client and its
+redirect URI and asks, or `ConsentDisabled`, for local development.
+Without a consent page, `AllowedClientRedirectURIs` is what keeps an
+attacker from registering a client that redirects to them and sending a
+user a link that hands them the user's code, so `NewProxy` refuses to run
+without it. The patterns apply to clients resolved from a client ID
+metadata document too, whatever the `CIMD` manager allows.
+`InsecureAllowAnyClientRedirectURI` lets a proxy run without patterns,
+for local development and tests only.
+
+### Redirect URIs
+
+`AllowedClientRedirectURIs` lists patterns, such as `http://localhost:*`
+or `https://claude.ai/api/mcp/auth_callback`, that a client's redirect
+URIs must match at registration and at authorization. A client may then
+use any redirect URI that matches a pattern, registered or not. Without
+patterns, a client may use a redirect URI it registered, on any port when
+it is loopback. An empty list refuses every client.
+
+This follows Python FastMCP, which departs from the exact matching that
+OAuth 2.1 and the MCP specification ask for in three ways: a pattern
+matches redirect URIs the client never registered; a loopback redirect URI
+matches on any port, as RFC 8252 allows for native apps; and the upstream
+provider's own client ID is accepted as a client that never registered,
+with any redirect URI that matches the patterns, or any safe one when
+there are none and `InsecureAllowAnyClientRedirectURI` is set.
+
+The callback checks the redirect URI against the client's rule again
+before it sends the browser there, with a code or with the upstream
+provider's error, and an error ends the transaction.
+
+### Hooks
+
+`ProxyHooks` are Python's override points: scopes sent to the upstream
+token endpoint and on refresh, the translation of the scopes it grants,
+claims carried in the proxy's tokens (`ExtractUpstreamClaims`), the
+upstream authorization URL, which upstream token the verifier checks
+(`VerificationToken` and `AlternateVerification`), the authorization step,
+and the routes.
+
+### OpenID Connect providers
+
+`oauth.NewOIDCProxy` reads the provider's discovery document and returns a
+proxy for its endpoints, Python FastMCP's `OIDCProxy`. The document must
+have the members OpenID Connect Discovery requires, unless
+`DiscoveryOptions.SkipStrictChecks` is set, and name an `issuer` it could
+be discovered from at the URL it was fetched from, unless
+`SkipIssuerCheck` or `SkipStrictChecks` is set. That is the issuer
+followed by `/.well-known/openid-configuration` or
+`/.well-known/oauth-authorization-server`, or with either inserted after
+its host as RFC 8414 does. A segment in braces in the issuer's path, as
+in Azure's multi-tenant `https://login.microsoftonline.com/{tenantid}/v2.0`,
+stands for any one segment of the URL. The document is kept for five
+minutes.
+Its default verifier checks the provider's JWTs against its JWKS and
+`Audience`, which is also sent to the authorization and token endpoints.
+`VerifyIDToken` verifies the ID token in place of an opaque access token.
+
+```go
+func ExampleNewOIDCProxy() {
+	idp := authtest.New()
+	defer idp.Close()
+
+	proxy, err := oauth.NewOIDCProxy(context.Background(), oauth.OIDCProxyOptions{
+		ConfigURL: idp.ConfigurationURL(),
+		Audience:  "http://localhost:8000/mcp",
+		Proxy: oauth.ProxyOptions{
+			UpstreamClientID:          "notes-server",
+			UpstreamClientSecret:      "notes-server-secret",
+			BaseURL:                   "http://localhost:8000",
+			AllowedClientRedirectURIs: []string{"http://localhost:*"},
+			Store:                     store.NewMemory(),
+			Consent:                   oauth.ConsentDisabled,
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	for _, route := range proxy.Routes("/mcp") {
+		fmt.Println(route.Path)
+	}
+	// Output:
+	// /.well-known/oauth-authorization-server
+	// /authorize
+	// /token
+	// /register
+	// /revoke
+	// /.well-known/oauth-protected-resource/mcp
+	// /auth/callback
+}```
 
 ## Running it
 
@@ -341,6 +572,8 @@ compared with the scheme and host lowercase and without a trailing slash.
   note](design/oauth.md) says why for each:
   - Registration refuses unsafe redirect URIs, reads at most 64 KiB, and
     does not keep `jwks` or `jwks_uri`.
+  - A `redirect_uri` or redirect URI pattern longer than 2048 bytes is
+    refused.
   - Revocation does not require a `client_secret` field from a public
     client.
   - Tokens are bound to the server's `resource`: `/authorize` refuses
@@ -357,5 +590,45 @@ compared with the scheme and host lowercase and without a trailing slash.
     fetches are capped.
   - An error from a `RedirectPolicy` that is not an
     `*InvalidRedirectURIError` answers 500 without its text.
-- OAuth proxies in front of an upstream identity provider, Python
-  FastMCP's `OAuthProxy` and `OIDCProxy`, are not ported.
+- The proxy:
+  - `Store` is required. Python defaults to encrypted files under its
+    data directory.
+  - There is no consent page, so `Consent` must be `ConsentExternal` or
+    `ConsentDisabled`, and `AllowedClientRedirectURIs` is required unless
+    `InsecureAllowAnyClientRedirectURI` is set. Python allows any redirect
+    URI without a consent page.
+  - The callback sends the browser only to a redirect URI the
+    transaction's client may still use, and the upstream provider's error
+    ends the transaction. Python checks only the patterns, and keeps the
+    transaction after an error.
+  - A client's refresh takes the same per-grant lock as a refresh while
+    verifying a token, so concurrent refreshes of one grant in a process
+    present the upstream refresh token once. Python locks only the
+    refresh while verifying.
+  - A code is bound to the proxy that issued it, so another proxy that
+    shares the store refuses it. A code a Python proxy wrote is not bound.
+  - A lifetime in an upstream token response, such as `expires_in`, is
+    capped at ten years.
+  - The callback's error page says the token exchange failed without the
+    upstream provider's error text.
+  - A token of the proxy's without `exp` is refused.
+  - A rotated refresh token's record is deleted once its reuse has ended
+    the grant.
+  - A store failure while verifying a token answers 500, where Python
+    treats the token as not valid. During a refresh while verifying, a
+    store failure, or a grant that has ended, refuses the token with 401
+    as Python does, even when the upstream token still verifies.
+  - The upstream authorization request carries the MCP endpoint's
+    `resource` even when the client sent none, since the authorization
+    server binds every request to it; a `resource` with a query string is
+    refused.
+  - `ExtraAuthorizeParams` are added in sorted order.
+  - `OIDCProxy` ignores a discovery document's own `strict` member, and a
+    zero `Timeout` means 10 seconds.
+  - Discovery refuses a document whose `issuer` it could not have been
+    discovered from at its URL, as OpenID Connect Discovery section 4.3
+    and RFC 8414 require. `SkipIssuerCheck` accepts it.
+  - A claims hook that panics fails the request without losing a
+    rotated upstream refresh token.
+  - A Go proxy and a Python proxy for different MCP servers redeem each
+    other's codes, so they must not share a store.

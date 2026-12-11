@@ -3,7 +3,6 @@ package oauth
 import (
 	"net/netip"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -138,62 +137,222 @@ func matchPath(uriPath, patternPath string, wildcard bool) bool {
 
 // fnmatch is Python's fnmatch.fnmatchcase: * matches any run of characters,
 // slashes included, ? any one, and [seq] or [!seq] one in or out of seq.
+//
+// Python translates the pattern to a regular expression; this places each
+// run of characters between stars once, at its leftmost match, which is
+// enough because a star can absorb anything a later placement would skip.
+// So the cost is the text's length times the longest run's, never more,
+// however many stars the pattern has.
 func fnmatch(name, pattern string) bool {
-	var re strings.Builder
-	re.WriteString(`(?s)\A`)
-	for i := 0; i < len(pattern); i++ {
-		switch c := pattern[i]; c {
-		case '*':
-			re.WriteString(".*")
-		case '?':
-			re.WriteString(".")
-		case '[':
-			end := strings.IndexByte(pattern[i+1:], ']')
-			if end < 0 {
-				re.WriteString(`\[`)
-				continue
-			}
-			class := pattern[i+1 : i+1+end]
-			if end == 0 || class == "!" {
-				// "[]" or "[!]" starts a class whose first member is "]".
-				next := strings.IndexByte(pattern[i+2+end:], ']')
-				if next < 0 {
-					re.WriteString(`\[`)
-					continue
-				}
-				class = pattern[i+1 : i+2+end+next]
-				end += next + 1
-			}
-			re.WriteString(fnmatchClass(class))
-			i += end + 1
-		default:
-			re.WriteString(regexp.QuoteMeta(string(c)))
-		}
+	text := []rune(name)
+	runs := compileGlob(pattern)
+	first, last := runs[0], runs[len(runs)-1]
+	if len(runs) == 1 {
+		return len(text) == len(first) && globAt(first, text, 0)
 	}
-	re.WriteString(`\z`)
-	matched, err := regexp.MatchString(re.String(), name)
-	return err == nil && matched
+	end := len(text) - len(last)
+	if end < len(first) || !globAt(first, text, 0) || !globAt(last, text, end) {
+		return false
+	}
+	pos := len(first)
+	for _, run := range runs[1 : len(runs)-1] {
+		at := globIndex(run, text, pos, end)
+		if at < 0 {
+			return false
+		}
+		pos = at + len(run)
+	}
+	return true
 }
 
-// fnmatchClass writes a [seq] or [!seq] body as a regular expression class.
-func fnmatchClass(class string) string {
-	negate := strings.HasPrefix(class, "!")
-	class = strings.TrimPrefix(class, "!")
-	var out strings.Builder
-	out.WriteByte('[')
-	if negate {
-		out.WriteByte('^')
+// A globChar matches one character: any, the rune r, or one in ranges, or
+// outside them when negate is set.
+type globChar struct {
+	kind   globKind
+	r      rune
+	ranges [][2]rune
+	negate bool
+}
+
+type globKind uint8
+
+const (
+	globSetKind globKind = iota
+	globAnyKind
+	globRuneKind
+)
+
+func globLiteral(r rune) globChar { return globChar{kind: globRuneKind, r: r} }
+
+func (c *globChar) matches(r rune) bool {
+	switch c.kind {
+	case globAnyKind:
+		return true
+	case globRuneKind:
+		return r == c.r
+	case globSetKind:
+		for _, span := range c.ranges {
+			if span[0] <= r && r <= span[1] {
+				return !c.negate
+			}
+		}
 	}
-	for i := range len(class) {
-		c := class[i]
-		if c == '-' && i > 0 && i < len(class)-1 {
-			out.WriteByte('-')
+	return c.negate
+}
+
+// globAt reports whether run matches text at pos.
+func globAt(run []globChar, text []rune, pos int) bool {
+	for i := range run {
+		if !run[i].matches(text[pos+i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// globIndex returns the first position from pos at which run matches text
+// and ends by end, or -1.
+func globIndex(run []globChar, text []rune, pos, end int) int {
+	for ; pos+len(run) <= end; pos++ {
+		if globAt(run, text, pos) {
+			return pos
+		}
+	}
+	return -1
+}
+
+// compileGlob splits a pattern at its stars into runs of characters to
+// match, as Python's fnmatch.translate reads it.
+func compileGlob(pattern string) [][]globChar {
+	pat := []rune(pattern)
+	runs := [][]globChar{nil}
+	for i := 0; i < len(pat); i++ {
+		var c globChar
+		switch pat[i] {
+		case '*':
+			runs = append(runs, nil)
+			continue
+		case '?':
+			c.kind = globAnyKind
+		case '[':
+			set, end, ok := globSet(pat, i+1)
+			if ok {
+				c, i = set, end
+			} else {
+				c = globLiteral('[')
+			}
+		default:
+			c = globLiteral(pat[i])
+		}
+		runs[len(runs)-1] = append(runs[len(runs)-1], c)
+	}
+	return runs
+}
+
+// globSet reads the set that starts at pat[i], after its "[", as Python's
+// fnmatch.translate does, and returns it with the index of its "]". It
+// reports false when the set does not close, which leaves the "[" a
+// literal. A "]" right after the "[" or "[!" is a member.
+//
+// Python splits the set at the hyphens that make ranges, and drops each
+// range whose ends are reversed together with its ends; every other
+// character is a member.
+func globSet(pat []rune, i int) (globChar, int, bool) {
+	j := i
+	if j < len(pat) && pat[j] == '!' {
+		j++
+	}
+	if j < len(pat) && pat[j] == ']' {
+		j++
+	}
+	for j < len(pat) && pat[j] != ']' {
+		j++
+	}
+	if j >= len(pat) {
+		return globChar{}, 0, false
+	}
+	chunks := globChunks(pat, i, j)
+	stuff := slices.Concat(chunks...)
+	switch {
+	case len(stuff) == 0:
+		// Python's empty set matches nothing.
+		return globChar{}, j, true
+	case string(stuff) == "!":
+		return globChar{kind: globAnyKind}, j, true
+	}
+	// The members are the chunks' characters, with an unescaped hyphen
+	// between each two chunks, read as Python's re module reads the class
+	// fnmatch writes.
+	var members []rune
+	for k, chunk := range chunks {
+		if k > 0 {
+			members = append(members, globRange)
+		}
+		members = append(members, chunk...)
+	}
+	var set globChar
+	if members[0] == '!' {
+		set.negate, members = true, members[1:]
+	}
+	for p := 0; p < len(members); p++ {
+		lo := literalHyphen(members[p])
+		if p+2 < len(members) && members[p+1] == globRange {
+			set.ranges = append(set.ranges, [2]rune{lo, literalHyphen(members[p+2])})
+			p += 2
 			continue
 		}
-		out.WriteString(regexp.QuoteMeta(string(c)))
+		set.ranges = append(set.ranges, [2]rune{lo, lo})
 	}
-	out.WriteByte(']')
-	return out.String()
+	return set, j, true
+}
+
+// globRange marks a hyphen that makes a range in a set. It is no rune, so
+// it cannot be confused with a literal "-".
+const globRange rune = -1
+
+// literalHyphen reads a range hyphen where a member is expected as the
+// "-" it is.
+func literalHyphen(r rune) rune {
+	if r == globRange {
+		return '-'
+	}
+	return r
+}
+
+// globChunks splits the set pat[i:j] at the hyphens that make ranges, as
+// Python's fnmatch.translate does, and merges the chunks around each range
+// whose ends are reversed, which drops the range and its ends.
+func globChunks(pat []rune, i, j int) [][]rune {
+	stuff := pat[i:j]
+	if !slices.Contains(stuff, '-') {
+		return [][]rune{slices.Clone(stuff)}
+	}
+	var chunks [][]rune
+	k := i + 1
+	if pat[i] == '!' {
+		k = i + 2
+	}
+	for {
+		dash := slices.Index(pat[min(k, j):j], '-')
+		if dash < 0 {
+			break
+		}
+		k = min(k, j) + dash
+		chunks = append(chunks, slices.Clone(pat[i:k]))
+		i, k = k+1, k+3
+	}
+	if i < j {
+		chunks = append(chunks, slices.Clone(pat[i:j]))
+	} else {
+		chunks[len(chunks)-1] = append(chunks[len(chunks)-1], '-')
+	}
+	for k := len(chunks) - 1; k > 0; k-- {
+		if prev := chunks[k-1]; prev[len(prev)-1] > chunks[k][0] {
+			chunks[k-1] = append(prev[:len(prev)-1], chunks[k][1:]...)
+			chunks = slices.Delete(chunks, k, k+1)
+		}
+	}
+	return chunks
 }
 
 // MatchesAllowedPattern reports whether a redirect URI matches an allowed
@@ -205,10 +364,15 @@ func fnmatchClass(class string) string {
 // own, after uri is normalized as a browser reads it, so userinfo cannot
 // smuggle another host past a host pattern. The URI is refused when it has
 // an unsafe scheme, userinfo, a backslash in its authority, a dot-segment
-// in its path, or a fragment. A pattern with a loopback host and no port
+// in its path, or a fragment, or when either is longer than 2048 bytes,
+// since a document's author writes its patterns and matching costs time in
+// proportion to both lengths. A pattern with a loopback host and no port
 // matches any port (RFC 8252 section 7.3). The query must equal the
 // pattern's, unless the pattern has a wildcard and no query.
 func MatchesAllowedPattern(uri, pattern string) bool {
+	if len(uri) > maxRedirectURILength || len(pattern) > maxRedirectURILength {
+		return false
+	}
 	raw, err := parsePyURL(uri)
 	if err != nil {
 		return false

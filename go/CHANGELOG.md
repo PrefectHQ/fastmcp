@@ -398,6 +398,34 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   reused code or refresh token, caps document fetches and the assertion
   replay cache, and allows the JWT bearer grant only for confidential
   clients; `docs/design/oauth.md` lists every departure.
+- The `oauth` authorization server refuses a `redirect_uri` longer than
+  2048 bytes and matches redirect patterns in time proportional to their
+  length; fetches of a client document's `jwks_uri` count against the
+  document fetch limits; with neither `ValidScopes` set, a document
+  client's scopes are narrowed to `RequiredScopes` (none when that is
+  empty), as in Python; and up to 64 connections may be open to one
+  address.
+- A `JWTVerifier` that fetches its JWKS, and a `RemoteAuthProvider` that
+  forwards authorization server metadata, stop waiting for the fetch when
+  the request's context ends, both for the request that started it and
+  for those queued behind it. The fetch finishes on its own, within 30
+  seconds for a JWKS and 5 seconds for each metadata URL, and fills the
+  cache for the next request.
+- OAuth proxies in the `oauth` module, Python FastMCP's `OAuthProxy` and
+  `OIDCProxy`: `oauth.NewProxy` puts an authorization server for MCP
+  clients in front of a provider without dynamic registration, and
+  `oauth.NewOIDCProxy` configures one from an OpenID Connect discovery
+  document. The proxy runs the upstream login with its own PKCE, issues
+  its own HS256 tokens that name the grant, swaps them for the upstream
+  access token on each request, refreshes that token when it expires, and
+  rotates refresh tokens with reuse detection. Its records match Python's,
+  so a Go proxy and a Python proxy can share a store. Without a consent
+  page, which this version lacks, it requires `AllowedClientRedirectURIs`
+  unless `InsecureAllowAnyClientRedirectURI` is set, and it departs from
+  Python in a few more places to close security gaps, which
+  `docs/oauth.md` lists. `auth/authtest`'s
+  fake identity provider gains an authorization code flow, refresh,
+  revocation, and a discovery document.
 - Docs in `docs/`, the `fastmcp-server` agent skill with a Go reference,
   and the `kitchen-sink` and `unit-converter` examples. The examples and
   the quickstart's `main` stop on SIGTERM as well as an interrupt, so `Run`

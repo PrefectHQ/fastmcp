@@ -102,6 +102,12 @@ type Provider struct {
 	// URLs; issuer is the issuer the metadata advertises.
 	base, issuer string
 	metadata     []byte
+	// documentPatterns, when not nil, are redirect patterns every client
+	// resolved from a client ID metadata document must also match,
+	// whatever its CIMD manager allows. An OAuth proxy sets them to its
+	// AllowedClientRedirectURIs, so a manager the operator built without
+	// patterns cannot let a document send a user's code anywhere.
+	documentPatterns []string
 
 	// resources maps the canonical form of the resource URL of each MCP
 	// endpoint the provider served routes for to the URL as advertised.
@@ -323,22 +329,62 @@ func (p *Provider) WellKnownRoutes(mcpPath string) []fastmcp.AuthRoute {
 //
 // A document client's scopes are narrowed to ClientRegistration's
 // ValidScopes, as a registering client's are checked against them, which
-// Python does not do.
+// Python does not do. When neither those nor CIMDOptions.ValidScopes are
+// set, the scopes a document names are narrowed to RequiredScopes, so
+// with none of them set a document gets no scope: Python's OAuthProxy
+// gives its CIMD manager its valid scopes or else its required scopes, so
+// that a document cannot widen what the server allows.
 func (p *Provider) client(ctx context.Context, clientID string) (*Client, error) {
 	if p.opts.CIMD == nil || !IsCIMDClientID(clientID) {
 		return p.backend.GetClient(ctx, clientID)
 	}
 	client, err := p.opts.CIMD.GetClient(ctx, clientID)
-	if client != nil && p.opts.ClientRegistration.ValidScopes != nil {
-		var kept []string
-		for _, s := range client.AllowedScopes() {
-			if slices.Contains(p.opts.ClientRegistration.ValidScopes, s) {
-				kept = append(kept, s)
-			}
+	if client != nil {
+		p.narrowDocumentScopes(client)
+		if p.documentPatterns != nil {
+			client.RedirectPolicy = patternRedirects{patterns: p.documentPatterns, policy: client.RedirectPolicy}
 		}
-		client.Scope = strings.Join(kept, " ")
 	}
 	return client, err
+}
+
+// patternRedirects is a redirect rule that also requires a match with
+// one of patterns.
+type patternRedirects struct {
+	patterns []string
+	policy   RedirectPolicy
+}
+
+func (r patternRedirects) ValidateRedirectURI(c *Client, requested *string) (string, error) {
+	uri, err := r.policy.ValidateRedirectURI(c, requested)
+	if err != nil {
+		return "", err
+	}
+	if !ValidateRedirectURI(uri, r.patterns) {
+		return "", &InvalidRedirectURIError{"Redirect URI '" + uri + "' does not match allowed patterns."}
+	}
+	return uri, nil
+}
+
+// narrowDocumentScopes narrows a document client's scopes as
+// [Provider.client] describes.
+func (p *Provider) narrowDocumentScopes(client *Client) {
+	allowed := p.opts.ClientRegistration.ValidScopes
+	if allowed == nil {
+		// The manager's own ValidScopes, or the DefaultScope the server
+		// set for a document that names none, are the server's choice.
+		if p.opts.CIMD.validScopes != nil || client.CIMD.Scope == "" {
+			return
+		}
+		allowed = p.opts.RequiredScopes
+	}
+	var kept []string
+	for _, s := range client.AllowedScopes() {
+		if slices.Contains(allowed, s) {
+			kept = append(kept, s)
+		}
+	}
+	client.Scope = strings.Join(kept, " ")
 }
 
 // limitBody refuses a body over maxBodySize with 413 before h reads it,

@@ -156,3 +156,52 @@ func TestPrivateKeyJWTClientAuthentication(t *testing.T) {
 		})
 	}
 }
+
+// authorizeScope runs an authorization request for testDocURL asking for
+// scope, and returns the code redirect's error, or "code" when it got one.
+func authorizeScope(t *testing.T, p *Provider, scope string) string {
+	t.Helper()
+	query := url.Values{"response_type": {"code"}, "client_id": {testDocURL}, "redirect_uri": {"http://localhost:5555/callback"}, "code_challenge": {"c"}, "scope": {scope}}
+	rec := serveCIMD(t, routesOf(t, p), http.MethodGet, "/authorize?"+query.Encode(), nil)
+	location, _ := url.Parse(rec.Header().Get("Location"))
+	if location.Query().Get("code") != "" {
+		return "code"
+	}
+	return location.Query().Get("error") + rec.Body.String()
+}
+
+// Python FastMCP gives its CIMD manager the server's valid scopes, or its
+// required scopes when it has none, so a document cannot widen them.
+func TestDocumentScopesFallBackToTheRequiredScopes(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		document string
+		opts     Options
+		cimd     CIMDOptions
+		scope    string
+		want     string
+	}{
+		{"a required scope", `"scope": "read admin"`, Options{RequiredScopes: []string{"read"}}, CIMDOptions{}, "read", "code"},
+		{"a scope outside the required scopes", `"scope": "read admin"`, Options{RequiredScopes: []string{"read"}}, CIMDOptions{}, "admin", "invalid_scope"},
+		{"no valid or required scopes", `"scope": "read admin"`, Options{}, CIMDOptions{}, "read", "invalid_scope"},
+		{"the manager's valid scopes", `"scope": "read admin"`, Options{}, CIMDOptions{ValidScopes: []string{"read", "admin"}}, "admin", "code"},
+		{"the registration's valid scopes", `"scope": "read admin"`, Options{RequiredScopes: []string{"admin"}, ClientRegistration: ClientRegistrationOptions{ValidScopes: []string{"read"}}}, CIMDOptions{}, "admin", "invalid_scope"},
+		{"the server's default scope", `"software_id": "x"`, Options{}, CIMDOptions{DefaultScope: "read"}, "read", "code"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			host := newDocHost(t, respond(withMember(documentFor(testDocURL), c.document)))
+			opts := c.opts
+			opts.BaseURL, opts.CIMD = "https://server.example.com", managerFor(host, c.cimd)
+			p, err := NewProvider(NewStoreBackend(store.NewMemory(), StoreBackendOptions{}), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := authorizeScope(t, p, c.scope); got != c.want {
+				t.Errorf("authorize for %q = %q, want %q", c.scope, got, c.want)
+			}
+		})
+	}
+}

@@ -227,3 +227,84 @@ func TestJWKSRefreshesOnceForABurstOfANewKey(t *testing.T) {
 		}
 	})
 }
+
+// TestJWKSCallerThatHangsUpStopsWaiting holds a refresh's fetch open while
+// a caller hangs up, either the caller whose token started the refresh or
+// one queued behind it. That caller returns at once; the fetch finishes
+// without it, and the next token finds the key.
+func TestJWKSCallerThatHangsUpStopsWaiting(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		before int
+	}{
+		{"the caller that started the refresh", 0},
+		{"a caller queued behind the refresh", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				set := &keySet{kids: []string{"new"}}
+				c := cacheFor(set, time.Hour)
+				release := make(chan struct{})
+				c.fetch = func(ctx context.Context) ([]byte, error) {
+					<-release
+					return set.fetch(ctx)
+				}
+				for range tc.before {
+					go func() { _, _ = c.key(context.Background(), "new") }()
+				}
+				synctest.Wait()
+				ctx, cancel := context.WithCancel(t.Context())
+				errs := make(chan error, 1)
+				go func() {
+					_, err := c.key(ctx, "new")
+					errs <- err
+				}()
+				synctest.Wait()
+
+				cancel()
+				synctest.Wait()
+
+				if len(errs) != 1 {
+					t.Fatal("the caller that hung up is still waiting for the fetch")
+				}
+				if err := <-errs; !errors.Is(err, context.Canceled) {
+					t.Fatalf("got %v, want context.Canceled", err)
+				}
+				close(release)
+				synctest.Wait()
+				if _, err := c.key(t.Context(), "new"); err != nil || set.fetches != 1 {
+					t.Fatalf("got %v after %d fetches", err, set.fetches)
+				}
+			})
+		})
+	}
+}
+
+// TestJWKSRefreshEndsAtItsOwnTimeout has the only caller hang up on a
+// fetch that never answers. The fetch runs on without a waiter until
+// jwksFetchTimeout and then stops, so a stuck endpoint holds one goroutine
+// for a bounded time.
+func TestJWKSRefreshEndsAtItsOwnTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := cacheFor(&keySet{}, time.Hour)
+		ended := make(chan error, 1)
+		c.fetch = func(ctx context.Context) ([]byte, error) {
+			<-ctx.Done()
+			ended <- ctx.Err()
+			return nil, ctx.Err()
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		start := time.Now()
+
+		_, _ = c.key(ctx, "new")
+		err := <-ended
+
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != jwksFetchTimeout {
+			t.Fatalf("the fetch ended with %v after %v", err, time.Since(start))
+		}
+	})
+}

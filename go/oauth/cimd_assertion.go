@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,7 +116,9 @@ func (m *CIMDManager) verifier(doc *CIMDDocument, header map[string]any, alg, cl
 		if v, ok := m.verifiers[key]; ok {
 			return v, nil
 		}
-		opts.JWKSURI, opts.SSRFSafe, opts.HTTPClient = doc.JWKSURI, m.jwksClient == nil, m.jwksClient
+		// The key set is fetched through the fetcher, with its limits.
+		opts.JWKSURI = doc.JWKSURI
+		opts.HTTPClient = &http.Client{Transport: cimdJWKSTransport{m.fetcher, doc.JWKSURI}}
 		// With a JWKS URI and an RSA or EC algorithm, NewJWTVerifier
 		// has nothing to refuse; building it fetches nothing, so the lock
 		// is not held across a network call.

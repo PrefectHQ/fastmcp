@@ -23,8 +23,9 @@ const (
 	// forwardedMetadataRetry is how long after a failed fetch no request
 	// fetches again.
 	forwardedMetadataRetry = 5 * time.Second
-	// forwardedMetadataTimeout limits each fetch, as httpx's default does
-	// in Python.
+	// forwardedMetadataTimeout limits the fetch of each URL, as httpx's
+	// default does in Python, so a refresh, which can outlive every request
+	// that waits for it, ends within this much per URL.
 	forwardedMetadataTimeout = 5 * time.Second
 )
 
@@ -39,17 +40,16 @@ type metadataForwarder struct {
 	logger *slog.Logger
 	fetch  func(ctx context.Context, url string) ([]byte, error)
 
-	// refreshing holds one token while a refresh fetches, so a burst of
-	// requests on an empty cache costs one fetch. mu is not held, so a
-	// request served from the cache never waits for a fetch. It is a
-	// channel rather than a mutex so that a test can see a caller waiting
-	// on it.
+	// mu guards the fields below. It is not held across a fetch, so a
+	// request served from the cache never waits for one.
+	mu sync.Mutex
+	// refreshing is closed when the refresh in flight ends, and nil when
+	// none is. A burst of requests on an empty cache waits for this one
+	// rather than each fetching the document.
 	refreshing chan struct{}
-	// mu guards the fields below.
-	mu        sync.Mutex
-	document  []byte
-	expiresAt time.Time
-	retryAt   time.Time
+	document   []byte
+	expiresAt  time.Time
+	retryAt    time.Time
 }
 
 func newMetadataForwarder(opts RemoteAuthOptions) *metadataForwarder {
@@ -70,11 +70,10 @@ func newMetadataForwarder(opts RemoteAuthOptions) *metadataForwarder {
 		logger = slog.Default()
 	}
 	return &metadataForwarder{
-		refreshing: make(chan struct{}, 1),
-		urls:       opts.AuthorizationServerMetadataURLs,
-		name:       name,
-		logger:     logger,
-		fetch:      func(ctx context.Context, url string) ([]byte, error) { return get(ctx, client, url) },
+		urls:   opts.AuthorizationServerMetadataURLs,
+		name:   name,
+		logger: logger,
+		fetch:  func(ctx context.Context, url string) ([]byte, error) { return get(ctx, client, url) },
 	}
 }
 
@@ -108,40 +107,59 @@ func (f *metadataForwarder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // current returns the cached document, refreshing it when it has expired
-// and the last failure is more than forwardedMetadataRetry ago.
+// and the last failure is more than forwardedMetadataRetry ago. After a
+// failed refresh it returns the last document, if there is one.
+//
+// The refresh runs in its own goroutine, detached from every request and
+// bounded by forwardedMetadataTimeout for each URL, and each request waits
+// for it only until its own context ends. A client that hangs up gets its
+// answer at once, but the refresh goes on: cancelling it would fail it and
+// start the retry window, in which every client gets 500.
 func (f *metadataForwarder) current(ctx context.Context) ([]byte, bool) {
 	if document, ok := f.cached(); ok {
 		return document, true
 	}
-	f.refreshing <- struct{}{}
-	defer func() { <-f.refreshing }()
-	if document, ok := f.cached(); ok {
-		return document, true
-	}
 	f.mu.Lock()
-	retrying := time.Now().Before(f.retryAt)
+	done := f.refreshing
+	if done == nil && !time.Now().Before(f.retryAt) {
+		done = make(chan struct{})
+		f.refreshing = done
+		go f.refresh(context.WithoutCancel(ctx), done)
+	}
 	f.mu.Unlock()
-	if !retrying {
-		for _, url := range f.urls {
-			// The fetch outlives the request that started it: a client
-			// that hangs up would otherwise fail it and start the retry
-			// window, in which every client gets 500.
-			document, err := f.fetchJSON(context.WithoutCancel(ctx), url)
-			if err == nil {
-				f.mu.Lock()
-				f.document, f.expiresAt = document, time.Now().Add(forwardedMetadataTTL)
-				f.mu.Unlock()
-				return document, true
-			}
-			f.logger.Warn("auth: fetching the authorization server metadata failed", "url", url, "error", err)
+	if done != nil {
+		select {
+		case <-ctx.Done():
+		case <-done:
 		}
-		f.mu.Lock()
-		f.retryAt = time.Now().Add(forwardedMetadataRetry)
-		f.mu.Unlock()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.document, f.document != nil
+}
+
+// refresh fetches the first URL that answers with JSON and caches its
+// document, or starts the retry window when none does. It clears the
+// refresh in flight before it closes done, so a request that wakes on done
+// never waits for a refresh that has ended.
+func (f *metadataForwarder) refresh(ctx context.Context, done chan struct{}) {
+	var document []byte
+	for _, url := range f.urls {
+		var err error
+		if document, err = f.fetchJSON(ctx, url); err == nil {
+			break
+		}
+		f.logger.Warn("auth: fetching the authorization server metadata failed", "url", url, "error", err)
+	}
+	f.mu.Lock()
+	if document != nil {
+		f.document, f.expiresAt = document, time.Now().Add(forwardedMetadataTTL)
+	} else {
+		f.retryAt = time.Now().Add(forwardedMetadataRetry)
+	}
+	f.refreshing = nil
+	f.mu.Unlock()
+	close(done)
 }
 
 // cached returns the document while it is less than forwardedMetadataTTL

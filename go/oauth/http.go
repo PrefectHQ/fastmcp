@@ -212,7 +212,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
-	_, _ = w.Write(body)
+	_, _ = w.Write(body) //nolint:gosec // The body is JSON, served as application/json, so a browser does not render it.
 }
 
 // internalError answers as Starlette does for an exception a handler does

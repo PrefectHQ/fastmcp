@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"log/slog"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -59,10 +58,7 @@ type CIMDManager struct {
 	now          func() time.Time
 	logger       *slog.Logger
 
-	// jwksClient, when set, fetches a jwks_uri in place of the ssrf
-	// package, so that tests in this package can serve one locally.
-	jwksClient *http.Client
-	replay     *replayCache
+	replay *replayCache
 
 	mu          sync.Mutex
 	verifiers   map[string]*auth.JWTVerifier

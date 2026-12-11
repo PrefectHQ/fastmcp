@@ -1,7 +1,10 @@
 // Package authtest runs a fake identity provider for tests of servers that
-// verify bearer tokens: it signs JWTs with any claims, serves its JSON Web
-// Key Set, its authorization server metadata, and an RFC 7662 token
-// introspection endpoint, rotates its keys, and fails on demand.
+// verify bearer tokens or send users to one: it signs JWTs with any
+// claims, serves its JSON Web Key Set, its authorization server metadata
+// and OpenID Connect discovery document, an RFC 7662 token introspection
+// endpoint, and an authorization code flow with PKCE, refresh token
+// rotation, and RFC 7009 revocation. It rotates its keys and fails on
+// demand.
 package authtest
 
 import (
@@ -16,6 +19,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -39,6 +43,9 @@ const (
 	// Slow answers no request until the client gives up on it or the IDP
 	// closes, so a client's timeout always expires, whatever its length.
 	Slow
+	// ErrorBody answers every request with 200 and an OAuth error body,
+	// {"error": "server_error"}, as some providers do.
+	ErrorBody
 )
 
 // The paths of an IDP's endpoints, below its URL.
@@ -46,6 +53,10 @@ const (
 	jwksPath          = "/jwks"
 	introspectionPath = "/introspect"
 	metadataPath      = "/.well-known/oauth-authorization-server"
+	authorizePath     = "/authorize"
+	tokenPath         = "/token"
+	revocationPath    = "/revoke"
+	configurationPath = "/.well-known/openid-configuration"
 )
 
 // An IDP is a fake identity provider that serves over HTTP until
@@ -63,6 +74,10 @@ type IDP struct {
 	client   *[2]string
 	active   map[string]map[string]any
 	requests map[string]int
+	flow     flow
+	// name tells this IDP's discovery URL from those of others that had
+	// its address before.
+	name string
 }
 
 // signingKey is an RSA key and the key ID that names it.
@@ -74,7 +89,7 @@ type signingKey struct {
 // New starts an IDP with one signing key. Call [IDP.Close] when done, or
 // in a test, t.Cleanup(idp.Close).
 func New() *IDP {
-	p := &IDP{active: map[string]map[string]any{}, requests: map[string]int{}}
+	p := &IDP{active: map[string]map[string]any{}, requests: map[string]int{}, flow: newFlow(), name: rand.Text()}
 	p.Rotate()
 	p.srv = httptest.NewServer(http.HandlerFunc(p.serve))
 	p.URL = p.srv.URL
@@ -133,8 +148,14 @@ func (p *IDP) PublicKeyPEM() string {
 // that signs tokens now and naming its key ID.
 func (p *IDP) Token(claims map[string]any) string {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sign(claims)
+}
+
+// sign signs claims with the key that signs tokens now. The caller holds
+// p.mu.
+func (p *IDP) sign(claims map[string]any) string {
 	current := p.keys[0]
-	p.mu.Unlock()
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims(claims))
 	token.Header["kid"] = current.id
 	return must.Value(token.SignedString(current.key))
@@ -148,9 +169,10 @@ func (p *IDP) Activate(token string, response map[string]any) {
 	p.active[token] = response
 }
 
-// RequireClient makes the introspection endpoint answer 401 unless the
-// request authenticates as clientID with secret, in an HTTP Basic
-// Authorization header or in the form body.
+// RequireClient makes the introspection and token endpoints refuse a
+// request, with 401 and invalid_client, unless it authenticates as
+// clientID with secret, in an HTTP Basic Authorization header or in the
+// form body.
 func (p *IDP) RequireClient(clientID, secret string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -165,11 +187,12 @@ func (p *IDP) SetFault(fault Fault) {
 }
 
 // Requests returns how many requests the endpoint at url has received,
-// failed ones included.
+// failed ones included. The query of url does not matter.
 func (p *IDP) Requests(url string) int {
+	path, _, _ := strings.Cut(url[len(p.URL):], "?")
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.requests[url[len(p.URL):]]
+	return p.requests[path]
 }
 
 // serve answers a request to any endpoint.
@@ -184,6 +207,10 @@ func (p *IDP) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	case MalformedJSON:
 		_, _ = w.Write([]byte("<html>not json</html>"))
+		return
+	case ErrorBody:
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"error": "server_error", "error_description": "the provider failed"}`))
 		return
 	case Healthy, WrongKeyID:
 		// These answer below; WrongKeyID changes only the JWKS.
@@ -201,22 +228,39 @@ func (p *IDP) serve(w http.ResponseWriter, r *http.Request) {
 	case metadataPath:
 		body = map[string]any{
 			"issuer":                 p.URL,
-			"authorization_endpoint": p.URL + "/authorize",
-			"token_endpoint":         p.URL + "/token",
+			"authorization_endpoint": p.AuthorizeURL(),
+			"token_endpoint":         p.TokenURL(),
 			"jwks_uri":               p.JWKSURI(),
 			"introspection_endpoint": p.IntrospectionURL(),
 		}
+	case configurationPath:
+		body = p.configuration()
 	case introspectionPath:
 		status, response := p.introspect(r)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(response)
+		writeJSON(w, status, response)
+		return
+	case authorizePath:
+		p.authorize(w, r)
+		return
+	case tokenPath:
+		status, response := p.token(r)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, status, response)
+		return
+	case revocationPath:
+		p.revoke(r)
 		return
 	default:
 		http.NotFound(w, r)
 		return
 	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// writeJSON answers with status and body encoded as JSON.
+func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
 }
 
@@ -243,17 +287,23 @@ func (p *IDP) jwks(wrongKeyID bool) map[string]any {
 	return map[string]any{"keys": keys}
 }
 
-// introspect returns the status and body that answer an introspection
-// request.
-func (p *IDP) introspect(r *http.Request) (int, map[string]any) {
+// clientAllowed reports whether a request authenticates as the client
+// [IDP.RequireClient] names, when it names one. The caller holds p.mu.
+func (p *IDP) clientAllowed(r *http.Request) bool {
 	id, secret, basic := r.BasicAuth()
 	if !basic {
 		id, secret = r.PostFormValue("client_id"), r.PostFormValue("client_secret")
 	}
+	return p.client == nil || id == p.client[0] && secret == p.client[1]
+}
+
+// introspect returns the status and body that answer an introspection
+// request.
+func (p *IDP) introspect(r *http.Request) (int, map[string]any) {
 	token := r.PostFormValue("token")
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.client != nil && (id != p.client[0] || secret != p.client[1]) {
+	if !p.clientAllowed(r) {
 		return http.StatusUnauthorized, map[string]any{"error": "invalid_client"}
 	}
 	if response, ok := p.active[token]; ok {

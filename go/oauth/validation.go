@@ -60,6 +60,27 @@ func checkURL(errs *fieldErrors, loc, raw string, preserveEmptyPath bool) (strin
 	return normalized, true
 }
 
+// maxRedirectURILength caps a redirect URI, in bytes. Anyone can send one
+// up to the 4 MiB body limit, and reading it, and matching it against the
+// patterns a client's document lists, costs time in proportion to its
+// length, so a longer one is refused before it is read. Real redirect URIs
+// are far shorter. Python FastMCP has no cap.
+const maxRedirectURILength = 2048
+
+// msgURLTooLong is the error for a redirect URI over maxRedirectURILength,
+// worded as pydantic's url_too_long.
+const msgURLTooLong = "URL should have at most 2048 bytes"
+
+// checkRedirectURI normalizes a redirect_uri parameter as checkURL does,
+// and refuses one over maxRedirectURILength without reading it.
+func checkRedirectURI(errs *fieldErrors, loc, raw string) (string, bool) {
+	if len(raw) > maxRedirectURILength {
+		errs.add(loc, msgURLTooLong)
+		return "", false
+	}
+	return checkURL(errs, loc, raw, false)
+}
+
 // keepEmptyPath drops the "/" that normalization gives a special-scheme
 // URL whose path was empty, as pydantic does with url_preserve_empty_path,
 // so http://localhost:3000 stays as the client registered it.

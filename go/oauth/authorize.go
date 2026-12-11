@@ -61,7 +61,7 @@ func (p *Provider) authorizeSDK(w http.ResponseWriter, r *http.Request, params f
 	}
 	var requested *string
 	if raw, ok := params.get("redirect_uri"); ok {
-		if normalized, valid := checkURL(&errs, "redirect_uri", raw, false); valid {
+		if normalized, valid := checkRedirectURI(&errs, "redirect_uri", raw); valid {
 			requested = &normalized
 		}
 	}
@@ -174,7 +174,7 @@ func (req *authorizeRequest) fail(w http.ResponseWriter, code, description strin
 	if req.redirectURI == "" && req.client != nil {
 		var requested *string
 		raw, present := req.params.get("redirect_uri")
-		normalized, valid := normalizeURL(raw)
+		normalized, valid := checkRedirectURI(&fieldErrors{}, "redirect_uri", raw)
 		if !present || valid {
 			if present {
 				requested = &normalized
