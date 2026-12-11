@@ -106,6 +106,7 @@ mod context;
 pub mod elicitation;
 mod error;
 pub mod extension;
+pub mod manifest;
 pub mod middleware;
 pub mod prompts;
 pub mod providers;

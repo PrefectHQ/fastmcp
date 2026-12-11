@@ -44,7 +44,8 @@ impl Operation for ListResources {
         )
     }
 
-    /// The resources, then each skill's files.  A resource at a skill
+    /// The resources, then the providers' and each skill's files, in the order
+    /// they were added.  A resource at a skill
     /// file's URI is never read, so only the skill's file is listed.
     async fn answer(self, ctx: Context) -> Result<ListResourcesResult, RequestError> {
         let catalog = skills::request_catalog(&ctx).await;
@@ -52,8 +53,11 @@ impl Operation for ListResources {
         let listed = listed(ctx.server(), &access);
         let mut resources: Vec<_> = listed.into_iter().filter_map(Listed::resource).collect();
         resources.retain(|resource| !catalog.serves(&resource.uri));
-        resources.extend(catalog.resources());
-        let resources = crate::providers::list_resources(&ctx, resources).await;
+        let skills = (
+            ctx.server().read().skills.providers_before(),
+            catalog.resources(),
+        );
+        let resources = crate::providers::list_resources(&ctx, resources, skills).await;
         Ok(ListResourcesResult::with_all_items(resources))
     }
 }

@@ -98,6 +98,16 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   Python), `Replace`, `Ignore`, or `Error`, under which the `add_*`
   methods return `Error::DuplicateComponent` and a builder's duplicate
   stops the server from serving.
+- `FastMCP::manifest`, the content of Python FastMCP's `fastmcp inspect
+  --format fastmcp` for a server: its identity and every tool, prompt,
+  resource, and template, with tags, icons, annotations, and `_meta`, as a
+  caller with no token sees them through the middleware.  `Manifest` is
+  typed, prints with `to_json`, and reads back from Python's output; an
+  interop test checks that it equals Python 4.2.8's output for the same
+  server.  `mark_mounted` and `ManifestListing` let a provider that lists a
+  child's components show them as Python does.
+  `resources/list` lists a server's skill files among its providers' resources
+  in the order the skills and providers were added, as Python does.
 - `FastMCP`, a server with a name, instructions, and a version, shared
   `State<T>` values that handlers take as parameters, error masking with
   `mask_error_details`, list pagination with `list_page_size`, cache hints

@@ -25,10 +25,23 @@ type List<T> = for<'a> fn(&'a dyn DynProvider, &'a Context) -> Answer<'a, Vec<T>
 /// providers list at once, so a slow one delays the list by its own time
 /// only.  A provider whose list fails is logged and left out.
 async fn merged<T>(ctx: &Context, own: Vec<T>, key: fn(&T) -> &str, list: List<T>) -> Vec<T> {
+    merged_with(ctx, own, key, list, (0, Vec::new())).await
+}
+
+/// [`merged`], with `extra` items listed after the first `extra.0`
+/// providers' and before the others', where the server's skills sit.
+async fn merged_with<T>(
+    ctx: &Context,
+    own: Vec<T>,
+    key: fn(&T) -> &str,
+    list: List<T>,
+    extra: (usize, Vec<T>),
+) -> Vec<T> {
     let providers = ctx.server().providers();
     if providers.is_empty() {
-        return own;
+        return own.into_iter().chain(extra.1).collect();
     }
+    let (position, mut extra) = (extra.0, Some(extra.1));
     let lists = providers
         .list()
         .iter()
@@ -36,20 +49,32 @@ async fn merged<T>(ctx: &Context, own: Vec<T>, key: fn(&T) -> &str, list: List<T
     let lists = join_all(lists).await;
     let mut items = own;
     let mut seen: HashSet<String> = items.iter().map(|item| key(item).to_owned()).collect();
-    for (entry, listed) in providers.list().iter().zip(lists) {
+    for (index, (entry, listed)) in providers.list().iter().zip(lists).enumerate() {
+        if index == position {
+            keep_new(&mut items, &mut seen, key, extra.take());
+        }
         match listed {
             Ok(listed) => {
-                let fresh = listed
-                    .into_iter()
-                    .filter(|item| seen.insert(key(item).to_owned()));
-                items.extend(fresh.collect::<Vec<_>>());
+                keep_new(&mut items, &mut seen, key, Some(listed));
             }
             Err(error) => {
                 tracing::warn!(provider = entry.name(), %error, "a provider failed to list, so its components are left out");
             }
         }
     }
+    keep_new(&mut items, &mut seen, key, extra);
     items
+}
+
+/// Adds the items of `listed` whose key `seen` has not.
+fn keep_new<T>(
+    items: &mut Vec<T>,
+    seen: &mut HashSet<String>,
+    key: fn(&T) -> &str,
+    listed: Option<Vec<T>>,
+) {
+    let fresh = listed.into_iter().flatten();
+    items.extend(fresh.filter(|item| seen.insert(key(item).to_owned())));
 }
 
 /// The server's own tools, then each provider's.
@@ -57,13 +82,19 @@ pub(crate) async fn list_tools(ctx: &Context, own: Vec<Tool>) -> Vec<Tool> {
     merged(ctx, own, |tool| &tool.name, |p, ctx| p.list_tools(ctx)).await
 }
 
-/// The server's own resources, then each provider's.
-pub(crate) async fn list_resources(ctx: &Context, own: Vec<Resource>) -> Vec<Resource> {
-    merged(
+/// The server's own resources, then each provider's, with the server's
+/// skill files, `skills.1`, after the first `skills.0` providers.
+pub(crate) async fn list_resources(
+    ctx: &Context,
+    own: Vec<Resource>,
+    skills: (usize, Vec<Resource>),
+) -> Vec<Resource> {
+    merged_with(
         ctx,
         own,
         |resource| &resource.uri,
         |p, ctx| p.list_resources(ctx),
+        skills,
     )
     .await
 }

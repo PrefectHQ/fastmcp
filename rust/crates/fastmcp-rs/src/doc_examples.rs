@@ -52,6 +52,9 @@ struct AuthChecks;
 #[doc = include_str!("../../../docs/server-cards.md")]
 struct ServerCards;
 
+#[doc = include_str!("../../../docs/manifest.md")]
+struct Manifest;
+
 #[doc = include_str!("../../../docs/storage.md")]
 struct Storage;
 

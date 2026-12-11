@@ -18,7 +18,9 @@ the API as `fastmcp::protocol`.
   `prompts/`, `skills/`, `elicitation/`), next to `server/`, `context/`,
   `extension/`, `client/`, and `transport/`.  `transport/` holds the stdio
   and HTTP serving, the Host and Origin guard, custom routes, and
-  `transport/card/`, the Server Card types and their endpoint.  A component module keeps its
+  `transport/card/`, the Server Card types and their endpoint.
+  `manifest/` lists a server's components as an anonymous caller sees them,
+  for `FastMCP::manifest`.  A component module keeps its
   registry in `registry.rs` and the operations that answer its requests in
   `serve.rs`; `server/handler.rs` hands each request to them through
   `server/dispatch.rs` in one line.  Its `tests/` directory holds one file
@@ -48,6 +50,10 @@ the API as `fastmcp::protocol`.
   `scripts/conformance.sh` runs the suite.
 - `interop/skills_python.py`: the Python FastMCP peer for
   `crates/fastmcp-rs/tests/interop_skills_python.rs`.
+- `interop/manifest_python.py`: prints Python's `fastmcp inspect --format
+  fastmcp` output for the server that
+  `crates/fastmcp-rs/tests/interop_manifest_python.rs` builds in Rust, and
+  that test compares it with `FastMCP::manifest`.
   `interop/client_python_server.py` is the Python server for
   `crates/fastmcp-rs/tests/interop_client_python.rs`.
 - `docs/`: the user guide, flat Markdown pages indexed by `docs/llms.txt`.

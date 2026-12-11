@@ -15,6 +15,7 @@ use crate::{
     auth::{Access, Listing, Touched},
     context::Incoming,
     extension::StartError,
+    manifest::mark_mounted,
     middleware::{self, ErrorKind, Hooked, RequestError, Subject},
     prompts::serve::{GetPrompt, ListPrompts},
     protocol::{
@@ -247,7 +248,10 @@ impl Mounted {
 
 impl Provider for Mounted {
     async fn list_tools(&self, ctx: &Context) -> Result<Vec<Tool>, RequestError> {
-        let listed = self.list(ListTools(None), ctx, "tools/list").await?;
+        let mut listed = self.list(ListTools(None), ctx, "tools/list").await?;
+        for tool in &mut listed.tools {
+            mark_mounted(ctx, &mut tool.meta);
+        }
         Ok(listed.tools)
     }
 
@@ -282,9 +286,12 @@ impl Provider for Mounted {
     }
 
     async fn list_resources(&self, ctx: &Context) -> Result<Vec<Resource>, RequestError> {
-        let listed = self
+        let mut listed = self
             .list(ListResources(None), ctx, "resources/list")
             .await?;
+        for resource in &mut listed.resources {
+            mark_mounted(ctx, &mut resource.meta);
+        }
         Ok(listed.resources)
     }
 
@@ -293,7 +300,10 @@ impl Provider for Mounted {
         ctx: &Context,
     ) -> Result<Vec<ResourceTemplate>, RequestError> {
         let method = "resources/templates/list";
-        let listed = self.list(ListResourceTemplates(None), ctx, method).await?;
+        let mut listed = self.list(ListResourceTemplates(None), ctx, method).await?;
+        for template in &mut listed.resource_templates {
+            mark_mounted(ctx, &mut template.meta);
+        }
         Ok(listed.resource_templates)
     }
 
@@ -334,7 +344,10 @@ impl Provider for Mounted {
     }
 
     async fn list_prompts(&self, ctx: &Context) -> Result<Vec<Prompt>, RequestError> {
-        let listed = self.list(ListPrompts(None), ctx, "prompts/list").await?;
+        let mut listed = self.list(ListPrompts(None), ctx, "prompts/list").await?;
+        for prompt in &mut listed.prompts {
+            mark_mounted(ctx, &mut prompt.meta);
+        }
         Ok(listed.prompts)
     }
 
