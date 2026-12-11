@@ -2,10 +2,13 @@
 
 use crate::{
     Context, ProtocolError,
+    auth::{Access, Component},
     context::Incoming,
     middleware::RequestError,
+    prompts::Prompt,
     protocol::{CompleteRequestParams, CompleteResult, Reference},
-    server::{dispatch::Operation, handle::Components},
+    resources::Resource,
+    server::{ServerHandle, dispatch::Operation},
 };
 
 use super::{Completer, Completion, CompletionRequest};
@@ -50,48 +53,87 @@ impl Operation for Complete {
 
 /// The completer that answers for `argument` of what `reference` names.
 ///
-/// A reference that names no prompt or template the server has is an
+/// A reference that names no prompt or template the caller may see is an
 /// error, as the specification asks, and the server's completer never
 /// runs for it, so that a completer cannot be used to find out what
-/// exists.  Python `FastMCP` answers such a request with no values.
+/// exists.  A component hidden by its own checks answers as one the
+/// server does not have.  Python `FastMCP` answers both with no values.
 fn route(
     ctx: &Context,
     reference: &Reference,
     argument: &str,
 ) -> Result<Option<Completer>, ProtocolError> {
-    let components = ctx.server().read();
-    if !components.completes() {
-        return Err(ProtocolError::method_not_found("completion/complete"));
-    }
-    let own = match reference.as_prompt_name() {
-        Some(name) => prompt_completer(&components, name, argument),
-        None => template_completer(&components, reference, argument),
-    }?;
-    Ok(own.or_else(|| components.completion.get()))
+    let server = ctx.server();
+    let declared = server.read().completes();
+    let named = declared.then(|| named(server, &Access::of(ctx), reference));
+    let named = named
+        .flatten()
+        .ok_or_else(|| refusal(declared, reference))?;
+    let own = match named {
+        Named::Prompt(prompt) => prompt.completer(argument),
+        Named::Template(template) => template.completer(argument),
+    };
+    Ok(own.or_else(|| server.read().completion.get()))
 }
 
-fn unknown(kind: &str, name: &str) -> ProtocolError {
+/// Refuses a completion whose reference names a component that `allows`
+/// rejects, with the error for a reference that names nothing, so that a
+/// caller cannot tell the two apart.  A reference that names nothing the
+/// caller may see passes, and [`route`] refuses it.
+pub(crate) fn permit(
+    server: &ServerHandle,
+    access: &Access,
+    reference: &Reference,
+    allows: impl FnOnce(Component<'_>) -> bool,
+) -> Result<(), ProtocolError> {
+    let allowed = match named(server, access, reference) {
+        None => true,
+        Some(Named::Prompt(prompt)) => allows(Component::Prompt(prompt.definition())),
+        Some(Named::Template(template)) => allows(template.listed().component()),
+    };
+    let declared = server.read().completes();
+    allowed
+        .then_some(())
+        .ok_or_else(|| refusal(declared, reference))
+}
+
+/// The prompt or template a completion reference names.
+enum Named {
+    Prompt(Prompt),
+    Template(Resource),
+}
+
+/// What `reference` names, of the components the caller of `access` may
+/// see: a prompt by its name, or a template by its URI template, else the
+/// first that serves the URI.  The components are copied out of the
+/// registry before their checks run, since a check may read the server.
+fn named(server: &ServerHandle, access: &Access, reference: &Reference) -> Option<Named> {
+    if let Some(name) = reference.as_prompt_name() {
+        let prompt = server.read().prompts.get(name);
+        return prompt.filter(|p| p.visible_to(access)).map(Named::Prompt);
+    }
+    let uri = reference.as_resource_uri().unwrap_or_default();
+    let templates = server.read().resources.completion_candidates(uri);
+    let template = templates.into_iter().find(|t| t.visible_to(access));
+    template.map(Named::Template)
+}
+
+/// The error for a completion that names nothing: a server that has never
+/// completed anything does not know the method, and any other does not
+/// know the reference.
+fn refusal(declared: bool, reference: &Reference) -> ProtocolError {
+    if !declared {
+        return ProtocolError::method_not_found("completion/complete");
+    }
+    let (kind, name) = match reference.as_prompt_name() {
+        Some(name) => ("prompt", name),
+        None => (
+            "resource template",
+            reference.as_resource_uri().unwrap_or_default(),
+        ),
+    };
     ProtocolError::invalid_params(format!("unknown {kind}: {name}"))
 }
 
-fn prompt_completer(
-    components: &Components,
-    name: &str,
-    argument: &str,
-) -> Result<Option<Completer>, ProtocolError> {
-    let prompt = components.prompts.find(name);
-    Ok(prompt
-        .ok_or_else(|| unknown("prompt", name))?
-        .completer(argument))
-}
-
-fn template_completer(
-    components: &Components,
-    reference: &Reference,
-    argument: &str,
-) -> Result<Option<Completer>, ProtocolError> {
-    let uri = reference.as_resource_uri().unwrap_or_default();
-    let template = components.resources.find_template(uri);
-    let template = template.ok_or_else(|| unknown("resource template", uri))?;
-    Ok(template.completer(argument))
-}
+#[cfg(test)]
+mod tests;

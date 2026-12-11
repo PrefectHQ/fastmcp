@@ -14,7 +14,7 @@ mod fixtures;
 mod frontmatter;
 mod provider;
 mod scan;
-mod serve;
+pub(crate) mod serve;
 mod source;
 pub mod vendor;
 pub(crate) mod wire;

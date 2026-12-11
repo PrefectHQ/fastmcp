@@ -1,7 +1,7 @@
 //! The tools a server serves.
 
 use super::Tool;
-use crate::{protocol, server::state::StateRequirement};
+use crate::server::state::StateRequirement;
 
 /// The tools a server serves, in registration order.
 /// A replacement takes the place of the one it replaces, as a key of a
@@ -28,12 +28,13 @@ impl Registry {
         self.tools.len() != before
     }
 
-    pub(crate) fn get(&self, name: &str) -> Option<&Tool> {
-        self.tools.iter().find(|tool| tool.name() == name)
+    /// The tool named `name` as clients list it, with its checks.
+    pub(crate) fn guarded(&self, name: &str) -> Option<crate::auth::Guarded> {
+        self.get(name).map(Tool::guarded)
     }
 
-    pub(crate) fn definition(&self, name: &str) -> Option<protocol::Tool> {
-        self.get(name).map(|tool| tool.definition().clone())
+    pub(crate) fn get(&self, name: &str) -> Option<&Tool> {
+        self.tools.iter().find(|tool| tool.name() == name)
     }
 
     /// An error for the first tool whose `x-mcp-header` annotations are
@@ -42,11 +43,8 @@ impl Registry {
         self.tools.iter().try_for_each(Tool::check_header)
     }
 
-    pub(crate) fn list(&self) -> Vec<protocol::Tool> {
-        self.tools
-            .iter()
-            .map(|tool| tool.definition().clone())
-            .collect()
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Tool> {
+        self.tools.iter()
     }
 
     pub(crate) fn required_state(&self) -> Vec<StateRequirement> {

@@ -85,7 +85,7 @@ impl ServerHandler for Handler {
     /// validate `Mcp-Param-*` headers against the tool's `x-mcp-header`
     /// annotations.  Without it rmcp skips that validation.
     fn get_tool(&self, name: &str) -> Option<protocol::Tool> {
-        self.frozen.server.read().tools.definition(name)
+        crate::auth::caller_tool(&self.frozen.server, name)
     }
 
     fn accepted_subscription_filter(

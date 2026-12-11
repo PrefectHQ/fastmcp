@@ -258,7 +258,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `check_resource_access` runs before `on_read_resource`, for every read. An
 error refuses the read, and neither `on_read_resource` nor the resource
-runs. Its default allows every read.
+runs. Its default allows every read. `skills/list`, `skills/get`, and
+`resources/directory/read` also run it for each file of each skill, and
+leave out a skill with a file it refuses, as Python does.
 
 ## Errors
 

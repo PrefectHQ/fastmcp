@@ -1,7 +1,7 @@
 //! The prompts a server serves.
 
 use super::Prompt;
-use crate::{ProtocolError, protocol, server::state::StateRequirement};
+use crate::{ProtocolError, server::state::StateRequirement};
 
 /// The prompts a server serves, in registration order.
 /// A replacement takes the place of the one it replaces, as a key of a
@@ -33,11 +33,14 @@ impl Registry {
         self.prompts.len() != before
     }
 
-    pub(crate) fn list(&self) -> Vec<protocol::Prompt> {
-        self.prompts
-            .iter()
-            .map(|prompt| prompt.definition.clone())
-            .collect()
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Prompt> {
+        self.prompts.iter()
+    }
+
+    /// The prompt named `name` as clients list it, with its checks.
+    pub(crate) fn guarded(&self, name: &str) -> Option<crate::auth::Guarded> {
+        let found = self.prompts.iter().find(|prompt| prompt.name() == name);
+        found.map(Prompt::guarded)
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<Prompt> {
@@ -45,11 +48,6 @@ impl Registry {
             .iter()
             .find(|prompt| prompt.name() == name)
             .cloned()
-    }
-
-    /// The prompt named `name`, without copying it.
-    pub(crate) fn find(&self, name: &str) -> Option<&Prompt> {
-        self.prompts.iter().find(|prompt| prompt.name() == name)
     }
 
     /// Whether any prompt completes an argument.

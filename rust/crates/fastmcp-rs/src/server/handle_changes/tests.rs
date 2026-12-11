@@ -186,7 +186,7 @@ fn concurrent_adds_and_removes_leave_each_name_in_the_state_its_last_call_set() 
         thread.join().unwrap();
     }
 
-    assert_eq!(handle.read().tools.list().len(), 8);
+    assert_eq!(handle.read().tools.iter().len(), 8);
 }
 
 #[test]

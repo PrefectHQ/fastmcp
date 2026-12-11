@@ -16,6 +16,7 @@ mod transport;
 mod values;
 
 pub use access_token::AccessToken;
+pub(crate) use access_token::live_token;
 pub use extract::FromContext;
 pub use kind::RequestKind;
 pub use logging::{LogLevel, Logger};

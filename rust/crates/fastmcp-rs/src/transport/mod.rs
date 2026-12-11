@@ -29,7 +29,9 @@ use crate::{Error, FastMCP};
 
 impl FastMCP {
     /// Serves this server over standard input and output until the client
-    /// closes standard input.
+    /// closes standard input.  Every [auth check](crate::auth) passes, as
+    /// in Python: the spec gives stdio no bearer token, and the process at
+    /// the other end is local.
     ///
     /// # Errors
     ///

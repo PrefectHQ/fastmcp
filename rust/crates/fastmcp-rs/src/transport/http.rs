@@ -154,9 +154,13 @@ impl HttpService {
         if let Some((method, params)) = notification(&bytes) {
             self.frozen.handler().notify(method, params).await;
         }
-        self.inner
-            .handle(http::Request::from_parts(parts, Full::new(bytes)))
-            .await
+        // rmcp checks the `Mcp-Param-*` headers against the tool the body
+        // names, through a lookup that has no request, so the lookup reads
+        // the caller from here.
+        let token = parts.extensions.get::<crate::AccessToken>().cloned();
+        let request = http::Request::from_parts(parts, Full::new(bytes));
+        let caller = crate::auth::Access::new(token, false);
+        crate::auth::with_caller(caller, self.inner.handle(request)).await
     }
 }
 

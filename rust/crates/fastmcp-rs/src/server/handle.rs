@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{
     Error,
+    auth::Touched,
     elicitation::state::{Codec, codec, key_from_env},
     extension::Extensions,
     prompts::Prompt,
@@ -188,7 +189,12 @@ impl ServerHandle {
     pub fn add_tool(&self, tool: Tool) -> Result<(), Error> {
         tool.check_header()?;
         self.read().check_state(tool.required_state())?;
-        self.update(Changed::TOOLS, |components| components.tools.add(tool));
+        self.update_touching(|components| {
+            let added = tool.guarded();
+            let touched = Touched::new([components.tools.guarded(added.key()), Some(added)]);
+            components.tools.add(tool);
+            Some((Changed::TOOLS, touched))
+        });
         Ok(())
     }
 
@@ -201,8 +207,12 @@ impl ServerHandle {
     /// the server does not have.  The server is unchanged then.
     pub fn add_resource(&self, resource: Resource) -> Result<(), Error> {
         self.read().check_state(resource.required_state())?;
-        self.update(Changed::RESOURCES, |components| {
+        self.update_touching(|components| {
+            let added = resource.guarded();
+            let replaced = components.resources.guarded(added.key());
+            let touched = Touched::new([replaced, Some(added)]);
             components.resources.add(resource);
+            Some((Changed::RESOURCES, touched))
         });
         Ok(())
     }
@@ -216,8 +226,12 @@ impl ServerHandle {
     /// the server does not have.  The server is unchanged then.
     pub fn add_prompt(&self, prompt: Prompt) -> Result<(), Error> {
         self.read().check_state(prompt.required_state())?;
-        self.update(Changed::PROMPTS, |components| {
+        self.update_touching(|components| {
+            let added = prompt.guarded();
+            let replaced = components.prompts.guarded(added.key());
+            let touched = Touched::new([replaced, Some(added)]);
             components.prompts.add(prompt);
+            Some((Changed::PROMPTS, touched))
         });
         Ok(())
     }
@@ -276,13 +290,14 @@ impl ServerHandle {
         result
     }
 
-    /// Changes the components when `change` returns the lists that changed,
-    /// and tells subscribers.  A `change` that returns `None` changed
-    /// nothing, so the generation stays and no one is told.
-    pub(crate) fn update_when(
+    /// Changes the components when `change` returns the lists that changed
+    /// and the components it added, replaced or removed, and tells the
+    /// subscribers that may see one of those.  A `change` that returns
+    /// `None` changed nothing.
+    pub(crate) fn update_touching(
         &self,
-        change: impl FnOnce(&mut Components) -> Option<Changed>,
-    ) -> Option<Changed> {
+        change: impl FnOnce(&mut Components) -> Option<(Changed, Touched)>,
+    ) -> bool {
         let changed = {
             let mut components = self.write();
             let changed = change(&mut components);
@@ -290,10 +305,9 @@ impl ServerHandle {
             components.generation += u64::from(changed.is_some());
             changed
         };
-        if let Some(changed) = changed {
-            self.shared.changes.publish(changed);
-        }
         changed
+            .map(|(changed, touched)| self.shared.changes.publish_touched(changed, touched))
+            .is_some()
     }
 
     /// Tells subscribers that `changed` lists changed, though no component

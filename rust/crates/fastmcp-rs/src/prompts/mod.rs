@@ -73,6 +73,7 @@ pub struct Prompt {
     state: Vec<StateRequirement>,
     completers: Completers,
     titles: Vec<(String, String)>,
+    pub(crate) auth: crate::auth::AuthChecks,
 }
 
 impl Prompt {
@@ -99,6 +100,7 @@ impl Prompt {
             state: Vec::new(),
             completers: Completers::default(),
             titles: Vec::new(),
+            auth: crate::auth::AuthChecks::default(),
         }
     }
 

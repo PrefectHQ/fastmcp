@@ -134,9 +134,10 @@ pub trait Middleware: Send + Sync + 'static {
     /// Decides whether the client may read a resource, without reading it.
     /// The server calls it for each `resources/read`, before
     /// [`on_read_resource`](Self::on_read_resource), even when a middleware
-    /// overrides that hook, and an error refuses the read.  No other
-    /// request runs it: `resources/list`, `skills/list`, `skills/get`, and
-    /// `resources/directory/read` do not.  The default allows every read.
+    /// overrides that hook, and an error refuses the read.  `skills/list`,
+    /// `skills/get`, and `resources/directory/read` call it for each file
+    /// of each skill, and leave out a skill with a file it refuses.
+    /// `resources/list` does not call it.  The default allows every read.
     fn check_resource_access(
         &self,
         params: &ReadResourceRequestParams,
@@ -372,6 +373,14 @@ impl<M: Middleware> DynMiddleware for M {
 pub(crate) struct Entry {
     name: &'static str,
     pub(crate) middleware: Arc<dyn DynMiddleware>,
+    /// The middleware when it is an
+    /// [`AuthMiddleware`](crate::auth::AuthMiddleware), which an earlier
+    /// one reads to name every scope a caller lacks, and an injector asks
+    /// whether its tools are allowed.
+    auth: Option<Arc<crate::auth::AuthMiddleware>>,
+    /// The middleware when it is a [`ToolInjectionMiddleware`], which an
+    /// `AuthMiddleware` asks for the tool a call reaches.
+    injector: Option<Arc<ToolInjectionMiddleware>>,
 }
 
 /// A server's middleware, the first registered first.  It is cheap to
@@ -380,6 +389,25 @@ pub(crate) struct Entry {
 #[derive(Clone)]
 pub(crate) struct Stack {
     list: Arc<[Entry]>,
+}
+
+/// Whether every middleware's
+/// [`check_resource_access`](Middleware::check_resource_access) allows the
+/// caller of `ctx` to read `uri`.
+pub(crate) async fn may_read(ctx: &Context, uri: &str) -> bool {
+    let stack = ctx.server().read().middleware.clone();
+    let params = ReadResourceRequestParams::new(uri);
+    for entry in stack.list.iter() {
+        if entry
+            .middleware
+            .check_resource_access(&params, ctx)
+            .await
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
 }
 
 impl Default for Stack {
@@ -404,6 +432,36 @@ impl Stack {
     pub(crate) fn get(&self, position: usize) -> Option<&Arc<dyn DynMiddleware>> {
         self.list.get(position).map(|entry| &entry.middleware)
     }
+
+    /// The checks of every `AuthMiddleware` in the stack.
+    pub(crate) fn auth_checks(&self) -> Vec<crate::auth::AuthChecks> {
+        let layers = self.auth_layers().into_iter();
+        layers.map(|auth| auth.checks().clone()).collect()
+    }
+
+    /// Every `AuthMiddleware` in the stack, in order.
+    pub(crate) fn auth_layers(&self) -> Vec<Arc<crate::auth::AuthMiddleware>> {
+        let layers = self.list.iter().filter_map(|entry| entry.auth.clone());
+        layers.collect()
+    }
+
+    /// Every `ToolInjectionMiddleware` in the stack, in order.
+    pub(crate) fn injectors(&self) -> Vec<Arc<ToolInjectionMiddleware>> {
+        let injectors = self.list.iter().filter_map(|entry| entry.injector.clone());
+        injectors.collect()
+    }
+
+    /// The checks of each `AuthMiddleware` after the middleware at `me`, in
+    /// order, or none when `me` is not in the stack.
+    pub(crate) fn auth_after(&self, me: *const ()) -> Vec<crate::auth::AuthChecks> {
+        let position = self.list.iter().position(|entry| {
+            let entry = Arc::as_ptr(&entry.middleware).cast::<()>();
+            std::ptr::eq(entry, me)
+        });
+        let after = position.map_or(&[][..], |position| &self.list[position + 1..]);
+        let after = after.iter().filter_map(|entry| entry.auth.as_ref());
+        after.map(|auth| auth.checks().clone()).collect()
+    }
 }
 
 impl FastMCP {
@@ -412,9 +470,16 @@ impl FastMCP {
     /// the requests that start after it.
     #[must_use]
     pub fn middleware(self, middleware: impl Middleware) -> Self {
+        let name = type_name(&middleware);
+        let middleware = Arc::new(middleware);
+        // The typed handles share the entry's allocation, so an
+        // `AuthMiddleware` finds itself in the stack by address.
+        let any: Arc<dyn std::any::Any + Send + Sync> = middleware.clone();
         let entry = Entry {
-            name: type_name(&middleware),
-            middleware: Arc::new(middleware),
+            name,
+            auth: any.clone().downcast().ok(),
+            injector: any.downcast().ok(),
+            middleware,
         };
         self.handle().update(Changed::NONE, |components| {
             components.middleware.add(entry);

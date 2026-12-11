@@ -323,8 +323,12 @@ applies to it wherever you put the injecting middleware, and so does a
 check that needs the tool's definition, as long as it runs after it:
 `ServerHandle::get_tool` finds only registered tools. An injected tool
 cannot run as a background task, and `RetryMiddleware` does not retry its
-calls by default, since it cannot read the tool's annotations. For a check
-of the tool's own, give it a guard that says, for each request, what the
+calls by default, since it cannot read the tool's annotations.
+
+An injected tool passes the same [auth checks](auth-checks.md) as a
+registered one: its own `auth` checks hide it, and every `AuthMiddleware`
+of the server may refuse it, wherever that middleware sits. For a check of
+another kind, give it a guard that says, for each request, what the
 caller may do:
 
 - `Access::Allowed`: the caller sees and calls the tool.

@@ -1,0 +1,228 @@
+//! A listener hears of changes to components it may see, and of updates
+//! to resources it may read, and of nothing else.  Each test makes a
+//! change the listener must not hear, then one it must, and checks that
+//! the first thing it hears is the second: the stream delivers the changes of one
+//! kind in order, list changes or resource updates, so a leak would
+//! arrive first.
+
+use rstest::rstest;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use tokio::sync::mpsc;
+
+use crate::{
+    Context, FastMCP, ServerHandle,
+    auth::{AuthChecks, AuthMiddleware, checks::tests::Stdio, require_scopes, restrict_tag},
+    client::{Client, ConnectTarget},
+    prompts::{Arguments, Message, Prompt},
+    resources::{Params, Resource},
+    tools::Tool,
+};
+
+#[derive(Deserialize, JsonSchema)]
+struct Empty {}
+
+fn admin() -> AuthChecks {
+    require_scopes(["admin"]).into()
+}
+
+fn tool(name: &str) -> Tool {
+    Tool::new(name, |_: Context, _: Empty| async {})
+}
+
+fn resource(uri: &str) -> Resource {
+    Resource::new(uri, |_: Context, _: Params| async { "text" }).unwrap()
+}
+
+fn prompt(name: &str) -> Prompt {
+    Prompt::new(name, |_: Context, _: Arguments| async {
+        vec![Message::user("hi")]
+    })
+}
+
+/// A client of `target`, which holds no token, that reports each
+/// notification it hears: the list's kind for a list change and
+/// `updated <uri>` for a resource update.
+async fn listening(target: impl ConnectTarget) -> (Client, mpsc::UnboundedReceiver<String>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let tell = |kind: &'static str| {
+        let tx = tx.clone();
+        move || drop(tx.send(kind.to_owned()))
+    };
+    let updates = tx.clone();
+    let client = Client::builder()
+        .on_tool_list_changed(tell("tools"))
+        .on_prompt_list_changed(tell("prompts"))
+        .on_resource_list_changed(tell("resources"))
+        .on_resource_updated(move |update| drop(updates.send(format!("updated {}", update.uri))))
+        .connect(target)
+        .await
+        .unwrap();
+    (client, rx)
+}
+
+/// A server that holds one component of each kind that only an admin may
+/// see, and one of each that anyone may.
+fn guarded() -> FastMCP {
+    FastMCP::new("s")
+        .tool(tool("secret").auth(admin()))
+        .tool(tool("open"))
+        .resource(resource("notes://secret").auth(admin()))
+        .resource(resource("notes://{id}").auth(admin()))
+        .resource(resource("files://open"))
+        .prompt(prompt("secret").auth(admin()))
+}
+
+#[rstest]
+#[case::add_tool(|h: &ServerHandle| h.add_tool(tool("t").auth(admin())).unwrap(), ServerHandle::notify_prompts_changed, "prompts")]
+#[case::replace_hidden_tool(|h: &ServerHandle| h.add_tool(tool("secret").auth(admin())).unwrap(), ServerHandle::notify_prompts_changed, "prompts")]
+#[case::remove_tool(|h: &ServerHandle| assert!(h.remove_tool("secret")), ServerHandle::notify_prompts_changed, "prompts")]
+#[case::add_resource(|h: &ServerHandle| h.add_resource(resource("a://b").auth(admin())).unwrap(), ServerHandle::notify_tools_changed, "tools")]
+#[case::add_template(|h: &ServerHandle| h.add_resource(resource("a://{b}").auth(admin())).unwrap(), ServerHandle::notify_tools_changed, "tools")]
+#[case::remove_resource(|h: &ServerHandle| assert!(h.remove_resource("notes://secret")), ServerHandle::notify_tools_changed, "tools")]
+#[case::remove_template(|h: &ServerHandle| assert!(h.remove_resource("notes://{id}")), ServerHandle::notify_tools_changed, "tools")]
+#[case::add_prompt(|h: &ServerHandle| h.add_prompt(prompt("p").auth(admin())).unwrap(), ServerHandle::notify_tools_changed, "tools")]
+#[case::remove_prompt(|h: &ServerHandle| assert!(h.remove_prompt("secret")), ServerHandle::notify_tools_changed, "tools")]
+#[tokio::test]
+async fn a_change_to_hidden_components_is_not_heard(
+    #[case] hidden: fn(&ServerHandle),
+    #[case] marker: fn(&ServerHandle),
+    #[case] heard: &str,
+) {
+    let mcp = guarded();
+    let (client, mut rx) = listening(&mcp).await;
+
+    hidden(&mcp.handle());
+    marker(&mcp.handle());
+
+    assert_eq!(rx.recv().await.as_deref(), Some(heard));
+    client.close().await.unwrap();
+}
+
+#[rstest]
+#[case::add_visible_tool(|h: &ServerHandle| h.add_tool(tool("t")).unwrap(), "tools")]
+#[case::hide_a_visible_tool(|h: &ServerHandle| h.add_tool(tool("open").auth(admin())).unwrap(), "tools")]
+#[case::show_a_hidden_tool(|h: &ServerHandle| h.add_tool(tool("secret")).unwrap(), "tools")]
+#[case::remove_visible_tool(|h: &ServerHandle| assert!(h.remove_tool("open")), "tools")]
+#[case::remove_visible_resource(|h: &ServerHandle| assert!(h.remove_resource("files://open")), "resources")]
+#[tokio::test]
+async fn a_change_to_a_visible_component_is_heard(
+    #[case] change: fn(&ServerHandle),
+    #[case] heard: &str,
+) {
+    let mcp = guarded();
+    let (client, mut rx) = listening(&mcp).await;
+
+    change(&mcp.handle());
+
+    assert_eq!(rx.recv().await.as_deref(), Some(heard));
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn auth_middleware_hides_changes_to_what_it_denies() {
+    let mcp = FastMCP::new("s").middleware(AuthMiddleware::new(restrict_tag("admin", ["admin"])));
+    let (client, mut rx) = listening(&mcp).await;
+
+    mcp.handle()
+        .add_tool(tool("purge").tags(["admin"]))
+        .unwrap();
+    mcp.handle().add_tool(tool("open")).unwrap();
+    mcp.handle().notify_prompts_changed();
+
+    assert_eq!(
+        (rx.recv().await.as_deref(), rx.recv().await.as_deref()),
+        (Some("tools"), Some("prompts"))
+    );
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn over_stdio_a_change_to_a_guarded_component_is_heard() {
+    let mcp = guarded();
+    let (client, mut rx) = listening(Stdio(mcp.clone())).await;
+
+    mcp.handle().add_tool(tool("t").auth(admin())).unwrap();
+
+    assert_eq!(rx.recv().await.as_deref(), Some("tools"));
+    client.close().await.unwrap();
+}
+
+#[rstest]
+#[case::hidden_resource("notes://secret")]
+#[case::hidden_template("notes://1")]
+#[tokio::test]
+async fn an_update_to_a_resource_the_listener_may_not_read_is_not_heard(#[case] uri: &str) {
+    let mcp = guarded();
+    let (client, mut rx) = listening(&mcp).await;
+    client.subscribe(uri).await.unwrap();
+    client.subscribe("files://open").await.unwrap();
+
+    mcp.handle().notify_resource_updated(uri);
+    mcp.handle().notify_resource_updated("files://open");
+
+    assert_eq!(rx.recv().await.as_deref(), Some("updated files://open"));
+    client.close().await.unwrap();
+}
+
+#[rstest]
+#[case::no_middleware(FastMCP::new("s"), "updated else://where")]
+#[case::auth_middleware(
+    FastMCP::new("s").middleware(AuthMiddleware::new(restrict_tag("admin", ["admin"]))),
+    "updated marker://m"
+)]
+#[tokio::test]
+async fn an_update_to_an_unregistered_uri_is_heard_unless_auth_middleware_refuses_its_read(
+    #[case] mcp: FastMCP,
+    #[case] heard: &str,
+) {
+    let mcp = mcp.resource(resource("marker://m"));
+    let (client, mut rx) = listening(&mcp).await;
+    client.subscribe("else://where").await.unwrap();
+    client.subscribe("marker://m").await.unwrap();
+
+    mcp.handle().notify_resource_updated("else://where");
+    mcp.handle().notify_resource_updated("marker://m");
+
+    assert_eq!(rx.recv().await.as_deref(), Some(heard));
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn over_stdio_an_update_to_a_guarded_resource_is_heard() {
+    let mcp = guarded();
+    let (client, mut rx) = listening(Stdio(mcp.clone())).await;
+    client.subscribe("notes://secret").await.unwrap();
+
+    mcp.handle().notify_resource_updated("notes://secret");
+
+    assert_eq!(rx.recv().await.as_deref(), Some("updated notes://secret"));
+    client.close().await.unwrap();
+}
+
+#[rstest]
+#[case::denied_skill_file("skill://secret/SKILL.md", "updated skill://public/SKILL.md")]
+#[case::allowed_skill_file("skill://public/SKILL.md", "updated skill://public/SKILL.md")]
+#[tokio::test]
+async fn an_update_to_a_skill_file_is_heard_when_auth_middleware_allows_it(
+    #[case] first: &str,
+    #[case] heard: &str,
+) {
+    let outside_secret = crate::auth::AuthCheck::new(
+        |ctx: &crate::auth::AuthContext<'_>| !matches!(ctx.component, crate::auth::Component::Resource(r) if r.uri.starts_with("skill://secret/")),
+    );
+    let mcp = FastMCP::new("s")
+        .middleware(AuthMiddleware::new(outside_secret))
+        .skill(crate::skills::Skill::new("public", "Public.", "Body").unwrap())
+        .skill(crate::skills::Skill::new("secret", "Secret.", "Body").unwrap());
+    let (client, mut rx) = listening(&mcp).await;
+    client.subscribe(first).await.unwrap();
+    client.subscribe("skill://public/SKILL.md").await.unwrap();
+
+    mcp.handle().notify_resource_updated(first);
+    mcp.handle()
+        .notify_resource_updated("skill://public/SKILL.md");
+
+    assert_eq!(rx.recv().await.as_deref(), Some(heard));
+    client.close().await.unwrap();
+}

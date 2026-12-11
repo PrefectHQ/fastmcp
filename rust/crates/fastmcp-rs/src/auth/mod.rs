@@ -26,10 +26,20 @@
 //! The `fastmcp-rs-auth` crate holds the providers: JWT and introspection
 //! verifiers, `RemoteAuthProvider`, `MultiAuth`, and static and debug
 //! verifiers for tests.
+//!
+//! [Auth checks](AuthCheck) decide what a caller who got in may see and
+//! use: give a component checks with its `auth` builder method, such as
+//! [`Tool::auth`](crate::tools::Tool::auth), or every component with
+//! [`AuthMiddleware`].  They need no `http-server` feature; without a
+//! token, a check that needs one denies.
 
+#[cfg(feature = "http-server")]
 mod bearer;
+mod checks;
+#[cfg(feature = "http-server")]
 mod metadata_url;
 
+#[cfg(feature = "http-server")]
 use std::{
     any::{Any, TypeId},
     error::Error as StdError,
@@ -39,12 +49,27 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(feature = "http-server")]
 use axum::routing::MethodRouter;
 
+#[cfg(feature = "http-server")]
 pub(crate) use self::bearer::Bearer;
+
+pub(crate) use self::checks::{
+    Access, Guarded, Listener, Listing, OverStdio, Touched, caller_tool, current_caller,
+    injected_access, with_caller,
+};
+pub use self::checks::{
+    AuthCheck, AuthChecks, AuthContext, AuthMiddleware, AuthorizationError, CheckOutcome,
+    Component, InsufficientScopeError, require_roles, require_scopes, restrict_tag,
+    run_auth_checks,
+};
+#[cfg(feature = "http-server")]
 pub use self::metadata_url::protected_resource_metadata_url;
+#[cfg(feature = "http-server")]
 use crate::{AccessToken, FastMCP, protocol::JsonObject};
 
+#[cfg(feature = "http-server")]
 /// Why a bearer token was not accepted.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -65,6 +90,7 @@ pub enum VerifyError {
     Unavailable(#[source] Box<dyn StdError + Send + Sync>),
 }
 
+#[cfg(feature = "http-server")]
 impl VerifyError {
     /// A token that is not valid, for `reason`.
     pub fn invalid(reason: impl Into<String>) -> Self {
@@ -77,6 +103,7 @@ impl VerifyError {
     }
 }
 
+#[cfg(feature = "http-server")]
 /// An HTTP route that an [`AuthProvider`] serves at an exact path from the
 /// server's root, such as `/.well-known/oauth-protected-resource/mcp`.
 #[derive(Clone, Debug)]
@@ -86,6 +113,7 @@ pub struct AuthRoute {
     public: bool,
 }
 
+#[cfg(feature = "http-server")]
 impl AuthRoute {
     /// A route that serves `handler` at `path`.  The handler answers every
     /// method it accepts; axum answers 405 for the others unless the handler
@@ -141,6 +169,7 @@ impl AuthRoute {
     }
 }
 
+#[cfg(feature = "http-server")]
 /// Authenticates the HTTP requests of a server: verifies bearer tokens,
 /// says which scopes every request needs, and serves the routes that tell
 /// clients how to get a token.  It is Python `FastMCP`'s `AuthProvider`.
@@ -221,8 +250,10 @@ pub trait AuthProvider: Send + Sync + 'static {
     }
 }
 
+#[cfg(feature = "http-server")]
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+#[cfg(feature = "http-server")]
 /// The object-safe form of [`AuthProvider`], which [`DynAuthProvider`]
 /// stores.
 trait ErasedAuthProvider: Any + Send + Sync {
@@ -240,6 +271,7 @@ trait ErasedAuthProvider: Any + Send + Sync {
     fn dyn_type_id(&self) -> TypeId;
 }
 
+#[cfg(feature = "http-server")]
 impl<P: AuthProvider> ErasedAuthProvider for P {
     fn dyn_verify_token<'a>(
         &'a self,
@@ -281,12 +313,14 @@ impl<P: AuthProvider> ErasedAuthProvider for P {
     }
 }
 
+#[cfg(feature = "http-server")]
 /// Any [`AuthProvider`], behind an `Arc`, so that a server or a provider
 /// that composes others, such as `fastmcp_auth::MultiAuth`, can hold
 /// providers of different types.  Cloning it shares the provider.
 #[derive(Clone)]
 pub struct DynAuthProvider(Arc<dyn ErasedAuthProvider>);
 
+#[cfg(feature = "http-server")]
 impl DynAuthProvider {
     /// Wraps `provider`.  A `DynAuthProvider` is returned as it is rather
     /// than wrapped again.
@@ -311,12 +345,14 @@ impl DynAuthProvider {
     }
 }
 
+#[cfg(feature = "http-server")]
 impl fmt::Debug for DynAuthProvider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("DynAuthProvider").finish_non_exhaustive()
     }
 }
 
+#[cfg(feature = "http-server")]
 impl AuthProvider for DynAuthProvider {
     async fn verify_token(&self, token: &str) -> Result<AccessToken, VerifyError> {
         self.0.dyn_verify_token(token).await
@@ -351,6 +387,7 @@ impl AuthProvider for DynAuthProvider {
     }
 }
 
+#[cfg(feature = "http-server")]
 impl FastMCP {
     /// Requires a bearer token, which `provider` verifies, on every request
     /// that comes over HTTP, as Python `FastMCP`'s `auth=` does.
@@ -399,5 +436,6 @@ impl FastMCP {
     }
 }
 
+#[cfg(feature = "http-server")]
 #[cfg(test)]
 pub(crate) mod tests;

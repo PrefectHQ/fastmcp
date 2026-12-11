@@ -366,6 +366,32 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   than POST and DELETE on the endpoint get 405 before the token check, as
   in Python.  `AccessToken` gains
   `subject` and `original_client_id`.
+- Auth checks, Python FastMCP's component authorization
+  ([docs/auth-checks.md](docs/auth-checks.md)): `require_scopes`,
+  `require_roles`, `restrict_tag`, `AuthCheck::new`, and
+  `run_auth_checks` in `fastmcp::auth`.  `Tool::auth`, `Resource::auth`,
+  and `Prompt::auth` hide a component from a caller who fails its checks,
+  so lists leave it out and a call, read, or get answers as for an unknown
+  one, and a read falls through to the next resource or template the
+  caller may read.  `AuthMiddleware` applies checks to every component,
+  refuses with `InsufficientScopeError`'s message, naming the scopes of
+  every later layer up to one with a check that is not about scopes, when
+  only scopes are missing, with "not found or not authorized" otherwise,
+  and refuses a completion of a denied prompt or template as one for an
+  unknown reference.  A list-changed notification for an added, replaced,
+  or removed component, and a resource-updated notification, reach only
+  listeners who may see the component, and the HTTP transport checks `Mcp-Param-*` headers only
+  for a caller who may see the tool.  Inside a request, the
+  `ServerHandle` lookups and `call_tool` check the request's caller, and
+  `call_tool` checks the tool it runs.  A completion for a prompt or
+  template hidden by its own checks is refused as an unknown reference,
+  and
+  skills discovery leaves out a skill with a file the middleware refuses.
+  A tool that `ToolInjectionMiddleware` injects passes its own checks and
+  every `AuthMiddleware`, wherever that middleware sits.
+  Over stdio, served by `run_stdio`, every check passes; `serve_io`
+  checks its peer as a caller with no token.  The `auth` module no
+  longer needs the `http-server` feature; its providers still do.
 - The `fastmcp-rs-auth` crate (`fastmcp_auth`), the port of Python
   FastMCP's resource-server providers: `JwtVerifier` on `jsonwebtoken`
   with its own key set cache (one-hour TTL, a refetch on an unknown `kid`

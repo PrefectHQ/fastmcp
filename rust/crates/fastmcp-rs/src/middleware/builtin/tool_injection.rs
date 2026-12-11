@@ -59,10 +59,22 @@ impl InjectedTool {
         self
     }
 
+    /// What the tool's own checks, its guard, and the server's
+    /// `AuthMiddleware` say about the caller of `ctx`, in that order: the
+    /// first that does not allow the caller decides.
     fn access(&self, ctx: &Context) -> Access {
-        self.guard
+        let checked = crate::auth::injected_access(ctx, &self.tool);
+        if matches!(checked, Access::Hidden) {
+            return checked;
+        }
+        match self
+            .guard
             .as_ref()
             .map_or(Access::Allowed, |guard| guard(ctx))
+        {
+            Access::Allowed => checked,
+            verdict => verdict,
+        }
     }
 }
 
@@ -84,6 +96,12 @@ impl InjectedTool {
 /// registered tools and finds nothing for an injected name; a check that
 /// looks a tool up there belongs after this middleware, or in the tool's
 /// [guard](InjectedTool::guard).  [`tool`](Self::tool) finds injected tools.
+///
+/// An injected tool passes the auth checks a registered one does: its own
+/// [`auth`](Tool::auth) checks hide it, as a guard's [`Access::Hidden`]
+/// does, and an [`AuthMiddleware`](crate::auth::AuthMiddleware) that
+/// denies it refuses it, as [`Access::Refused`] does, wherever that
+/// middleware sits.
 ///
 /// An injected tool cannot run as a background task, because the task runs
 /// in a context that has no injected tool, and
@@ -123,6 +141,14 @@ impl ToolInjectionMiddleware {
     pub fn tool(&self, name: &str) -> Option<protocol::Tool> {
         self.find(name)
             .map(|injected| injected.tool.definition().clone())
+    }
+
+    /// The injected tool named `name`, when the caller of `ctx` sees it,
+    /// whether or not it may call it.
+    pub(crate) fn serving(&self, ctx: &Context, name: &str) -> Option<Tool> {
+        let injected = self.find(name)?;
+        let seen = !matches!(injected.access(ctx), Access::Hidden);
+        seen.then(|| injected.tool.clone())
     }
 
     fn find(&self, name: &str) -> Option<&InjectedTool> {

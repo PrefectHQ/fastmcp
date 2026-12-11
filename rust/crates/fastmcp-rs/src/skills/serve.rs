@@ -103,7 +103,7 @@ async fn list(
     ctx: Context,
     request: Option<PaginatedRequestParams>,
 ) -> Result<protocol::ListSkillsResult, ProtocolError> {
-    let catalog = request_catalog(&ctx).await;
+    let catalog = request_catalog(&ctx).await.readable(&ctx).await;
     let components = ctx.server().read();
     let cursor = request.as_ref().and_then(|r| r.cursor.as_deref());
     paged!(
@@ -122,7 +122,7 @@ async fn get(
     ctx: Context,
     request: GetSkillRequestParams,
 ) -> Result<protocol::GetSkillResult, ProtocolError> {
-    let catalog = request_catalog(&ctx).await;
+    let catalog = request_catalog(&ctx).await.readable(&ctx).await;
     let entry = catalog.entry(&request.uri).ok_or_else(|| {
         catalog.failure(&ctx).unwrap_or_else(|| {
             ProtocolError::invalid_params(format!("unknown skill: {}", request.uri))
@@ -138,7 +138,7 @@ async fn read_directory(
     ctx: Context,
     request: ReadResourceDirectoryRequestParams,
 ) -> Result<protocol::ListResourcesResult, ProtocolError> {
-    let catalog = request_catalog(&ctx).await;
+    let catalog = request_catalog(&ctx).await.readable(&ctx).await;
     let children = catalog.read_directory(&request.uri, &ctx)?;
     let components = ctx.server().read();
     paged!(
@@ -150,6 +150,15 @@ async fn read_directory(
             &components.options
         )
     )
+}
+
+/// The file at `uri` of one of the server's own skills, which every
+/// request sees; a source's skills load for a request, so they are not
+/// here.
+pub(crate) fn own_file(server: &crate::ServerHandle, uri: &str) -> Option<protocol::Resource> {
+    let skills = server.read().skills.skills.clone();
+    let resources = Catalog::of(&skills).resources();
+    resources.into_iter().find(|resource| resource.uri == uri)
 }
 
 /// The skills this request sees.  The registry's lock is not held while the

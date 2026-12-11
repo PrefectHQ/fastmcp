@@ -55,16 +55,14 @@ pub(crate) fn server_config(
     // registers its handler only once a completion handler exists.
     capabilities.completions = components.completes().then(JsonObject::new);
     // A template's URI stands in for the resources it serves, so that a
-    // `ui://` template alone advertises the MCP Apps extension.
-    let mut resources = components.resources.list();
-    resources.extend(
-        components
-            .resources
-            .list_templates()
-            .into_iter()
-            .map(as_resource),
-    );
-    let apps: JsonObject = crate::apps::extensions(&components.tools.list(), &resources)
+    // `ui://` template alone advertises the MCP Apps extension.  Every
+    // caller gets the same capabilities, so a component with auth checks
+    // does not count: a caller it is hidden from would learn it exists.
+    let (mut resources, templates) = components.resources.list_unguarded();
+    resources.extend(templates.into_iter().map(as_resource));
+    let tools = components.tools.iter().filter(|tool| tool.auth.is_empty());
+    let tools: Vec<_> = tools.map(|tool| tool.definition().clone()).collect();
+    let apps: JsonObject = crate::apps::extensions(&tools, &resources)
         .into_iter()
         .collect();
     let mut all: ExtensionCapabilities = from_value(Value::Object(apps)).unwrap_or_default();

@@ -1,12 +1,14 @@
 //! Answering `resources/list`, `resources/templates/list`, and
 //! `resources/read`.
 
+use super::Resource;
 use crate::{
-    Context, ProtocolError,
+    Context, ProtocolError, ServerHandle,
+    auth::{Access, Component, Guarded, Listing},
     context::Incoming,
     middleware::RequestError,
     protocol::{
-        ListResourceTemplatesResult, ListResourcesResult, PaginatedRequestParams,
+        self, ListResourceTemplatesResult, ListResourcesResult, PaginatedRequestParams,
         ReadResourceRequestParams, ReadResourceResponse,
     },
     server::{
@@ -46,7 +48,9 @@ impl Operation for ListResources {
     /// file's URI is never read, so only the skill's file is listed.
     async fn answer(self, ctx: Context) -> Result<ListResourcesResult, RequestError> {
         let catalog = skills::request_catalog(&ctx).await;
-        let mut resources = ctx.server().read().resources.list();
+        let access = Access::of(&ctx);
+        let listed = listed(ctx.server(), &access);
+        let mut resources: Vec<_> = listed.into_iter().filter_map(Listed::resource).collect();
         resources.retain(|resource| !catalog.serves(&resource.uri));
         resources.extend(catalog.resources());
         Ok(ListResourcesResult::with_all_items(resources))
@@ -87,7 +91,9 @@ impl Operation for ListResourceTemplates {
         self,
         ctx: Context,
     ) -> impl Future<Output = Result<ListResourceTemplatesResult, RequestError>> + Send {
-        let templates = ctx.server().read().resources.list_templates();
+        let access = Access::of(&ctx);
+        let templates = listed(ctx.server(), &access);
+        let templates = templates.into_iter().filter_map(Listed::template).collect();
         let result = ListResourceTemplatesResult::with_all_items(templates);
         std::future::ready(Ok(result))
     }
@@ -117,13 +123,13 @@ impl Operation for ReadResource {
         let skill = catalog
             .as_ref()
             .and_then(|catalog| catalog.read(&self.0.uri));
-        let (found, hints) = {
+        let (registry, hints) = {
             let components = ctx.server().read();
-            (
-                components.resources.find(&self.0.uri),
-                hints(&components.options),
-            )
+            (components.resources.clone(), hints(&components.options))
         };
+        // Checks run user code, so they run on the copy, outside the lock.
+        let access = Access::of(&ctx);
+        let found = registry.find(&self.0.uri, |r| r.visible_to(&access));
         let result = match (skill, found) {
             (Some(result), _) => Ok(ReadResourceResponse::Complete(result)),
             (None, Ok((resource, params))) => resource.read(&self.0.uri, params, ctx).await,
@@ -141,5 +147,112 @@ impl Operation for ReadResource {
             }
             other => other,
         })
+    }
+}
+
+/// A resource or template as clients list it.
+#[derive(Clone, Debug)]
+pub(crate) enum Listed {
+    Resource(protocol::Resource),
+    Template(protocol::ResourceTemplate),
+}
+
+impl Listed {
+    pub(crate) fn component(&self) -> Component<'_> {
+        match self {
+            Self::Resource(resource) => Component::Resource(resource),
+            Self::Template(template) => Component::ResourceTemplate(template),
+        }
+    }
+
+    fn resource(self) -> Option<protocol::Resource> {
+        match self {
+            Self::Resource(resource) => Some(resource),
+            Self::Template(_) => None,
+        }
+    }
+
+    fn template(self) -> Option<protocol::ResourceTemplate> {
+        match self {
+            Self::Template(template) => Some(template),
+            Self::Resource(_) => None,
+        }
+    }
+}
+
+/// The resources and templates that the caller of `access` may see.  The
+/// checks run user code, so they run on a copy of the registry, outside
+/// its lock.
+fn listed(server: &ServerHandle, access: &Access) -> Vec<Listed> {
+    let registry = server.read().resources.clone();
+    let visible = registry.iter().filter(|r| r.visible_to(access));
+    visible.map(Resource::listed).collect()
+}
+
+/// The resource or template that answers a read of `uri` for the caller of
+/// `access`: the fixed resource at it, else the first template that
+/// matches it, of those the caller may see.
+pub(crate) fn answering(server: &ServerHandle, access: &Access, uri: &str) -> Option<Listed> {
+    let registry = server.read().resources.clone();
+    let found = registry.find(uri, |r| r.visible_to(access)).ok();
+    found.map(|(resource, _)| resource.listed())
+}
+
+/// The fixed resource at `uri`, when `caller` may see it, or with no
+/// caller, whatever its checks.
+pub(crate) fn fixed_at(
+    server: &ServerHandle,
+    caller: Option<&Access>,
+    uri: &str,
+) -> Option<protocol::Resource> {
+    let registry = server.read().resources.clone();
+    let mut fixed = registry
+        .iter()
+        .filter(|r| r.template.is_none() && r.uri == uri);
+    let found = fixed.find(|r| caller.is_none_or(|access| r.visible_to(access)));
+    found.map(Resource::definition)
+}
+
+/// The first template that serves `uri`, in registration order, of those
+/// `caller` may see, or with no caller, of all of them.
+pub(crate) fn template_serving(
+    server: &ServerHandle,
+    caller: Option<&Access>,
+    uri: &str,
+) -> Option<protocol::ResourceTemplate> {
+    let registry = server.read().resources.clone();
+    let mut templates = registry.iter().filter(|r| r.template.is_some());
+    let visible = |r: &&Resource| caller.is_none_or(|access| r.visible_to(access));
+    let found = templates.find(|r| visible(r) && r.params(uri).is_some());
+    found.map(Resource::template_definition)
+}
+
+/// Whether a registered resource or template answers a read of `uri` for
+/// some caller.
+pub(crate) fn registered(server: &ServerHandle, uri: &str) -> bool {
+    server.read().resources.find(uri, |_| true).is_ok()
+}
+
+impl Resource {
+    /// The resource or template as clients list it, with its checks, for
+    /// deciding who hears that it changed.
+    pub(crate) fn guarded(&self) -> Guarded {
+        Guarded::new(Listing::Resource(self.listed()), self.auth.clone())
+    }
+
+    /// The resource or template as clients list it.
+    pub(crate) fn listed(&self) -> Listed {
+        match self.template {
+            Some(_) => Listed::Template(self.template_definition()),
+            None => Listed::Resource(self.definition()),
+        }
+    }
+
+    /// Whether the resource's own checks let the caller of `access` see it.
+    pub(crate) fn visible_to(&self, access: &Access) -> bool {
+        if self.auth.is_empty() || !access.checked() {
+            return true;
+        }
+        access.allows(&self.auth, self.listed().component())
     }
 }

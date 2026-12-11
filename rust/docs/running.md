@@ -791,8 +791,10 @@ and add it to each request's extensions.
 
 `run_stdio` serves standard input and output, and returns `Ok(())` when the
 client closes standard input, even before its first request. It is what `run` does when no variable is
-set, and it needs no feature. `serve_io` serves any reader and writer pair,
-such as the two ends of a pipe:
+set, and it needs no feature. Over `run_stdio` every
+[auth check](auth-checks.md) passes. `serve_io` serves any reader and
+writer pair, such as the two ends of a pipe or a socket, and checks its
+peer as a caller with no token:
 
 ```rust no_run
 use fastmcp::FastMCP;

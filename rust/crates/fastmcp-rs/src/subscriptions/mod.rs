@@ -24,7 +24,10 @@ use rmcp::{
 };
 use tokio::sync::broadcast::{self, error::RecvError};
 
-use crate::server::{Frozen, ServerHandle, changes::Changed};
+use crate::{
+    auth::Listener,
+    server::{Frozen, ServerHandle, changes::Event},
+};
 
 /// How many resource URIs a receiver can fall behind before it lags.
 const CAPACITY: usize = 256;
@@ -142,11 +145,16 @@ impl Frozen {
         context: SubscriptionContext,
     ) -> Result<(), ErrorData> {
         let mut stream = pending.take(&self.server, context.requested());
+        let listener = Listener::new(
+            self.server.clone(),
+            context.request_context(),
+            self.over_stdio(),
+        );
         let sink = context.sink();
         // A stream that stops because a send failed did not end by the
         // client's cancellation or the server's shutdown, so it must not
         // report the graceful result the specification reserves for those.
-        let mut failed_sends = std::pin::pin!(failures(sink, &mut stream));
+        let mut failed_sends = std::pin::pin!(failures(sink, &listener, &mut stream));
         let failed = tokio::select! {
             failed = failed_sends.next() => failed,
             () = context.cancelled() => None,
@@ -173,31 +181,38 @@ fn stream_failed(error: &SubscriptionSendError) -> ErrorData {
 /// a send fails.
 fn failures<'a>(
     sink: &'a SubscriptionSink,
+    listener: &'a Listener,
     stream: &'a mut Stream,
 ) -> impl futures::Stream<Item = SubscriptionSendError> + 'a {
     futures::stream::unfold(stream, move |stream| async move {
-        Some((deliver(sink, stream).await, stream))
+        Some((deliver(sink, listener, stream).await, stream))
     })
     .filter_map(|sent| std::future::ready(sent.err()))
 }
 
-/// Waits for one change or update and sends it to the sink.  An error ends
-/// the stream.
+/// Waits for one change or update and sends it to the sink when the
+/// listener hears of it.  An error ends the stream.
 async fn deliver(
     sink: &SubscriptionSink,
+    listener: &Listener,
     stream: &mut Stream,
 ) -> Result<(), SubscriptionSendError> {
     tokio::select! {
-        changed = stream.changes.recv() => announce(sink, changed).await,
-        update = stream.updates.recv() => announce_update(sink, update).await,
+        event = stream.changes.recv_event() => announce(sink, listener, event).await,
+        update = stream.updates.recv() => announce_update(sink, listener, update).await,
     }
 }
 
 async fn announce(
     sink: &SubscriptionSink,
-    changed: Option<Changed>,
+    listener: &Listener,
+    event: Option<Event>,
 ) -> Result<(), SubscriptionSendError> {
-    let changed = changed.ok_or(SubscriptionSendError::SubscriptionClosed)?;
+    let event = event.ok_or(SubscriptionSendError::SubscriptionClosed)?;
+    if !listener.hears(&event) {
+        return Ok(());
+    }
+    let changed = event.changed;
     if changed.tools {
         tolerate_filter(sink.notify_tool_list_changed().await)?;
     }
@@ -212,6 +227,7 @@ async fn announce(
 
 async fn announce_update(
     sink: &SubscriptionSink,
+    listener: &Listener,
     update: Option<Update>,
 ) -> Result<(), SubscriptionSendError> {
     let uris = match update.ok_or(SubscriptionSendError::SubscriptionClosed)? {
@@ -222,7 +238,7 @@ async fn announce_update(
             .clone()
             .unwrap_or_default(),
     };
-    for uri in uris {
+    for uri in uris.into_iter().filter(|uri| listener.hears_update(uri)) {
         tolerate_filter(sink.notify_resource_updated(uri).await)?;
     }
     Ok(())
