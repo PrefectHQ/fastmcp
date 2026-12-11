@@ -155,10 +155,14 @@ async fn reload_on_request_follows_the_disk_and_logs_a_broken_edit() {
     );
 }
 
+/// The same path with the separators of this OS.
+fn native(path: &str) -> PathBuf {
+    Path::new(path).components().collect()
+}
+
 #[rstest]
 #[case::home("~/skills", Some("/home/u"), Ok("/home/u/skills"))]
 #[case::only_home("~", Some("/home/u"), Ok("/home/u"))]
-#[case::absolute("/etc/skills", None, Ok("/etc/skills"))]
 #[case::no_home("~/skills", None, Err("cannot find the home directory that ~ names"))]
 fn a_leading_tilde_is_the_home_directory(
     #[case] root: &str,
@@ -168,9 +172,18 @@ fn a_leading_tilde_is_the_home_directory(
     let expanded = expand_home(Path::new(root), home.map(Path::new));
 
     assert_eq!(
-        expanded.map_err(|error| error.to_string()),
-        expected.map(PathBuf::from).map_err(str::to_owned)
+        expanded
+            .map(|path| path.components().collect::<PathBuf>())
+            .map_err(|error| error.to_string()),
+        expected.map(native).map_err(str::to_owned)
     );
+}
+
+#[test]
+fn an_absolute_root_is_kept() {
+    let absolute = std::env::temp_dir().join("skills");
+
+    assert_eq!(expand_home(&absolute, None).unwrap(), absolute);
 }
 
 #[test]

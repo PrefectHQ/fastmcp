@@ -127,15 +127,20 @@ fn a_strict_scan_with_nothing_invalid_returns_the_skills() {
 /// Nests folders `depth` deep below `root`, with a skill at the bottom, and
 /// scans on a thread with a small stack, where a recursive walk would
 /// overflow it.
+/// Deep enough that a recursive walk needs more than `STACK` bytes, and
+/// short enough that the path stays under macOS's 1024-byte limit.
+const DEPTH: usize = 300;
+const STACK: usize = 32 * 1024;
+
 #[test]
 fn a_deep_tree_does_not_overflow_the_stack() {
     let root = TempDir::new().unwrap();
-    let deep = "d/".repeat(1500);
+    let deep = "d/".repeat(DEPTH);
     write_skill(root.path(), &format!("{deep}review"), "review", &[]);
     let path = root.path().to_owned();
 
     let found = std::thread::Builder::new()
-        .stack_size(128 * 1024)
+        .stack_size(STACK)
         .spawn(move || scan(&[path]).skills.len())
         .unwrap()
         .join()
@@ -209,6 +214,8 @@ mod links {
         assert!(scanned.invalid[0].ends_with("review: skill contains a symlink: leak.md"));
     }
 
+    // APFS refuses names that are not UTF-8, so macOS cannot make one.
+    #[cfg(not(target_vendor = "apple"))]
     #[test]
     fn a_folder_whose_name_is_not_utf8_is_skipped() {
         let root = TempDir::new().unwrap();
