@@ -260,6 +260,27 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   message of such an error unless it wraps an `*Error`, showing
   `Internal server error`; an error that wraps a `*jsonrpc.Error`, such as
   the SDK's -32602 for a prompt's missing argument, keeps its code.
+- The `middleware` package, with the middleware Python FastMCP ships:
+  `LoggingMiddleware` and `StructuredLoggingMiddleware`,
+  `TimingMiddleware` and `DetailedTimingMiddleware`,
+  `ErrorHandlingMiddleware`, `RetryMiddleware`, `RateLimitingMiddleware`
+  and `SlidingWindowRateLimitingMiddleware`, `ResponseLimitingMiddleware`,
+  `ToolInjectionMiddleware`, `ToolTimeoutMiddleware` (a default or
+  by-name timeout; the `Timeout` tool option is Python's per-tool
+  `timeout`), `DereferenceRefsMiddleware` (which Python adds by default and
+  Go does not), and `UsageMiddleware`, which reports to a `UsageRecorder`.
+  Each takes an options struct whose zero value is Python's defaults. They
+  see errors before `WithMaskErrorDetails` masks them, so when the server
+  masks (`MasksErrorDetails`) they write an error's text only when the
+  client could see it, unless the options set `ErrorDetails`.
+  `ToolInjectionMiddleware` is a `ToolInjector`, with `InjectedTool.Auth` for
+  a tool's own checks, and `ToolTimeoutMiddleware` runs the code of the
+  `Timeout` option. `IsTransient` retries only timeouts and dropped or
+  refused connections, never an `ErrToolTimeout`.
+- `CallToolWithTimeout`, which a middleware uses to end a tool call at a
+  limit as the `Timeout` option does: the same message and tool error, an
+  error that matches `ErrToolTimeout`, and late progress and log records
+  dropped.
 - `LookupTool`, `LookupPrompt`, `LookupResource`, and
   `LookupResourceTemplate`, which return the component a request resolves
   to, with its tags, from a middleware hook, a handler, or anywhere else
