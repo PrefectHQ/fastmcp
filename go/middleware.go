@@ -147,6 +147,9 @@ func (s *Server) serveChain(ctx context.Context, method string, req mcp.Request,
 	chain := slices.Clone(s.middleware)
 	s.mu.Unlock()
 	ctx = context.WithValue(ctx, chainKey{}, &chainState{server: s, terminal: terminal, req: req})
+	if err := s.preloadCallerRules(ctx, method); err != nil {
+		return nil, err
+	}
 	h := s.routed(ctx, terminal)
 	for _, wrap := range slices.Backward(chain) {
 		h = wrap(h)

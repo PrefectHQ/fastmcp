@@ -152,6 +152,9 @@ type Server struct {
 	versionFilters []VersionFilter
 	// versioned serves the server's own components that have a version.
 	versioned *versionedComponents
+	// sessions is the store of session state and per-caller visibility
+	// rules; see WithSessionStore.
+	sessions sessionStore
 }
 
 // componentKey names a registered component: its kind, such as "tool",

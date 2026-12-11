@@ -58,7 +58,7 @@ func (s *Server) dispatch(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		req = s.restoreScreenedName(ctx, req)
 		ctx = withSentCall(ctx, req)
-		ctx = withRequest(ctx, &request{server: s, src: newLiveSource(method, req)})
+		ctx = withRequest(ctx, &request{server: s, src: newLiveSource(method, req), rules: newCallerRulesCache()})
 		paged, req, cursor := pagerOf(req)
 		return s.atBoundary(method, req, func() (mcp.Result, error) {
 			return s.traced(ctx, method, req, func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {

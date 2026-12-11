@@ -12,6 +12,18 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Added
 
+- Session state, Python FastMCP's: `UserSession` returns the caller's own
+  session, keyed by its token's client ID, issuer, and subject, and
+  `SessionProvider` serves `create_session` and `end_session`, whose IDs a
+  tool takes as a `SessionID` argument and resolves with `GetSession`. An ID
+  another caller created answers as an unknown one, with
+  `ErrInvalidSession`. `EnableComponents`, `DisableComponents`, and
+  `ResetVisibility` change what one caller sees. `WithSessionStore` keeps
+  both in a `store.Store`, in the keys and layout Python FastMCP uses.
+  Unlike Python, sessions from `create_session` expire after a day, a
+  session holds at most 1 MiB, and a caller has at most 100 live sessions
+  and 256 rules, which `WithSessionTTL`, `WithMaxSessionSize`,
+  `WithMaxCallerSessions`, and `WithMaxCallerRules` change.
 - `Server.Disable`, `Server.Enable`, and `Server.EnableOnly`, Python
   FastMCP's `disable`, `enable`, and `enable(only=True)`, select components
   with a `Match` by name or URI, key, version, tag, and kind. A disabled

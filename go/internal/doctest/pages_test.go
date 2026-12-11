@@ -24,6 +24,7 @@ var pages = []string{
 	"auth.md",
 	"oauth.md",
 	"visibility.md",
+	"sessions.md",
 	"auth-checks.md",
 	"middleware.md",
 	"telemetry.md",
