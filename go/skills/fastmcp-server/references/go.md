@@ -241,7 +241,8 @@ checks its own. A component added under a taken name replaces the earlier
 one and logs a warning; `fastmcp.WithOnDuplicate(fastmcp.DuplicateError)`
 panics instead, as Python's `on_duplicate="error"` raises.
 `fastmcp.Mounted(ctx)` reports whether a request reached a mounted
-server through its parent, and `fastmcp.ToolProvider(ctx, name)`
+server through its parent, `fastmcp.CalledInProcess(ctx)` whether a
+tools/call is a handler's `CallTool` rather than the client's, and `fastmcp.ToolProvider(ctx, name)`
 returns the provider that serves a tool and its own name for it;
 `s.MountedTool` and `s.Extension(id)` reach a mounted server's
 extensions, and a `fastmcp.ToolAdvertiser` extension adds fields to
@@ -304,6 +305,20 @@ server's `tasks.Tool` modes apply under its own tool names, and the
 parent's extension holds those tasks. Call `Server.Start` (or `Run`)
 before serving tasks; `Shutdown` cancels them and waits. Tasks live in
 memory, so one process serves them. Read `docs/tasks.md`.
+
+## Transforms
+
+`s.AddTransform(t)` changes what the server serves, and
+`fastmcp.WithTransforms(t)` on `Mount` or `AddProvider` changes one
+child, before its namespace. The `transform` package has Python's
+transforms: `transform.Tools(map[string]transform.ToolConfig{...})` for
+`ToolTransform` and `ArgTransform` (with `ToolConfig.Fn` and
+`transform.Forward` for `forward()`), `transform.PromptsAsTools()`,
+`transform.ResourcesAsTools()`, `transform.RegexSearch(opts)`, and
+`transform.BM25Search(opts)`. A custom transform implements
+`fastmcp.Transform`, embedding `fastmcp.BaseTransform`; `fastmcp.NewTool`
+builds a tool it serves itself, and `fastmcp.CallTool(ctx, name, args)`
+calls another tool of the same server. Read `docs/transforms.md`.
 
 ## Storage
 

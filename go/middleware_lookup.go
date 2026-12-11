@@ -9,13 +9,15 @@ import (
 )
 
 // LookupTool returns the tool a tools/call for name runs, as the server's
-// own registry and its providers list it, before any middleware changes
-// the list, and false when the server serves no tool by that name. Its
-// _meta holds the tool's tags at fastmcp.tags.
+// own registry, its providers, and its transforms serve it, before any
+// middleware changes the list, and false when the server serves no tool by
+// that name. Its _meta holds the tool's tags at fastmcp.tags. A tool that
+// a transform leaves out of the list but still serves, as a search
+// transform does, is found, because a call reaches it.
 //
 // The lookups work anywhere a request's ctx reaches: middleware hooks,
 // handlers, tools/call interceptors, and custom methods. Outside a request
-// they report false. Each one lists the components again without running
+// they report false. Each one finds the component again without running
 // any middleware, which is Python FastMCP's get_tool, get_resource,
 // get_resource_template, and get_prompt.
 func LookupTool(ctx context.Context, name string) (*mcp.Tool, bool) {
@@ -26,7 +28,15 @@ func LookupTool(ctx context.Context, name string) (*mcp.Tool, bool) {
 	if !ok {
 		return nil, false
 	}
-	return first(list.Tools, func(t *mcp.Tool) bool { return t.Name == name })
+	if tool, found := first(list.Tools, func(t *mcp.Tool) bool { return t.Name == name }); found {
+		return tool, true
+	}
+	// A transform may serve a tool it leaves out of the list, as a search
+	// transform does, so a name the list lacks is asked of the transforms.
+	state, _ := ctx.Value(chainKey{}).(*chainState)
+	session, _ := state.req.GetSession().(*mcp.ServerSession)
+	return state.server.transformedTool(context.WithValue(ctx, listingKey{state: state, method: "tools/list"}, true),
+		session, state.req.GetExtra(), name)
 }
 
 // LookupPrompt returns the prompt a prompts/get for name renders, and

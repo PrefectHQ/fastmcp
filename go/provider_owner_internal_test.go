@@ -94,4 +94,9 @@ func TestEveryProviderThatServesOtherProvidersToolsSaysWhoseTheyAre(t *testing.T
 	if len(wrappers) < 3 {
 		t.Fatalf("found only %q, so the search is broken", wrappers)
 	}
+	// A provider's transforms rename its tools, so ToolProvider has to see
+	// through them as it sees through a rename.
+	if !slices.Contains(wrappers, "transformedProvider") {
+		t.Errorf("found %q, without transformedProvider, so the search is broken", wrappers)
+	}
 }

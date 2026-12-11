@@ -174,16 +174,39 @@ func (m Match) matches(c componentView) bool {
 	return len(m.Tags) == 0 || slices.ContainsFunc(m.Tags, func(tag string) bool { return slices.Contains(c.tags, tag) })
 }
 
-// disabled reports whether the rules that apply to the request in ctx
-// disable the component.
-func (s *Server) disabled(ctx context.Context, c componentView) bool {
+// disabled reports whether the request in ctx may not use item, a
+// component as the server's routing finds it, below its transforms: the
+// version filters refuse its version, or the visibility rules disable it
+// in a form the transforms serve it in (see transformedViews), as Python
+// FastMCP filters enabled components after all transforms. When a rule
+// applies and the transforms fail to show that form, it is disabled.
+func (s *Server) disabled(ctx context.Context, item any) bool {
+	if rules := s.visibilityRules(ctx); len(rules) > 0 {
+		// A component whose transformed form is unknown is disabled.
+		views, known := s.transformedViews(ctx, item)
+		if !known || slices.ContainsFunc(views, func(v componentView) bool { return rulesHide(rules, v) }) {
+			return true
+		}
+	}
+	return !s.versionsAllow(viewOf(item))
+}
+
+// rulesHide reports whether rules, applied in order, leave the component
+// disabled.
+func rulesHide(rules []visibilityRule, c componentView) bool {
 	enabled := true
-	for _, r := range s.visibilityRules(ctx) {
+	for _, r := range rules {
 		if r.match.matches(c) {
 			enabled = r.enabled
 		}
 	}
-	return !enabled || !s.versionsAllow(c)
+	return !enabled
+}
+
+// hiddenAsServed reports whether the visibility rules disable item, a
+// component as the server's transforms serve it.
+func (s *Server) hiddenAsServed(ctx context.Context, item any) bool {
+	return rulesHide(s.visibilityRules(ctx), viewOf(item))
 }
 
 // filtersComponents reports whether any visibility rule or version
@@ -196,7 +219,7 @@ func (s *Server) filtersComponents(ctx context.Context) bool {
 // disabledItem reports whether item, a listed component, is disabled for
 // the request in ctx.
 func disabledItem[T any](ctx context.Context, s *Server, item T) bool {
-	return s.disabled(ctx, viewOf(any(item)))
+	return s.disabled(ctx, any(item))
 }
 
 // sdkTool returns the tool by name in the SDK's registry, which holds the

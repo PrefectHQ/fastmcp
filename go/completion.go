@@ -161,10 +161,11 @@ func (s *Server) complete(ctx context.Context, req *mcp.CompleteRequest, next mc
 	if p.Context != nil {
 		cr.Arguments = p.Context.Arguments
 	}
-	if err := s.checkReference(ctx, req, next); err != nil {
+	registered, err := s.checkReference(ctx, req, next)
+	if err != nil {
 		return nil, err
 	}
-	completion, err := s.candidates(ctx, cr)
+	completion, err := s.candidates(ctx, cr, registered)
 	if err != nil {
 		return nil, s.completionError(err, cr)
 	}
@@ -174,18 +175,23 @@ func (s *Server) complete(ctx context.Context, req *mcp.CompleteRequest, next mc
 // checkReference refuses a reference that names no prompt or template the
 // server serves, with the error the spec asks for, so that a handler cannot
 // be used to probe for components that lists do not show. Python FastMCP
-// answers such a request with an empty list instead.
+// answers such a request with an empty list instead. It returns the name
+// or URI template the component is registered under, below the server's
+// transforms, which serve it under the name the client sees.
 //
 // The components this package registered are known at once. The rest, from
 // providers or added through MCP, are found in the merged list.
-func (s *Server) checkReference(ctx context.Context, req *mcp.CompleteRequest, next mcp.MethodHandler) error {
+func (s *Server) checkReference(ctx context.Context, req *mcp.CompleteRequest, next mcp.MethodHandler) (string, error) {
 	ref := req.Params.Ref
 	kind, name := "prompt", ref.Name
 	if ref.Type == "ref/resource" {
 		kind, name = "resource template", ref.URI
 	}
+	if ts := s.currentTransforms(); len(ts) > 0 {
+		return s.transformedReference(ctx, ts, req, next, kind, name)
+	}
 	if s.hidden(ctx, kind, name) {
-		return unknownComponent(kind, name)
+		return "", unknownComponent(kind, name)
 	}
 	s.mu.Lock()
 	known := s.registered[componentKey{kind, name}]
@@ -193,40 +199,80 @@ func (s *Server) checkReference(ctx context.Context, req *mcp.CompleteRequest, n
 	// A known component may still be disabled, which the merged list
 	// below leaves out.
 	if known && !s.filtersComponents(ctx) {
-		return nil
+		return name, nil
 	}
 	if kind == "prompt" {
-		res, err := promptLister.list(ctx, s, &mcp.ListPromptsRequest{Session: req.Session, Params: &mcp.ListPromptsParams{}}, next)
-		if list, ok := res.(*mcp.ListPromptsResult); err == nil && ok {
-			for _, p := range list.Prompts {
-				if p.Name == name {
-					return nil
-				}
-			}
+		if slices.ContainsFunc(s.completablePrompts(ctx, req, next), func(p *mcp.Prompt) bool { return p.Name == name }) {
+			return name, nil
 		}
-	} else {
-		res, err := templateLister.list(ctx, s, &mcp.ListResourceTemplatesRequest{Session: req.Session, Params: &mcp.ListResourceTemplatesParams{}}, s.advertiseTemplates(next))
-		if list, ok := res.(*mcp.ListResourceTemplatesResult); err == nil && ok {
-			for _, t := range list.ResourceTemplates {
-				if t.URITemplate == name {
-					return nil
-				}
-			}
-		}
+	} else if slices.ContainsFunc(s.completableTemplates(ctx, req, next), func(t *mcp.ResourceTemplate) bool { return t.URITemplate == name }) {
+		return name, nil
 	}
-	return unknownComponent(kind, name)
+	return "", unknownComponent(kind, name)
 }
 
-// candidates asks the argument's completer, or else the server's handler.
-func (s *Server) candidates(ctx context.Context, req *CompletionRequest) (*Completion, error) {
-	s.mu.Lock()
-	var fn CompleteFunc
-	switch req.Ref.Type {
-	case "ref/prompt":
-		fn = s.completers[completerKey{"prompt", req.Ref.Name, req.Argument}]
-	case "ref/resource":
-		fn = s.completers[completerKey{"resource template", req.Ref.URI, req.Argument}]
+// completablePrompts returns the merged list of prompts.
+func (s *Server) completablePrompts(ctx context.Context, req *mcp.CompleteRequest, next mcp.MethodHandler) []*mcp.Prompt {
+	res, _ := promptLister.list(ctx, s, &mcp.ListPromptsRequest{Session: req.Session, Params: &mcp.ListPromptsParams{}}, next)
+	return listedItems(promptLister, res)
+}
+
+// completableTemplates returns the merged list of resource templates.
+func (s *Server) completableTemplates(ctx context.Context, req *mcp.CompleteRequest, next mcp.MethodHandler) []*mcp.ResourceTemplate {
+	res, _ := templateLister.list(ctx, s, &mcp.ListResourceTemplatesRequest{Session: req.Session, Params: &mcp.ListResourceTemplatesParams{}}, s.advertiseTemplates(next))
+	return listedItems(templateLister, res)
+}
+
+// transformedReference checks a reference to name, a prompt or template
+// as ts serve it: they must list it, in a form the visibility rules leave
+// enabled, and the caller must be allowed to see the component it is
+// below them. It returns that component's name or URI template, or name
+// itself for one that ts serve of their own.
+func (s *Server) transformedReference(ctx context.Context, ts []Transform, req *mcp.CompleteRequest, next mcp.MethodHandler, kind, name string) (string, error) {
+	var registered string
+	var listed bool
+	if kind == "prompt" {
+		registered, listed = referenceBelow(ctx, s, ts, s.completablePrompts(ctx, req, next), name,
+			func(p *mcp.Prompt) string { return p.Name }, Transform.ListPrompts)
+	} else {
+		registered, listed = referenceBelow(ctx, s, ts, s.completableTemplates(ctx, req, next), name,
+			func(t *mcp.ResourceTemplate) string { return t.URITemplate }, Transform.ListResourceTemplates)
 	}
+	if !listed || s.hidden(ctx, kind, registered) {
+		return "", unknownComponent(kind, name)
+	}
+	return registered, nil
+}
+
+// referenceBelow returns the address, below ts, of the component in items
+// that ts list as asked, and whether they list asked in a form the
+// visibility rules leave enabled. A component ts serve of their own keeps
+// asked as its address.
+func referenceBelow[T any](ctx context.Context, s *Server, ts []Transform, items []T, asked string,
+	address func(T) string, list func(Transform, context.Context, []T) ([]T, error),
+) (string, bool) {
+	served, err := listSafely(ctx, ts, items, list)
+	if err != nil || !slices.ContainsFunc(served, func(c T) bool { return address(c) == asked && !s.hiddenAsServed(ctx, c) }) {
+		return "", false
+	}
+	for _, c := range items {
+		if views, known := s.transformedViews(ctx, c); known && len(views) == 1 && views[0].address == asked {
+			return address(c), true
+		}
+	}
+	return asked, true
+}
+
+// candidates asks the argument's completer, of the component registered
+// under the name or URI template registered, or else the server's
+// handler, which gets the reference the client sent.
+func (s *Server) candidates(ctx context.Context, req *CompletionRequest, registered string) (*Completion, error) {
+	s.mu.Lock()
+	kind := "prompt"
+	if req.Ref.Type == "ref/resource" {
+		kind = "resource template"
+	}
+	fn := s.completers[completerKey{kind, registered, req.Argument}]
 	handler := s.completion
 	s.mu.Unlock()
 	switch {

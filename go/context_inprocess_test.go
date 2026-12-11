@@ -12,6 +12,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
+	"github.com/prefectlabs/fastmcp-go/client"
+	"github.com/prefectlabs/fastmcp-go/fastmcptest"
 )
 
 // hiddenToolMiddleware leaves every tool named "hidden" out of tools/list.
@@ -223,37 +225,62 @@ func TestReadResourceReturnsTheHandlersError(t *testing.T) {
 	}
 }
 
-func TestReadResourceAndGetPromptThatAskForInputReturnAnError(t *testing.T) {
-	t.Parallel()
-	s := inProcessServer(func(ctx context.Context) (string, error) {
-		_, readErr := fastmcp.ReadResource(ctx, "app://asks")
-		_, promptErr := fastmcp.GetPrompt(ctx, "asks", nil)
-		return fmt.Sprint(readErr, "|", promptErr), nil
-	})
-	fastmcp.AddResource(s, "app://asks", func(ctx context.Context) (string, error) {
+// innerAskingServer returns a server whose tool probe returns what call
+// returns, and a resource, a prompt, and a tool that each ask the client
+// for a name.
+func innerAskingServer(call func(context.Context) (string, error)) *fastmcp.Server {
+	s := inProcessServer(call)
+	ask := func(ctx context.Context) (string, error) {
 		answer, err := fastmcp.ElicitValue[string](ctx, "q", "Name?")
-		return answer.Value, err
-	})
-	fastmcp.AddPrompt(s, "asks", func(ctx context.Context, _ struct{}) (string, error) {
-		answer, err := fastmcp.ElicitValue[string](ctx, "q", "Name?")
-		return answer.Value, err
-	})
-	opts := &mcp.ClientOptions{ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		return &mcp.ElicitResult{Action: "accept"}, nil
-	}}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "0"}, opts).
-		Connect(t.Context(), s.InMemory(), &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})
-	if err != nil {
-		t.Fatal(err)
+		return "hello " + answer.Value, err
 	}
-	t.Cleanup(func() { _ = cs.Close() })
+	fastmcp.AddResource(s, "app://asks", ask)
+	fastmcp.AddPrompt(s, "asks", func(ctx context.Context, _ struct{}) (string, error) { return ask(ctx) })
+	fastmcp.AddTool(s, "asks", func(ctx context.Context, _ struct{}) (string, error) { return ask(ctx) })
+	return s
+}
 
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "probe"})
+func TestInProcessCallsPassInputRequestsOnToTheClient(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(context.Context) (string, error){
+		"a resource": func(ctx context.Context) (string, error) {
+			res, err := fastmcp.ReadResource(ctx, "app://asks")
+			if err != nil {
+				return "", err
+			}
+			return res.Contents[0].Text, nil
+		},
+		"a prompt": func(ctx context.Context) (string, error) {
+			res, err := fastmcp.GetPrompt(ctx, "asks", nil)
+			if err != nil {
+				return "", err
+			}
+			text, _ := res.Messages[0].Content.(*mcp.TextContent)
+			return text.Text, nil
+		},
+		"a tool": func(ctx context.Context) (string, error) {
+			res, err := fastmcp.CallTool(ctx, "asks", nil)
+			if err != nil {
+				return "", err
+			}
+			text, _ := res.Content[0].(*mcp.TextContent)
+			return text.Text, nil
+		},
+	}
+	for name, call := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			answer := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+				return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"value": "Ada"}}, nil
+			}
+			c := fastmcptest.Connect(t, innerAskingServer(call), client.WithElicitationHandler(answer))
 
-	want := `fastmcp: resources/read "app://asks" asks the client for input, which an in-process call cannot answer|` +
-		`fastmcp: prompts/get "asks" asks the client for input, which an in-process call cannot answer`
-	if got := textOf(t, res); err != nil || got != want {
-		t.Fatalf("got %q, %v", got, err)
+			got, err := client.CallToolAs[string](t.Context(), c, "probe", nil)
+
+			if err != nil || got != "hello Ada" {
+				t.Fatalf("got %q, %v", got, err)
+			}
+		})
 	}
 }
 

@@ -52,7 +52,7 @@ func (s *Server) screenParamHeaders(r *http.Request, body []byte) *http.Request 
 	check := &mcp.CallToolRequest{Extra: extra, Params: &mcp.CallToolParamsRaw{Name: name, Arguments: params["arguments"]}}
 	// A tool in the SDK's registry has no auth checks of its own, which
 	// only the server's own tools have, and those bind no headers there.
-	if !found || checkParamHeaders(check, tool) == nil || (!disabledItem(ctx, s, tool) && !s.middlewareDenies(ctx, tool)) {
+	if !found || checkParamHeaders(check, tool) == nil || s.callableAs(ctx, extra, name, tool) {
 		return r
 	}
 	params["name"], _ = json.Marshal(listChangedSentinel)
@@ -64,6 +64,18 @@ func (s *Server) screenParamHeaders(r *http.Request, body []byte) *http.Request 
 	screened.Header.Set("Content-Length", strconv.Itoa(len(renamed)))
 	screened.Header.Set(nameHeader, listChangedSentinel)
 	return screened
+}
+
+// callableAs reports whether the caller in ctx may call tool, the SDK's
+// tool by name, by that name: the server's transforms serve a tool by the
+// name, which the visibility rules leave enabled and an [AuthMiddleware]
+// does not deny, as the transforms serve it.
+func (s *Server) callableAs(ctx context.Context, extra *mcp.RequestExtra, name string, tool *mcp.Tool) bool {
+	if len(s.currentTransforms()) > 0 {
+		served, found := s.transformedTool(ctx, s.sessionOr(nil), extra, name)
+		return found && !s.middlewareDenies(ctx, served)
+	}
+	return !disabledItem(ctx, s, tool) && !s.middlewareDenies(ctx, tool)
 }
 
 // middlewareDenies reports whether an [AuthMiddleware] in the server's

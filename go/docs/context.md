@@ -301,9 +301,11 @@ func renderedGreeting(ctx context.Context) (string, error) {
 
 An unknown URI or prompt returns an error that wraps `fastmcp.ErrNotFound`.
 A component's own failure comes back as the error it returned, unmasked,
-because the caller is the server and not a client. A resource or prompt
-that asks the client for input returns an error, because the call has no
-client to ask.
+because the caller is the server and not a client. A resource, prompt,
+or tool that asks the client for input returns a `fastmcp.NeedInput`
+error: a handler that returns it passes the requests on to its client,
+and the retry sends the client's answers back to the component, as
+Python FastMCP passes `input_required` through.
 
 `ListTools`, `ListResources`, `ListResourceTemplates`, and `ListPrompts`
 return the whole list a client would see, with no paging, after every

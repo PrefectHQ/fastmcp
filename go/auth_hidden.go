@@ -68,6 +68,30 @@ func (s *Server) hidden(ctx context.Context, kind, key string) bool {
 	return ok && registered && entry.denies(ctx)
 }
 
+// ownChecks returns the checks of the server's own component at kind and
+// key, while it is registered.
+func (s *Server) ownChecks(kind, key string) []AuthCheck {
+	k := componentKey{kind, key}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.registered[k] {
+		return nil
+	}
+	return s.componentAuth[k].checks
+}
+
+// hasChecks reports whether any component of kind has checks of its own.
+func (s *Server) hasChecks(kind string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.componentAuth {
+		if k.kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
 // denies reports whether the checks deny the request in ctx. Over stdio
 // every check passes.
 func (a componentAuth) denies(ctx context.Context) bool {

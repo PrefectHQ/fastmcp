@@ -95,20 +95,18 @@ func (s *Server) addMiddleware(wrap dispatchWrapper) {
 // route sends one request to where it is handled.
 func (s *Server) route(ctx context.Context, method string, req mcp.Request, next mcp.MethodHandler) (mcp.Result, error) {
 	switch r := req.(type) {
-	case *mcp.ListToolsRequest:
-		return toolLister.list(ctx, s, r, s.listBoundTools(next))
-	case *mcp.ListResourcesRequest:
-		return resourceLister.list(ctx, s, r, next)
-	case *mcp.ListResourceTemplatesRequest:
-		return templateLister.list(ctx, s, r, s.advertiseTemplates(next))
-	case *mcp.ListPromptsRequest:
-		return promptLister.list(ctx, s, r, next)
+	case *mcp.ListToolsRequest, *mcp.ListResourcesRequest, *mcp.ListResourceTemplatesRequest, *mcp.ListPromptsRequest:
+		return s.listTransformed(ctx, req, next)
 	case *mcp.CallToolRequest:
 		return s.interceptToolCall(s.callTool(next))(ctx, r)
 	case *mcp.ReadResourceRequest:
-		return s.readResource(ctx, r, next)
+		return s.readTransformed(ctx, r, next, func(ctx context.Context, r *mcp.ReadResourceRequest) (mcp.Result, error) {
+			return s.readResource(ctx, r, next)
+		})
 	case *mcp.GetPromptRequest:
-		return s.getPrompt(ctx, r, next)
+		return s.getTransformed(ctx, r, next, func(ctx context.Context, r *mcp.GetPromptRequest) (mcp.Result, error) {
+			return s.getPrompt(ctx, r, next)
+		})
 	case *mcp.CompleteRequest:
 		return s.complete(ctx, r, next)
 	case *mcp.SubscriptionsListenRequest:
@@ -117,7 +115,8 @@ func (s *Server) route(ctx context.Context, method string, req mcp.Request, next
 	return next(ctx, method, req)
 }
 
-// callTool returns the end of the tools/call chain. The SDK's registry
+// callTool returns the end of the tools/call chain: the server's
+// transforms (callTransformed), and below them its own tools. The SDK's registry
 // comes first: it holds the server's own tools and any added directly
 // through [Server.MCP], and the tools list puts them first too. A name the
 // SDK does not know goes to the first provider that serves it, and a name
@@ -162,8 +161,9 @@ func (s *Server) callTool(next mcp.MethodHandler) ToolCallHandler {
 		}
 		return nil, err
 	}
+	transformed := s.callTransformed(call)
 	return func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error) {
-		res, err := call(ctx, req)
+		res, err := transformed(ctx, req)
 		if r, ok := requestFrom(ctx); ok && err != nil {
 			if _, detached := r.src.(detachedSource); detached {
 				return s.chainError(req, err)

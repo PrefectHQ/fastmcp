@@ -62,6 +62,22 @@ call would check, as Python FastMCP does: a tool that does not exist, a
 tool the caller may not see, and arguments that do not match the tool's
 input schema get the call's own error at once, with no task.
 
+A mode follows its tool through the server's [transforms](transforms.md):
+`tasks.Tool("report", tasks.Required)` applies to the tool a transform
+renames to `rep`, in the tools list and on a call, as Python FastMCP's
+task setting stays on a transformed tool. A mode given under the name the
+transform serves applies first. This differs from Python FastMCP, where
+the setting belongs to the tool: when a transform renames `a` to `b` and
+so shadows a tool `b`, `tasks.Tool("b", tasks.Required)` applies to the
+`b` the server now serves, whose handler is `a`'s.
+
+Only the client's own call becomes a task. A call that a handler makes
+with `fastmcp.CallTool`, such as a search transform's `call_tool`,
+returns its result to that handler, so it runs at once whatever the
+client declared, and a `tasks.Required` tool refuses it with a tool
+error, as in Python FastMCP. `fastmcp.CalledInProcess(ctx)` reports
+whether a call is one that a handler made.
+
 ## Input
 
 A task's tool asks for input the way any tool does, with

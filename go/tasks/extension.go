@@ -128,18 +128,21 @@ type calledKey struct{}
 // do not match the tool's input schema, pass on to the call, which
 // answers with its own error at once, as Python FastMCP does.
 //
-// Only the client's own call becomes a task. On a mounted server (see
-// [fastmcp.Mounted]), a call that the parent's tasks extension offers is
-// the client's; any other call is not, so it runs at once, and a Required
-// tool refuses it, as in Python FastMCP.
+// Only the client's own call becomes a task. A call that a handler makes
+// with [fastmcp.CallTool] (see [fastmcp.CalledInProcess]) is not the
+// client's, and neither is a call that reaches a mounted server (see
+// [fastmcp.Mounted]) unless the parent's tasks extension offers it. Such a
+// call runs at once, and a Required tool refuses it, as in Python FastMCP.
 func (e *Extension) InterceptToolCall(ctx context.Context, req *mcp.CallToolRequest, next fastmcp.ToolCallHandler) (mcp.Result, error) {
-	if ctx.Value(legKey{}) != nil {
+	inProcess := fastmcp.CalledInProcess(ctx)
+	if !inProcess && ctx.Value(legKey{}) != nil {
 		return next(ctx, req)
 	}
 	name := req.Params.Name
-	tc, configured := e.cfg.tools[name]
+	s, _ := fastmcp.ServerFrom(ctx)
+	tc, configured := e.toolConfig(ctx, s, name)
 	owner, offered := ctx.Value(offerKey{}).(*Extension)
-	if !offered && fastmcp.Mounted(ctx) {
+	if inProcess || !offered && fastmcp.Mounted(ctx) {
 		if !configured || tc.mode != Required {
 			return next(ctx, req)
 		}
