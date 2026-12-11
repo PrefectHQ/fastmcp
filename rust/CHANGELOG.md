@@ -50,6 +50,18 @@ the `client-auth` feature.
   in `fastmcp::transport::card` follow the extension's `schema.ts`, and
   `ServerCard::validate` checks its `schema.json`; [docs/server-cards.md](docs/server-cards.md)
   documents the JSON shape.
+- Argument completion: `Prompt::complete(argument, completer)` and
+  `Resource::complete(variable, completer)` complete one prompt argument or
+  template variable, and `FastMCP::completion(completer)` answers the
+  requests that none of them does, as Python FastMCP's `@mcp.completion`
+  does.  A completer gets the request's `Context` and a `CompletionRequest`
+  with the reference, the argument, the value typed so far, and the values
+  already chosen, and returns a `Vec` of strings or a `Completion` with
+  `total` and `has_more`.  A response holds at most 100 values.  The server
+  declares the `completions` capability once something completes and
+  keeps declaring it, and a reference that names no prompt or template is invalid params,
+  without running a completer.  `Prompt::argument_title` sets an argument's
+  `title`.  The `completion-complete` conformance scenario passes.
 - Client notifications over HTTP run through the middleware's `on_message`
   and `on_notification`, as Python runs them, before rmcp answers 202.
 - `FASTMCP_MASK_ERROR_DETAILS` sets the initial `mask_error_details` of a

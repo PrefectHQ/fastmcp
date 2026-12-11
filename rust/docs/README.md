@@ -12,6 +12,7 @@ Servers:
 - [Tools](tools.md)
 - [Resources](resources.md)
 - [Prompts](prompts.md)
+- [Completion](completion.md)
 - [Skills](skills.md)
 - [Context](context.md)
 - [Elicitation](elicitation.md)

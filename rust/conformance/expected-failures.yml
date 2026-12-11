@@ -15,9 +15,6 @@
 # listed.
 
 server:
-  # 0.1.0 has no completion API, so the server answers completion/complete
-  # with method not found.
-  - completion-complete
   # The scenario warns that a SKILL.md resource's name SHOULD be the
   # frontmatter name.  fastmcp-rs names every skill file `{skill}/{path}`,
   # as Python FastMCP does, so the ports list the same names; changing

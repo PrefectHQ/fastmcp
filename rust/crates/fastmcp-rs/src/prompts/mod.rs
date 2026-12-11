@@ -23,6 +23,7 @@ pub use self::{
 };
 use crate::{
     Context, FastMCP, ServerHandle,
+    completion::Completers,
     elicitation::{begin_round, end_round},
     middleware::RequestError,
     protocol,
@@ -70,6 +71,8 @@ pub struct Prompt {
     definition: protocol::Prompt,
     handler: Handler,
     state: Vec<StateRequirement>,
+    completers: Completers,
+    titles: Vec<(String, String)>,
 }
 
 impl Prompt {
@@ -94,6 +97,8 @@ impl Prompt {
             definition: protocol::Prompt::new(name, None::<String>, None),
             handler,
             state: Vec::new(),
+            completers: Completers::default(),
+            titles: Vec::new(),
         }
     }
 

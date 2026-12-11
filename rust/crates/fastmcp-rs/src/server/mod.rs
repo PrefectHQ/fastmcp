@@ -34,7 +34,12 @@ pub use self::{
     lifespan::Running,
     state::State,
 };
-use crate::{Error, protocol, tools::Tool};
+use crate::{
+    Context, Error,
+    completion::{self, CompletionRequest, Fallback, IntoCompletion},
+    protocol,
+    tools::Tool,
+};
 
 /// How long a sealed `requestState` stays valid unless the server says
 /// otherwise.
@@ -131,6 +136,8 @@ impl FastMCP {
                 resources: crate::resources::Registry::default(),
                 prompts: crate::prompts::Registry::default(),
                 skills: crate::skills::Registry::default(),
+                completion: Fallback::default(),
+                completion_declared: false,
                 state: StateMap::default(),
                 options: Options {
                     mask_error_details: *mask.as_ref().unwrap_or(&false),
@@ -182,6 +189,25 @@ impl FastMCP {
             tracing::error!(%error, "{REFUSED_ERROR}");
         }
         self
+    }
+
+    /// Sets the completer that answers every `completion/complete` request
+    /// that no component's completer answers, as Python `FastMCP`'s
+    /// `@mcp.completion` does, and makes the server declare the
+    /// `completions` capability, which it keeps declaring.  It receives the prompt or template the
+    /// request names in [`CompletionRequest::reference`], as the client sent
+    /// it, and runs only for one the server has.  A second call replaces the first.
+    ///
+    /// [`CompletionRequest::reference`]: crate::completion::CompletionRequest::reference
+    #[must_use]
+    pub fn completion<F, Fut, R>(self, completer: F) -> Self
+    where
+        F: Fn(Context, CompletionRequest) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoCompletion,
+    {
+        let fallback = Fallback::new(completion::completer(completer));
+        self.configure(|c| c.completion = fallback)
     }
 
     /// Text that tells a client how to use this server.

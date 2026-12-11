@@ -19,6 +19,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use fastmcp::{
     Context, Error, FastMCP, Json,
+    completion::CompletionRequest,
     elicitation::{Elicitation, InputRequired},
     prompt, prompts,
     prompts::{Arguments, Message, Prompt, PromptError, PromptResult},
@@ -521,11 +522,19 @@ fn server() -> Result<FastMCP, Error> {
         .resources(resources![static_text, static_binary, template_data])
         .prompts(prompts![
             test_simple_prompt,
-            test_prompt_with_arguments,
             test_prompt_with_image,
             test_input_required_result_prompt,
         ])
         .prompt(test_prompt_with_embedded_resource())
+        .prompt(prompts::of::<test_prompt_with_arguments>().complete(
+            "arg1",
+            |_: Context, request: CompletionRequest| async move {
+                vec![
+                    format!("{}-one", request.value),
+                    format!("{}-two", request.value),
+                ]
+            },
+        ))
         .skill(code_review_skill()?)
         .skill_source(nested_skill_provider()))
 }

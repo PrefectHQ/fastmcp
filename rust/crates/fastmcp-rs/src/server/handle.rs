@@ -35,6 +35,12 @@ pub(crate) struct Components {
     pub(crate) resources: crate::resources::Registry,
     pub(crate) prompts: crate::prompts::Registry,
     pub(crate) skills: crate::skills::Registry,
+    /// The completer from [`FastMCP::completion`](crate::FastMCP::completion).
+    pub(crate) completion: crate::completion::Fallback,
+    /// Whether the server has declared the `completions` capability, which
+    /// it does once anything can complete and keeps declaring, so that a
+    /// client that read it is not later answered with method-not-found.
+    pub(crate) completion_declared: bool,
     pub(crate) state: StateMap,
     pub(crate) options: Options,
     pub(crate) extensions: Extensions,
@@ -47,6 +53,19 @@ pub(crate) struct Components {
 }
 
 impl Components {
+    /// Whether the server declares `completions`, and so answers
+    /// `completion/complete`.
+    pub(crate) fn completes(&self) -> bool {
+        self.completion_declared
+    }
+
+    /// Records that a component or the server completes an argument, which
+    /// makes the server declare `completions` from now on.
+    fn note_completion(&mut self) {
+        self.completion_declared |=
+            self.completion.is_set() || self.prompts.completes() || self.resources.completes();
+    }
+
     /// The first component that needs a `State<T>` the server does not
     /// have.
     pub(crate) fn missing_state(&self) -> Result<(), Error> {
@@ -248,7 +267,9 @@ impl ServerHandle {
         let result = {
             let mut components = self.write();
             components.generation += 1;
-            change(&mut components)
+            let result = change(&mut components);
+            components.note_completion();
+            result
         };
         self.shared.changes.publish(changed);
         result
@@ -264,6 +285,7 @@ impl ServerHandle {
         let changed = {
             let mut components = self.write();
             let changed = change(&mut components);
+            components.note_completion();
             components.generation += u64::from(changed.is_some());
             changed
         };

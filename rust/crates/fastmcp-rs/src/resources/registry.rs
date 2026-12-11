@@ -15,6 +15,7 @@ pub(crate) struct Registry {
 
 impl Registry {
     pub(crate) fn add(&mut self, resource: Resource) {
+        resource.warn_undeclared_completers();
         if let Some(index) = self.resources.iter().position(|r| r.uri == resource.uri) {
             tracing::warn!(
                 uri = resource.uri,
@@ -61,6 +62,20 @@ impl Registry {
         let mut templates = self.resources.iter().filter(|r| r.template.is_some());
         let template = templates.find(|r| r.params(uri).is_some());
         template.map(Resource::template_definition)
+    }
+
+    /// The template a completion request names: the one registered with
+    /// this URI template, else the first that serves this URI, in
+    /// registration order.
+    pub(crate) fn find_template(&self, uri: &str) -> Option<&Resource> {
+        let mut templates = self.resources.iter().filter(|r| r.template.is_some());
+        let named = templates.clone().find(|r| r.uri == uri);
+        named.or_else(|| templates.find(|r| r.params(uri).is_some()))
+    }
+
+    /// Whether any template completes a variable.
+    pub(crate) fn completes(&self) -> bool {
+        self.resources.iter().any(Resource::completes)
     }
 
     pub(crate) fn required_state(&self) -> Vec<StateRequirement> {

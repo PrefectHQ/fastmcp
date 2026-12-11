@@ -8,8 +8,15 @@ use std::{fmt::Display, str::FromStr};
 
 use regex::Regex;
 
-use super::uri_template::{self, Part};
-use crate::{ProtocolError, resources::ResourceError};
+use super::{
+    Resource,
+    uri_template::{self, Part},
+};
+use crate::{
+    Context, ProtocolError,
+    completion::{self, Completer, CompletionRequest, IntoCompletion},
+    resources::ResourceError,
+};
 
 /// A URI template that [`Resource::new`](crate::resources::Resource::new)
 /// cannot use.
@@ -94,6 +101,60 @@ impl Template {
         uri_template::variables(&self.parts)
             .into_iter()
             .any(|variable| same_name(variable, name))
+    }
+}
+
+impl Template {
+    /// The names of the template's variables, in order.
+    fn variables(&self) -> Vec<&str> {
+        uri_template::variables(&self.parts)
+    }
+}
+
+impl Resource {
+    /// Completes the template variable named `variable`: while a user
+    /// types its value, a client asks for candidates with
+    /// `completion/complete`, and `completer` answers with the ones that
+    /// match the [`value`](CompletionRequest::value) so far.  It may use
+    /// the other variables the user has already chosen, in
+    /// [`arguments`](CompletionRequest::arguments).
+    ///
+    /// The completer returns a list of strings or a
+    /// [`Completion`](crate::completion::Completion), and a response holds
+    /// at most 100 values.  Registering a resource that completes a
+    /// variable its URI does not have, including any fixed resource, logs
+    /// a warning.
+    #[must_use]
+    pub fn complete<F, Fut, R>(mut self, variable: impl Into<String>, completer: F) -> Resource
+    where
+        F: Fn(Context, CompletionRequest) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoCompletion,
+    {
+        self.completers
+            .insert(variable.into(), completion::completer(completer));
+        self
+    }
+
+    pub(crate) fn completer(&self, variable: &str) -> Option<Completer> {
+        self.completers.get(variable)
+    }
+
+    pub(super) fn completes(&self) -> bool {
+        !self.completers.is_empty()
+    }
+
+    /// Warns about each variable that has a completer but that the URI
+    /// does not have, which no client can ask about.
+    pub(super) fn warn_undeclared_completers(&self) {
+        let declared = self.template.as_ref().map(Template::variables);
+        for variable in self.completers.undeclared(&declared.unwrap_or_default()) {
+            tracing::warn!(
+                uri = self.uri,
+                variable,
+                "the resource completes a variable its URI does not have"
+            );
+        }
     }
 }
 

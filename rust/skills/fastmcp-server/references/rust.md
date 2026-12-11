@@ -307,6 +307,18 @@ flow. `client.peer()` returns rmcp's `Peer` for anything else, and
 `ClientBuilder::extension` declares a `ClientExtension`. Read
 `docs/client.md`.
 
+## Completion
+
+`Prompt::complete(argument, completer)` and
+`Resource::complete(variable, completer)` suggest values while a user types,
+and `FastMCP::completion(completer)` answers for everything else, as
+Python's `@mcp.completion` does. A completer is an async function of
+`(Context, CompletionRequest)` that returns a `Vec` of strings or a
+`Completion`, filtered by `request.value`, with at most 100 values. The
+server declares the `completions` capability once something completes, and
+a reference that names no prompt or template is invalid
+params. Read `docs/completion.md`.
+
 ## Skills
 
 Build a skill with `Skill::new(name, description, instructions)` and

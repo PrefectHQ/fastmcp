@@ -6,8 +6,13 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::PromptError;
-use crate::{Json, protocol::JsonObject, tools::schema::schema_for};
+use super::{Prompt, PromptError};
+use crate::{
+    Context, Json,
+    completion::{self, Completer, CompletionRequest, IntoCompletion},
+    protocol::JsonObject,
+    tools::schema::schema_for,
+};
 
 /// A type a prompt parameter can have.
 ///
@@ -55,6 +60,84 @@ impl Arguments {
     /// missing and required, or cannot be read as `T`.
     pub fn get<T: PromptArgument>(&self, name: &str) -> Result<T, PromptError> {
         T::from_argument(self.0.get(name)).map_err(|reason| PromptError::argument(name, &reason))
+    }
+}
+
+impl Prompt {
+    /// Completes the argument named `argument`: while a user types its
+    /// value, a client asks for candidates with `completion/complete`, and
+    /// `completer` answers with the ones that match the
+    /// [`value`](CompletionRequest::value) so far.  It may use the other
+    /// arguments the user has already chosen, in
+    /// [`arguments`](CompletionRequest::arguments).
+    ///
+    /// The completer returns a list of strings or a
+    /// [`Completion`](crate::completion::Completion), and a response holds
+    /// at most 100 values.  Registering a prompt that completes an
+    /// argument it does not declare logs a warning.
+    #[must_use]
+    pub fn complete<F, Fut, R>(mut self, argument: impl Into<String>, completer: F) -> Prompt
+    where
+        F: Fn(Context, CompletionRequest) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = R> + Send + 'static,
+        R: IntoCompletion,
+    {
+        self.completers
+            .insert(argument.into(), completion::completer(completer));
+        self
+    }
+
+    /// A human-readable title for the argument named `argument`, which
+    /// [`Prompt::argument`] declares, before or after this call.  Registering
+    /// a prompt that titles an argument it does not declare logs a warning.
+    #[must_use]
+    pub fn argument_title(
+        mut self,
+        argument: impl Into<String>,
+        title: impl Into<String>,
+    ) -> Prompt {
+        self.titles.push((argument.into(), title.into()));
+        self
+    }
+
+    /// The prompt with its argument titles set on the arguments it
+    /// declares, and a warning for each title of an argument it does not.
+    pub(super) fn titled(mut self) -> Prompt {
+        for (argument, title) in std::mem::take(&mut self.titles) {
+            let mut declared = self.definition.arguments.iter_mut().flatten();
+            if let Some(found) = declared.find(|declared| declared.name == argument) {
+                found.title = Some(title);
+            } else {
+                tracing::warn!(
+                    prompt = self.name(),
+                    argument,
+                    "the prompt has no such argument to title"
+                );
+            }
+        }
+        self
+    }
+
+    pub(crate) fn completer(&self, argument: &str) -> Option<Completer> {
+        self.completers.get(argument)
+    }
+
+    pub(super) fn completes(&self) -> bool {
+        !self.completers.is_empty()
+    }
+
+    /// Warns about each argument that has a completer but that the prompt
+    /// does not declare, which no client can ask about.
+    pub(super) fn warn_undeclared_completers(&self) {
+        let arguments = self.definition.arguments.iter().flatten();
+        let declared: Vec<&str> = arguments.map(|argument| argument.name.as_str()).collect();
+        for argument in self.completers.undeclared(&declared) {
+            tracing::warn!(
+                prompt = self.name(),
+                argument,
+                "the prompt completes an argument it does not declare"
+            );
+        }
     }
 }
 
