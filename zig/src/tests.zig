@@ -73,6 +73,8 @@ const Notes = struct {
 const NotesServer = fastmzp.Server(Notes, .{
     .name = "notes",
     .version = "0.1.0",
+    .website_url = "https://example.test/notes",
+    .icons = &[_]mcp.schema.Icon{.{ .src = "https://example.test/notes.png", .mimeType = "image/png" }},
     .instructions = "Keeps notes.",
     .tools = .{
         .add = .{ .description = "Add two integers.", .annotations = .{ .readOnlyHint = true } },
@@ -135,6 +137,17 @@ test "tools list carries derived schemas" {
     try testing.expect(greet.get("outputSchema") == null);
     const name = greet.get("inputSchema").?.object.get("properties").?.object.get("name").?.object;
     try testing.expectEqualStrings("who to greet", name.get("description").?.string);
+}
+
+test "server metadata rides on serverInfo" {
+    var f: Fixture = undefined;
+    try f.start();
+    defer f.stop();
+    const a = f.arena.allocator();
+    const discovered = (try f.harness.client.connect(a)).result;
+    const info = discovered.get("_meta").?.object.get("io.modelcontextprotocol/serverInfo").?.object;
+    try testing.expectEqualStrings("https://example.test/notes", info.get("websiteUrl").?.string);
+    try testing.expectEqualStrings("https://example.test/notes.png", info.get("icons").?.array.items[0].object.get("src").?.string);
 }
 
 test "calling tools" {
