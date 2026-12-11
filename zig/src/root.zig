@@ -324,7 +324,7 @@ pub const RunOptions = struct {
 ///   object), `schema.Json` or `void`. Bad params are `-32602`; `ctx.fail`
 ///   and other errors are JSON-RPC errors, as for resources. `.{}` only
 ///   advertises.
-/// - `.cache_ttl_ms`, `.cache_scope`: caching hints on the lists, which
+/// - `.cache_ttl_ms`, `.cache_scope`: caching hints on discover and the lists, which
 ///   never change at run time (default: `0`, `.private`, as python FastMCP:
 ///   a list may depend on who asks, so a shared cache is opt-in).
 pub fn Server(comptime App: type, comptime spec: anytype) type {
@@ -491,6 +491,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             return .{
                 .info = info,
                 .instructions = if (@hasField(Spec, "instructions")) spec.instructions else null,
+                .discover_ttl_ms = cache_ttl_ms,
+                .discover_cache_scope = cache_scope,
             };
         }
 
