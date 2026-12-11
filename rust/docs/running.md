@@ -235,7 +235,7 @@ The identifier is `{vendor-prefix}/{extension-name}`. An extension cannot
 serve a method that fastmcp answers itself, such as `tools/call`, or one
 that another extension serves, and two extensions cannot share an
 identifier; the server refuses to start with `Error::InvalidExtension`.
-The first `skill` registers the server's own skills extension, so an
+The first `skill` or `skill_source` registers the server's own skills extension, so an
 application extension with the skills identifier fails the same way. A
 request method rmcp parses itself, such as `tasks/get`, `skills/list`, or
 `resources/directory/read`, reaches the extension that names it. The

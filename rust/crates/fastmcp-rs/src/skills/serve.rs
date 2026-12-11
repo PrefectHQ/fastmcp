@@ -1,17 +1,25 @@
-//! Serving skills over `skills/list`, `skills/get`, and `skill://` resources.
+//! Serving skills over `skills/list`, `skills/get`,
+//! `resources/directory/read`, and `skill://` resources.
 //!
-//! The skills extension advertises the capability and serves the two
-//! methods.  The files are resources, which the resources module serves.
+//! The skills extension advertises the capability and serves the three
+//! methods.  The files are resources, which the resources module serves
+//! from the same [`Catalog`].
 
 use std::sync::Arc;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use rmcp::model::ReadResourceDirectoryRequestParams;
 
-use super::{Skill, wire};
+use super::{
+    Skill,
+    catalog::{Catalog, Reported},
+    source::{SkillSource, Source},
+};
 use crate::{
     Context, FastMCP, ProtocolError,
     extension::{Method, ServerExtension},
-    protocol::{self, GetSkillRequestParams, PaginatedRequestParams, SKILLS_EXTENSION_ID},
+    protocol::{
+        self, GetSkillRequestParams, JsonObject, PaginatedRequestParams, SKILLS_EXTENSION_ID,
+    },
     server::{
         changes::Changed,
         pagination::{hinted, hints, page, paged},
@@ -20,22 +28,14 @@ use crate::{
 
 impl FastMCP {
     /// Serves a skill at `skill://<name>/`.  A skill with the same name
-    /// replaces the earlier one, files and all.  The first skill registers
-    /// the skills extension, so serving fails with
+    /// replaces the earlier one, files and all.  The first skill or
+    /// [source](Self::skill_source) registers the skills extension, so
+    /// serving fails with
     /// [`Error::InvalidExtension`](crate::Error::InvalidExtension) when
     /// another extension has its identifier.
     #[must_use]
     pub fn skill(self, skill: Skill) -> Self {
-        let handle = self.handle();
-        let first = handle.update(Changed::RESOURCES, |components| {
-            let first = components.skills.is_empty();
-            components.skills.add(skill);
-            first
-        });
-        if first {
-            self.add_extension(Arc::new(SkillsExtension), false);
-        }
-        self
+        self.add_skill_component(|skills| skills.add(skill))
     }
 
     /// Serves skills.
@@ -43,10 +43,39 @@ impl FastMCP {
     pub fn skills(self, skills: impl IntoIterator<Item = Skill>) -> Self {
         skills.into_iter().fold(self, Self::skill)
     }
+
+    /// Serves the skills of a [`SkillSource`], such as a
+    /// [`SkillsDirectoryProvider`](super::SkillsDirectoryProvider) or a
+    /// [`SkillCatalogProvider`](super::SkillCatalogProvider), as
+    /// [`skill`](Self::skill) serves one.  Each skill is served at the path
+    /// its source keys it by.
+    ///
+    /// The server's own skills come first, then each source's in the order
+    /// added.  The first skill at a path wins, as a whole: the files only
+    /// a later source has at that path are not listed, not in a directory,
+    /// and not readable.
+    #[must_use]
+    pub fn skill_source(self, source: impl SkillSource) -> Self {
+        let source = Source(Arc::new(source));
+        self.add_skill_component(|skills| skills.add_source(source))
+    }
+
+    fn add_skill_component(self, add: impl FnOnce(&mut Registry)) -> Self {
+        let handle = self.handle();
+        let first = handle.update(Changed::RESOURCES, |components| {
+            let first = components.skills.is_empty();
+            add(&mut components.skills);
+            first
+        });
+        if first {
+            self.add_extension(Arc::new(SkillsExtension), false);
+        }
+        self
+    }
 }
 
-/// The skills extension (SEP-2640): `skills/list` and `skills/get` over the
-/// server's skills.
+/// The skills extension (SEP-2640): `skills/list`, `skills/get`, and
+/// `resources/directory/read` over the server's skills.
 struct SkillsExtension;
 
 impl ServerExtension for SkillsExtension {
@@ -54,10 +83,17 @@ impl ServerExtension for SkillsExtension {
         SKILLS_EXTENSION_ID
     }
 
+    /// The extension serves `resources/directory/read` for every directory
+    /// in the skill namespace.
+    fn settings(&self) -> JsonObject {
+        JsonObject::from_iter([("directoryRead".to_owned(), true.into())])
+    }
+
     fn methods(&self) -> Vec<Method> {
         vec![
             Method::new("skills/list", list),
             Method::new("skills/get", get),
+            Method::new("resources/directory/read", read_directory),
         ]
     }
 }
@@ -67,12 +103,17 @@ async fn list(
     ctx: Context,
     request: Option<PaginatedRequestParams>,
 ) -> Result<protocol::ListSkillsResult, ProtocolError> {
+    let catalog = request_catalog(&ctx).await;
     let components = ctx.server().read();
     let cursor = request.as_ref().and_then(|r| r.cursor.as_deref());
-    let skills = components.skills.list();
     paged!(
         protocol::ListSkillsResult,
-        page(skills, |skill| &skill.uri, cursor, &components.options)
+        page(
+            catalog.entries(),
+            |skill| &skill.uri,
+            cursor,
+            &components.options
+        )
     )
 }
 
@@ -81,17 +122,50 @@ async fn get(
     ctx: Context,
     request: GetSkillRequestParams,
 ) -> Result<protocol::GetSkillResult, ProtocolError> {
-    let components = ctx.server().read();
-    let result = components.skills.get(&request.uri);
-    hinted!(result, hints(&components.options))
+    let catalog = request_catalog(&ctx).await;
+    let entry = catalog.entry(&request.uri).ok_or_else(|| {
+        catalog.failure(&ctx).unwrap_or_else(|| {
+            ProtocolError::invalid_params(format!("unknown skill: {}", request.uri))
+        })
+    });
+    let hints = hints(&ctx.server().read().options);
+    hinted!(entry.map(protocol::GetSkillResult::new), hints)
 }
 
-/// The skills a server serves, in registration order.
-/// A replacement takes the place of the one it replaces, as a key of a
-/// Python dict does.
+/// One page of the direct children of a directory in the skill namespace,
+/// in URI order.
+async fn read_directory(
+    ctx: Context,
+    request: ReadResourceDirectoryRequestParams,
+) -> Result<protocol::ListResourcesResult, ProtocolError> {
+    let catalog = request_catalog(&ctx).await;
+    let children = catalog.read_directory(&request.uri, &ctx)?;
+    let components = ctx.server().read();
+    paged!(
+        protocol::ListResourcesResult,
+        page(
+            children,
+            |resource| &resource.uri,
+            request.cursor.as_deref(),
+            &components.options
+        )
+    )
+}
+
+/// The skills this request sees.  The registry's lock is not held while the
+/// sources load.
+pub(crate) async fn request_catalog(ctx: &Context) -> Catalog {
+    let snapshot = ctx.server().read().skills.clone();
+    Catalog::build(&snapshot.skills, &snapshot.sources, ctx, &snapshot.reported).await
+}
+
+/// The skills a server serves.  A skill replaces an earlier one of the
+/// same name, taking its place, as a key of a Python dict does.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Registry {
     skills: Vec<Skill>,
+    sources: Vec<Source>,
+    reported: Arc<Reported>,
 }
 
 impl Registry {
@@ -104,110 +178,20 @@ impl Registry {
         self.skills.push(skill);
     }
 
+    pub(crate) fn add_source(&mut self, source: Source) {
+        self.sources.push(source);
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.skills.is_empty()
+        self.skills.is_empty() && self.sources.is_empty()
     }
 
-    /// Every skill's entry, sorted by URI as the Python port sorts them.
-    pub(crate) fn list(&self) -> Vec<protocol::Skill> {
-        let mut entries: Vec<_> = self.skills.iter().map(Skill::entry).collect();
-        entries.sort_by(|a, b| a.uri.cmp(&b.uri));
-        entries
-    }
-
-    pub(crate) fn get(&self, uri: &str) -> Result<protocol::GetSkillResult, ProtocolError> {
-        let entry = self.list().into_iter().find(|entry| entry.uri == uri);
-        let entry =
-            entry.ok_or_else(|| ProtocolError::invalid_params(format!("unknown skill: {uri}")))?;
-        Ok(protocol::GetSkillResult::new(entry))
-    }
-
-    /// Each skill's files, then its `_manifest`, as the Python port lists
-    /// them.
-    pub(crate) fn resources(&self) -> Vec<protocol::Resource> {
-        self.skills.iter().flat_map(resources).collect()
-    }
-
-    /// The file or manifest at `uri`, or `None` when no skill serves it.
-    pub(crate) fn read(&self, uri: &str) -> Option<protocol::ReadResourceResult> {
-        Some(protocol::ReadResourceResult::new(vec![self.contents(uri)?]))
-    }
-
-    /// Whether a skill serves `uri`, as one of its files or its manifest.
+    /// Whether one of the server's own skills serves `uri`.  A source's
+    /// skills are known only when a request loads them.
     pub(crate) fn serves(&self, uri: &str) -> bool {
-        self.contents(uri).is_some()
+        let own = Catalog::of(&self.skills);
+        own.serves(uri)
     }
-
-    /// The contents at `uri`, found as Python's `_locate` finds them: the
-    /// decoded URI names a skill and then a file in it.
-    fn contents(&self, uri: &str) -> Option<protocol::ResourceContents> {
-        let decoded = wire::unquote(uri.strip_prefix("skill://")?)?;
-        let (skill, path) = self.skills.iter().find_map(|skill| {
-            let path = decoded.strip_prefix(skill.name())?.strip_prefix('/')?;
-            Some((skill, path))
-        })?;
-        if path == "_manifest" {
-            return Some(text(
-                uri,
-                MANIFEST_MIME_TYPE,
-                wire::manifest(skill.name(), skill.files()),
-            ));
-        }
-        let content = skill.files().get(path)?;
-        let mime_type = wire::mime_type(path);
-        Some(file_contents(uri, mime_type, content))
-    }
-}
-
-const MANIFEST_MIME_TYPE: &str = "application/json";
-
-/// A skill file is text when its MIME type is `text/*` and its bytes are
-/// UTF-8, and a blob otherwise, as the Python port sends it.
-fn file_contents(uri: &str, mime_type: &str, content: &[u8]) -> protocol::ResourceContents {
-    match std::str::from_utf8(content) {
-        Ok(content) if mime_type.starts_with("text/") => text(uri, mime_type, content.to_owned()),
-        _ => protocol::ResourceContents::BlobResourceContents {
-            uri: uri.to_owned(),
-            mime_type: Some(mime_type.to_owned()),
-            blob: STANDARD.encode(content),
-            meta: None,
-        },
-    }
-}
-
-fn text(uri: &str, mime_type: &str, text: String) -> protocol::ResourceContents {
-    protocol::ResourceContents::TextResourceContents {
-        uri: uri.to_owned(),
-        mime_type: Some(mime_type.to_owned()),
-        text,
-        meta: None,
-    }
-}
-
-fn resources(skill: &Skill) -> Vec<protocol::Resource> {
-    let name = skill.name();
-    let mut resources: Vec<protocol::Resource> = skill
-        .files()
-        .keys()
-        .map(|path| {
-            let resource =
-                protocol::Resource::new(wire::file_uri(name, path), format!("{name}/{path}"))
-                    .with_mime_type(wire::mime_type(path));
-            match path.as_str() {
-                "SKILL.md" => resource.with_description(skill.description()),
-                _ => resource,
-            }
-        })
-        .collect();
-    resources.push(
-        protocol::Resource::new(
-            wire::file_uri(name, "_manifest"),
-            format!("{name}/_manifest"),
-        )
-        .with_description(format!("File listing for {name}"))
-        .with_mime_type(MANIFEST_MIME_TYPE),
-    );
-    resources
 }
 
 #[cfg(test)]
@@ -215,7 +199,11 @@ mod tests {
     use rstest::rstest;
     use serde_json::{Value, json};
 
-    use crate::{FastMCP, client::Client, server::logs::Logs, skills::Skill};
+    use crate::{
+        FastMCP,
+        client::Client,
+        skills::{Skill, fixtures::capture_logs},
+    };
 
     fn triage() -> Skill {
         Skill::new("triage", "Sort bugs.", "Check for duplicates.\n")
@@ -365,7 +353,7 @@ mod tests {
 
     #[tokio::test]
     async fn replacing_a_skill_warns_and_drops_its_files() {
-        let (logs, _guard) = Logs::capture();
+        let (logs, _guard) = capture_logs();
         let replacement = Skill::new("triage", "Sort bugs again.", "").unwrap();
         let mcp = FastMCP::new("s").skills([triage(), replacement]);
         let client = connect(&mcp).await;

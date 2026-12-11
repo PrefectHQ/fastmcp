@@ -6,18 +6,27 @@
 //! and SHA-256 digest.  The validation rules, URIs, and digests match the
 //! Python port, so skills move between the ports byte for byte.
 
+mod catalog;
 mod directory;
 mod error;
+#[cfg(test)]
+mod fixtures;
 mod frontmatter;
+mod provider;
+mod scan;
 mod serve;
+mod source;
+pub mod vendor;
 pub(crate) mod wire;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use serde_json::Value;
 
 pub use error::SkillError;
-pub(crate) use serve::Registry;
+pub use provider::{SkillsDirectoryProvider, SkillsDirectoryProviderBuilder};
+pub(crate) use serve::{Registry, request_catalog};
+pub use source::{LoadError, SkillCatalogProvider, SkillSource};
 
 use crate::protocol::{self, JsonObject};
 
@@ -53,9 +62,14 @@ impl Limits {
 
 /// An agent skill: a `SKILL.md` with YAML frontmatter, and supporting files.
 /// A `Skill` holds the exact bytes of each file and never changes after it
-/// is built.
+/// is built.  A clone shares the files with the skill it came from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skill {
+    inner: Arc<Content>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Content {
     frontmatter: JsonObject,
     files: BTreeMap<String, Vec<u8>>,
 }
@@ -97,7 +111,7 @@ impl Skill {
         if path == "SKILL.md" {
             return Err(SkillError::new("pass SKILL.md content as instructions"));
         }
-        let mut files = self.files;
+        let mut files = Arc::unwrap_or_clone(self.inner).files;
         files.insert(path, content.into());
         Skill::build(files, Limits::DEFAULT)
     }
@@ -157,47 +171,52 @@ impl Skill {
     ) -> Result<Skill, SkillError> {
         validate_files(&files, limits)?;
         let frontmatter = frontmatter::parse(&files["SKILL.md"])?;
-        Ok(Skill { frontmatter, files })
+        Ok(Skill {
+            inner: Arc::new(Content { frontmatter, files }),
+        })
     }
 
     /// The name in the skill's frontmatter.
     pub fn name(&self) -> &str {
-        self.frontmatter["name"].as_str().unwrap_or_default()
+        self.inner.frontmatter["name"].as_str().unwrap_or_default()
     }
 
     /// The description in the skill's frontmatter.
     pub fn description(&self) -> &str {
-        self.frontmatter["description"].as_str().unwrap_or_default()
+        self.inner.frontmatter["description"]
+            .as_str()
+            .unwrap_or_default()
     }
 
     /// The skill's frontmatter, as JSON.
     pub fn frontmatter(&self) -> &JsonObject {
-        &self.frontmatter
+        &self.inner.frontmatter
     }
 
     /// Every file of the skill, `SKILL.md` included, by relative path in
     /// sorted order.
     pub fn files(&self) -> &BTreeMap<String, Vec<u8>> {
-        &self.files
+        &self.inner.files
     }
 
-    /// The `skills/list` and `skills/get` entry for the skill.
-    pub(crate) fn entry(&self) -> protocol::Skill {
-        let name = self.name();
+    /// The `skills/list` and `skills/get` entry for the skill served at
+    /// `path`, which is the skill's name unless a provider serves it below
+    /// other folders.
+    pub(crate) fn entry_at(&self, path: &str) -> protocol::Skill {
         let resources = self
-            .files
+            .files()
             .iter()
-            .map(|(path, content)| {
-                protocol::SkillResource::from_bytes(wire::file_uri(name, path), content)
+            .map(|(file, content)| {
+                protocol::SkillResource::from_bytes(wire::file_uri(path, file), content)
             })
             .collect();
-        let mut extra = self.frontmatter.clone();
+        let mut extra = self.frontmatter().clone();
         extra.remove("name");
         extra.remove("description");
-        let mut frontmatter = protocol::SkillFrontmatter::new(name, self.description());
+        let mut frontmatter = protocol::SkillFrontmatter::new(self.name(), self.description());
         frontmatter.extra = extra;
         protocol::Skill::new(
-            wire::file_uri(name, "SKILL.md"),
+            wire::file_uri(path, "SKILL.md"),
             frontmatter,
             protocol::SkillResources::Files(resources),
         )
@@ -211,6 +230,11 @@ fn validate_files(files: &BTreeMap<String, Vec<u8>>, limits: Limits) -> Result<(
     files.keys().try_for_each(|path| validate_path(path))?;
     if !files.contains_key("SKILL.md") {
         return Err(SkillError::new("a skill must contain SKILL.md"));
+    }
+    if files.contains_key("_manifest") {
+        return Err(SkillError::new(
+            "a skill cannot contain a file named _manifest, which the server serves as the file listing",
+        ));
     }
     let bytes = files.values().map(|content| content.len() as u64).sum();
     limits.check(files.len(), bytes)?;
@@ -349,6 +373,7 @@ mod tests {
     #[case::dot(files(&[("./a", "x")]), "skill file path contains an invalid segment: \"./a\"")]
     #[case::dot_dot(files(&[("a/../b", "x")]), "skill file path contains an invalid segment: \"a/../b\"")]
     #[case::double_slash(files(&[("a//b", "x")]), "skill file path contains an invalid segment: \"a//b\"")]
+    #[case::manifest_file(files(&[("_manifest", "x")]), "a skill cannot contain a file named _manifest, which the server serves as the file listing")]
     #[case::no_skill_md(BTreeMap::from([("a.md".to_owned(), vec![])]), "a skill must contain SKILL.md")]
     #[case::file_as_directory(files(&[("a", "x"), ("a/b", "y")]), "skill file is also used as a directory: \"a/b\"")]
     #[case::bad_frontmatter(BTreeMap::from([("SKILL.md".to_owned(), b"no".to_vec())]), "SKILL.md must begin with YAML frontmatter")]

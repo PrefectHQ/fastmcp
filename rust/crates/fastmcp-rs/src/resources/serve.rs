@@ -13,6 +13,7 @@ use crate::{
         dispatch::Operation,
         pagination::{hinted, hints, page, paged},
     },
+    skills,
 };
 
 /// A `resources/list` request.
@@ -42,15 +43,12 @@ impl Operation for ListResources {
 
     /// The resources, then each skill's files.  A resource at a skill
     /// file's URI is never read, so only the skill's file is listed.
-    fn answer(
-        self,
-        ctx: Context,
-    ) -> impl Future<Output = Result<ListResourcesResult, ProtocolError>> + Send {
-        let components = ctx.server().read();
-        let mut resources = components.resources.list();
-        resources.retain(|resource| !components.skills.serves(&resource.uri));
-        resources.extend(components.skills.resources());
-        std::future::ready(Ok(ListResourcesResult::with_all_items(resources)))
+    async fn answer(self, ctx: Context) -> Result<ListResourcesResult, ProtocolError> {
+        let catalog = skills::request_catalog(&ctx).await;
+        let mut resources = ctx.server().read().resources.list();
+        resources.retain(|resource| !catalog.serves(&resource.uri));
+        resources.extend(catalog.resources());
+        Ok(ListResourcesResult::with_all_items(resources))
     }
 }
 
@@ -105,18 +103,31 @@ impl Operation for ReadResource {
     }
 
     /// A skill's file or manifest, else the first resource that serves the
-    /// URI.
+    /// URI.  When a skill source failed and nothing serves a `skill://` URI,
+    /// the read fails with the source's error, since the file may be in
+    /// what failed.
     async fn answer(self, ctx: Context) -> Result<ReadResourceResponse, ProtocolError> {
-        let (skill, found, hints) = {
+        let catalog = if self.0.uri.starts_with("skill://") {
+            Some(skills::request_catalog(&ctx).await)
+        } else {
+            None
+        };
+        let skill = catalog
+            .as_ref()
+            .and_then(|catalog| catalog.read(&self.0.uri));
+        let (found, hints) = {
             let components = ctx.server().read();
-            let skill = components.skills.read(&self.0.uri);
-            let found = components.resources.find(&self.0.uri);
-            (skill, found, hints(&components.options))
+            (
+                components.resources.find(&self.0.uri),
+                hints(&components.options),
+            )
         };
         let result = match (skill, found) {
             (Some(result), _) => Ok(result),
             (None, Ok((resource, params))) => resource.read(&self.0.uri, params, ctx).await,
-            (None, Err(error)) => Err(error),
+            (None, Err(error)) => Err(catalog
+                .and_then(|catalog| catalog.failure(&ctx))
+                .unwrap_or(error)),
         };
         let result = hinted!(result, hints)?;
         Ok(ReadResourceResponse::Complete(result))

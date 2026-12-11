@@ -169,9 +169,10 @@ both parts non-empty and not repeated; an extension serves no protocol
 method that fastmcp answers (the list is `PROTOCOL_METHODS` in
 `extension/method.rs`) and no method another extension serves.
 
-Skills are the first user: the first `FastMCP::skill` registers an internal
-extension under `io.modelcontextprotocol/skills` that serves `skills/list`
-and `skills/get`, so an application extension with that identifier fails
+Skills are the first user: the first `FastMCP::skill` or `skill_source`
+registers an internal extension under `io.modelcontextprotocol/skills` that
+declares `directoryRead` and serves `skills/list`, `skills/get`, and
+`resources/directory/read`, so an application extension with that identifier fails
 the duplicate-identifier check in either order.
 
 ## Lifespan

@@ -4,29 +4,22 @@
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
+
+use cap_std::{ambient_authority, fs::Dir};
 
 use super::{Limits, Skill, SkillError};
 
 /// Reads every file under `root`.  A symbolic link or special file anywhere
 /// in it is an error, so a skill never reaches outside its directory, and
-/// the reading stops once the files pass `limits`.
+/// the reading stops once the files pass `limits`.  The directory's name
+/// must equal the skill's.
 pub(crate) fn read(root: &Path, limits: Limits) -> Result<Skill, SkillError> {
-    let metadata = fs::symlink_metadata(root)?;
-    if metadata.is_symlink() {
-        return Err(SkillError::new(
-            "skill root must be a directory, not a symlink",
-        ));
-    }
-    if !metadata.is_dir() {
-        return Err(SkillError::new("skill root must be a directory"));
-    }
-    let mut files = BTreeMap::new();
-    walk(root, "", &mut files, limits)?;
-    let skill = Skill::build(files, limits)?;
+    let skill = read_tree(root, limits)?;
     let folder = root.file_name().unwrap_or_default().to_string_lossy();
     if folder != skill.name() {
         return Err(SkillError::new(format!(
@@ -37,42 +30,100 @@ pub(crate) fn read(root: &Path, limits: Limits) -> Result<Skill, SkillError> {
     Ok(skill)
 }
 
-fn walk(
-    directory: &Path,
-    prefix: &str,
-    files: &mut BTreeMap<String, Vec<u8>>,
-    limits: Limits,
-) -> Result<(), SkillError> {
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let name = utf8_name(entry.file_name())?;
-        let relative = format!("{prefix}{name}");
-        let kind = entry.file_type()?;
-        if kind.is_symlink() {
-            return Err(SkillError::new(format!(
-                "skill contains a symlink: {relative}"
-            )));
-        }
-        if kind.is_dir() {
-            walk(&entry.path(), &format!("{relative}/"), files, limits)?;
-        } else if kind.is_file() {
-            // The size on disk is checked before the file is opened, and the
-            // read stops one byte past the budget, so neither a large file nor
-            // one that grows after the check is read whole.
-            let (read, size) = (total(files), entry.metadata()?.len());
-            limits.check(files.len() + 1, read.saturating_add(size))?;
-            let budget = limits.bytes.saturating_sub(read).saturating_add(1);
-            let (file, mut content) = (File::open(entry.path())?, Vec::new());
-            file.take(budget).read_to_end(&mut content)?;
-            files.insert(relative, content);
-            limits.check(files.len(), total(files))?;
-        } else {
-            return Err(SkillError::new(format!(
-                "skill contains a non-regular file: {relative}"
-            )));
-        }
+/// Reads every file under `root` as [`read`] does, without checking the
+/// directory's name.
+pub(crate) fn read_tree(root: &Path, limits: Limits) -> Result<Skill, SkillError> {
+    let metadata = fs::symlink_metadata(root)?;
+    if metadata.is_symlink() {
+        return Err(SkillError::new(
+            "skill root must be a directory, not a symlink",
+        ));
     }
-    Ok(())
+    if !metadata.is_dir() {
+        return Err(SkillError::new("skill root must be a directory"));
+    }
+    let root = Dir::open_ambient_dir(root, ambient_authority())?;
+    Skill::build(walk(root, limits)?, limits)
+}
+
+/// A folder whose files are still to be read: the open directory that holds
+/// it, its name there, and the path of its files within the skill.
+struct Pending {
+    parent: Arc<Dir>,
+    name: OsString,
+    prefix: String,
+}
+
+/// Reads every file below `root`, one folder at a time with no recursion,
+/// so a deep tree cannot overflow the stack.  Each folder and file is
+/// opened relative to the directory that holds it, through a handle that
+/// cannot follow a link out of the skill, so a file that is swapped for a
+/// link while the skill is read is an error and never the link's target.
+fn walk(root: Dir, limits: Limits) -> Result<BTreeMap<String, Vec<u8>>, SkillError> {
+    let mut files = BTreeMap::new();
+    let mut pending = Vec::new();
+    let mut directory = Arc::new(root);
+    let mut prefix = String::new();
+    loop {
+        for entry in directory.entries()? {
+            let entry = entry?;
+            let name = utf8_name(entry.file_name())?;
+            let relative = format!("{prefix}{name}");
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                return Err(SkillError::new(format!(
+                    "skill contains a symlink: {relative}"
+                )));
+            }
+            if kind.is_dir() {
+                pending.push(Pending {
+                    parent: Arc::clone(&directory),
+                    name: entry.file_name(),
+                    prefix: format!("{relative}/"),
+                });
+            } else if kind.is_file() {
+                let content = read_file(&entry, &files, limits)?;
+                files.insert(relative, content);
+                limits.check(files.len(), total(&files))?;
+            } else {
+                return Err(SkillError::new(format!(
+                    "skill contains a non-regular file: {relative}"
+                )));
+            }
+        }
+        let Some(next) = pending.pop() else {
+            return Ok(files);
+        };
+        directory = Arc::new(next.parent.open_dir(&next.name)?);
+        prefix = next.prefix;
+    }
+}
+
+/// The content of the file at `entry`.  The size on disk is checked before
+/// the file is opened, and again on the opened file, and the read stops one byte past the budget, so neither
+/// a large file nor one that grows after the check is read whole.  The
+/// opened file is checked to be a regular file, so a file swapped for
+/// something else after the entry was listed is refused.
+fn read_file(
+    entry: &cap_std::fs::DirEntry,
+    files: &BTreeMap<String, Vec<u8>>,
+    limits: Limits,
+) -> Result<Vec<u8>, SkillError> {
+    let (read, listed) = (total(files), entry.metadata()?.len());
+    limits.check(files.len() + 1, read.saturating_add(listed))?;
+    let file = entry.open()?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(SkillError::new(format!(
+            "skill contains a non-regular file: {}",
+            entry.file_name().to_string_lossy()
+        )));
+    }
+    limits.check(files.len() + 1, read.saturating_add(metadata.len()))?;
+    let budget = limits.bytes.saturating_sub(read).saturating_add(1);
+    let mut content = Vec::new();
+    file.take(budget).read_to_end(&mut content)?;
+    Ok(content)
 }
 
 /// `name` as a string.  Two names that are not UTF-8 could become the same
@@ -153,7 +204,11 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::{read, utf8_name, write};
+    use std::collections::BTreeMap;
+
+    use cap_std::{ambient_authority, fs::Dir};
+
+    use super::{read, read_file, utf8_name, write};
     use crate::skills::{Limits, SkillError};
 
     const SKILL_MD: &str = "---\nname: triage\ndescription: Sort bugs.\n---\nBody\n";
@@ -412,5 +467,56 @@ mod tests {
             ),
             (true, false)
         );
+    }
+
+    fn entry(dir: &std::path::Path, name: &str) -> cap_std::fs::DirEntry {
+        let dir = Dir::open_ambient_dir(dir, ambient_authority()).unwrap();
+        dir.entries()
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|entry| entry.file_name() == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_deep_folder_inside_a_skill_does_not_overflow_the_stack() {
+        let (_temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
+        let deep = "d/".repeat(1000);
+        fs::create_dir_all(root.join(&deep)).unwrap();
+        fs::write(root.join(&deep).join("x.md"), "x").unwrap();
+
+        let skill = std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(move || read(&root, Limits::DEFAULT))
+            .unwrap()
+            .join()
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(skill.files().len(), 2);
+    }
+
+    #[test]
+    fn a_file_that_became_something_else_after_it_was_listed_is_refused() {
+        let (_temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
+        fs::create_dir(root.join("x.md")).unwrap();
+
+        let error =
+            read_file(&entry(&root, "x.md"), &BTreeMap::new(), Limits::DEFAULT).unwrap_err();
+
+        assert_eq!(error.to_string(), "skill contains a non-regular file: x.md");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_became_a_link_out_of_the_skill_is_not_read() {
+        let (_temp, root) = skill_dir("triage", &[("SKILL.md", SKILL_MD)]);
+        let outside = TempDir::new().unwrap();
+        fs::write(outside.path().join("secret"), "TOP-SECRET").unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret"), root.join("x.md")).unwrap();
+
+        let result = read_file(&entry(&root, "x.md"), &BTreeMap::new(), Limits::DEFAULT);
+
+        assert!(result.is_err());
     }
 }

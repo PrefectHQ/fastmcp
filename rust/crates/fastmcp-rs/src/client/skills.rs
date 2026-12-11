@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rmcp::model::{GetSkillRequestParams, PaginatedRequestParams};
+use rmcp::model::{
+    GetSkillRequestParams, PaginatedRequestParams, ReadResourceDirectoryRequestParams,
+};
 use serde_json::Value;
 
 use super::{Client, ClientError};
@@ -39,6 +41,42 @@ impl Client {
                 return Err(
                     SkillError::new(format!("skills/list sent the cursor {next:?} twice")).into(),
                 );
+            }
+            cursor = Some(next);
+        }
+    }
+
+    /// The direct children of the directory at `uri`, such as
+    /// `skill://review/references`, following `resources/directory/read`
+    /// from page to page.  A child is a file or a directory, whose MIME
+    /// type is `inode/directory`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Skill`] when the server sends the same cursor
+    /// twice, and the server's protocol error otherwise, which is
+    /// invalid-params for a URI that is not a directory it serves.
+    pub async fn read_directory(&self, uri: &str) -> Result<Vec<protocol::Resource>, ClientError> {
+        let service = self.connection().service();
+        let mut children = Vec::new();
+        let mut seen = HashSet::new();
+        let mut cursor = None;
+        loop {
+            let mut params = ReadResourceDirectoryRequestParams::new(uri);
+            params.cursor = cursor;
+            let page = self
+                .connection
+                .request(service.read_resource_directory(params))
+                .await?;
+            children.extend(page.resources);
+            let Some(next) = page.next_cursor else {
+                return Ok(children);
+            };
+            if !seen.insert(next.clone()) {
+                return Err(SkillError::new(format!(
+                    "resources/directory/read sent the cursor {next:?} twice"
+                ))
+                .into());
             }
             cursor = Some(next);
         }
@@ -221,6 +259,10 @@ mod tests {
     }
 
     /// A server that sends the same cursor on every page.
+    fn directory_read() -> JsonObject {
+        JsonObject::from_iter([("directoryRead".to_owned(), true.into())])
+    }
+
     #[derive(Clone)]
     struct RepeatingCursor;
 
@@ -229,7 +271,7 @@ mod tests {
             let mut capabilities = ServerCapabilities::default();
             capabilities.resources = Some(ResourcesCapability::default());
             capabilities.extensions =
-                Some([(SKILLS_EXTENSION_ID.to_owned(), JsonObject::new())].into());
+                Some([(SKILLS_EXTENSION_ID.to_owned(), directory_read())].into());
             ServerConfig::new(capabilities).with_protocol_version(ProtocolVersion::V_2026_07_28)
         }
 
@@ -246,6 +288,42 @@ mod tests {
             result.next_cursor = Some("again".to_owned());
             std::future::ready(Ok(result))
         }
+
+        fn read_resource_directory(
+            &self,
+            _: rmcp::model::ReadResourceDirectoryRequestParams,
+            _: RequestContext<RoleServer>,
+        ) -> impl Future<Output = Result<rmcp::model::ReadResourceDirectoryResult, ErrorData>> + Send + '_
+        {
+            let mut result = rmcp::model::ReadResourceDirectoryResult::with_all_items(Vec::new());
+            result.next_cursor = Some("again".to_owned());
+            std::future::ready(Ok(result))
+        }
+    }
+
+    #[tokio::test]
+    async fn read_directory_fails_when_a_cursor_repeats() {
+        let (server_io, client_io) = tokio::io::duplex(4096);
+        tokio::spawn(async move {
+            RepeatingCursor
+                .serve(server_io)
+                .await
+                .unwrap()
+                .waiting()
+                .await
+        });
+        let connection = Connection::over(client_io, ConnectOptions::default())
+            .await
+            .unwrap();
+        let client = Client { connection };
+
+        let error = client.read_directory("skill://a").await.unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "resources/directory/read sent the cursor \"again\" twice"
+        );
+        client.close().await.unwrap();
     }
 
     #[tokio::test]
