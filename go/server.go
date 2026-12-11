@@ -70,6 +70,8 @@ type Server struct {
 	// and the form its author wrote. Re-registering a template replaces its
 	// entry.
 	advertised map[string]advertisedTemplate
+	// appLinks maps each tool that links to an app page to the page's URI.
+	appLinks map[string]string
 	// routes holds the resource templates in registration order.
 	routes []*templateRoute
 	// skills holds the served skills by name.
@@ -133,6 +135,7 @@ func New(name string, opts ...ServerOption) *Server {
 		registered: map[componentKey]bool{},
 		advertised: map[string]advertisedTemplate{},
 		skills:     map[string]*skills.Skill{},
+		appLinks:   map[string]string{},
 		methods:    map[string]string{},
 		completers: map[completerKey]CompleteFunc{},
 		running:    &running{},
@@ -174,9 +177,21 @@ func New(name string, opts ...ServerOption) *Server {
 	}
 	if cfg.cache != nil {
 		cache := *cfg.cache
-		sdkOpts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { *c = cache }
+		sdkOpts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+			// A TTL or scope that a resource's handler set stays.
+			if c.CacheScope == "" && c.TTLMs == 0 {
+				*c = cache
+			}
+		}
 	}
-	s.mcp = mcp.NewServer(&mcp.Implementation{Name: name, Version: cfg.version}, sdkOpts)
+	s.mcp = mcp.NewServer(&mcp.Implementation{
+		Name:        name,
+		Version:     cfg.version,
+		Title:       cfg.display.title,
+		Description: cfg.display.description,
+		WebsiteURL:  cfg.display.websiteURL,
+		Icons:       cfg.display.icons,
+	}, sdkOpts)
 	s.changes.listen(s.notifyListeners)
 	// One dispatcher, inside the count of running handlers, so the port
 	// owns the order of everything that runs around a request. push.Scope

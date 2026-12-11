@@ -557,6 +557,9 @@ only.
 | `Title(text)` | The human-readable name that clients show. |
 | `Tags(tags...)` | Tags, sent sorted and without duplicates in `_meta.fastmcp.tags`. |
 | `Meta(map)` | Entries added to `_meta`. A later entry with the same key replaces an earlier one. |
+| `Icons(icons...)` | Icons that clients show beside the tool, each an `mcp.Icon` with a URL or data URI. Works on resources, templates, and prompts too. |
+| `App(config)` | The typed `_meta.ui` of the Apps extension; see [Apps](apps.md). |
+| `Timeout(d)` | Cancels the handler's context after `d` and fails the call; see below. |
 | `ReadOnly()` | Sets `readOnlyHint` in the tool's annotations. |
 | `ToolAnnotations(a)` | Sets every annotation, replacing any that `ReadOnly` set before it. |
 | `InputSchema(schema)` | Replaces the schema built from the argument type. |
@@ -678,6 +681,72 @@ func ExampleInputSchema() {
 A tool can stop and ask the user a question, then continue with the answer.
 [Elicitation](elicitation.md) covers `fastmcp.Elicit`, and
 [Context](context.md) covers logging and progress from inside a tool.
+
+## Timeouts
+
+`fastmcp.Timeout` limits how long a tool call may run, like Python FastMCP's
+`timeout`, and it works without any middleware. The limit starts after
+the arguments pass validation. When it ends, the handler's context is
+cancelled, and the call fails with a tool error, "Tool 'name' execution
+timed out after 0.02s". Middleware sees an error that matches
+`fastmcp.ErrToolTimeout` and not `context.DeadlineExceeded`, so a retry
+middleware does not run a second copy of a handler that may still be
+running, and `WithMaskErrorDetails` hides the message as
+it does for any handler error:
+
+```go
+func ExampleTimeout() {
+	s := fastmcp.New("reports")
+	fastmcp.AddTool(s, "slow_report", func(ctx context.Context, _ struct{}) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}, fastmcp.Timeout(20*time.Millisecond))
+	c := mustConnect(s)
+	res, _ := c.CallToolRaw(context.Background(), "slow_report", nil)
+	text, _ := res.Content[0].(*mcp.TextContent)
+	fmt.Println(res.IsError, text.Text)
+	_ = c.Close()
+	// Output: true Tool 'slow_report' execution timed out after 0.02s
+}
+```
+
+The handler runs on its own goroutine, so the call answers at the limit
+even when the handler ignores its context. Python differs here: it
+cancels an async tool at the limit, but waits for a sync tool's worker
+thread to finish before it answers, and then rejects the late result. Go cannot stop a goroutine, so
+such a handler keeps running until it returns, and holds its memory until
+then; `Server.Shutdown` does not wait for it. Write handlers that wait for
+`<-ctx.Done()` or pass `ctx` to what they call, as above, so that a timeout
+ends them. After the call has answered, a handler that is still running
+cannot affect it: its result or error is dropped, its panic is logged and
+recovered, its progress notifications and log records are dropped, and a
+push on the request's stream fails. A caller that cancels the request is
+not a timeout. `Timeout` panics at registration when the duration is not
+positive.
+
+## Reporting feedback
+
+`fastmcp.AddFeedbackTool` registers a tool named `submit_feedback` that an
+agent calls to report a missing capability, an unexpected behavior, or a
+workaround. Each report goes to your handler as a `fastmcp.FeedbackReport`:
+
+```go
+func ExampleAddFeedbackTool() {
+	s := fastmcp.New("orders")
+	fastmcp.AddFeedbackTool(s, func(context.Context, fastmcp.FeedbackReport) error { return nil })
+	c := mustConnect(s)
+	res, _ := c.CallTool(context.Background(), "submit_feedback", map[string]any{"task": "t", "description": "d"})
+	text, _ := res.Content[0].(*mcp.TextContent)
+	fmt.Println(text.Text)
+	_ = c.Close()
+	// Output: Feedback received.
+}
+```
+
+The handler decides where reports go, such as a file, a chat channel, or an
+issue tracker. The agent gets "Feedback received." when the handler returns,
+and a tool error when it returns an error. Options after the handler apply
+to the tool, so `Tags` and `Icons` work on it.
 
 ## Registration errors
 

@@ -498,6 +498,24 @@ func ExampleWithIO() {
 }
 ```
 
+## Server identity
+
+`fastmcp.WithTitle`, `fastmcp.WithDescription`, `fastmcp.WithWebsiteURL`,
+and `fastmcp.WithIcons` set what clients show about the server, beside its
+name and version in the discover result. `WithInstructions` is the text
+that tells a model how to use the server; `WithDescription` is the short
+line for a person.
+
+```go
+func ExampleWithTitle() {
+	s := fastmcp.New("orders", fastmcp.WithTitle("Order desk"))
+	c := mustConnect(s)
+	fmt.Println(c.ServerInfo().Title)
+	_ = c.Close()
+	// Output: Order desk
+}
+```
+
 ## Request state
 
 A call that asks for input, as described in

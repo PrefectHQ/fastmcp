@@ -176,7 +176,11 @@ the same one each time. An empty list goes out as an empty array.
 `fastmcp.LookupTool`, `LookupPrompt`, `LookupResource`, and
 `LookupResourceTemplate` return the component a request resolves to,
 from the server's own registry and its providers, with its tags in
-`_meta.fastmcp.tags`. They are Python's `get_tool` and its siblings. They
+`_meta.fastmcp.tags`. Read tags with `fastmcp.ComponentTags` or
+`fastmcp.HasTag`, not with a type assertion: the tags of the server's own
+components are a `[]string`, and those of a component that went through
+JSON, such as one a proxy fetched, are a `[]any`. The helpers read both.
+They are Python's `get_tool` and its siblings. They
 list the components again without running any middleware, and work
 anywhere in a request: in a middleware hook, a handler, an extension's
 interceptor, or a custom method. This middleware refuses calls to tools

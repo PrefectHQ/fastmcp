@@ -17,6 +17,7 @@ func (s *Server) RemoveTool(name string) bool {
 	if !s.forget("tool", name) {
 		return false
 	}
+	s.unlinkApp(name)
 	s.mcp.RemoveTools(name)
 	s.changed("tool")
 	return true

@@ -51,6 +51,7 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 	fn func(context.Context, Params) (Out, error), opts ...ResourceOption,
 ) {
 	cfg := newResourceConfig(opts)
+	cfg.mustBeValid("resource template", uriTemplate)
 	tmpl, err := parseTemplate(uriTemplate)
 	if err != nil {
 		panic(fmt.Sprintf("fastmcp: resource template %q: %v", uriTemplate, err))
@@ -71,6 +72,8 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 		MIMEType:    mimeType,
 		URITemplate: tmpl.sdkForm,
 		Meta:        cfg.wireMeta(),
+		Annotations: cfg.resourceAnnotations,
+		Icons:       cfg.icons,
 	}
 	route := &templateRoute{
 		authored: uriTemplate,
@@ -87,7 +90,7 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 			if tmpl.unsafeFields(reflect.ValueOf(params)) {
 				return nil, false, nil
 			}
-			res, err := readResource(ctx, s, req, mimeType, convert, func(ctx context.Context) (Out, error) {
+			res, err := readResource(ctx, s, req, mimeType, cfg.cache, convert, func(ctx context.Context) (Out, error) {
 				return fn(ctx, params)
 			})
 			return res, true, err

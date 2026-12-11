@@ -198,7 +198,7 @@ func (s *Server) cacheable() mcp.Cacheable { return s.resolveCacheable(mcp.Cache
 // c: those of [WithCache] when it was given, and the protocol's default
 // scope when none is set.
 func (s *Server) resolveCacheable(c mcp.Cacheable) mcp.Cacheable {
-	if s.cfg.cache != nil {
+	if s.cfg.cache != nil && c.CacheScope == "" && c.TTLMs == 0 {
 		c = *s.cfg.cache
 	}
 	c.CacheScope = cmp.Or(c.CacheScope, "public")
