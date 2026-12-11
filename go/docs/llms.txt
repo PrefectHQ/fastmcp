@@ -23,6 +23,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Middleware](middleware.md): Run code around every request the server receives, to log, time, authorize, filter lists, or answer a request itself.
 - [Telemetry](telemetry.md): Record OpenTelemetry traces of a server's requests and a client's calls, with the span names and attributes Python FastMCP records, and a histogram of request durations.
 - [Extending](extending.md): Add protocol extensions with their own methods and lifespan, serve components from providers, mount other servers, and run handlers after the request has ended.
+- [Proxy](proxy.md): Serve another MCP server's tools, resources, and prompts through this one, reached by URL, as a program on stdio, or over any transport, with its progress, logs, and requests for input passed through.
 - [Events](events.md): Offer event types that clients subscribe to, and deliver each event by poll, by push over an open stream, or by webhook, from your code, an upstream reader, or a background source.
 - [Storage](storage.md): Keep server-side state, such as OAuth registrations and tokens, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP uses.
 

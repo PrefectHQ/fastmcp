@@ -223,6 +223,22 @@ one and logs a warning; `fastmcp.WithOnDuplicate(fastmcp.DuplicateError)`
 panics instead, as Python's `on_duplicate="error"` raises. Read
 `docs/extending.md` and `docs/running.md`.
 
+## Proxy
+
+`fastmcp.NewProxy(name, target)` is Python's `create_proxy`: a server that
+serves another MCP server's components. The target is
+`fastmcp.ProxyURL(url)`, which connects once per request and forwards the
+caller's headers (`Authorization` only when the proxy verified no token),
+`fastmcp.ProxyCommand(program, args, opts...)`, one shared stdio process
+that gets only a few environment variables (`WithCommandEnv`,
+`WithCommandDir`, `WithCommandStartTimeout`), or
+`fastmcp.ProxyTransport(t)`. `fastmcp.NewProxyProvider(target)` is
+`ProxyProvider`, for `AddProvider` with a namespace, or for
+`AddSkillsProvider` with `WithProxySkills()`. Progress, logs, list
+changes, and requests for input pass through; the front server seals the
+backend's `requestState` for the caller, masks backend errors on calls as
+Python does, and applies its auth checks. Read `docs/proxy.md`.
+
 ## Events
 
 The `events` package serves the events extension: `x := events.New()`,
