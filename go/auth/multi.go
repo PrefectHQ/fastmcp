@@ -241,8 +241,15 @@ func (m *MultiAuth) ResourceURL(mcpPath string) string {
 	return m.BaseAuthProvider.ResourceURL(mcpPath)
 }
 
-// Routes returns the server's routes, or none without a server.
+// Routes returns the server's routes, or none without a server. It also
+// builds each verifier's routes for mcpPath and drops them, as Python's
+// set_mcp_path reaches every verifier, since a verifier may bind itself
+// to the path there: an OAuth proxy builds its token issuer, and a
+// provider that checks the audience binds it to the resource URL.
 func (m *MultiAuth) Routes(mcpPath string) []fastmcp.AuthRoute {
+	for _, v := range m.verifiers {
+		v.Routes(mcpPath)
+	}
 	if m.server == nil {
 		return nil
 	}

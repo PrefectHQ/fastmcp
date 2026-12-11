@@ -351,6 +351,9 @@ never outlives the token's `exp`.
 A client that gets 401 reads the protected resource metadata of RFC 9728 to
 learn which authorization server issues tokens for this server.
 `auth.NewRemoteAuthProvider` wraps a verifier and serves that metadata.
+[Identity providers](providers.md) configures one for Keycloak, Supabase,
+WorkOS AuthKit, Auth0, and other providers that register clients
+themselves.
 `Run` serves the provider's routes beside the MCP endpoint. With `Handler`
 inside your own mux, serve them with `fastmcp.AuthRoutes`:
 

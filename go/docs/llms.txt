@@ -2,7 +2,7 @@
 
 > FastMCP for Go builds Model Context Protocol (MCP) servers and clients in Go, on the official MCP Go SDK. It speaks MCP protocol version 2026-07-28 only.
 
-These pages ship in the module's `docs/` directory, so they match the version a project builds with. The API reference is `go doc github.com/prefectlabs/fastmcp-go` and its subpackages `client`, `skills`, `fastmcptest`, `auth`, `auth/authtest`, `auth/ssrf`, `events`, and `store` with its own subpackages, and of the separate modules `github.com/prefectlabs/fastmcp-go/oauth` and `github.com/prefectlabs/fastmcp-go/otel`.
+These pages ship in the module's `docs/` directory, so they match the version a project builds with. The API reference is `go doc github.com/prefectlabs/fastmcp-go` and its subpackages `client`, `skills`, `fastmcptest`, `auth`, `auth/authtest`, `auth/ssrf`, `events`, and `store` with its own subpackages, and of the separate modules `github.com/prefectlabs/fastmcp-go/oauth`, with its subpackage `oauth/providers`, and `github.com/prefectlabs/fastmcp-go/otel`.
 
 ## Servers
 
@@ -18,6 +18,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Server Cards](server-cards.md): Publish a JSON document that tells a client where a server is and how to connect, before the client opens a connection.
 - [Authorization](auth.md): Require bearer tokens on HTTP, verify JWTs and opaque tokens, and tell clients where to get a token.
 - [Authorization server](oauth.md): Make a server its own OAuth authorization server, which registers clients and issues the tokens it then accepts.
+- [Identity providers](providers.md): Protect a server with GitHub, Google, Azure, Auth0, Keycloak, and other identity providers, configured with their endpoints, scopes, and token rules.
 - [Visibility and versions](visibility.md): Enable and disable components at runtime, register several versions of one component, and limit the versions a server serves.
 - [Sessions](sessions.md): Keep state across requests on stateless MCP connections, per user or per session the client creates, and show each caller its own set of components.
 - [Auth checks](auth-checks.md): Decide which tools, resources, and prompts each caller can see and use, by scope, role, tag, or a check of your own.

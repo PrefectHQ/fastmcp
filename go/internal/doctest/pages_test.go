@@ -23,6 +23,7 @@ var pages = []string{
 	"server-cards.md",
 	"auth.md",
 	"oauth.md",
+	"providers.md",
 	"visibility.md",
 	"sessions.md",
 	"auth-checks.md",
