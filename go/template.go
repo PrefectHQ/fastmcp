@@ -66,7 +66,7 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 	convert, mimeType := contentsFor[Out](uriTemplate, cfg.mimeType)
 
 	registered := &mcp.ResourceTemplate{
-		Name:        uriTemplate,
+		Name:        cmp.Or(cfg.name, uriTemplate),
 		Title:       cfg.title,
 		Description: cfg.description,
 		MIMEType:    mimeType,

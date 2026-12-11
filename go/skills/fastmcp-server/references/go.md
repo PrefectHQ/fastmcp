@@ -236,7 +236,10 @@ is allowed with `fastmcp.AllowedHosts`, `fastmcp.AllowedOrigins` (both take
 `FASTMCP_HTTP_ALLOWED_ORIGINS` JSON arrays and
 `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` (`true`, `false`, `auto`). To call a server by hand, run
 `uvx fastmcp list <url>` (Python FastMCP 4.2.8 or later); the MCP Inspector
-2.18.0 speaks only 2025 revisions, and the server refuses it. Read
+2.18.0 speaks only 2025 revisions, and the server refuses it.
+`s.Manifest(ctx)` returns the JSON that `fastmcp inspect --format fastmcp`
+prints for the same server: identity, tools, prompts, resources, templates,
+tags, icons, annotations, and `_meta`, as an anonymous caller sees them. Read
 `docs/running.md`.
 
 ## Middleware
