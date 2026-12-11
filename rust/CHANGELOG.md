@@ -535,6 +535,32 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   `key_from_secret` and `key_from_passphrase` deriving keys as Python's
   OAuth proxy does.  Golden files that Python writes, and interop tests in
   which Python reads what Rust wrote, check each format.
+- `fastmcp_oauth::OAuthProxy` ([docs/oauth-proxy.md](docs/oauth-proxy.md)),
+  the port of Python FastMCP's `OAuthProxy`: an authorization server for
+  MCP clients in front of a provider without dynamic client
+  registration, which signs users in with one upstream OAuth app, issues
+  its own HS256 JWTs, and swaps them for the upstream tokens on each
+  request, refreshing those when they expire.  It keeps its records in
+  Python's collections and format, so a Rust proxy and a Python proxy
+  can share a store; an interop test finishes on Rust a flow that a
+  client registered for on Python, and Python verifies the token.
+  `OidcProxyBuilder` configures one from an OIDC discovery document, as
+  Python's `OIDCProxy` does, and `ProxyHooks` holds the overrides of
+  Python's provider classes.  The consent page is not ported, so a proxy
+  refuses `Consent::Required` and `Consent::Remember` and needs
+  `allowed_client_redirect_uris` unless
+  `insecure_allow_any_client_redirect_uri(true)`.  Stricter than Python:
+  the patterns apply to document clients whatever the document manager
+  allows; a provider error at the callback ends the transaction, and both
+  callback paths check the client's redirect URI again; codes name the
+  issuing proxy and MCP endpoint; a grant's refreshes run one at a time;
+  a token whose grant ended while a refresh failed is refused; lifetimes
+  from the provider are held between 0 and 10 years; a client's `state`
+  has at most 4096 bytes; only one callback per transaction issues a
+  code; a refresh stores the provider's tokens before any hook runs, and
+  a hook that fails or panics fails its step; and the OIDC document must name the issuer it was fetched
+  from, in the discovery, RFC 8414, or templated form, unless
+  `skip_issuer_check(true)`.
 - The user guide in `docs/`, with every Rust example compiled and run as a
   doctest.  [docs/running.md](docs/running.md) suggests the `tracing`
   filter `info,rmcp=error`, which keeps rmcp's three `info` lines per

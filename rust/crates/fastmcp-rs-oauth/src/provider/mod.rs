@@ -4,7 +4,7 @@
 mod error;
 mod records;
 
-pub(crate) use self::records::sha256_hex;
+pub(crate) use self::records::{ProxyRedirects, sha256_hex};
 
 use std::{future::Future, sync::Arc};
 

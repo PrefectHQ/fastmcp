@@ -1016,7 +1016,7 @@ dependencies = [
  "http",
  "http-body-util",
  "httpdate",
- "oauth2",
+ "jsonwebtoken",
  "percent-encoding",
  "psl",
  "rand 0.10.5",

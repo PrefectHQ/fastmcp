@@ -29,25 +29,35 @@ mod doc_examples;
 mod handlers;
 pub mod keys;
 mod memory;
+pub mod oidc;
 mod provider;
+mod proxy;
 mod random;
 pub mod redirect;
 mod server;
+mod tokens;
+mod upstream;
 
 pub use self::{
     memory::InMemoryOAuthProvider,
+    oidc::{DiscoveryOptions, OidcConfiguration, OidcProxyBuilder},
     provider::{
         AuthorizationCode, AuthorizationParams, AuthorizeError, AuthorizeErrorCode, ClientInfo,
         DEFAULT_GRANT_TYPES, IdentityAssertionParams, JWT_BEARER_GRANT_TYPE, OAuthError,
         OAuthProvider, ProviderError, RefreshToken, RegistrationError, RegistrationErrorCode,
         RevocableToken, TokenError, TokenErrorCode, TokenResponse, construct_redirect_uri,
     },
+    proxy::{
+        AuthorizeUrlBuilder, Consent, HookError, JsonObject, OAuthProxy, OAuthProxyBuilder,
+        ProxyAuthorizer, ProxyHooks, ProxyTransaction, UpstreamTokenSet,
+    },
     server::{
         AuthorizationServer, AuthorizationServerBuilder, ClientRegistrationOptions, ConfigError,
     },
+    upstream::UpstreamAuthMethod,
 };
 
-// The crates the proxy and the named providers will use, linked already so
-// the workspace's license, advisory, and platform builds cover them.
+// The store a proxy keeps its records in by Python's default, which the
+// docs build, linked so the workspace's license, advisory, and platform
+// builds cover it.
 use fastmcp_store_file as _;
-use oauth2 as _;

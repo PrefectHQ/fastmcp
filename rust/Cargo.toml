@@ -68,7 +68,6 @@ docket-rs = { version = "0.7.1", features = ["memory"] }
 # jsonwebtoken's rust_crypto beside it still builds.
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
-oauth2 = { version = "5.0.0", default-features = false }
 hkdf = "0.13.0"
 pbkdf2 = "0.13.0"
 hmac = "0.13.0"

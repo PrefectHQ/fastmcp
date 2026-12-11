@@ -442,8 +442,8 @@ behavior of Python's that keeps a client from working:
   The newer version percent-encodes `^` in an `http` or `https` path, and
   refuses a custom-scheme URL with `\` right after the port, such as
   `myapp://host:3000\x`.
-- The base server does not serve the OAuth proxy, the consent page, or
-  token issuing with JWTs; those come with the OAuth proxy.
+- The base server does not serve the consent page or issue JWTs. The
+  [OAuth proxy](oauth-proxy.md) issues JWTs.
 
 These follow Python, though they look odd:
 

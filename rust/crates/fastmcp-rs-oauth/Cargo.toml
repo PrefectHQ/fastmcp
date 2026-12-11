@@ -18,7 +18,8 @@ fastmcp-rs = { workspace = true, features = ["http-server"] }
 fastmcp-rs-auth.workspace = true
 fastmcp-rs-store-file.workspace = true
 fastmcp-rs-store-encrypted.workspace = true
-oauth2.workspace = true
+jsonwebtoken.workspace = true
+reqwest.workspace = true
 axum.workspace = true
 http.workspace = true
 http-body-util.workspace = true
@@ -44,7 +45,6 @@ tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test
 rstest.workspace = true
 tower.workspace = true
 futures.workspace = true
-reqwest.workspace = true
 
 [lints]
 workspace = true
