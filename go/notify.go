@@ -10,15 +10,21 @@ import (
 )
 
 // RemoveTool stops serving the tool registered under name with [AddTool],
-// and reports whether there was one. A client that listens for list
+// every version of it when it has versions (see [Versioned]), and reports
+// whether there was one. A client that listens for list
 // changes hears of it. Only a tool added through this package is removed;
 // one added through [Server.MCP] is removed with the SDK's RemoveTools.
 func (s *Server) RemoveTool(name string) bool {
+	if s.versioned.remove("tool", name, "") {
+		s.unlinkApp(name)
+		return true
+	}
 	if !s.isRegistered("tool", name) {
 		return false
 	}
 	s.unlinkApp(name)
 	s.mcp.RemoveTools(name)
+	s.unbindTool(name)
 	s.forget("tool", name)
 	s.changed("tool")
 	return true
@@ -27,6 +33,10 @@ func (s *Server) RemoveTool(name string) bool {
 // RemovePrompt stops serving the prompt registered under name with
 // [AddPrompt], and reports whether there was one. See [Server.RemoveTool].
 func (s *Server) RemovePrompt(name string) bool {
+	if s.versioned.remove("prompt", name, "") {
+		s.forgetCompleters("prompt", name)
+		return true
+	}
 	if !s.isRegistered("prompt", name) {
 		return false
 	}
@@ -47,6 +57,9 @@ func (s *Server) RemoveResource(uri string) bool {
 	if s.ownedBySkill(uri) {
 		return false
 	}
+	if s.versioned.remove("resource", uri, "") {
+		return true
+	}
 	if !s.isRegistered("resource", uri) {
 		return false
 	}
@@ -60,6 +73,10 @@ func (s *Server) RemoveResource(uri string) bool {
 // [AddResourceTemplate] under uriTemplate, written as it was there, and
 // reports whether there was one. See [Server.RemoveTool].
 func (s *Server) RemoveResourceTemplate(uriTemplate string) bool {
+	if s.versioned.remove("resource template", uriTemplate, "") {
+		s.forgetCompleters("resource template", uriTemplate)
+		return true
+	}
 	if !s.isRegistered("resource template", uriTemplate) {
 		return false
 	}

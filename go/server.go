@@ -91,6 +91,10 @@ type Server struct {
 	// and the form its author wrote. Re-registering a template replaces its
 	// entry.
 	advertised map[string]advertisedTemplate
+	// boundTools maps each of the server's own tools whose input schema
+	// binds Mcp-Param-* headers to the tool registered with the SDK, which
+	// binds none, and the tool as clients list it (see registeredTool).
+	boundTools map[string]boundTool
 	// appLinks maps each tool that links to an app page to the page's URI.
 	appLinks map[string]string
 	// routes holds the resource templates in registration order.
@@ -142,6 +146,12 @@ type Server struct {
 	// http holds the routes and the Server Card that HTTP serves beside
 	// the MCP endpoint.
 	http httpState
+	// visibility holds the rules of Enable and Disable in the order they
+	// were added, and versionFilters the filters of AddVersionFilter.
+	visibility     []visibilityRule
+	versionFilters []VersionFilter
+	// versioned serves the server's own components that have a version.
+	versioned *versionedComponents
 }
 
 // componentKey names a registered component: its kind, such as "tool",
@@ -193,6 +203,7 @@ func New(name string, opts ...ServerOption) *Server {
 		cfg:        cfg,
 		registered: map[componentKey]bool{},
 		advertised: map[string]advertisedTemplate{},
+		boundTools: map[string]boundTool{},
 		skills:     map[string]*skills.Skill{},
 		appLinks:   map[string]string{},
 		methods:    map[string]string{},
@@ -201,6 +212,7 @@ func New(name string, opts ...ServerOption) *Server {
 		life:       make(chan struct{}, 1),
 		changes:    newChangeBus(),
 	}
+	s.versioned = newVersionedComponents(s)
 	secret := cfg.stateKey
 	if !cfg.stateKeySet {
 		secret = []byte(cfg.env(stateKeyEnv))

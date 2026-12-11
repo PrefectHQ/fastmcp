@@ -56,7 +56,7 @@ func TestRemovingAGuardedComponentNeverServesItToADeniedCaller(t *testing.T) {
 	}{
 		"tool": {
 			func(s *fastmcp.Server) {
-				fastmcp.AddTool(s, "secret", func(context.Context, struct{}) (string, error) { run(); return "", nil }, adminOnly)
+				fastmcp.AddTool(s, "secret", func(context.Context, struct{}) (string, error) { run(); return "", nil }, needsAdmin)
 			},
 			func(s *fastmcp.Server) { s.RemoveTool("secret") },
 			func(ctx context.Context, cs *mcp.ClientSession) {
@@ -65,7 +65,7 @@ func TestRemovingAGuardedComponentNeverServesItToADeniedCaller(t *testing.T) {
 		},
 		"resource": {
 			func(s *fastmcp.Server) {
-				fastmcp.AddResource(s, "data://secret", func(context.Context) (string, error) { run(); return "", nil }, adminOnly)
+				fastmcp.AddResource(s, "data://secret", func(context.Context) (string, error) { run(); return "", nil }, needsAdmin)
 			},
 			func(s *fastmcp.Server) { s.RemoveResource("data://secret") },
 			func(ctx context.Context, cs *mcp.ClientSession) {
@@ -74,7 +74,7 @@ func TestRemovingAGuardedComponentNeverServesItToADeniedCaller(t *testing.T) {
 		},
 		"template": {
 			func(s *fastmcp.Server) {
-				fastmcp.AddResourceTemplate(s, "secret://{id}", func(context.Context, idParams) (string, error) { run(); return "", nil }, adminOnly)
+				fastmcp.AddResourceTemplate(s, "secret://{id}", func(context.Context, idParams) (string, error) { run(); return "", nil }, needsAdmin)
 			},
 			func(s *fastmcp.Server) { s.RemoveResourceTemplate("secret://{id}") },
 			func(ctx context.Context, cs *mcp.ClientSession) {
@@ -83,7 +83,7 @@ func TestRemovingAGuardedComponentNeverServesItToADeniedCaller(t *testing.T) {
 		},
 		"prompt": {
 			func(s *fastmcp.Server) {
-				fastmcp.AddPrompt(s, "secret", func(context.Context, struct{}) (string, error) { run(); return "", nil }, adminOnly)
+				fastmcp.AddPrompt(s, "secret", func(context.Context, struct{}) (string, error) { run(); return "", nil }, needsAdmin)
 			},
 			func(s *fastmcp.Server) { s.RemovePrompt("secret") },
 			func(ctx context.Context, cs *mcp.ClientSession) {

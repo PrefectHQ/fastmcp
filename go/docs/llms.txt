@@ -18,6 +18,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Server Cards](server-cards.md): Publish a JSON document that tells a client where a server is and how to connect, before the client opens a connection.
 - [Authorization](auth.md): Require bearer tokens on HTTP, verify JWTs and opaque tokens, and tell clients where to get a token.
 - [Authorization server](oauth.md): Make a server its own OAuth authorization server, which registers clients and issues the tokens it then accepts.
+- [Visibility and versions](visibility.md): Enable and disable components at runtime, register several versions of one component, and limit the versions a server serves.
 - [Auth checks](auth-checks.md): Decide which tools, resources, and prompts each caller can see and use, by scope, role, tag, or a check of your own.
 - [Middleware](middleware.md): Run code around every request the server receives, to log, time, authorize, filter lists, or answer a request itself.
 - [Telemetry](telemetry.md): Record OpenTelemetry traces of a server's requests and a client's calls, with the span names and attributes Python FastMCP records, and a histogram of request durations.

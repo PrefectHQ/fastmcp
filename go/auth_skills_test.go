@@ -42,7 +42,7 @@ func skillServers(t *testing.T, guard skillGuard) (guarded, absent *fastmcp.Serv
 var skillGuards = map[string]skillGuard{
 	"middleware": {[]fastmcp.Middleware{fastmcp.NewAuthMiddleware(outsideSecret)}, func(*fastmcp.Server) {}},
 	"a guarded resource at a file's URI": {nil, func(s *fastmcp.Server) {
-		fastmcp.AddResource(s, "skill://secret/refs/one.md", helloResource, adminOnly)
+		fastmcp.AddResource(s, "skill://secret/refs/one.md", helloResource, needsAdmin)
 	}},
 }
 

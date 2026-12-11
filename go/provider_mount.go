@@ -265,7 +265,7 @@ func (m *mountedServer) lookupTool(ctx context.Context, name string) (*mcp.Tool,
 	req := &mcp.ListToolsRequest{Session: m.child.mountSession(), Extra: callerExtra(ctx), Params: &mcp.ListToolsParams{}}
 	// The SDK lists its registry whole, in one page, and fails only for a
 	// bad cursor, which this request does not send.
-	res, _ := m.child.sdk(ctx, "tools/list", req)
+	res, _ := m.child.listBoundTools(m.child.sdk)(ctx, "tools/list", req)
 	if list, ok := res.(*mcp.ListToolsResult); ok {
 		if tool, found := first(list.Tools, func(t *mcp.Tool) bool { return t.Name == name }); found {
 			return tool, true

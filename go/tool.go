@@ -88,15 +88,23 @@ func AddTool[In, Out any](s *Server, name string, fn func(context.Context, In) (
 	// cannot both pass admit.
 	s.adding.Lock()
 	defer s.adding.Unlock()
+	t := &toolCall[In, Out]{server: s, name: name, fn: fn, input: input, convert: convert, timeout: cfg.timeout}
+	if v := ComponentVersion(tool.Meta); v != "" {
+		if s.versioned.add("tool", name, &versionEntry{version: v, def: tool, checks: cfg.auth, call: t.handle}) {
+			s.linkApp(name, cfg)
+			s.recordFalseHints(name, cfg.explicitFalse)
+			s.changed("tool")
+		}
+		return
+	}
 	if !s.admit("tool", name) {
 		return
 	}
-	t := &toolCall[In, Out]{server: s, name: name, fn: fn, input: input, convert: convert, timeout: cfg.timeout}
 	s.linkApp(name, cfg)
 	s.register("tool", name)
 	s.recordFalseHints(name, cfg.explicitFalse)
 	defer s.authorizeComponent("tool", name, cfg.auth, tool)()
-	s.mcp.AddTool(tool, t.handle)
+	s.mcp.AddTool(s.registeredTool(tool), t.handle)
 	s.changed("tool")
 }
 

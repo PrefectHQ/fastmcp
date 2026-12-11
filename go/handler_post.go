@@ -38,6 +38,7 @@ func (s *Server) posted(h http.Handler, limit int64) http.Handler {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
+		r = s.screenParamHeaders(r, body)
 		ctx, slot := withStatusSlot(r.Context())
 		note, isNote := parseNotification(body, r.Header)
 		if isNote {

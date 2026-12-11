@@ -12,6 +12,29 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Added
 
+- `Server.Disable`, `Server.Enable`, and `Server.EnableOnly`, Python
+  FastMCP's `disable`, `enable`, and `enable(only=True)`, select components
+  with a `Match` by name or URI, key, version, tag, and kind. A disabled
+  component is served as if it were not registered, on every path that
+  auth checks hide a component on. `ComponentKey` builds a key.
+- `Versioned` registers several versions of a tool, resource, template, or
+  prompt under one name. Lists show the newest version the caller may use
+  with `_meta.fastmcp.versions`, and a request reaches it or the version it
+  names in `_meta.fastmcp.version`. `VersionSpec` and `CompareVersions`
+  order versions as Python FastMCP does, `ComponentVersion` reads a
+  version, `Server.RemoveToolVersion` removes one, and
+  `Server.AddVersionFilter` with a `VersionFilter` limits the versions
+  served.
+- A tool call over HTTP whose `Mcp-Param-*` headers do not match a tool
+  that auth checks hide from the caller, or that is disabled, gets the
+  unknown-tool error, not a header mismatch that showed the tool exists.
+  The server's own tools are registered with go-sdk without their header
+  bindings, and the routing checks the headers once it knows the caller
+  may see the tool, with go-sdk's messages, which a provider's tool now
+  gets too. The check compares the headers with the arguments the client
+  sent, whatever middleware does with the call, and the `x-mcp-header`
+  keyword binds a header only when spelled exactly, as go-sdk reads it.
+
 - `Server.Manifest`, the JSON that Python FastMCP's `fastmcp inspect
   --format fastmcp` prints for a server: its identity and every tool,
   prompt, resource, and template, with tags, icons, annotations, and

@@ -198,6 +198,18 @@ and `NotifyResourceUpdated(ctx, uri)` cover changes the server cannot see,
 such as a provider's upstream. Read `docs/prompts.md` and
 `docs/extending.md`.
 
+## Visibility and versions
+
+`s.Disable(fastmcp.Match{Tags: []string{"admin"}})` hides components as
+if they were not registered, on every path; `s.Enable` overrides an
+earlier rule and `s.EnableOnly` is Python's `enable(only=True)`. A `Match`
+selects by `Names`, `Keys` (`fastmcp.ComponentKey`), `Version`, `Tags`,
+and `Components`, and its criteria narrow each other.
+`fastmcp.Versioned("2.0")` registers one version of a component; lists
+show the newest the caller may use, and a request names another in
+`_meta.fastmcp.version`. `s.AddVersionFilter(fastmcp.VersionFilter{LT:
+"2.0"})` limits the versions served. Read `docs/visibility.md`.
+
 ## Composition and duplicates
 
 `parent.Mount(child, fastmcp.WithNamespace("weather"))` serves `child`'s

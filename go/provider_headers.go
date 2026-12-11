@@ -28,6 +28,9 @@ const (
 	paramHeaderPrefix     = "Mcp-Param-"
 	base64Prefix          = "=?base64?"
 	base64Suffix          = "?="
+	// headerKeyword is the input schema keyword that binds a property to
+	// an Mcp-Param-* header.
+	headerKeyword = "x-mcp-header"
 	// maxSafeInteger is the largest integer a JSON number holds exactly
 	// as an IEEE-754 double, which SEP-2243 limits header integers to.
 	maxSafeInteger = 1<<53 - 1
@@ -36,19 +39,32 @@ const (
 // headerProperty is the part of an input schema property that the header
 // check reads.
 type headerProperty struct {
-	Header     string                    `json:"x-mcp-header"`
-	Properties map[string]headerProperty `json:"properties"`
+	Header     string
+	Properties map[string]headerProperty
 }
 
-// UnmarshalJSON reads a boolean schema, such as "extra": true, as a
+// UnmarshalJSON reads the x-mcp-header and properties keywords by their
+// exact names, as go-sdk does, so a keyword spelled in another case binds
+// nothing. It reads a boolean schema, such as "extra": true, as a
 // property with no header.
 func (p *headerProperty) UnmarshalJSON(data []byte) error {
+	*p = headerProperty{}
 	if b := bytes.TrimSpace(data); bytes.Equal(b, []byte("true")) || bytes.Equal(b, []byte("false")) {
-		*p = headerProperty{}
 		return nil
 	}
-	type plain headerProperty
-	return json.Unmarshal(data, (*plain)(p))
+	var keywords map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keywords); err != nil {
+		return err
+	}
+	if header, ok := keywords[headerKeyword]; ok {
+		if err := json.Unmarshal(header, &p.Header); err != nil {
+			return err
+		}
+	}
+	if props, ok := keywords["properties"]; ok {
+		return json.Unmarshal(props, &p.Properties)
+	}
+	return nil
 }
 
 // headerBinding is an argument, by its path of property names, and the
@@ -86,9 +102,10 @@ func collectBindings(props map[string]headerProperty, prefix []string, out []hea
 
 // checkParamHeaders returns a HeaderMismatch error when the Mcp-Param-*
 // headers of req do not mirror the arguments that tool's schema marks with
-// x-mcp-header. A request without HTTP headers, over stdio or in memory,
-// or without a protocol version header, is not checked, as go-sdk does not
-// check it.
+// x-mcp-header, with go-sdk's message for each rule. A request without
+// HTTP headers, over stdio or in memory, or without a protocol version
+// header, is not checked, and neither is one whose arguments are not an
+// object, as go-sdk does not check them.
 func checkParamHeaders(req *mcp.CallToolRequest, tool *mcp.Tool) error {
 	if req.Extra == nil || req.Extra.Header.Get(protocolVersionHeader) == "" {
 		return nil
@@ -97,14 +114,23 @@ func checkParamHeaders(req *mcp.CallToolRequest, tool *mcp.Tool) error {
 	if len(bindings) == 0 {
 		return nil
 	}
-	var args map[string]json.RawMessage
-	_ = json.Unmarshal(req.Params.Arguments, &args)
+	args, ok := argumentsObject(req.Params.Arguments)
+	if !ok {
+		return nil
+	}
 	for _, b := range bindings {
 		if err := checkParamHeader(req.Extra.Header, args, b); err != nil {
-			return &jsonrpc.Error{Code: mcp.CodeHeaderMismatch, Message: "header mismatch: " + err.Error()}
+			return mismatch(err.Error())
 		}
 	}
 	return nil
+}
+
+// argumentsObject returns a call's arguments by name, and false when they
+// are given and are not an object. Absent or null arguments are none.
+func argumentsObject(raw json.RawMessage) (map[string]json.RawMessage, bool) {
+	var args map[string]json.RawMessage
+	return args, len(raw) == 0 || json.Unmarshal(raw, &args) == nil
 }
 
 // checkParamHeader checks one binding's header against its argument.
@@ -127,10 +153,17 @@ func checkParamHeader(header http.Header, args map[string]json.RawMessage, b hea
 	}
 	value, ok := decodeHeaderValue(values[0])
 	if !ok {
-		return fmt.Errorf("%s header contains invalid characters or Base64", name)
+		if !headerSafe(values[0]) {
+			return fmt.Errorf("%s header contains invalid characters", name)
+		}
+		return fmt.Errorf("%s header contains invalid Base64 encoding", name)
 	}
-	if !headerMatches(value, raw) {
-		return fmt.Errorf("%s header value %q does not match body value", name, values[0])
+	body, primitive := headerPrimitive(raw)
+	if !primitive {
+		return fmt.Errorf("%s header present but body parameter %q is not a primitive type", name, arg)
+	}
+	if !headerMatches(value, body) {
+		return fmt.Errorf("%s header value '%s' does not match body value", name, values[0])
 	}
 	return nil
 }
@@ -155,10 +188,8 @@ func argument(args map[string]json.RawMessage, path []string) (json.RawMessage, 
 // wrapping removed, and false when it holds a character a header may not
 // carry unencoded, or Base64 that does not decode.
 func decodeHeaderValue(v string) (string, bool) {
-	for i := range len(v) {
-		if c := v[i]; c != '\t' && (c < 0x20 || c > 0x7e) {
-			return "", false
-		}
+	if !headerSafe(v) {
+		return "", false
 	}
 	encoded, ok := strings.CutPrefix(v, base64Prefix)
 	if !ok {
@@ -172,26 +203,45 @@ func decodeHeaderValue(v string) (string, bool) {
 	return string(decoded), err == nil
 }
 
-// headerMatches reports whether a decoded header value mirrors raw, a JSON
-// string, boolean, or integer. Integers compare as numbers, so "42.0"
-// matches 42. Any other JSON value matches nothing.
-func headerMatches(value string, raw json.RawMessage) bool {
+// headerSafe reports whether v holds only visible ASCII, space, and tab,
+// which is what a header value may carry unencoded.
+func headerSafe(v string) bool {
+	for i := range len(v) {
+		if c := v[i]; c != '\t' && (c < 0x20 || c > 0x7e) {
+			return false
+		}
+	}
+	return true
+}
+
+// headerPrimitive returns the value raw holds, and whether it is one a
+// header can mirror: a string, a boolean, or an integer that a JSON
+// number holds exactly.
+func headerPrimitive(raw json.RawMessage) (any, bool) {
 	// raw came from decoding the arguments, so it decodes.
 	var body any
 	_ = json.Unmarshal(raw, &body)
+	switch v := body.(type) {
+	case string, bool:
+		return v, true
+	case float64:
+		return v, v == math.Trunc(v) && math.Abs(v) <= maxSafeInteger
+	}
+	return nil, false
+}
+
+// headerMatches reports whether a decoded header value mirrors body, a
+// primitive from headerPrimitive. Integers compare as numbers, so "42.0"
+// matches 42.
+func headerMatches(value string, body any) bool {
 	switch v := body.(type) {
 	case string:
 		return value == v
 	case bool:
 		return value == strconv.FormatBool(v)
-	case float64:
-		if v != math.Trunc(v) || math.Abs(v) > maxSafeInteger {
-			return false
-		}
-		n, err := strconv.ParseFloat(value, 64)
-		return err == nil && n == v
 	}
-	return false
+	n, err := strconv.ParseFloat(value, 64)
+	return err == nil && n == body
 }
 
 // statusKey keys the statusSlot of an HTTP request's context.

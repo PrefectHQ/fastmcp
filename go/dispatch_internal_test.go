@@ -177,7 +177,7 @@ func TestRegisteringAnExtensionDoesNotHoldTheServerLockOverItsCode(t *testing.T)
 
 	s.addExtension(lockingExtension{server: s})
 
-	if len(s.currentProviders()) != 1 {
+	if len(s.providers) != 1 {
 		t.Fatal("the extension's provider is missing")
 	}
 }

@@ -97,7 +97,7 @@ type toolLooker interface {
 // arguments go to the provider as the client sent them: defaults are
 // checked but not filled in, which is the provider's own business.
 func (s *Server) checkProviderCall(ctx context.Context, req *mcp.CallToolRequest, tool *mcp.Tool) error {
-	if err := checkParamHeaders(req, tool); err != nil {
+	if err := checkParamHeaders(sentRequest(ctx, req), tool); err != nil {
 		return refuseWithStatus(ctx, http.StatusBadRequest, err)
 	}
 	input, err := providerSchema(tool.InputSchema)
