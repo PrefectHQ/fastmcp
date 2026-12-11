@@ -204,22 +204,24 @@ fn a_tilde_root_without_a_home_directory_fails_the_build() {
     );
 }
 
+/// The probe holds the first scan, so the sixteen refreshes that arrive
+/// meanwhile all come after it started.  Once it is released, one of them
+/// scans again and the other fifteen share that scan.
 #[tokio::test]
-async fn a_burst_of_requests_shares_scans() {
+async fn a_burst_of_refreshes_during_a_scan_costs_one_more_scan() {
     let root = two_skills();
-    let provider = SkillsDirectoryProvider::builder([root.path()])
-        .reload_on_request()
-        .build()
-        .unwrap();
-    let client = connect(&FastMCP::new("s").skill_source(provider.clone())).await;
+    let provider = SkillsDirectoryProvider::new([root.path()]).unwrap();
     let before = provider.inner.probe.total();
+    provider.inner.probe.hold();
+    let mut first = std::pin::pin!(provider.refresh());
+    assert!(futures::poll!(first.as_mut()).is_pending());
 
-    let reads = (0..16).map(|_| client.read_resource("skill://review/SKILL.md"));
-    let results = futures::future::join_all(reads).await;
+    let burst = futures::future::join_all((0..16).map(|_| provider.refresh()));
+    let release = async { provider.inner.probe.release() };
+    let (burst, first, ()) = futures::join!(burst, first, release);
 
-    assert!(results.iter().all(Result::is_ok));
-    assert!(provider.inner.probe.total() - before <= 2);
-    client.close().await.unwrap();
+    assert!(first.is_ok() && burst.iter().all(Result::is_ok));
+    assert_eq!(provider.inner.probe.total() - before, 2);
 }
 
 #[tokio::test]
