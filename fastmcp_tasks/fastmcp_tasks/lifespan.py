@@ -7,8 +7,9 @@ this once per runtime tree at the root and defers on mounted children, and
 lifespans run — so this no longer manages either. It starts Docket and a Worker
 when there are task-enabled components, registers those components' callables,
 and runs the worker (with the snapshot-restore dependency) until shutdown. The
-worker runs under a supervisor: if it stops unexpectedly, the crash is logged,
-the executions it stranded are marked failed, and the worker restarts.
+worker runs under a supervisor: if it stops unexpectedly, the stop is logged
+and the worker restarts; the tasks it had claimed are left to Docket's
+redelivery.
 """
 
 from __future__ import annotations
@@ -104,94 +105,61 @@ async def docket_lifespan(
                 worker_token = _current_worker.set(worker)
                 stopping = asyncio.Event()
 
-                async def fail_stranded_executions(reason: str) -> int:
-                    """Fail executions our stopped worker claimed and stranded.
-
-                    Only executions pending under our worker's consumer name
-                    are touched. Stream delivery is the ownership record:
-                    Redis gives each message to one consumer, and a pending
-                    message cannot be claimed by another worker until the
-                    redelivery timeout — far longer than this sweep takes —
-                    so a healthy worker's task can never be failed here.
-                    Queued executions are deliberately left alone: the
-                    restarted worker claims and runs them, and a queued
-                    task that crashes the worker is failed on that cycle,
-                    when the stop leaves it claimed by the dead worker.
-                    Returns how many were marked failed.
-                    """
-                    from docket.execution import ExecutionState
-
-                    snapshot = await docket.snapshot()
-                    own_worker_name = getattr(worker, "name", None)
-                    stranded = [
-                        execution
-                        for execution in snapshot.running
-                        if execution.worker == own_worker_name
-                    ]
-                    failed = 0
-                    for execution in stranded:
-                        try:
-                            await execution.sync()
-                            if execution.state in (
-                                ExecutionState.COMPLETED,
-                                ExecutionState.FAILED,
-                                ExecutionState.CANCELLED,
-                            ):
-                                continue
-                            # Cancel by key first: snapshot executions carry
-                            # no stream message id, so a terminal write alone
-                            # leaves the stream copy for the restarted worker
-                            # to run. Cancel removes it everywhere; marking
-                            # the fresh execution failed then records why.
-                            await docket.cancel(execution.key)
-                            fresh = await docket.get_execution(execution.key)
-                            if fresh is not None:
-                                await fresh.mark_as_failed(error=reason)
-                            failed += 1
-                        except Exception:
-                            logger.exception(
-                                f"Failed to mark stranded task {execution.key} "
-                                "as failed after the task worker stopped"
-                            )
-                    return failed
-
                 async def supervise_worker() -> None:
-                    """Run the worker; restart it if it stops unexpectedly.
+                    """Run the worker; log and restart it if it stops unexpectedly.
 
                     A worker that stops on its own (rather than at shutdown)
                     used to end silently: the server kept accepting tasks
                     that stayed ``working`` forever, and the error surfaced
-                    only at shutdown (#6895). Now the crash is logged at
-                    once, the executions it stranded are marked failed, and
-                    the worker restarts after the reconnection delay so
-                    tasks submitted afterwards still run.
+                    only at shutdown (#6895). Now the stop is logged when
+                    ``run_forever`` hands back control, and the worker
+                    restarts after the reconnection delay.
+
+                    The supervisor never changes a task's state. A task the
+                    stopped worker had claimed stays pending under its
+                    consumer name, and Docket's redelivery sweep hands it to
+                    a running worker (this one, restarted, or another) once
+                    ``redelivery_timeout`` passes. Deciding from here that
+                    such a task failed would need an ownership check that is
+                    atomic with the write, which Docket does not expose; a
+                    non-atomic one can cancel a task that a healthy worker
+                    has since taken over.
+
+                    Limit: Docket drains in-flight tasks before
+                    ``run_forever`` returns, so a crash of the worker loop
+                    is noticed only once the tasks already running finish.
                     """
                     while not stopping.is_set():
-                        reason = "Task worker exited unexpectedly"
                         try:
                             await worker.run_forever()
                         except asyncio.CancelledError:
                             raise
-                        except Exception as exc:
+                        except (Exception, BaseExceptionGroup) as exc:
+                            # A TaskGroup wraps a non-Exception failure in a
+                            # BaseExceptionGroup, which `except Exception`
+                            # misses. Interpreter exits and a cancel of this
+                            # supervisor still propagate.
+                            if isinstance(exc, BaseExceptionGroup) and (
+                                exc.subgroup((KeyboardInterrupt, SystemExit))
+                                is not None
+                            ):
+                                raise
+                            if stopping.is_set():
+                                break
+                            current = asyncio.current_task()
+                            if current is not None and current.cancelling():
+                                raise
                             logger.exception(
-                                "Task worker stopped; marking its stranded "
-                                "tasks failed and restarting it"
+                                "Task worker stopped unexpectedly; restarting "
+                                "it. Tasks it had claimed are redelivered "
+                                "after the redelivery timeout."
                             )
-                            reason = f"Task worker stopped unexpectedly: {exc!r}"
-                        if stopping.is_set():
-                            break
-                        try:
-                            failed = await fail_stranded_executions(reason)
-                        except Exception:
-                            logger.exception(
-                                "Failed to mark stranded tasks after the "
-                                "task worker stopped"
-                            )
-                            failed = 0
-                        if failed:
-                            logger.warning(
-                                f"Marked {failed} stranded task(s) failed "
-                                "after the task worker stopped"
+                        else:
+                            if stopping.is_set():
+                                break
+                            logger.error(
+                                "Task worker exited without an error before "
+                                "shutdown; restarting it."
                             )
                         await asyncio.sleep(settings.reconnection_delay.total_seconds())
 

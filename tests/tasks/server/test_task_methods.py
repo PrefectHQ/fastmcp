@@ -225,9 +225,7 @@ async def test_worker_crash_at_startup_queued_task_completes_after_restart(
     The first ``run_forever`` raises instead of processing, as the
     unhashable-default crash did before pydocket 0.33.1. The crash must be
     logged while the server still runs (not only at shutdown), and the task
-    queued at that moment must complete on the restarted worker: queued
-    executions belong to no worker yet, so the steward never fails them —
-    whichever worker claims one next owns its outcome.
+    queued at that moment must complete on the restarted worker.
     """
     mcp = FastMCP("worker-crash-test")
     mcp.add_extension(TasksExtension(reconnection_delay=timedelta(0)))
@@ -257,32 +255,107 @@ async def test_worker_crash_at_startup_queued_task_completes_after_restart(
 
             queued = await wait_for_task(mcp, created.task_id)
             assert queued.status == "completed"
+            assert "worker died (test)" in caplog.text
 
-            recovered = await run_task(mcp, "quick_tool", {"value": 21})
-            assert recovered.status == "completed"
-
-    assert "worker died (test)" in caplog.text
     assert starts >= 2
 
 
-async def test_worker_dying_after_claim_fails_its_task(
+class _NotAnException(BaseException):
+    """A failure that `except Exception` does not catch."""
+
+
+async def test_worker_stopped_by_base_exception_group_is_logged_and_restarted(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    """A worker that dies after claiming must fail that task, not strand it.
+    """A group holding a non-`Exception` failure must not end supervision.
 
-    The first claim raises after the real claim lands, simulating the
-    unhashable-default crash at execution pickup: the execution is claimed
-    by the dying worker and will never finish. It must reach ``failed``
-    (not sit in ``working``), the crash must be logged, and the restarted
-    worker must run the next task.
+    The worker loop runs in a TaskGroup, which reports such a failure as a
+    `BaseExceptionGroup`. Missing it would leave no worker and no log until
+    shutdown, which is the silent stop this supervisor exists to prevent.
     """
-    mcp = FastMCP("worker-dies-after-claim-test")
-    mcp.add_extension(
-        TasksExtension(reconnection_delay=timedelta(0), worker_name="dying-worker")
-    )
+    mcp = FastMCP("worker-base-group-test")
+    mcp.add_extension(TasksExtension(reconnection_delay=timedelta(0)))
 
     @mcp.tool(task=True)
     async def quick_tool(value: int) -> int:
+        return value * 2
+
+    real_run_forever = Worker.run_forever
+    starts = 0
+
+    async def dying_first_run(self: Worker) -> None:
+        nonlocal starts
+        starts += 1
+        if starts == 1:
+            raise BaseExceptionGroup("worker loop", [_NotAnException("boom (test)")])
+        await real_run_forever(self)
+
+    monkeypatch.setattr(Worker, "run_forever", dying_first_run)
+
+    with caplog.at_level(logging.ERROR, logger="fastmcp_tasks.lifespan"):
+        async with running_task_server(mcp):
+            final = await run_task(mcp, "quick_tool", {"value": 21})
+            assert final.status == "completed"
+            assert "boom (test)" in caplog.text
+
+    assert starts == 2
+
+
+async def test_worker_returning_on_its_own_is_logged_and_restarted(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """A worker that returns without an error before shutdown is still a stop."""
+    mcp = FastMCP("worker-returns-test")
+    mcp.add_extension(TasksExtension(reconnection_delay=timedelta(0)))
+
+    @mcp.tool(task=True)
+    async def quick_tool(value: int) -> int:
+        return value * 2
+
+    real_run_forever = Worker.run_forever
+    starts = 0
+
+    async def returning_first_run(self: Worker) -> None:
+        nonlocal starts
+        starts += 1
+        if starts == 1:
+            return
+        await real_run_forever(self)
+
+    monkeypatch.setattr(Worker, "run_forever", returning_first_run)
+
+    with caplog.at_level(logging.ERROR, logger="fastmcp_tasks.lifespan"):
+        async with running_task_server(mcp):
+            final = await run_task(mcp, "quick_tool", {"value": 21})
+            assert final.status == "completed"
+            assert "exited without an error" in caplog.text
+
+    assert starts == 2
+
+
+async def test_task_claimed_by_a_dying_worker_is_redelivered_and_completes(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """A task the worker claimed just before it died must run, once, later.
+
+    The supervisor leaves the task alone: it stays `working`, Docket
+    redelivers it to the restarted worker after the redelivery timeout, and
+    it completes. It is never reported `failed` in between, because a
+    terminal status that later changes would mislead a polling client.
+    """
+    mcp = FastMCP("worker-dies-after-claim-test")
+    mcp.add_extension(
+        TasksExtension(
+            reconnection_delay=timedelta(0),
+            redelivery_timeout=timedelta(milliseconds=200),
+        )
+    )
+    runs = 0
+
+    @mcp.tool(task=True)
+    async def quick_tool(value: int) -> int:
+        nonlocal runs
+        runs += 1
         return value * 2
 
     real_claim = Execution.claim
@@ -292,7 +365,7 @@ async def test_worker_dying_after_claim_fails_its_task(
         nonlocal claims
         claimed = await real_claim(self, worker)
         claims += 1
-        if worker == "dying-worker" and claimed and claims == 1:
+        if claimed and claims == 1:
             raise RuntimeError("worker died after claiming (test)")
         return claimed
 
@@ -301,39 +374,42 @@ async def test_worker_dying_after_claim_fails_its_task(
     with caplog.at_level(logging.ERROR, logger="fastmcp_tasks.lifespan"):
         async with running_task_server(mcp):
             created = await submit_task(mcp, "quick_tool", {"value": 21})
-            final = await wait_for_task(mcp, created.task_id)
-            assert final.status == "failed"
+            seen: set[str] = set()
+            deadline = asyncio.get_event_loop().time() + 10
+            while "completed" not in seen:
+                assert asyncio.get_event_loop().time() < deadline, seen
+                seen.add((await get_task(mcp, created.task_id)).status)
+                await asyncio.sleep(0.02)
+            assert seen <= {"working", "completed"}
 
-            recovered = await run_task(mcp, "quick_tool", {"value": 21})
-            assert recovered.status == "completed"
-
+    assert runs == 1
     assert "worker died after claiming (test)" in caplog.text
 
 
-async def test_dying_worker_never_fails_healthy_workers_task(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("dying_name", ["dying-worker", "shared-worker-name"])
+async def test_a_worker_crash_never_touches_another_workers_task(
+    monkeypatch: pytest.MonkeyPatch, dying_name: str
 ):
-    """One server's worker crash must not fail a task another worker claimed.
+    """One server's worker crash must leave a task another worker runs alone.
 
-    Two servers share one queue (memory backend, same name). The healthy
-    server's worker claims a blocking task; the other server's worker then
-    dies and its supervisor sweeps. Stream delivery is the ownership
-    record, so the healthy worker's pending execution is never touched:
-    it must still report ``working`` after the sweep and ``completed``
-    once released.
+    Two servers share one queue. The healthy one runs a blocking task; the
+    other's worker dies and restarts. The task must stay `working` and then
+    complete, also when both workers were given the same name.
     """
     healthy = FastMCP("crash-race-healthy")
     healthy.add_extension(
         TasksExtension(
-            url="memory://", name="crash-race-shared", worker_name="healthy-worker"
+            url="memory://",
+            name=f"crash-race-{dying_name}",
+            worker_name="shared-worker-name",
         )
     )
     dying = FastMCP("crash-race-dying")
     dying.add_extension(
         TasksExtension(
             url="memory://",
-            name="crash-race-shared",
-            worker_name="dying-worker",
+            name=f"crash-race-{dying_name}",
+            worker_name=dying_name,
             reconnection_delay=timedelta(0),
         )
     )
@@ -356,7 +432,7 @@ async def test_dying_worker_never_fails_healthy_workers_task(
 
     async def dying_first_run(self: Worker) -> None:
         nonlocal dying_starts
-        if getattr(self, "name", None) == "dying-worker":
+        if self is dying._worker:
             dying_starts += 1
             if dying_starts == 1:
                 await crash_now.wait()
@@ -366,19 +442,20 @@ async def test_dying_worker_never_fails_healthy_workers_task(
 
     monkeypatch.setattr(Worker, "run_forever", dying_first_run)
 
-    async with running_task_server(healthy), running_task_server(dying):
+    async with running_task_server(healthy):
         created = await submit_task(healthy, "blocking_tool", {})
         await started.wait()
+        async with running_task_server(dying):
+            crash_now.set()
+            await restarted.wait()
+            await asyncio.sleep(0.2)
 
-        crash_now.set()
-        await restarted.wait()
+            during = await get_task(healthy, created.task_id)
+            assert during.status == "working"
 
-        during = await get_task(healthy, created.task_id)
-        assert during.status == "working"
-
-        release.set()
-        final = await wait_for_task(healthy, created.task_id)
-        assert final.status == "completed"
+            release.set()
+            final = await wait_for_task(healthy, created.task_id)
+            assert final.status == "completed"
 
 
 async def test_tasks_update_acks_empty():
