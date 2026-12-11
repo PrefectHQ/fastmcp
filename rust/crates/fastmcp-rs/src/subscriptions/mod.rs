@@ -150,7 +150,15 @@ impl Frozen {
             () = context.cancelled() => None,
             () = self.shutdown.cancelled() => None,
         };
-        failed.map_or(Ok(()), |error| Err(stream_failed(&error)))
+        outcome(failed)
+    }
+}
+
+/// The result of a stream that ended: graceful unless a send failed.
+fn outcome(failed: Option<SubscriptionSendError>) -> Result<(), ErrorData> {
+    match failed {
+        None => Ok(()),
+        Some(error) => Err(stream_failed(&error)),
     }
 }
 
@@ -158,16 +166,16 @@ fn stream_failed(error: &SubscriptionSendError) -> ErrorData {
     ErrorData::internal_error(format!("the subscription stream failed: {error}"), None)
 }
 
-/// Delivers until a send fails, and returns the error.
+/// Delivers until a send fails, which is the only way it returns.
 async fn deliver_until_failure(
     sink: &SubscriptionSink,
     stream: &mut Stream,
 ) -> SubscriptionSendError {
-    let mut failure = None;
-    while failure.is_none() {
-        failure = deliver(sink, stream).await.err();
+    loop {
+        if let Err(error) = deliver(sink, stream).await {
+            return error;
+        }
     }
-    failure.unwrap_or(SubscriptionSendError::SubscriptionClosed)
 }
 
 /// Waits for one change or update and sends it to the sink.  An error ends
