@@ -17,7 +17,7 @@ var publicPackages = []string{
 	".", "client", "skills", "fastmcptest",
 	"auth", "auth/authtest", "auth/ssrf",
 	"store", "store/storetest", "store/file", "store/encrypted", "store/redis",
-	"oauth",
+	"oauth", "oauth/providers",
 	"middleware",
 	"otel",
 	"events",

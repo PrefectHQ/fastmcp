@@ -434,3 +434,16 @@ is required with `ConsentExternal` or `ConsentDisabled`. A multi-tenant
 OIDC issuer needs `NewTokenVerifier` naming the accepted tenants'
 issuers. `ProxyOptions.IdentityAssertion` accepts SEP-990 ID-JAGs. Read
 `docs/oauth.md`.
+
+For a named identity provider, use `oauth/providers`, which fills in
+Python's endpoints, scopes, and verifier: `providers.NewGitHub`,
+`NewGoogle`, `NewDiscord`, `NewWorkOS`, `NewClerk`, and `NewHuggingFace`
+return an `*oauth.Proxy` from `providers.XxxOptions{Proxy:
+oauth.ProxyOptions{...}}`, and `NewAzure` an `*providers.Azure` that embeds
+one; `NewAuth0`, `NewAWSCognito`, and `NewOCI` take a
+context and return an `*oauth.OIDCProxy`; `NewKeycloak`, `NewSupabase`,
+`NewAuthKit`, `NewAuth0MCP`, `NewDescope`, `NewScalekit`, `NewPropelAuth`,
+and `NewAuthplane` are resource servers for providers that register
+clients themselves. A multi-tenant Azure app needs `AllowedTenants`. A
+tool calls another API as the user with `azure.OBOToken(ctx, scopes...)`.
+Read `docs/providers.md`.

@@ -313,7 +313,8 @@ Providers such as GitHub, Google, and Azure do not let MCP clients
 register themselves. `oauth.NewProxy` returns a `Proxy`, Python FastMCP's
 `OAuthProxy`: an authorization server that MCP clients register with,
 which sends their users to the upstream provider through one OAuth app
-of its own.
+of its own. For a named provider, [Identity providers](providers.md) has
+constructors with its endpoints, scopes, and verifier filled in.
 
 ```go
 func ExampleNewProxy() {

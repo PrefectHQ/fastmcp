@@ -569,6 +569,22 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   for those queued behind it. The fetch finishes on its own, within 30
   seconds for a JWKS and 5 seconds for each metadata URL, and fills the
   cache for the next request.
+- `auth.MultiAuth.Routes` builds each verifier's routes for the MCP path
+  too, as Python's `set_mcp_path` reaches every verifier, so an
+  `oauth.Proxy` used as a verifier verifies its tokens, and a provider
+  that binds its audience to the resource URL binds it to the real path.
+- Named identity providers in `oauth/providers`, Python FastMCP's
+  `fastmcp.server.auth.providers`, with Python's endpoints, scopes, and
+  claims. Proxies: `NewGitHub`, `NewGoogle`, `NewDiscord`, `NewAzure` and
+  `NewAzureB2C`, `NewWorkOS`, `NewClerk`, and `NewHuggingFace`, each with
+  its token verifier, and `Azure.OBOToken` for Entra's on-behalf-of
+  exchange, one `jwt-bearer` request with a cache. OpenID Connect proxies:
+  `NewAuth0`, `NewAWSCognito`, and `NewOCI`. Resource servers: `NewKeycloak`,
+  `NewSupabase`, `NewAuthKit`, `NewAuth0MCP`, `NewDescope`, `NewScalekit`,
+  `NewPropelAuth`, and `NewAuthplane`. A multi-tenant Azure app names the
+  tenants it accepts, and a verifier whose provider API fails answers 500
+  instead of refusing the token. `docs/providers.md` lists where they
+  depart from Python.
 - OAuth proxies in the `oauth` module, Python FastMCP's `OAuthProxy` and
   `OIDCProxy`: `oauth.NewProxy` puts an authorization server for MCP
   clients in front of a provider without dynamic registration, and

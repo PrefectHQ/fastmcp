@@ -156,6 +156,43 @@ func TestMultiAuthWithoutAServer(t *testing.T) {
 	}
 }
 
+// routed is a verifier that records the MCP paths its routes were built
+// for, as a provider that binds itself to the path, such as an OAuth
+// proxy, needs them.
+type routed struct {
+	fastmcp.BaseAuthProvider
+	paths *[]string
+}
+
+func (routed) VerifyToken(context.Context, string) (*fastmcp.VerifiedToken, error) {
+	return nil, fastmcp.ErrInvalidToken
+}
+
+func (r routed) Routes(mcpPath string) []fastmcp.AuthRoute {
+	*r.paths = append(*r.paths, mcpPath)
+	return []fastmcp.AuthRoute{{Path: "/verifier-route"}}
+}
+
+func TestMultiAuthBuildsEachVerifiersRoutes(t *testing.T) {
+	t.Parallel()
+	var withServer, without []string
+	server := remote(t, auth.RemoteAuthOptions{
+		TokenVerifier:        staticTokens(),
+		AuthorizationServers: []string{"https://auth.example.com"},
+		BaseURL:              "https://api.example.com",
+	})
+	got := map[string]any{
+		"server routes":  len(newMulti(t, auth.MultiAuthOptions{Server: server, Verifiers: []auth.Source{{ID: "a", Verifier: routed{paths: &withServer}}}}).Routes("/mcp")),
+		"no server":      newMulti(t, auth.MultiAuthOptions{Verifiers: []auth.Source{{ID: "a", Verifier: routed{paths: &without}}}}).Routes("/api"),
+		"with server":    withServer,
+		"without server": without,
+	}
+	want := `{"no server":null,"server routes":1,"with server":["/mcp"],"without server":["/api"]}`
+	if b, _ := json.Marshal(got); string(b) != want {
+		t.Fatalf("got %s", b)
+	}
+}
+
 func TestNestedMultiAuthKeepsTheOriginalClientID(t *testing.T) {
 	t.Parallel()
 	inner := newMulti(t, auth.MultiAuthOptions{Verifiers: []auth.Source{{ID: "inner", Verifier: staticTokens()}}})
