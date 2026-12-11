@@ -6,7 +6,10 @@ this once per runtime tree at the root and defers on mounted children, and
 ``SharedContext`` plus the server ContextVar are established before extension
 lifespans run — so this no longer manages either. It starts Docket and a Worker
 when there are task-enabled components, registers those components' callables,
-and runs the worker (with the snapshot-restore dependency) until shutdown.
+and runs the worker (with the snapshot-restore dependency) until shutdown. The
+worker runs under a supervisor: if it stops unexpectedly, the stop is logged
+and the worker restarts; the tasks it had claimed are left to Docket's
+redelivery.
 """
 
 from __future__ import annotations
@@ -100,14 +103,75 @@ async def docket_lifespan(
             ) as worker:
                 server._worker = worker
                 worker_token = _current_worker.set(worker)
+                stopping = asyncio.Event()
+
+                async def supervise_worker() -> None:
+                    """Run the worker; log and restart it if it stops unexpectedly.
+
+                    A worker that stops on its own (rather than at shutdown)
+                    used to end silently: the server kept accepting tasks
+                    that stayed ``working`` forever, and the error surfaced
+                    only at shutdown (#6895). Now the stop is logged when
+                    ``run_forever`` hands back control, and the worker
+                    restarts after the reconnection delay.
+
+                    The supervisor never changes a task's state. A task the
+                    stopped worker had claimed stays pending under its
+                    consumer name, and Docket's redelivery sweep hands it to
+                    a running worker (this one, restarted, or another) once
+                    ``redelivery_timeout`` passes. Deciding from here that
+                    such a task failed would need an ownership check that is
+                    atomic with the write, which Docket does not expose; a
+                    non-atomic one can cancel a task that a healthy worker
+                    has since taken over.
+
+                    Limit: Docket drains in-flight tasks before
+                    ``run_forever`` returns, so a crash of the worker loop
+                    is noticed only once the tasks already running finish.
+                    """
+                    while not stopping.is_set():
+                        try:
+                            await worker.run_forever()
+                        except asyncio.CancelledError:
+                            raise
+                        except (Exception, BaseExceptionGroup) as exc:
+                            # A TaskGroup wraps a non-Exception failure in a
+                            # BaseExceptionGroup, which `except Exception`
+                            # misses. Interpreter exits and a cancel of this
+                            # supervisor still propagate.
+                            if isinstance(exc, BaseExceptionGroup) and (
+                                exc.subgroup((KeyboardInterrupt, SystemExit))
+                                is not None
+                            ):
+                                raise
+                            if stopping.is_set():
+                                break
+                            current = asyncio.current_task()
+                            if current is not None and current.cancelling():
+                                raise
+                            logger.exception(
+                                "Task worker stopped unexpectedly; restarting "
+                                "it. Tasks it had claimed are redelivered "
+                                "after the redelivery timeout."
+                            )
+                        else:
+                            if stopping.is_set():
+                                break
+                            logger.error(
+                                "Task worker exited without an error before "
+                                "shutdown; restarting it."
+                            )
+                        await asyncio.sleep(settings.reconnection_delay.total_seconds())
+
                 try:
-                    worker_task = asyncio.create_task(worker.run_forever())
+                    worker_task = asyncio.create_task(supervise_worker())
                     try:
                         yield
                     finally:
                         # End-and-reenter never parks a worker on input, so a
                         # task waiting for input holds no worker slot: cancelling
-                        # run_forever drains promptly regardless of task state.
+                        # the supervisor drains promptly regardless of task state.
+                        stopping.set()
                         worker_task.cancel()
                         with suppress(asyncio.CancelledError):
                             await worker_task
