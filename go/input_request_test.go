@@ -116,7 +116,7 @@ func TestClientCapabilitiesReportsWhatTheClientDeclared(t *testing.T) {
 
 	res := callTool(t, cs, "caps", nil)
 
-	if got := resultJSON(t, res); got != `{"content":[{"type":"text","text":"elicitation"}]}` {
+	if got := resultJSON(t, res); got != `{"content":[{"type":"text","text":"elicitation"}],"structuredContent":{"result":"elicitation"}}` {
 		t.Fatalf("got %s", got)
 	}
 }

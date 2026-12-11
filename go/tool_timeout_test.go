@@ -85,7 +85,7 @@ func TestToolWithinItsTimeoutReturnsNormally(t *testing.T) {
 
 	res := callTool(t, connect(t, s), "quick", nil)
 
-	if want := `{"content":[{"type":"text","text":"done"}]}`; resultJSON(t, res) != want {
+	if want := `{"content":[{"type":"text","text":"done"}],"structuredContent":{"result":"done"}}`; resultJSON(t, res) != want {
 		t.Fatalf("got %s", resultJSON(t, res))
 	}
 }

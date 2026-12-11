@@ -96,7 +96,18 @@
         "properties": {},
         "type": "object"
       },
-      "output_schema": null,
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "x-fastmcp-wrap-result": true
+      },
       "annotations": {
         "title": null,
         "read_only_hint": false,
@@ -125,7 +136,18 @@
         ],
         "type": "object"
       },
-      "output_schema": null,
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "x-fastmcp-wrap-result": true
+      },
       "annotations": null,
       "tags": [
         "sky"

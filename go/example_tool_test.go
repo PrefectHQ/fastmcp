@@ -211,7 +211,7 @@ func ExampleAddTool_text() {
 	text, _ := res.Content[0].(*mcp.TextContent)
 	fmt.Println(text.Text, res.StructuredContent)
 	_ = c.Close()
-	// Output: Hello, Ada! <nil>
+	// Output: Hello, Ada! map[result:Hello, Ada!]
 }
 
 func ExampleToolOption() {

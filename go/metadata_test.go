@@ -98,7 +98,7 @@ func TestComponentMetadataIsInTheLists(t *testing.T) {
 		}, `"annotations":{"idempotentHint":false,"readOnlyHint":false,"title":"Fancy"}`},
 		{"tool output schema", listedTools, func(s *fastmcp.Server) {
 			fastmcp.AddTool(s, "t", says[noParams]("x"), fastmcp.OutputSchema(&jsonschema.Schema{Type: "string"}))
-		}, `"outputSchema":{"type":"string"}`},
+		}, `"outputSchema":{"properties":{"result":{"type":"string"}},"required":["result"],"type":"object","x-fastmcp-wrap-result":true}`},
 		{"resource icons", listedResources, func(s *fastmcp.Server) {
 			fastmcp.AddResource(s, "file:///r", says0("x"), icons)
 		}, iconJSON},

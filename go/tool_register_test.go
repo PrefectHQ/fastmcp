@@ -36,7 +36,8 @@ func TestToolListsItsOptions(t *testing.T) {
 		`"inputSchema":{"additionalProperties":false,"properties":{` +
 		`"query":{"description":"Words to search for","type":"string"},` +
 		`"sort":{"default":"newest","enum":["newest","oldest"],"type":"string"}},` +
-		`"required":["query"],"type":"object"},"name":"search","title":"Search"}`
+		`"required":["query"],"type":"object"},"name":"search",` +
+		`"outputSchema":{"properties":{"result":{"type":"string"}},"required":["result"],"type":"object","x-fastmcp-wrap-result":true},"title":"Search"}`
 	if got := wireJSON(t, tool); got != want {
 		t.Fatalf("got %s", got)
 	}
@@ -57,7 +58,8 @@ func TestToolSchemaOptionsReplaceTheDerivedSchemas(t *testing.T) {
 
 	got := wireJSON(t, map[string]any{"in": tool.InputSchema, "out": tool.OutputSchema})
 	want := `{"in":{"properties":{"query":{"minLength":1,"type":"string"}},"type":"object"},` +
-		`"out":{"description":"Matching notes","type":"string"}}`
+		`"out":{"properties":{"result":{"description":"Matching notes","type":"string"}},` +
+		`"required":["result"],"type":"object","x-fastmcp-wrap-result":true}}`
 	if got != want {
 		t.Fatalf("got %s", got)
 	}

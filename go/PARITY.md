@@ -120,18 +120,19 @@ Chris decided (D-numbers are from the decisions record):
 - Stdio shutdown cancels in-flight handlers after `ShutdownTimeout` (30 s) from
   stdin's end, so `echo req | server` still replies; Python cancels at once.
 
+## Result wrapping
+
+Non-object data returns use Python FastMCP 4.2.8's `{"result": ...}`
+structured content, object output schema, and FastMCP wrap markers.
+`client.CallToolAs` unwraps marked results. The Python interop test compares
+strings, numbers, booleans, arrays, null, and objects.
+
 ## Open bugs and follow-ups
 
 OpenAPI: the parser accepts JSON documents only and does not construct a
 provider directly from a FastAPI app. External references are rejected; Python
 skips invalid external references with a warning. The default tool title and
 empty `_meta.fastmcp.tags` differ from Python's root component listing.
-
-Result wrapping (do first): Python 4.2.8 wraps every non-object tool return,
-including `-> str`, as `{"result": ...}` with `outputSchema`
-`x-fastmcp-wrap-result` and `_meta.fastmcp.wrap_result`.  Go sends all
-primitives raw.  Wrap primitives and strings; update the interop tests
-(`interop/`).
 
 Wire parity:
 - Python sends `_meta.fastmcp.tags` (even `[]`) on every listed component; Go

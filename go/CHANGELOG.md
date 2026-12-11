@@ -11,6 +11,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 2026-07-28 only.
 
 ### Added
+- Tool returns with a non-object data type now advertise an object output
+  schema and send the value under `structuredContent.result`, with the
+  FastMCP wrap markers. `client.CallToolAs` unwraps marked results.
+
 - Serve an OpenAPI 3 document as MCP tools, resources, and resource templates
   with the new `openapi` module.
 

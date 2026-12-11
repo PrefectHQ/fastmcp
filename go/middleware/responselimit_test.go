@@ -239,6 +239,23 @@ func TestResponseLimitingKeepsTheOutputSchemasOfOtherTools(t *testing.T) {
 	}
 }
 
+func TestResponseLimitingLeavesToolsWithoutOutputSchemasAlone(t *testing.T) {
+	t.Parallel()
+	m := middleware.NewResponseLimitingMiddleware(middleware.ResponseLimitingOptions{})
+	s := fastmcp.New("raw", fastmcp.WithMiddleware(m))
+	fastmcp.AddTool(s, "raw", func(context.Context, struct{}) (*fastmcp.ToolResult, error) {
+		return &fastmcp.ToolResult{Content: []mcp.Content{fastmcp.Text("ok")}}, nil
+	})
+
+	tools, err := connectTo(t, s).ListTools(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools) != 1 || tools[0].Name != "raw" || tools[0].OutputSchema != nil {
+		t.Fatalf("got %+v", tools)
+	}
+}
+
 func TestResponseLimitingDoesNotChangeTheListItGets(t *testing.T) {
 	t.Parallel()
 	logger, _ := newLogCapture()

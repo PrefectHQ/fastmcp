@@ -36,8 +36,7 @@ func NewTool[In, Out any](name string, fn func(context.Context, In) (Out, error)
 	if !input.IsObject() {
 		panic(fmt.Sprintf(`fastmcp: tool %q: the input schema's type must be "object"`, name))
 	}
-	convert, derive := resultConverter[Out]()
-	output, err := buildSchema(cfg.outputSchema, derive)
+	convert, output, err := resultShape[Out](cfg.outputSchema)
 	if err != nil {
 		panic(fmt.Sprintf("fastmcp: tool %q: output schema: %v", name, err))
 	}

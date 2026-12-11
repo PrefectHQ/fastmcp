@@ -46,7 +46,8 @@ fastmcp.AddTool(s, "convert_length", convertLength,
 ```
 
 A struct result gets an output schema and goes to the client as
-`structuredContent`; a string result is one text block. Unknown properties
+`structuredContent`; a string result is text plus a wrapped structured result.
+Unknown properties
 are refused, and arguments are validated before the handler runs.
 Registration panics when a type cannot become a schema, so a bad tag fails
 at startup, not on the first call.

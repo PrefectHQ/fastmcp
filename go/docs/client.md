@@ -280,9 +280,9 @@ func newCalculator() *fastmcp.Server {
 ```
 
 `client.CallToolAs[T]` decodes the result's `structuredContent` into a `T`.
-For a tool that returns plain text, use `string`: when the result has no
-structured content, `CallToolAs[string]` returns the text of the first
-content block.
+When `_meta.fastmcp.wrap_result` is true, it decodes the value under
+`structuredContent.result`. For a tool that returns plain text without
+structured content, `CallToolAs[string]` returns the first text block.
 
 ```go
 func ExampleCallToolAs() {

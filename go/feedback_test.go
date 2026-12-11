@@ -22,7 +22,7 @@ func TestFeedbackToolDeliversTheReport(t *testing.T) {
 	})
 
 	want := fastmcp.FeedbackReport{Task: "Find my order", Description: "Scanned every order", Suggestion: "Add search"}
-	if got != want || resultJSON(t, res) != `{"content":[{"type":"text","text":"Feedback received."}]}` {
+	if got != want || resultJSON(t, res) != `{"content":[{"type":"text","text":"Feedback received."}],"structuredContent":{"result":"Feedback received."}}` {
 		t.Fatalf("report %+v, result %s", got, resultJSON(t, res))
 	}
 }
@@ -40,7 +40,8 @@ func TestFeedbackToolListing(t *testing.T) {
 		`"description":{"description":"What you tried, what happened, and how it affected the task.","type":"string"},` +
 		`"suggestion":{"description":"A change that would have helped, if known.","type":"string"},` +
 		`"task":{"description":"What you were trying to accomplish.","type":"string"},` +
-		`"tool_name":{"description":"The relevant tool, if one exists.","type":"string"}},"required":["task","description"],"type":"object"},"name":"submit_feedback"}`
+		`"tool_name":{"description":"The relevant tool, if one exists.","type":"string"}},"required":["task","description"],"type":"object"},"name":"submit_feedback",` +
+		`"outputSchema":{"properties":{"result":{"type":"string"}},"required":["result"],"type":"object","x-fastmcp-wrap-result":true}}`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
