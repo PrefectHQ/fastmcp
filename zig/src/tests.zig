@@ -134,7 +134,9 @@ test "tools list carries derived schemas" {
     try testing.expect(add.get("annotations").?.object.get("readOnlyHint").?.bool);
 
     const greet = tools[1].object;
-    try testing.expect(greet.get("outputSchema") == null);
+    const greet_output = greet.get("outputSchema").?.object;
+    try testing.expectEqualStrings("string", greet_output.get("properties").?.object.get("result").?.object.get("type").?.string);
+    try testing.expect(greet_output.get("x-fastmcp-wrap-result").?.bool);
     const name = greet.get("inputSchema").?.object.get("properties").?.object.get("name").?.object;
     try testing.expectEqualStrings("who to greet", name.get("description").?.string);
 }
@@ -164,6 +166,8 @@ test "calling tools" {
 
     try testing.expectEqualStrings("HELLO, NATE", try f.harness.callText(a, "greet", .{ .name = "nate", .shout = true }));
     try testing.expectEqualStrings("hello, kai", try f.harness.callText(a, "greet", .{ .name = "kai" }));
+    const greeted = (try f.harness.call(a, "greet", .{ .name = "kai" })).result;
+    try testing.expectEqualStrings("hello, kai", greeted.get("structuredContent").?.object.get("result").?.string);
 
     const kept = (try f.harness.call(a, "remember", .{ .text = "bufo" })).result;
     try testing.expectEqual(@as(i64, 1), kept.get("structuredContent").?.object.get("count").?.integer);
