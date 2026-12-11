@@ -148,6 +148,7 @@ test "server metadata rides on serverInfo" {
     defer f.stop();
     const a = f.arena.allocator();
     const discovered = (try f.harness.client.connect(a)).result;
+    try testing.expectEqualStrings("private", discovered.get("cacheScope").?.string);
     const info = discovered.get("_meta").?.object.get("io.modelcontextprotocol/serverInfo").?.object;
     try testing.expectEqualStrings("https://example.test/notes", info.get("websiteUrl").?.string);
     try testing.expectEqualStrings("https://example.test/notes.png", info.get("icons").?.array.items[0].object.get("src").?.string);
