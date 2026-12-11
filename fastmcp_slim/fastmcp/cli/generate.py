@@ -243,8 +243,15 @@ def _resolve_tool_param_flags(
       or ``None`` if the parameter can rely on cyclopts' default name transform.
     """
     items: list[tuple[str, str, str, str]] = []
+    # Names with no ASCII letters or digits (``城市``, ``__``) sanitize to
+    # underscores only, which cyclopts would turn into the unusable flag ``--``.
+    # They get an explicit ``--arg`` / ``--arg-2`` / ... flag instead.
+    unnamed_props: list[str] = []
     for prop_name in properties:
         safe_name = _to_python_identifier(prop_name)
+        if not safe_name.strip("_"):
+            unnamed_props.append(prop_name)
+            continue
         if safe_name in {"_call_tool", "_json_text", "isinstance", "json", "str"}:
             safe_name = f"{safe_name}_"
         default_flag = _param_to_cli_flag(prop_name)
@@ -255,14 +262,15 @@ def _resolve_tool_param_flags(
     for prop_name, safe_name, default_flag, norm_key in items:
         groups[norm_key].append((prop_name, safe_name, default_flag))
 
-    # Fast path: no collisions anywhere in the tool
-    if all(len(group) == 1 for group in groups.values()):
-        return {
-            prop_name: (default_flag, None) for prop_name, _, default_flag, _ in items
-        }
-
     result: dict[str, tuple[str, str | None]] = {}
     assigned_norms: set[str] = set()
+
+    # Fast path: no collisions anywhere in the tool
+    if all(len(group) == 1 for group in groups.values()):
+        for prop_name, _, default_flag, norm_key in items:
+            result[prop_name] = (default_flag, None)
+            assigned_norms.add(norm_key)
+        return _assign_unnamed_flags(result, assigned_norms, unnamed_props)
 
     # Pass 1: non-colliding flags claim their default
     for norm_key, group_items in groups.items():
@@ -300,6 +308,23 @@ def _resolve_tool_param_flags(
                 assigned_norms.add(norm)
                 result[prop_name] = (candidate, candidate)
 
+    return _assign_unnamed_flags(result, assigned_norms, unnamed_props)
+
+
+def _assign_unnamed_flags(
+    result: dict[str, tuple[str, str | None]],
+    assigned_norms: set[str],
+    unnamed_props: list[str],
+) -> dict[str, tuple[str, str | None]]:
+    """Give each property without a usable flag an explicit ``--arg`` flag."""
+    for prop_name in unnamed_props:
+        candidate = "--arg"
+        suffix = 2
+        while candidate in assigned_norms:
+            candidate = f"--arg-{suffix}"
+            suffix += 1
+        assigned_norms.add(candidate)
+        result[prop_name] = (candidate, candidate)
     return result
 
 

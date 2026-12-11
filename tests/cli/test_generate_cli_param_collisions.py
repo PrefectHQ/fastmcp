@@ -117,3 +117,37 @@ async def test_three_way_collision_round_trips_through_cyclopts() -> None:
         "a_b": "v-a_b",
         "a_b_2": "v-a_b_2",
     }
+
+
+def test_unrepresentable_names_get_usable_arg_flags() -> None:
+    assert _resolve_tool_param_flags({"城市": {}}) == {"城市": ("--arg", "--arg")}
+
+    flags = _effective_flags({"城市": {}, "答案": {}, "__": {}, "arg": {}})
+
+    assert flags == {
+        "城市": "--arg-2",
+        "答案": "--arg-3",
+        "__": "--arg-4",
+        "arg": "--arg",
+    }
+
+
+async def test_non_ascii_name_round_trips_through_cyclopts() -> None:
+    props = {"城市": {"type": "string"}, "答案": {"type": "string"}}
+    _, namespace = _generate([_tool(*props.items())])
+
+    flags = _effective_flags(props)
+    assert flags == {"城市": "--arg", "答案": "--arg-2"}
+    captured: list[dict[str, Any]] = []
+
+    async def capture(name: str, arguments: dict[str, Any]) -> str:
+        captured.append(arguments)
+        return "ok"
+
+    namespace["_call_tool"] = capture
+    await namespace["app"].run_async(
+        ["call-tool", "do", "--arg", "Paris", "--arg-2", "42"],
+        result_action="return_value",
+    )
+
+    assert captured == [{"城市": "Paris", "答案": "42"}]
