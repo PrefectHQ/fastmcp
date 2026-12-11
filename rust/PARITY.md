@@ -35,7 +35,7 @@ for what landed; this table was written from main at `191a305`.
 | 13 | Component metadata, `AppConfig` | landed ba00f73 | Metadata, file resources, output wrapping |
 | 14 | Composition | landed 2f83d51 | Providers, `mount`, namespaces |
 | 15 | Auth checks | landed bfa3e96 | `require_scopes`, `require_roles`, `restrict_tag`, `AuthMiddleware` |
-| 16 | Telemetry | built on branch `otel` at 7716b40; waits to land after the CI fix on branch `ci-flake` | Spans, `fastmcp-rs-otel`; review `otel` findings 1 to 6 first (see Open items) |
+| 16 | Telemetry | built on branch `otel` at 7716b40; rebase and review before landing | Spans, `fastmcp-rs-otel`; review `otel` findings 1 to 6 first (see Open items) |
 | 17 | Built-in middleware, tool timeout | landed 1d3383b | Logging, timing, retry, rate limit, tool timeouts |
 | 18 | Context surface | landed 5adaa7b | Request context, in-process calls, redaction |
 | 19 | Manifest | landed 191a305 | `Server::manifest` (inspect JSON) |
@@ -61,8 +61,7 @@ progress.
 
 | Branch | Workstream | State at handoff |
 | --- | --- | --- |
-| `ci-flake` | CI | Disk-space step added; coverage flake in `transport/http.rs` diagnosed (signal test races the testserver's stdin close), fix half-written.  Land first. |
-| `otel` | 16 telemetry | Complete and checked; its probe failed only on the two CI problems `ci-flake` fixes.  Rebase onto `ci-flake` and land. |
+| `otel` | 16 telemetry | Complete and checked; draft PR #14 needs the review findings settled, a rebase onto main, and a fresh CI probe. |
 | `consent` | 20b consent, store `put_if_absent` | Built; the oauth crate's tests pass.  `just check`, conformance and interop not run. |
 | `transforms` | 21 transforms | Does not compile (19 errors after the last edits).  Core lookup was tested before them. |
 | `tasks` | 24 tasks on docket-rs | The crate's tests pass; coverage, conformance fixtures and docs left.  Does not advertise `execution.taskSupport` yet: resolve before landing. |
@@ -96,9 +95,8 @@ for list, call, read, get, `skills/*`, `tasks/*`, `events/*`.  `_meta` carries
 event.  One metric with `UsageMiddleware` only: histogram
 `mcp.server.operation.duration` in seconds for `tools/call` and
 `prompts/get`.  The Go version is `otel/` (a nested module) and `telemetry.go`.
-Landing steps: land `ci-flake` first (Linux Test job ran out of runner disk, and
-coverage missed one line in `transport/http.rs`, a timing flake), rebase
-`otel`, run the draft-PR probe, then push.  Review findings to settle (from
+Landing steps: rebase `otel` onto main, settle the review findings, run the
+draft-PR probe, then push.  Review findings to settle (from
 `review-rs-otel`, the findings are against the `otel` branch):
 1. `resources/read` builds every fixed resource's definition even with no
    telemetry registered; make it lazy.
@@ -531,9 +529,9 @@ Wire and parity:
 - Macros resolve the main crate path through `proc-macro-crate`, so a
   renamed dependency works.  Keep it that way.
 
-Known-open CI flakes: a coverage line in `transport/http.rs` that only some
-schedules cover (fix is on `ci-flake`); the Linux Test job runs out of disk
-(only the Coverage job frees disk: make the Test job free it too).
+The Linux Test and interop jobs free runner disk before compiling.  The
+signal tests hold the testserver's stdin open through process exit, so
+coverage of `run_http` does not depend on whether stdin EOF wins a race.
 
 ## How to work
 
