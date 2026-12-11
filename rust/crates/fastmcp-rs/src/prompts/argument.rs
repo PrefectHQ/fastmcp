@@ -253,8 +253,8 @@ mod tests {
         let error = arguments.get::<String>("code").unwrap_err();
 
         assert_eq!(
-            error.into_protocol(false),
-            ProtocolError::invalid_params(r#"invalid arguments: "code" is required"#)
+            error.to_string(),
+            ProtocolError::invalid_params(r#"invalid arguments: "code" is required"#).to_string()
         );
     }
 

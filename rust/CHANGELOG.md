@@ -230,6 +230,29 @@ the `client-auth` feature.
   also gains `method`, `kind` (a `RequestKind`), `server`, `meta`, `peer`,
   and `access_token` (an `AccessToken` that an HTTP authentication layer
   puts in the request's extensions).
+- Middleware (`fastmcp::middleware`, [docs/middleware.md](docs/middleware.md)),
+  the port of Python FastMCP's middleware: `FastMCP::middleware` adds a
+  `Middleware`, whose hooks run around every request and notification,
+  the first added outermost.  The hooks are `on_message`, `on_request`,
+  and `on_notification`, which see a `Message`, and `on_discover`,
+  `on_call_tool`, `check_resource_access`, `on_read_resource`,
+  `on_get_prompt`, `on_complete`, and the four list hooks, which see the
+  request's params and the whole list before paging.  Hooks return a
+  `RequestError`, which keeps the handler's error as its `cause()`; the
+  server masks errors once, after the outermost middleware.  A panic in a
+  hook fails only its request.  `ServerHandle::get_tool`, `get_resource`,
+  `get_resource_template`, and `get_prompt` look up one definition with no
+  middleware.  `intercept_tool_call`, `ToolCallNext::run`, and
+  `ServerHandle::call_tool` return a `RequestError`, and a tool that fails
+  comes back from them as `Err`, not as `Ok` with a result whose `isError`
+  is true; the server turns it into that result after the outermost
+  middleware.  `RequestError::into_tool_response(&ctx)` makes the same
+  result, masked as the server masks it, for an extension that runs a
+  call outside the request.  `ToolError`, `PromptError`, and
+  `ResourceError` convert from a `RequestError`, so a handler that calls
+  `ServerHandle::call_tool` passes its failure on with `?`.  `server/discover`
+  runs through the same dispatch as every request, so it gets a request
+  span and the server's identity in `_meta`.
 - Bearer token authentication over HTTP, the resource-server side of MCP
   authorization ([docs/auth.md](docs/auth.md)).  `FastMCP::auth` takes an
   `fastmcp::auth::AuthProvider`, and the HTTP transport then answers a

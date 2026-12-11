@@ -5,9 +5,9 @@
 //! `io.modelcontextprotocol/serverInfo` in the `_meta` of every result.
 
 use rmcp::model::{
-    CallToolResponse, CustomResult, GetPromptResponse, GetSkillResult, Implementation,
-    ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, ListSkillsResult,
-    ListToolsResult, MetaObject, ReadResourceResponse,
+    CallToolResponse, CompleteResult, CustomResult, DiscoverResult, GetPromptResponse,
+    GetSkillResult, Implementation, ListPromptsResult, ListResourceTemplatesResult,
+    ListResourcesResult, ListSkillsResult, ListToolsResult, MetaObject, ReadResourceResponse,
 };
 use serde_json::{Value, to_value};
 
@@ -42,6 +42,8 @@ macro_rules! with_meta_field {
 }
 
 with_meta_field!(
+    CompleteResult,
+    DiscoverResult,
     GetSkillResult,
     ListPromptsResult,
     ListResourceTemplatesResult,

@@ -4,6 +4,7 @@
 use crate::{
     Context, ProtocolError,
     context::Incoming,
+    middleware::RequestError,
     protocol::{
         ListResourceTemplatesResult, ListResourcesResult, PaginatedRequestParams,
         ReadResourceRequestParams, ReadResourceResponse,
@@ -43,7 +44,7 @@ impl Operation for ListResources {
 
     /// The resources, then each skill's files.  A resource at a skill
     /// file's URI is never read, so only the skill's file is listed.
-    async fn answer(self, ctx: Context) -> Result<ListResourcesResult, ProtocolError> {
+    async fn answer(self, ctx: Context) -> Result<ListResourcesResult, RequestError> {
         let catalog = skills::request_catalog(&ctx).await;
         let mut resources = ctx.server().read().resources.list();
         resources.retain(|resource| !catalog.serves(&resource.uri));
@@ -85,7 +86,7 @@ impl Operation for ListResourceTemplates {
     fn answer(
         self,
         ctx: Context,
-    ) -> impl Future<Output = Result<ListResourceTemplatesResult, ProtocolError>> + Send {
+    ) -> impl Future<Output = Result<ListResourceTemplatesResult, RequestError>> + Send {
         let templates = ctx.server().read().resources.list_templates();
         let result = ListResourceTemplatesResult::with_all_items(templates);
         std::future::ready(Ok(result))
@@ -106,7 +107,7 @@ impl Operation for ReadResource {
     /// URI.  When a skill source failed and nothing serves a `skill://` URI,
     /// the read fails with the source's error, since the file may be in
     /// what failed.
-    async fn answer(self, ctx: Context) -> Result<ReadResourceResponse, ProtocolError> {
+    async fn answer(self, ctx: Context) -> Result<ReadResourceResponse, RequestError> {
         let catalog = if self.0.uri.starts_with("skill://") {
             Some(skills::request_catalog(&ctx).await)
         } else {
@@ -127,7 +128,8 @@ impl Operation for ReadResource {
             (None, Ok((resource, params))) => resource.read(&self.0.uri, params, ctx).await,
             (None, Err(error)) => Err(catalog
                 .and_then(|catalog| catalog.failure(&ctx))
-                .unwrap_or(error)),
+                .unwrap_or(error)
+                .into()),
         };
         let result = hinted!(result, hints)?;
         Ok(ReadResourceResponse::Complete(result))

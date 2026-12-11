@@ -22,7 +22,9 @@ pub use self::{
     result::{IntoPromptResult, Message, PromptResult},
 };
 use crate::{
-    Context, FastMCP, ProtocolError, ServerHandle, protocol,
+    Context, FastMCP, ServerHandle,
+    middleware::RequestError,
+    protocol,
     server::{changes::Changed, state::StateRequirement},
     tools::ToolError,
 };
@@ -160,14 +162,10 @@ impl Prompt {
         &self,
         arguments: Option<protocol::JsonObject>,
         ctx: Context,
-    ) -> Result<protocol::GetPromptResult, ProtocolError> {
-        let mask = ctx.mask_error_details();
+    ) -> Result<protocol::GetPromptResult, RequestError> {
         let outcome = (self.handler)(ctx, Arguments::new(arguments)).await;
         let description = self.definition.description.as_deref();
-        match outcome {
-            Ok(result) => Ok(result.into_protocol(description)),
-            Err(error) => Err(error.into_protocol(mask)),
-        }
+        Ok(outcome?.into_protocol(description))
     }
 }
 

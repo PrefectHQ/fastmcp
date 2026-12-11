@@ -16,6 +16,7 @@ Servers:
 - [Context](context.md)
 - [Elicitation](elicitation.md)
 - [Apps](apps.md)
+- [Middleware](middleware.md)
 - [Running](running.md)
 
 Clients and testing:

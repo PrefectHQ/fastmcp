@@ -17,6 +17,7 @@ use super::{Method, ServerExtension, ToolCallNext};
 use crate::{
     Context, Error, FastMCP, ProtocolError,
     client::Client,
+    middleware::RequestError,
     protocol::{CallToolRequestParams, CallToolResponse, CallToolResult, JsonObject},
     tools::{Content, Tool},
 };
@@ -285,7 +286,7 @@ impl ServerExtension for Wrap {
         params: CallToolRequestParams,
         ctx: Context,
         next: ToolCallNext,
-    ) -> Result<CallToolResponse, ProtocolError> {
+    ) -> Result<CallToolResponse, RequestError> {
         self.seen.send(format!("{} in", self.name)).unwrap();
         let result = next.run(params, ctx).await;
         self.seen.send(format!("{} out", self.name)).unwrap();
@@ -306,7 +307,7 @@ impl ServerExtension for Answer {
         _: CallToolRequestParams,
         _: Context,
         next: ToolCallNext,
-    ) -> impl Future<Output = Result<CallToolResponse, ProtocolError>> + Send {
+    ) -> impl Future<Output = Result<CallToolResponse, RequestError>> + Send {
         let text = Content::text(format!("{next:?}"));
         let result = CallToolResponse::Complete(CallToolResult::success(vec![text]));
         std::future::ready(Ok(result))

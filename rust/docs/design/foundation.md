@@ -100,13 +100,14 @@ trait Operation: Send + Sized + 'static {
     type Output: Identified + Send;
     fn incoming(&self) -> Incoming<'_>;
     fn cursor(&self) -> Option<String> { None }
-    fn answer(self, ctx: Context) -> impl Future<Output = Result<Self::Output, ProtocolError>> + Send;
+    fn answer(self, ctx: Context) -> impl Future<Output = Result<Self::Output, RequestError>> + Send;
     fn page(output: Self::Output, cursor: Option<&str>, options: &Options) -> Result<Self::Output, ProtocolError> { Ok(output) }
 }
 ```
 
 `dispatch` builds the `Context` and the request's span, runs
-`chain(operation, ctx)`, pages the result, and writes the server's
+`middleware::run(server, operation, ctx)`, settles its error into what the
+client sees (see [middleware.md](middleware.md)), pages the result, and writes the server's
 identity into the result's `_meta`.  It catches a panic in the span hooks
 and the chain, interceptors and extension methods included, and answers
 with an internal error (-32603), so no request goes unanswered.  A list's terminal function answers
@@ -118,10 +119,10 @@ page before, so a change between two pages repeats and skips nothing that
 sorts after the cursor.  Python FastMCP lists in registration order and
 pages by offset.  Lists and calls read the same registry in the same order: a name
 registered twice lists and calls the later component, and a URI that a
-fixed resource and a template both match reads the fixed one.  `chain` is the middleware slot: today it calls `answer`, the
-terminal function, which lives in the component's `serve.rs`
-(`tools/serve.rs`, `resources/serve.rs`, `prompts/serve.rs`).  The
-middleware workstream replaces the body of `chain`.  Registries live in each
+fixed resource and a template both match reads the fixed one.  After the
+last middleware, the chain calls `answer`, the terminal function, which
+lives in the component's `serve.rs` (`tools/serve.rs`,
+`resources/serve.rs`, `prompts/serve.rs`).  Registries live in each
 component's `registry.rs`.
 
 A request that rmcp parses into a typed request but that an extension

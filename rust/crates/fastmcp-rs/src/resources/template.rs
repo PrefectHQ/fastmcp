@@ -424,9 +424,7 @@ mod tests {
     #[case::missing("other", Err("the URI has no value for other (-32602)".to_owned()))]
     fn params_parse_with_from_str(#[case] name: &str, #[case] parsed: Result<u32, String>) {
         assert_eq!(
-            sample()
-                .parse::<u32>(name)
-                .map_err(|e| e.into_protocol(false).to_string()),
+            sample().parse::<u32>(name).map_err(|e| e.to_string()),
             parsed
         );
     }
@@ -436,7 +434,7 @@ mod tests {
         let error = sample().parse::<bool>("id").unwrap_err();
 
         assert_eq!(
-            error.into_protocol(false).to_string(),
+            error.to_string(),
             "the value \"7\" of id is not valid: provided string was not `true` or `false` (-32602)"
         );
     }

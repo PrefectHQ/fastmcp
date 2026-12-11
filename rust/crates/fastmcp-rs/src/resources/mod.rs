@@ -19,7 +19,7 @@ use futures::{FutureExt, future::BoxFuture};
 use serde_json::json;
 
 pub(crate) use self::registry::Registry;
-use self::{error::MASKED_MESSAGE, template::Template};
+use self::template::Template;
 #[doc(hidden)]
 pub use self::{error::ParamError, uri_template::Part};
 pub use self::{
@@ -29,6 +29,7 @@ pub use self::{
 };
 use crate::{
     Context, FastMCP, ProtocolError, ServerHandle,
+    middleware::{RequestError, Subject},
     protocol::{self, JsonObject},
     server::{changes::Changed, state::StateRequirement},
     tools::merge,
@@ -260,16 +261,16 @@ impl Resource {
         self.state.clone()
     }
 
-    /// Reads `uri`, which this resource serves with `params`.
+    /// Reads `uri`, which this resource serves with `params`.  A failure
+    /// keeps its cause, for the middleware to see.
     pub(crate) async fn read(
         &self,
         uri: &str,
         params: Params,
         ctx: Context,
-    ) -> Result<protocol::ReadResourceResult, ProtocolError> {
-        let mask = ctx.mask_error_details();
+    ) -> Result<protocol::ReadResourceResult, RequestError> {
         let outcome = (self.handler)(ctx, params).await;
-        let contents = outcome.map_err(|error| error.into_protocol(mask))?;
+        let contents = outcome?;
         Ok(contents.into_protocol(uri, self.mime_type.as_deref()))
     }
 }
@@ -280,7 +281,7 @@ impl Resource {
 fn recover(
     outcome: std::thread::Result<Result<ResourceResult, ResourceError>>,
 ) -> Result<ResourceResult, ResourceError> {
-    outcome.unwrap_or_else(|_| Err(ResourceError::new(MASKED_MESSAGE)))
+    outcome.unwrap_or_else(|_| Err(ResourceError::new(Subject::Resource.masked())))
 }
 
 impl std::fmt::Debug for Resource {

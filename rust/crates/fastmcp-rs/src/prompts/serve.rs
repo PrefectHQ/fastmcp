@@ -3,6 +3,7 @@
 use crate::{
     Context, ProtocolError,
     context::Incoming,
+    middleware::RequestError,
     protocol::{
         GetPromptRequestParams, GetPromptResponse, ListPromptsResult, PaginatedRequestParams,
     },
@@ -41,7 +42,7 @@ impl Operation for ListPrompts {
     fn answer(
         self,
         ctx: Context,
-    ) -> impl Future<Output = Result<ListPromptsResult, ProtocolError>> + Send {
+    ) -> impl Future<Output = Result<ListPromptsResult, RequestError>> + Send {
         let prompts = ctx.server().read().prompts.list();
         std::future::ready(Ok(ListPromptsResult::with_all_items(prompts)))
     }
@@ -58,7 +59,7 @@ impl Operation for GetPrompt {
         request.answering(self.0.input_responses.clone(), self.0.request_state.clone())
     }
 
-    async fn answer(self, ctx: Context) -> Result<GetPromptResponse, ProtocolError> {
+    async fn answer(self, ctx: Context) -> Result<GetPromptResponse, RequestError> {
         let prompt = ctx.server().read().prompts.get(&self.0.name);
         let prompt = prompt.ok_or_else(|| super::registry::unknown(&self.0.name))?;
         let result = prompt.get(self.0.arguments, ctx).await?;

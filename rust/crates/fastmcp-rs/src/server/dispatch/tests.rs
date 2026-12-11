@@ -248,7 +248,7 @@ impl ServerExtension for PanicsInInterceptor {
         _: crate::protocol::CallToolRequestParams,
         _: Context,
         _: crate::extension::ToolCallNext,
-    ) -> Result<crate::protocol::CallToolResponse, ProtocolError> {
+    ) -> Result<crate::protocol::CallToolResponse, crate::middleware::RequestError> {
         tokio::task::yield_now().await;
         panic!("the interceptor failed")
     }
@@ -256,7 +256,7 @@ impl ServerExtension for PanicsInInterceptor {
 
 #[rstest::rstest]
 #[case::interceptor(FastMCP::new("s").tool(tool("t", "t")).extension(PanicsInInterceptor))]
-#[case::span_hook(FastMCP::new("s").tool(tool("t", "t")).on_request_span(|_, _| panic!("the hook failed")))]
+#[case::span_hook(FastMCP::new("s").tool(tool("t", "t")).on_request_span(|_, ctx| assert_ne!(ctx.method(), "tools/call", "the hook failed")))]
 #[tokio::test]
 async fn a_panic_while_answering_is_an_internal_error(#[case] mcp: FastMCP) {
     let client = Client::connect(&mcp).await.unwrap();

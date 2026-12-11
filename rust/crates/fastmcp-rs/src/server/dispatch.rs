@@ -3,9 +3,12 @@
 //! Each [`ServerHandler`](rmcp::ServerHandler) method in `handler.rs` is one
 //! line: it wraps its request in an [`Operation`] and passes it to
 //! [`Handler::dispatch`].  Dispatch builds the request's [`Context`] and its
-//! span, and runs the operation through the middleware chain ([`chain`]),
-//! whose last step is the operation's own [`answer`](Operation::answer):
-//! the terminal function in the operation's domain module.
+//! span, and runs the operation through the middleware
+//! ([`middleware::run`](crate::middleware::run)), whose last step is the
+//! operation's own [`answer`](Operation::answer): the terminal function in
+//! the operation's domain module.  The outcome of the whole chain becomes
+//! what the client receives once, here, with
+//! [`Hooked::settle`](crate::middleware::Hooked::settle).
 //!
 //! rmcp offers no other place to see typed requests: its HTTP service
 //! needs `S: ServerHandler`, and its blanket `Service` impl for every
@@ -23,17 +26,12 @@ use super::{Options, handler::Handler, identity::Identified};
 use crate::{
     Context, ProtocolError,
     context::Incoming,
+    middleware::{Hooked, RequestError},
     protocol::{CustomRequest, CustomResult},
 };
 
 #[cfg(test)]
 mod tests;
-
-/// Runs `operation` through the middleware chain and then answers it.  The
-/// chain is empty, so each request goes straight to its terminal function.
-async fn chain<O: Operation>(operation: O, ctx: Context) -> Result<O::Output, ProtocolError> {
-    operation.answer(ctx).await
-}
 
 /// One request the server answers.
 pub(crate) trait Operation: Send + Sized + 'static {
@@ -66,23 +64,25 @@ pub(crate) trait Operation: Send + Sized + 'static {
     }
 
     /// Answers the request: the terminal function at the end of the
-    /// middleware chain.
+    /// middleware chain.  Its errors keep their cause, so that middleware
+    /// sees them as the handler returned them.
     fn answer(
         self,
         ctx: Context,
-    ) -> impl Future<Output = Result<Self::Output, ProtocolError>> + Send;
+    ) -> impl Future<Output = Result<Self::Output, RequestError>> + Send;
 }
 
 impl Handler {
     /// Answers `operation`: builds its context and span, runs it through
-    /// the middleware chain, pages a list, and names the server in the
-    /// result's `_meta`.
+    /// the middleware chain, settles its outcome, pages a list, and names
+    /// the server in the result's `_meta`.
     ///
     /// A panic in user code that runs here, such as a span hook, a
-    /// middleware, or an extension's interceptor, is an internal error
-    /// (-32603).  Without that, the request's task would end with no
-    /// response, and the client would wait for one forever.
-    pub(crate) async fn dispatch<O: Operation>(
+    /// middleware, an extension's interceptor, or the `Display` of an
+    /// error that settling writes out, is an internal error (-32603).
+    /// Without that, the request's task would end with no response, and
+    /// the client would wait for one forever.
+    pub(crate) async fn dispatch<O: Hooked>(
         &self,
         operation: O,
         context: RequestContext<RoleServer>,
@@ -92,7 +92,8 @@ impl Handler {
         let ctx = ctx.map_err(|error| ProtocolError::internal(error.to_string()))?;
         let answer = async {
             let span = super::span::request_span(&ctx);
-            chain(operation, ctx.clone()).instrument(span).await
+            let chain = crate::middleware::run(ctx.server(), operation, ctx.clone());
+            O::settle(chain.instrument(span).await, ctx.mask_error_details())
         };
         let output = AssertUnwindSafe(answer).catch_unwind().await;
         let output = output.unwrap_or_else(|_| Err(panicked()))?;
@@ -131,9 +132,10 @@ fn invalid_result(error: &serde_json::Error) -> ProtocolError {
 }
 
 /// A request that an extension serves, by method name.
+#[derive(Clone)]
 pub(crate) struct ExtensionRequest {
-    method: Cow<'static, str>,
-    params: Option<Value>,
+    pub(crate) method: Cow<'static, str>,
+    pub(crate) params: Option<Value>,
 }
 
 impl From<CustomRequest> for ExtensionRequest {
@@ -152,7 +154,7 @@ impl Operation for ExtensionRequest {
         Incoming::method(self.method.clone())
     }
 
-    async fn answer(self, ctx: Context) -> Result<CustomResult, ProtocolError> {
+    async fn answer(self, ctx: Context) -> Result<CustomResult, RequestError> {
         let method = ctx.server().extensions().method(&self.method);
         let method = method.ok_or_else(|| ProtocolError::method_not_found(&self.method))?;
         Ok(CustomResult(method.call(ctx, self.params).await?))

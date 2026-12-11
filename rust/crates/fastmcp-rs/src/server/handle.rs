@@ -38,6 +38,7 @@ pub(crate) struct Components {
     pub(crate) state: StateMap,
     pub(crate) options: Options,
     pub(crate) extensions: Extensions,
+    pub(crate) middleware: crate::middleware::Stack,
     pub(crate) span_hooks: super::span::SpanHooks,
     /// How many changes the components have had.  A value computed from
     /// them is cached with the generation it was computed from, and is
