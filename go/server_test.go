@@ -150,7 +150,7 @@ func TestNewPanicsOnShortStateKey(t *testing.T) {
 		want string
 	}{
 		"option":      {fastmcp.WithStateKey([]byte(short)), "fastmcp: the request state secret is 31 bytes; it must be at least 32"},
-		"environment": {fastmcp.WithEnv(func(string) string { return short }), "fastmcp: the request state secret is 31 bytes; it must be at least 32"},
+		"environment": {fastmcp.WithEnv(func(key string) string { return map[string]string{"FASTMCP_REQUEST_STATE_KEY": short}[key] }), "fastmcp: the request state secret is 31 bytes; it must be at least 32"},
 		// The common mistake WithStateKey([]byte(os.Getenv("KEY"))) with the
 		// variable unset must not give each replica its own random key.
 		"empty option": {fastmcp.WithStateKey([]byte{}), "fastmcp: the request state secret is 0 bytes; it must be at least 32"},

@@ -15,6 +15,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Elicitation](elicitation.md): Ask the user for input in the middle of a tool call, resource read, or prompt, and keep values between rounds.
 - [Apps](apps.md): Link a tool to an HTML page that an MCP Apps host shows alongside the tool's result.
 - [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own HTTP server.
+- [Server Cards](server-cards.md): Publish a JSON document that tells a client where a server is and how to connect, before the client opens a connection.
 - [Authorization](auth.md): Require bearer tokens on HTTP, verify JWTs and opaque tokens, and tell clients where to get a token.
 - [Authorization server](oauth.md): Make a server its own OAuth authorization server, which registers clients and issues the tokens it then accepts.
 - [Auth checks](auth-checks.md): Decide which tools, resources, and prompts each caller can see and use, by scope, role, tag, or a check of your own.

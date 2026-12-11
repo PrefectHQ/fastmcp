@@ -2,6 +2,7 @@ package fastmcp
 
 import (
 	"context"
+	"net/http"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -23,21 +24,36 @@ type running struct {
 // handler runs.
 func (r *running) track(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		r.mu.Lock()
-		if r.n == 0 {
-			r.idle = make(chan struct{})
-		}
-		r.n++
-		r.mu.Unlock()
-		defer func() {
-			r.mu.Lock()
-			r.n--
-			if r.n == 0 {
-				close(r.idle)
-			}
-			r.mu.Unlock()
-		}()
+		defer r.enter()()
 		return next(ctx, method, req)
+	}
+}
+
+// serving returns h counted while it serves each request, for the HTTP
+// routes beside the MCP endpoint, which the SDK does not run.
+func (r *running) serving(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		defer r.enter()()
+		h.ServeHTTP(w, req)
+	})
+}
+
+// enter counts one more handler as running, and returns the function that
+// counts it out.
+func (r *running) enter() func() {
+	r.mu.Lock()
+	if r.n == 0 {
+		r.idle = make(chan struct{})
+	}
+	r.n++
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		r.n--
+		if r.n == 0 {
+			close(r.idle)
+		}
+		r.mu.Unlock()
 	}
 }
 

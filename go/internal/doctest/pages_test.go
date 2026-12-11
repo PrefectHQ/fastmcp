@@ -20,6 +20,7 @@ var pages = []string{
 	"elicitation.md",
 	"apps.md",
 	"running.md",
+	"server-cards.md",
 	"auth.md",
 	"oauth.md",
 	"auth-checks.md",

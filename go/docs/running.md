@@ -21,7 +21,8 @@ configure the rest:
 | `WithVersion` | The version clients see. The default is this module's version. |
 | `WithInstructions` | Text that tells a model how to use the server. |
 | `WithLogger` | The `*slog.Logger` for the server's own messages. The default is `slog.Default()`. |
-| `WithMaskErrorDetails` | Hides handler error messages from clients; see [Tools](tools.md). |
+| `WithMaskErrorDetails` | Hides handler error messages from clients; see [Tools](tools.md). Without it, `FASTMCP_MASK_ERROR_DETAILS` decides. |
+| `WithServerCard` | The [Server Card](server-cards.md) that HTTP publishes. |
 | `WithPageSize` | The most items in one page of a list result. |
 | `WithCache` | The cache lifetime and scope that results advertise. |
 | `WithStateKey`, `WithStateTTL` | How request state is sealed; see [Request state](#request-state). |
@@ -225,6 +226,16 @@ An empty variable counts as unset. A value that does not parse, such as
 error that `Run` returns before it serves anything. The last three
 variables are the `Host` and `Origin` checks that [HTTP](#http) describes.
 
+`New` reads one more variable, whatever the transport.
+`FASTMCP_MASK_ERROR_DETAILS` turns on `WithMaskErrorDetails` when it is
+`1`, `true`, `t`, `yes`, `y`, or `on`, in any case, and leaves it off when
+it is `0`, `false`, `f`, `no`, `n`, or `off`. Any other value, the empty
+one included, makes `New` panic, as a Python FastMCP server refuses to
+start with one, because a masking setting that fails open sends internal
+error text to clients. `WithMaskErrorDetails` masks whatever the variable
+says. A function given to `WithEnv` cannot tell an empty variable from an
+unset one, so with it an empty value counts as unset.
+
 So the same binary serves HTTP when you start it like this:
 
 ```sh
@@ -247,10 +258,15 @@ func ExampleWithEnv() {
 
 ## HTTP
 
-Over HTTP, `Run` serves Streamable HTTP at the endpoint path and answers
-404 Not Found on every other path. The server is stateless: each request
-stands alone, with no session to keep, so any replica can answer any
-request.
+Over HTTP, `Run` serves Streamable HTTP at the endpoint path, the
+[routes you add](#custom-routes), the [Server Card](server-cards.md), and
+an auth provider's routes, and answers 404 Not Found on every other path.
+The server is stateless: each request stands alone, with no session to
+keep, so any replica can answer any request. The endpoint serves POST
+alone. It answers every other method with 405 Method Not Allowed and
+`Allow: POST`, before it checks a bearer token, except DELETE, which goes
+through the bearer check first, as in Python FastMCP, and then gets the
+same 405, because a stateless server has no session to end.
 
 The default address is the loopback interface, so a server you start on
 your laptop is not reachable from the network. Set `FASTMCP_HOST=0.0.0.0`
@@ -426,15 +442,88 @@ func ExampleWithListener() {
 }
 ```
 
+### Custom routes
+
+`s.HandleFunc` and `s.Handle` add an HTTP route beside the MCP endpoint, as
+Python FastMCP's `custom_route` does, for a health check, a status page, or
+a webhook receiver. Only HTTP serves them.
+
+```go
+func ExampleServer_HandleFunc() {
+	s := fastmcp.New("bookings")
+	s.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	})
+
+	routes, err := s.Routes()
+	if err != nil {
+		panic(err)
+	}
+	rec := httptest.NewRecorder()
+	routes.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://localhost:8000/health", nil))
+	fmt.Println(rec.Code, rec.Body)
+	// Output: 200 ok
+}
+```
+
+- A route needs no bearer token, even when the server has an auth
+  provider, so a load balancer can reach a health check.
+- It gets the endpoint's `Host` and `Origin` checks, so a page in a browser
+  on another origin cannot send it requests. `fastmcp.PublicRoute()` lets
+  such pages read the route: its GET, HEAD, and OPTIONS requests get Python
+  FastMCP's checks alone, and its other methods keep the endpoint's.
+- The handler answers every method, so check `r.Method` to refuse one.
+- The path is matched exactly and must start with `/`. It is not a
+  `http.ServeMux` pattern: a segment that starts with `:` or `*`, or a `{`
+  or `}`, makes `HandleFunc` panic, and so does a second route at a path the
+  server already has. `/health` and `/health/` are one path.
+- `Run` returns an error before it serves when a route has the endpoint's
+  path, with or without a trailing slash, the card's, or an auth provider
+  route's.
+- The routes of a server you [mount](extending.md) come with it. The
+  parent's route wins a path both have, as in Python FastMCP.
+
+### Request body limit
+
+The server reads at most 4 MiB of a request body, the limit of go-sdk and
+Python FastMCP. `fastmcp.MaxRequestBodyBytes` changes it. The endpoint
+answers a larger body with 413 Request Entity Too Large without reading
+the rest, and a route's handler that reads past the limit gets an
+`*http.MaxBytesError`:
+
+```go
+func ExampleMaxRequestBodyBytes() {
+	s := fastmcp.New("bookings")
+	web := httptest.NewServer(s.Handler(fastmcp.MaxRequestBodyBytes(1024)))
+	defer web.Close()
+
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"padding":"` + strings.Repeat("x", 1024) + `"}}`
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, web.URL, strings.NewReader(body))
+	if err != nil {
+		panic(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := web.Client().Do(req)
+	if err != nil {
+		panic(err)
+	}
+	_ = resp.Body.Close()
+	fmt.Println(resp.StatusCode)
+	// Output: 413
+}
+```
+
 ### Shutting down
 
-When the context ends, `Run` stops accepting requests and waits for the
-ones in progress. `fastmcp.ShutdownTimeout` sets how long it waits; the
-default is 5 seconds. Requests still running then are cut off, their
-handlers' contexts end, and `Run` returns an error that wraps
+When the context ends, `Run` stops accepting requests, ends each open
+`subscriptions/listen` stream with its result, and waits for the requests
+in progress. `fastmcp.ShutdownTimeout` sets how long it waits; the default
+is 30 seconds. Requests still running then are cut off, their handlers'
+contexts end, and `Run` returns an error that wraps
 `context.DeadlineExceeded`. `Run` does not return while any handler is
-still running, so once it returns, the program can close what its handlers
-use, such as a database. A handler that ignores its context delays `Run`
+still running, a route's handler included, so once it returns, the program
+can close what its handlers use, such as a database. A handler that ignores its context delays `Run`
 until it returns, and `Run` logs `fastmcp: waiting for handlers to return`
 while it waits:
 
@@ -504,6 +593,43 @@ func ExampleServer_Handler() {
 	fmt.Println(c.ServerInfo().Name)
 	_ = c.Close()
 	// Output: notes
+}
+```
+
+This example's `/healthz` route gets none of the server's checks. The
+routes added with `s.HandleFunc`, the card, and an auth provider's routes
+come from `s.Routes`, which takes the same options and makes the same
+checks as `Run`. Mount it at the root:
+
+```go
+func ExampleServer_Routes() {
+	s := fastmcp.New("bookings")
+	s.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	})
+
+	routes, err := s.Routes(fastmcp.MCPPath("/mcp"))
+	if err != nil {
+		panic(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", s.Handler(fastmcp.MCPPath("/mcp")))
+	mux.Handle("/", routes)
+	web := httptest.NewServer(mux)
+	defer web.Close()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, web.URL+"/health", nil)
+	if err != nil {
+		panic(err)
+	}
+	resp, err := web.Client().Do(req)
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	fmt.Println(resp.StatusCode, string(body))
+	// Output: 200 ok
 }
 ```
 

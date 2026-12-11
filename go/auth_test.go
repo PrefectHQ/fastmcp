@@ -316,7 +316,7 @@ func TestRunServesTheAuthRoutesBesideTheEndpoint(t *testing.T) {
 		body   string
 	}{
 		{"/.well-known/oauth-protected-resource/mcp", http.StatusOK, "metadata"},
-		{"/api", http.StatusUnauthorized, ""},
+		{"/api", http.StatusMethodNotAllowed, "Method Not Allowed\n"},
 		{"/mcp", http.StatusNotFound, "404 page not found\n"},
 	}
 	for _, c := range cases {

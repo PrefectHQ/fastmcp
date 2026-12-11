@@ -87,6 +87,17 @@ such as a background task's. Check the type before you read the result.
 it before `OnReadResource`, and wherever else it needs to know whether a
 read would be allowed without reading.
 
+Over HTTP, `OnNotification` runs for each notification a client POSTs once
+the endpoint has checked the request's `Host`, `Origin`, and bearer token
+and has sent 202 Accepted, so a slow hook does not hold the client. The
+context functions work there as in a request, so `fastmcp.Headers` and
+`fastmcp.AccessToken` read the POST's headers and token, and the hook's
+context ends if the client closes the connection. The client has its 202
+by then, so an error a hook returns reaches only the server's log. A
+message with `"id": null` is a notification, as go-sdk reads it. The notifications a client can send
+are `notifications/cancelled`, `notifications/progress`,
+`notifications/initialized`, and `notifications/roots/list_changed`.
+
 ## Order
 
 For one request, each middleware's hooks run from the most general to the
@@ -582,7 +593,8 @@ s := fastmcp.New("metered", fastmcp.WithMiddleware(
 
 - The SDK refuses a request with an unknown method or params it cannot
   read before any middleware runs, so middleware never sees those.
-  Python's `on_message` does.
+  Python's `on_message` does. Over HTTP that includes a custom
+  notification, which the endpoint answers with 400 Bad Request.
 - There is no `MiddlewareContext`. The method and request are arguments,
   the request's details come from the context functions, and a hook
   changes the request by passing another one to `next`.

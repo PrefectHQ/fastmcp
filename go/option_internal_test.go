@@ -167,9 +167,10 @@ func TestServerDefaults(t *testing.T) {
 
 func TestGetenvUsesTheEnvOption(t *testing.T) {
 	t.Parallel()
-	s := New("s", WithEnv(func(key string) string { return "value of " + key }))
+	env := map[string]string{"FASTMCP_PORT": "8123"}
+	s := New("s", WithEnv(func(key string) string { return env[key] }))
 
-	if got := s.getenv("FASTMCP_PORT"); got != "value of FASTMCP_PORT" {
+	if got := s.getenv("FASTMCP_PORT"); got != "8123" {
 		t.Fatalf("got %q", got)
 	}
 }
