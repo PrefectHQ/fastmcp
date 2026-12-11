@@ -2,11 +2,10 @@
 
 use std::fmt;
 
-use crate::ProtocolError;
-
-/// The text a client sees for an unexpected error when the server masks
-/// error details, and for a handler that panicked.
-const MASKED_MESSAGE: &str = "the prompt failed with an unexpected error";
+use crate::{
+    ProtocolError,
+    middleware::{ErrorKind, RequestError, Subject},
+};
 
 /// An error from a prompt handler.  The client receives it as a JSON-RPC
 /// error, because a prompt has no error result of its own.
@@ -50,30 +49,38 @@ impl PromptError {
             "invalid arguments: {name:?} {reason}"
         )))
     }
+}
 
-    /// The JSON-RPC error the client receives.  `mask` hides the text of
-    /// unexpected errors.
-    pub(crate) fn into_protocol(self, mask: bool) -> ProtocolError {
-        match self.kind {
-            Kind::Explicit(message) => ProtocolError::internal(message),
-            Kind::Unexpected(error) => ProtocolError::internal(unexpected(&*error, mask)),
-            Kind::Protocol(error) => error,
+/// The error the middleware sees: a message or a protocol error as it is,
+/// and an unexpected error with its cause.
+impl From<PromptError> for RequestError {
+    fn from(error: PromptError) -> Self {
+        match error.kind {
+            Kind::Explicit(message) => Self::new(message),
+            Kind::Unexpected(error) => Self::unexpected(error),
+            Kind::Protocol(error) => Self::protocol(error),
         }
+    }
+}
+
+/// A prompt that calls a tool, through
+/// [`ServerHandle::call_tool`](crate::ServerHandle::call_tool), passes on
+/// its failure with `?`: a message as a message, a protocol error as a
+/// protocol error, and an unexpected error with its cause.
+impl From<RequestError> for PromptError {
+    fn from(error: RequestError) -> Self {
+        let kind = match error.into_kind() {
+            ErrorKind::Message(message) => Kind::Explicit(message),
+            ErrorKind::Protocol(error) => Kind::Protocol(error),
+            ErrorKind::Unexpected(error) => Kind::Unexpected(error),
+        };
+        Self { kind }
     }
 }
 
 /// The error a prompt reports when its handler panics.
 pub(crate) fn panicked() -> PromptError {
-    PromptError::new(MASKED_MESSAGE)
-}
-
-fn unexpected(error: &(dyn std::error::Error + Send + Sync), mask: bool) -> String {
-    tracing::warn!(%error, "a prompt failed with an unexpected error");
-    if mask {
-        MASKED_MESSAGE.to_owned()
-    } else {
-        error.to_string()
-    }
+    PromptError::new(Subject::Prompt.masked())
 }
 
 /// A [`ProtocolError`] reaches the client as that JSON-RPC error, whether
@@ -115,7 +122,11 @@ mod tests {
     use rstest::rstest;
 
     use super::{PromptError, panicked};
-    use crate::{ProtocolError, server::logs::Logs};
+    use crate::{
+        ProtocolError,
+        middleware::{RequestError, Subject},
+        server::logs::Logs,
+    };
 
     #[rstest]
     #[case::explicit(PromptError::new("nope"), false, ProtocolError::internal("nope"))]
@@ -150,14 +161,17 @@ mod tests {
         #[case] mask: bool,
         #[case] expected: ProtocolError,
     ) {
-        assert_eq!(error.into_protocol(mask), expected);
+        assert_eq!(
+            RequestError::from(error).into_protocol(Subject::Prompt, mask),
+            expected
+        );
     }
 
     #[test]
     fn an_unexpected_error_is_logged() {
         let (logs, _guard) = Logs::capture();
 
-        PromptError::from(std::fmt::Error).into_protocol(true);
+        RequestError::from(PromptError::from(std::fmt::Error)).into_protocol(Subject::Prompt, true);
 
         assert_eq!(
             logs.messages(),

@@ -25,7 +25,8 @@ use futures::{FutureExt, future::BoxFuture};
 
 pub use self::method::Method;
 use crate::{
-    Context, Error, FastMCP, ProtocolError, ServerHandle,
+    Context, Error, FastMCP, ServerHandle,
+    middleware::RequestError,
     protocol::{CallToolRequestParams, CallToolResponse, JsonObject},
     server::changes::Changed,
 };
@@ -63,13 +64,14 @@ pub trait ServerExtension: Send + Sync + 'static {
     /// The default passes the call on.  An extension can answer the call
     /// itself, for example with a task, or call `next` with changed
     /// parameters or another context.  The first extension registered is
-    /// the outermost.
+    /// the outermost.  A tool's failure reaches it as an error, as it
+    /// reaches the middleware.
     fn intercept_tool_call(
         &self,
         params: CallToolRequestParams,
         ctx: Context,
         next: ToolCallNext,
-    ) -> impl Future<Output = Result<CallToolResponse, ProtocolError>> + Send {
+    ) -> impl Future<Output = Result<CallToolResponse, RequestError>> + Send {
         next.run(params, ctx)
     }
 
@@ -104,7 +106,7 @@ pub(crate) trait DynExtension: Send + Sync {
         params: CallToolRequestParams,
         ctx: Context,
         next: ToolCallNext,
-    ) -> BoxFuture<'_, Result<CallToolResponse, ProtocolError>>;
+    ) -> BoxFuture<'_, Result<CallToolResponse, RequestError>>;
     fn start(&self, server: ServerHandle) -> BoxFuture<'_, Result<(), StartError>>;
     fn stop(&self) -> BoxFuture<'_, ()>;
 }
@@ -127,7 +129,7 @@ impl<E: ServerExtension> DynExtension for E {
         params: CallToolRequestParams,
         ctx: Context,
         next: ToolCallNext,
-    ) -> BoxFuture<'_, Result<CallToolResponse, ProtocolError>> {
+    ) -> BoxFuture<'_, Result<CallToolResponse, RequestError>> {
         ServerExtension::intercept_tool_call(self, params, ctx, next).boxed()
     }
 
@@ -193,13 +195,14 @@ impl ToolCallNext {
     ///
     /// # Errors
     ///
-    /// Returns the protocol error of the interceptor or the tool that
-    /// failed, such as an unknown tool's.
+    /// Returns the error of the interceptor or the tool that failed, such
+    /// as an unknown tool's, before the server turns a tool's failure into
+    /// a result with `isError: true`.
     pub async fn run(
         self,
         params: CallToolRequestParams,
         ctx: Context,
-    ) -> Result<CallToolResponse, ProtocolError> {
+    ) -> Result<CallToolResponse, RequestError> {
         let Some(entry) = self.extensions.get(self.position).cloned() else {
             return ctx.server().call_tool(params, ctx.clone()).await;
         };

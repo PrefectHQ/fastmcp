@@ -7,6 +7,7 @@ use crate::{
     context::Incoming,
     elicitation::drive,
     extension::ToolCallNext,
+    middleware::RequestError,
     protocol::{CallToolRequestParams, CallToolResponse, ListToolsResult, PaginatedRequestParams},
     server::{
         Options,
@@ -43,7 +44,7 @@ impl Operation for ListTools {
     fn answer(
         self,
         ctx: Context,
-    ) -> impl Future<Output = Result<ListToolsResult, ProtocolError>> + Send {
+    ) -> impl Future<Output = Result<ListToolsResult, RequestError>> + Send {
         let tools = ctx.server().read().tools.list();
         std::future::ready(Ok(ListToolsResult::with_all_items(tools)))
     }
@@ -61,7 +62,7 @@ impl Operation for CallTool {
 
     /// Runs the extensions' interceptors, the first registered outermost,
     /// and then the tool.
-    async fn answer(self, ctx: Context) -> Result<CallToolResponse, ProtocolError> {
+    async fn answer(self, ctx: Context) -> Result<CallToolResponse, RequestError> {
         let next = ToolCallNext::first(&ctx.server().extensions());
         next.run(self.0, ctx).await
     }
@@ -79,14 +80,16 @@ impl ServerHandle {
     ///
     /// # Errors
     ///
-    /// Returns an invalid-params error (-32602) for a tool the server does
-    /// not have, and the call's own protocol errors, such as a
-    /// `requestState` that does not open.
+    /// Returns the tool's failure as the tool returned it, before the
+    /// server turns it into a result with `isError: true`; an
+    /// invalid-params error (-32602) for a tool the server does not have;
+    /// and the call's own protocol errors, such as a `requestState` that
+    /// does not open.
     pub async fn call_tool(
         &self,
         params: CallToolRequestParams,
         ctx: Context,
-    ) -> Result<CallToolResponse, ProtocolError> {
+    ) -> Result<CallToolResponse, RequestError> {
         let tool = self.read().tools.get(&params.name).cloned();
         let tool = tool.ok_or_else(|| unknown(&params.name))?;
         let arguments = params.arguments.unwrap_or_default();

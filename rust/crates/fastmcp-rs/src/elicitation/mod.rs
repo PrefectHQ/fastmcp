@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 
 pub use self::{elicit::Elicitation, state::RequestStateKeyError};
 use crate::{
-    Context, ProtocolError, protocol,
+    Context, ProtocolError,
+    middleware::RequestError,
+    protocol,
     tools::{ToolError, ToolResult, error::complete},
 };
 
@@ -67,19 +69,22 @@ pub(crate) struct Round {
 }
 
 /// Runs a tool handler once, turning an input-required error into an
-/// `InputRequiredResult` with a sealed `requestState`.
+/// `InputRequiredResult` with a sealed `requestState`.  The handler's
+/// failure stays an error, for the middleware to see.
 pub(crate) async fn drive<F, Fut>(
     ctx: &Context,
     call: F,
-) -> Result<protocol::CallToolResponse, ProtocolError>
+) -> Result<protocol::CallToolResponse, RequestError>
 where
     F: Fn(Context) -> Fut + Send + Sync,
     Fut: Future<Output = Result<ToolResult, ToolError>> + Send,
 {
     *round(ctx) = begin(ctx)?;
-    match complete(call(ctx.clone()).await, ctx.mask_error_details()) {
+    match complete(call(ctx.clone()).await) {
         Ok(response) => response,
-        Err(request) => declared(ctx, &request).map(|()| input_required(ctx, request).into()),
+        Err(request) => Ok(declared(ctx, &request)
+            .map(|()| input_required(ctx, request))?
+            .into()),
     }
 }
 

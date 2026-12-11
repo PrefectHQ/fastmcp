@@ -10,20 +10,22 @@ use std::borrow::Cow;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
-        CallToolRequestParams, CallToolResponse, CancelTaskParams, CustomRequest, CustomResult,
-        GetPromptRequestParams, GetPromptResponse, GetSkillRequestParams, GetSkillResult,
-        GetTaskParams, GetTaskResult, ListPromptsResult, ListResourceTemplatesResult,
-        ListResourcesResult, ListSkillsResult, ListToolsResult, PaginatedRequestParams,
-        ProtocolVersion, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult,
-        ReadResourceRequestParams, ReadResourceResponse, ServerConfig, SubscriptionFilter,
-        UpdateTaskParams,
+        CallToolRequestParams, CallToolResponse, CancelTaskParams, CancelledNotificationParam,
+        CompleteRequestParams, CompleteResult, CustomNotification, CustomRequest, CustomResult,
+        DiscoverResult, GetPromptRequestParams, GetPromptResponse, GetSkillRequestParams,
+        GetSkillResult, GetTaskParams, GetTaskResult, ListPromptsResult,
+        ListResourceTemplatesResult, ListResourcesResult, ListSkillsResult, ListToolsResult,
+        PaginatedRequestParams, ProgressNotificationParam, ProtocolVersion,
+        ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestParams,
+        ReadResourceResponse, ServerConfig, SubscriptionFilter, UpdateTaskParams,
     },
-    service::{RequestContext, SubscriptionContext},
+    service::{NotificationContext, RequestContext, SubscriptionContext},
 };
 use serde_json::Value;
 
-use super::{Frozen, dispatch::ExtensionRequest};
+use super::{Frozen, discover::Discover, dispatch::ExtensionRequest};
 use crate::{
+    completion::serve::Complete,
     prompts::serve::{GetPrompt, ListPrompts},
     protocol,
     resources::serve::{ListResourceTemplates, ListResources, ReadResource},
@@ -32,7 +34,7 @@ use crate::{
 
 /// The only protocol version fastmcp serves.  `initialize` and requests that
 /// name another version get rmcp's unsupported-version error.
-const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[ProtocolVersion::V_2026_07_28];
+pub(crate) const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[ProtocolVersion::V_2026_07_28];
 
 /// Answers the requests of one connection.
 #[derive(Clone, Debug)]
@@ -95,6 +97,61 @@ impl ServerHandler for Handler {
 
     async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
         self.frozen.listen(&self.pending, context).await
+    }
+
+    async fn discover(
+        &self,
+        context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, ErrorData> {
+        self.dispatch(Discover, context).await
+    }
+
+    async fn complete(
+        &self,
+        request: CompleteRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CompleteResult, ErrorData> {
+        self.dispatch(Complete(request), context).await
+    }
+
+    async fn on_cancelled(
+        &self,
+        notification: CancelledNotificationParam,
+        _: NotificationContext<RoleServer>,
+    ) {
+        self.notify(
+            "notifications/cancelled",
+            serde_json::to_value(notification).ok(),
+        )
+        .await;
+    }
+
+    async fn on_progress(
+        &self,
+        notification: ProgressNotificationParam,
+        _: NotificationContext<RoleServer>,
+    ) {
+        self.notify(
+            "notifications/progress",
+            serde_json::to_value(notification).ok(),
+        )
+        .await;
+    }
+
+    async fn on_initialized(&self, _: NotificationContext<RoleServer>) {
+        self.notify("notifications/initialized", None).await;
+    }
+
+    async fn on_roots_list_changed(&self, _: NotificationContext<RoleServer>) {
+        self.notify("notifications/roots/list_changed", None).await;
+    }
+
+    async fn on_custom_notification(
+        &self,
+        notification: CustomNotification,
+        _: NotificationContext<RoleServer>,
+    ) {
+        self.notify(notification.method, notification.params).await;
     }
 
     async fn list_tools(

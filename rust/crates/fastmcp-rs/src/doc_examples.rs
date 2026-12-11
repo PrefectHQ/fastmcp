@@ -31,6 +31,9 @@ struct Elicitation;
 #[doc = include_str!("../../../docs/apps.md")]
 struct Apps;
 
+#[doc = include_str!("../../../docs/middleware.md")]
+struct Middleware;
+
 #[doc = include_str!("../../../docs/running.md")]
 struct Running;
 

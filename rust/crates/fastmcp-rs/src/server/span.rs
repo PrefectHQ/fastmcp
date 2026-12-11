@@ -82,8 +82,11 @@ mod tests {
         client.close().await.unwrap();
 
         assert_eq!(
-            rx.recv().await,
-            Some((Some("request"), "tools/call".to_owned()))
+            [rx.recv().await, rx.recv().await],
+            [
+                Some((Some("request"), "server/discover".to_owned())),
+                Some((Some("request"), "tools/call".to_owned()))
+            ]
         );
     }
 }

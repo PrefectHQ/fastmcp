@@ -2,11 +2,13 @@
 
 use std::fmt;
 
-use crate::{ProtocolError, elicitation::InputRequired, protocol, tools::ToolResult};
-
-/// The text an unexpected error or a panic shows the client when the
-/// server masks error details.
-const MASKED_MESSAGE: &str = "the tool failed with an unexpected error";
+use crate::{
+    ProtocolError,
+    elicitation::InputRequired,
+    middleware::{ErrorKind, RequestError, Subject},
+    protocol,
+    tools::ToolResult,
+};
 
 /// A tool that did not produce a result.
 ///
@@ -62,6 +64,21 @@ impl From<ProtocolError> for ToolError {
     }
 }
 
+/// A tool that calls another tool, through
+/// [`ServerHandle::call_tool`](crate::ServerHandle::call_tool), passes on
+/// its failure with `?`: a message as a message, a protocol error as a
+/// protocol error, and an unexpected error with its cause.
+impl From<RequestError> for ToolError {
+    fn from(error: RequestError) -> Self {
+        let kind = match error.into_kind() {
+            ErrorKind::Message(message) => Kind::Explicit(message),
+            ErrorKind::Protocol(error) => Kind::Protocol(error),
+            ErrorKind::Unexpected(error) => Kind::Unexpected(error),
+        };
+        Self { kind }
+    }
+}
+
 impl<E: std::error::Error + Send + Sync + 'static> From<E> for ToolError {
     fn from(error: E) -> Self {
         Self {
@@ -89,32 +106,21 @@ impl fmt::Debug for ToolError {
 
 /// The error a tool reports when its handler panics.
 pub(crate) fn panicked() -> ToolError {
-    ToolError::new(MASKED_MESSAGE)
+    ToolError::new(Subject::Tool.masked())
 }
 
-/// Converts every outcome except input-required.  `mask` hides the text of
-/// unexpected errors.
+/// Converts every outcome except input-required, keeping a failure as
+/// an error, which the server turns into a result with `isError: true`
+/// after the middleware has seen it.
 pub(crate) fn complete(
     outcome: Result<ToolResult, ToolError>,
-    mask: bool,
-) -> Result<Result<protocol::CallToolResponse, ProtocolError>, InputRequired> {
-    let message = match outcome.map_err(|error| error.kind) {
-        Ok(result) => return Ok(Ok(result.into_protocol().into())),
-        Err(Kind::Explicit(message)) => message,
-        Err(Kind::Unexpected(error)) => unexpected(&*error, mask),
-        Err(Kind::Protocol(error)) => return Ok(Err(error)),
-        Err(Kind::InputRequired(request)) => return Err(request),
-    };
-    let content = vec![protocol::ContentBlock::text(message)];
-    Ok(Ok(protocol::CallToolResult::error(content).into()))
-}
-
-fn unexpected(error: &(dyn std::error::Error + Send + Sync), mask: bool) -> String {
-    tracing::warn!(%error, "a tool failed with an unexpected error");
-    if mask {
-        MASKED_MESSAGE.to_owned()
-    } else {
-        error.to_string()
+) -> Result<Result<protocol::CallToolResponse, RequestError>, InputRequired> {
+    match outcome.map_err(|error| error.kind) {
+        Ok(result) => Ok(Ok(result.into_protocol().into())),
+        Err(Kind::Explicit(message)) => Ok(Err(RequestError::new(message))),
+        Err(Kind::Unexpected(error)) => Ok(Err(RequestError::unexpected(error))),
+        Err(Kind::Protocol(error)) => Ok(Err(error.into())),
+        Err(Kind::InputRequired(request)) => Err(request),
     }
 }
 
@@ -125,8 +131,8 @@ mod tests {
     use super::{ToolError, complete};
     use crate::{
         ProtocolError,
+        middleware::RequestError,
         protocol::{CallToolResponse, CallToolResult, ContentBlock},
-        server::logs::Logs,
         tools::ToolResult,
     };
 
@@ -145,23 +151,35 @@ mod tests {
         Err(ToolError::protocol(ProtocolError::internal("x"))),
         Err(ProtocolError::internal("x"))
     )]
-    fn complete_converts_each_outcome(
+    fn each_outcome_reaches_the_client_masked(
         #[case] outcome: Result<ToolResult, ToolError>,
         #[case] response: Result<CallToolResponse, ProtocolError>,
     ) {
-        assert_eq!(
-            format!("{:?}", complete(outcome, true).ok()),
-            format!("{:?}", Some(response))
-        );
+        let settled = complete(outcome).ok().map(settle);
+
+        assert_eq!(format!("{settled:?}"), format!("{:?}", Some(response)));
+    }
+
+    fn settle(
+        response: Result<CallToolResponse, RequestError>,
+    ) -> Result<CallToolResponse, ProtocolError> {
+        response.or_else(|error| error.tool_response(true))
     }
 
     #[test]
-    fn an_unexpected_error_is_logged() {
-        let (logs, _guard) = Logs::capture();
+    fn an_unexpected_error_keeps_its_cause() {
+        let failed = complete(Err(ToolError::from(std::fmt::Error)));
 
-        let _ = complete(Err(ToolError::from(std::fmt::Error)), true);
+        let error = failed.ok().and_then(Result::err).unwrap();
 
-        assert_eq!(logs.messages(), ["a tool failed with an unexpected error"]);
+        assert!(error.cause().unwrap().is::<std::fmt::Error>());
+    }
+
+    #[test]
+    fn input_required_is_not_an_outcome() {
+        let request = crate::elicitation::InputRequired::default();
+
+        assert!(complete(Err(ToolError::input_required(request))).is_err());
     }
 
     #[rstest]

@@ -48,6 +48,8 @@
 //!   shares, for adding components while it serves.
 //! - [`extension`]: server extensions, which add capabilities, request
 //!   methods, a `tools/call` interceptor, and a lifespan.
+//! - [`middleware`]: code that runs around every request the server
+//!   answers, to observe, change, refuse, or answer it.
 //! - [`store`]: the key-value store a server keeps its own state in, and
 //!   an in-memory implementation.
 //! - [`elicitation`]: asking the user for input in the middle of a tool
@@ -99,10 +101,12 @@ pub mod apps;
 pub mod auth;
 #[cfg(feature = "client")]
 pub mod client;
+mod completion;
 mod context;
 pub mod elicitation;
 mod error;
 pub mod extension;
+pub mod middleware;
 pub mod prompts;
 pub mod resources;
 mod server;

@@ -3,6 +3,7 @@
 
 mod capabilities;
 pub(crate) mod changes;
+pub(crate) mod discover;
 pub(crate) mod dispatch;
 pub(crate) mod handle;
 mod handle_changes;
@@ -11,6 +12,7 @@ pub(crate) mod identity;
 pub(crate) mod lifespan;
 #[cfg(test)]
 pub(crate) mod logs;
+mod lookup;
 pub(crate) mod pagination;
 pub(crate) mod span;
 pub(crate) mod state;
@@ -123,6 +125,7 @@ impl FastMCP {
                     auth: None,
                 },
                 extensions: crate::extension::Extensions::default(),
+                middleware: crate::middleware::Stack::default(),
                 span_hooks: span::SpanHooks::default(),
                 generation: 0,
             }),

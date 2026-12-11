@@ -2,11 +2,11 @@
 
 use std::fmt;
 
-use crate::{ProtocolError, tools::ToolError};
-
-/// The text an unexpected error or a panic shows the client when the
-/// server masks error details.
-pub(crate) const MASKED_MESSAGE: &str = "the resource failed with an unexpected error";
+use crate::{
+    ProtocolError,
+    middleware::{ErrorKind, RequestError},
+    tools::ToolError,
+};
 
 /// A resource that could not be read.  The client receives it as a
 /// JSON-RPC error.
@@ -27,6 +27,7 @@ pub struct ResourceError {
 }
 
 enum Kind {
+    Explicit(String),
     Protocol(ProtocolError),
     Unexpected(Box<dyn std::error::Error + Send + Sync>),
 }
@@ -34,7 +35,9 @@ enum Kind {
 impl ResourceError {
     /// A failure with a message for the client, sent as an internal error.
     pub fn new(message: impl Into<String>) -> Self {
-        Self::protocol(ProtocolError::internal(message))
+        Self {
+            kind: Kind::Explicit(message.into()),
+        }
     }
 
     /// The resource does not exist.
@@ -53,24 +56,33 @@ impl ResourceError {
             kind: Kind::Protocol(error),
         }
     }
+}
 
-    /// The error the client receives.  `mask` hides the text of unexpected
-    /// errors.
-    pub(crate) fn into_protocol(self, mask: bool) -> ProtocolError {
-        match self.kind {
-            Kind::Protocol(error) => error,
-            Kind::Unexpected(error) => unexpected(&*error, mask),
+/// The error the middleware sees: a message or a protocol error as it is,
+/// and an unexpected error with its cause.
+impl From<ResourceError> for RequestError {
+    fn from(error: ResourceError) -> Self {
+        match error.kind {
+            Kind::Explicit(message) => Self::new(message),
+            Kind::Protocol(error) => Self::protocol(error),
+            Kind::Unexpected(error) => Self::unexpected(error),
         }
     }
 }
 
-fn unexpected(error: &(dyn std::error::Error + Send + Sync), mask: bool) -> ProtocolError {
-    tracing::warn!(%error, "a resource failed with an unexpected error");
-    ProtocolError::internal(if mask {
-        MASKED_MESSAGE.to_owned()
-    } else {
-        error.to_string()
-    })
+/// A resource that calls a tool, through
+/// [`ServerHandle::call_tool`](crate::ServerHandle::call_tool), passes on
+/// its failure with `?`: a message as a message, a protocol error as a
+/// protocol error, and an unexpected error with its cause.
+impl From<RequestError> for ResourceError {
+    fn from(error: RequestError) -> Self {
+        let kind = match error.into_kind() {
+            ErrorKind::Message(message) => Kind::Explicit(message),
+            ErrorKind::Protocol(error) => Kind::Protocol(error),
+            ErrorKind::Unexpected(error) => Kind::Unexpected(error),
+        };
+        Self { kind }
+    }
 }
 
 /// A [`ProtocolError`] reaches the client as that JSON-RPC error, whether
@@ -92,6 +104,7 @@ impl<E: std::error::Error + Send + Sync + 'static> From<E> for ResourceError {
 impl fmt::Display for ResourceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
+            Kind::Explicit(message) => f.write_str(message),
             Kind::Protocol(error) => error.fmt(f),
             Kind::Unexpected(error) => error.fmt(f),
         }
@@ -143,7 +156,12 @@ mod tests {
     use rstest::rstest;
 
     use super::{ParamError, ResourceError};
-    use crate::{ProtocolError, server::logs::Logs, tools::ToolError};
+    use crate::{
+        ProtocolError,
+        middleware::{RequestError, Subject},
+        server::logs::Logs,
+        tools::ToolError,
+    };
 
     #[rstest]
     #[case::new(ResourceError::new("broke"), false, ProtocolError::internal("broke"))]
@@ -172,14 +190,18 @@ mod tests {
         #[case] mask: bool,
         #[case] protocol: ProtocolError,
     ) {
-        assert_eq!(error.into_protocol(mask), protocol);
+        assert_eq!(
+            RequestError::from(error).into_protocol(Subject::Resource, mask),
+            protocol
+        );
     }
 
     #[test]
     fn an_unexpected_error_is_logged() {
         let (logs, _guard) = Logs::capture();
 
-        let _ = ResourceError::from(std::fmt::Error).into_protocol(true);
+        let error = RequestError::from(ResourceError::from(std::fmt::Error));
+        let _ = error.into_protocol(Subject::Resource, true);
 
         assert_eq!(
             logs.messages(),
@@ -188,7 +210,8 @@ mod tests {
     }
 
     #[rstest]
-    #[case::protocol(ResourceError::new("broke"), "broke (-32603)")]
+    #[case::message(ResourceError::new("broke"), "broke")]
+    #[case::protocol(ResourceError::not_found("gone"), "gone (-32002)")]
     #[case::unexpected(
         ResourceError::from(std::fmt::Error),
         "an error occurred when formatting an argument"
@@ -207,10 +230,11 @@ mod tests {
         assert_eq!(
             (
                 format!("{error:?}"),
-                ResourceError::from(error).into_protocol(true)
+                RequestError::from(ResourceError::from(error))
+                    .into_protocol(Subject::Resource, true)
             ),
             (
-                "ParamError(ResourceError(\"no State<u8> was registered (-32603)\"))".to_owned(),
+                "ParamError(ResourceError(\"no State<u8> was registered\"))".to_owned(),
                 ProtocolError::internal("no State<u8> was registered")
             )
         );

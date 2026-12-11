@@ -56,6 +56,13 @@ impl Registry {
         Ok((resource.clone(), params?))
     }
 
+    /// The first template that serves `uri`, in registration order.
+    pub(crate) fn template_for(&self, uri: &str) -> Option<protocol::ResourceTemplate> {
+        let mut templates = self.resources.iter().filter(|r| r.template.is_some());
+        let template = templates.find(|r| r.params(uri).is_some());
+        template.map(Resource::template_definition)
+    }
+
     pub(crate) fn required_state(&self) -> Vec<StateRequirement> {
         let resources = self.resources.iter();
         resources.flat_map(Resource::required_state).collect()
