@@ -11,6 +11,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
 )
 
 // sdkPageSize is the page size the SDK server is built with. The
@@ -290,6 +292,7 @@ func (l lister[P, R, T]) list(ctx context.Context, s *Server, req *mcp.ServerReq
 	for _, p := range s.currentProviders() {
 		items, listErr := l.provided(ctx, p)
 		if listErr != nil {
+			responsecache.PreventStorage(ctx)
 			// Python FastMCP's default: one failing provider does not take
 			// the whole list down.
 			s.logger().Warn("fastmcp: a provider failed to list its components; leaving them out", "method", l.method, "error", listErr)

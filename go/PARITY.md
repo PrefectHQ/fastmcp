@@ -9,12 +9,11 @@ behavior reference (`~/src/github.com/PrefectHQ/fastmcp`, read with
 The sibling Rust port (`fastmcp-rs`) follows this port's landed designs.  The
 next release is 0.2.0 (nothing is tagged yet).
 
-The plan has 30 workstreams.  Everything except 28 and 29 has landed.
+The plan has 30 workstreams.  Everything except 29 has landed.
 
 ## Status
 
-The `git log --oneline origin/main` of this repository is the ground truth;
-this table was written from main at `5f580b9`.
+The `git log --oneline origin/main` of this repository is the ground truth.
 
 | # | Workstream | Status | Scope |
 | --- | --- | --- | --- |
@@ -47,7 +46,7 @@ this table was written from main at `5f580b9`.
 | 25 | Sessions | landed ebf682a | `UserSession`, per-caller visibility |
 | 26 | Named auth providers | landed ce5ce9c | `oauth/providers` |
 | 27 | Events | landed 3083b04 | `events` package |
-| 28 | Response caching middleware | built on branch `caching`, in security review | `middleware/caching*.go`, `changes_generation.go` |
+| 28 | Response caching middleware | landed | `middleware/caching*.go`, `changes_generation.go` |
 | 29 | OpenAPI | in progress, branch `openapi` | `openapi` nested module |
 | 30 | Client task results and push events | landed e13ba74 | `client/tasks.go`, `client/events.go` |
 
@@ -63,32 +62,9 @@ progress.
 
 | Branch | Workstream | State at handoff |
 | --- | --- | --- |
-| `caching` | 28 response caching | Built: `make check` at 100%, race, conformance 189/2 and interop pass.  The security review found five should-fix holes, listed in the handoff; fix them before landing. |
-| `openapi` | 29 OpenAPI | Matches Python on 67 documents; coverage 86.9%.  Full checks, docs and interop left. |
+| `openapi` | 29 OpenAPI | Matches Python on 68 documents and 69 calls; scoped coverage is 100%.  Independent review and full CI remain. |
 
 ## Remaining scope
-
-### 28. Response caching middleware (branch `caching`)
-
-Python: `S/server/middleware/caching.py`.  Built: `middleware/caching.go`,
-`caching_index.go`, `caching_key.go`, a change-generation counter in
-`changes_generation.go` (`server.go` hook), tests, example, docs
-(`docs/middleware.md`, `docs/extending.md`), skill reference and CHANGELOG
-(14 files).  It caches on the store.  What is left: the security review (an agent that did not
-write it; failing tests first for each finding), then land.  Checks the
-reviewer and the builder must satisfy:
-- The key includes the caller's identity wherever the response depends on
-  it, so auth-hidden or per-caller-visible components never come from another
-  caller's entry.
-- A hidden, disabled or auth-hidden component answers like an unknown one even
-  when a stale entry exists; the cache never outlives a list-changed, a
-  registration change or a transform change (the generation counter).
-- Entries are bounded (counts, bytes); a failed store read or write fails
-  closed (no stale serve) or bypasses the cache, and is tested either way;
-  errors are not cached unless Python caches them.
-- Python's behaviour for each cached method, TTLs and size limits is matched;
-  departures are listed in the docs.
-Acceptance: `make check` green at 100%, five shuffled `-race` runs, review done.
 
 ### 29. OpenAPI (branch `openapi`, nested module `openapi`)
 
@@ -220,6 +196,9 @@ Wire parity:
   twins are not handled.
 - A task-augmented call to a proxied tool creates a task that then fails;
   refuse at creation (a provider hook in `tasks.InterceptToolCall`).
+- `ProxyProvider.Skills` caches materialized backend skill files across
+  callers for its TTL.  Partition that cache by the forwarded caller's
+  identity before a backend can serve caller-specific skills.
 - A stdio server waits up to `ShutdownTimeout` for open subscriptions after
   stdin EOF; a stdio `Run` waits forever for a stream handler that ignores its
   context after disconnect: bound it like HTTP.

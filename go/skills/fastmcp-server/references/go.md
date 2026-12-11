@@ -387,7 +387,8 @@ return the component a request resolves to, with its tags in
 Return a `fastmcp.Errorf` error from `OnCallTool` to send a tool error.
 Before you write middleware, check the `middleware` package, which has
 Python's built-ins: logging, structured logging, timing, error handling,
-retries, rate limiting, response size limits, tool injection, per-tool
+retries, rate limiting, response caching (`NewResponseCachingMiddleware`,
+keyed by caller and `fastmcp.ChangeGeneration`), response size limits, tool injection, per-tool
 timeouts, usage reports, and `$ref` inlining for clients that do not
 follow references (`NewDereferenceRefsMiddleware()`, which Python adds
 by default and Go does not). Most are `middleware.New...(Options{})`, and

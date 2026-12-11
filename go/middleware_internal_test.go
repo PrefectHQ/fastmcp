@@ -119,3 +119,20 @@ func TestTheMiddlewareListKeepsTheOrderAdded(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestMiddlewareAndItsGenerationBecomeVisibleTogether(t *testing.T) {
+	t.Parallel()
+	s := New("chain")
+	before := s.generation.Load()
+	// Observe the snapshot a new request could take while announcement of
+	// the middleware change is still in progress.
+	s.changes.listeners = append([]func(changeSet, int){func(changeSet, int) {
+		if s.mu.TryLock() {
+			defer s.mu.Unlock()
+			if len(s.middleware) > 0 && s.generation.Load() == before {
+				t.Error("new middleware was visible with the previous cache generation")
+			}
+		}
+	}}, s.changes.listeners...)
+	s.AddMiddleware(BaseMiddleware{})
+}

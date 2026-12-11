@@ -10,6 +10,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
 )
 
 // A ProxyProvider serves the components of a backend MCP server;
@@ -99,6 +101,9 @@ func (p *ProxyProvider) ListPrompts(ctx context.Context) ([]*mcp.Prompt, error) 
 // replaces the cached one, unless a newer read started first. A backend
 // without the method has an empty list.
 func proxyList[T any](ctx context.Context, p *ProxyProvider, cache *listCache[T], method string, page listPage[T]) ([]*T, error) {
+	// The backend owns its registry and authorization, including permissions
+	// from request headers the front server forwards without verifying.
+	responsecache.PreventStorage(ctx)
 	if methodOf(ctx) != method {
 		if items, fresh := cache.get(p.ttl); fresh {
 			return items, nil

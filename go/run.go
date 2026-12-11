@@ -179,7 +179,8 @@ func (s *Server) runStdio(ctx context.Context, cfg runConfig) error {
 	// go-sdk's Run waits for the handlers before it returns, so handlers
 	// that wait for Stopping learn of the stop when ctx ends.
 	defer context.AfterFunc(ctx, s.stop.stop)()
-	err := s.MCP().Run(withTransport(push.WithLineWriter(ctx, lines), transportStdio), transport)
+	s.markServing()
+	err := s.mcp.Run(withTransport(push.WithLineWriter(ctx, lines), transportStdio), transport)
 	cutCalls := calls.stopped()
 	// The context never ends, so the wait returns only once the handlers
 	// have, and never fails.

@@ -53,11 +53,15 @@ func (b *changeBus) publish(set changeSet) { b.publishAt(set, 0) }
 // been forwarded hops times from the server it happened on.
 func (b *changeBus) publishAt(set changeSet, hops int) {
 	b.mu.Lock()
-	for sub := range b.subs {
-		sub.pending.Or(uint32(set))
-		select {
-		case sub.signal <- struct{}{}:
-		default:
+	// A change to response contents or middleware invalidates cached
+	// responses on mounted parents without changing any component list.
+	if set != 0 {
+		for sub := range b.subs {
+			sub.pending.Or(uint32(set))
+			select {
+			case sub.signal <- struct{}{}:
+			default:
+			}
 		}
 	}
 	listeners := slices.Clone(b.listeners)

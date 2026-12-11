@@ -43,6 +43,13 @@ type Server struct {
 
 	// changes tells subscribers which component lists changed.
 	changes *changeBus
+	// generation counts the list changes the bus has published.
+	generation atomic.Uint64
+	// cacheID separates servers that write to the same persistent store.
+	cacheID string
+	// sdkExposed and hasMounts are guarded by mu. The response cache cannot
+	// observe changes to the SDK registry or another server's caller rules.
+	sdkExposed, hasMounts bool
 
 	// adding serializes adding components, from the duplicate check to
 	// the registration, so that WithOnDuplicate holds for concurrent adds.
@@ -206,6 +213,7 @@ func New(name string, opts ...ServerOption) *Server {
 
 	s := &Server{
 		name:       name,
+		cacheID:    rand.Text(),
 		cfg:        cfg,
 		registered: map[componentKey]bool{},
 		advertised: map[string]advertisedTemplate{},
@@ -269,6 +277,7 @@ func New(name string, opts ...ServerOption) *Server {
 		WebsiteURL:  cfg.display.websiteURL,
 		Icons:       cfg.display.icons,
 	}, sdkOpts)
+	s.changes.listen(s.countGeneration)
 	s.changes.listen(s.countAnnouncements)
 	s.changes.listen(s.notifyListeners)
 	s.mcp.AddSendingMiddleware(s.screenListChanges)
@@ -306,9 +315,13 @@ func (s *Server) unregister(kind string, keys ...string) {
 // MCP returns the SDK server, for anything this package does not wrap.
 //
 // Calling MCP counts as starting to serve, because the caller can connect
-// the SDK server to a transport directly.
+// the SDK server to a transport directly. Response caching on this server
+// stops because mutations through the returned registry can occur at any time.
 func (s *Server) MCP() *mcp.Server {
-	s.markServing()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.serving.Store(true)
+	s.sdkExposed = true
 	return s.mcp
 }
 
