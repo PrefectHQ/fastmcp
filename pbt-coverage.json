@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-11T21:57:37+00:00",
- "source_commit": "71020d995f48b7500e172ecabeb97e101e2a4424",
+ "generated_at": "2026-12-11T23:27:49+00:00",
+ "source_commit": "f654eb8db329ede2a6545a55073aece9e0d2958a",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -328,9 +328,9 @@
    "module": "fastmcp.cli.cli",
    "path": "fastmcp_slim/fastmcp/cli/cli.py",
    "public": false,
-   "statements": 315,
+   "statements": 328,
    "hit": 0,
-   "functions": 9,
+   "functions": 11,
    "functions_hit": 0,
    "symbols": [],
    "tests": 0,
@@ -1836,7 +1836,7 @@
    "module": "fastmcp.resources.types",
    "path": "fastmcp_slim/fastmcp/resources/types.py",
    "public": true,
-   "statements": 41,
+   "statements": 43,
    "hit": 0,
    "functions": 11,
    "functions_hit": 0,
@@ -1856,7 +1856,7 @@
     {
      "name": "HttpResource",
      "kind": "class",
-     "statements": 4,
+     "statements": 6,
      "hit": 0
     },
     {
@@ -5037,10 +5037,10 @@
    "module": "fastmcp.utilities.openapi.json_schema_converter",
    "path": "fastmcp_slim/fastmcp/utilities/openapi/json_schema_converter.py",
    "public": false,
-   "statements": 140,
+   "statements": 142,
    "hit": 25,
-   "functions": 13,
-   "functions_hit": 5,
+   "functions": 14,
+   "functions_hit": 6,
    "symbols": [],
    "tests": 2,
    "test_ids": [
