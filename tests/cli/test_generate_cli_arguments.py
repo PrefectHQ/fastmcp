@@ -28,6 +28,55 @@ async def generated_cli(server: FastMCP) -> dict[str, Any]:
     return namespace
 
 
+@pytest.mark.parametrize("parameter_name", ["城市", "___", "☀"])
+async def test_parameter_without_ascii_letters_or_digits_uses_fallback(
+    parameter_name: str,
+) -> None:
+    server = FastMCP("Fallback names")
+    received: list[str] = []
+
+    @server.tool
+    def echo(value: str = Field(alias=parameter_name)) -> None:
+        received.append(value)
+
+    async with Client(server) as client:
+        tools = await client.list_tools()
+    assert "--arg" in generate_skill_content("fallback", "cli.py", tools)
+
+    namespace = await generated_cli(server)
+    await namespace["app"].run_async(
+        ["call-tool", "echo", "--arg", "Paris"], result_action="return_value"
+    )
+
+    assert received == ["Paris"]
+
+
+async def test_fallback_parameter_flags_do_not_collide() -> None:
+    server = FastMCP("Fallback names")
+    received: list[tuple[str, str, str]] = []
+
+    @server.tool
+    def echo(城市: str, 温度: str, arg: str) -> None:
+        received.append((城市, 温度, arg))
+
+    namespace = await generated_cli(server)
+    await namespace["app"].run_async(
+        [
+            "call-tool",
+            "echo",
+            "--arg",
+            "Paris",
+            "--arg-2",
+            "warm",
+            "--arg-3",
+            "original",
+        ],
+        result_action="return_value",
+    )
+
+    assert received == [("Paris", "warm", "original")]
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [("null", None), ("{}", {}), ('{"name":"Alice"}', {"name": "Alice"})],

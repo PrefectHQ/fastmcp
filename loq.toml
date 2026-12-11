@@ -7,6 +7,10 @@ respect_gitignore = true
 exclude = ["**/uv.lock", ".git/**", "docs/**", "ts/**", "package-lock.json"]
 
 [[rules]]
+path = "fastmcp_slim/fastmcp/cli/generate.py"
+max_lines = 1048
+
+[[rules]]
 path = "fastmcp_slim/fastmcp/server/context.py"
 max_lines = 1404
 

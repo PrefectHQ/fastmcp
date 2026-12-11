@@ -224,6 +224,10 @@ def serialize_transport(
 def _to_python_identifier(name: str) -> str:
     """Sanitize a string into a valid Python identifier."""
     safe = re.sub(r"[^a-zA-Z0-9_]", "_", name)
+    # Underscores alone become an empty option name in cyclopts. Use the
+    # documented flag fallback for the Python parameter as well.
+    if safe and not safe.strip("_"):
+        safe = "arg"
     if safe and safe[0].isdigit():
         safe = f"_{safe}"
     safe = safe or "_unnamed"
