@@ -71,7 +71,12 @@ type Server struct {
 	// warning is logged once.
 	everStarted atomic.Bool
 	// shutDown is set when Shutdown begins and cleared by Start.
-	shutDown         atomic.Bool
+	shutDown atomic.Bool
+	// stop is closed when the server starts to shut down; see [Stopping].
+	stop stopSignal
+	// httpServers holds each *http.Server that has served Handler, so
+	// that each registers the stop once.
+	httpServers      sync.Map
 	warnedNotStarted atomic.Bool
 
 	// mu guards the fields below it, which registration writes and request

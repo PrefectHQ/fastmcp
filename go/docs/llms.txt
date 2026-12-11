@@ -2,7 +2,7 @@
 
 > FastMCP for Go builds Model Context Protocol (MCP) servers and clients in Go, on the official MCP Go SDK. It speaks MCP protocol version 2026-07-28 only.
 
-These pages ship in the module's `docs/` directory, so they match the version a project builds with. The API reference is `go doc github.com/prefectlabs/fastmcp-go` and its subpackages `client`, `skills`, `fastmcptest`, `auth`, `auth/authtest`, `auth/ssrf`, and `store` with its own subpackages, and of the separate modules `github.com/prefectlabs/fastmcp-go/oauth` and `github.com/prefectlabs/fastmcp-go/otel`.
+These pages ship in the module's `docs/` directory, so they match the version a project builds with. The API reference is `go doc github.com/prefectlabs/fastmcp-go` and its subpackages `client`, `skills`, `fastmcptest`, `auth`, `auth/authtest`, `auth/ssrf`, `events`, and `store` with its own subpackages, and of the separate modules `github.com/prefectlabs/fastmcp-go/oauth` and `github.com/prefectlabs/fastmcp-go/otel`.
 
 ## Servers
 
@@ -22,6 +22,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Middleware](middleware.md): Run code around every request the server receives, to log, time, authorize, filter lists, or answer a request itself.
 - [Telemetry](telemetry.md): Record OpenTelemetry traces of a server's requests and a client's calls, with the span names and attributes Python FastMCP records, and a histogram of request durations.
 - [Extending](extending.md): Add protocol extensions with their own methods and lifespan, serve components from providers, mount other servers, and run handlers after the request has ended.
+- [Events](events.md): Offer event types that clients subscribe to, and deliver each event by poll, by push over an open stream, or by webhook, from your code, an upstream reader, or a background source.
 - [Storage](storage.md): Keep server-side state, such as OAuth registrations and tokens, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP uses.
 
 ## Clients and testing

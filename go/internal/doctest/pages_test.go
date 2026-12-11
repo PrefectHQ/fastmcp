@@ -27,6 +27,7 @@ var pages = []string{
 	"middleware.md",
 	"telemetry.md",
 	"extending.md",
+	"events.md",
 	"storage.md",
 	"client.md",
 	"testing.md",

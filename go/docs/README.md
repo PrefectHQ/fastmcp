@@ -23,6 +23,7 @@ Servers:
 - [Middleware](middleware.md)
 - [Telemetry](telemetry.md)
 - [Extending](extending.md)
+- [Events](events.md)
 - [Storage](storage.md)
 
 Clients and testing:

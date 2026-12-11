@@ -1120,7 +1120,8 @@ has no list-changed handler, and does nothing while the stream is open.
 ## Events
 
 A server with the `io.modelcontextprotocol/events` extension, such as a
-Python FastMCP server with `fastmcp-events`, delivers named events to
+Python FastMCP server with `fastmcp-events` or a Go server with the
+[`events`](events.md) package, delivers named events to
 subscribers. As in Python FastMCP, a client opts in: `client.WithEventsExtension`
 declares the extension, and `c.SubscribeEvents` returns an error that wraps
 `client.ErrEventsNotNegotiated` without it, or when the server does not

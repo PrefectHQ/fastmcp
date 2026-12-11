@@ -52,6 +52,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -70,6 +71,8 @@ var ErrClosed = errors.New("push: the request's handler has returned")
 // writes are not; over HTTP the push timeout ends it.
 type Pusher struct {
 	stream stream
+	// id is the JSON-RPC ID of the pusher's request.
+	id jsonrpc.ID
 	// closed is set when the request's handler returns. The stream's lock
 	// guards it, so that no push is in progress once it is set.
 	closed bool
@@ -89,6 +92,11 @@ func (p *Pusher) Notify(ctx context.Context, method string, params any) error {
 	}
 	return p.stream.push(ctx, p, msg)
 }
+
+// RequestID returns the JSON-RPC ID of the pusher's request: an int64 or
+// a string, as the client sent it. A notification that names the request
+// it belongs to, such as an events/stream frame, carries it as is.
+func (p *Pusher) RequestID() any { return p.id.Raw() }
 
 // notification is a JSON-RPC notification. encoding/json compacts what a
 // json.Marshaler returns, so a message never holds a raw newline, which
@@ -130,6 +138,10 @@ func Scope(next mcp.MethodHandler) mcp.MethodHandler {
 			return next(ctx, method, req)
 		}
 		p := &Pusher{stream: s}
+		// go-sdk always passes the request; a caller outside it may not.
+		if req != nil {
+			p.id = req.GetID()
+		}
 		defer s.close(p)
 		return next(context.WithValue(ctx, pusherKey{}, p), method, req)
 	}
