@@ -102,6 +102,19 @@ pub const Context = struct {
         return ctx.request.cancelled();
     }
 
+    /// Tells clients subscribed to `uri` that the resource changed, like
+    /// python FastMCP's `notify_resource_updated`. `uri` is matched exactly
+    /// and borrowed for the call. Does nothing with `.subscriptions = false`.
+    pub fn notifyResourceUpdated(ctx: *Context, uri: []const u8) Allocator.Error!void {
+        return ctx.request.publish(.{ .resource_updated = uri });
+    }
+
+    /// Tells listening clients that the resource list changed, like python
+    /// FastMCP's `notify_resources_changed`.
+    pub fn notifyResourcesChanged(ctx: *Context) Allocator.Error!void {
+        return ctx.request.publish(.resources_list_changed);
+    }
+
     /// The user's answer to an elicitation: the form's values, or that
     /// they declined or cancelled (an ordinary answer, not an error).
     pub fn Elicited(comptime T: type) type {
@@ -324,6 +337,12 @@ pub const RunOptions = struct {
 ///   object), `schema.Json` or `void`. Bad params are `-32602`; `ctx.fail`
 ///   and other errors are JSON-RPC errors, as for resources. `.{}` only
 ///   advertises.
+/// - `.subscriptions`: serve `subscriptions/listen` and advertise
+///   `listChanged` and `resources.subscribe` (default `true`, as python
+///   FastMCP's `enable_subscriptions_listen`). Changes are announced with
+///   `Context.notifyResourceUpdated` and `notifyResourcesChanged`, or the
+///   server's methods of the same names from outside a request. Tool and
+///   prompt lists are fixed at compile time, so they never announce one.
 /// - `.cache_ttl_ms`, `.cache_scope`: caching hints on discover and the lists, which
 ///   never change at run time (default: `0`, `.private`, as python FastMCP:
 ///   a list may depend on who asks, so a shared cache is opt-in).
@@ -337,6 +356,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
     const prompt_names = @typeInfo(@TypeOf(prompts)).@"struct".field_names;
     const cache_ttl_ms: u64 = if (@hasField(Spec, "cache_ttl_ms")) spec.cache_ttl_ms else 0;
     const cache_scope: schema.CacheScope = if (@hasField(Spec, "cache_scope")) spec.cache_scope else .private;
+    const subscriptions: bool = if (@hasField(Spec, "subscriptions")) spec.subscriptions else true;
 
     const tool_list = comptime blk: {
         var list: [tool_names.len]schema.Tool = undefined;
@@ -493,7 +513,20 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 .instructions = if (@hasField(Spec, "instructions")) spec.instructions else null,
                 .discover_ttl_ms = cache_ttl_ms,
                 .discover_cache_scope = cache_scope,
+                .list_changed = subscriptions,
+                .resource_subscriptions = subscriptions,
             };
+        }
+
+        /// `Context.notifyResourceUpdated` from outside a request, such as a
+        /// background task.
+        pub fn notifyResourceUpdated(self: *Self, io: Io, uri: []const u8) Allocator.Error!void {
+            return self.mcp.publish(io, .{ .resource_updated = uri });
+        }
+
+        /// `Context.notifyResourcesChanged` from outside a request.
+        pub fn notifyResourcesChanged(self: *Self, io: Io) Allocator.Error!void {
+            return self.mcp.publish(io, .resources_list_changed);
         }
 
         pub const InitError = Mcp.InitError || skills.Catalog.AddDirError;
