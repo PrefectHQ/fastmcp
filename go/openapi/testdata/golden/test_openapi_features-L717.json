@@ -1,0 +1,52 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Get user",
+    "mimeType": "application/json",
+    "name": "get_user",
+    "uriTemplate": "resource://get_user/{id}"
+   }
+  ],
+  "resources": [],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Get user",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "get_user",
+    "outputSchema": {
+     "type": "object"
+    },
+    "title": "Get User"
+   }
+  ]
+ }
+}

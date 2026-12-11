@@ -1,0 +1,52 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Parameter Example Test",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/test": {
+   "get": {
+    "operationId": "test_op",
+    "parameters": [
+     {
+      "name": "startYearMonth",
+      "in": "query",
+      "required": true,
+      "example": "201601",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "pageNo",
+      "in": "query",
+      "example": 3,
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "overrideSchemaExamples",
+      "in": "query",
+      "example": "PARAM_EXAMPLE",
+      "schema": {
+       "type": "string",
+       "example": "SCHEMA_EXAMPLE",
+       "examples": [
+        "SCHEMA_EXAMPLES_1",
+        "SCHEMA_EXAMPLES_2"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ }
+}

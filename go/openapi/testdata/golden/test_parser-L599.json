@@ -1,0 +1,60 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /things",
+    "inputSchema": {
+     "properties": {
+      "slashed": {
+       "type": "integer"
+      },
+      "spaced": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "create_thing",
+    "title": "Create Thing"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /things",
+    "inputSchema": {
+     "properties": {
+      "slashed": {
+       "type": "integer"
+      },
+      "spaced": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "create_thing",
+    "title": "Create Thing"
+   }
+  ]
+ }
+}

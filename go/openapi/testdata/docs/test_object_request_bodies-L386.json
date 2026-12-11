@@ -1,0 +1,51 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "JSON API",
+  "version": "1.0"
+ },
+ "paths": {
+  "/submit": {
+   "post": {
+    "operationId": "submit",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "filter": {
+          "type": "object",
+          "properties": {
+           "name": {
+            "type": "string"
+           },
+           "metadata": {
+            "type": [
+             "string",
+             "null"
+            ]
+           }
+          }
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ }
+}

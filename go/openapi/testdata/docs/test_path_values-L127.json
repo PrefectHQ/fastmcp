@@ -1,0 +1,29 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "API",
+  "version": "1"
+ },
+ "paths": {
+  "/{job}:cancel": {
+   "post": {
+    "operationId": "cancel_job",
+    "parameters": [
+     {
+      "name": "job",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ }
+}

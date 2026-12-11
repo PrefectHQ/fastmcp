@@ -1,6 +1,9 @@
-// Package openapi builds an MCP server from an OpenAPI document, with one
-// tool, resource, or resource template per operation.
+// Package openapi serves operations from an OpenAPI 3.0 or 3.1 JSON document
+// as MCP tools, resources, and resource templates. [New] builds a server and
+// [NewProvider] adds the operations to an existing server. Use [WithBaseURL]
+// to choose the API origin or [WithServerURL] to use the document's first
+// server. The provider resolves references within the document.
 //
-// It is a separate module, so that programs that do not use it do not
-// require an OpenAPI parser. The package holds no code yet.
+// This package has its own module so programs that use the core server can
+// choose whether they need an OpenAPI parser.
 package openapi

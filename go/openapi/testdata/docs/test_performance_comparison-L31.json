@@ -1,0 +1,200 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Performance Test API",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/users": {
+   "get": {
+    "operationId": "list_users",
+    "summary": "List users",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 10
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 0
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Users listed"
+     }
+    }
+   },
+   "post": {
+    "operationId": "create_user",
+    "summary": "Create user",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "email": {
+          "type": "string"
+         },
+         "age": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "name",
+         "email"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "User created"
+     }
+    }
+   }
+  },
+  "/users/{id}": {
+   "get": {
+    "operationId": "get_user",
+    "summary": "Get user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "User found"
+     }
+    }
+   },
+   "put": {
+    "operationId": "update_user",
+    "summary": "Update user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "email": {
+          "type": "string"
+         },
+         "age": {
+          "type": "integer"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "User updated"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "delete_user",
+    "summary": "Delete user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "User deleted"
+     }
+    }
+   }
+  },
+  "/search": {
+   "get": {
+    "operationId": "search_users",
+    "summary": "Search users",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filters",
+      "in": "query",
+      "required": false,
+      "style": "deepObject",
+      "explode": true,
+      "schema": {
+       "type": "object",
+       "properties": {
+        "age_min": {
+         "type": "integer"
+        },
+        "age_max": {
+         "type": "integer"
+        },
+        "status": {
+         "type": "string",
+         "enum": [
+          "active",
+          "inactive"
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Search results"
+     }
+    }
+   }
+  }
+ }
+}

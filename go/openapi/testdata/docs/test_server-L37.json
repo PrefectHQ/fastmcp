@@ -1,0 +1,21 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Test API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "{scheme}://{host}/v1",
+   "variables": {
+    "scheme": {
+     "default": "https"
+    },
+    "host": {
+     "default": "api.example.com"
+    }
+   }
+  }
+ ],
+ "paths": {}
+}

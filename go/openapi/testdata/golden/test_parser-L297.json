@@ -1,0 +1,94 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /profile",
+    "inputSchema": {
+     "properties": {
+      "accountInfo": {
+       "properties": {
+        "accountId": {
+         "type": "string"
+        },
+        "accountType": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "countryCode": {
+       "enum": [
+        "US",
+        "UK",
+        "CA",
+        "AU"
+       ],
+       "type": "string"
+      },
+      "profileId": {
+       "type": "integer"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "create_profile",
+    "title": "Create Profile"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /profile",
+    "inputSchema": {
+     "properties": {
+      "accountInfo": {
+       "properties": {
+        "accountId": {
+         "type": "string"
+        },
+        "accountType": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "countryCode": {
+       "enum": [
+        "US",
+        "UK",
+        "CA",
+        "AU"
+       ],
+       "type": "string"
+      },
+      "profileId": {
+       "type": "integer"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "create_profile",
+    "title": "Create Profile"
+   }
+  ]
+ }
+}

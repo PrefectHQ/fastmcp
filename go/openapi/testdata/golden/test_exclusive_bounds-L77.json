@@ -1,0 +1,57 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /items",
+    "mimeType": "application/json",
+    "name": "list_items",
+    "uri": "resource://list_items"
+   }
+  ],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /items",
+    "inputSchema": {
+     "properties": {
+      "limit": {
+       "exclusiveMaximum": 10.0,
+       "exclusiveMinimum": 0.0,
+       "type": "integer"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "list_items",
+    "outputSchema": {
+     "properties": {
+      "limit": {
+       "exclusiveMinimum": 0.0,
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    },
+    "title": "List Items"
+   }
+  ]
+ }
+}

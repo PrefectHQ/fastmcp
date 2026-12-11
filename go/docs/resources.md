@@ -266,8 +266,9 @@ A template may use two kinds of variable:
 | `{name}` | One path segment, with no slash. |
 | `{name*}` | One or more segments, with the slashes between them. |
 
-A name may have letters, digits, underscores, and hyphens. Clients list the
-template exactly as you wrote it.
+A name may have letters, digits, underscores, hyphens, and dot-separated
+segments such as `pet.id`. Clients list the template exactly as you wrote
+it.
 
 As in Python FastMCP, the query and the fragment of a URI are not part of
 the match unless the template writes a literal `?` or `#`, and a value may

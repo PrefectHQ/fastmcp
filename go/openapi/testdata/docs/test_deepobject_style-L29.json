@@ -1,0 +1,197 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "DeepObject Test API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://api.example.com"
+  }
+ ],
+ "paths": {
+  "/surveys": {
+   "get": {
+    "operationId": "get_surveys",
+    "summary": "Get surveys with deepObject filtering",
+    "parameters": [
+     {
+      "name": "target",
+      "in": "query",
+      "required": false,
+      "style": "deepObject",
+      "explode": true,
+      "schema": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string",
+         "description": "Target ID"
+        },
+        "type": {
+         "type": "string",
+         "enum": [
+          "location",
+          "organisation"
+         ],
+         "description": "Target type"
+        }
+       },
+       "required": [
+        "type",
+        "id"
+       ]
+      },
+      "description": "Target object for filtering"
+     },
+     {
+      "name": "filters",
+      "in": "query",
+      "required": false,
+      "style": "deepObject",
+      "explode": true,
+      "schema": {
+       "type": "object",
+       "properties": {
+        "status": {
+         "type": "string"
+        },
+        "category": {
+         "type": "string"
+        },
+        "priority": {
+         "type": "integer"
+        }
+       }
+      },
+      "description": "Additional filters"
+     },
+     {
+      "name": "compact",
+      "in": "query",
+      "required": false,
+      "style": "deepObject",
+      "explode": false,
+      "schema": {
+       "type": "object",
+       "properties": {
+        "format": {
+         "type": "string"
+        },
+        "level": {
+         "type": "integer"
+        }
+       }
+      },
+      "description": "Compact format options (explode=false)"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Survey list",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "surveys": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          },
+          "total": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/users/{id}/preferences": {
+   "patch": {
+    "operationId": "update_preferences",
+    "summary": "Update user preferences with deepObject in body",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "preferences": {
+          "type": "object",
+          "properties": {
+           "theme": {
+            "type": "string"
+           },
+           "notifications": {
+            "type": "object",
+            "properties": {
+             "email": {
+              "type": "boolean"
+             },
+             "push": {
+              "type": "boolean"
+             },
+             "frequency": {
+              "type": "string"
+             }
+            }
+           },
+           "privacy": {
+            "type": "object",
+            "properties": {
+             "profile_visible": {
+              "type": "boolean"
+             },
+             "analytics": {
+              "type": "boolean"
+             }
+            }
+           }
+          },
+          "description": "Nested preference object"
+         }
+        },
+        "required": [
+         "preferences"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Preferences updated",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "success": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

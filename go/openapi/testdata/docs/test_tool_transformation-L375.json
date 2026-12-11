@@ -1,0 +1,40 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Test",
+  "version": "0.1.0"
+ },
+ "paths": {
+  "/api/{version}/users/{user_id}": {
+   "get": {
+    "operationId": "my_endpoint",
+    "summary": "My endpoint",
+    "parameters": [
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "description": "API version",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "user_id",
+      "in": "path",
+      "required": true,
+      "description": "The user ID",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ }
+}

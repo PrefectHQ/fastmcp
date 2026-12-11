@@ -1,0 +1,70 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Upload a file",
+    "inputSchema": {
+     "properties": {
+      "file": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "upload_file",
+    "outputSchema": {
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Upload File"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Upload a file",
+    "inputSchema": {
+     "properties": {
+      "file": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "upload_file",
+    "outputSchema": {
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Upload File"
+   }
+  ]
+ }
+}

@@ -1,0 +1,167 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Search with query and header collision",
+    "mimeType": "application/json",
+    "name": "search_with_collision",
+    "uri": "resource://search_with_collision"
+   }
+  ],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Update user with collision between path and body",
+    "inputSchema": {
+     "properties": {
+      "email": {
+       "description": "User email",
+       "type": "string"
+      },
+      "id": {
+       "description": "User ID in body (different from path)",
+       "type": "integer"
+      },
+      "id__path": {
+       "description": "User ID in path (Path parameter)",
+       "type": "integer"
+      },
+      "name": {
+       "description": "User name",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id__path",
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "name": "update_user",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Update User"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Update user with collision between path and body",
+    "inputSchema": {
+     "properties": {
+      "email": {
+       "description": "User email",
+       "type": "string"
+      },
+      "id": {
+       "description": "User ID in body (different from path)",
+       "type": "integer"
+      },
+      "id__path": {
+       "description": "User ID in path (Path parameter)",
+       "type": "integer"
+      },
+      "name": {
+       "description": "User name",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id__path",
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "name": "update_user",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Update User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Search with query and header collision",
+    "inputSchema": {
+     "properties": {
+      "query__header": {
+       "description": "Search query in header (Header parameter)",
+       "type": "string"
+      },
+      "query__query": {
+       "description": "Search query parameter (Query parameter)",
+       "type": "string"
+      }
+     },
+     "required": [
+      "query__query"
+     ],
+     "type": "object"
+    },
+    "name": "search_with_collision",
+    "outputSchema": {
+     "properties": {
+      "results": {
+       "items": {
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Search With Collision"
+   }
+  ]
+ }
+}

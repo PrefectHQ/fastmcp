@@ -1,0 +1,29 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "API",
+  "version": "1"
+ },
+ "paths": {
+  "/api/users/{id}/admin.txt": {
+   "get": {
+    "operationId": "get_record",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ }
+}

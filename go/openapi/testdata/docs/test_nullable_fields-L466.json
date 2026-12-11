@@ -1,0 +1,37 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Test",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/search": {
+   "get": {
+    "operationId": "search",
+    "parameters": [
+     {
+      "name": "query",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "category",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "nullable": true
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ }
+}

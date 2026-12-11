@@ -1,0 +1,31 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Status API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://api.example.com"
+  }
+ ],
+ "paths": {
+  "/status": {
+   "get": {
+    "operationId": "get_status",
+    "responses": {
+     "200": {
+      "description": "Status",
+      "content": {
+       "application/hal+json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

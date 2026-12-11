@@ -493,3 +493,10 @@ and `NewAuthplane` are resource servers for providers that register
 clients themselves. A multi-tenant Azure app needs `AllowedTenants`. A
 tool calls another API as the user with `azure.OBOToken(ctx, scopes...)`.
 Read `docs/providers.md`.
+
+To serve an HTTP API, pass its OpenAPI 3 JSON document and an explicit
+`openapi.WithBaseURL` to `openapi.New`. To mount the operations in an
+existing server, use `openapi.NewProvider` and `server.AddProvider`.
+Each operation becomes a tool by default. `openapi.WithRouteMaps` can
+exclude operations or expose them as resources and resource templates.
+Read `docs/openapi.md`.

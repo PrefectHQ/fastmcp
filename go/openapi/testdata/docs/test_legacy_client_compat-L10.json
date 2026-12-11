@@ -1,0 +1,39 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Legacy Client API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://api.example.com"
+  }
+ ],
+ "paths": {
+  "/items": {
+   "get": {
+    "operationId": "list_items",
+    "responses": {
+     "200": {
+      "description": "Items",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

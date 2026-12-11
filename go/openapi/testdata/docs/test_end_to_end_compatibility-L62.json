@@ -1,0 +1,51 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Collision API",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/users/{id}": {
+   "put": {
+    "operationId": "update_user",
+    "summary": "Update user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "User updated"
+     }
+    }
+   }
+  }
+ }
+}

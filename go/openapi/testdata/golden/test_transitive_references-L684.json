@@ -1,0 +1,92 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Test endpoint",
+    "inputSchema": {
+     "properties": {
+      "data": {
+       "properties": {
+        "input_field": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "Test_endpoint",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "properties": {
+        "output_field": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "OutputContainer"
+    },
+    "title": "Test Endpoint"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Test endpoint",
+    "inputSchema": {
+     "properties": {
+      "data": {
+       "properties": {
+        "input_field": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "Test_endpoint",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "properties": {
+        "output_field": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "OutputContainer"
+    },
+    "title": "Test Endpoint"
+   }
+  ]
+ }
+}

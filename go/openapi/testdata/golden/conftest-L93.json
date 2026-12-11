@@ -1,0 +1,74 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes PUT /users/{id}",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "id__path": {
+       "description": "(Path parameter)",
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id__path",
+      "name"
+     ],
+     "type": "object"
+    },
+    "name": "update_user",
+    "title": "Update User"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes PUT /users/{id}",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "id__path": {
+       "description": "(Path parameter)",
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id__path",
+      "name"
+     ],
+     "type": "object"
+    },
+    "name": "update_user",
+    "title": "Update User"
+   }
+  ]
+ }
+}
