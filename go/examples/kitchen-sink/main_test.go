@@ -72,7 +72,7 @@ func TestSearchNotesLogsAndReportsProgress(t *testing.T) {
 }
 
 func answer(content map[string]any) client.Option {
-	return client.WithElicitation(func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	return client.WithElicitationHandler(func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: content}, nil
 	})
 }

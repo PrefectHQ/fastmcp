@@ -64,7 +64,7 @@ The client decides whether it wants log messages, and from which level, on
 each request: it sets the `io.modelcontextprotocol/logLevel` key in the
 request's `_meta`. A client that sends no level receives nothing. The
 FastMCP for Go client asks for every level when you give it a log handler
-with `client.WithLogging`. In a test, `fastmcptest.NewRecorder` collects the
+with `client.WithLogHandler`. In a test, `fastmcptest.NewRecorder` collects the
 messages and `Wait` blocks until they arrive, because notifications come in
 on their own goroutine:
 
@@ -123,7 +123,7 @@ A client asks for progress by sending a progress token with its request.
 When there is no token, `Progress` does nothing, so a handler can report
 progress without checking. The FastMCP for Go client sends a token with
 every tool call, prompt, and resource read when you give it a progress
-handler with `client.WithProgress`:
+handler with `client.WithProgressHandler`:
 
 ```go
 func ExampleProgress() {

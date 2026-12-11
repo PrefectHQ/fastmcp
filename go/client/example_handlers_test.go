@@ -19,7 +19,7 @@ type Confirm struct {
 	Yes bool `json:"yes" jsonschema:"Delete the note"`
 }
 
-func ExampleWithElicitation() {
+func ExampleWithElicitationHandler() {
 	s := fastmcp.New("notes")
 	fastmcp.AddTool(s, "delete_note", func(ctx context.Context, in DeleteArgs) (string, error) {
 		answer, err := fastmcp.Elicit[Confirm](ctx, "confirm", "Delete note "+in.ID+"?")
@@ -33,14 +33,14 @@ func ExampleWithElicitation() {
 	})
 
 	// The handler answers every question the server asks. A real client
-	// shows req.Params.Message to the user and returns their answer.
-	confirm := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		fmt.Println("asked:", req.Params.Message)
+	// shows message to the user and returns their answer.
+	confirm := func(_ context.Context, message string, _ *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+		fmt.Println("asked:", message)
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"yes": true}}, nil
 	}
 
 	ctx := context.Background()
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(confirm))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(confirm))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -72,16 +72,17 @@ func newImporter() *fastmcp.Server {
 	return s
 }
 
-func ExampleWithLogging() {
+//nolint:staticcheck // SA1019: logging is deprecated in 2026-07-28 and still supported; see SEP-2577.
+func ExampleWithLogHandler() {
 	// Log messages arrive on another goroutine, so the handler passes
 	// them to the example through a channel.
-	logs := make(chan *mcp.LoggingMessageRequest, 2)
-	onLog := func(_ context.Context, req *mcp.LoggingMessageRequest) {
-		logs <- req
+	logs := make(chan *mcp.LoggingMessageParams, 2)
+	onLog := func(_ context.Context, message *mcp.LoggingMessageParams) {
+		logs <- message
 	}
 
 	ctx := context.Background()
-	c, err := client.Connect(ctx, newImporter().InMemory(), client.WithLogging(onLog))
+	c, err := client.Connect(ctx, newImporter().InMemory(), client.WithLogHandler(onLog))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -89,7 +90,7 @@ func ExampleWithLogging() {
 		log.Fatal(err)
 	}
 	for range 2 {
-		msg := (<-logs).Params
+		msg := <-logs
 		// Data holds the record's message and attributes, and its time.
 		if data, ok := msg.Data.(map[string]any); ok {
 			fmt.Println(msg.Level, data["msg"], data["file"])
@@ -103,16 +104,16 @@ func ExampleWithLogging() {
 	// info imported 2
 }
 
-func ExampleWithProgress() {
+func ExampleWithProgressHandler() {
 	// Progress notifications arrive on another goroutine, so the handler
 	// passes them to the example through a channel.
-	progress := make(chan *mcp.ProgressNotificationClientRequest, 2)
-	onProgress := func(_ context.Context, req *mcp.ProgressNotificationClientRequest) {
-		progress <- req
+	progress := make(chan string, 2)
+	onProgress := func(_ context.Context, done, total float64, _ string) {
+		progress <- fmt.Sprintf("%g of %g", done, total)
 	}
 
 	ctx := context.Background()
-	c, err := client.Connect(ctx, newImporter().InMemory(), client.WithProgress(onProgress))
+	c, err := client.Connect(ctx, newImporter().InMemory(), client.WithProgressHandler(onProgress))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -120,8 +121,7 @@ func ExampleWithProgress() {
 		log.Fatal(err)
 	}
 	for range 2 {
-		p := (<-progress).Params
-		fmt.Printf("%g of %g\n", p.Progress, p.Total)
+		fmt.Println(<-progress)
 	}
 	if err := c.Close(); err != nil {
 		log.Fatal(err)

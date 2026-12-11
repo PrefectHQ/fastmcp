@@ -70,7 +70,7 @@ client calls again with the answer, the handler runs from the top, and
 `Elicit` returns the answer instead.
 
 The FastMCP for Go client answers with the handler you give to
-`client.WithElicitation`, and retries the call for you, so `CallTool`
+`client.WithElicitationHandler`, and retries the call for you, so `CallTool`
 returns the final result:
 
 ```go
@@ -79,14 +79,14 @@ func ExampleElicit_client() {
 	fastmcp.AddTool(s, "deploy", deploy)
 
 	ctx := context.Background()
-	approve := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		fmt.Println("asked:", req.Params.Message)
+	approve := func(_ context.Context, message string, _ *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+		fmt.Println("asked:", message)
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{
 			"approve": true,
 			"reason":  "hotfix",
 		}}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(approve))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(approve))
 	if err != nil {
 		panic(err)
 	}
@@ -118,10 +118,10 @@ func ExampleElicited() {
 	})
 
 	ctx := context.Background()
-	dismiss := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	dismiss := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "cancel"}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(dismiss))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(dismiss))
 	if err != nil {
 		panic(err)
 	}
@@ -142,10 +142,10 @@ func ExampleElicited_Accepted() {
 	fastmcp.AddTool(s, "deploy", deploy)
 
 	ctx := context.Background()
-	decline := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	decline := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "decline"}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(decline))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(decline))
 	if err != nil {
 		panic(err)
 	}
@@ -221,7 +221,7 @@ func ExampleElicit_fieldTags() {
 	})
 
 	ctx := context.Background()
-	fill := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	fill := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{
 			"title":    "Login fails",
 			"contact":  "ada@example.com",
@@ -229,7 +229,7 @@ func ExampleElicit_fieldTags() {
 			"areas":    []any{"api", "docs"},
 		}}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(fill))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(fill))
 	if err != nil {
 		panic(err)
 	}
@@ -268,10 +268,10 @@ func ExampleElicitValue() {
 	})
 
 	ctx := context.Background()
-	yes := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	yes := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"value": true}}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(yes))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(yes))
 	if err != nil {
 		panic(err)
 	}
@@ -308,10 +308,10 @@ func ExampleElicitChoice() {
 	})
 
 	ctx := context.Background()
-	pick := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	pick := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"value": "stg"}}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(pick))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(pick))
 	if err != nil {
 		panic(err)
 	}
@@ -337,10 +337,10 @@ func ExampleElicitChoices() {
 	})
 
 	ctx := context.Background()
-	pick := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	pick := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"value": []any{"dev", "stg"}}}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(pick))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(pick))
 	if err != nil {
 		panic(err)
 	}
@@ -377,12 +377,12 @@ func ExampleElicitURL() {
 	})
 
 	ctx := context.Background()
-	open := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		fmt.Println("open:", req.Params.URL)
+	open := func(_ context.Context, _ string, params *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+		fmt.Println("open:", params.URL)
 		return &mcp.ElicitResult{Action: "accept"}, nil
 	}
 	caps := &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{URL: &mcp.URLElicitationCapabilities{}}}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithCapabilities(caps), client.WithElicitation(open))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithCapabilities(caps), client.WithElicitationHandler(open))
 	if err != nil {
 		panic(err)
 	}
@@ -436,10 +436,10 @@ func ExampleSetState() {
 	})
 
 	ctx := context.Background()
-	approve := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	approve := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"merge": true}}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(approve))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(approve))
 	if err != nil {
 		panic(err)
 	}
@@ -480,11 +480,11 @@ func ExampleState_rounds() {
 	})
 
 	ctx := context.Background()
-	answer := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	answer := func(_ context.Context, message string, _ *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		names := map[string]string{"First name?": "Ada", "Last name?": "Lovelace"}
-		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"name": names[req.Params.Message]}}, nil
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"name": names[message]}}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(answer))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(answer))
 	if err != nil {
 		panic(err)
 	}
@@ -563,11 +563,11 @@ func ExampleNeedInput() {
 	})
 
 	ctx := context.Background()
-	answer := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		fmt.Println("asked:", req.Params.Message)
+	answer := func(_ context.Context, message string, _ *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+		fmt.Println("asked:", message)
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"address": "ada@example.com"}}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(answer))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(answer))
 	if err != nil {
 		panic(err)
 	}
@@ -603,10 +603,10 @@ func ExampleInputResponse() {
 	})
 
 	ctx := context.Background()
-	model := func(context.Context, *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
+	model := func(context.Context, []*mcp.SamplingMessage, *mcp.CreateMessageParams) (*mcp.CreateMessageResult, error) {
 		return &mcp.CreateMessageResult{Model: "stub", Role: "assistant", Content: fastmcp.Text("shipped on Friday")}, nil
 	}
-	c, err := client.Connect(ctx, s.InMemory(), client.WithSampling(model))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithSamplingHandler(model))
 	if err != nil {
 		panic(err)
 	}
@@ -676,10 +676,10 @@ func ExampleClientCapabilities() {
 	})
 
 	ctx := context.Background()
-	approve := func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	approve := func(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"approve": true}}, nil
 	}
-	for _, opts := range [][]client.Option{nil, {client.WithElicitation(approve)}} {
+	for _, opts := range [][]client.Option{nil, {client.WithElicitationHandler(approve)}} {
 		c, err := client.Connect(ctx, s.InMemory(), opts...)
 		if err != nil {
 			panic(err)

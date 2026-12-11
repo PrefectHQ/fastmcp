@@ -38,11 +38,11 @@ func WithResourceUpdated(h func(context.Context, *mcp.ResourceUpdatedNotificatio
 }
 
 // WithCapabilities sets the capabilities the client declares, for ones
-// that no other option implies. A handler option ([WithSampling],
-// [WithSamplingTools], [WithElicitation], [WithRoots]) declares its
+// that no other option implies. A handler option ([WithSamplingHandler],
+// [WithSamplingToolsHandler], [WithElicitationHandler], [WithRoots]) declares its
 // capability only when caps leaves it unset, so a value in caps wins; the
 // one addition inside a value is the tools of sampling, which
-// [WithSamplingTools] fills in when caps declares sampling without it. The
+// [WithSamplingToolsHandler] fills in when caps declares sampling without it. The
 // client works on a copy, and does not change caps.
 func WithCapabilities(caps *mcp.ClientCapabilities) Option {
 	return func(s *settings) { s.sdk.Capabilities = caps }
@@ -72,6 +72,12 @@ func WithMiddleware(m ...mcp.Middleware) Option {
 func (c *Client) Subscribe(ctx context.Context, uri string) error {
 	if caps := c.Capabilities(); caps == nil || caps.Resources == nil || !caps.Resources.Subscribe {
 		return ErrSubscribeUnsupported
+	}
+	if c.listen.lapse(uri) {
+		// The SDK may still count the ended stream as the subscription,
+		// when this runs from the [WithListenEnded] handler, and would
+		// then not open a new one.
+		_ = c.session.Unsubscribe(ctx, &mcp.UnsubscribeParams{URI: uri})
 	}
 	return c.session.Subscribe(ctx, &mcp.SubscribeParams{URI: uri})
 }

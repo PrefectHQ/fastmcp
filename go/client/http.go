@@ -1,6 +1,9 @@
 package client
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -9,8 +12,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// ErrReservedHeader is wrapped by the error [Connect] returns when
+// [WithHeader] names a header that the protocol and the SDK set.
+var ErrReservedHeader = errors.New("the header is one the MCP transport sets")
+
 // HTTP returns a transport that connects to a Streamable HTTP endpoint,
-// such as "http://127.0.0.1:8000/mcp".
+// such as "http://127.0.0.1:8000/mcp". When an option is invalid, the
+// transport's Connect, and so [Connect], returns the error.
 func HTTP(endpoint string, opts ...HTTPOption) mcp.Transport {
 	cfg := httpConfig{transport: mcp.StreamableClientTransport{Endpoint: endpoint}, headers: http.Header{}}
 	for _, o := range opts {
@@ -20,7 +28,21 @@ func HTTP(endpoint string, opts ...HTTPOption) mcp.Transport {
 	if len(cfg.headers) > 0 {
 		t.HTTPClient = withHeaders(t.HTTPClient, originOf(endpoint), cfg.headers)
 	}
-	return &t
+	return &httpTransport{sdk: t, err: cfg.err}
+}
+
+// httpTransport is the transport [HTTP] returns: the SDK's, or the error
+// of an invalid option.
+type httpTransport struct {
+	sdk mcp.StreamableClientTransport
+	err error
+}
+
+func (t *httpTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	if t.err != nil {
+		return nil, t.err
+	}
+	return t.sdk.Connect(ctx)
 }
 
 // An HTTPOption configures the transport [HTTP] returns.
@@ -32,6 +54,8 @@ type HTTPOption func(*httpConfig)
 type httpConfig struct {
 	transport mcp.StreamableClientTransport
 	headers   http.Header
+	// err is the first invalid option's error.
+	err error
 }
 
 // WithHTTPClient sets the HTTP client that sends requests, for TLS
@@ -45,12 +69,17 @@ func WithHTTPClient(c *http.Client) HTTPOption {
 // WithHeader sends a header with every request to the server, replacing
 // any value the request already has for name. It sends the header only to
 // the origin of the URL given to [HTTP], so a redirect to another origin
-// does not carry it. It ignores the headers the protocol and the SDK own:
-// Accept, Content-Type, and every name that starts with Mcp-.
+// does not carry it. It refuses the headers the protocol and the SDK set,
+// Accept, Content-Type, and every name that starts with Mcp-: the
+// transport's Connect then returns an error that wraps [ErrReservedHeader].
 func WithHeader(name, value string) HTTPOption {
 	return func(cfg *httpConfig) {
 		if !reserved(name) {
 			cfg.headers.Set(name, value)
+			return
+		}
+		if cfg.err == nil {
+			cfg.err = fmt.Errorf("client: WithHeader(%q): %w", name, ErrReservedHeader)
 		}
 	}
 }

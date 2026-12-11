@@ -93,7 +93,7 @@ func TestGreetRefusesAnEmptyName(t *testing.T) {
 
 `Connect` takes client options after the server, for a test that needs the
 client to answer [elicitation](elicitation.md) or collect notifications. Pass
-`client.WithElicitation` with a handler that returns the answer the test
+`client.WithElicitationHandler` with a handler that returns the answer the test
 needs.
 
 ### Table tests

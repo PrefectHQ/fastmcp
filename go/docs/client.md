@@ -11,7 +11,7 @@ script against one.
 
 The client is a thin layer over the official Go SDK. Results and handler
 arguments are the SDK's `mcp` types, such as `*mcp.CallToolResult` and
-`*mcp.ElicitRequest`, so the `mcp` package is part of this package's API. The
+`*mcp.ElicitParams`, so the `mcp` package is part of this package's API. The
 examples on this page name the client `c`.
 
 ## Connect
@@ -86,8 +86,9 @@ any other field of the SDK's `mcp.StreamableClientTransport`, such as
 the requests of the `*http.Client` you give, in either order, and leave that
 client unchanged. They are sent only to the origin of the URL you pass to
 `client.HTTP`, so a redirect to another origin does not carry a token.
-`WithHeader` ignores `Accept`, `Content-Type`, and every `Mcp-` header, which
-the protocol and the SDK set. A gateway in front of the server, in these examples, answers
+`Connect` returns an error that wraps `client.ErrReservedHeader` when
+`WithHeader` names `Accept`, `Content-Type`, or an `Mcp-` header, which the
+protocol and the SDK set. A gateway in front of the server, in these examples, answers
 401 to a request without the token:
 
 ```go
@@ -168,6 +169,16 @@ func ExampleWithOAuth() {
 	}
 	web.Close()
 	// Output: notes
+}
+```
+
+```go
+func ExampleErrReservedHeader() {
+	// The client sets Mcp-Session-Id itself.
+	_, err := client.Connect(context.Background(), client.HTTP("http://127.0.0.1:1/mcp",
+		client.WithHeader("Mcp-Session-Id", "mine")))
+	fmt.Println(errors.Is(err, client.ErrReservedHeader))
+	// Output: true
 }
 ```
 
@@ -343,6 +354,181 @@ Arguments that do not match the tool's input schema also come back as a
 `*client.ToolCallError`, whose message is the validator's. Any other error means
 the call itself failed: the connection broke, or no tool has that name.
 
+### Background tasks
+
+A server with the `io.modelcontextprotocol/tasks` extension, such as a
+Python FastMCP server with `fastmcp-tasks`, can run a tool call as a
+background task: it answers the call with a task, and the client asks for
+the task's state with `tasks/get` until it ends. `c.CallTool` follows a
+task to its result, as Python FastMCP's `call_tool` does, so a caller sees
+no difference. The client polls every 20ms at first, doubling up to the
+server's `pollIntervalMs`, or to 500ms when the server gives none. When the
+task needs input, the client answers with the elicitation handler and sends
+the answers with `tasks/update`. A task that failed or was cancelled comes
+back as a `*client.ToolCallError`.
+
+The client declares the tasks extension on every transport it can read raw
+messages from: those of `client.HTTP`, `client.Command`, a server's
+`InMemory`, and go-sdk's stdio, pipe, Streamable HTTP, and in-memory
+transports. go-sdk drops the fields of a result it does not know, so the
+client reads the task from the server's message itself. These examples use
+a server with a small tasks extension, defined in the package's tests:
+
+```go
+// newBuildServer returns a server with the tasks extension of
+// tasks_test.go, which runs "greet", "fail", and "forever" as background
+// tasks and "now" at once. A greet task asks for a name.
+func newBuildServer() *fastmcp.Server {
+	s := fastmcp.New("builds", fastmcp.WithExtension(newTaskRunner()),
+		fastmcp.WithStateKey([]byte(strings.Repeat("k", 32))))
+	for _, name := range []string{"greet", "fail", "forever", "now"} {
+		addTool(s, name, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ran " + name}}}, nil
+		})
+	}
+	if err := s.Start(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+	return s
+}
+```
+
+```go
+// greetAda answers a request for a name with "Ada".
+func greetAda(context.Context, string, *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+	return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"name": "Ada"}}, nil
+}
+```
+
+```go
+func ExampleClient_CallTool_task() {
+	ctx := context.Background()
+	c, err := client.Connect(ctx, newBuildServer().InMemory(), client.WithElicitationHandler(greetAda))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// CallTool follows a task to its result, as Python FastMCP's call_tool
+	// does.
+	res, err := c.CallTool(ctx, "greet", nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, _ := res.Content[0].(*mcp.TextContent)
+	fmt.Println(text.Text)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: hello Ada
+}
+```
+
+`c.CallToolTask` returns as soon as the server has started the task, as
+Python FastMCP's `call_tool_task` does. The `*client.ToolTask` it returns
+has `ID`, `Status` (one `tasks/get`), `Wait` (poll until a given status, or
+until the task ends), `Result` (follow the task to its result, answering
+its input requests), and `Cancel` (`tasks/cancel`). A call the server runs
+at once returns an error that wraps `client.ErrNotATask`, and a transport
+of your own returns `client.ErrRawUnsupported`.
+
+```go
+func ExampleClient_CallToolTask() {
+	ctx := context.Background()
+	c, err := client.Connect(ctx, newBuildServer().InMemory(), client.WithElicitationHandler(greetAda))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	task, err := c.CallToolTask(ctx, "greet", nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	res, err := task.Result(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, _ := res.Content[0].(*mcp.TextContent)
+	fmt.Println(task.ID(), text.Text)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: task-1 hello Ada
+}
+```
+
+```go
+func ExampleToolTask_Cancel() {
+	ctx := context.Background()
+	c, err := client.Connect(ctx, newBuildServer().InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	task, err := c.CallToolTask(ctx, "forever", nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err = task.Cancel(ctx); err != nil {
+		log.Fatal(err)
+	}
+	ended, err := task.Wait(ctx, "")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(ended.Status)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: cancelled
+}
+```
+
+`Wait` does not answer input requests, so `task.Wait(ctx, "input_required")`
+returns a `*client.Task` whose `InputRequests` you can inspect before
+`Result` answers them. A task that ends before it reaches the status you
+asked for is returned as it ended, so check its `Status`. `Wait` gives up
+after 300 seconds, as Python FastMCP's `ToolTask.wait` does by default,
+with an error that wraps `client.ErrTimeout`.
+
+### Time limits
+
+`client.WithTimeout` bounds how long the client waits for the server, as
+Python FastMCP's `timeout` does:
+
+- Each response gets the limit. When a call asks for input, the limit
+  applies to each round of the call, not to the time the handlers take to
+  answer, so a slow user does not run the call out of time.
+- When the server runs a tool call as a background task, `c.CallTool`
+  gets the limit again for the whole task after the `tools/call` response:
+  its polls, the waits between them, and its input requests, elicitation
+  handler included. `CallTool` returns at the limit even when the handler
+  ignores its context.
+
+A request or task past the limit is cancelled, and fails with an error
+that wraps `client.ErrTimeout`. Streams that stay open on purpose, the
+list-changed stream and event subscriptions, have no limit, and neither
+does `ToolTask.Result`; `ToolTask.Wait` has its own. Over a transport of
+your own, the client cannot see the rounds, and the limit applies to each
+request as a whole.
+
+```go
+func ExampleWithTimeout() {
+	ctx := context.Background()
+	// patientServer's "hang" tool never answers.
+	c, err := client.Connect(ctx, patientServer().InMemory(), client.WithTimeout(50*time.Millisecond))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	_, err = c.CallTool(ctx, "hang", nil)
+	fmt.Println(err)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: client: tools/call: no answer within 50ms: the server did not answer within the client's timeout
+}
+```
+
 ## List, read, and render
 
 `c.ListTools`, `c.ListResources`, `c.ListResourceTemplates`, and
@@ -459,8 +645,8 @@ function you pass as an option to `Connect`.
 ### Elicitation
 
 When a tool, prompt, or resource read asks for input (see
-[Elicitation](elicitation.md)), the client calls the `client.WithElicitation`
-handler once for each question, sends the answers back, and retries the call.
+[Elicitation](elicitation.md)), the client calls the
+`client.WithElicitationHandler` handler once for each question, sends the answers back, and retries the call.
 The method you called returns the final result, so the retry is invisible to
 your code. The client advertises the elicitation capability only when you
 give this option; without it, the server does not ask, and the call fails
@@ -470,8 +656,8 @@ Every client also declares the `io.modelcontextprotocol/skills` extension.
 `client.WithCapabilities` declares capabilities that no handler option
 implies, such as experimental ones. A handler option declares its capability
 only when the value leaves it unset, so a value you pass wins; the one
-addition inside a value is the `tools` of sampling, which `WithSamplingTools`
-fills in. The value you pass is not changed.
+addition inside a value is the `tools` of sampling, which
+`WithSamplingToolsHandler` fills in. The value you pass is not changed.
 
 The client calls the elicitation, sampling, and roots handlers from several
 goroutines at once when a server sends several input requests together, or
@@ -489,7 +675,7 @@ type Confirm struct {
 ```
 
 ```go
-func ExampleWithElicitation() {
+func ExampleWithElicitationHandler() {
 	s := fastmcp.New("notes")
 	fastmcp.AddTool(s, "delete_note", func(ctx context.Context, in DeleteArgs) (string, error) {
 		answer, err := fastmcp.Elicit[Confirm](ctx, "confirm", "Delete note "+in.ID+"?")
@@ -503,14 +689,14 @@ func ExampleWithElicitation() {
 	})
 
 	// The handler answers every question the server asks. A real client
-	// shows req.Params.Message to the user and returns their answer.
-	confirm := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		fmt.Println("asked:", req.Params.Message)
+	// shows message to the user and returns their answer.
+	confirm := func(_ context.Context, message string, _ *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+		fmt.Println("asked:", message)
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"yes": true}}, nil
 	}
 
 	ctx := context.Background()
-	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitation(confirm))
+	c, err := client.Connect(ctx, s.InMemory(), client.WithElicitationHandler(confirm))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -525,19 +711,24 @@ func ExampleWithElicitation() {
 }
 ```
 
-A real handler shows `req.Params.Message` and the requested form to a user,
+A real handler shows `message` and the requested form to a user,
 and returns `"accept"` with the form's values, `"decline"`, or `"cancel"`.
+The client declares both modes of elicitation, form and URL, as Python
+FastMCP does. A URL request has `params.Mode` set to `"url"` and the page
+to open in `params.URL`; the handler opens it and returns `"accept"` once
+the user has gone there, with no content.
 
 ### Sampling
 
 When a tool, prompt, or resource read asks for a model completion, the client
-calls the `client.WithSampling` handler, sends its answer back, and retries
-the call, as it does for elicitation. The handler receives the messages and
-preferences in `req.Params` and returns an `*mcp.CreateMessageResult`. The
-client advertises the sampling capability only when you give this option or
-`client.WithSamplingTools`; the last one given is used. A handler for
-`WithSamplingTools` also receives the tools the server offers the model, and
-may answer with several content blocks. The client does not call a model
+calls the `client.WithSamplingHandler` handler, sends its answer back, and
+retries the call, as it does for elicitation. The handler receives the
+messages and the request's parameters, which hold the model preferences, and
+returns an `*mcp.CreateMessageResult`. The client advertises the sampling
+capability only when you give this option or
+`client.WithSamplingToolsHandler`; the last one given is used. A handler for
+`WithSamplingToolsHandler` also receives the tools the server offers the
+model, and may answer with several content blocks. The client does not call a model
 itself; the handler does. Protocol version 2026-07-28 deprecates sampling and
 roots, and the SDK marks their types deprecated; they still work.
 
@@ -567,11 +758,11 @@ func newSummarizer() *fastmcp.Server {
 ```
 
 ```go
-func ExampleWithSampling() {
+func ExampleWithSamplingHandler() {
 	// The handler stands in for a model. A real client sends
-	// req.Params.Messages to one and returns its answer.
-	model := func(_ context.Context, req *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) {
-		if text, ok := req.Params.Messages[0].Content.(*mcp.TextContent); ok {
+	// messages to one and returns its answer.
+	model := func(_ context.Context, messages []*mcp.SamplingMessage, _ *mcp.CreateMessageParams) (*mcp.CreateMessageResult, error) {
+		if text, ok := messages[0].Content.(*mcp.TextContent); ok {
 			fmt.Println("asked:", text.Text)
 		}
 		return &mcp.CreateMessageResult{
@@ -582,7 +773,7 @@ func ExampleWithSampling() {
 	}
 
 	ctx := context.Background()
-	c, err := client.Connect(ctx, newSummarizer().InMemory(), client.WithSampling(model))
+	c, err := client.Connect(ctx, newSummarizer().InMemory(), client.WithSamplingHandler(model))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -604,7 +795,9 @@ client works in. The client advertises the roots capability only when you
 give this option. Protocol version 2026-07-28 has no roots list-changed
 notification, because a server asks for the roots in each request that needs
 them. `c.AddRoots` and `c.RemoveRoots` change the list, and the server sees
-the change the next time it asks.
+the change the next time it asks. Each root must be a `file://` URI, as the
+protocol requires: `Connect` and `AddRoots` return an error that wraps
+`client.ErrRootNotFile` for any other.
 
 ```go
 // newRootLister returns a server whose tool lists the roots the client
@@ -643,12 +836,21 @@ func ExampleWithRoots() {
 }
 ```
 
+```go
+func ExampleErrRootNotFile() {
+	_, err := client.Connect(context.Background(), newSummarizer().InMemory(),
+		client.WithRoots(&mcp.Root{URI: "https://example.com/repo"}))
+	fmt.Println(errors.Is(err, client.ErrRootNotFile))
+	// Output: true
+}
+```
+
 ### Logs and progress
 
 In protocol version 2026-07-28, a server sends log messages for a request
 only when the request asks for them, and progress only when the request
-carries a progress token. `client.WithLogging` makes the client ask for
-messages at every level on each request, and `client.WithProgress` makes it
+carries a progress token. `client.WithLogHandler` makes the client ask for
+messages at every level on each request, and `client.WithProgressHandler` makes it
 send a token with every tool call, prompt, and resource read.
 
 Notifications arrive on their own goroutine, so they can reach the handler
@@ -672,16 +874,16 @@ func newImporter() *fastmcp.Server {
 ```
 
 ```go
-func ExampleWithLogging() {
+func ExampleWithLogHandler() {
 	// Log messages arrive on another goroutine, so the handler passes
 	// them to the example through a channel.
-	logs := make(chan *mcp.LoggingMessageRequest, 2)
-	onLog := func(_ context.Context, req *mcp.LoggingMessageRequest) {
-		logs <- req
+	logs := make(chan *mcp.LoggingMessageParams, 2)
+	onLog := func(_ context.Context, message *mcp.LoggingMessageParams) {
+		logs <- message
 	}
 
 	ctx := context.Background()
-	c, err := client.Connect(ctx, newImporter().InMemory(), client.WithLogging(onLog))
+	c, err := client.Connect(ctx, newImporter().InMemory(), client.WithLogHandler(onLog))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -689,7 +891,7 @@ func ExampleWithLogging() {
 		log.Fatal(err)
 	}
 	for range 2 {
-		msg := (<-logs).Params
+		msg := <-logs
 		// Data holds the record's message and attributes, and its time.
 		if data, ok := msg.Data.(map[string]any); ok {
 			fmt.Println(msg.Level, data["msg"], data["file"])
@@ -705,16 +907,16 @@ func ExampleWithLogging() {
 ```
 
 ```go
-func ExampleWithProgress() {
+func ExampleWithProgressHandler() {
 	// Progress notifications arrive on another goroutine, so the handler
 	// passes them to the example through a channel.
-	progress := make(chan *mcp.ProgressNotificationClientRequest, 2)
-	onProgress := func(_ context.Context, req *mcp.ProgressNotificationClientRequest) {
-		progress <- req
+	progress := make(chan string, 2)
+	onProgress := func(_ context.Context, done, total float64, _ string) {
+		progress <- fmt.Sprintf("%g of %g", done, total)
 	}
 
 	ctx := context.Background()
-	c, err := client.Connect(ctx, newImporter().InMemory(), client.WithProgress(onProgress))
+	c, err := client.Connect(ctx, newImporter().InMemory(), client.WithProgressHandler(onProgress))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -722,8 +924,7 @@ func ExampleWithProgress() {
 		log.Fatal(err)
 	}
 	for range 2 {
-		p := (<-progress).Params
-		fmt.Printf("%g of %g\n", p.Progress, p.Total)
+		fmt.Println(<-progress)
 	}
 	if err := c.Close(); err != nil {
 		log.Fatal(err)
@@ -802,9 +1003,15 @@ func newChangingServer() *mcp.Server {
 // connectChanging connects a client to a new changing server. The returned
 // channel receives once for each subscription the server acknowledges.
 func connectChanging(opts ...client.Option) (*mcp.Server, *client.Client, <-chan struct{}) {
+	return connectServer(newChangingServer(), opts...)
+}
+```
+
+```go
+// connectServer connects a client to s, as connectChanging does.
+func connectServer(s *mcp.Server, opts ...client.Option) (*mcp.Server, *client.Client, <-chan struct{}) {
 	acks := ackWatcher{acked: make(chan struct{}, 4)}
 	opts = append(opts, client.WithExtension(acks))
-	s := newChangingServer()
 	serverEnd, clientEnd := mcp.NewInMemoryTransports()
 	if _, err := s.Connect(context.Background(), serverEnd, nil); err != nil {
 		log.Fatal(err)
@@ -846,6 +1053,262 @@ func ExampleWithToolListChanged() {
 not advertise `resources.subscribe`. `c.Unsubscribe` ends the subscription,
 and closing the client ends all of them. `Subscribe` returns before the server confirms the subscription, with
 the same consequence for a change made at once.
+
+### When a stream ends
+
+The list-changed stream and resource subscriptions share one
+`subscriptions/listen` request, which ends when the server ends it or the
+connection to it breaks. `client.WithListenEnded` sets a handler that the
+client calls with the stream's params and the error it ended with, so a
+program can tell that it no longer hears of changes. `c.ReopenListChanged`
+opens the list-changed stream again, and `c.Subscribe` on a resource whose
+stream ended subscribes again. Python FastMCP's `listen` raises
+`SubscriptionLost` instead. These examples use `restarting`, a server in
+the package's tests that refuses the client's first list-changed stream:
+
+```go
+func ExampleWithListenEnded() {
+	ended := make(chan error, 1)
+	// restarting(false) refuses the client's first list-changed stream, as
+	// a server that restarts does.
+	_, c, _ := connectServer(restarting(false),
+		client.WithToolListChanged(func(context.Context, *mcp.ToolListChangedRequest) {}),
+		client.WithListenEnded(func(_ context.Context, _ *mcp.SubscriptionsListenParams, err error) {
+			ended <- err
+		}))
+
+	fmt.Println(<-ended)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: calling "subscriptions/listen": restarting
+}
+```
+
+```go
+func ExampleClient_ReopenListChanged() {
+	ended, changed := make(chan struct{}, 1), make(chan struct{})
+	s, c, subscribed := connectServer(restarting(false),
+		client.WithToolListChanged(func(context.Context, *mcp.ToolListChangedRequest) {
+			changed <- struct{}{}
+		}),
+		client.WithListenEnded(func(context.Context, *mcp.SubscriptionsListenParams, error) {
+			ended <- struct{}{}
+		}))
+
+	<-ended
+	if err := c.ReopenListChanged(); err != nil {
+		log.Fatal(err)
+	}
+	<-subscribed
+	s.AddTool(&mcp.Tool{Name: "late", InputSchema: &jsonschema.Schema{Type: "object"}},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{}, nil
+		})
+	<-changed
+	fmt.Println("the tools changed")
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: the tools changed
+}
+```
+
+`ReopenListChanged` returns `client.ErrNoListChangedStream` when the client
+has no list-changed handler, and does nothing while the stream is open.
+
+## Events
+
+A server with the `io.modelcontextprotocol/events` extension, such as a
+Python FastMCP server with `fastmcp-events`, delivers named events to
+subscribers. As in Python FastMCP, a client opts in: `client.WithEventsExtension`
+declares the extension, and `c.SubscribeEvents` returns an error that wraps
+`client.ErrEventsNotNegotiated` without it, or when the server does not
+advertise the extension. `c.SubscribeEvents` subscribes to one event
+name, with the arguments the event takes and a cursor to resume from
+(`""` for new events only), and returns once the server has confirmed the
+subscription. Events arrive on the channel of `sub.Events`, which closes
+when the subscription ends; `sub.Err` says why it ended, and `sub.Close`
+ends it. `c.Close` ends every subscription, and every task poll the
+client is running, with an error that wraps `mcp.ErrConnectionClosed`.
+Event subscriptions need a transport the client can read raw messages
+from, as background tasks do.
+
+```go
+// newEventServer returns a server with the events extension of
+// events_test.go. Its "builds" stream sends events 1 to the argument
+// count, with event n at cursor "c<n>", and stays open; "finite" sends
+// one event and ends; "revoked" ends with an error; "flood" sends more
+// events than a subscription holds. "polled" offers only polls: from
+// cursor "p0", events 1 and 2 at cursor "p2".
+func newEventServer() *fastmcp.Server {
+	s := fastmcp.New("events", fastmcp.WithExtension(eventFeed{}))
+	if err := s.Start(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+	return s
+}
+```
+
+```go
+func ExampleClient_SubscribeEvents() {
+	ctx := context.Background()
+	c, err := client.Connect(ctx, newEventServer().InMemory(), client.WithEventsExtension())
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	sub, err := c.SubscribeEvents(ctx, "builds", map[string]any{"count": 2}, "")
+	if err != nil {
+		log.Fatal(err)
+	}
+	for range 2 {
+		event := <-sub.Events()
+		fmt.Println(event.Name, string(event.Data), event.Cursor)
+	}
+	sub.Close()
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output:
+	// builds {"n":1} c1
+	// builds {"n":2} c2
+}
+```
+
+Each `*client.Event` carries its own `Cursor`. To resume after a
+subscription ends, subscribe again from `sub.Cursor()` once `Events` is
+drained, or from the cursor of the last event you handled. `sub.Truncated`
+reports that the server no longer held some events the cursor asked for.
+
+```go
+func ExampleEvent_cursor() {
+	ctx := context.Background()
+	c, err := client.Connect(ctx, newEventServer().InMemory(), client.WithEventsExtension())
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	first, err := c.SubscribeEvents(ctx, "builds", map[string]any{"count": 3}, "")
+	if err != nil {
+		log.Fatal(err)
+	}
+	handled := <-first.Events()
+	first.Close()
+
+	// While events wait unread, resume after the last event handled.
+	next, err := c.SubscribeEvents(ctx, "builds", map[string]any{"count": 3}, handled.Cursor)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("resumed after", handled.Cursor)
+	next.Close()
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: resumed after c1
+}
+```
+
+The client holds 1024 events for a subscription's reader. A reader that
+falls further behind ends the subscription with
+`client.ErrEventBacklogFull`, as Python FastMCP's `EventBacklogFullError`
+does, because the client reads every message of a connection in one place
+and a slow reader would hold up the others.
+
+`c.ListEvents` returns the server's event types, every page of
+`events/list`, as `[]*client.EventType` with each type's `Delivery`.
+`c.SubscribeEvents` lists them first and chooses the delivery as Python
+FastMCP's `subscribe_events` does: an `events/stream` request held open
+when the type offers `push`, and `events/poll` requests otherwise, or when
+the server refuses the stream as Unsupported (`-32026`).
+
+```go
+func ExampleClient_ListEvents() {
+	ctx := context.Background()
+	c, err := client.Connect(ctx, newEventServer().InMemory(), client.WithEventsExtension())
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	types, err := c.ListEvents(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, et := range types {
+		if et.Name == "builds" || et.Name == "polled" {
+			fmt.Println(et.Name, et.Delivery)
+		}
+	}
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output:
+	// builds [poll push]
+	// polled [poll]
+}
+```
+
+A polled subscription waits the `nextPollMs` the server asks for, and at
+least a second, between polls, and polls again at once while the server
+says it has more. The reader sets the pace: the client sends the next
+poll once the reader has taken the last batch. The cursor moves with the
+last event of each batch, so a reader that stops partway through a batch
+resumes from its start, and the client drops the events it delivered
+before by ID.
+
+```go
+func ExampleEventType() {
+	ctx := context.Background()
+	c, err := client.Connect(ctx, newEventServer().InMemory(), client.WithEventsExtension())
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// The event type "polled" offers no push delivery, so the subscription
+	// polls.
+	sub, err := c.SubscribeEvents(ctx, "polled", nil, "p0")
+	if err != nil {
+		log.Fatal(err)
+	}
+	for range 2 {
+		event := <-sub.Events()
+		fmt.Println(event.ID, event.Cursor)
+	}
+	sub.Close()
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output:
+	// 1 p0
+	// 2 p2
+}
+```
+
+Over HTTP, each `events/stream` and `events/poll` request carries the
+event name in `Mcp-Name`, and each argument that the event type's input
+schema marks with `x-mcp-header` in an `Mcp-Param-<token>` header, with
+values that are not printable ASCII wrapped as `=?base64?...?=`, as
+Python FastMCP sends them. `c.ListEvents` drops an event type whose
+`x-mcp-header` annotations break the specification's rules, and logs a
+warning. When the server answers that a request's headers do not match
+(`-32020`), the client lists the event types again and retries once.
+
+The client keeps a subscription's stream alive as Python FastMCP does.
+The server has 90 seconds to start a stream, and after that a stream that
+sends nothing for three heartbeats counts as dead. A dead stream, or one
+cut off, as when an HTTP response ends before its result, is opened again
+from the cursor after a backoff of about 1, 2, 4, and 8 seconds, with
+jitter, up to four times in a row; a stream that delivered new events or
+lived 10 seconds resets the count. A `-32000` error from the server,
+which Python FastMCP's SDK reports for a closed stream, also opens the
+stream again. The client
+drops the events a new stream sends again, by the IDs of the last 1024
+events. A `terminated` frame, a full backlog, any other error response
+from the server, a closed connection, or any other transport error ends
+the subscription, as in Python FastMCP. The client logs each `error` frame and
+each reconnect as a warning, to the SDK client's `Logger` or
+`slog.Default()`.
 
 ## Complete arguments
 

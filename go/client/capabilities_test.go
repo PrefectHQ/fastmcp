@@ -43,12 +43,12 @@ func TestHandlerOptionsFillInOnlyWhatTheCapabilitiesLeaveUnset(t *testing.T) {
 	}{
 		{
 			"sampling tools fills in tools",
-			[]client.Option{client.WithCapabilities(&mcp.ClientCapabilities{Sampling: &mcp.SamplingCapabilities{}}), client.WithSamplingTools(sampleAnswerWithTools)},
+			[]client.Option{client.WithCapabilities(&mcp.ClientCapabilities{Sampling: &mcp.SamplingCapabilities{}}), client.WithSamplingToolsHandler(sampleAnswerWithTools)},
 			`{"sampling":{"tools":{}}}`,
 		},
 		{
 			"sampling keeps the caller's tools",
-			[]client.Option{client.WithCapabilities(&mcp.ClientCapabilities{Sampling: &mcp.SamplingCapabilities{Context: &mcp.SamplingContextCapabilities{}}}), client.WithSamplingTools(sampleAnswerWithTools)},
+			[]client.Option{client.WithCapabilities(&mcp.ClientCapabilities{Sampling: &mcp.SamplingCapabilities{Context: &mcp.SamplingContextCapabilities{}}}), client.WithSamplingToolsHandler(sampleAnswerWithTools)},
 			`{"sampling":{"context":{},"tools":{}}}`,
 		},
 		{
@@ -57,8 +57,13 @@ func TestHandlerOptionsFillInOnlyWhatTheCapabilitiesLeaveUnset(t *testing.T) {
 			`{"roots":{"listChanged":true}}`,
 		},
 		{
+			"elicitation declares form and URL modes",
+			[]client.Option{client.WithElicitationHandler(acceptYes)},
+			`{"elicitation":{"form":{},"url":{}}}`,
+		},
+		{
 			"elicitation keeps the caller's value",
-			[]client.Option{client.WithCapabilities(&mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{URL: &mcp.URLElicitationCapabilities{}}}), client.WithElicitation(acceptYes)},
+			[]client.Option{client.WithCapabilities(&mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{URL: &mcp.URLElicitationCapabilities{}}}), client.WithElicitationHandler(acceptYes)},
 			`{"elicitation":{"url":{}}}`,
 		},
 	}
@@ -78,8 +83,10 @@ func TestHandlerOptionsFillInOnlyWhatTheCapabilitiesLeaveUnset(t *testing.T) {
 func TestConnectRefusesBothSamplingHandlers(t *testing.T) {
 	t.Parallel()
 	both := client.WithClientOptions(func(o *mcp.ClientOptions) {
-		o.CreateMessageHandler = sampleAnswer
-		o.CreateMessageWithToolsHandler = sampleAnswerWithTools
+		o.CreateMessageHandler = func(context.Context, *mcp.CreateMessageRequest) (*mcp.CreateMessageResult, error) { return nil, nil }
+		o.CreateMessageWithToolsHandler = func(context.Context, *mcp.CreateMessageWithToolsRequest) (*mcp.CreateMessageWithToolsResult, error) {
+			return nil, nil
+		}
 	})
 
 	_, err := client.Connect(t.Context(), fastmcp.New("x").InMemory(), both)

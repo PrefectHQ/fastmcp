@@ -54,9 +54,13 @@ func (w ackWatcher) Register(c *mcp.Client) {
 // connectChanging connects a client to a new changing server. The returned
 // channel receives once for each subscription the server acknowledges.
 func connectChanging(opts ...client.Option) (*mcp.Server, *client.Client, <-chan struct{}) {
+	return connectServer(newChangingServer(), opts...)
+}
+
+// connectServer connects a client to s, as connectChanging does.
+func connectServer(s *mcp.Server, opts ...client.Option) (*mcp.Server, *client.Client, <-chan struct{}) {
 	acks := ackWatcher{acked: make(chan struct{}, 4)}
 	opts = append(opts, client.WithExtension(acks))
-	s := newChangingServer()
 	serverEnd, clientEnd := mcp.NewInMemoryTransports()
 	if _, err := s.Connect(context.Background(), serverEnd, nil); err != nil {
 		log.Fatal(err)
@@ -219,6 +223,62 @@ func ExampleErrSubscribeUnsupported() {
 	}
 	err = c.Subscribe(ctx, "test://clock")
 	fmt.Println(errors.Is(err, client.ErrSubscribeUnsupported))
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: true
+}
+
+func ExampleWithListenEnded() {
+	ended := make(chan error, 1)
+	// restarting(false) refuses the client's first list-changed stream, as
+	// a server that restarts does.
+	_, c, _ := connectServer(restarting(false),
+		client.WithToolListChanged(func(context.Context, *mcp.ToolListChangedRequest) {}),
+		client.WithListenEnded(func(_ context.Context, _ *mcp.SubscriptionsListenParams, err error) {
+			ended <- err
+		}))
+
+	fmt.Println(<-ended)
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: calling "subscriptions/listen": restarting
+}
+
+func ExampleClient_ReopenListChanged() {
+	ended, changed := make(chan struct{}, 1), make(chan struct{})
+	s, c, subscribed := connectServer(restarting(false),
+		client.WithToolListChanged(func(context.Context, *mcp.ToolListChangedRequest) {
+			changed <- struct{}{}
+		}),
+		client.WithListenEnded(func(context.Context, *mcp.SubscriptionsListenParams, error) {
+			ended <- struct{}{}
+		}))
+
+	<-ended
+	if err := c.ReopenListChanged(); err != nil {
+		log.Fatal(err)
+	}
+	<-subscribed
+	s.AddTool(&mcp.Tool{Name: "late", InputSchema: &jsonschema.Schema{Type: "object"}},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{}, nil
+		})
+	<-changed
+	fmt.Println("the tools changed")
+	if err := c.Close(); err != nil {
+		log.Fatal(err)
+	}
+	// Output: the tools changed
+}
+
+func ExampleErrNoListChangedStream() {
+	// Without a list-changed handler, the client opens no stream.
+	_, c, _ := connectChanging()
+
+	err := c.ReopenListChanged()
+	fmt.Println(errors.Is(err, client.ErrNoListChangedStream))
 	if err := c.Close(); err != nil {
 		log.Fatal(err)
 	}
