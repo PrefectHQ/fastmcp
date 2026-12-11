@@ -45,7 +45,8 @@ Usage::
 from __future__ import annotations
 
 import itertools
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
@@ -61,6 +62,13 @@ if TYPE_CHECKING:
     from fastmcp.tools.base import Tool
 
 _instance_counter = itertools.count()
+
+_catalog_bypass_depth: ContextVar[int] = ContextVar("_catalog_bypass_depth", default=0)
+
+
+def _is_catalog_bypass_active() -> bool:
+    """Whether an internal CatalogTransform catalog lookup is active in this context."""
+    return _catalog_bypass_depth.get() > 0
 
 
 class CatalogTransform(Transform):
@@ -169,6 +177,17 @@ class CatalogTransform(Transform):
     # Catalog accessors
     # ------------------------------------------------------------------
 
+    @contextmanager
+    def _bypassing(self) -> Generator[None, None, None]:
+        """Bypass this transform and mark an internal catalog lookup as active."""
+        instance_token = self._bypass.set(True)
+        depth_token = _catalog_bypass_depth.set(_catalog_bypass_depth.get() + 1)
+        try:
+            yield
+        finally:
+            _catalog_bypass_depth.reset(depth_token)
+            self._bypass.reset(instance_token)
+
     async def get_tool_catalog(
         self, ctx: Context, *, run_middleware: bool = True
     ) -> Sequence[Tool]:
@@ -194,11 +213,8 @@ class CatalogTransform(Transform):
                 Defaults to True because this is typically called from a
                 tool handler where list_tools middleware has not yet run.
         """
-        token = self._bypass.set(True)
-        try:
+        with self._bypassing():
             tools = await ctx.fastmcp.list_tools(run_middleware=run_middleware)
-        finally:
-            self._bypass.reset(token)
         selected = dedupe_with_versions(tools, lambda t: t.name)
         return [tool for tool in selected if is_model_visible(tool)]
 
@@ -213,11 +229,8 @@ class CatalogTransform(Transform):
                 Defaults to True because this is typically called from a
                 tool handler where list_resources middleware has not yet run.
         """
-        token = self._bypass.set(True)
-        try:
+        with self._bypassing():
             return await ctx.fastmcp.list_resources(run_middleware=run_middleware)
-        finally:
-            self._bypass.reset(token)
 
     async def get_prompt_catalog(
         self, ctx: Context, *, run_middleware: bool = True
@@ -230,11 +243,8 @@ class CatalogTransform(Transform):
                 Defaults to True because this is typically called from a
                 tool handler where list_prompts middleware has not yet run.
         """
-        token = self._bypass.set(True)
-        try:
+        with self._bypassing():
             return await ctx.fastmcp.list_prompts(run_middleware=run_middleware)
-        finally:
-            self._bypass.reset(token)
 
     async def get_resource_template_catalog(
         self, ctx: Context, *, run_middleware: bool = True
@@ -248,10 +258,7 @@ class CatalogTransform(Transform):
                 tool handler where list_resource_templates middleware has
                 not yet run.
         """
-        token = self._bypass.set(True)
-        try:
+        with self._bypassing():
             return await ctx.fastmcp.list_resource_templates(
                 run_middleware=run_middleware
             )
-        finally:
-            self._bypass.reset(token)
