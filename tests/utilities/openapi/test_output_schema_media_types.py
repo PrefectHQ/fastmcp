@@ -60,6 +60,23 @@ def test_json_success_response_keeps_output_schema(content: dict[str, Any]):
     assert schema["properties"]["name"] == {"type": "string"}
 
 
+def test_json_string_with_encoded_content_keeps_output_schema():
+    schema = _output_schema(
+        {
+            "application/json": {
+                "type": "string",
+                "minLength": 8,
+                "contentEncoding": "base64",
+                "contentMediaType": "application/pdf",
+            }
+        }
+    )
+
+    assert schema is not None
+    assert schema["x-fastmcp-wrap-result"] is True
+    assert schema["properties"]["result"]["minLength"] == 8
+
+
 def test_json_string_response_is_still_wrapped():
     schema = _output_schema({"application/json": {"type": "string"}})
 

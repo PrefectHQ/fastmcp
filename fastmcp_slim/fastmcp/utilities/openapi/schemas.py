@@ -986,10 +986,16 @@ def _combine_schemas(route: HTTPRoute) -> dict[str, Any]:
 
 
 def _is_binary_string_schema(schema: dict[str, Any]) -> bool:
-    """File content: `format: binary` (OpenAPI 3.0) or `contentMediaType` (3.1)."""
-    return schema.get("type") == "string" and (
-        schema.get("format") == "binary" or "contentMediaType" in schema
-    )
+    """Raw file content: `format: binary` (3.0) or `contentMediaType` (3.1).
+
+    A `contentEncoding` means the string is JSON carrying encoded data (e.g.
+    base64), which is an ordinary JSON string and keeps its output schema.
+    """
+    if schema.get("type") != "string":
+        return False
+    if schema.get("format") == "binary":
+        return True
+    return "contentMediaType" in schema and "contentEncoding" not in schema
 
 
 def extract_output_schema_from_responses(
