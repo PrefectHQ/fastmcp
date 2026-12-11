@@ -147,6 +147,50 @@ def test_real_pytest_setup_error_and_skip_do_not_establish_a_fix(tmp_path):
     assert not outcomes(result, result)["fixed_tests"]
 
 
+def test_teardown_error_after_a_failed_test_is_still_a_test_failure(tmp_path):
+    (tmp_path / "test_probe.py").write_text(
+        "import pytest\n@pytest.fixture\ndef strict():\n    yield\n    raise AssertionError('unused mock')\ndef test_fails(strict):\n    assert False\ndef test_passes():\n    pass\n"
+    )
+    report = tmp_path / "junit.xml"
+    command = execute(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(tmp_path / "test_probe.py"),
+            f"--junitxml={report}",
+        ],
+        tmp_path,
+        environment(tmp_path / "home"),
+    )
+    result = pytest_result(command, report)
+    assert result["status"] == "test_failure"
+    assert [(case["id"], case["state"]) for case in result["cases"]] == [
+        ("test_probe::test_fails", "failure"),
+        ("test_probe::test_passes", "passed"),
+    ]
+
+
+def test_teardown_error_after_a_passing_test_is_not_hidden(tmp_path):
+    (tmp_path / "test_probe.py").write_text(
+        "import pytest\n@pytest.fixture\ndef strict():\n    yield\n    raise AssertionError('unused mock')\ndef test_passes(strict):\n    pass\n"
+    )
+    report = tmp_path / "junit.xml"
+    command = execute(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(tmp_path / "test_probe.py"),
+            f"--junitxml={report}",
+        ],
+        tmp_path,
+        environment(tmp_path / "home"),
+    )
+    result = pytest_result(command, report)
+    assert result["status"] == "environment_failure"
+
+
 def test_command_does_not_inherit_credentials_or_global_home(tmp_path):
     env = environment(tmp_path / "home")
     assert set(env).isdisjoint(
