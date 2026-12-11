@@ -36,7 +36,7 @@ pub(crate) fn read(root: &Dir, dir: &str, file: &str) -> io::Result<Option<Vec<u
         return Ok(None);
     };
     match dir.read(file) {
-        Err(error) if gone(&error) => Ok(None),
+        Err(error) if missing(&error, cfg!(windows)) => Ok(None),
         result => result.map(Some),
     }
 }
@@ -103,7 +103,7 @@ pub(crate) fn take(root: &Dir, dir: &str, file: &str) -> io::Result<Option<Vec<u
 fn claim(dir: &Dir, file: &str) -> io::Result<Option<String>> {
     let claimed = temp_name();
     match dir.rename(file, dir, &claimed) {
-        Err(error) if gone(&error) => return Ok(None),
+        Err(error) if taken(&error, cfg!(windows)) => return Ok(None),
         result => result?,
     }
     Ok(Some(claimed))
@@ -123,7 +123,7 @@ fn consume(dir: &Dir, claimed: &str, file: &str) -> io::Result<Option<Vec<u8>>> 
 fn read_claimed(dir: &Dir, claimed: &str, file: &str) -> io::Result<Option<Vec<u8>>> {
     match dir.read(claimed) {
         Ok(data) => Ok(Some(data)),
-        Err(error) if gone(&error) => Ok(None),
+        Err(error) if missing(&error, cfg!(windows)) => Ok(None),
         Err(error) => {
             let _ = dir.rename(claimed, dir, file);
             Err(error)
@@ -135,34 +135,31 @@ fn read_claimed(dir: &Dir, claimed: &str, file: &str) -> io::Result<Option<Vec<u
 /// there to remove.
 fn remove_claimed(dir: &Dir, claimed: &str) -> io::Result<bool> {
     match dir.remove_file(claimed) {
-        Err(error) if gone(&error) => return Ok(false),
+        Err(error) if taken(&error, cfg!(windows)) => return Ok(false),
         result => result?,
     }
     Ok(true)
 }
 
-/// Whether `error` means another call renamed or removed the file first.
-fn gone(error: &io::Error) -> bool {
-    error.kind() == ErrorKind::NotFound || being_removed(error)
+const ERROR_ACCESS_DENIED: i32 = 5;
+const ERROR_DELETE_PENDING: i32 = 303;
+
+/// Whether a read's `error` means another call renamed or removed the file
+/// first: it is not found, or, on Windows, it is being deleted.  Access
+/// denied does not count, because Windows also reports reading a
+/// directory that way.  `windows` is a parameter so that every platform's
+/// tests check the Windows mapping.
+fn missing(error: &io::Error, windows: bool) -> bool {
+    error.kind() == ErrorKind::NotFound
+        || windows && error.raw_os_error() == Some(ERROR_DELETE_PENDING)
 }
 
-/// Windows reports a file that another handle is deleting, or has deleted
-/// while this call held it open, as `ERROR_ACCESS_DENIED` or
-/// `ERROR_DELETE_PENDING`.  A file a permission denies counts too, which
-/// the store cannot tell apart.
-#[cfg(windows)]
-fn being_removed(error: &io::Error) -> bool {
-    const ERROR_ACCESS_DENIED: i32 = 5;
-    const ERROR_DELETE_PENDING: i32 = 303;
-    matches!(
-        error.raw_os_error(),
-        Some(ERROR_ACCESS_DENIED | ERROR_DELETE_PENDING)
-    )
-}
-
-#[cfg(not(windows))]
-fn being_removed(_error: &io::Error) -> bool {
-    false
+/// Whether a rename's or a remove's `error` means another call took the
+/// file first.  On Windows that includes access denied, which is what
+/// renaming or removing a file another handle is deleting returns, and
+/// also what a permission denies, which the store cannot tell apart.
+fn taken(error: &io::Error, windows: bool) -> bool {
+    missing(error, windows) || windows && error.raw_os_error() == Some(ERROR_ACCESS_DENIED)
 }
 
 /// Removes the files of entries that have expired at `now`, in every
@@ -324,14 +321,31 @@ mod tests {
         assert_eq!(super::claim(&dir, "missing.json").unwrap(), None);
     }
 
-    /// Windows reports a file that another handle is deleting or renaming
-    /// with these codes, which elsewhere mean other things.
+    /// What each step treats as another call having taken the file, on
+    /// Windows and elsewhere.  A read never counts access denied: Windows
+    /// also reports reading a directory that way, and a delete must put a
+    /// claimed directory back and fail.  A rename or a remove does count
+    /// it, for a file another handle is deleting.
     #[rstest]
-    #[case::not_found(io::ErrorKind::NotFound.into(), true)]
-    #[case::access_denied(io::Error::from_raw_os_error(5), cfg!(windows))]
-    #[case::delete_pending(io::Error::from_raw_os_error(303), cfg!(windows))]
-    #[case::other(io::Error::other("disk on fire"), false)]
-    fn gone_means_another_call_took_the_file(#[case] error: io::Error, #[case] gone: bool) {
-        assert_eq!(super::gone(&error), gone);
+    #[case::not_found(io::ErrorKind::NotFound.into(), false, true, true)]
+    #[case::not_found_on_windows(io::ErrorKind::NotFound.into(), true, true, true)]
+    #[case::access_denied(io::Error::from_raw_os_error(5), false, false, false)]
+    #[case::access_denied_on_windows(io::Error::from_raw_os_error(5), true, false, true)]
+    #[case::delete_pending(io::Error::from_raw_os_error(303), false, false, false)]
+    #[case::delete_pending_on_windows(io::Error::from_raw_os_error(303), true, true, true)]
+    #[case::other(io::Error::other("disk on fire"), true, false, false)]
+    fn which_errors_mean_another_call_took_the_file(
+        #[case] error: io::Error,
+        #[case] windows: bool,
+        #[case] missing: bool,
+        #[case] taken: bool,
+    ) {
+        assert_eq!(
+            (
+                super::missing(&error, windows),
+                super::taken(&error, windows)
+            ),
+            (missing, taken)
+        );
     }
 }
