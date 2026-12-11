@@ -1041,3 +1041,83 @@ test "subscriptions: off, listen is not served and nothing is advertised" {
     // Publishing with no listen served is harmless.
     try testing.expectEqualStrings("1", try h.callText(a, "post", .{}));
 }
+
+const Loose = struct {
+    pub fn mix(args: struct { n: i64, big: u64 = 0, ratio: f64 = 0, on: bool = false, ids: []const u8 = &.{}, inner: ?struct { k: i32 } = null }) !struct { n: i64, big: u64, ratio: f64, on: bool, ids: usize, k: ?i32 } {
+        return .{ .n = args.n, .big = args.big, .ratio = args.ratio, .on = args.on, .ids = args.ids.len, .k = if (args.inner) |i| i.k else null };
+    }
+
+    pub fn count(args: struct { ids: []const u16 }) usize {
+        var total: usize = 0;
+        for (args.ids) |id| total += id;
+        return total;
+    }
+};
+
+fn LooseServer(comptime strict: bool) type {
+    return fastmzp.Server(Loose, .{
+        .name = "loose",
+        .version = "0",
+        .strict_input_validation = strict,
+        .tools = .{ .mix = .{}, .count = .{} },
+    });
+}
+
+test "lax arguments: stringified scalars are read as the schema asks; booleans are not numbers" {
+    var app: Loose = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(LooseServer(false)) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const got = (try h.client.request(a, "tools/call", try exactly(a,
+        \\{"name":"mix","arguments":{"n":" -3 ","big":"18446744073709551615","ratio":"2.5e0","on":"TRUE","inner":{"k":"7"}}}
+    ))).result.get("structuredContent").?.object;
+    try testing.expectEqual(@as(i64, -3), got.get("n").?.integer);
+    try testing.expectEqualStrings("18446744073709551615", got.get("big").?.number_string);
+    try testing.expectEqual(@as(f64, 2.5), got.get("ratio").?.float);
+    try testing.expect(got.get("on").?.bool);
+    try testing.expectEqual(@as(i64, 7), got.get("k").?.integer);
+
+    try testing.expectEqualStrings("6", try h.callText(a, "count", .{ .ids = .{ "1", 2, " 3" } }));
+
+    inline for (.{
+        \\{"n":true}
+        ,
+        \\{"n":"3.5"}
+        ,
+        \\{"n":"three"}
+        ,
+        \\{"n":1,"ratio":"nan"}
+        ,
+        \\{"n":1,"ratio":"0x1p3"}
+        ,
+        \\{"n":1,"on":"yes"}
+        ,
+        \\{"n":"18446744073709551616"}
+    }) |arguments| {
+        const refused = (try h.client.request(a, "tools/call", try exactly(a, "{\"name\":\"mix\",\"arguments\":" ++ arguments ++ "}"))).result;
+        try testing.expect(refused.get("isError").?.bool);
+        try testing.expect(std.mem.startsWith(u8, testing_mod.firstText(refused).?, "Input validation error: Invalid arguments for tool mix: "));
+    }
+    // A u16 past its range is caught by the schema after coercion.
+    const past = (try h.call(a, "count", .{ .ids = .{"70000"} })).result;
+    try testing.expect(past.get("isError").?.bool);
+}
+
+test "strict arguments: a string for an integer is refused as sent" {
+    var app: Loose = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(LooseServer(true)) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const refused = (try h.call(a, "mix", .{ .n = "3" })).result;
+    try testing.expect(refused.get("isError").?.bool);
+    try testing.expectEqualStrings("Input validation error: Invalid arguments for tool mix: /n: expected \"integer\", got string", testing_mod.firstText(refused).?);
+    try testing.expectEqualStrings("{\"n\":3,\"big\":0,\"ratio\":0,\"on\":false,\"ids\":0,\"k\":null}", try h.callText(a, "mix", .{ .n = 3 }));
+}

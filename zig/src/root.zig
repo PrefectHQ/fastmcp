@@ -343,6 +343,13 @@ pub const RunOptions = struct {
 ///   `Context.notifyResourceUpdated` and `notifyResourcesChanged`, or the
 ///   server's methods of the same names from outside a request. Tool and
 ///   prompt lists are fixed at compile time, so they never announce one.
+/// - `.strict_input_validation`: when `false` (the default, as python
+///   FastMCP), a tool argument a model sent as a string is read as the
+///   number or boolean the schema asks for (`"3"` and `" 3 "` for an
+///   integer, `"2.5"` for a number, `"true"` for a boolean) before the
+///   arguments are checked against the input schema. Unlike pydantic, a
+///   boolean is never read as a number. When `true`, the arguments must
+///   match the schema as sent.
 /// - `.cache_ttl_ms`, `.cache_scope`: caching hints on discover and the lists, which
 ///   never change at run time (default: `0`, `.private`, as python FastMCP:
 ///   a list may depend on who asks, so a shared cache is opt-in).
@@ -357,6 +364,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
     const cache_ttl_ms: u64 = if (@hasField(Spec, "cache_ttl_ms")) spec.cache_ttl_ms else 0;
     const cache_scope: schema.CacheScope = if (@hasField(Spec, "cache_scope")) spec.cache_scope else .private;
     const subscriptions: bool = if (@hasField(Spec, "subscriptions")) spec.subscriptions else true;
+    const strict_input: bool = if (@hasField(Spec, "strict_input_validation")) spec.strict_input_validation else false;
 
     const tool_list = comptime blk: {
         var list: [tool_names.len]schema.Tool = undefined;
@@ -514,6 +522,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 .discover_ttl_ms = cache_ttl_ms,
                 .discover_cache_scope = cache_scope,
                 .list_changed = subscriptions,
+                // Lax arguments are coerced, then checked, in `runTool`.
+                .validate_tool_input = strict_input,
                 .resource_subscriptions = subscriptions,
             };
         }
@@ -697,10 +707,23 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             ) !schema.Outcome(schema.CallToolResult) {
                 const sig = Signature(App, method);
                 var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
-                // Arguments the server's schema check let through but that do
-                // not decode are a tool execution error, as the spec has it
-                // for invalid arguments: the model can read and retry.
-                const args = decodeArgs(sig.Args, req, params.arguments, "") catch |err| switch (err) {
+                var arguments = params.arguments;
+                if (!strict_input) {
+                    const coerced = try laxArguments(sig.Args, req.arena, arguments orelse .{ .object = .empty });
+                    if (try inputProblem(req.arena, schema_gen.of(sig.Args), coerced)) |problem| return .{ .complete = .{
+                        .content = try req.arena.dupe(schema.Content, &.{.fromText(try std.fmt.allocPrint(
+                            req.arena,
+                            "Input validation error: Invalid arguments for tool {s}: {s}",
+                            .{ name, problem },
+                        ))}),
+                        .isError = true,
+                    } };
+                    arguments = coerced;
+                }
+                // Arguments the schema check let through but that do not
+                // decode are a tool execution error, as the spec has it for
+                // invalid arguments: the model can read and retry.
+                const args = decodeArgs(sig.Args, req, arguments, "") catch |err| switch (err) {
                     error.OutOfMemory => |e| return e,
                     error.Rejected => {
                         req.rejection = null;
@@ -874,6 +897,73 @@ fn protocolFailure(req: *mcp.Request, ctx: *Context, err: anyerror) error{ Rejec
     else
         try std.fmt.allocPrint(req.arena, "failed: {s}", .{@errorName(err)});
     return req.reject(.internal_error, message);
+}
+
+/// `value` with each string where `T` has an integer, float or boolean read
+/// as one, when it reads cleanly: models often send `"3"` for `3`. Anything
+/// else is left for the schema check to refuse. Objects and arrays on the way
+/// are copied into `arena`; `value` itself is not changed.
+fn laxArguments(comptime T: type, arena: Allocator, value: json.Value) Allocator.Error!json.Value {
+    if (T == json.Value or isString(T)) return value;
+    switch (@typeInfo(T)) {
+        .int => if (value == .string) {
+            const text = std.mem.trim(u8, value.string, " \t\r\n");
+            if (std.fmt.parseInt(i64, text, 10)) |n| return .{ .integer = n } else |_| {}
+            if (std.fmt.parseInt(u64, text, 10)) |_| return .{ .number_string = text } else |_| {}
+        },
+        .float => if (value == .string) {
+            const text = std.mem.trim(u8, value.string, " \t\r\n");
+            const decimal = text.len > 0 and for (text) |c| {
+                if (!std.ascii.isDigit(c) and std.mem.indexOfScalar(u8, "+-.eE", c) == null) break false;
+            } else true;
+            if (decimal) if (std.fmt.parseFloat(f64, text)) |x| {
+                if (std.math.isFinite(x)) return .{ .float = x };
+            } else |_| {};
+        },
+        .bool => if (value == .string) {
+            const text = std.mem.trim(u8, value.string, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(text, "true")) return .{ .bool = true };
+            if (std.ascii.eqlIgnoreCase(text, "false")) return .{ .bool = false };
+        },
+        .optional => |o| return if (value == .null) value else laxArguments(o.child, arena, value),
+        .pointer => |p| if (p.size == .slice) return laxItems(p.child, arena, value),
+        .array => |a| return laxItems(a.child, arena, value),
+        .@"struct" => |s| if (value == .object) {
+            var object = try value.object.clone(arena);
+            inline for (s.field_names, s.field_types) |name, F| {
+                if (object.getPtr(name)) |member| member.* = try laxArguments(F, arena, member.*);
+            }
+            return .{ .object = object };
+        },
+        else => {},
+    }
+    return value;
+}
+
+fn laxItems(comptime T: type, arena: Allocator, value: json.Value) Allocator.Error!json.Value {
+    if (value != .array) return value;
+    var array: json.Array = try .initCapacity(arena, value.array.items.len);
+    for (value.array.items) |item| array.appendAssumeCapacity(try laxArguments(T, arena, item));
+    return .{ .array = array };
+}
+
+/// Why `instance` does not match the derived schema `schema_text`, as
+/// `mcp` words it, or null when it does.
+fn inputProblem(arena: Allocator, schema_text: []const u8, instance: json.Value) Allocator.Error!?[]const u8 {
+    const schema_value = json.parseFromSliceLeaky(json.Value, arena, schema_text, .{}) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        else => unreachable, // derived at compile time, always valid JSON
+    };
+    const failure = mcp.json_schema.validate(arena, schema_value, instance, .{}) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        error.TooDeep => return "value is nested too deeply to validate",
+        error.PatternTooExpensive => return "value is too expensive to match against a pattern",
+        // A derived schema has no $ref, pattern or malformed keyword.
+        error.UnsupportedRef, error.UnsupportedPattern, error.InvalidSchema => unreachable,
+    };
+    const f = failure orelse return null;
+    if (f.instance_path.len == 0) return f.message;
+    return try std.fmt.allocPrint(arena, "{s}: {s}", .{ f.instance_path, f.message });
 }
 
 /// A form's `content` without the optional fields sent as `null`. A form

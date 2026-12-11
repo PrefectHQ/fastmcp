@@ -49,6 +49,9 @@ pub fn main(init: std.process.Init) !void {
   (`*App`), the context (`*fastmzp.Context`) and one argument struct. the
   struct is the tool's `inputSchema`: fields are required unless optional or
   defaulted, defaults are advertised, `pub const docs` describes fields.
+  as in FastMCP, a number or boolean a model sends as a string (`"3"`) is
+  read as one before the schema check; `.strict_input_validation = true`
+  takes arguments only as sent.
 - **the return type is the result.** any serializable value is
   `structuredContent` with a derived `outputSchema` (non-objects wrapped as
   `{"result": ...}`, as FastMCP does) and text content beside it: a string
