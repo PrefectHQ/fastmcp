@@ -227,7 +227,7 @@ func TestRequestHeader(t *testing.T) {
 
 func TestProgressWithoutParamsDoesNothing(t *testing.T) {
 	t.Parallel()
-	ctx := withRequest(t.Context(), &request{src: newLiveSource(&mcp.ListToolsRequest{})})
+	ctx := withRequest(t.Context(), &request{src: newLiveSource("tools/list", &mcp.ListToolsRequest{})})
 
 	Progress(ctx, 1, 2, "half")
 }
@@ -252,7 +252,7 @@ func TestRequestSessionIsTheServerSession(t *testing.T) {
 
 func TestRequestSessionIsNilWithoutOne(t *testing.T) {
 	t.Parallel()
-	src := newLiveSource(&mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}})
+	src := newLiveSource("tools/call", &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}})
 
 	if got := src.session(); got != nil {
 		t.Fatalf("got %v", got)

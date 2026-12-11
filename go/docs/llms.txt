@@ -11,7 +11,7 @@ These pages ship in the module's `docs/` directory, so they match the version a 
 - [Resources](resources.md): Serve content that clients read by URI, from fixed resources and URI templates.
 - [Prompts](prompts.md): Offer reusable message templates that users pick and fill in.
 - [Skills](skills.md): Ship Agent Skills with a server, so clients can read the instructions for a task alongside the tools that do it.
-- [Context](context.md): Log to the client, report progress, and read the request's ID and HTTP headers from a handler's context.
+- [Context](context.md): Log to the client, report progress, and read the request's ID, headers, _meta, and client from a handler's context, and call the server's own components.
 - [Elicitation](elicitation.md): Ask the user for input in the middle of a tool call, resource read, or prompt, and keep values between rounds.
 - [Apps](apps.md): Link a tool to an HTML page that an MCP Apps host shows alongside the tool's result.
 - [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own HTTP server.

@@ -3,6 +3,7 @@ package fastmcp_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -430,5 +431,41 @@ func TestReferencesFromProvidersAndTheSDKCanBeCompleted(t *testing.T) {
 		if err != nil || len(got.Completion.Values) != 1 {
 			t.Fatalf("%+v: got %+v, %v", ref, got, err)
 		}
+	}
+}
+
+// A panic in a completer is logged with the method and the component the
+// reference names, as a panic in a tool is.
+func TestAPanickingCompleterIsLoggedWithItsMethodAndName(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		ref  *mcp.CompleteReference
+		want string
+	}{
+		"prompt":   {promptRef("poem"), "poem"},
+		"template": {templateRef("github://{owner}/{repo}"), "github://{owner}/{repo}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			logs := newLogRecorder()
+			s := fastmcp.New("complete", logs.logger(), fastmcp.WithCompletion(func(context.Context, *fastmcp.CompletionRequest) (*fastmcp.Completion, error) {
+				panic("boom")
+			}))
+			fastmcp.AddPrompt(s, "poem", themePrompt)
+			fastmcp.AddResourceTemplate(s, "github://{owner}/{repo}", repoResource)
+
+			_, _ = complete(t, s, tt.ref, "theme", "", nil)
+
+			attrs := map[string]string{}
+			for r := range logs.errors() {
+				r.Attrs(func(a slog.Attr) bool {
+					attrs[a.Key] = a.Value.String()
+					return true
+				})
+			}
+			if attrs["method"] != "completion/complete" || attrs["name"] != tt.want || attrs["panic"] != "boom" {
+				t.Fatalf("got %v", attrs)
+			}
+		})
 	}
 }

@@ -282,3 +282,14 @@ func TestHeadersReturnCopies(t *testing.T) {
 		t.Fatalf("AllHeaders: got %q", got)
 	}
 }
+
+func TestRequestFunctionsOnARequestBuiltByHand(t *testing.T) {
+	t.Parallel()
+	ctx := withRequest(t.Context(), &request{src: newLiveSource("tools/list", &mcp.ListToolsRequest{})})
+
+	_, sessionFound := Session(ctx)
+
+	if RequestMeta(ctx) != nil || sessionFound {
+		t.Fatalf("got meta %v, session %v", RequestMeta(ctx), sessionFound)
+	}
+}

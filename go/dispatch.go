@@ -52,7 +52,7 @@ func (s *Server) dispatch(next mcp.MethodHandler) mcp.MethodHandler {
 		return s.route(ctx, method, req, next)
 	}
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		ctx = withRequest(ctx, &request{server: s, src: newLiveSource(req)})
+		ctx = withRequest(ctx, &request{server: s, src: newLiveSource(method, req)})
 		paged, req, cursor := pagerOf(req)
 		return s.atBoundary(method, req, func() (mcp.Result, error) {
 			res, err := s.serveChain(ctx, method, req, route)

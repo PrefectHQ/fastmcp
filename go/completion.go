@@ -226,22 +226,27 @@ func (s *Server) candidates(ctx context.Context, req *CompletionRequest) (*Compl
 	s.mu.Unlock()
 	switch {
 	case fn != nil:
-		return protect(s.requestOf(ctx), func() (*Completion, error) {
+		return protect(s.requestOf(ctx, req), func() (*Completion, error) {
 			values, err := fn(ctx, req.Value, req.Arguments)
 			return &Completion{Values: values}, err
 		})
 	case handler != nil:
-		return protect(s.requestOf(ctx), func() (*Completion, error) { return handler(ctx, req) })
+		return protect(s.requestOf(ctx, req), func() (*Completion, error) { return handler(ctx, req) })
 	}
 	return nil, nil
 }
 
-// requestOf returns the request in ctx, which the dispatcher put there, so
-// that a panic in a completer is logged and sent as an error, as a panic in
-// a tool is.
-func (s *Server) requestOf(ctx context.Context) *request {
+// requestOf returns a request for protect to log a panic in a completer
+// with, as a panic in a tool is logged: the dispatcher's request names no
+// call, so the copy names the completion method and the prompt or
+// template the reference points at.
+func (s *Server) requestOf(ctx context.Context, req *CompletionRequest) *request {
 	r, _ := requestFrom(ctx)
-	return r
+	name := req.Ref.Name
+	if req.Ref.Type == "ref/resource" {
+		name = req.Ref.URI
+	}
+	return &request{server: r.server, src: r.src, call: binding{Method: "completion/complete", Name: name}}
 }
 
 // completionError hides the details of a failed completion when the

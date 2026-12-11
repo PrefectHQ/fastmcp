@@ -60,6 +60,22 @@ hop-by-hop, and connection headers, so a handler can forward it. Use
 resource or template at a `ui://` URI is served as
 `text/html;profile=mcp-app` unless `fastmcp.MIMEType` says otherwise.
 
+## Request context
+
+From a handler's `ctx`: `fastmcp.RequestMeta(ctx)` is a copy of the
+request's `_meta`; `ClientID`, `ProtocolVersion`, `Transport`
+(`"stdio"`, `"streamable-http"`, `"memory"`), `ClientCapabilities`,
+`ClientExtension(ctx, id)`, and `ClientSupportsExtension(ctx, id)` read what
+the client sent; `AccessToken` is the verified bearer token; `ServerFrom`
+and `Session` give the server and the SDK session; `SendNotification`
+writes on the request's stream; `LoggerNamed(ctx, name)` is `Logger` with a
+logger name. `ReadResource(ctx, uri)`, `GetPrompt(ctx, name, args)`, and
+`ListTools`, `ListResources`, `ListResourceTemplates`, and `ListPrompts`
+call the server's own components through its middleware chain, as a client
+would; an unknown name wraps `fastmcp.ErrNotFound`. Outside a request the
+readers return zero values, and the calls return `fastmcp.ErrNoRequest`.
+Printing a `RequestSnapshot` or `VerifiedToken` redacts credentials.
+
 ## Errors
 
 An error a tool handler returns becomes a result with `isError: true`, and

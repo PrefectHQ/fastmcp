@@ -1,6 +1,6 @@
 ---
 title: Context
-description: Log to the client, report progress, and read the request's ID and HTTP headers from a handler's context.
+description: Log to the client, report progress, and read the request's ID, headers, _meta, and client from a handler's context, and call the server's own components.
 ---
 
 A handler sometimes needs more than its arguments. A long import should
@@ -22,15 +22,26 @@ request it is handling into that context, and these functions read it:
 | `fastmcp.Headers(ctx)` | Returns a copy of the HTTP headers of the request, without credentials. |
 | `fastmcp.AllHeaders(ctx)` | Returns a copy of every HTTP header of the request, credentials included. |
 | `fastmcp.SetState` and `fastmcp.State` | Keep values between the rounds of a call that asks for input. [Elicitation](elicitation.md) covers them. |
+| `fastmcp.LoggerNamed(ctx, name)` | Like `Logger`, with a name the client sees as the notification's `logger`. |
+| `fastmcp.RequestMeta(ctx)`, `fastmcp.ClientID(ctx)`, `fastmcp.ProtocolVersion(ctx)` | Read the request's `_meta`, its `client_id` key, and its protocol version. |
+| `fastmcp.ClientCapabilities(ctx)`, `fastmcp.ClientExtension(ctx, id)`, `fastmcp.ClientSupportsExtension(ctx, id)` | Read what the client declared, and the settings of one extension. |
+| `fastmcp.Transport(ctx)` | Returns `"stdio"`, `"streamable-http"`, or `"memory"`. |
+| `fastmcp.AccessToken(ctx)` | Returns the verified bearer token. [Authentication](auth.md) covers it. |
+| `fastmcp.ServerFrom(ctx)`, `fastmcp.Session(ctx)`, `fastmcp.MasksErrorDetails(ctx)` | Return the server handling the request, the SDK session it arrived on, and whether the server masks error details. |
+| `fastmcp.SendNotification(ctx, method, params)` | Sends a notification on the request's stream. |
+| `fastmcp.ListTools`, `ListResources`, `ListResourceTemplates`, `ListPrompts`, `ReadResource`, `GetPrompt` | Call the server's own components, as a client would. |
 
 Work that runs after its request has ended, such as a background task,
 reads the request from a snapshot instead; [Extending](extending.md#after-the-request)
 covers `Snapshot` and `Detach`.
 
 Outside a request, as in a unit test that calls a handler function
-directly, each function does nothing: `Logger` discards every record,
-`Progress` sends nothing, `RequestID` returns `""`, `Headers` and `AllHeaders` return nil,
-and `State` finds nothing. A handler can call them unconditionally.
+directly, each function that reads or sends does nothing: `Logger` discards
+every record, `Progress` sends nothing, `RequestID`, `ClientID`,
+`ProtocolVersion`, and `Transport` return `""`, `Headers`, `AllHeaders`, and
+`RequestMeta` return nil, and `State` finds nothing. A handler can call
+them unconditionally. The functions that need a request to run, `SendNotification`
+and the calls on the server's own components, return `fastmcp.ErrNoRequest`.
 
 ## Logging
 
@@ -82,6 +93,11 @@ func ExampleLogger_client() {
 	// Output: info importing contacts crm
 }
 ```
+
+`fastmcp.LoggerNamed` sets the name the client sees as the `logger` field of
+each notification. The levels beyond `slog`'s four are go-sdk's
+`mcp.LevelNotice`, `mcp.LevelCritical`, `mcp.LevelAlert`, and
+`mcp.LevelEmergency`; log at one with `Logger(ctx).Log(ctx, mcp.LevelNotice, "...")`.
 
 These records are for the client. The server's own messages, such as the
 errors that `fastmcp.WithMaskErrorDetails` hides from clients, go to the
@@ -169,6 +185,140 @@ func ExampleRequestID() {
 	// ""
 }
 ```
+
+## What the client sent
+
+A 2026-07-28 client repeats its protocol version, its capabilities, and
+its identity in the `_meta` of every request, because the connection has
+no handshake to carry them. `fastmcp.RequestMeta` returns a copy of that
+`_meta`, with anything else the client put in it. The copy is shallow, so
+treat nested values as read-only.
+
+```go
+func ExampleRequestMeta() {
+	snap := fastmcp.RequestSnapshot{Meta: map[string]any{"trace": "abc-123"}}
+	ctx := fastmcp.Detach(context.Background(), snap, fastmcp.RequestSink{})
+
+	fmt.Println(fastmcp.RequestMeta(ctx)["trace"])
+	// Output: abc-123
+}
+```
+
+`fastmcp.ClientID` reads the `client_id` key of `_meta`, as Python
+FastMCP's `ctx.client_id` does. It is a label the client chooses, not an
+identity: the OAuth client a token was issued to is the `ClientID` field of
+`fastmcp.AccessToken(ctx)`. `fastmcp.ProtocolVersion` returns the version
+the request was made with.
+
+`fastmcp.ClientCapabilities` returns what the client declared, and an
+extension is one of those capabilities. `fastmcp.ClientExtension` returns
+the settings the client declared for one extension and whether it declared
+it at all; `fastmcp.ClientSupportsExtension` answers only the second
+question:
+
+```go
+func ExampleClientExtension() {
+	caps := &mcp.ClientCapabilities{Extensions: map[string]any{"io.example/charts": map[string]any{"theme": "dark"}}}
+	snap := fastmcp.RequestSnapshot{ClientCapabilities: caps}
+	ctx := fastmcp.Detach(context.Background(), snap, fastmcp.RequestSink{})
+
+	settings, declared := fastmcp.ClientExtension(ctx, "io.example/charts")
+	_, other := fastmcp.ClientExtension(ctx, "io.example/maps")
+
+	fmt.Println(settings["theme"], declared, other)
+	// Output: dark true false
+}
+```
+
+Because capabilities arrive with each request, a tool can return a richer
+result to a client that declared an extension and a plain one to a client
+that did not, even when the two are served by the same process.
+
+## Transport
+
+`fastmcp.Transport` returns how the client reached the server: `"stdio"`
+for `Run` over standard input and output, `"streamable-http"` for
+`Handler` and `Run` over HTTP, and `"memory"` for a client connected
+through `InMemory`. Python FastMCP reports the first two and nothing for an
+in-memory client. It returns `""` for a server connected to a transport of
+your own through `MCP()`.
+
+```go
+s := fastmcp.New("where")
+fastmcp.AddTool(s, "probe", func(ctx context.Context, _ struct{}) (string, error) {
+	return "reached over " + fastmcp.Transport(ctx), nil
+})
+```
+
+## The server and the connection
+
+`fastmcp.ServerFrom` returns the server that is handling the request, so
+code that a middleware layer or an extension runs can reach it without
+holding a reference. `fastmcp.Session` returns the SDK's
+`*mcp.ServerSession`, for what this package has no function for. Over a
+2026-07-28 connection a session lasts for one request.
+
+`fastmcp.MasksErrorDetails` reports whether that server was built with
+`WithMaskErrorDetails`, so a middleware layer that writes errors where a
+client can read them can hide details exactly when the server does. A
+context from `Detach` made inside a request keeps the server, so both
+functions still answer there.
+
+`fastmcp.SendNotification` writes a JSON-RPC notification on the stream of
+the request being handled, which is the only way from the server to the
+client on a connection with no session. The notification must be related
+to the request, because there is nowhere else to send it, and the call
+returns an error once the handler has returned.
+
+## Calling the server's own components
+
+A handler sometimes needs what another component produces: a tool that
+builds its answer from a resource, or a prompt that embeds a document.
+`ReadResource` and `GetPrompt` call the server as a client would, through
+the middleware chain, to the server's own components and then its
+providers:
+
+```go
+func userPage(ctx context.Context) (string, error) {
+	result, err := fastmcp.ReadResource(ctx, "app://users/ada")
+	if err != nil {
+		return "", err
+	}
+	return result.Contents[0].Text, nil
+}
+```
+
+```go
+func renderedGreeting(ctx context.Context) (string, error) {
+	result, err := fastmcp.GetPrompt(ctx, "greet", map[string]string{"who": "Ada"})
+	if err != nil {
+		return "", err
+	}
+	text, _ := result.Messages[0].Content.(*mcp.TextContent)
+	return text.Text, nil
+}
+```
+
+An unknown URI or prompt returns an error that wraps `fastmcp.ErrNotFound`.
+A component's own failure comes back as the error it returned, unmasked,
+because the caller is the server and not a client. A resource or prompt
+that asks the client for input returns an error, because the call has no
+client to ask.
+
+`ListTools`, `ListResources`, `ListResourceTemplates`, and `ListPrompts`
+return the whole list a client would see, with no paging, after every
+middleware layer has changed it. A layer that hides a component from
+clients hides it here too. Python FastMCP's `ctx.list_resources` and
+`ctx.list_prompts` are the same calls.
+
+These calls run the middleware chain, so a layer that calls one of them
+while handling the same method calls itself. Calls nest at most 32 deep and
+then fail, so a resource that reads itself gets an error. After
+`Server.Shutdown` begins, every one of these calls returns
+`fastmcp.ErrShutdown`, including a call from a context that `Detach` kept
+past its request; `Start` allows them again. A layer that only
+needs to find one component uses `LookupTool`, `LookupResource`,
+`LookupResourceTemplate`, or `LookupPrompt`, which skip the middleware.
 
 ## HTTP headers
 

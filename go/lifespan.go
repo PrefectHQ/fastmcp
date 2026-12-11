@@ -67,7 +67,37 @@ func (s *Server) Start(ctx context.Context) error {
 		started = append(started, part)
 	}
 	s.started = started
+	s.everStarted.Store(true)
+	s.shutDown.Store(false)
 	return nil
+}
+
+// warnUnlessStarted logs, the first time it is called, that the server has
+// an extension of the application's but Start has never succeeded, so the
+// extension's Start has not run. The first request that Handler serves
+// and the first connection InMemory makes call it, because the program
+// that serves them starts the lifespan, possibly after it builds them, and
+// one that forgets
+// gets an extension with no worker, connection, or store behind it. The
+// skills extension has nothing to start, and Run starts the lifespan
+// itself.
+func (s *Server) warnUnlessStarted() {
+	if s.everStarted.Load() || !s.hasApplicationExtension() {
+		return
+	}
+	if s.warnedNotStarted.CompareAndSwap(false, true) {
+		s.logger().Warn("fastmcp: the server has extensions, but Start was never called, so their Start never ran; " +
+			"call Server.Start before serving Handler or InMemory, and Server.Shutdown after")
+	}
+}
+
+func (s *Server) hasApplicationExtension() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.extensions, func(e registeredExtension) bool {
+		_, internal := e.Extension.(skillsExtension)
+		return !internal
+	})
 }
 
 // Shutdown waits for every handler of s to return, then stops what
@@ -88,6 +118,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.started == nil {
 		return nil
 	}
+	s.shutDown.Store(true)
 	waitErr := s.waitForHandlers(ctx)
 	err := stopAll(ctx, s.started)
 	s.started = nil

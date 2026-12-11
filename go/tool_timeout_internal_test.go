@@ -13,7 +13,7 @@ type fakeSource struct {
 	sent    int
 }
 
-func (f *fakeSource) logHandler(context.Context) slog.Handler { return f.handler }
+func (f *fakeSource) logHandler(context.Context, string) slog.Handler { return f.handler }
 
 func (f *fakeSource) progress(context.Context, float64, float64, string) { f.sent++ }
 
@@ -38,7 +38,7 @@ func TestAGatedSourceWithoutALogHandlerHasNone(t *testing.T) {
 	t.Parallel()
 	g := &gatedSource{requestSource: &fakeSource{}}
 
-	if g.logHandler(t.Context()) != nil {
+	if g.logHandler(t.Context(), "") != nil {
 		t.Fatal("got a handler where there is nowhere to log")
 	}
 }
@@ -48,7 +48,7 @@ func TestAGatedSourceSendsUntilItIsClosed(t *testing.T) {
 	records := 0
 	inner := &fakeSource{handler: recordingHandler{records: &records}}
 	g := &gatedSource{requestSource: inner}
-	logger := slog.New(g.logHandler(t.Context()).WithAttrs(nil).WithGroup("g"))
+	logger := slog.New(g.logHandler(t.Context(), "").WithAttrs(nil).WithGroup("g"))
 
 	g.progress(t.Context(), 1, 2, "open")
 	logger.Info("open")
@@ -57,7 +57,7 @@ func TestAGatedSourceSendsUntilItIsClosed(t *testing.T) {
 	logger.Info("closed")
 	// A logger checks Enabled first, but a record can reach Handle that
 	// was enabled before the close.
-	_ = g.logHandler(t.Context()).Handle(t.Context(), slog.Record{})
+	_ = g.logHandler(t.Context(), "").Handle(t.Context(), slog.Record{})
 
 	if inner.sent != 1 || records != 1 || logger.Handler().Enabled(t.Context(), slog.LevelError) {
 		t.Fatalf("progress %d, records %d, enabled after close %v",

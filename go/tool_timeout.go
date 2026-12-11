@@ -119,8 +119,8 @@ func (g *gatedSource) progress(ctx context.Context, progress, total float64, mes
 	}
 }
 
-func (g *gatedSource) logHandler(ctx context.Context) slog.Handler {
-	h := g.requestSource.logHandler(ctx)
+func (g *gatedSource) logHandler(ctx context.Context, logger string) slog.Handler {
+	h := g.requestSource.logHandler(ctx, logger)
 	if h == nil {
 		return nil
 	}

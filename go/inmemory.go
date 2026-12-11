@@ -18,10 +18,11 @@ import (
 // [Server.Shutdown] around it.
 func (s *Server) InMemory() mcp.Transport {
 	s.markServing()
-	return inMemory{s.mcp, s.pushTimeout()}
+	return inMemory{s, s.mcp, s.pushTimeout()}
 }
 
 type inMemory struct {
+	owner       *Server
 	server      *mcp.Server
 	pushTimeout time.Duration
 }
@@ -35,9 +36,10 @@ type inMemory struct {
 // through a push.LineWriter, which go-sdk's own in-memory transport does
 // not expose.
 func (t inMemory) Connect(ctx context.Context) (mcp.Connection, error) {
+	t.owner.warnUnlessStarted()
 	serverEnd, clientEnd := net.Pipe()
 	lines := push.NewLineWriter(serverEnd, t.pushTimeout)
 	server := &mcp.IOTransport{Reader: serverEnd, Writer: lines}
-	must.Value(t.server.Connect(push.WithLineWriter(context.WithoutCancel(ctx), lines), server, nil))
+	must.Value(t.server.Connect(withTransport(push.WithLineWriter(context.WithoutCancel(ctx), lines), transportInMemory), server, nil))
 	return (&mcp.IOTransport{Reader: clientEnd, Writer: clientEnd}).Connect(ctx)
 }

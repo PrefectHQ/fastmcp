@@ -253,8 +253,23 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   advertises the `completions` capability only when something completes.
 - `Snapshot`, `Detach`, `RequestSnapshot`, and `RequestSink`, which let
   work that runs after its request has ended, such as a background task,
-  read the request's ID, headers, and client capabilities, and send its
-  log records and progress somewhere of its choosing.
+  read the request's ID, method, `_meta`, headers, client capabilities, and
+  access token, and send its log records and progress somewhere of its
+  choosing. Printing a snapshot or a `VerifiedToken`, with any `fmt` verb
+  or as a `slog` attribute, replaces the credential headers and the bearer
+  token with `<redacted>`; JSON encoding keeps them.
+- The rest of Python FastMCP's `Context` that a stateless server can
+  serve: `RequestMeta`, `ClientID`, `ProtocolVersion`, `Transport`,
+  `ClientExtension`, `ClientSupportsExtension`, `LoggerNamed`,
+  `ServerFrom`, `Session`, `MasksErrorDetails`, and `SendNotification`, and calls on the
+  server's own components through its middleware chain, `ReadResource`,
+  `GetPrompt`, `ListTools`, `ListResources`, `ListResourceTemplates`, and
+  `ListPrompts`, which fail with `ErrNoRequest` outside a request and `ErrShutdown` once
+  `Shutdown` has begun, and with an error past 32 nested calls.
+- A warning, logged once, when `Handler` or `InMemory` serves a server
+  that has extensions and whose `Start` never ran.
+- A panic in a completer or completion handler is logged with its method
+  and the prompt or template it was completing.
 - The context functions, such as `Headers` and `RequestID`, also work in
   custom methods and in `tools/call` interceptors.
 - `WithPushTimeout`, which bounds how long a notification pushed on a

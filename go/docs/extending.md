@@ -234,9 +234,10 @@ subscribed.
 
 A handler normally reads its request from the context the server passes
 it. Work that runs after the request has ended, such as a background task,
-needs a copy. `fastmcp.Snapshot` takes one: the request's ID, its HTTP
-headers, and the client's capabilities, in a `RequestSnapshot` that
-marshals to JSON. `fastmcp.Detach` serves a handler from a snapshot, and
+needs a copy. `fastmcp.Snapshot` takes one: the request's ID and method,
+its `_meta`, its HTTP headers, the client's capabilities, and the access
+token it was authenticated with, in a `RequestSnapshot` that marshals to
+JSON. `fastmcp.Detach` serves a handler from a snapshot, and
 sends what the handler logs and reports to a `RequestSink`:
 
 ```go
@@ -252,5 +253,10 @@ fastmcp.Progress(ctx, 1, 2, "halfway")
 
 A tool that an interceptor runs through `next` with this context reads the
 snapshot too, and `Elicit` checks the snapshot's capabilities. The
-snapshot's headers include credentials, so store it as carefully as the
-request's own credentials.
+snapshot's headers and access token are credentials, so store it as
+carefully as the request's own credentials. Printing a snapshot is safe:
+`fmt` with any verb, `String`, and a `slog` attribute replace the
+credential headers (`Authorization`, `Cookie`, `Proxy-Authorization`, and
+any header named like `X-Api-Key` or `X-Auth-Token`), the bearer token, and
+claims that hold it with `<redacted>`. Only JSON encoding keeps them, because a stored
+snapshot needs them.
