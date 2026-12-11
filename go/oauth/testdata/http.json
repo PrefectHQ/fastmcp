@@ -1,0 +1,2847 @@
+{
+ "generated_with": "fastmcp 4.2.8, mcp 2.3.0",
+ "scenarios": [
+  {
+   "name": "registration and revocation",
+   "provider": {
+    "base_url": "http://localhost:8000",
+    "registration": {
+     "valid_scopes": [
+      "read",
+      "write"
+     ],
+     "default_scopes": [
+      "read"
+     ]
+    },
+    "revocation": true,
+    "required_scopes": [
+     "read"
+    ],
+    "mcp_path": "/mcp"
+   },
+   "steps": [
+    {
+     "name": "metadata",
+     "method": "GET",
+     "target": "/.well-known/oauth-authorization-server",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "public, max-age=3600",
+       "content-type": "application/json"
+      },
+      "body": "{\"issuer\":\"http://localhost:8000/\",\"authorization_endpoint\":\"http://localhost:8000/authorize\",\"token_endpoint\":\"http://localhost:8000/token\",\"registration_endpoint\":\"http://localhost:8000/register\",\"scopes_supported\":[\"read\",\"write\"],\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\"],\"token_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"revocation_endpoint\":\"http://localhost:8000/revoke\",\"revocation_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"code_challenge_methods_supported\":[\"S256\"]}"
+     }
+    },
+    {
+     "name": "metadata preflight",
+     "method": "OPTIONS",
+     "target": "/.well-known/oauth-authorization-server",
+     "headers": {
+      "origin": "https://inspector.example",
+      "access-control-request-method": "GET"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "access-control-allow-origin": "*",
+       "access-control-allow-methods": "GET, OPTIONS",
+       "access-control-max-age": "600",
+       "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "OK"
+     }
+    },
+    {
+     "name": "metadata with origin",
+     "method": "GET",
+     "target": "/.well-known/oauth-authorization-server",
+     "headers": {
+      "origin": "https://inspector.example"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "public, max-age=3600",
+       "content-type": "application/json",
+       "access-control-allow-origin": "*"
+      },
+      "body": "{\"issuer\":\"http://localhost:8000/\",\"authorization_endpoint\":\"http://localhost:8000/authorize\",\"token_endpoint\":\"http://localhost:8000/token\",\"registration_endpoint\":\"http://localhost:8000/register\",\"scopes_supported\":[\"read\",\"write\"],\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\"],\"token_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"revocation_endpoint\":\"http://localhost:8000/revoke\",\"revocation_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"code_challenge_methods_supported\":[\"S256\"]}"
+     }
+    },
+    {
+     "name": "metadata post",
+     "method": "POST",
+     "target": "/.well-known/oauth-authorization-server",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{}",
+     "save": {},
+     "response": {
+      "status": 405,
+      "headers": {
+       "allow": "GET, HEAD, OPTIONS",
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Method Not Allowed"
+     }
+    },
+    {
+     "name": "protected resource metadata",
+     "method": "GET",
+     "target": "/.well-known/oauth-protected-resource/mcp",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "public, max-age=3600",
+       "content-type": "application/json"
+      },
+      "body": "{\"resource\":\"http://localhost:8000/mcp\",\"authorization_servers\":[\"http://localhost:8000/\"],\"scopes_supported\":[\"read\",\"write\"],\"bearer_methods_supported\":[\"header\"]}"
+     }
+    },
+    {
+     "name": "openid configuration",
+     "method": "GET",
+     "target": "/.well-known/openid-configuration",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "public, max-age=3600",
+       "content-type": "application/json"
+      },
+      "body": "{\"issuer\":\"http://localhost:8000/\",\"authorization_endpoint\":\"http://localhost:8000/authorize\",\"token_endpoint\":\"http://localhost:8000/token\",\"registration_endpoint\":\"http://localhost:8000/register\",\"scopes_supported\":[\"read\",\"write\"],\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\"],\"token_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"revocation_endpoint\":\"http://localhost:8000/revoke\",\"revocation_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"code_challenge_methods_supported\":[\"S256\"]}"
+     }
+    },
+    {
+     "name": "metadata head",
+     "method": "HEAD",
+     "target": "/.well-known/oauth-authorization-server",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "public, max-age=3600",
+       "content-type": "application/json"
+      },
+      "body": "{\"issuer\":\"http://localhost:8000/\",\"authorization_endpoint\":\"http://localhost:8000/authorize\",\"token_endpoint\":\"http://localhost:8000/token\",\"registration_endpoint\":\"http://localhost:8000/register\",\"scopes_supported\":[\"read\",\"write\"],\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\"],\"token_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"revocation_endpoint\":\"http://localhost:8000/revoke\",\"revocation_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"code_challenge_methods_supported\":[\"S256\"]}"
+     }
+    },
+    {
+     "name": "register invalid json",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\": Invalid JSON: EOF while parsing an object at line 1 column 1\"}"
+     }
+    },
+    {
+     "name": "register not an object",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "[]",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\": Input should be an object\"}"
+     }
+    },
+    {
+     "name": "register without redirect_uris",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"client_name\": \"x\"}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"redirect_uris: Field required\"}"
+     }
+    },
+    {
+     "name": "register empty redirect_uris",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": []}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"redirect_uris: List should have at least 1 item after validation, not 0\"}"
+     }
+    },
+    {
+     "name": "register null redirect_uris",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": null, \"token_endpoint_auth_method\": \"none\"}",
+     "save": {
+      "noredirect_id": "json:client_id",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read\",\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{noredirect_id}}\",\"client_id_issued_at\":{{issued_at}}}"
+     }
+    },
+    {
+     "name": "register redirect_uri not a url",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"not a url\"]}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"redirect_uris.0: Input should be a valid URL, relative URL without a base\"}"
+     }
+    },
+    {
+     "name": "register unknown auth method",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"token_endpoint_auth_method\": \"tls_client_auth\"}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"token_endpoint_auth_method: Input should be 'none', 'client_secret_post', 'client_secret_basic' or 'private_key_jwt'\"}"
+     }
+    },
+    {
+     "name": "register private_key_jwt",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"token_endpoint_auth_method\": \"private_key_jwt\"}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"token_endpoint_auth_method 'private_key_jwt' is not supported\"}"
+     }
+    },
+    {
+     "name": "register invalid scope",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"scope\": \"read admin\"}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"Requested scopes are not valid: admin\"}"
+     }
+    },
+    {
+     "name": "register without authorization_code",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"grant_types\": [\"refresh_token\"]}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"grant_types must include 'authorization_code'\"}"
+     }
+    },
+    {
+     "name": "register jwt-bearer",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"grant_types\": [\"authorization_code\", \"urn:ietf:params:oauth:grant-type:jwt-bearer\"]}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"grant_types must not include 'urn:ietf:params:oauth:grant-type:jwt-bearer'; the identity-assertion grant requires a pre-registered client\"}"
+     }
+    },
+    {
+     "name": "register without code response type",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"response_types\": [\"token\"]}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"response_types must include 'code' for authorization_code grant\"}"
+     }
+    },
+    {
+     "name": "register application_type other",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"application_type\": \"desktop\"}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"application_type: Input should be 'web' or 'native'\"}"
+     }
+    },
+    {
+     "name": "register unknown member",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"software_statement\": \"x\", \"made_up\": 1}",
+     "save": {
+      "unknown_id": "json:client_id",
+      "unknown_secret": "json:client_secret",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read\",\"redirect_uris\":[\"http://localhost:3000/callback\"],\"token_endpoint_auth_method\":\"client_secret_post\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{unknown_id}}\",\"client_secret\":\"{{unknown_secret}}\",\"client_id_issued_at\":{{issued_at}},\"client_secret_expires_at\":0}"
+     }
+    },
+    {
+     "name": "register javascript redirect",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"javascript:alert(1)\"], \"token_endpoint_auth_method\": \"none\"}",
+     "save": {
+      "js_id": "json:client_id",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read\",\"redirect_uris\":[\"javascript:alert(1)\"],\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{js_id}}\",\"client_id_issued_at\":{{issued_at}}}"
+     }
+    },
+    {
+     "name": "register null scope",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"scope\": null, \"token_endpoint_auth_method\": \"none\"}",
+     "save": {
+      "nullscope_id": "json:client_id",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read\",\"redirect_uris\":[\"http://localhost:3000/callback\"],\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{nullscope_id}}\",\"client_id_issued_at\":{{issued_at}}}"
+     }
+    },
+    {
+     "name": "register client_credentials too",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"grant_types\": [\"authorization_code\", \"client_credentials\"], \"token_endpoint_auth_method\": \"none\"}",
+     "save": {
+      "cc_id": "json:client_id",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read\",\"redirect_uris\":[\"http://localhost:3000/callback\"],\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"client_credentials\"],\"application_type\":\"native\",\"client_id\":\"{{cc_id}}\",\"client_id_issued_at\":{{issued_at}}}"
+     }
+    },
+    {
+     "name": "register redirect_uris with null",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\", null]}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"redirect_uris.1: URL input should be a string or URL\"}"
+     }
+    },
+    {
+     "name": "register path-less redirect",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000\", \"HTTP://LocalHost:80/a/../b\"], \"token_endpoint_auth_method\": \"none\", \"scope\": \"read\"}",
+     "save": {
+      "pathless_id": "json:client_id",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read\",\"redirect_uris\":[\"http://localhost:3000\",\"http://localhost/b\"],\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{pathless_id}}\",\"client_id_issued_at\":{{issued_at}}}"
+     }
+    },
+    {
+     "name": "register non-string scope",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"scope\": 5, \"client_name\": [\"x\"], \"contacts\": \"a\", \"grant_types\": \"authorization_code\", \"response_types\": null, \"client_uri\": \"ftp://x\"}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"response_types: Input should be a valid array\\nscope: Input should be a valid string\\nclient_name: Input should be a valid string\\nclient_uri: URL scheme should be 'http' or 'https'\\ncontacts: Input should be a valid array\\ngrant_types: Input should be a valid array\"}"
+     }
+    },
+    {
+     "name": "register bad client_uri",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"client_uri\": \"not a url\", \"logo_uri\": 7, \"jwks\": {\"keys\": []}}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\"client_uri: Input should be a valid URL, relative URL without a base\\nlogo_uri: URL input should be a string or URL\"}"
+     }
+    },
+    {
+     "name": "register empty body",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client_metadata\",\"error_description\":\": Invalid JSON: EOF while parsing a value at line 1 column 0\"}"
+     }
+    },
+    {
+     "name": "register public client",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"token_endpoint_auth_method\": \"none\", \"scope\": \"read write\", \"client_name\": \"Public <client>\"}",
+     "save": {
+      "public_id": "json:client_id",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read write\",\"client_name\":\"Public <client>\",\"redirect_uris\":[\"http://localhost:3000/callback\"],\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{public_id}}\",\"client_id_issued_at\":{{issued_at}}}"
+     }
+    },
+    {
+     "name": "register confidential client",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\", \"http://localhost:4000/cb\"], \"client_uri\": \"https://client.example.com\", \"logo_uri\": \"\", \"contacts\": [\"a@example.com\"]}",
+     "save": {
+      "post_id": "json:client_id",
+      "post_secret": "json:client_secret",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read\",\"client_uri\":\"https://client.example.com\",\"contacts\":[\"a@example.com\"],\"redirect_uris\":[\"http://localhost:3000/callback\",\"http://localhost:4000/cb\"],\"token_endpoint_auth_method\":\"client_secret_post\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{post_id}}\",\"client_secret\":\"{{post_secret}}\",\"client_id_issued_at\":{{issued_at}},\"client_secret_expires_at\":0}"
+     }
+    },
+    {
+     "name": "register basic client",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"token_endpoint_auth_method\": \"client_secret_basic\", \"scope\": \"read\"}",
+     "save": {
+      "basic_id": "json:client_id",
+      "basic_secret": "json:client_secret",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read\",\"redirect_uris\":[\"http://localhost:3000/callback\"],\"token_endpoint_auth_method\":\"client_secret_basic\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{basic_id}}\",\"client_secret\":\"{{basic_secret}}\",\"client_id_issued_at\":{{issued_at}},\"client_secret_expires_at\":0}"
+     }
+    },
+    {
+     "name": "register preflight",
+     "method": "OPTIONS",
+     "target": "/register",
+     "headers": {
+      "origin": "https://inspector.example",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "content-type"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "access-control-allow-origin": "*",
+       "access-control-allow-methods": "OPTIONS, POST",
+       "access-control-max-age": "600",
+       "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "OK"
+     }
+    },
+    {
+     "name": "register get",
+     "method": "GET",
+     "target": "/register",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 405,
+      "headers": {
+       "allow": "OPTIONS, POST",
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Method Not Allowed"
+     }
+    },
+    {
+     "name": "authorize without client_id",
+     "method": "GET",
+     "target": "/authorize?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"client_id: Field required\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize unknown client",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id=nobody&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"Client ID 'nobody' not found\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize unknown client html",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id=nobody&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {
+      "accept": "text/html"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"Client ID 'nobody' not found\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize without response_type",
+     "method": "GET",
+     "target": "/authorize?client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?error=invalid_request&error_description=response_type%3A+Field+required&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize response_type token",
+     "method": "GET",
+     "target": "/authorize?response_type=token&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?error=unsupported_response_type&error_description=response_type%3A+Input+should+be+%27code%27&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize without code_challenge",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?error=invalid_request&error_description=code_challenge%3A+Field+required&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize plain challenge",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=plain&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?error=invalid_request&error_description=code_challenge_method%3A+Input+should+be+%27S256%27&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize unregistered redirect",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3001%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"Redirect URI 'http://localhost:3001/callback' not registered for client\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize redirect_uri not a url",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=not+a+url&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"redirect_uri: Input should be a valid URL, relative URL without a base\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize without redirect_uri, two registered",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{post_id}}&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"redirect_uri must be specified unless the client has exactly one registered URI\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize invalid scope",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=read+admin",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?error=invalid_scope&error_description=Client+was+not+registered+with+scope+admin&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize without state",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&scope=read",
+     "headers": {},
+     "body": "",
+     "save": {
+      "code_nostate": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?code={{code_nostate}}"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=read+write&resource=http%3A%2F%2Flocalhost%3A8000%2Fmcp",
+     "headers": {},
+     "body": "",
+     "save": {
+      "code": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?code={{code}}&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize post",
+     "method": "POST",
+     "target": "/authorize",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=read",
+     "save": {
+      "code_post": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?code={{code_post}}&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize repeated client_id",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id=nobody&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {
+      "code_repeat": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?code={{code_repeat}}&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize double space scope",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=read++write",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?error=invalid_scope&error_description=Client+was+not+registered+with+scope+&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize path-less redirect",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{pathless_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"Redirect URI 'http://localhost:3000/' not registered for client\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize path-less redirect with slash",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{pathless_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2F&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"Redirect URI 'http://localhost:3000/' not registered for client\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize path-less redirect omitted",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{pathless_id}}&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=read",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"redirect_uri must be specified unless the client has exactly one registered URI\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize redirect_uri empty",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"redirect_uri: Input should be a valid URL, input is empty\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize redirect_uri other spelling",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=HTTP%3A%2F%2FLOCALHOST%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {
+      "code_spelling": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?code={{code_spelling}}&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize client without redirect_uris",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{noredirect_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"Redirect URI 'http://localhost:3000/callback' not registered for client\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize javascript client",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{js_id}}&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {
+      "code_js": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "javascript:alert(1)?code={{code_js}}&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize null scope client",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{nullscope_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=read",
+     "headers": {},
+     "body": "",
+     "save": {
+      "code_nullscope_read": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?code={{code_nullscope_read}}&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize null scope client without scope",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{nullscope_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {
+      "code_nullscope": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?code={{code_nullscope}}&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize head",
+     "method": "HEAD",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"client_id: Field required\\nresponse_type: Field required\\ncode_challenge: Field required\"}"
+     }
+    },
+    {
+     "name": "authorize without redirect_uri, one registered",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{basic_id}}&code_challenge=oPqxN39Jp1m1f2MxgmLr6J-r_JkOjpPOrCmEVhSCudQ&code_challenge_method=S256&state=st-1&scope=read",
+     "headers": {},
+     "body": "",
+     "save": {
+      "code_basic": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?code={{code_basic}}&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize empty scope",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?error=invalid_scope&error_description=Client+was+not+registered+with+scope+&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize put",
+     "method": "PUT",
+     "target": "/authorize",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 405,
+      "headers": {
+       "allow": "GET, HEAD, POST",
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Method Not Allowed"
+     }
+    },
+    {
+     "name": "token without client_id",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Missing client_id\"}"
+     }
+    },
+    {
+     "name": "token unknown client",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id=nobody&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Invalid client_id\"}"
+     }
+    },
+    {
+     "name": "token json body",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Missing client_id\"}"
+     }
+    },
+    {
+     "name": "token confidential without secret",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{post_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Client secret is required\"}"
+     }
+    },
+    {
+     "name": "token confidential wrong secret",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{post_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&client_secret=wrong",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Invalid client_secret\"}"
+     }
+    },
+    {
+     "name": "token basic client without header",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{basic_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Missing or invalid Basic authentication in Authorization header\"}"
+     }
+    },
+    {
+     "name": "token basic client wrong scheme",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Bearer x"
+     },
+     "body": "grant_type=authorization_code&client_id={{basic_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Missing or invalid Basic authentication in Authorization header\"}"
+     }
+    },
+    {
+     "name": "token basic client bad base64",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic !!!"
+     },
+     "body": "grant_type=authorization_code&client_id={{basic_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Invalid Basic authentication header\"}"
+     }
+    },
+    {
+     "name": "token basic client without colon",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic bm9jb2xvbg=="
+     },
+     "body": "grant_type=authorization_code&client_id={{basic_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Invalid Basic authentication header\"}"
+     }
+    },
+    {
+     "name": "token basic client id mismatch",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic-template other:{{basic_secret}}"
+     },
+     "body": "grant_type=authorization_code&client_id={{basic_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Client ID mismatch in Basic auth\"}"
+     }
+    },
+    {
+     "name": "token basic client wrong secret",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic-template {{basic_id}}:wrong"
+     },
+     "body": "grant_type=authorization_code&client_id={{basic_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Invalid client_secret\"}"
+     }
+    },
+    {
+     "name": "token without grant_type",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id={{public_id}}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\": Unable to extract tag using discriminator 'grant_type'\"}"
+     }
+    },
+    {
+     "name": "token unknown grant_type",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id={{public_id}}&grant_type=client_credentials",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\": Input tag 'client_credentials' found using 'grant_type' does not match any of the expected tags: 'authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'\"}"
+     }
+    },
+    {
+     "name": "token without code",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"authorization_code.code: Field required\"}"
+     }
+    },
+    {
+     "name": "token without code_verifier",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"authorization_code.code_verifier: Field required\"}"
+     }
+    },
+    {
+     "name": "token jwt-bearer not enabled",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id={{public_id}}&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=x",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unsupported_grant_type\",\"error_description\":\"Unsupported grant type (supported grant types are ['authorization_code', 'refresh_token'])\"}"
+     }
+    },
+    {
+     "name": "token unknown code",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code=nope&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"authorization code does not exist\"}"
+     }
+    },
+    {
+     "name": "token other client's code",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic-template {{basic_id}}:{{basic_secret}}"
+     },
+     "body": "grant_type=authorization_code&client_id={{basic_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"authorization code does not exist\"}"
+     }
+    },
+    {
+     "name": "token redirect mismatch",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A4000%2Fcb&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"redirect_uri did not match the one used when creating auth code\"}"
+     }
+    },
+    {
+     "name": "token without redirect_uri",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code={{code}}&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"redirect_uri did not match the one used when creating auth code\"}"
+     }
+    },
+    {
+     "name": "token wrong verifier",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=ccccccccccccccccccccccccccccccccccccccccccc",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"incorrect code_verifier\"}"
+     }
+    },
+    {
+     "name": "token",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code={{code}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&resource=http%3A%2F%2Flocalhost%3A8000%2Fmcp",
+     "save": {
+      "access": "json:access_token",
+      "refresh": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{access}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read write\",\"refresh_token\":\"{{refresh}}\"}"
+     }
+    },
+    {
+     "name": "token post client",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code={{code_post}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {
+      "post_access": "json:access_token",
+      "post_refresh": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{post_access}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read\",\"refresh_token\":\"{{post_refresh}}\"}"
+     }
+    },
+    {
+     "name": "token repeated client_id code",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code={{code_repeat}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {
+      "repeat_access": "json:access_token",
+      "repeat_refresh": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{repeat_access}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"\",\"refresh_token\":\"{{repeat_refresh}}\"}"
+     }
+    },
+    {
+     "name": "token null scope client",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{nullscope_id}}&code={{code_nullscope}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {
+      "nullscope_access": "json:access_token",
+      "nullscope_refresh": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{nullscope_access}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"\",\"refresh_token\":\"{{nullscope_refresh}}\"}"
+     }
+    },
+    {
+     "name": "token client_credentials",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=client_credentials&client_id={{cc_id}}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\": Input tag 'client_credentials' found using 'grant_type' does not match any of the expected tags: 'authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'\"}"
+     }
+    },
+    {
+     "name": "token with origin",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "https://inspector.example"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code=nope&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json",
+       "access-control-allow-origin": "*"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"authorization code does not exist\"}"
+     }
+    },
+    {
+     "name": "token basic client",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic-template {{basic_id}}:{{basic_secret}}"
+     },
+     "body": "grant_type=authorization_code&client_id={{basic_id}}&code={{code_basic}}&code_verifier=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "save": {
+      "basic_access": "json:access_token",
+      "basic_refresh": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{basic_access}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read\",\"refresh_token\":\"{{basic_refresh}}\"}"
+     }
+    },
+    {
+     "name": "token other spelling",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code={{code_spelling}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {
+      "spelling_access": "json:access_token",
+      "spelling_refresh": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{spelling_access}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"\",\"refresh_token\":\"{{spelling_refresh}}\"}"
+     }
+    },
+    {
+     "name": "token code without state",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code={{code_nostate}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {
+      "nostate_access": "json:access_token",
+      "nostate_refresh": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{nostate_access}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read\",\"refresh_token\":\"{{nostate_refresh}}\"}"
+     }
+    },
+    {
+     "name": "token replay",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=authorization_code&client_id={{public_id}}&code={{code_nostate}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"authorization code does not exist\"}"
+     }
+    },
+    {
+     "name": "refresh after code replay",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}&refresh_token={{nostate_refresh}}",
+     "save": {
+      "nostate_access2": "json:access_token",
+      "nostate_refresh2": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{nostate_access2}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read\",\"refresh_token\":\"{{nostate_refresh2}}\"}"
+     }
+    },
+    {
+     "name": "token preflight",
+     "method": "OPTIONS",
+     "target": "/token",
+     "headers": {
+      "origin": "https://inspector.example",
+      "access-control-request-method": "POST"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "access-control-allow-origin": "*",
+       "access-control-allow-methods": "OPTIONS, POST",
+       "access-control-max-age": "600",
+       "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "OK"
+     }
+    },
+    {
+     "name": "token preflight wrong method",
+     "method": "OPTIONS",
+     "target": "/token",
+     "headers": {
+      "origin": "https://inspector.example",
+      "access-control-request-method": "DELETE"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "access-control-allow-origin": "*",
+       "access-control-allow-methods": "OPTIONS, POST",
+       "access-control-max-age": "600",
+       "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Disallowed CORS method"
+     }
+    },
+    {
+     "name": "token preflight extra header",
+     "method": "OPTIONS",
+     "target": "/token",
+     "headers": {
+      "origin": "https://inspector.example",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "x-custom, content-type"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "access-control-allow-origin": "*",
+       "access-control-allow-methods": "OPTIONS, POST",
+       "access-control-max-age": "600",
+       "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Disallowed CORS headers"
+     }
+    },
+    {
+     "name": "token preflight without origin",
+     "method": "OPTIONS",
+     "target": "/token",
+     "headers": {
+      "access-control-request-method": "POST"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_client\",\"error_description\":\"Missing client_id\"}"
+     }
+    },
+    {
+     "name": "token get",
+     "method": "GET",
+     "target": "/token",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 405,
+      "headers": {
+       "allow": "OPTIONS, POST",
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Method Not Allowed"
+     }
+    },
+    {
+     "name": "token multipart",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "multipart/form-data; boundary=b"
+     },
+     "body": "--b\r\nContent-Disposition: form-data; name=\"client_id\"\r\n\r\n{{public_id}}\r\n--b--\r\n",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\": Unable to extract tag using discriminator 'grant_type'\"}"
+     }
+    },
+    {
+     "name": "token multipart broken",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "multipart/form-data; boundary=b"
+     },
+     "body": "not multipart",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Invalid multipart data."
+     }
+    },
+    {
+     "name": "token multipart without boundary",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "multipart/form-data"
+     },
+     "body": "x",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Missing boundary in multipart."
+     }
+    },
+    {
+     "name": "revoke multipart broken",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "multipart/form-data; boundary=b"
+     },
+     "body": "not multipart",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Invalid multipart data."
+     }
+    },
+    {
+     "name": "refresh without refresh_token",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"refresh_token.refresh_token: Field required\"}"
+     }
+    },
+    {
+     "name": "refresh unknown token",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}&refresh_token=nope",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"refresh token does not exist\"}"
+     }
+    },
+    {
+     "name": "refresh other client's token",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic-template {{basic_id}}:{{basic_secret}}"
+     },
+     "body": "grant_type=refresh_token&client_id={{basic_id}}&refresh_token={{refresh}}",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"refresh token does not exist\"}"
+     }
+    },
+    {
+     "name": "refresh wider scope",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}&refresh_token={{refresh}}&scope=read+admin",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_scope\",\"error_description\":\"cannot request scope `admin` not provided by refresh token\"}"
+     }
+    },
+    {
+     "name": "refresh narrower scope",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}&refresh_token={{refresh}}&scope=read",
+     "save": {
+      "access2": "json:access_token",
+      "refresh2": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{access2}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read\",\"refresh_token\":\"{{refresh2}}\"}"
+     }
+    },
+    {
+     "name": "revoke without token",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id={{public_id}}",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"token: Field required\\nclient_secret: Field required\"}"
+     }
+    },
+    {
+     "name": "revoke without client_id",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "token={{access2}}",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized_client\",\"error_description\":\"Missing client_id\"}"
+     }
+    },
+    {
+     "name": "revoke bad hint",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id={{public_id}}&client_secret=&token={{access2}}&token_type_hint=id_token",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"token_type_hint: Input should be 'access_token' or 'refresh_token'\"}"
+     }
+    },
+    {
+     "name": "revoke by another client",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic-template {{basic_id}}:{{basic_secret}}"
+     },
+     "body": "client_id={{basic_id}}&client_secret=&token={{access2}}",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "refresh after foreign revoke",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}&refresh_token={{refresh2}}&scope=read",
+     "save": {
+      "access3": "json:access_token",
+      "refresh3": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{access3}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read\",\"refresh_token\":\"{{refresh3}}\"}"
+     }
+    },
+    {
+     "name": "revoke public with empty secret by another client",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic-template {{basic_id}}:{{basic_secret}}"
+     },
+     "body": "client_id={{basic_id}}&client_secret=&token={{access3}}",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "refresh after foreign revoke with empty secret",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}&refresh_token={{refresh3}}",
+     "save": {
+      "access4": "json:access_token",
+      "refresh4": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{access4}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read\",\"refresh_token\":\"{{refresh4}}\"}"
+     }
+    },
+    {
+     "name": "revoke public with empty secret",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id={{public_id}}&client_secret=&token={{access4}}",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "refresh after own revoke",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}&refresh_token={{refresh4}}",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"refresh token does not exist\"}"
+     }
+    },
+    {
+     "name": "revoke unknown token with empty secret",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id={{public_id}}&client_secret=&token=nope",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "revoke refresh token by hint",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id={{post_id}}&client_secret={{post_secret}}&token={{post_refresh}}&token_type_hint=refresh_token",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "refresh post client after revoke",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{post_id}}&client_secret={{post_secret}}&refresh_token={{post_refresh}}",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"refresh token does not exist\"}"
+     }
+    },
+    {
+     "name": "revoke refresh token",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic-template {{basic_id}}:{{basic_secret}}"
+     },
+     "body": "client_id={{basic_id}}&client_secret=&token={{basic_refresh}}&token_type_hint=refresh_token",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "refresh after refresh revoke",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "authorization": "Basic-template {{basic_id}}:{{basic_secret}}"
+     },
+     "body": "grant_type=refresh_token&client_id={{basic_id}}&refresh_token={{basic_refresh}}",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"refresh token does not exist\"}"
+     }
+    },
+    {
+     "name": "revoke confidential wrong secret",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id={{post_id}}&client_secret=wrong&token=x",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized_client\",\"error_description\":\"Invalid client_secret\"}"
+     }
+    },
+    {
+     "name": "revoke preflight",
+     "method": "OPTIONS",
+     "target": "/revoke",
+     "headers": {
+      "origin": "https://inspector.example",
+      "access-control-request-method": "POST"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "access-control-allow-origin": "*",
+       "access-control-allow-methods": "OPTIONS, POST",
+       "access-control-max-age": "600",
+       "access-control-allow-headers": "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version",
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "OK"
+     }
+    },
+    {
+     "name": "refresh before reuse",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}&refresh_token={{spelling_refresh}}",
+     "save": {
+      "spelling_access2": "json:access_token",
+      "spelling_refresh2": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{spelling_access2}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"\",\"refresh_token\":\"{{spelling_refresh2}}\"}"
+     }
+    },
+    {
+     "name": "refresh rotated token",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}&refresh_token={{spelling_refresh}}",
+     "save": {},
+     "response": {
+      "status": 401,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_grant\",\"error_description\":\"refresh token does not exist\"}"
+     }
+    },
+    {
+     "name": "refresh after reuse",
+     "method": "POST",
+     "target": "/token",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "grant_type=refresh_token&client_id={{public_id}}&refresh_token={{spelling_refresh2}}",
+     "save": {
+      "spelling_access3": "json:access_token",
+      "spelling_refresh3": "json:refresh_token"
+     },
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "no-store",
+       "pragma": "no-cache",
+       "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"{{spelling_access3}}\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"\",\"refresh_token\":\"{{spelling_refresh3}}\"}"
+     }
+    },
+    {
+     "name": "revoke public client without client_secret",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id={{public_id}}&token=nope",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"client_secret: Field required\"}"
+     }
+    },
+    {
+     "name": "register web client with a loopback redirect",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"token_endpoint_auth_method\": \"none\", \"application_type\": \"web\"}",
+     "save": {
+      "web_id": "json:client_id",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read\",\"redirect_uris\":[\"http://localhost:3000/callback\"],\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"web\",\"client_id\":\"{{web_id}}\",\"client_id_issued_at\":{{issued_at}}}"
+     }
+    },
+    {
+     "name": "register http redirect on another host",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://app.example.com/cb\"], \"token_endpoint_auth_method\": \"none\"}",
+     "save": {
+      "http_id": "json:client_id",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read\",\"redirect_uris\":[\"http://app.example.com/cb\"],\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{http_id}}\",\"client_id_issued_at\":{{issued_at}}}"
+     }
+    }
+   ]
+  },
+  {
+   "name": "issuer with a path and no registration",
+   "provider": {
+    "base_url": "http://localhost:8000/api",
+    "issuer_url": "http://localhost:8000/auth",
+    "service_documentation_url": "https://docs.example.com/",
+    "required_scopes": [
+     "read"
+    ],
+    "mcp_path": "/mcp"
+   },
+   "steps": [
+    {
+     "name": "metadata",
+     "method": "GET",
+     "target": "/.well-known/oauth-authorization-server/auth",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "public, max-age=3600",
+       "content-type": "application/json"
+      },
+      "body": "{\"issuer\":\"http://localhost:8000/auth\",\"authorization_endpoint\":\"http://localhost:8000/api/authorize\",\"token_endpoint\":\"http://localhost:8000/api/token\",\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\"],\"token_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"service_documentation\":\"https://docs.example.com/\",\"code_challenge_methods_supported\":[\"S256\"]}"
+     }
+    },
+    {
+     "name": "root metadata",
+     "method": "GET",
+     "target": "/.well-known/oauth-authorization-server",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "public, max-age=3600",
+       "content-type": "application/json"
+      },
+      "body": "{\"issuer\":\"http://localhost:8000/auth\",\"authorization_endpoint\":\"http://localhost:8000/api/authorize\",\"token_endpoint\":\"http://localhost:8000/api/token\",\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\"],\"token_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"service_documentation\":\"https://docs.example.com/\",\"code_challenge_methods_supported\":[\"S256\"]}"
+     }
+    },
+    {
+     "name": "path-aware openid configuration",
+     "method": "GET",
+     "target": "/.well-known/openid-configuration/auth",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "public, max-age=3600",
+       "content-type": "application/json"
+      },
+      "body": "{\"issuer\":\"http://localhost:8000/auth\",\"authorization_endpoint\":\"http://localhost:8000/api/authorize\",\"token_endpoint\":\"http://localhost:8000/api/token\",\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\"],\"token_endpoint_auth_methods_supported\":[\"client_secret_post\",\"client_secret_basic\"],\"service_documentation\":\"https://docs.example.com/\",\"code_challenge_methods_supported\":[\"S256\"]}"
+     }
+    },
+    {
+     "name": "protected resource metadata",
+     "method": "GET",
+     "target": "/.well-known/oauth-protected-resource/api/mcp",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 200,
+      "headers": {
+       "cache-control": "public, max-age=3600",
+       "content-type": "application/json"
+      },
+      "body": "{\"resource\":\"http://localhost:8000/api/mcp\",\"authorization_servers\":[\"http://localhost:8000/auth\"],\"scopes_supported\":[\"read\"],\"bearer_methods_supported\":[\"header\"]}"
+     }
+    },
+    {
+     "name": "register is not served",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"]}",
+     "save": {},
+     "response": {
+      "status": 404,
+      "headers": {
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Not Found"
+     }
+    },
+    {
+     "name": "revoke is not served",
+     "method": "POST",
+     "target": "/revoke",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "client_id=x&token=y",
+     "save": {},
+     "response": {
+      "status": 404,
+      "headers": {
+       "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Not Found"
+     }
+    }
+   ]
+  },
+  {
+   "name": "unregistered-client page",
+   "provider": {
+    "base_url": "http://localhost:8000",
+    "registration": {
+     "valid_scopes": [
+      "read",
+      "write"
+     ],
+     "default_scopes": [
+      "read"
+     ]
+    },
+    "revocation": true,
+    "required_scopes": [
+     "read"
+    ],
+    "mcp_path": "/mcp",
+    "enhanced_authorize": true
+   },
+   "steps": [
+    {
+     "name": "register public client",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback\"], \"token_endpoint_auth_method\": \"none\", \"scope\": \"read write\", \"client_name\": \"Public <client>\"}",
+     "save": {
+      "public_id": "json:client_id",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read write\",\"client_name\":\"Public <client>\",\"redirect_uris\":[\"http://localhost:3000/callback\"],\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{public_id}}\",\"client_id_issued_at\":{{issued_at}}}"
+     }
+    },
+    {
+     "name": "register client with iss",
+     "method": "POST",
+     "target": "/register",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"redirect_uris\": [\"http://localhost:3000/callback?iss=x&iss=y&keep=1\"], \"token_endpoint_auth_method\": \"none\", \"scope\": \"read write\", \"client_name\": \"Public <client>\"}",
+     "save": {
+      "iss_id": "json:client_id",
+      "issued_at": "json:client_id_issued_at"
+     },
+     "response": {
+      "status": 201,
+      "headers": {
+       "content-type": "application/json"
+      },
+      "body": "{\"response_types\":[\"code\"],\"scope\":\"read write\",\"client_name\":\"Public <client>\",\"redirect_uris\":[\"http://localhost:3000/callback?iss=x&iss=y&keep=1\"],\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"application_type\":\"native\",\"client_id\":\"{{iss_id}}\",\"client_id_issued_at\":{{issued_at}}}"
+     }
+    },
+    {
+     "name": "authorize client with iss",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{iss_id}}&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=read",
+     "headers": {},
+     "body": "",
+     "save": {
+      "code_iss": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?iss=http%3A%2F%2Flocalhost%3A8000%2F&keep=1&code={{code_iss}}&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize client with iss error",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{iss_id}}&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=admin",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?iss=http%3A%2F%2Flocalhost%3A8000%2F&keep=1&error=invalid_scope&error_description=Client+was+not+registered+with+scope+admin&state=st-1"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize unknown client without accept",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id=nobody&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json",
+       "link": "<http://localhost:8000/register>; rel=\"http://oauth.net/core/2.1/#registration\""
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"Client ID 'nobody' is not registered with this server. MCP clients should automatically re-register by sending a POST request to the registration_endpoint and retry authorization. If this persists, clear cached authentication tokens and reconnect.\",\"state\":\"st-1\",\"registration_endpoint\":\"http://localhost:8000/register\",\"authorization_server_metadata\":\"http://localhost:8000/.well-known/oauth-authorization-server\"}"
+     }
+    },
+    {
+     "name": "authorize unknown client missing response_type",
+     "method": "GET",
+     "target": "/authorize?client_id=nobody&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"response_type: Field required\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize without client_id",
+     "method": "GET",
+     "target": "/authorize?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {
+      "accept": "text/html"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"client_id: Field required\",\"state\":\"st-1\"}"
+     }
+    },
+    {
+     "name": "authorize unknown client json",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id=nobody&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {
+      "accept": "application/json"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json",
+       "link": "<http://localhost:8000/register>; rel=\"http://oauth.net/core/2.1/#registration\""
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"Client ID 'nobody' is not registered with this server. MCP clients should automatically re-register by sending a POST request to the registration_endpoint and retry authorization. If this persists, clear cached authentication tokens and reconnect.\",\"state\":\"st-1\",\"registration_endpoint\":\"http://localhost:8000/register\",\"authorization_server_metadata\":\"http://localhost:8000/.well-known/oauth-authorization-server\"}"
+     }
+    },
+    {
+     "name": "authorize unknown client html",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id=nobody%3Cb%3E&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {
+      "accept": "text/html,application/xhtml+xml"
+     },
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "content-type": "text/html; charset=utf-8",
+       "link": "<http://localhost:8000/register>; rel=\"http://oauth.net/core/2.1/#registration\""
+      },
+      "body": "\n    <!DOCTYPE html>\n    <html lang=\"en\">\n    <head>\n        <meta charset=\"UTF-8\">\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n        <title>Client Not Registered</title>\n        <style>\n            \n    * {\n        margin: 0;\n        padding: 0;\n        box-sizing: border-box;\n    }\n\n    body {\n        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;\n        margin: 0;\n        padding: 0;\n        min-height: 100vh;\n        display: flex;\n        align-items: center;\n        justify-content: center;\n        background: #f9fafb;\n        color: #0a0a0a;\n    }\n\n    .container {\n        background: #ffffff;\n        border: 1px solid #e5e7eb;\n        padding: 3rem 2.5rem;\n        border-radius: 1rem;\n        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);\n        text-align: center;\n        max-width: 36rem;\n        margin: 1rem;\n        width: 100%;\n    }\n\n    @media (max-width: 640px) {\n        .container {\n            padding: 2rem 1.5rem;\n            margin: 0.5rem;\n        }\n    }\n\n    .logo {\n        width: 64px;\n        height: auto;\n        margin-bottom: 1.5rem;\n        display: block;\n        margin-left: auto;\n        margin-right: auto;\n    }\n\n    h1 {\n        font-size: 1.5rem;\n        font-weight: 600;\n        margin-bottom: 1.5rem;\n        color: #111827;\n    }\n\n            \n    .info-box {\n        background: #f0f9ff;\n        border: 1px solid #bae6fd;\n        border-radius: 0.5rem;\n        padding: 1rem;\n        margin-bottom: 1.5rem;\n        text-align: left;\n        font-size: 0.9375rem;\n        line-height: 1.5;\n        color: #374151;\n    }\n\n    .info-box p {\n        margin-bottom: 0.5rem;\n    }\n\n    .info-box p:last-child {\n        margin-bottom: 0;\n    }\n\n    .info-box.centered {\n        text-align: center;\n    }\n\n    .info-box.error {\n        background: #fef2f2;\n        border-color: #fecaca;\n        color: #991b1b;\n    }\n\n    .info-box strong {\n        color: #0ea5e9;\n        font-weight: 600;\n    }\n\n    .info-box .server-name-link {\n        color: #0ea5e9;\n        text-decoration: underline;\n        font-weight: 600;\n        cursor: pointer;\n        transition: opacity 0.15s;\n    }\n\n    .info-box .server-name-link:hover {\n        opacity: 0.8;\n    }\n\n    /* Monospace info box - gray styling with code font */\n    .info-box-mono {\n        background: #f9fafb;\n        border: 1px solid #e5e7eb;\n        border-radius: 0.5rem;\n        padding: 0.875rem;\n        margin: 1.25rem 0;\n        font-size: 0.875rem;\n        color: #6b7280;\n        font-family: 'SF Mono', 'Monaco', 'Consolas', 'Courier New', monospace;\n        text-align: left;\n    }\n\n    .info-box-mono.centered {\n        text-align: center;\n    }\n\n    .info-box-mono.error {\n        background: #fef2f2;\n        border-color: #fecaca;\n        color: #991b1b;\n    }\n\n    .info-box-mono strong {\n        color: #111827;\n        font-weight: 600;\n    }\n\n    .warning-box {\n        background: #f0f9ff;\n        border: 1px solid #bae6fd;\n        border-radius: 0.5rem;\n        padding: 1rem;\n        margin-bottom: 1.5rem;\n        text-align: center;\n    }\n\n    .warning-box p {\n        margin-bottom: 0.5rem;\n        line-height: 1.5;\n        color: #6b7280;\n        font-size: 0.9375rem;\n    }\n\n    .warning-box p:last-child {\n        margin-bottom: 0;\n    }\n\n    .warning-box strong {\n        color: #0ea5e9;\n        font-weight: 600;\n    }\n\n    .warning-box a {\n        color: #0ea5e9;\n        text-decoration: underline;\n        font-weight: 600;\n    }\n\n    .warning-box a:hover {\n        color: #0284c7;\n        text-decoration: underline;\n    }\n\n    .help-link-container {\n        position: fixed;\n        bottom: 1.5rem;\n        right: 1.5rem;\n        font-size: 0.875rem;\n    }\n\n    .help-link {\n        color: #6b7280;\n        text-decoration: none;\n        cursor: help;\n        position: relative;\n        display: inline-block;\n        border-bottom: 1px dotted #9ca3af;\n    }\n\n    @media (max-width: 640px) {\n        .help-link {\n            background: #ffffff;\n            padding: 0.25rem 0.5rem;\n            border-radius: 0.25rem;\n            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);\n        }\n    }\n\n    .help-link:hover {\n        color: #111827;\n        border-bottom-color: #111827;\n    }\n\n    .help-link:hover .tooltip {\n        opacity: 1;\n        visibility: visible;\n    }\n\n    .tooltip {\n        position: absolute;\n        bottom: 100%;\n        right: 0;\n        left: auto;\n        margin-bottom: 0.5rem;\n        background: #1f2937;\n        color: #ffffff;\n        padding: 0.75rem 1rem;\n        border-radius: 0.5rem;\n        font-size: 0.8125rem;\n        line-height: 1.5;\n        width: 280px;\n        max-width: calc(100vw - 3rem);\n        opacity: 0;\n        visibility: hidden;\n        transition: opacity 0.2s, visibility 0.2s;\n        box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);\n        text-align: left;\n    }\n\n    .tooltip::after {\n        content: '';\n        position: absolute;\n        top: 100%;\n        right: 1rem;\n        border: 6px solid transparent;\n        border-top-color: #1f2937;\n    }\n\n    .tooltip-link {\n        color: #60a5fa;\n        text-decoration: underline;\n    }\n\n    details {\n        margin-bottom: 1.5rem;\n        text-align: left;\n    }\n\n    summary {\n        cursor: pointer;\n        font-size: 0.875rem;\n        color: #6b7280;\n        font-weight: 600;\n        list-style: none;\n        padding: 0.5rem;\n        border-radius: 0.25rem;\n    }\n\n    summary:hover {\n        background: #f9fafb;\n    }\n\n    summary::marker {\n        display: none;\n    }\n\n    summary::before {\n        content: \"▶\";\n        display: inline-block;\n        margin-right: 0.5rem;\n        transition: transform 0.2s;\n        font-size: 0.75rem;\n    }\n\n    details[open] summary::before {\n        transform: rotate(90deg);\n    }\n\n    .detail-box {\n        background: #f9fafb;\n        border: 1px solid #e5e7eb;\n        border-radius: 0.5rem;\n        padding: 1rem;\n        margin-bottom: 1.5rem;\n        text-align: left;\n    }\n\n    .detail-row {\n        display: flex;\n        padding: 0.5rem 0;\n        border-bottom: 1px solid #e5e7eb;\n    }\n\n    .detail-row:last-child {\n        border-bottom: none;\n    }\n\n    .detail-label {\n        font-weight: 600;\n        min-width: 160px;\n        color: #6b7280;\n        font-size: 0.875rem;\n        flex-shrink: 0;\n        padding-right: 1rem;\n    }\n\n    .detail-value {\n        flex: 1;\n        font-family: 'SF Mono', 'Monaco', 'Consolas', 'Courier New', monospace;\n        font-size: 0.75rem;\n        color: #111827;\n        word-break: break-all;\n        overflow-wrap: break-word;\n    }\n\n        /* Error variant for info-box */\n        .info-box.error {\n            background: #fef2f2;\n            border-color: #f87171;\n        }\n        .info-box.error strong {\n            color: #991b1b;\n        }\n        /* Warning variant for info-box (yellow) */\n        .info-box.warning {\n            background: #fffbeb;\n            border-color: #fbbf24;\n        }\n        .info-box.warning strong {\n            color: #92400e;\n        }\n        .info-box code {\n            background: rgba(0, 0, 0, 0.05);\n            padding: 2px 6px;\n            border-radius: 3px;\n            font-family: 'SF Mono', Monaco, 'Cascadia Code', monospace;\n            font-size: 0.9em;\n        }\n        .info-box ul {\n            margin: 10px 0;\n            padding-left: 20px;\n        }\n        .info-box li {\n            margin: 6px 0;\n        }\n        \n        </style>\n        <meta http-equiv=\"Content-Security-Policy\" content=\"default-src &#x27;none&#x27;; style-src &#x27;unsafe-inline&#x27;; img-src https: data:; base-uri &#x27;none&#x27;\" />\n    </head>\n    <body>\n        \n        <div class=\"container\">\n            <img src=\"https://gofastmcp.com/assets/brand/blue-logo.png\" alt=\"FastMCP\" class=\"logo\" />\n            <h1>Client Not Registered</h1>\n            \n        <div class=\"info-box error\">\n            <p>The client ID <code>nobody&lt;b&gt;</code> was not found in the server's client registry.</p>\n        </div>\n    \n            \n        <div class=\"info-box warning\">\n            <p>Your MCP client opened this page to complete OAuth authorization,\n            but the server did not recognize its client ID. To fix this:</p>\n            <ul>\n                <li>Close this browser window</li>\n                <li>Clear authentication tokens in your MCP client (or restart it)</li>\n                <li>Try connecting again - your client should automatically re-register</li>\n            </ul>\n        </div>\n    \n            \n        <details>\n            <summary>Server endpoints</summary>\n            <div class=\"detail-box\">\n        <div class=\"detail-row\">\n            <div class=\"detail-label\">Registration endpoint:</div>\n            <div class=\"detail-value\">http://localhost:8000/register</div>\n        </div>\n        \n\n        <div class=\"detail-row\">\n            <div class=\"detail-label\">Authorization server metadata:</div>\n            <div class=\"detail-value\">http://localhost:8000/.well-known/oauth-authorization-server</div>\n        </div>\n        </div>\n        </details>\n    \n        </div>\n        \n        <div class=\"help-link-container\">\n            <span class=\"help-link\">\n                Why am I seeing this?\n                <span class=\"tooltip\">\n                    OAuth 2.0 requires clients to register before authorization.\n                    This server returned a 400 error because the provided client\n                    ID was not found.\n                    <br><br>\n                    In browser-delegated OAuth flows, your application cannot\n                    detect this error automatically; it's waiting for a\n                    callback that will never arrive. You must manually clear\n                    auth tokens and reconnect.\n                </span>\n            </span>\n        </div>\n    \n    \n    </body>\n    </html>\n    "
+     }
+    },
+    {
+     "name": "authorize unknown client post",
+     "method": "POST",
+     "target": "/authorize",
+     "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+     },
+     "body": "response_type=code&client_id=nobody&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json",
+       "link": "<http://localhost:8000/register>; rel=\"http://oauth.net/core/2.1/#registration\""
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"Client ID 'nobody' is not registered with this server. MCP clients should automatically re-register by sending a POST request to the registration_endpoint and retry authorization. If this persists, clear cached authentication tokens and reconnect.\",\"state\":\"st-1\",\"registration_endpoint\":\"http://localhost:8000/register\",\"authorization_server_metadata\":\"http://localhost:8000/.well-known/oauth-authorization-server\"}"
+     }
+    },
+    {
+     "name": "authorize invalid scope",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=admin",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?error=invalid_scope&error_description=Client+was+not+registered+with+scope+admin&state=st-1&iss=http%3A%2F%2Flocalhost%3A8000%2F"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=read",
+     "headers": {},
+     "body": "",
+     "save": {
+      "code": "location:code"
+     },
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?code={{code}}&state=st-1&iss=http%3A%2F%2Flocalhost%3A8000%2F"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize without response_type",
+     "method": "GET",
+     "target": "/authorize?client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 302,
+      "headers": {
+       "cache-control": "no-store",
+       "location": "http://localhost:3000/callback?error=invalid_request&error_description=response_type%3A+Field+required&state=st-1&iss=http%3A%2F%2Flocalhost%3A8000%2F"
+      },
+      "body": ""
+     }
+    },
+    {
+     "name": "authorize with iss in redirect",
+     "method": "GET",
+     "target": "/authorize?response_type=code&client_id={{public_id}}&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback%3Fiss%3Dx&code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256&state=st-1&scope=read",
+     "headers": {},
+     "body": "",
+     "save": {},
+     "response": {
+      "status": 400,
+      "headers": {
+       "cache-control": "no-store",
+       "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_request\",\"error_description\":\"Redirect URI 'http://localhost:3000/callback?iss=x' not registered for client\",\"state\":\"st-1\"}"
+     }
+    }
+   ]
+  }
+ ]
+}

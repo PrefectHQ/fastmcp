@@ -1,0 +1,449 @@
+package oauth
+
+import (
+	"container/list"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/mail"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/prefectlabs/fastmcp-go/auth/ssrf"
+)
+
+// Limits of the document fetch and cache, Python FastMCP's.
+const (
+	cimdMaxSize        = 5120
+	cimdMaxEntries     = 1000
+	cimdDefaultTTL     = time.Hour
+	cimdDefaultTimeout = 10 * time.Second
+	cimdOverallTimeout = 30 * time.Second
+)
+
+// Limits on fetching, which Python FastMCP does not have. Anyone can name
+// a document URL on a host that answers slowly, so without them the
+// server would hold a connection and a goroutine for each such request,
+// even after the client hangs up.
+const (
+	cimdMaxFetches      = 64
+	cimdMaxHostFetches  = 4
+	cimdMaxFailures     = 1000
+	cimdFailureLifetime = 10 * time.Second
+)
+
+// errCIMDBusy is the error of a fetch that was not started because too
+// many are running.
+var errCIMDBusy = errors.New("oauth: too many client ID metadata documents are being fetched")
+
+// A CIMDFetcher fetches client ID metadata documents and caches them, with
+// the rules of Python FastMCP's CIMDFetcher. Every fetch goes through
+// [ssrf.Fetcher]: https only, no private or loopback addresses, no
+// redirects, and at most 5120 bytes. The cache follows the response's
+// Cache-Control, Expires, ETag, and Last-Modified headers, with an hour
+// for a response that sets no lifetime, and keeps at most 1000 documents,
+// dropping the one stored first.
+//
+// Requests for a URL that is already being fetched wait for that fetch
+// rather than starting another. The fetch runs apart from the request that
+// started it, so a client that hangs up does not fail it for the others.
+// At most 64 fetches run at once, and at most 4 to one host; a request
+// past either limit fails without fetching. A URL whose fetch failed is
+// not fetched again for 10 seconds; the request fails with the same error.
+//
+// The zero value is ready to use. A CIMDFetcher is safe for concurrent use
+// and must not be copied after first use.
+type CIMDFetcher struct {
+	// Timeout bounds each connect, TLS handshake, read, and write of a
+	// fetch. Zero means 10 seconds. The whole fetch is bounded at 30
+	// seconds.
+	Timeout time.Duration
+	// Now returns the current time, which decides whether a cached
+	// document is fresh. Nil means time.Now.
+	Now func() time.Time
+
+	// send performs the HTTP request. Nil means through an ssrf.Fetcher;
+	// tests in this package set it to reach a local server, which the
+	// ssrf package refuses.
+	send func(ctx context.Context, rawURL string, header http.Header, statuses ...int) (*ssrf.Response, error)
+	// maxEntries caps the cache. Zero means cimdMaxEntries.
+	maxEntries int
+	// maxFailures caps the remembered failures. Zero means
+	// cimdMaxFailures.
+	maxFailures int
+
+	mu sync.Mutex
+	// entries maps a URL to its element in order, whose value is a
+	// *cimdCacheEntry; order lists them oldest stored first.
+	entries  map[string]*list.Element
+	order    *list.List
+	inflight map[string]*cimdFetch
+	// running counts the fetches running, and hostRunning those to each
+	// host.
+	running     int
+	hostRunning map[string]int
+	failures    map[string]cimdFailure
+}
+
+// A cimdFailure is a failed fetch, remembered until it may be retried.
+type cimdFailure struct {
+	err   error
+	until time.Time
+}
+
+// A cimdCacheEntry is a cached document and what the response said about
+// caching it.
+type cimdCacheEntry struct {
+	url          string
+	doc          *CIMDDocument
+	etag         string
+	lastModified string
+	policy       cimdCachePolicy
+}
+
+// A cimdCachePolicy is how long a response may be cached, from its
+// headers. Python FastMCP's _CIMDCachePolicy.
+type cimdCachePolicy struct {
+	etag, lastModified string
+	expiresAt          time.Time
+	freshness          time.Duration
+	noStore            bool
+	mustRevalidate     bool
+}
+
+// A cimdFetch is a fetch in progress, which every request for its URL
+// waits for.
+type cimdFetch struct {
+	done chan struct{}
+	doc  *CIMDDocument
+	err  error
+}
+
+func (f *CIMDFetcher) now() time.Time {
+	if f.Now != nil {
+		return f.Now()
+	}
+	return time.Now()
+}
+
+// Fetch returns the document at clientIDURL: from the cache while it is
+// fresh, and otherwise fetched, revalidated with If-None-Match and
+// If-Modified-Since when the cached copy has an ETag or Last-Modified, and
+// checked. A document whose client_id is not clientIDURL, ignoring
+// trailing slashes, is refused. An error wraps [ErrInvalidCIMD] for the
+// document's content, [ssrf.ErrUnsafeURL] for a URL that may not be
+// fetched, or [ssrf.ErrFetch] for a fetch that failed; when ctx ends
+// first, Fetch returns its error and the fetch goes on for later requests.
+func (f *CIMDFetcher) Fetch(ctx context.Context, clientIDURL string) (*CIMDDocument, error) {
+	f.mu.Lock()
+	if f.entries == nil {
+		f.entries, f.order, f.inflight = map[string]*list.Element{}, list.New(), map[string]*cimdFetch{}
+		f.hostRunning, f.failures = map[string]int{}, map[string]cimdFailure{}
+	}
+	now := f.now()
+	if e := f.lookupLocked(clientIDURL); e != nil && !e.policy.mustRevalidate && now.Before(e.policy.expiresAt) {
+		f.mu.Unlock()
+		return e.doc.clone(), nil
+	}
+	if failure, ok := f.failures[clientIDURL]; ok && now.Before(failure.until) {
+		f.mu.Unlock()
+		return nil, failure.err
+	}
+	call, running := f.inflight[clientIDURL]
+	if !running {
+		host := fetchHost(clientIDURL)
+		if f.running >= cimdMaxFetches || f.hostRunning[host] >= cimdMaxHostFetches {
+			f.mu.Unlock()
+			return nil, errCIMDBusy
+		}
+		f.running++
+		f.hostRunning[host]++
+		call = &cimdFetch{done: make(chan struct{})}
+		f.inflight[clientIDURL] = call
+		// The fetch keeps ctx's values but not its cancellation, and has
+		// its own deadline instead.
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cimdOverallTimeout)
+		go func() {
+			defer cancel()
+			call.doc, call.err = f.refresh(fetchCtx, clientIDURL)
+			f.mu.Lock()
+			delete(f.inflight, clientIDURL)
+			f.running--
+			if f.hostRunning[host]--; f.hostRunning[host] == 0 {
+				delete(f.hostRunning, host)
+			}
+			if call.err != nil {
+				f.rememberFailureLocked(clientIDURL, call.err)
+			} else {
+				delete(f.failures, clientIDURL)
+			}
+			f.mu.Unlock()
+			close(call.done)
+		}()
+	}
+	f.mu.Unlock()
+	select {
+	case <-call.done:
+		if call.err != nil {
+			return nil, call.err
+		}
+		return call.doc.clone(), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// fetchHost returns the host a fetch of rawURL connects to, for the limit
+// on fetches to one host.
+func fetchHost(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	return strings.ToLower(u.Hostname())
+}
+
+// rememberFailureLocked remembers that a fetch of rawURL failed, so it is
+// not fetched again for a while. When the table is full of failures that
+// have not expired, it is not remembered.
+func (f *CIMDFetcher) rememberFailureLocked(rawURL string, err error) {
+	now := f.now()
+	limit := f.maxFailures
+	if limit <= 0 {
+		limit = cimdMaxFailures
+	}
+	if len(f.failures) >= limit {
+		for key, failure := range f.failures {
+			if !now.Before(failure.until) {
+				delete(f.failures, key)
+			}
+		}
+	}
+	if len(f.failures) < limit {
+		f.failures[rawURL] = cimdFailure{err: err, until: now.Add(cimdFailureLifetime)}
+	}
+}
+
+func (f *CIMDFetcher) lookupLocked(rawURL string) *cimdCacheEntry {
+	if el, ok := f.entries[rawURL]; ok {
+		entry, _ := el.Value.(*cimdCacheEntry)
+		return entry
+	}
+	return nil
+}
+
+// refresh fetches the document, revalidating the cached copy when it can,
+// and updates the cache. The lock is not held while the request runs.
+func (f *CIMDFetcher) refresh(ctx context.Context, clientIDURL string) (*CIMDDocument, error) {
+	f.mu.Lock()
+	cached := f.lookupLocked(clientIDURL)
+	f.mu.Unlock()
+
+	header := http.Header{}
+	statuses := []int{http.StatusOK}
+	if cached != nil {
+		if cached.etag != "" {
+			header.Set("If-None-Match", cached.etag)
+		}
+		if cached.lastModified != "" {
+			header.Set("If-Modified-Since", cached.lastModified)
+		}
+		if len(header) > 0 {
+			statuses = append(statuses, http.StatusNotModified)
+		}
+	}
+	resp, err := f.sender()(ctx, clientIDURL, header, statuses...)
+	if err != nil {
+		return nil, fmt.Errorf("oauth: cannot fetch the client ID metadata document %s: %w", clientIDURL, err)
+	}
+
+	now := f.now()
+	if resp.StatusCode == http.StatusNotModified {
+		// A 304 is only accepted with a cached copy to revalidate. It may
+		// leave out headers that did not change, so without its own
+		// freshness headers the cached lifetime carries over.
+		policy := cimdCachePolicy{
+			expiresAt:      now.Add(cached.policy.freshness),
+			freshness:      cached.policy.freshness,
+			mustRevalidate: cached.policy.mustRevalidate,
+		}
+		if hasFreshnessHeaders(resp.Header) {
+			policy = parseCachePolicy(resp.Header, now)
+		}
+		f.store(&cimdCacheEntry{
+			url:          clientIDURL,
+			doc:          cached.doc,
+			etag:         cmpOr(policy.etag, cached.etag),
+			lastModified: cmpOr(policy.lastModified, cached.lastModified),
+			policy:       policy,
+		})
+		return cached.doc, nil
+	}
+
+	policy := parseCachePolicy(resp.Header, now)
+	doc, err := ParseCIMDDocument(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimRight(doc.ClientID, "/") != strings.TrimRight(clientIDURL, "/") {
+		return nil, fmt.Errorf("%w: CIMD client_id mismatch: document says %q but was fetched from %q", ErrInvalidCIMD, doc.ClientID, clientIDURL)
+	}
+	if doc.JWKSURI != "" {
+		if err := checkJWKSURI(doc.JWKSURI); err != nil {
+			return nil, fmt.Errorf("%w: CIMD jwks_uri failed SSRF validation: %w", ErrInvalidCIMD, err)
+		}
+	}
+	f.store(&cimdCacheEntry{url: clientIDURL, doc: doc, etag: policy.etag, lastModified: policy.lastModified, policy: policy})
+	return doc, nil
+}
+
+func (f *CIMDFetcher) sender() func(context.Context, string, http.Header, ...int) (*ssrf.Response, error) {
+	if f.send != nil {
+		return f.send
+	}
+	timeout := f.Timeout
+	if timeout <= 0 {
+		timeout = cimdDefaultTimeout
+	}
+	fetcher := &ssrf.Fetcher{MaxSize: cimdMaxSize, Timeout: timeout, OverallTimeout: cimdOverallTimeout, RequirePath: true}
+	return fetcher.FetchResponse
+}
+
+// store caches an entry, or drops the URL's entry when the response said
+// no-store. A URL already cached keeps its place in the eviction order,
+// as a Python dict keeps a key's place when its value is replaced.
+func (f *CIMDFetcher) store(entry *cimdCacheEntry) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	el, exists := f.entries[entry.url]
+	switch {
+	case entry.policy.noStore:
+		if exists {
+			f.order.Remove(el)
+			delete(f.entries, entry.url)
+		}
+	case exists:
+		el.Value = entry
+	default:
+		f.entries[entry.url] = f.order.PushBack(entry)
+	}
+	limit := f.maxEntries
+	if limit <= 0 {
+		limit = cimdMaxEntries
+	}
+	for f.order.Len() > limit {
+		oldest := f.order.Front()
+		evicted, _ := f.order.Remove(oldest).(*cimdCacheEntry)
+		delete(f.entries, evicted.url)
+	}
+}
+
+// checkJWKSURI refuses a jwks_uri that the JWKS fetch would refuse without
+// resolving it: one that is not https, has no host, or names an address
+// literal that ssrf.IsAllowed refuses. The fetch itself checks the
+// addresses a name resolves to, each time it runs.
+func checkJWKSURI(raw string) error {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		return errors.New("invalid URL")
+	case u.Scheme != "https":
+		return errors.New("URL must use HTTPS, got: " + u.Scheme)
+	}
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !ssrf.IsAllowed(ip) {
+		return errors.New("URL names a blocked IP address")
+	}
+	return nil
+}
+
+// hasFreshnessHeaders reports whether a response sets its own lifetime.
+func hasFreshnessHeaders(h http.Header) bool {
+	_, cc := h["Cache-Control"]
+	_, exp := h["Expires"]
+	return cc || exp
+}
+
+// parseCachePolicy reads the caching headers of a response received at
+// now, as Python FastMCP's _parse_cache_policy does: max-age wins over
+// Expires, a response with neither lasts an hour, no-store keeps it out of
+// the cache, and no-cache makes each use revalidate it.
+func parseCachePolicy(h http.Header, now time.Time) cimdCachePolicy {
+	policy := cimdCachePolicy{
+		etag:         strings.Join(h.Values("Etag"), ", "),
+		lastModified: strings.Join(h.Values("Last-Modified"), ", "),
+	}
+	var maxAge *time.Duration
+	maxAgeSeen := false
+	for part := range strings.SplitSeq(strings.Join(h.Values("Cache-Control"), ", "), ",") {
+		directive := strings.ToLower(strings.TrimFunc(part, isPythonSpace))
+		switch {
+		case directive == "no-store":
+			policy.noStore = true
+		case directive == "no-cache":
+			policy.mustRevalidate = true
+		case !maxAgeSeen && strings.HasPrefix(directive, "max-age="):
+			// Only the first max-age counts, even when it does not parse.
+			maxAgeSeen = true
+			if seconds, ok := pythonInt(strings.TrimFunc(directive[len("max-age="):], isPythonSpace)); ok {
+				age := time.Duration(max(0, seconds)) * time.Second
+				maxAge = &age
+			}
+		}
+	}
+	switch {
+	case maxAge != nil:
+		policy.expiresAt = now.Add(*maxAge)
+	case h.Get("Expires") != "":
+		expires, err := parseHTTPDate(strings.Join(h.Values("Expires"), ", "))
+		policy.expiresAt = expires
+		if err != nil {
+			policy.expiresAt = now.Add(cimdDefaultTTL)
+		}
+	default:
+		policy.expiresAt = now.Add(cimdDefaultTTL)
+	}
+	policy.freshness = max(0, policy.expiresAt.Sub(now))
+	return policy
+}
+
+// maxAgeSeconds caps max-age so that the lifetime fits a time.Duration;
+// it is still close to three centuries.
+const maxAgeSeconds = math.MaxInt64 / int64(time.Second)
+
+// pythonInt reads a decimal integer as Python's int() does: an optional
+// sign, then ASCII digits with single underscores between them. A value
+// beyond maxAgeSeconds reads as maxAgeSeconds, or its negative.
+func pythonInt(s string) (int64, bool) {
+	negative := false
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		negative, s = s[0] == '-', s[1:]
+	}
+	if s == "" || s[0] == '_' || s[len(s)-1] == '_' || strings.Contains(s, "__") {
+		return 0, false
+	}
+	var value int64
+	for _, c := range []byte(strings.ReplaceAll(s, "_", "")) {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		value = min(value*10+int64(c-'0'), maxAgeSeconds)
+	}
+	if negative {
+		value = -value
+	}
+	return value, true
+}
+
+// parseHTTPDate reads an Expires date as Python's parsedate_to_datetime
+// does, in the RFC 5322 form or the other forms HTTP allows.
+func parseHTTPDate(s string) (time.Time, error) {
+	if t, err := mail.ParseDate(s); err == nil {
+		return t, nil
+	}
+	return http.ParseTime(s)
+}

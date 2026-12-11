@@ -233,19 +233,28 @@ $(TYPOS):
 CONFORMANCE_VERSION := 0.2.0-alpha.12
 
 .PHONY: conformance
-conformance: ## Run the MCP conformance suite against internal/conformance
+conformance: conformance-authorization ## Run the MCP conformance suite against internal/conformance and oauth
 	go build -o .bin/conformance-server ./internal/conformance/cmd
 	conformance/run.sh .bin/conformance-server @modelcontextprotocol/conformance@$(CONFORMANCE_VERSION) conformance/expected-failures.yml
 
+# The suite's authorization server scenarios,
+# authorization-server-metadata-endpoint and authorization-code-grant, run
+# against an in-memory oauth.Provider. Both must pass.
+.PHONY: conformance-authorization
+conformance-authorization: ## Run the conformance suite's authorization server scenarios against oauth
+	cd oauth && go run ./internal/conformance/cmd @modelcontextprotocol/conformance@$(CONFORMANCE_VERSION)
+
 # The interop tests start Python FastMCP with `uv run --script`, which
-# installs the versions pinned in interop/testdata/skills_python.py and
-# interop/testdata/store_python.py. They need uv and network access, and
+# installs the versions pinned in interop/testdata/skills_python.py,
+# interop/testdata/store_python.py, and oauth/testdata/vectors.py. They
+# need uv and network access, and
 # the store/redis ones a Redis server, so they are behind the interop build
 # tag and `check` does not run them; CI runs them as their own job.
 .PHONY: interop
 interop: ## Run the interop tests against Python FastMCP (needs uv and Redis or docker)
 	go test -tags interop -race -count=1 ./interop/...
 	cd store/redis && go test -tags interop -race -count=1 -run Python ./...
+	cd oauth && go test -tags interop -race -count=1 -run Python ./...
 
 .PHONY: clean
 clean: ## Remove build and coverage output
