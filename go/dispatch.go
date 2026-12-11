@@ -39,6 +39,9 @@ type dispatchWrapper func(next mcp.MethodHandler) mcp.MethodHandler
 // whatever AddReceivingMiddleware added last first, so the server keeps
 // its own ordered chain here instead of adding each layer to the SDK.
 //
+// The tools/list answer the client gets carries the fields that the
+// server's ToolAdvertiser extensions add; see advertiseTools.
+//
 // What the chain returns goes through atBoundary, which turns a panic
 // into an error and an error into what Python FastMCP sends for it, with
 // or without middleware.
@@ -57,7 +60,7 @@ func (s *Server) dispatch(next mcp.MethodHandler) mcp.MethodHandler {
 	}
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		req = s.restoreScreenedName(ctx, req)
-		ctx = withSentCall(ctx, req)
+		ctx = withSentCall(ctx, s, req)
 		ctx = withRequest(ctx, &request{server: s, src: newLiveSource(method, req), rules: newCallerRulesCache()})
 		paged, req, cursor := pagerOf(req)
 		return s.atBoundary(method, req, func() (mcp.Result, error) {
@@ -71,7 +74,11 @@ func (s *Server) dispatch(next mcp.MethodHandler) mcp.MethodHandler {
 				if err != nil || paged == nil {
 					return res, err
 				}
-				return paged.page(res, cursor, s.pageSize())
+				res, err = paged.page(res, cursor, s.pageSize())
+				if err != nil {
+					return nil, err
+				}
+				return s.advertiseTools(ctx, req, route, res), nil
 			})
 		})
 	}
@@ -125,16 +132,16 @@ func (s *Server) callTool(next mcp.MethodHandler) ToolCallHandler {
 	call := func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error) {
 		markRouted(ctx)
 		ctx = withToolLookups(ctx)
-		if s.hidden(ctx, "tool", req.Params.Name) {
+		twin, twinTool, refused := s.screenTool(ctx, req.Session, req.Extra, req.Params.Name)
+		switch {
+		case refused:
 			return nil, unknownComponent("tool", req.Params.Name)
-		}
-		if s.filtersComponents(ctx) {
-			if reached := s.reachedTool(ctx, req.Session, req.Extra, req.Params.Name); disabledItem(ctx, s, reached) {
-				if res, twin, err := s.callTwin(ctx, req, reached); twin {
-					return res, err
-				}
-				return nil, unknownComponent("tool", req.Params.Name)
+		case twin != nil:
+			if err := s.checkProviderCall(ctx, req, twinTool); err != nil {
+				return nil, err
 			}
+			res, _, err := twin.CallTool(ctx, req)
+			return res, err
 		}
 		if err := s.checkOwnHeaders(ctx, req); err != nil {
 			return nil, err

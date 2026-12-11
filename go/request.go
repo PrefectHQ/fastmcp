@@ -163,6 +163,9 @@ func (r *request) askFor(requests mcp.InputRequestMap) (mcp.InputRequestMap, str
 	r.mu.Lock()
 	values := maps.Clone(r.values)
 	r.mu.Unlock()
+	if d, ok := r.src.(detachedSource); ok && d.sink.StateTTL > 0 {
+		return requests, r.server.sealFor(r.call, answers, values, d.sink.StateTTL), nil
+	}
 	return requests, r.server.seal(r.call, answers, values), nil
 }
 

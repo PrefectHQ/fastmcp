@@ -324,3 +324,9 @@ func (s *Server) getenv(key string) string { return s.cfg.env(key) }
 func (s *Server) randomStateKey() bool { return s.randomKey }
 
 func (s *Server) logger() *slog.Logger { return s.cfg.logger }
+
+// Logger returns the logger the server writes its own messages to, which
+// [WithLogger] sets, so that an extension that runs work after its
+// request has ended, such as a background task, logs where the server
+// logs. [Logger], the package function, sends records to the client.
+func (s *Server) Logger() *slog.Logger { return s.logger() }

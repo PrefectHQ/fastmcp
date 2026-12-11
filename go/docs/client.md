@@ -357,7 +357,8 @@ the call itself failed: the connection broke, or no tool has that name.
 ### Background tasks
 
 A server with the `io.modelcontextprotocol/tasks` extension, such as a
-Python FastMCP server with `fastmcp-tasks`, can run a tool call as a
+Python FastMCP server with `fastmcp-tasks` or a Go server with the
+[tasks package](tasks.md), can run a tool call as a
 background task: it answers the call with a task, and the client asks for
 the task's state with `tasks/get` until it ends. `c.CallTool` follows a
 task to its result, as Python FastMCP's `call_tool` does, so a caller sees

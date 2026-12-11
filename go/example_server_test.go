@@ -124,6 +124,21 @@ func ExampleWithLogger() {
 	// Output: level=WARN msg="fastmcp: replacing a component registered under the same key" kind=tool key=book_room
 }
 
+func ExampleServer_Logger() {
+	dropTime := func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{ReplaceAttr: dropTime}))
+	s := fastmcp.New("bookings", fastmcp.WithLogger(logger))
+
+	// An extension's background work logs where the server logs.
+	s.Logger().Info("task finished", "task", "t1")
+	// Output: level=INFO msg="task finished" task=t1
+}
+
 func ExampleWithEnv() {
 	env := map[string]string{"FASTMCP_TRANSPORT": "sse"}
 	s := fastmcp.New("bookings", fastmcp.WithEnv(func(key string) string { return env[key] }))

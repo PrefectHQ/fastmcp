@@ -5,7 +5,7 @@ description: Add protocol extensions with their own methods and lifespan, serve 
 
 Most servers need only [tools](tools.md), [resources](resources.md), and
 [prompts](prompts.md). This page is for code that extends the server
-itself: a protocol extension such as background tasks, a source of
+itself: a protocol extension such as [background tasks](tasks.md), a source of
 components that the server does not register one by one, another server
 mounted on this one, or work that runs after the request that started it
 has ended.
@@ -368,6 +368,48 @@ extension, as `AddSkill` does. `Mount` panics when the mounted server is
 the parent, or already serves the parent's components through its own
 mounts, because a request would loop.
 
+`fastmcp.Mounted(ctx)` reports whether a request is one that a parent
+passed on to the mounted server, in the mounted server's middleware,
+interceptors, and handlers. The client's request reached the parent, so
+an extension uses it to tell the client's own call from one a parent
+passed on, as the [tasks extension](tasks.md#mounted-servers) does.
+
+`s.MountedTool(ctx, name)` returns the server mounted on `s` that serves
+the tool, and that server's name for it, or false for a tool `s` or one
+of its own providers serves. `s.Extension(id)` returns the extension
+registered on `s` under an identifier, so that an extension can ask a
+mounted server's extension about a tool, as the tasks extension asks for
+a mounted server's mode.
+
+An extension that implements `fastmcp.ToolAdvertiser` adds fields to the
+tools a client lists, after every middleware layer, which go-sdk's
+`mcp.Tool` has no field for. The fields follow the tool's own in its
+JSON. A field the tool already has, such as `name`, is left as it is, as
+is a field an extension registered earlier added; an `AdvertiseTool` that
+panics adds nothing. Each is logged.
+
+`fastmcp.ToolProvider(ctx, name)` returns the provider that serves the
+tool a tools/call for name runs, and the provider's own name for the
+tool, through namespaces, renames, and mounted servers. It returns false
+for a tool the server registered itself, for a name nobody serves, and
+outside a request. An extension uses it to ask the provider about the
+tool through an interface of the extension's own, as the tasks extension
+asks a [`tasks.Forbidder`](tasks.md#providers-that-forbid-tasks). It
+finds the tool the call reaches as the routing does: a tool the caller
+may not see has no provider, and a mounted server's tool that stands in
+for a disabled one is the one it follows.
+
+A provider that wraps another, such as one that logs or caches the calls
+it passes on, implements `fastmcp.ToolOwner` so that `ToolProvider`
+looks through it to the provider it wraps. Without it, a wrapper around
+a `fastmcp.ProxyProvider` lets the proxied tools run as tasks.
+
+`fastmcp.CheckToolCallHeaders(ctx)` checks the Mcp-Param-* headers of the
+tools/call in ctx against the tool the call reaches, as the server does
+before the tool runs. An extension that answers a call in place of the
+tool checks first, as the tasks extension does before it creates a task,
+so a call the server refuses with HTTP 400 leaves nothing behind.
+
 ## Changing what the server serves
 
 Components can be added and removed while the server is serving.
@@ -424,7 +466,9 @@ needs a copy. `fastmcp.Snapshot` takes one: the request's ID and method,
 its `_meta`, its HTTP headers, the client's capabilities, and the access
 token it was authenticated with, in a `RequestSnapshot` that marshals to
 JSON. `fastmcp.Detach` serves a handler from a snapshot, and
-sends what the handler logs and reports to a `RequestSink`:
+sends what the handler logs and reports to a `RequestSink`. The detached
+handler finds tools as they are when it runs, not as the request found
+them:
 
 ```go
 // A task runner keeps a snapshot of the request that started the
@@ -438,7 +482,10 @@ fastmcp.Progress(ctx, 1, 2, "halfway")
 ```
 
 A tool that an interceptor runs through `next` with this context reads the
-snapshot too, and `Elicit` checks the snapshot's capabilities. The
+snapshot too, and `Elicit` checks the snapshot's capabilities. The request
+state that `Elicit` and `NeedInput` seal in a detached context lasts for
+the sink's `StateTTL`, or the server's `WithStateTTL` when it is zero, so
+a background task can wait for answers as long as it keeps the task. The
 snapshot's headers and access token are credentials, so store it as
 carefully as the request's own credentials. Printing a snapshot is safe:
 `fmt` with any verb, `String`, and a `slog` attribute replace the

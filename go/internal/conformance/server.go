@@ -35,7 +35,7 @@ var (
 // New returns the conformance server.
 func New(opts ...fastmcp.ServerOption) *fastmcp.Server {
 	opts = append([]fastmcp.ServerOption{
-		fastmcp.WithCache(time.Minute, "public"),
+		fastmcp.WithCache(time.Minute, "public"), tasksExtension(),
 	}, opts...)
 	s := fastmcp.New("mcp-conformance-test-server", opts...)
 	addContentTools(s)
@@ -47,6 +47,7 @@ func New(opts ...fastmcp.ServerOption) *fastmcp.Server {
 	addResources(s)
 	addPrompts(s)
 	addSkills(s)
+	addTaskTools(s)
 	return s
 }
 

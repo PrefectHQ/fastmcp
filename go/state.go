@@ -54,9 +54,15 @@ type envelope struct {
 }
 
 // seal returns the requestState for the next round of the call b.
+// It stays valid for the server's WithStateTTL.
 func (s *Server) seal(b binding, answers mcp.InputResponseMap, values map[string]json.RawMessage) string {
+	return s.sealFor(b, answers, values, s.cfg.stateTTL)
+}
+
+// sealFor is seal with a requestState that stays valid for ttl.
+func (s *Server) sealFor(b binding, answers mcp.InputResponseMap, values map[string]json.RawMessage, ttl time.Duration) string {
 	env := envelope{
-		Expires:   time.Now().Add(s.cfg.stateTTL).UnixMilli(),
+		Expires:   time.Now().Add(ttl).UnixMilli(),
 		Method:    b.Method,
 		Target:    b.Name,
 		Args:      argsDigest(b.Args),

@@ -3,6 +3,7 @@ package fastmcp_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -164,6 +165,27 @@ func TestNewPanicsOnShortStateKey(t *testing.T) {
 
 			if got != tc.want {
 				t.Fatalf("got %v", got)
+			}
+		})
+	}
+}
+
+func TestServerLoggerIsTheOneWithLoggerSets(t *testing.T) {
+	t.Parallel()
+	set := slog.New(slog.DiscardHandler)
+	cases := map[string]struct {
+		opts []fastmcp.ServerOption
+		want *slog.Logger
+	}{
+		"set":     {[]fastmcp.ServerOption{fastmcp.WithLogger(set)}, set},
+		"default": {nil, slog.Default()},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := fastmcp.New("logs", tc.opts...).Logger(); got != tc.want {
+				t.Fatalf("got %p, want %p", got, tc.want)
 			}
 		})
 	}

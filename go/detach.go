@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -44,6 +45,12 @@ type RequestSink struct {
 	Log slog.Handler
 	// Progress receives each [Progress] call. Nil drops them.
 	Progress func(ctx context.Context, progress, total float64, message string)
+	// StateTTL is how long the request state stays valid when a detached
+	// handler asks for input with [Elicit] or [NeedInput]. Zero uses the
+	// server's [WithStateTTL]. A background task sets it to the task's own
+	// time to live, so answers that arrive while the task waits for them
+	// still work.
+	StateTTL time.Duration
 }
 
 // Snapshot returns a copy of the request that ctx serves, and false
@@ -71,8 +78,10 @@ func Snapshot(ctx context.Context) (RequestSnapshot, bool) {
 // snap's capabilities. A tool that an [Extension]'s interceptor runs with
 // this context sees the same.
 //
-// The context keeps ctx's values, deadline, and cancellation. To outlive
-// the request, derive ctx from [context.WithoutCancel]. A snapshot with no
+// The context keeps ctx's values, deadline, and cancellation, except the
+// tool lists the request read for its lookups, so a handler that runs
+// later finds tools as they are then. To outlive the request, derive ctx
+// from [context.WithoutCancel]. A snapshot with no
 // AccessToken leaves the context's own token, if it has one.
 func Detach(ctx context.Context, snap RequestSnapshot, sink RequestSink) context.Context {
 	if snap.AccessToken != nil {
@@ -84,6 +93,9 @@ func Detach(ctx context.Context, snap RequestSnapshot, sink RequestSink) context
 	if live, ok := requestFrom(ctx); ok {
 		server = live.server
 	}
+	// The lists that the request read are the request's: a detached
+	// handler may run long after it, so it reads them again.
+	ctx = context.WithValue(ctx, toolLookupsKey{}, nil)
 	return withRequest(ctx, &request{server: server, src: detachedSource{snap: snap, sink: sink}})
 }
 

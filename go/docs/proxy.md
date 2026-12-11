@@ -286,9 +286,11 @@ same files, sizes, and digests is the skill it already read.
 ## Background tasks
 
 A proxy's tools do not run as background tasks, as in Python FastMCP,
-where every proxied tool's task mode is forbidden. A call that an
-extension runs in a detached request, as the tasks extension runs a
-task, fails with a tool error that says so.
+where every proxied tool's task mode is forbidden. `ProxyProvider`
+implements `ForbidsTasks`, so the [tasks extension](tasks.md#providers-that-forbid-tasks)
+runs a call of a proxied tool at once, whatever mode `tasks.Tool` gives
+it, and does not list the tool as a task. A call that another extension
+runs in a detached request fails with a tool error that says so.
 
 ## Limits
 

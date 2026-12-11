@@ -32,6 +32,7 @@ var pages = []string{
 	"extending.md",
 	"proxy.md",
 	"events.md",
+	"tasks.md",
 	"storage.md",
 	"client.md",
 	"testing.md",

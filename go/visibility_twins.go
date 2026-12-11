@@ -52,20 +52,27 @@ func (s *Server) reachedTool(ctx context.Context, session *mcp.ServerSession, ex
 	return &mcp.Tool{Name: name}
 }
 
-// callTwin calls the twin of the disabled tool that req reaches, and
-// reports whether there was one.
-func (s *Server) callTwin(ctx context.Context, req *mcp.CallToolRequest, disabled *mcp.Tool) (mcp.Result, bool, error) {
-	p, tool, found := shownTwin(ctx, s, viewOf(disabled), func(i int, p Provider) (*mcp.Tool, bool) {
-		return s.providerTool(ctx, i, p, req.Params.Name)
+// screenTool applies the visibility that the routing applies to a
+// tools/call of name before it looks for the tool: refused reports a tool
+// the caller may not see, which the routing answers as unknown, and twin
+// is the mounted server that serves the tool standing in for a disabled
+// one, with that tool. [Server.callTool] routes by it, and the walk of
+// [ToolProvider] follows it, so the two agree on the tool a call reaches.
+func (s *Server) screenTool(ctx context.Context, session *mcp.ServerSession, extra *mcp.RequestExtra, name string) (twin Provider, twinTool *mcp.Tool, refused bool) {
+	if s.hidden(ctx, "tool", name) {
+		return nil, nil, true
+	}
+	if !s.filtersComponents(ctx) {
+		return nil, nil, false
+	}
+	reached := s.reachedTool(ctx, session, extra, name)
+	if !disabledItem(ctx, s, reached) {
+		return nil, nil, false
+	}
+	twin, twinTool, found := shownTwin(ctx, s, viewOf(reached), func(i int, p Provider) (*mcp.Tool, bool) {
+		return s.providerTool(ctx, i, p, name)
 	})
-	if !found {
-		return nil, false, nil
-	}
-	if err := s.checkProviderCall(ctx, req, tool); err != nil {
-		return nil, true, err
-	}
-	res, _, err := p.CallTool(ctx, req)
-	return res, true, err
+	return twin, twinTool, !found
 }
 
 // reachedPrompt returns the prompt that a prompts/get of name reaches,

@@ -146,7 +146,7 @@ func (s *Server) serveChain(ctx context.Context, method string, req mcp.Request,
 	s.mu.Lock()
 	chain := slices.Clone(s.middleware)
 	s.mu.Unlock()
-	ctx = context.WithValue(ctx, chainKey{}, &chainState{server: s, terminal: terminal, req: req})
+	ctx = withChain(ctx, s, terminal, req)
 	if err := s.preloadCallerRules(ctx, method); err != nil {
 		return nil, err
 	}
@@ -155,6 +155,12 @@ func (s *Server) serveChain(ctx context.Context, method string, req mcp.Request,
 		h = wrap(h)
 	}
 	return h(ctx, method, req)
+}
+
+// withChain records in ctx that the request req is in s's middleware
+// chain, which ends in terminal.
+func withChain(ctx context.Context, s *Server, terminal mcp.MethodHandler, req mcp.Request) context.Context {
+	return context.WithValue(ctx, chainKey{}, &chainState{server: s, terminal: terminal, req: req})
 }
 
 // layer returns the chain layer that runs m's hooks around next.

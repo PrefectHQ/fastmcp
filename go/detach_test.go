@@ -3,11 +3,14 @@ package fastmcp_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -130,6 +133,52 @@ func TestADetachedToolRunsInLegsFromASnapshot(t *testing.T) {
 	}
 	if got := rec.String(); !strings.Contains(got, "msg=asking") || !strings.Contains(got, "half") {
 		t.Fatalf("sink got %q", got)
+	}
+}
+
+func TestASinksStateTTLSetsHowLongItsRequestStateLasts(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		ttl  time.Duration
+		want string
+	}{
+		"the sink's":    {time.Hour, "Ada  "},
+		"the server's":  {0, "Invalid or expired requestState"},
+		"shorter still": {time.Minute, "Invalid or expired requestState"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			call := capturedAsk(t)
+			snap := fastmcp.RequestSnapshot{ClientCapabilities: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}}
+			synctest.Test(t, func(t *testing.T) {
+				ctx := fastmcp.Detach(context.WithoutCancel(t.Context()), snap, fastmcp.RequestSink{StateTTL: tc.ttl})
+				first, err := call.next(ctx, call.req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				asked, _ := first.(*mcp.CallToolResult)
+				retry := *call.req
+				params := *call.req.Params
+				params.InputResponses = mcp.InputResponseMap{"q": &mcp.ElicitResult{Action: "accept", Content: map[string]any{"name": "Ada"}}}
+				params.RequestState = asked.RequestState
+				retry.Params = &params
+
+				// The server's WithStateTTL is 10 minutes.
+				time.Sleep(30 * time.Minute)
+				second, err := call.next(ctx, &retry)
+
+				got := fmt.Sprint(err)
+				if err == nil {
+					done, _ := second.(*mcp.CallToolResult)
+					text, _ := done.Content[0].(*mcp.TextContent)
+					got = text.Text
+				}
+				if !strings.Contains(got, tc.want) {
+					t.Fatalf("got %q, want %q", got, tc.want)
+				}
+			})
+		})
 	}
 }
 

@@ -11,10 +11,11 @@
 #
 # The suite also runs scenarios that 2026-07-28 does not score (the tasks
 # extension and json-schema-2020-12). Their results are reported but cannot
-# fail the run, so they are not listed. The skills scenarios and
+# fail this run, so they are not listed. The skills scenarios and
 # http-custom-header-server-validation are not part of the 2026-07-28
 # requirements either, but conformance/run.sh names each of them, so they
-# are scored and can appear here.
+# are scored and can appear here. run.sh names each tasks-* scenario too,
+# and scores it against conformance/tasks-expected-failures.yml.
 #
 # An entry is a scenario, or a scenario and one of its checks as
 # scenario:check.
