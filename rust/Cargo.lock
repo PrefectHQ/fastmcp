@@ -881,6 +881,7 @@ dependencies = [
  "tower",
  "tower-service",
  "tracing",
+ "url",
  "yaml_serde",
 ]
 

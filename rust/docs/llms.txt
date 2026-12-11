@@ -12,7 +12,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Prompts](prompts.md): Offer reusable message templates that users pick and fill in.
 - [Skills](skills.md): Ship Agent Skills with a server, so clients can read the instructions for a task alongside the tools that do it.
 - [Context](context.md): Log to the client, report progress, read the request's ID, share values within a request, and notice when the client cancels.
-- [Elicitation](elicitation.md): Ask the user for input in the middle of a tool call, and keep values between rounds.
+- [Elicitation](elicitation.md): Ask the user for input in the middle of a tool call, resource read, or prompt, and keep values between rounds.
 - [Apps](apps.md): Link a tool to an HTML page that an MCP Apps host shows alongside the tool's result.
 - [Storage](storage.md): Keep server state in a key-value store, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP writes.
 - [Middleware](middleware.md): Run code around every request a server answers, to log it, check it, change its arguments or result, retry it, or turn its errors into others.

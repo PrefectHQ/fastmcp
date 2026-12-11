@@ -30,6 +30,10 @@ pub(crate) enum Kind {
     Unexpected(Box<dyn std::error::Error + Send + Sync>),
     Protocol(ProtocolError),
     InputRequired(InputRequired),
+    /// The client's answer to a request for input is not one the request
+    /// allows.  A tool reports it as a tool error; a prompt or resource,
+    /// which has no error result, as invalid params.
+    InvalidAnswer(String),
 }
 
 impl ToolError {
@@ -45,6 +49,13 @@ impl ToolError {
     pub fn protocol(error: ProtocolError) -> Self {
         Self {
             kind: Kind::Protocol(error),
+        }
+    }
+
+    /// The client's answer to a request for input does not fit the request.
+    pub(crate) fn invalid_answer(message: impl Into<String>) -> Self {
+        Self {
+            kind: Kind::InvalidAnswer(message.into()),
         }
     }
 
@@ -90,7 +101,7 @@ impl<E: std::error::Error + Send + Sync + 'static> From<E> for ToolError {
 impl fmt::Display for ToolError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
-            Kind::Explicit(message) => f.write_str(message),
+            Kind::Explicit(message) | Kind::InvalidAnswer(message) => f.write_str(message),
             Kind::Unexpected(error) => error.fmt(f),
             Kind::Protocol(error) => error.fmt(f),
             Kind::InputRequired(_) => f.write_str("the tool is waiting on input from the client"),
@@ -117,7 +128,9 @@ pub(crate) fn complete(
 ) -> Result<Result<protocol::CallToolResponse, RequestError>, InputRequired> {
     match outcome.map_err(|error| error.kind) {
         Ok(result) => Ok(Ok(result.into_protocol().into())),
-        Err(Kind::Explicit(message)) => Ok(Err(RequestError::new(message))),
+        Err(Kind::Explicit(message) | Kind::InvalidAnswer(message)) => {
+            Ok(Err(RequestError::new(message)))
+        }
         Err(Kind::Unexpected(error)) => Ok(Err(RequestError::unexpected(error))),
         Err(Kind::Protocol(error)) => Ok(Err(error.into())),
         Err(Kind::InputRequired(request)) => Err(request),
@@ -143,6 +156,7 @@ mod tests {
     #[rstest]
     #[case::ok(Ok(ToolResult::default()), Ok(CallToolResult::success(vec![]).into()))]
     #[case::explicit(Err(ToolError::new("nope")), Ok(error_result("nope")))]
+    #[case::invalid_answer(Err(ToolError::invalid_answer("bad")), Ok(error_result("bad")))]
     #[case::unexpected(
         Err(ToolError::from(std::fmt::Error)),
         Ok(error_result("the tool failed with an unexpected error"))

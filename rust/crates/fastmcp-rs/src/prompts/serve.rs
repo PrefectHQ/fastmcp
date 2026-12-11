@@ -62,7 +62,6 @@ impl Operation for GetPrompt {
     async fn answer(self, ctx: Context) -> Result<GetPromptResponse, RequestError> {
         let prompt = ctx.server().read().prompts.get(&self.0.name);
         let prompt = prompt.ok_or_else(|| super::registry::unknown(&self.0.name))?;
-        let result = prompt.get(self.0.arguments, ctx).await?;
-        Ok(GetPromptResponse::Complete(result))
+        prompt.get(self.0.arguments, ctx).await
     }
 }

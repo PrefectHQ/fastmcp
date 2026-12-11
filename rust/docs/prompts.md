@@ -143,8 +143,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 A prompt function can also take `ctx: Context` or `ctx: &Context` and
 `State<T>` parameters, which fastmcp fills in and clients do not list, as
-for a tool ([Tools](tools.md#context-and-state)). Elicitation is for tools
-only.
+for a tool ([Tools](tools.md#context-and-state)). A prompt can ask the user
+for input with `ctx.elicit`; see
+[Elicitation](elicitation.md#asking-from-a-prompt-or-a-resource).
 
 ## Return values
 

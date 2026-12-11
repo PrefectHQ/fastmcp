@@ -29,6 +29,7 @@ pub use self::{
 };
 use crate::{
     Context, FastMCP, ProtocolError, ServerHandle,
+    elicitation::{begin_round, end_round},
     middleware::{RequestError, Subject},
     protocol::{self, JsonObject},
     server::{changes::Changed, state::StateRequirement},
@@ -261,17 +262,26 @@ impl Resource {
         self.state.clone()
     }
 
-    /// Reads `uri`, which this resource serves with `params`.  A failure
-    /// keeps its cause, for the middleware to see.
+    /// Reads `uri`, which this resource serves with `params`: its contents,
+    /// or the requests for input that its handler asked for and the sealed
+    /// state.  A failure keeps its cause, for the middleware to see.
     pub(crate) async fn read(
         &self,
         uri: &str,
         params: Params,
         ctx: Context,
-    ) -> Result<protocol::ReadResourceResult, RequestError> {
-        let outcome = (self.handler)(ctx, params).await;
-        let contents = outcome?;
-        Ok(contents.into_protocol(uri, self.mime_type.as_deref()))
+    ) -> Result<protocol::ReadResourceResponse, RequestError> {
+        begin_round(&ctx)?;
+        let outcome = (self.handler)(ctx.clone(), params).await;
+        match outcome {
+            Ok(contents) => Ok(contents
+                .into_protocol(uri, self.mime_type.as_deref())
+                .into()),
+            Err(error) => match error.into_outcome() {
+                Ok(error) => Err(error),
+                Err(request) => Ok(end_round(&ctx, request)?.into()),
+            },
+        }
     }
 }
 
@@ -368,6 +378,21 @@ mod tests {
                 Some("replacing a resource registered earlier".to_owned())
             )
         );
+        client.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_handler_error_is_the_reads_error() {
+        let failing = Resource::new("a://b", |_: Context, _: Params| async {
+            Err::<String, _>(crate::resources::ResourceError::new("no"))
+        })
+        .unwrap();
+        let mcp = FastMCP::new("s").resource(failing);
+        let client = Client::connect(&mcp).await.unwrap();
+
+        let error = client.read_resource("a://b").await.unwrap_err();
+
+        assert_eq!(error.to_string(), "no (-32603)");
         client.close().await.unwrap();
     }
 }

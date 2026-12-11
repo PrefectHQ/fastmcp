@@ -77,7 +77,7 @@ async fn an_input_required_round_is_not_masked() {
 }
 
 #[tokio::test]
-async fn an_answer_that_does_not_match_the_form_is_a_tool_error() {
+async fn an_answer_that_breaks_the_form_is_a_tool_error() {
     let mcp = FastMCP::new("s").tool(delete());
     let builder = answering(
         ElicitationAction::Accept,
@@ -87,9 +87,38 @@ async fn an_answer_that_does_not_match_the_form_is_a_tool_error() {
     let error = call(mcp, builder).await.unwrap_err();
 
     assert!(
+        error.to_string().starts_with(
+            "the client's answer breaks the form: the field `confirmed` is not a boolean"
+        ),
+        "{error}"
+    );
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Strict {
+    #[expect(dead_code, reason = "only deserialized")]
+    confirmed: bool,
+}
+
+#[tokio::test]
+async fn an_answer_the_type_refuses_is_a_tool_error() {
+    let strict = Tool::new("delete", |ctx: Context, _: Empty| async move {
+        ctx.elicit::<Strict>("confirm", "Delete?")?;
+        Ok::<_, ToolError>("asked")
+    });
+    let mcp = FastMCP::new("s").tool(strict);
+    let builder = answering(
+        ElicitationAction::Accept,
+        Some(json!({ "confirmed": true, "extra": 1 })),
+    );
+
+    let error = call(mcp, builder).await.unwrap_err();
+
+    assert!(
         error
             .to_string()
-            .starts_with("the client's answer does not match the form: "),
+            .starts_with("the client's answer does not match the form: unknown field `extra`"),
         "{error}"
     );
 }

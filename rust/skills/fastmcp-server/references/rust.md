@@ -215,10 +215,22 @@ Ask the user for input with `ctx.elicit::<T>(key, message)?`. The first call
 ends the round with an input-required result; the client answers and calls
 the tool again, and the handler runs from the top, so code before `elicit`
 runs once per round. `T` is a struct whose fields are strings, numbers,
-booleans, or enums of strings, and an enum needs no `#[schemars(inline)]`;
-a type with any other field fails the call with an error that names the
-type and the field. `ctx.set_request_state(&value)` carries values to the
-next round, signed but not encrypted. Elicitation works in tools only. A
+booleans, enums of strings, or `Vec`s of enums of strings (a multi-select),
+and an enum needs no `#[schemars(inline)]`; a type with any other field,
+a `format` other than `email`, `uri`, `date`, or `date-time`, or a minimum
+above a maximum fails the call with an error that names the type and the
+field. `#[schemars(title = "..")]` on each enum variant makes a titled
+choice, and `length`, `range`, and `email` set limits and formats. The
+server checks the answer against the form before the handler sees it.
+`ctx.elicit_value::<V>` asks for one value, `ctx.elicit_choice` and
+`ctx.elicit_choices` take a `Choice` list built at run time, and
+`ctx.elicit_url(key, message, url)` sends the user to a web page. Tools,
+resources, and prompts can all ask. For a sampling or roots request, return
+`ToolError::input_required(InputRequired::new(..))` and read the answer on
+the next round with `ctx.input_response::<R>(key)`.
+`ctx.set_request_state(&value)` carries values to the
+next round, signed but not encrypted, and bound to the call and to the
+access token's caller. A
 client that did not declare the elicitation capability, or that declared only
 `url` mode when the form needs `form` (an empty `elicitation` object means
 form mode), gets JSON-RPC error `-32021` with the missing capability in

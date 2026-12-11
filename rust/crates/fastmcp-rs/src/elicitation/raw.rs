@@ -31,6 +31,7 @@ type Body = Arc<dyn Fn(Context) -> BoxFuture<'static, String> + Send + Sync>;
 /// text.
 #[derive(Clone)]
 pub(crate) struct Raw {
+    method: &'static str,
     body: Body,
 }
 
@@ -40,7 +41,17 @@ impl Raw {
         F: Fn(Context) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = String> + Send + 'static,
     {
+        Self::on("resources/read", body)
+    }
+
+    /// Like [`Raw::new`], for a context whose request is for `method`.
+    pub(crate) fn on<F, Fut>(method: &'static str, body: F) -> Self
+    where
+        F: Fn(Context) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = String> + Send + 'static,
+    {
         Self {
+            method,
             body: Arc::new(move |ctx| body(ctx).boxed()),
         }
     }
@@ -62,7 +73,7 @@ impl ServerHandler for Raw {
     ) -> Result<CallToolResponse, ErrorData> {
         let bare = RequestContext::new(context.id.clone(), context.peer.clone());
         let frozen = FastMCP::new("raw").freeze(false).unwrap();
-        let incoming = Incoming::method("resources/read").on("raw://resource", None);
+        let incoming = Incoming::method(self.method).on("raw://resource", None);
         let text = (self.body)(Context::new(bare, &frozen, incoming).unwrap()).await;
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
     }

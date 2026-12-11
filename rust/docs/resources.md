@@ -306,7 +306,9 @@ should still check the final path against its root.
 
 A resource function can take `ctx: Context` or `ctx: &Context` and
 `State<T>` parameters, as a tool can ([Tools](tools.md#context-and-state)).
-Elicitation is for tools only: `ctx.elicit` in a resource returns an error.
+A resource can ask the user for input with `ctx.elicit`, and `?` carries the
+request out of the function as it does in a tool; see
+[Elicitation](elicitation.md#asking-from-a-prompt-or-a-resource).
 
 ## Errors
 

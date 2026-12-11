@@ -114,6 +114,27 @@ the `client-auth` feature.
   JSON-RPC error -32021, which names the missing capability.  The check
   covers the elicitation mode: a URL request needs `elicitation.url`, and
   a form needs `elicitation.form` or an empty `elicitation` object.
+- Input requests from resources, resource templates, and prompts, with the
+  same methods as a tool.  `PromptError` and `ResourceError` convert from
+  the tool error that `ctx.elicit` returns, and have `input_required`.
+  A sealed `requestState` opens only for the prompt or resource it was
+  sealed for.  A sealed `requestState` is also bound to the caller, by a
+  digest of the access token's client id, issuer, and subject, and only the
+  answers a handler read go into it.  A bad answer to a prompt or resource
+  is an invalid-params error.
+- Richer forms: titled enums (`#[schemars(title = "..")]` on each variant),
+  multi-select fields (a `Vec` of an enum), and string formats, lengths,
+  ranges, and item counts from schemars attributes.  A form with a
+  `format` other than `email`, `uri`, `date`, or `date-time`, or with a
+  minimum above its maximum, fails when it is built, because a client
+  rejects it.  The server checks each accepted answer against the form,
+  including the `email`, `uri`, `date`, and `date-time` formats, before the
+  handler sees it.
+- `ctx.elicit_value`, `ctx.elicit_choice` and `ctx.elicit_choices` with
+  `Choice`, and `ctx.elicit_url`, which refuses a URL that is not `http` or
+  `https` or that has credentials.  `ctx.input_response::<R>(key)` reads
+  the client's answer to any input request, including the sampling and
+  roots requests that `InputRequired::new` sends.
 - MCP Apps, low level: a tool's `ui` link to a `ui://` resource, the
   `text/html;profile=mcp-app` MIME type as the default for `ui://`
   resources, and the `io.modelcontextprotocol/ui` extension.

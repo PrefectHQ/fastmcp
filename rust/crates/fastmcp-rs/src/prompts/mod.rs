@@ -23,6 +23,7 @@ pub use self::{
 };
 use crate::{
     Context, FastMCP, ServerHandle,
+    elicitation::{begin_round, end_round},
     middleware::RequestError,
     protocol,
     server::{changes::Changed, state::StateRequirement},
@@ -157,15 +158,23 @@ impl Prompt {
         self.state.clone()
     }
 
-    /// Gets the prompt with `arguments`.
+    /// Gets the prompt with `arguments`: its messages, or the requests for
+    /// input that its handler asked for and the sealed state.
     pub(crate) async fn get(
         &self,
         arguments: Option<protocol::JsonObject>,
         ctx: Context,
-    ) -> Result<protocol::GetPromptResult, RequestError> {
-        let outcome = (self.handler)(ctx, Arguments::new(arguments)).await;
+    ) -> Result<protocol::GetPromptResponse, RequestError> {
+        begin_round(&ctx)?;
+        let outcome = (self.handler)(ctx.clone(), Arguments::new(arguments)).await;
         let description = self.definition.description.as_deref();
-        Ok(outcome?.into_protocol(description))
+        match outcome {
+            Ok(result) => Ok(result.into_protocol(description).into()),
+            Err(error) => match error.into_outcome() {
+                Ok(error) => Err(error),
+                Err(request) => Ok(end_round(&ctx, request)?.into()),
+            },
+        }
     }
 }
 

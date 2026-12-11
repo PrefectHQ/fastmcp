@@ -4,7 +4,9 @@ use std::fmt;
 
 use crate::{
     ProtocolError,
+    elicitation::InputRequired,
     middleware::{ErrorKind, RequestError, Subject},
+    tools::{ToolError, error::Kind as ToolErrorKind},
 };
 
 /// An error from a prompt handler.  The client receives it as a JSON-RPC
@@ -25,6 +27,7 @@ enum Kind {
     Explicit(String),
     Unexpected(Box<dyn std::error::Error + Send + Sync>),
     Protocol(ProtocolError),
+    InputRequired(InputRequired),
 }
 
 impl PromptError {
@@ -43,6 +46,25 @@ impl PromptError {
         }
     }
 
+    /// The prompt is waiting on input from the client.  The client answers
+    /// and gets the prompt again, and the handler runs from the top.
+    pub fn input_required(request: InputRequired) -> Self {
+        Self {
+            kind: Kind::InputRequired(request),
+        }
+    }
+
+    /// The error the middleware sees, or the requests for input that end
+    /// the round instead.
+    pub(crate) fn into_outcome(self) -> Result<RequestError, InputRequired> {
+        Ok(match self.kind {
+            Kind::Explicit(message) => RequestError::new(message),
+            Kind::Unexpected(error) => RequestError::unexpected(error),
+            Kind::Protocol(error) => RequestError::protocol(error),
+            Kind::InputRequired(request) => return Err(request),
+        })
+    }
+
     /// An argument that is missing or cannot be read.
     pub(crate) fn argument(name: &str, reason: &str) -> Self {
         Self::protocol(ProtocolError::invalid_params(format!(
@@ -52,14 +74,13 @@ impl PromptError {
 }
 
 /// The error the middleware sees: a message or a protocol error as it is,
-/// and an unexpected error with its cause.
+/// and an unexpected error with its cause.  A request for input is not an
+/// error where a round can end with one, so outside a round it is a
+/// message.
 impl From<PromptError> for RequestError {
     fn from(error: PromptError) -> Self {
-        match error.kind {
-            Kind::Explicit(message) => Self::new(message),
-            Kind::Unexpected(error) => Self::unexpected(error),
-            Kind::Protocol(error) => Self::protocol(error),
-        }
+        let waiting = error.to_string();
+        error.into_outcome().unwrap_or_else(|_| Self::new(waiting))
     }
 }
 
@@ -99,12 +120,31 @@ impl<E: std::error::Error + Send + Sync + 'static> From<E> for PromptError {
     }
 }
 
+/// A tool error is what [`Context::elicit`](crate::Context::elicit) and the
+/// other methods that ask for input return, so `?` carries a request for
+/// input out of a prompt as well.
+impl From<ToolError> for PromptError {
+    fn from(error: ToolError) -> Self {
+        let kind = match error.kind {
+            ToolErrorKind::Explicit(message) => Kind::Explicit(message),
+            ToolErrorKind::Unexpected(error) => Kind::Unexpected(error),
+            ToolErrorKind::Protocol(error) => Kind::Protocol(error),
+            ToolErrorKind::InvalidAnswer(message) => {
+                Kind::Protocol(ProtocolError::invalid_params(message))
+            }
+            ToolErrorKind::InputRequired(request) => Kind::InputRequired(request),
+        };
+        Self { kind }
+    }
+}
+
 impl fmt::Display for PromptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
             Kind::Explicit(message) => f.write_str(message),
             Kind::Unexpected(error) => error.fmt(f),
             Kind::Protocol(error) => error.fmt(f),
+            Kind::InputRequired(_) => f.write_str("the prompt is waiting on input from the client"),
         }
     }
 }
@@ -124,8 +164,10 @@ mod tests {
     use super::{PromptError, panicked};
     use crate::{
         ProtocolError,
+        elicitation::InputRequired,
         middleware::{RequestError, Subject},
         server::logs::Logs,
+        tools::ToolError,
     };
 
     #[rstest]
@@ -180,12 +222,53 @@ mod tests {
     }
 
     #[rstest]
+    #[case::explicit(ToolError::new("nope"), Ok(ProtocolError::internal("nope")))]
+    #[case::unexpected(
+        ToolError::from(std::fmt::Error),
+        Ok(ProtocolError::internal("an error occurred when formatting an argument"))
+    )]
+    #[case::protocol(
+        ToolError::protocol(ProtocolError::not_found("x")),
+        Ok(ProtocolError::not_found("x"))
+    )]
+    #[case::invalid_answer(
+        ToolError::invalid_answer("bad"),
+        Ok(ProtocolError::invalid_params("bad"))
+    )]
+    #[case::input_required(ToolError::input_required(InputRequired::default()), Err(()))]
+    fn a_tool_error_converts_with_its_meaning(
+        #[case] error: ToolError,
+        #[case] outcome: Result<ProtocolError, ()>,
+    ) {
+        let converted = PromptError::from(error).into_outcome();
+
+        let settled = converted.map(|error| error.into_protocol(Subject::Prompt, false));
+        assert_eq!(settled.map_err(|_| ()), outcome);
+    }
+
+    #[test]
+    fn a_request_for_input_outside_a_round_is_a_message() {
+        let error = PromptError::input_required(InputRequired::default());
+
+        let converted = RequestError::from(error);
+
+        assert_eq!(
+            converted.into_protocol(Subject::Prompt, false),
+            ProtocolError::internal("the prompt is waiting on input from the client")
+        );
+    }
+
+    #[rstest]
     #[case::explicit(PromptError::new("nope"), "nope")]
     #[case::unexpected(
         PromptError::from(std::fmt::Error),
         "an error occurred when formatting an argument"
     )]
     #[case::protocol(PromptError::protocol(ProtocolError::internal("x")), "x (-32603)")]
+    #[case::input_required(
+        PromptError::input_required(InputRequired::default()),
+        "the prompt is waiting on input from the client"
+    )]
     fn display_shows_the_message(#[case] error: PromptError, #[case] text: &str) {
         assert_eq!(
             (error.to_string(), format!("{error:?}")),
