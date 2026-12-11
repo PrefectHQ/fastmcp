@@ -65,3 +65,18 @@ func TestRegistrationPublishesTheChangedList(t *testing.T) {
 		}
 	}
 }
+
+func TestAContentUpdateKeepsListSubscriptionsQuiet(t *testing.T) {
+	t.Parallel()
+	s := New("resource")
+	sub := s.changes.subscribe()
+	defer sub.close()
+	if err := s.NotifyResourceUpdated(t.Context(), "data://count"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sub.ready():
+		t.Fatal("resource update signaled a list change")
+	default:
+	}
+}

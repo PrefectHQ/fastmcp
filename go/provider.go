@@ -122,6 +122,7 @@ func (s *Server) AddProvider(p Provider, opts ...ProviderOption) {
 	}
 	s.mu.Lock()
 	s.providers = append(s.providers, p)
+	s.hasMounts = s.hasMounts || len(servedServers(p)) != 0
 	s.mu.Unlock()
 	s.forwardChanges(p)
 	composing.Unlock()

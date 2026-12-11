@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
 )
 
 // A Middleware runs around every request and notification the server
@@ -109,9 +111,11 @@ func (s *Server) AddMiddleware(m Middleware) {
 		panic("fastmcp: AddMiddleware: the middleware is nil")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.middleware = append(s.middleware, s.layer(m))
 	s.middlewares = append(s.middlewares, m)
+	// A request must see the chain and its generation together.
+	s.changes.publish(0)
+	s.mu.Unlock()
 }
 
 // middlewareList returns the middleware values in the order added.
@@ -145,10 +149,19 @@ func (s *Server) checkResourceAccess(ctx context.Context, req *mcp.ReadResourceR
 func (s *Server) serveChain(ctx context.Context, method string, req mcp.Request, terminal mcp.MethodHandler) (mcp.Result, error) {
 	s.mu.Lock()
 	chain := slices.Clone(s.middleware)
+	generation, bypass := s.generation.Load(), s.sdkExposed || s.hasMounts
 	s.mu.Unlock()
 	ctx = withChain(ctx, s, terminal, req)
 	if err := s.preloadCallerRules(ctx, method); err != nil {
 		return nil, err
+	}
+	if r, ok := requestFrom(ctx); ok && r.rules != nil {
+		rules, _ := r.rules.get(s)
+		bypass = bypass || len(rules) > 0
+	}
+	ctx = responsecache.WithScope(ctx, s.cacheID, generation)
+	if bypass {
+		responsecache.PreventStorage(ctx)
 	}
 	h := s.routed(ctx, terminal)
 	for _, wrap := range slices.Backward(chain) {

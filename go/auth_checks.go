@@ -9,6 +9,8 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+
+	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
 )
 
 // An AuthContext is what an [AuthCheck] decides on: the caller's token and
@@ -255,6 +257,8 @@ func evaluate(ctx context.Context, check AuthCheck, a AuthContext) (allowed bool
 			allowed, err = false, nil
 		}
 	}()
+	// A check can consult permissions that change between identical requests.
+	responsecache.PreventStorage(ctx)
 	allowed, err = check.Allow(ctx, a)
 	if err == nil {
 		return allowed, nil

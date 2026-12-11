@@ -286,6 +286,7 @@ that is invalid panics when you build it, as `fastmcp.AddTool` does.
 | `ErrorHandlingMiddleware` | Log and count errors, and turn them into JSON-RPC errors with Python's codes. |
 | `RetryMiddleware` | Run a failed request again with exponential backoff. |
 | `RateLimitingMiddleware`, `SlidingWindowRateLimitingMiddleware` | Refuse requests over a token-bucket or sliding-window limit, per client or globally. |
+| `ResponseCachingMiddleware` | Answer repeated tool calls, resource reads, prompt gets, and lists from a store, for each caller, until a TTL ends or what callers see changes. |
 | `ResponseLimitingMiddleware` | Cut a tool result over a size limit down to one text block. |
 | `ToolInjectionMiddleware` | List and call tools that no component of the server provides. |
 | `ToolTimeoutMiddleware` | End a tool call that runs past its timeout. |
@@ -450,6 +451,81 @@ s := fastmcp.New("limited", fastmcp.WithMiddleware(
 		Window:      time.Minute,
 	}),
 ))
+```
+
+### Response caching
+
+`ResponseCachingMiddleware` answers a repeated `tools/call`,
+`resources/read`, `prompts/get`, `tools/list`, `resources/list`, or
+`prompts/list` from a `store.Store` until its TTL ends: 5 minutes for
+lists, 1 hour for the rest, as in Python. The zero value of
+`ResponseCachingOptions` is those defaults and a new in-memory store.
+
+```go
+s := fastmcp.New("cached", fastmcp.WithMiddleware(
+	middleware.NewResponseCachingMiddleware(middleware.ResponseCachingOptions{
+		CallTool: middleware.CallToolCacheSettings{
+			CacheSettings: middleware.CacheSettings{TTL: 10 * time.Minute},
+			ExcludedTools: []string{"clock"},
+		},
+	}),
+))
+```
+
+Each server instance has its own cache keys, including after a restart
+with a persistent store. A key includes the verified token with its identity,
+scopes, and claims. A token whose claims cannot be encoded as JSON bypasses
+the cache. Tokenless callers share entries only within the same transport.
+The version selector, arguments, and client support for tasks also distinguish
+requests. Tool argument keys are sorted unless an object contains duplicate
+names or case aliases whose order can change the decoded input. Use
+`Partition` for results that also depend on a tenant header or other state.
+A tool cache hit still checks the request's `Mcp-Param-*` headers.
+
+A change to the server's middleware, registered components, visibility,
+transforms, or version filters invalidates earlier entries. So do the Notify
+methods, including `NotifyResourceUpdated`. Requests with active caller
+visibility rules bypass the cache because rules can expire or change on
+another replica. A server with mounted children bypasses its own cache so
+each child's policy runs. Install a cache on the child to cache its responses.
+Calling `Server.MCP()` bypasses caching on that server because the SDK
+registry can change directly. A request that consults a proxy backend also
+bypasses storage. The backend controls its registry and may authorize
+different callers using headers forwarded by the proxy.
+
+A response is stored only when the request completes without an error,
+client input, an authorization check, or a provider failure that omitted
+items from a list. This also applies when a tool calls another guarded tool.
+Input continuations, tool results with `isError`, and background task
+results bypass storage. The default `Live` predicate bypasses reads of
+`skill://` resources, including namespaced skills. Supply another predicate
+to choose which resources are always read. A tool that reads a live resource
+also bypasses storage.
+
+`MaxItemSize` defaults to 1 MiB and `MaxEntries` to 10,000 across methods.
+Values at or below zero select these defaults. On a full cache, the oldest
+write is evicted before a new key is stored. A failed eviction or write
+returns the handler's response. A failed read runs the request normally. A stored response with a different
+request key, method, or result type counts as a miss.
+`Statistics` counts hits, misses, and writes per method. A hit returns a
+decoded copy and skips middleware later in the chain. Put checks that must
+run for every request before the cache.
+
+Python uses the same six methods and default TTLs. Go also bounds the
+entry count, invalidates on local server changes, and distinguishes server
+instances and tokenless transports. Go's cache also handles mounted
+servers, skill files, and failed store operations as described above.
+
+```go
+cache := middleware.NewResponseCachingMiddleware(middleware.ResponseCachingOptions{
+	Store:       store.NewMemory(),
+	MaxEntries:  1000,
+	MaxItemSize: 64 << 10,
+	Partition: func(ctx context.Context) string {
+		return fastmcp.Headers(ctx).Get("X-Tenant")
+	},
+	Live: func(uri string) bool { return uri == "data://clock" },
+})
 ```
 
 ### Response size limits

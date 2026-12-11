@@ -12,6 +12,12 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Added
 
+- `middleware.ResponseCachingMiddleware` caches tool calls, resource reads,
+  prompts, and component lists in a `store.Store`. Entries are scoped to a
+  server instance and caller, with limits on response size, entry count,
+  and TTL. Authorization checks and live skill files run on every request.
+  `fastmcp.ChangeGeneration` tracks local server changes, including
+  middleware registration and resource updates.
 - Session state, Python FastMCP's: `UserSession` returns the caller's own
   session, keyed by its token's client ID, issuer, and subject, and
   `SessionProvider` serves `create_session` and `end_session`, whose IDs a

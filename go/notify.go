@@ -163,6 +163,7 @@ func (s *Server) NotifyResourcesChanged() { s.announce(resourcesChanged) }
 // [AuthMiddleware] checks, is not told. It returns no error when nobody is
 // subscribed. Python FastMCP's notify_resource_updated.
 func (s *Server) NotifyResourceUpdated(ctx context.Context, uri string) error {
+	s.changes.publish(0)
 	return s.notifySubscribers(ctx, uri)
 }
 
@@ -177,6 +178,9 @@ func (s *Server) NotifyResourceUpdated(ctx context.Context, uri string) error {
 // placeholder, because the lists drop it and the sentinel handlers answer
 // a call, read, or get as unknown.
 func (s *Server) notifyListeners(set changeSet) {
+	if set == 0 {
+		return
+	}
 	s.sentinelMu.Lock()
 	defer s.sentinelMu.Unlock()
 	if set&toolsChanged != 0 {

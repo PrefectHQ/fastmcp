@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
 	"github.com/prefectlabs/fastmcp-go/skills"
 )
 
@@ -51,6 +52,7 @@ func (p *ProxyProvider) Skills(ctx context.Context) (map[string]*skills.Skill, e
 	if !p.skills {
 		return nil, nil
 	}
+	responsecache.PreventStorage(ctx)
 	found, fresh := p.skillCache.get(p.ttl)
 	if !fresh {
 		generation := p.skillCache.begin()
