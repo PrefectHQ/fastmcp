@@ -13,7 +13,7 @@ from mcp.types import ToolAnnotations
 from pydantic.networks import AnyUrl
 
 import fastmcp
-from fastmcp.exceptions import FastMCPDeprecationWarning
+from fastmcp.exceptions import FastMCPDeprecationWarning, ValidationError
 from fastmcp.resources import (
     Resource,
     ResourceContent,
@@ -195,6 +195,8 @@ class OpenAPITool(Tool):
                 for key, value in mcp_headers.items():
                     if key not in request.headers:
                         request.headers[key] = value
+        except ValidationError:
+            raise
         except Exception as e:
             raise ValueError(
                 f"Error building request for {self._route.method.upper()} "
