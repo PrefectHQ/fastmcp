@@ -189,6 +189,16 @@ def template_param_key(name: str) -> str:
     return key
 
 
+def _template_parts(uri_template: str) -> list[str]:
+    """Split a template into placeholders and the literal text between them.
+
+    Query expressions (`{?a}`, `{&b}`) take no part in path matching and are
+    removed first, so they are never among the placeholders.
+    """
+    without_query = re.sub(r"\{[?&][^}]+\}", "", uri_template)
+    return [part for part in re.split(r"(\{[^}]+\})", without_query) if part]
+
+
 @functools.lru_cache(maxsize=4096)
 def build_regex(template: str) -> re.Pattern[str] | None:
     """Build regex pattern for URI template, handling RFC 6570 syntax.
@@ -206,15 +216,11 @@ def build_regex(template: str) -> re.Pattern[str] | None:
     Returns None if the template produces an invalid regex (e.g. two
     parameter names that normalize to the same group).
     """
-    # Remove query parameter syntax for path matching
-    template_without_query = re.sub(r"\{[?&][^}]+\}", "", template)
-
-    parts = re.split(r"(\{[^}]+\})", template_without_query)
     pattern = ""
     # Past a literal `?` a placeholder is a query value: it may be empty, may
     # hold `/`, and ends at the next `&`.
     in_query = False
-    for part in parts:
+    for part in _template_parts(template):
         if part.startswith("{") and part.endswith("}"):
             name = part[1:-1]
             if in_query:
@@ -237,14 +243,12 @@ def build_regex(template: str) -> re.Pattern[str] | None:
 def _repeated_template_params(uri_template: str) -> list[str]:
     """Return the names a template captures more than once, as written.
 
-    Parses the template the way `build_regex` does: query expressions (`{?a}`,
-    `{&a}`) are removed first, and each remaining brace expression is a
-    placeholder whose capture group `template_param_key` names.
+    Each placeholder `build_regex` turns into a capture group contributes a
+    name, keyed the way `template_param_key` names that group.
     """
-    template_without_query = re.sub(r"\{[?&][^}]+\}", "", uri_template)
     names = [
         part[1:-1].removesuffix("*")
-        for part in re.split(r"(\{[^}]+\})", template_without_query)
+        for part in _template_parts(uri_template)
         if part.startswith("{") and part.endswith("}")
     ]
     groups = [template_param_key(name) for name in names]
