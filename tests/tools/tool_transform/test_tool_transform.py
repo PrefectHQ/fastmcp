@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 import jsonschema
 import pytest
 from mcp_types import Icon, TextContent
-from pydantic import BaseModel, ConfigDict, Field, with_config
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, with_config
 
 from fastmcp import FastMCP
 from fastmcp.client.client import Client
@@ -21,6 +21,7 @@ from fastmcp.tools.base import ToolResult
 from fastmcp.tools.function_tool import FunctionTool
 from fastmcp.tools.tool_transform import (
     ArgTransform,
+    ArgTransformConfig,
     TransformedTool,
 )
 
@@ -156,6 +157,179 @@ async def test_tool_defaults_are_maintained_on_mapped_args(add_tool):
     result = await new_tool.run(arguments={"old_x": 1})
     # The parent tool returns int which gets wrapped as structured output
     assert result.structured_content == {"result": 11}
+
+
+async def test_omitted_arg_uses_parent_python_default():
+    @Tool.from_function
+    def connect(token: SecretStr = SecretStr("s3cr3t")) -> str:
+        return token.get_secret_value()
+
+    renamed = Tool.from_tool(connect, name="connect_renamed")
+    result = await renamed.run(arguments={})
+    assert result.structured_content == {"result": "s3cr3t"}
+
+
+async def test_omitted_arg_uses_transform_fn_python_default():
+    @Tool.from_function
+    def parent(token: str) -> str:
+        return token
+
+    async def child(token: SecretStr = SecretStr("s3cr3t")) -> ToolResult:
+        return await forward(token=token.get_secret_value())
+
+    tool = Tool.from_tool(parent, transform_fn=child)
+    result = await tool.run(arguments={})
+    assert result.structured_content == {"result": "s3cr3t"}
+
+
+async def test_arg_transform_default_applies_when_name_is_none():
+    @Tool.from_function
+    def parent(x: int) -> int:
+        return x
+
+    config = ArgTransformConfig(name=None, default=5)
+    tool = Tool.from_tool(parent, transform_args={"x": config.to_arg_transform()})
+    result = await tool.run(arguments={})
+    assert result.structured_content == {"result": 5}
+
+
+async def test_omitted_arg_gets_parent_default_advertised_over_transform_fn():
+    @Tool.from_function
+    def parent(x: int = 1) -> int:
+        return x
+
+    async def child(x: int = 2) -> ToolResult:
+        return await forward(x=x)
+
+    tool = Tool.from_tool(parent, transform_fn=child)
+    assert tool.parameters["properties"]["x"]["default"] == 1
+    result = await tool.run(arguments={})
+    assert result.structured_content == {"result": 1}
+
+
+async def test_omitted_arg_gets_parent_default_when_transform_fn_has_none():
+    @Tool.from_function
+    def parent(x: int = 1) -> int:
+        return x
+
+    async def child(x: int) -> ToolResult:
+        return await forward(x=x)
+
+    tool = Tool.from_tool(parent, transform_fn=child)
+    assert tool.parameters["properties"]["x"]["default"] == 1
+    result = await tool.run(arguments={})
+    assert result.structured_content == {"result": 1}
+
+
+async def test_omitted_arg_default_reaches_kwargs_transform_fn():
+    @Tool.from_function
+    def parent(x: int = 1) -> int:
+        return x
+
+    async def child(**kwargs: Any) -> int:
+        return kwargs["x"]
+
+    tool = Tool.from_tool(parent, transform_fn=child)
+    result = await tool.run(arguments={})
+    assert result.structured_content == {"result": 1}
+
+
+async def test_renamed_arg_uses_arg_transform_default():
+    @Tool.from_function
+    def parent(x: int = 1) -> int:
+        return x
+
+    tool = Tool.from_tool(
+        parent, transform_args={"x": ArgTransform(name="y", default=5)}
+    )
+    result = await tool.run(arguments={})
+    assert result.structured_content == {"result": 5}
+
+
+async def test_omitted_arg_uses_python_default_through_client():
+    mcp = FastMCP("demo")
+
+    @mcp.tool
+    def connect(token: SecretStr = SecretStr("s3cr3t")) -> str:
+        return token.get_secret_value()
+
+    parent = await mcp.get_tool("connect")
+    assert parent is not None
+    mcp.add_tool(Tool.from_tool(parent, name="connect_renamed"))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("connect_renamed", {})
+    assert result.data == "s3cr3t"
+
+
+async def test_omitted_arg_with_field_default_on_transform_fn():
+    @Tool.from_function
+    def parent(limit: int = 10) -> int:
+        return limit
+
+    async def child(limit: int = Field(10, description="Max results")) -> ToolResult:
+        return await forward(limit=limit)
+
+    async def annotated_child(
+        limit: Annotated[int, Field(default=10, description="Max results")],
+    ) -> ToolResult:
+        return await forward(limit=limit)
+
+    for fn in (child, annotated_child):
+        tool = Tool.from_tool(parent, transform_fn=fn)
+        result = await tool.run(arguments={})
+        assert result.structured_content == {"result": 10}
+
+
+async def _secret_field_child(
+    token: SecretStr = Field(default=SecretStr("s3cr3t")),
+) -> ToolResult:
+    return await forward(token=token.get_secret_value())
+
+
+async def _secret_annotated_child(
+    token: Annotated[SecretStr, Field(default=SecretStr("s3cr3t"))],
+) -> ToolResult:
+    return await forward(token=token.get_secret_value())
+
+
+async def _secret_factory_child(
+    token: SecretStr = Field(default_factory=lambda: SecretStr("s3cr3t")),
+) -> ToolResult:
+    return await forward(token=token.get_secret_value())
+
+
+@pytest.mark.parametrize(
+    "child", [_secret_field_child, _secret_annotated_child, _secret_factory_child]
+)
+async def test_omitted_arg_uses_transform_fn_field_default_through_client(child):
+    mcp = FastMCP("demo")
+
+    @mcp.tool
+    def connect(token: str) -> str:
+        return token
+
+    parent = await mcp.get_tool("connect")
+    assert parent is not None
+    mcp.add_tool(Tool.from_tool(parent, name="connect_child", transform_fn=child))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("connect_child", {})
+    assert result.data == "s3cr3t"
+
+
+async def test_omitted_arg_gets_parent_default_advertised_over_field_default():
+    @Tool.from_function
+    def parent(x: int = 1) -> int:
+        return x
+
+    async def child(x: int = Field(default=2)) -> ToolResult:
+        return await forward(x=x)
+
+    tool = Tool.from_tool(parent, transform_fn=child)
+    assert tool.parameters["properties"]["x"]["default"] == 1
+    result = await tool.run(arguments={})
+    assert result.structured_content == {"result": 1}
 
 
 def test_tool_change_arg_name(add_tool):
