@@ -328,6 +328,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+To serve skills from disk, add a `SkillsDirectoryProvider` with
+`FastMCP::skill_source`. It serves every folder below its roots that holds a
+`SKILL.md`, at its path under the root, and `reload_on_request()` follows
+edits. `fastmcp::skills::vendor::claude()` and the functions beside it serve
+the directories of coding assistants. A `SkillCatalogProvider::new(loader)`
+serves the skills an async loader returns, keyed by path, such as
+`ops/deploy`. The skills extension also answers `resources/directory/read`.
+The first skill at a path wins, files and all.
+
 Read `docs/skills.md`.
 
 ## Storage

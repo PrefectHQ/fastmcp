@@ -10,7 +10,7 @@
 //! error, where `scripts/conformance.sh` reads the `listening on` line to
 //! learn the port.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use fastmcp::{
     Context, Error, FastMCP, Json,
@@ -22,7 +22,7 @@ use fastmcp::{
         ResourceContents, Role,
     },
     resource, resources,
-    skills::{Skill, SkillError},
+    skills::{Skill, SkillCatalogProvider, SkillError, SkillSource},
     tool, tools,
     tools::{Audio, Content, Image, Tool, ToolError, ToolResult},
 };
@@ -377,6 +377,23 @@ fn code_review_skill() -> Result<Skill, SkillError> {
     skill.file("references/checklist.md", "- Does it handle empty input?\n")
 }
 
+/// A skill that a provider serves below another path, so that the
+/// directory scenario has a directory below a directory to list.
+fn nested_skill_provider() -> impl SkillSource {
+    SkillCatalogProvider::new(|_ctx| async {
+        let nested = Skill::new(
+            "conformance-nested",
+            "A skill that a provider serves below another path.",
+            "# Conformance nested\n",
+        )?
+        .file("scripts/run.md", "# Run\n")?;
+        Ok(BTreeMap::from([(
+            "team/conformance-nested".to_owned(),
+            nested,
+        )]))
+    })
+}
+
 fn server() -> Result<FastMCP, Error> {
     Ok(FastMCP::new("mcp-conformance-test-server")
         .cache(Duration::from_secs(60), CacheScope::Public)
@@ -408,7 +425,8 @@ fn server() -> Result<FastMCP, Error> {
             test_prompt_with_image,
         ])
         .prompt(test_prompt_with_embedded_resource())
-        .skill(code_review_skill()?))
+        .skill(code_review_skill()?)
+        .skill_source(nested_skill_provider()))
 }
 
 #[tokio::main]

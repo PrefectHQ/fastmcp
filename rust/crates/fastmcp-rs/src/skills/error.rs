@@ -23,9 +23,29 @@ impl From<std::io::Error> for SkillError {
     }
 }
 
+impl From<tokio::task::JoinError> for SkillError {
+    fn from(error: tokio::task::JoinError) -> Self {
+        Self(format!("reading the skills failed: {error}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::SkillError;
+
+    #[tokio::test]
+    async fn a_task_that_did_not_finish_is_an_error() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+
+        let error = SkillError::from(task.await.unwrap_err());
+
+        assert!(
+            error
+                .to_string()
+                .starts_with("reading the skills failed: task ")
+        );
+    }
 
     #[test]
     fn an_io_error_keeps_its_message() {

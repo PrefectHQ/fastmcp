@@ -13,7 +13,7 @@ pub(crate) fn file_uri(name: &str, file: &str) -> String {
 
 /// Keeps `A-Z`, `a-z`, `0-9`, `_.-~`, and `/`, and percent-encodes every
 /// other byte.
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     text.bytes().fold(String::new(), |mut out, byte| {
         if byte.is_ascii_alphanumeric() || b"_.-~/".contains(&byte) {
             out.push(char::from(byte));

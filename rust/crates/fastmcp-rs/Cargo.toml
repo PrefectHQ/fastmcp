@@ -66,6 +66,9 @@ base64.workspace = true
 yaml_serde.workspace = true
 regex = { workspace = true }
 rand.workspace = true
+# Skill folders are read through a directory handle that a link cannot lead
+# out of, even when someone swaps a file for a link during the read.
+cap-std.workspace = true
 http = { workspace = true, optional = true }
 tower-service = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }

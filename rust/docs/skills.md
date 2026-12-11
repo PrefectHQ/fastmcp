@@ -167,6 +167,141 @@ skill. Serving a skill under a name that is already served replaces the
 earlier skill, files and all, and the server logs a warning with
 `tracing`.
 
+## Serve skills from a directory
+
+A server that ships its skills inside the binary uses `skill`. A server that
+reads skills from disk uses a `SkillsDirectoryProvider`, which serves every
+skill folder below one or more root directories. Register it with
+`FastMCP::skill_source`:
+
+```rust no_run
+use fastmcp::{FastMCP, skills::SkillsDirectoryProvider};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let provider = SkillsDirectoryProvider::builder(["/etc/acme/skills", "~/.acme/skills"])
+        .reload_on_request()
+        .build()?;
+
+    FastMCP::new("acme").skill_source(provider).run().await?;
+    Ok(())
+}
+```
+
+A folder that holds a `SKILL.md` is a skill, and its subfolders belong to
+it. The skill is served at its path relative to its root, so
+`/etc/acme/skills/ops/deploy/SKILL.md` is at `skill://ops/deploy/SKILL.md`.
+The rules are Python FastMCP's:
+
+- Each folder must be a valid skill, and its name must equal the `name` in
+  its `SKILL.md`. `build` fails with an error that names every folder that
+  is not, so a server never starts with skills missing.
+- Hidden folders, such as `.git`, are skipped when looking for skills. Inside
+  a skill, every file is part of it, hidden files and folders included, as in
+  Python FastMCP, so keep a `.env` or a `.git` out of a skill's folder.
+- A symbolic link is followed only when it points at a skill folder. A
+  symbolic link inside a skill is an error, and a skill's files are opened
+  through a handle that cannot leave its folder, so no file outside it is
+  read, even when a file is swapped for a link while the folder is read.
+- When a path is below more than one root, the first root wins. A root that
+  does not exist holds no skills, and a leading `~` is the home directory.
+
+The folders are read when the provider is built. `reload_on_request` reads
+them again on every request, so edits show up while you work on a skill;
+when that read finds an invalid folder, the provider logs the error and
+keeps serving the last valid skills. `provider.reload().await` reads them on
+demand and returns the error instead. A clone of the provider is the same
+provider, so keep one to reload after the other is registered.
+A skill cannot have a file named `_manifest` at its top, because the server
+serves its own file listing at that name; `Skill::from_files` and the
+directory providers refuse one. `skip_invalid` makes `build` and every reload log an invalid folder and
+serve the others.
+
+A server that has skills only from a source still advertises the skills
+extension and the `resources` capability. The server's own skills come
+first, then each source's in the order added. The first skill at a path wins,
+as a whole: the files only a later source has at that path are not in
+`resources/list`, not in `resources/directory/read`, and not readable, so a
+skill's entry always describes the files a read returns. A skill inside
+another skill's path, or around it, is left out too. Python FastMCP omits a
+path that two sources serve; fastmcp-rs serves the first.
+
+Scans never overlap, and requests that arrive while one runs share the next
+one, so a burst of requests costs two scans, not one each. A provider that
+reloads, or a loader that returns different skills over
+time, changes `resources/list` without telling subscribed clients.
+
+### Coding assistants
+
+`fastmcp::skills::vendor` has a function for each assistant that serves the
+skills in its own directory, at the location Python FastMCP's provider for it
+uses. Each returns the builder of a `SkillsDirectoryProvider`:
+
+| Function | Directories |
+| --- | --- |
+| `claude` | `~/.claude/skills` |
+| `cursor` | `~/.cursor/skills` |
+| `vscode`, `copilot` | `~/.copilot/skills` |
+| `codex` | `/etc/codex/skills`, then `~/.codex/skills` |
+| `gemini` | `~/.gemini/skills` |
+| `goose` | `~/.config/agents/skills` |
+| `opencode` | `~/.config/opencode/skills` |
+
+A directory that does not exist holds no skills, and a folder that is not a
+valid skill is logged and skipped, because other tools write to these
+directories too:
+
+```rust no_run
+use fastmcp::{FastMCP, skills::vendor};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let provider = vendor::claude().build()?;
+
+    FastMCP::new("my skills").skill_source(provider).run().await?;
+    Ok(())
+}
+```
+
+### Skills from another source
+
+`FastMCP::skill_source` takes any `SkillSource`. A `SkillCatalogProvider`
+serves whatever its loader returns, keyed by the path each skill is served
+under. The last segment of a path is the skill's name, and no path lies
+inside another skill's. The loader gets the request's `Context` and runs on
+every request that needs the skills, so it can read a database or an object
+store and return what is there now:
+
+```rust
+use std::collections::BTreeMap;
+
+use fastmcp::{FastMCP, client::Client, skills::{Skill, SkillCatalogProvider}};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let provider = SkillCatalogProvider::new(|_ctx| async {
+        let runbook = Skill::new("runbook", "Handle an incident.", "Page the on-call.\n")?;
+        Ok(BTreeMap::from([("ops/runbook".to_owned(), runbook)]))
+    });
+    let client = Client::connect(&FastMCP::new("acme").skill_source(provider)).await?;
+
+    let listed = client.list_skills().await?;
+
+    assert_eq!(listed[0].uri, "skill://ops/runbook/SKILL.md");
+    client.close().await?;
+    Ok(())
+}
+```
+
+A loader that returns paths that break those rules, or that panics, fails
+like one that returns an error. The server logs a failure when it starts and
+again only after it has stopped and come back. The server logs the error and leaves that source's skills
+out of `skills/list` and `resources/list`. A request for something no
+other source serves, such as `resources/read` of a `skill://` URI or
+`skills/get`, then fails with an internal error that carries the source's
+message, or only "a skill source failed" when the server masks error
+details.
+
 ## What clients see
 
 Each file of the skill is a resource at `skill://<name>/<path>`, listed in
@@ -189,11 +324,13 @@ otherwise. A resource registered at a URI a skill serves is never read and
 is left out of `resources/list`, and the server logs a warning about it
 when it starts, as the Python and Go ports warn about the duplicate.
 
-A client that speaks the skills extension calls two methods:
+A client that speaks the skills extension calls three methods:
 
 - `skills/list` returns an entry for every skill, sorted by the URI of its
   `SKILL.md`, as Python FastMCP sorts them.
 - `skills/get` returns the entry for one skill, by the URI of its `SKILL.md`.
+- `resources/directory/read` lists the children of a directory, described
+  below.
 
 An entry lists the skill's frontmatter and, for each file, its URI, size in
 bytes, and SHA-256 digest, so a client can check what it reads:
@@ -214,6 +351,26 @@ bytes, and SHA-256 digest, so a client can check what it reads:
   ]
 }
 ```
+
+### Directories
+
+The extension declares `directoryRead: true`, and
+`resources/directory/read` lists the direct children of a directory in the
+skill namespace: a skill's folder and every folder below it, and the
+folders on the way to a skill whose path has more than one segment. A
+directory URI has no trailing slash, as in `skill://ops/deploy/scripts`. A
+child is a file, with the MIME type of its extension, or a directory, with
+the type `inode/directory`; a skill's `SKILL.md` carries the skill's
+description, and `_manifest` is listed beside it. Children are in URI order,
+paged by URI as `skills/list` is, and the result carries the cache hints
+that `FastMCP::cache` sets.
+
+The method answers invalid params (-32602) for a URI that is a file, names
+no served directory, has a query, a fragment, a trailing slash, an empty,
+`.`, or `..` segment, or is not UTF-8 once decoded. It reads the skills the
+server holds in memory, never the file system, so no URI reaches outside a
+skill's files. `client.read_directory(uri)` follows the pages and returns
+the children.
 
 ## Read skills with the client
 

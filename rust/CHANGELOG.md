@@ -75,6 +75,22 @@ the `client-auth` feature.
   `skill://<name>/<path>`, answers `skills/list` sorted by URI and
   `skills/get` under the `io.modelcontextprotocol/skills` extension, and
   sends other `skill://` reads to the server's own resources.
+- Skills from sources: `FastMCP::skill_source` takes a `SkillSource`, and
+  `SkillsDirectoryProvider` serves every skill folder below root
+  directories at its path under the root, with `reload()` and
+  `reload_on_request()`, Python FastMCP's folder rules, and no file outside
+  a skill's folder.  `SkillCatalogProvider` serves what an async loader
+  returns on each request.  `skills::vendor` has the providers for Claude,
+  Cursor, VS Code, Copilot, Codex, Gemini, Goose, and OpenCode at Python's
+  paths, which skip a folder that is not a valid skill.  The skills
+  extension declares `directoryRead` and serves `resources/directory/read`,
+  and `Client::read_directory` reads it.
+  The first skill at a path wins as a whole, and a source that fails is
+  logged and its skills are left out, and a read nothing else serves fails
+  with its error.  A source that panics is treated as one that fails.  Scans
+  never overlap, a burst of requests shares them, and a skill folder is read
+  through handles that cannot leave it.  A skill cannot have a top-level
+  file named `_manifest`.
 - `Context`, injected into handlers: `debug`, `info`, `warning`, `error`,
   and `log` with a `LogLevel`; `report_progress` with an optional message;
   the request ID and

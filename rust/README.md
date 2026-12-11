@@ -94,7 +94,8 @@ uses every feature in one server.
 - `client::Client`, a client for any server that speaks MCP 2026-07-28, in
   memory, over a program's stdio, or over Streamable HTTP.
 - `skills::Skill`, Agent Skills that a server serves and a client reads
-  back, file for file the same as Python FastMCP's.
+  back, file for file the same as Python FastMCP's, and
+  `skills::SkillsDirectoryProvider`, which serves the skills in a directory.
 
 ## Documentation
 
