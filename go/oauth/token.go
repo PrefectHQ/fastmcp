@@ -228,7 +228,12 @@ func (p *Provider) identityAssertion(w http.ResponseWriter, r *http.Request, cli
 		tokenError(w, "invalid_request", "Missing assertion")
 		return
 	}
-	params := IdentityAssertionParams{Assertion: assertion, Resource: f["resource"]}
+	resource, ok := p.targetResource(f["resource"])
+	if !ok {
+		tokenError(w, "invalid_target", "Resource "+f["resource"]+" is not served by this server")
+		return
+	}
+	params := IdentityAssertionParams{Assertion: assertion, Resource: resource}
 	if scope := f["scope"]; scope != "" {
 		params.Scopes = strings.Split(scope, " ")
 	}

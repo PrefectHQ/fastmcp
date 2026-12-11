@@ -193,7 +193,10 @@ type AuthorizationParams struct {
 	// RedirectURIProvidedExplicitly is whether the request named the
 	// redirect URI, which the token request must then repeat.
 	RedirectURIProvidedExplicitly bool
-	// Resource is the RFC 8707 resource indicator, or "".
+	// Resource is the RFC 8707 resource indicator: one of the server's
+	// resource URLs, as the request named it, or the server's only one
+	// when the request named none. It is "" only when the request named
+	// none and the server serves no single resource URL.
 	Resource string
 }
 
@@ -232,7 +235,10 @@ type IdentityAssertionParams struct {
 	Assertion string
 	// Scopes are the scopes requested, or nil.
 	Scopes []string
-	// Resource is the RFC 8707 resource indicator, or "".
+	// Resource is the RFC 8707 resource indicator: one of the server's
+	// resource URLs, as the request named it, or the server's only one
+	// when the request named none. It is "" only when the request named
+	// none and the server serves no single resource URL.
 	Resource string
 }
 

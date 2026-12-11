@@ -155,7 +155,9 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   provider for tests, with key rotation, token introspection, and faults
   on demand. The `auth/ssrf` package fetches a URL from untrusted
   input, such as a JWKS URI, without reaching a private, loopback, or
-  site-local address, and caps the response's headers and body.
+  site-local address, and caps the response's headers and body. Its
+  `Fetcher.Admit` hook sees each address a fetch dials, so a caller can
+  limit the connections to one address.
 - The `mcpheader` struct tag, which sets `x-mcp-header` on a tool argument
   so that Streamable HTTP clients send it in an `Mcp-Param-*` header and the
   server validates that header. It refuses a property that is not a string,

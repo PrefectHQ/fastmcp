@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -228,8 +230,10 @@ func TestCIMDFetchesAreCapped(t *testing.T) {
 		url  func(i int) string
 		want int64
 	}{
-		{"across hosts", func(i int) string { return "https://slow" + strconv.Itoa(i) + ".example.com/cimd.json" }, cimdMaxFetches},
-		{"on one host", func(i int) string { return "https://slow.example.com/cimd" + strconv.Itoa(i) + ".json" }, cimdMaxHostFetches},
+		{"across domains", func(i int) string { return "https://slow" + strconv.Itoa(i) + ".com/cimd.json" }, cimdMaxFetches},
+		{"on one host", func(i int) string { return "https://slow.example.com/cimd" + strconv.Itoa(i) + ".json" }, cimdMaxDomainFetches},
+		{"on many hosts of one domain", func(i int) string { return "https://h" + strconv.Itoa(i) + ".attacker.com/x" }, cimdMaxDomainFetches},
+		{"on many hosts of one public suffix's domain", func(i int) string { return "https://h" + strconv.Itoa(i) + ".attacker.co.uk/x" }, cimdMaxDomainFetches},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -264,14 +268,14 @@ func TestABusyFetcherResolvesNoClient(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		host := &slowHost{release: make(chan struct{})}
 		m := NewCIMDManager(CIMDOptions{Fetcher: &CIMDFetcher{send: host.send}, Logger: discardLogger()})
-		for i := range cimdMaxHostFetches {
+		for i := range cimdMaxDomainFetches {
 			go func() { _, _ = m.GetClient(t.Context(), "https://slow.example.com/"+strconv.Itoa(i)) }()
 		}
 		synctest.Wait()
 		client, err := m.GetClient(t.Context(), "https://slow.example.com/another")
 		close(host.release)
 		synctest.Wait()
-		if client != nil || err != nil || host.calls.Load() != cimdMaxHostFetches {
+		if client != nil || err != nil || host.calls.Load() != cimdMaxDomainFetches {
 			t.Errorf("GetClient = %v, %v after %d fetches", client, err, host.calls.Load())
 		}
 	})
@@ -464,41 +468,114 @@ func TestRevocationNeedsNoClientSecretField(t *testing.T) {
 	}
 }
 
-func TestVerifyTokenRefusesATokenForAnotherResource(t *testing.T) {
+func TestTokensAreBoundToTheResourceTheyWereIssuedFor(t *testing.T) {
 	t.Parallel()
 	shared := store.NewMemory()
 	a, _ := NewProvider(publicBackend(t, shared), Options{BaseURL: "https://a.example.com"})
 	b, _ := NewProvider(NewStoreBackend(shared, StoreBackendOptions{}), Options{BaseURL: "https://b.example.com"})
 	ha, _ := routesOf(t, a), routesOf(t, b)
+	resource := func(r string) string { return "&resource=" + url.QueryEscape(r) }
 	cases := []struct {
-		name     string
-		provider *Provider
-		resource string
-		valid    bool
+		name         string
+		resource     string
+		atA, atB     bool
+		authorizeErr string
 	}{
-		{"no resource", a, "", true},
-		{"this server", a, "&resource=" + url.QueryEscape("https://a.example.com/mcp"), true},
-		{"another server", a, "&resource=" + url.QueryEscape("https://elsewhere.example.com/mcp"), false},
-		{"this server's token at another", b, "&resource=" + url.QueryEscape("https://a.example.com/mcp"), false},
+		{"no resource names this server's", "", true, false, ""},
+		{"this server", resource("https://a.example.com/mcp"), true, false, ""},
+		{"another spelling of this server", resource("HTTPS://A.example.com:443/mcp"), true, false, ""},
+		{"a trailing slash", resource("https://a.example.com/mcp/"), true, false, ""},
+		{"another server", resource("https://elsewhere.example.com/mcp"), false, false, "invalid_target"},
+		{"the other server sharing the store", resource("https://b.example.com/mcp"), false, false, "invalid_target"},
+		{"not a URL", resource("not a url"), false, false, "invalid_target"},
 	}
 	for _, c := range cases {
-		access, _ := publicFlow(t, ha, "pub", "http://localhost:3000/cb", c.resource)["access_token"].(string)
-		token, err := c.provider.VerifyToken(t.Context(), access)
-		if (token != nil) != c.valid || (err != nil) == c.valid {
-			t.Errorf("%s: VerifyToken = %v, %v", c.name, token, err)
+		tokens := publicFlow(t, ha, "pub", "http://localhost:3000/cb", c.resource)
+		access, _ := tokens["access_token"].(string)
+		verifiedA, _ := a.VerifyToken(t.Context(), access)
+		verifiedB, _ := b.VerifyToken(t.Context(), access)
+		if (verifiedA != nil) != c.atA || (verifiedB != nil) != c.atB {
+			t.Errorf("%s: accepted at A %v, at B %v", c.name, verifiedA != nil, verifiedB != nil)
+		}
+		if c.authorizeErr != "" && access != "" {
+			t.Errorf("%s: a token was issued", c.name)
 		}
 	}
 }
 
-func TestVerifyTokenRefusesAResourceBeforeRoutesAreServed(t *testing.T) {
+func TestAuthorizeRefusesAnotherServersResource(t *testing.T) {
+	t.Parallel()
+	p, _ := NewProvider(publicBackend(t, store.NewMemory()), Options{BaseURL: "https://a.example.com"})
+	rec := serveCIMD(t, routesOf(t, p), http.MethodGet, "/authorize?"+url.Values{
+		"response_type": {"code"}, "client_id": {"pub"}, "code_challenge": {"c"}, "state": {"s"},
+		"resource": {"https://elsewhere.example.com/mcp"},
+	}.Encode(), nil)
+	location, _ := url.Parse(rec.Header().Get("Location"))
+	q := location.Query()
+	if rec.Code != http.StatusFound || q.Get("error") != "invalid_target" || q.Get("error_description") != "Resource https://elsewhere.example.com/mcp is not served by this server" || q.Get("state") != "s" {
+		t.Errorf("authorize = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestVerifyTokenBeforeRoutesAreServedAcceptsOnlyTokensWithoutAResource(t *testing.T) {
 	t.Parallel()
 	backend := publicBackend(t, store.NewMemory())
 	p, _ := NewProvider(backend, Options{BaseURL: "https://a.example.com"})
-	tokens, _ := backend.issue(t.Context(), &Client{ClientID: "pub"}, nil, "https://a.example.com/mcp", "")
-	_, err := p.VerifyToken(t.Context(), tokens.AccessToken)
-	if !errors.Is(err, fastmcp.ErrInvalidToken) {
-		t.Errorf("VerifyToken = %v", err)
+	bound, _ := backend.issue(t.Context(), &Client{ClientID: "pub"}, nil, "https://a.example.com/mcp", "")
+	unbound, _ := backend.issue(t.Context(), &Client{ClientID: "pub"}, nil, "", "")
+	_, boundErr := p.VerifyToken(t.Context(), bound.AccessToken)
+	verified, unboundErr := p.VerifyToken(t.Context(), unbound.AccessToken)
+	if !errors.Is(boundErr, fastmcp.ErrInvalidToken) || verified == nil || unboundErr != nil {
+		t.Errorf("bound: %v; unbound: %v, %v", boundErr, verified, unboundErr)
 	}
+}
+
+func TestTheJWTBearerGrantIsBoundToThisServersResource(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		resource, want string
+		otherPaths     []string
+		status         int
+	}{
+		{"", "https://server.example.com/mcp", nil, http.StatusOK},
+		{"https://server.example.com/mcp/", "https://server.example.com/mcp/", nil, http.StatusOK},
+		{"https://elsewhere.example.com/mcp", "", nil, http.StatusBadRequest},
+		// With two MCP endpoints, a request that names neither is not
+		// bound to one.
+		{"", "", []string{"/other"}, http.StatusOK},
+	}
+	for _, c := range cases {
+		var got string
+		backend := &resourceBackend{StoreBackend: NewStoreBackend(store.NewMemory(), StoreBackendOptions{}), resource: &got}
+		_ = backend.RegisterClient(t.Context(), &Client{ClientID: "c", ClientSecret: "s3cret", TokenEndpointAuthMethod: "client_secret_post", GrantTypes: []string{GrantJWTBearer}})
+		p, _ := NewProvider(backend, Options{BaseURL: "https://server.example.com", IdentityAssertion: true})
+		for _, path := range c.otherPaths {
+			p.Routes(path)
+		}
+		form := url.Values{"grant_type": {GrantJWTBearer}, "client_id": {"c"}, "client_secret": {"s3cret"}, "assertion": {"a"}}
+		if c.resource != "" {
+			form.Set("resource", c.resource)
+		}
+		rec := serveCIMD(t, routesOf(t, p), http.MethodPost, "/token", form)
+		if rec.Code != c.status || got != c.want {
+			t.Errorf("resource %q: %d %s, backend saw %q", c.resource, rec.Code, rec.Body.String(), got)
+		}
+		if c.status == http.StatusBadRequest && !strings.Contains(rec.Body.String(), `"error":"invalid_target"`) {
+			t.Errorf("body = %s", rec.Body.String())
+		}
+	}
+}
+
+// resourceBackend records the resource of the identity assertion it is
+// asked to exchange.
+type resourceBackend struct {
+	*StoreBackend
+	resource *string
+}
+
+func (b *resourceBackend) ExchangeIdentityAssertion(_ context.Context, _ *Client, params IdentityAssertionParams) (*Token, error) {
+	*b.resource = params.Resource
+	return &Token{AccessToken: "issued"}, nil
 }
 
 func TestAnExpiredAccessTokenKeepsItsRefreshToken(t *testing.T) {
@@ -723,5 +800,214 @@ func TestFetchLimitsAURLItCannotParseByTheWholeURL(t *testing.T) {
 	f := &CIMDFetcher{send: host.send}
 	if _, err := f.Fetch(t.Context(), "https://bad host/%zz"); !errors.Is(err, ssrf.ErrFetch) {
 		t.Errorf("Fetch = %v", err)
+	}
+}
+
+// countingStore is a memory store that counts its operations.
+type countingStore struct {
+	*store.Memory
+	ops atomic.Int64
+}
+
+func (s *countingStore) Get(ctx context.Context, collection, key string) (json.RawMessage, bool, error) {
+	s.ops.Add(1)
+	return s.Memory.Get(ctx, collection, key)
+}
+
+func (s *countingStore) Put(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) error {
+	s.ops.Add(1)
+	return s.Memory.Put(ctx, collection, key, value, ttl)
+}
+
+func (s *countingStore) Delete(ctx context.Context, collection, key string) (bool, error) {
+	s.ops.Add(1)
+	return s.Memory.Delete(ctx, collection, key)
+}
+
+func TestReplayingTheStartOfALongRefreshChainIsCheapAfterTheFirstTime(t *testing.T) {
+	t.Parallel()
+	cs := &countingStore{Memory: store.NewMemory()}
+	backend := NewStoreBackend(cs, StoreBackendOptions{})
+	client := &Client{ClientID: "c", TokenEndpointAuthMethod: "none"}
+	first, _ := backend.issue(t.Context(), client, nil, "", "")
+	latest := first.RefreshToken
+	for range 50 {
+		refresh, _ := backend.LoadRefreshToken(t.Context(), client, latest)
+		next, _ := backend.ExchangeRefreshToken(t.Context(), client, refresh, nil)
+		latest = next.RefreshToken
+	}
+	_, _ = backend.LoadRefreshToken(t.Context(), client, first.RefreshToken)
+	before := cs.ops.Load()
+	_, _ = backend.LoadRefreshToken(t.Context(), client, first.RefreshToken)
+	again := cs.ops.Load() - before
+	revoked, _ := backend.LoadRefreshToken(t.Context(), client, latest)
+	if again > 2 || revoked != nil {
+		t.Errorf("second replay took %d store operations; latest token still valid: %v", again, revoked != nil)
+	}
+}
+
+// fakeHost serves testDocURL at once, or fails it when told to, and holds
+// every other request as slowHost does.
+type fakeHost struct {
+	slowHost
+	mu   sync.Mutex
+	doc  string
+	err  error
+	hits int
+}
+
+func newFakeHost() *fakeHost {
+	return &fakeHost{slowHost: slowHost{release: make(chan struct{})}}
+}
+
+func (h *fakeHost) serveDoc(doc string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.doc, h.err = doc, nil
+}
+
+func (h *fakeHost) fail(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.err = err
+}
+
+// docHits is how many times testDocURL was fetched.
+func (h *fakeHost) docHits() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hits
+}
+
+func (h *fakeHost) send(ctx context.Context, rawURL string, header http.Header, statuses ...int) (*ssrf.Response, error) {
+	if rawURL != testDocURL {
+		return h.slowHost.send(ctx, rawURL, header, statuses...)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.hits++
+	if h.err != nil {
+		return nil, h.err
+	}
+	return &ssrf.Response{StatusCode: http.StatusOK, Body: []byte(h.doc), Header: http.Header{"Cache-Control": {"max-age=60"}}}, nil
+}
+
+// startSlowFetches starts n fetches of the URLs url names, each from a
+// caller that hangs up at once, and waits until they are all held.
+func startSlowFetches(f *CIMDFetcher, n int, url func(i int) string) {
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+			defer cancel()
+			_, _ = f.Fetch(ctx, url(i))
+		})
+	}
+	wg.Wait()
+	synctest.Wait()
+}
+
+func TestACachedDocumentsRefreshHasReservedSlots(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		clock := newTestClock()
+		host := newFakeHost()
+		host.serveDoc(documentFor(testDocURL))
+		f := &CIMDFetcher{Now: clock.Now, send: host.send}
+		if _, err := f.Fetch(t.Context(), testDocURL); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(61 * time.Second)
+		startSlowFetches(f, cimdMaxFetches, func(i int) string {
+			return "https://h" + strconv.Itoa(i) + ".attacker" + strconv.Itoa(i/cimdMaxDomainFetches) + ".com/x"
+		})
+		doc, refreshErr := f.Fetch(t.Context(), testDocURL)
+		_, uncachedErr := f.Fetch(t.Context(), "https://other.example.org/client.json")
+		close(host.release)
+		synctest.Wait()
+		if refreshErr != nil || doc == nil || host.docHits() != 2 || !errors.Is(uncachedErr, errCIMDBusy) {
+			t.Errorf("refresh = %v after %d fetches; uncached = %v", refreshErr, host.docHits(), uncachedErr)
+		}
+	})
+}
+
+func TestAStaleDocumentIsServedWhenItsDomainIsBusy(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		clock := newTestClock()
+		host := newFakeHost()
+		host.serveDoc(documentFor(testDocURL))
+		f := &CIMDFetcher{Now: clock.Now, send: host.send}
+		_, _ = f.Fetch(t.Context(), testDocURL)
+		clock.Advance(61 * time.Second)
+		startSlowFetches(f, cimdMaxDomainFetches, func(i int) string { return "https://slow.example.com/" + strconv.Itoa(i) })
+		doc, err := f.Fetch(t.Context(), testDocURL)
+		close(host.release)
+		synctest.Wait()
+		if err != nil || doc == nil || doc.ClientID != testDocURL || host.docHits() != 1 {
+			t.Errorf("Fetch = %v, %v after %d fetches", doc, err, host.docHits())
+		}
+	})
+}
+
+func TestAStaleDocumentIsServedWhenItsRefreshFails(t *testing.T) {
+	t.Parallel()
+	errDown := fmt.Errorf("%w: HTTP 503", ssrf.ErrFetch)
+	cases := []struct {
+		name     string
+		refresh  func(*fakeHost)
+		stale    time.Duration
+		served   bool
+		attempts int
+	}{
+		{"the host is down", func(h *fakeHost) { h.fail(errDown) }, time.Minute, true, 2},
+		{"the host is down for too long", func(h *fakeHost) { h.fail(errDown) }, cimdMaxStale + time.Second, false, 2},
+		{"the document is now invalid", func(h *fakeHost) { h.serveDoc(`{"client_id": "https://elsewhere.example.com/c.json"}`) }, time.Minute, false, 2},
+		{"the address is busy", func(h *fakeHost) { h.fail(fmt.Errorf("%w: %w", ssrf.ErrFetch, errCIMDBusy)) }, time.Minute, true, 3},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			clock := newTestClock()
+			host := newFakeHost()
+			close(host.release)
+			host.serveDoc(documentFor(testDocURL))
+			f := &CIMDFetcher{Now: clock.Now, send: host.send}
+			_, _ = f.Fetch(t.Context(), testDocURL)
+			clock.Advance(60*time.Second + c.stale)
+			c.refresh(host)
+			first, firstErr := f.Fetch(t.Context(), testDocURL)
+			// A second request comes while a failure is remembered, which
+			// a busy refusal never is.
+			second, secondErr := f.Fetch(t.Context(), testDocURL)
+			if (first != nil) != c.served || (firstErr == nil) != c.served || (second != nil) != c.served || (secondErr == nil) != c.served {
+				t.Errorf("first %v, %v; second %v, %v", first, firstErr, second, secondErr)
+			}
+			if host.docHits() != c.attempts {
+				t.Errorf("fetched %d times, want %d", host.docHits(), c.attempts)
+			}
+		})
+	}
+}
+
+func TestConnectionsAreLimitedPerAddress(t *testing.T) {
+	t.Parallel()
+	var f CIMDFetcher
+	busy := netip.MustParseAddr("203.0.113.1")
+	var releases []func()
+	for range cimdMaxAddressFetches {
+		release, err := f.admit(busy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, release)
+	}
+	_, full := f.admit(busy)
+	other, otherErr := f.admit(netip.MustParseAddr("203.0.113.2"))
+	releases[0]()
+	again, againErr := f.admit(busy)
+	other()
+	if !errors.Is(full, errCIMDBusy) || otherErr != nil || againErr != nil || again == nil || len(f.addressOpen) != 1 {
+		t.Errorf("full %v; other %v; after a release %v; open %v", full, otherErr, againErr, f.addressOpen)
 	}
 }

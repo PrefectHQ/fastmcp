@@ -106,6 +106,11 @@ func TestStoreBackendReportsStoreFailures(t *testing.T) {
 			_, err := b.LoadAuthorizationCode(ctx, c, code)
 			return err
 		}},
+		{"a replayed code forgets its spent record", "delete", "spent-tokens", func(ctx context.Context, b *oauth.StoreBackend, c *oauth.Client, _ *oauth.Token) error {
+			code, _ := redeem(ctx, b, c)
+			_, err := b.LoadAuthorizationCode(ctx, c, code)
+			return err
+		}},
 		{"loading a refresh token reads it", "get", "refresh-tokens", func(ctx context.Context, b *oauth.StoreBackend, c *oauth.Client, tokens *oauth.Token) error {
 			_, err := b.LoadRefreshToken(ctx, c, tokens.RefreshToken)
 			return err

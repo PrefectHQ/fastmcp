@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -31,15 +32,61 @@ func (f *Fetcher) control(_, address string, _ syscall.RawConn) error {
 
 // dialAddr dials one validated address. The transport asks for the URL's
 // host and port, which are ignored: DNS was already answered and checked.
-func (f *Fetcher) dialAddr(addr netip.AddrPort) func(context.Context, string, string) (net.Conn, error) {
+func (f *Fetcher) dialAddr(addr netip.AddrPort, conns *openConns) func(context.Context, string, string) (net.Conn, error) {
 	d := f.dialer(true)
 	return func(ctx context.Context, network, _ string) (net.Conn, error) {
+		release := func() {}
+		if f.Admit != nil {
+			r, err := f.Admit(addr.Addr())
+			if err != nil {
+				return nil, fetchFailed("Connection to "+addr.String()+" not admitted: "+err.Error(), err)
+			}
+			if r != nil {
+				release = r
+			}
+		}
 		c, err := f.connect(ctx, d, network, addr.String())
 		if err != nil {
+			release()
 			return nil, err
 		}
-		return deadlineConn{Conn: c, timeout: f.timeout()}, nil
+		admitted := &admittedConn{Conn: deadlineConn{Conn: c, timeout: f.timeout()}, release: sync.OnceFunc(release)}
+		conns.add(admitted)
+		return admitted, nil
 	}
+}
+
+// openConns are the connections a fetch opened, which it closes when it
+// returns.
+type openConns struct {
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+func (o *openConns) add(c net.Conn) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.conns = append(o.conns, c)
+}
+
+func (o *openConns) closeAll() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, c := range o.conns {
+		// The transport may have closed it already, which is harmless.
+		_ = c.Close()
+	}
+}
+
+// admittedConn runs its Admit release once, when it closes.
+type admittedConn struct {
+	net.Conn
+	release func()
+}
+
+func (c *admittedConn) Close() error {
+	defer c.release()
+	return c.Conn.Close()
 }
 
 // dialProxy dials the proxy a proxy-trust fetch goes through, without the

@@ -47,6 +47,18 @@ type Fetcher struct {
 	// RequirePath refuses a URL whose path is empty or "/", as a client ID
 	// metadata document URL must have a path.
 	RequirePath bool
+	// Admit, when set, is called before each connection the fetch makes,
+	// with the checked address it is about to dial. An error refuses the
+	// connection and ends the fetch with an error that wraps ErrFetch and
+	// Admit's error. The release func it returns, which may be nil, runs
+	// once, when that connection closes or fails to open, and at the
+	// latest when the fetch returns.
+	//
+	// It lets a caller limit the connections to one address. It sees the
+	// addresses the fetch dials, not ones a lookup of its own would find,
+	// which a host's DNS could answer differently. It is not called in
+	// proxy-trust mode, where the proxy resolves the host.
+	Admit func(addr netip.Addr) (release func(), err error)
 
 	// Tests in this package set these to fetch from a local TLS server.
 	resolve func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -123,11 +135,21 @@ func (f *Fetcher) fetch(ctx context.Context, rawURL string, header http.Header, 
 		}
 	}
 
-	transports := f.transports(t)
+	// The transport closes a connection on its own after the response,
+	// but not before the fetch returns; closing them here runs every
+	// Admit release by then.
+	var conns openConns
+	defer conns.closeAll()
+	transports := f.transports(t, &conns)
 	var lastErr error
 	for _, tr := range transports {
 		resp, err := f.attempt(tr, req, rawURL, statuses)
 		if err == nil || errors.Is(err, ErrUnsafeURL) || errors.Is(err, ErrFetch) {
+			// A refusal at the dial arrives inside the client's *url.Error,
+			// whose message adds the request line to the refusal's own.
+			if refusal, ok := errors.AsType[*ssrfError](err); ok {
+				return nil, refusal
+			}
 			return resp, err
 		}
 		// A connection or protocol error moves on to the next address, as
@@ -144,7 +166,7 @@ func (f *Fetcher) fetch(ctx context.Context, rawURL string, header http.Header, 
 // address, or one through the proxy in proxy-trust mode. None reads proxy
 // settings from the environment, keeps connections, or speaks HTTP/2, which
 // httpx does not either by default.
-func (f *Fetcher) transports(t *target) []*http.Transport {
+func (f *Fetcher) transports(t *target, conns *openConns) []*http.Transport {
 	base := func() *http.Transport {
 		return &http.Transport{
 			TLSClientConfig:        &tls.Config{RootCAs: f.rootCAs, MinVersion: tls.VersionTLS12},
@@ -162,7 +184,7 @@ func (f *Fetcher) transports(t *target) []*http.Transport {
 	out := make([]*http.Transport, len(t.addrs))
 	for i, a := range t.addrs {
 		out[i] = base()
-		out[i].DialContext = f.dialAddr(netip.AddrPortFrom(a, t.port))
+		out[i].DialContext = f.dialAddr(netip.AddrPortFrom(a, t.port), conns)
 	}
 	return out
 }

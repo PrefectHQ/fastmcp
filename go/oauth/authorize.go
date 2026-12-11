@@ -113,13 +113,18 @@ func (p *Provider) authorizeSDK(w http.ResponseWriter, r *http.Request, params f
 		req.failWith(w, err)
 		return
 	}
+	resource, ok := p.targetResource(params["resource"])
+	if !ok {
+		req.fail(w, "invalid_target", "Resource "+params["resource"]+" is not served by this server", true)
+		return
+	}
 	location, err := p.backend.Authorize(r.Context(), client, AuthorizationParams{
 		State:                         params["state"],
 		Scopes:                        scopes,
 		CodeChallenge:                 challenge,
 		RedirectURI:                   redirectURI,
 		RedirectURIProvidedExplicitly: requested != nil,
-		Resource:                      params["resource"],
+		Resource:                      resource,
 	})
 	if err != nil {
 		req.failWith(w, err)

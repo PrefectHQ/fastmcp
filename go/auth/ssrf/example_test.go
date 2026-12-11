@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/prefectlabs/fastmcp-go/auth/ssrf"
@@ -64,6 +65,35 @@ func ExampleFetcher_FetchResponse() {
 	// Output:
 	// true
 	// URL must use HTTPS, got: http
+}
+
+func ExampleFetcher_admit() {
+	// Allow one connection at a time to each address, counting the
+	// addresses the fetches dial.
+	var mu sync.Mutex
+	open := map[netip.Addr]int{}
+	f := &ssrf.Fetcher{Admit: func(addr netip.Addr) (func(), error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if open[addr] >= 1 {
+			return nil, errors.New("one connection at a time")
+		}
+		open[addr]++
+		return func() {
+			mu.Lock()
+			defer mu.Unlock()
+			open[addr]--
+		}, nil
+	}}
+	// Another fetch holds the connection to 1.1.1.1, so this one ends
+	// before it dials.
+	open[netip.MustParseAddr("1.1.1.1")] = 1
+	_, err := f.Fetch(context.Background(), "https://1.1.1.1/jwks.json")
+	fmt.Println(errors.Is(err, ssrf.ErrFetch))
+	fmt.Println(err)
+	// Output:
+	// true
+	// Connection to 1.1.1.1:443 not admitted: one connection at a time
 }
 
 func ExampleErrUnsafeURL() {
