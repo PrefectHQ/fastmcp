@@ -122,3 +122,18 @@ def test_bare_slim_import_needs_only_mcp_types() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().endswith("OK")
+
+
+def test_client_extra_installs_skill_frontmatter_parser() -> None:
+    """`Client.read_skill()` builds a `Skill`, which parses SKILL.md with PyYAML."""
+    from importlib.metadata import requires
+
+    from packaging.requirements import Requirement
+
+    parsed = [Requirement(spec) for spec in requires("fastmcp-slim") or []]
+    client_requirements = {
+        req.name.lower()
+        for req in parsed
+        if req.marker is not None and req.marker.evaluate({"extra": "client"})
+    }
+    assert "pyyaml" in client_requirements
