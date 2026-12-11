@@ -124,6 +124,9 @@ and the optional title, description, and tags. Arguments to
 | `mime_type = "..."` | The MIME type, in place of the default for the return type. |
 | `tags = ["a", "b"]` | Tags, sent in `_meta.fastmcp.tags`. |
 | `allow_traversal = ["var"]` | Exempts template variables from the [traversal screen](#the-path-traversal-screen). |
+| `icons = [...]` | Icons for clients to show beside the resource: any expression that `Resource::icons` takes. |
+| `auth = ...` | Checks a request must pass to see or read the resource: any expression that `Resource::auth` takes. See [auth checks](auth-checks.md). |
+| `complete(var = ...)` | A completer for each named template variable, passed to `Resource::complete`; see [completion](completion.md).  Naming a variable the URI template does not have is a compile error. |
 | `crate = "..."` | The path to fastmcp, when your crate renames the dependency or reaches fastmcp through another crate that re-exports it. |
 
 ```rust
@@ -162,6 +165,120 @@ template as you wrote it in `uriTemplate`.
 
 Registering a second resource with the same URI replaces the first, and the
 server logs a warning through `tracing`.
+
+The builder methods `icons`, `annotations`, and `size` set the rest of what
+clients list. `annotations` takes a `fastmcp::protocol::Annotations`, which
+says who the resource is for, how important it is, and when it last
+changed. `size` is the size of the contents in bytes, which a host can show
+or use to estimate what a read costs; a template lists no size.
+
+### Cache hints
+
+`FastMCP::cache(ttl, scope)` lets clients keep every list and read for
+`ttl`. `Resource::cache(ttl, scope)` sets the hint of one resource's reads
+in its place, and a handler that returns a `ResourceResult` sets the hint
+of one read with `ResourceResult::ttl` and `ResourceResult::cache_scope`.
+Each field comes from the nearest of the three that sets it, so a handler
+can shorten the TTL and keep the resource's scope. A TTL of zero marks a
+read as stale at once.
+
+```rust
+use std::time::Duration;
+
+use fastmcp::{
+    Context, FastMCP, client::Client,
+    protocol::CacheScope,
+    resources::{Params, Resource, ResourceContent, ResourceResult},
+};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let prices = Resource::new("prices://today", |_: Context, _: Params| async {
+        ResourceResult::new([ResourceContent::text("AAPL 230.10")]).ttl(Duration::from_secs(5))
+    })?
+    .cache(Duration::from_secs(60), CacheScope::Private);
+    let mcp = FastMCP::new("Market")
+        .cache(Duration::from_secs(3600), CacheScope::Public)
+        .resource(prices);
+    let client = Client::connect(&mcp).await?;
+
+    let read = client.read_resource("prices://today").await?;
+    assert_eq!((read.ttl_ms, read.cache_scope), (Some(5_000), Some(CacheScope::Private)));
+    client.close().await?;
+    Ok(())
+}
+```
+
+## Files and directories
+
+`Resource::file(uri, path)` serves the file at `path`, read on every read,
+and `Resource::directory(uri, path, listing)` serves the list of files in
+a directory as JSON, `{"files": ["a.txt", "sub/b.txt"]}`, with each name
+relative to the directory, `/` between its parts, and the names sorted.
+They are the Python library's `FileResource` and `DirectoryResource`. The
+path must be absolute, so that what it names does not depend on the
+directory the server started in; a relative one is a
+`FileResourceError::RelativePath`.
+
+A file's MIME type is `text/plain`, or `text/html;profile=mcp-app` at a
+`ui://` URI, until `mime_type` names another. A file with a text MIME type
+is sent as text and any other as a blob. Text types are those that start
+with `text/` and the JSON, XML, and JavaScript types, so a file served as
+`application/json` arrives as JSON text, where the Python library sends it
+as a blob. A file that cannot be read, or a text file that is not UTF-8,
+fails the read with `Error reading file <path>`, and the server logs the
+cause.
+
+A `DirectoryListing` says which files to list: those directly in the
+directory by default, those in subdirectories too with `recursive()`, and
+those whose path matches a glob with `pattern(..)`. Patterns follow
+Python 3.14's `Path.glob`. In a pattern, `*` matches any run of characters
+but `/`, `?` one character, and `[a-c]` or `[!a]` one character of a set;
+`docs/*.md` lists the Markdown files in `docs`. A `**` segment matches any
+number of directories, so `**/*.md` lists the Markdown files at any depth
+and `docs/**` every file below `docs`. A recursive listing matches a
+pattern against the end of each path, as Python's `rglob` does, so `*.md`
+also finds Markdown files at any depth.
+
+A listing never follows a link to a directory, so it never leaves the
+directory through a link: neither `recursive()`, nor `**`, nor a pattern
+that names the link, such as `linked/*`, lists the files behind it. A link
+to a file is listed. Python's `glob` differs in one case: it follows a link
+that a pattern names, though not one that `**` reaches. A listing leaves out
+a subdirectory it cannot read.
+
+```rust
+use fastmcp::{FastMCP, client::Client, resources::{DirectoryListing, Resource}};
+use serde_json::json;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("fastmcp-docs-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("guides"))?;
+    std::fs::write(dir.join("README.md"), "# Notes\n")?;
+    std::fs::write(dir.join("guides/setup.md"), "Install it.\n")?;
+    std::fs::write(dir.join("logo.png"), [0x89, 0x50])?;
+
+    let mcp = FastMCP::new("Notes")
+        .resource(Resource::file("notes://readme", dir.join("README.md"))?.mime_type("text/markdown"))
+        .resource(Resource::directory(
+            "notes://index",
+            &dir,
+            DirectoryListing::new().recursive().pattern("*.md"),
+        )?);
+    let client = Client::connect(&mcp).await?;
+
+    let readme = client.read_resource("notes://readme").await?;
+    assert_eq!(serde_json::to_value(&readme.contents)?[0]["text"], "# Notes\n");
+    let index = client.read_resource("notes://index").await?;
+    let text = serde_json::to_value(&index.contents)?[0]["text"].clone();
+    let listing: serde_json::Value = serde_json::from_str(text.as_str().unwrap_or_default())?;
+    assert_eq!(listing, json!({ "files": ["README.md", "guides/setup.md"] }));
+    client.close().await?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+```
 
 ## Resource templates
 
@@ -388,7 +505,8 @@ invalid-params error as the attribute. `Resource::new` returns a
 `TemplateError` for a URI it cannot parse, such as one with `{?limit}`,
 which `?` converts into `fastmcp::Error` in a function that builds the
 server. Builder methods set `name`, `title`, `description`, `mime_type`,
-`tags`, `meta`, and `allow_traversal`. `meta` merges its keys into the
+`tags`, `meta`, `icons`, `annotations`, `size`, `cache`, `app` for an
+[MCP Apps](apps.md) page, and `allow_traversal`. `meta` merges its keys into the
 resource's `_meta`, as `Tool::meta` does, and tags are merged into the
 `fastmcp` key beside anything else it holds. Without `name`, the resource is
 named after its URI.

@@ -9,6 +9,7 @@
 use fastmcp::{
     Context, FastMCP, Json, State,
     client::{Client, ClientError},
+    protocol::Icon,
     tool, tools,
     tools::ToolError,
 };
@@ -80,6 +81,15 @@ fn dashboard() -> &'static str {
     "open the dashboard"
 }
 
+/// Echoes a count, with an icon and a schema written by hand.
+#[tool(
+    icons = [Icon::new("https://a.example/count.svg")],
+    output_schema = json!({ "type": "object", "properties": { "count": { "type": "integer" } } })
+)]
+fn count(n: u32) -> Json<Value> {
+    Json(json!({ "count": n }))
+}
+
 async fn connect(mcp: &FastMCP) -> Client {
     Client::connect(mcp).await.unwrap()
 }
@@ -146,8 +156,17 @@ async fn add_lists_its_description_and_argument_descriptions() {
       },
       "name": "add",
       "outputSchema": {
-        "format": "int64",
-        "type": "integer"
+        "properties": {
+          "result": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object",
+        "x-fastmcp-wrap-result": true
       }
     }
     "#);
@@ -257,6 +276,29 @@ async fn dashboard_carries_its_ui_resource() {
         tool["_meta"],
         json!({ "ui": { "resourceUri": "ui://weather/dashboard" } })
     );
+}
+
+#[tokio::test]
+async fn count_lists_its_icon_and_schema_and_runs() {
+    let mcp = FastMCP::new("s").tools(tools![count]);
+    let tool = listed(&mcp, "count").await;
+    let client = connect(&mcp).await;
+
+    let result = client.call_tool("count", json!({ "n": 2 })).await.unwrap();
+
+    assert_eq!(
+        (
+            tool["icons"].clone(),
+            tool["outputSchema"].clone(),
+            result.raw().structured_content.clone()
+        ),
+        (
+            json!([{ "src": "https://a.example/count.svg" }]),
+            json!({ "type": "object", "properties": { "count": { "type": "integer" } } }),
+            Some(json!({ "count": 2 }))
+        )
+    );
+    client.close().await.unwrap();
 }
 
 #[tokio::test]

@@ -7,13 +7,14 @@
 //! across `/`.
 
 mod error;
+mod file;
 mod registry;
 mod result;
 pub(crate) mod serve;
 mod template;
 mod uri_template;
 
-use std::{panic::AssertUnwindSafe, sync::Arc};
+use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
 use futures::{FutureExt, future::BoxFuture};
 use serde_json::json;
@@ -24,11 +25,13 @@ use self::template::Template;
 pub use self::{error::ParamError, uri_template::Part};
 pub use self::{
     error::ResourceError,
+    file::{DirectoryListing, FileResourceError},
     result::{IntoResourceResult, ResourceContent, ResourceResult},
     template::{Params, TemplateError},
 };
 use crate::{
     Context, FastMCP, ProtocolError, ServerHandle,
+    apps::AppConfig,
     completion::Completers,
     elicitation::{begin_round, end_round},
     middleware::{RequestError, Subject},
@@ -77,6 +80,11 @@ pub struct Resource {
     mime_type: Option<String>,
     tags: Vec<String>,
     meta: Option<JsonObject>,
+    icons: Option<Vec<protocol::Icon>>,
+    annotations: Option<protocol::Annotations>,
+    size: Option<u64>,
+    ttl: Option<Duration>,
+    cache_scope: Option<protocol::CacheScope>,
     allow_traversal: Vec<String>,
     handler: Handler,
     state: Vec<StateRequirement>,
@@ -137,6 +145,11 @@ impl Resource {
             mime_type: mime_type.map(str::to_owned),
             tags: Vec::new(),
             meta: None,
+            icons: None,
+            annotations: None,
+            size: None,
+            ttl: None,
+            cache_scope: None,
             allow_traversal: Vec::new(),
             handler,
             state: Vec::new(),
@@ -191,6 +204,49 @@ impl Resource {
         self
     }
 
+    /// Merges an MCP Apps configuration into the resource's `_meta.ui`,
+    /// for a resource that serves an app page.
+    #[must_use]
+    pub fn app(self, config: AppConfig) -> Resource {
+        self.meta(config.into_meta())
+    }
+
+    /// The icons clients show beside the resource, replacing any set
+    /// before.
+    #[must_use]
+    pub fn icons(mut self, icons: impl IntoIterator<Item = protocol::Icon>) -> Resource {
+        self.icons = Some(icons.into_iter().collect());
+        self
+    }
+
+    /// The annotations that tell a client who the resource is for, how
+    /// important it is, and when it last changed.
+    #[must_use]
+    pub fn annotations(mut self, annotations: protocol::Annotations) -> Resource {
+        self.annotations = Some(annotations);
+        self
+    }
+
+    /// The size in bytes of the resource's contents, which a host can show
+    /// or use to estimate what a read costs.  A template lists no size,
+    /// since its resources differ.
+    #[must_use]
+    pub fn size(mut self, bytes: u64) -> Resource {
+        self.size = Some(bytes);
+        self
+    }
+
+    /// How long a client may keep each read of the resource, and who may
+    /// keep it.  It replaces [`FastMCP::cache`](crate::FastMCP::cache) for
+    /// this resource, and a [`ResourceResult::ttl`] or
+    /// [`ResourceResult::cache_scope`] that the handler sets replaces it
+    /// for that read.  A TTL of zero marks each read as stale at once.
+    #[must_use]
+    pub fn cache(mut self, ttl: Duration, scope: protocol::CacheScope) -> Resource {
+        (self.ttl, self.cache_scope) = (Some(ttl), Some(scope));
+        self
+    }
+
     /// Exempts template variables from the traversal screen, which
     /// otherwise rejects a value, after percent-decoding, that has a `..`
     /// that climbs above its start, a NUL byte, or the form of an absolute
@@ -240,6 +296,9 @@ impl Resource {
         definition.description.clone_from(&self.description);
         definition.mime_type.clone_from(&self.mime_type);
         definition.meta = self.listed_meta();
+        definition.icons.clone_from(&self.icons);
+        definition.annotations.clone_from(&self.annotations);
+        definition.size = self.size;
         definition
     }
 
@@ -249,6 +308,8 @@ impl Resource {
         definition.description.clone_from(&self.description);
         definition.mime_type.clone_from(&self.mime_type);
         definition.meta = self.listed_meta();
+        definition.icons.clone_from(&self.icons);
+        definition.annotations.clone_from(&self.annotations);
         definition
     }
 
@@ -268,8 +329,9 @@ impl Resource {
     }
 
     /// Reads `uri`, which this resource serves with `params`: its contents,
-    /// or the requests for input that its handler asked for and the sealed
-    /// state.  A failure keeps its cause, for the middleware to see.
+    /// with the resource's cache hints where the handler set none, or the
+    /// requests for input that its handler asked for and the sealed state.
+    /// A failure keeps its cause, for the middleware to see.
     pub(crate) async fn read(
         &self,
         uri: &str,
@@ -278,10 +340,14 @@ impl Resource {
     ) -> Result<protocol::ReadResourceResponse, RequestError> {
         begin_round(&ctx)?;
         let outcome = (self.handler)(ctx.clone(), params).await;
-        match outcome {
-            Ok(contents) => Ok(contents
-                .into_protocol(uri, self.mime_type.as_deref())
-                .into()),
+        let read =
+            outcome.and_then(|contents| contents.into_protocol(uri, self.mime_type.as_deref()));
+        match read {
+            Ok(mut result) => {
+                result.ttl_ms = result.ttl_ms.or(self.ttl.map(result::millis));
+                result.cache_scope = result.cache_scope.or(self.cache_scope);
+                Ok(result.into())
+            }
             Err(error) => match error.into_outcome() {
                 Ok(error) => Err(error),
                 Err(request) => Ok(end_round(&ctx, request)?.into()),
@@ -332,10 +398,18 @@ impl FastMCP {
 mod tests {
     use rstest::rstest;
 
-    use super::{Params, Resource};
-    use serde_json::json;
+    use std::time::Duration;
 
-    use crate::{Context, FastMCP, client::Client, server::logs::Logs};
+    use super::{Params, Resource, ResourceContent, ResourceResult};
+    use serde_json::{Value, json};
+
+    use crate::{
+        Context, FastMCP,
+        apps::{AppConfig, AppCsp},
+        client::Client,
+        protocol::{Annotations, CacheScope, Icon, Role},
+        server::logs::Logs,
+    };
 
     fn constant(uri: &str, text: &'static str) -> Resource {
         Resource::new(uri, move |_: Context, _: Params| async move { text }).unwrap()
@@ -398,6 +472,110 @@ mod tests {
         let error = client.read_resource("a://b").await.unwrap_err();
 
         assert_eq!(error.to_string(), "no (-32603)");
+        client.close().await.unwrap();
+    }
+
+    fn annotated() -> Annotations {
+        Annotations::default()
+            .with_audience(vec![Role::User])
+            .with_priority(0.5)
+    }
+
+    /// The resources and templates of `mcp`, as a client lists them.
+    async fn listed(mcp: FastMCP) -> (Value, Value) {
+        let client = Client::connect(&mcp).await.unwrap();
+        let resources = client.list_resources().await.unwrap();
+        let templates = client.list_resource_templates().await.unwrap();
+        client.close().await.unwrap();
+        (json!(resources), json!(templates))
+    }
+
+    #[tokio::test]
+    async fn clients_list_the_resources_metadata() {
+        let icon = Icon::new("https://a.example/r.png");
+        let mcp = FastMCP::new("s")
+            .resource(
+                constant("a://fixed", "")
+                    .icons([icon.clone()])
+                    .annotations(annotated())
+                    .size(42)
+                    .app(
+                        AppConfig::new()
+                            .csp(AppCsp::new().connect_domains(["https://api.example"])),
+                    ),
+            )
+            .resource(
+                constant("a://{x}", "")
+                    .icons([icon])
+                    .annotations(annotated())
+                    .size(7),
+            );
+
+        let listed = listed(mcp).await;
+
+        assert_eq!(
+            listed,
+            (
+                json!([{
+                    "uri": "a://fixed", "name": "a://fixed", "mimeType": "text/plain", "size": 42,
+                    "icons": [{ "src": "https://a.example/r.png" }],
+                    "annotations": { "audience": ["user"], "priority": 0.5 },
+                    "_meta": { "ui": { "csp": { "connectDomains": ["https://api.example"] } } },
+                }]),
+                json!([{
+                    "uriTemplate": "a://{x}", "name": "a://{x}", "mimeType": "text/plain",
+                    "icons": [{ "src": "https://a.example/r.png" }],
+                    "annotations": { "audience": ["user"], "priority": 0.5 },
+                }]),
+            )
+        );
+    }
+
+    /// A resource whose handler sets `ttl` and `scope` on its result.
+    fn hinted(ttl: Option<u64>, scope: Option<CacheScope>) -> Resource {
+        Resource::new("a://b", move |_: Context, _: Params| async move {
+            let result = ResourceResult::new([ResourceContent::text("x")]);
+            let result = match ttl {
+                Some(ms) => result.ttl(Duration::from_millis(ms)),
+                None => result,
+            };
+            match scope {
+                Some(scope) => result.cache_scope(scope),
+                None => result,
+            }
+        })
+        .unwrap()
+    }
+
+    const MINUTE: Duration = Duration::from_secs(60);
+
+    #[rstest]
+    #[case::none(None, None, hinted(None, None), (Some(0), Some(CacheScope::Private)))]
+    #[case::server(Some(CacheScope::Public), None, hinted(None, None), (Some(60_000), Some(CacheScope::Public)))]
+    #[case::resource(Some(CacheScope::Public), Some(CacheScope::Private), hinted(None, None), (Some(1_000), Some(CacheScope::Private)))]
+    #[case::result_ttl(Some(CacheScope::Public), Some(CacheScope::Private), hinted(Some(0), None), (Some(0), Some(CacheScope::Private)))]
+    #[case::result_scope(Some(CacheScope::Private), None, hinted(None, Some(CacheScope::Public)), (Some(60_000), Some(CacheScope::Public)))]
+    #[tokio::test]
+    async fn the_nearest_cache_hint_wins_field_by_field(
+        #[case] server: Option<CacheScope>,
+        #[case] resource: Option<CacheScope>,
+        #[case] hinted: Resource,
+        #[case] expected: (Option<u64>, Option<CacheScope>),
+    ) {
+        let hinted = match resource {
+            Some(scope) => hinted.cache(Duration::from_secs(1), scope),
+            None => hinted,
+        };
+        let mcp = FastMCP::new("s").resource(hinted);
+        let mcp = match server {
+            Some(scope) => mcp.cache(MINUTE, scope),
+            None => mcp,
+        };
+        let client = Client::connect(&mcp).await.unwrap();
+
+        let read = client.read_resource("a://b").await.unwrap();
+
+        assert_eq!((read.ttl_ms, read.cache_scope), expected);
         client.close().await.unwrap();
     }
 }

@@ -99,8 +99,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 A tool that returns `Json<T>` gets an output schema from `T` and sends the
-value as `structuredContent`. A number or a bool is structured content
-too, a `String` is one text block, and `ToolResult` builds any other result
+value as `structuredContent`. A number, a bool, or a `Json<T>` whose `T` is
+not an object is structured content too, sent as `{"result": value}` as
+Python sends it, a `String` is one text block, and `ToolResult` builds any other result
 by hand. A bare struct or `Vec` does not compile as a result: wrap it in
 `Json`.
 Arguments are deserialized before the function runs, and a call with a
@@ -130,6 +131,17 @@ Python's `{"msg", "extra"}` shape); `ctx.read_resource(uri).await`,
 `ctx.get_prompt(name, args).await`, and `ctx.list_tools().await` call the
 server's own components through its middleware; and `ctx.extract::<T>()`
 makes any `FromContext` type. Read `docs/context.md`.
+
+Components carry Python's metadata through builder methods and attribute
+arguments: `icons = [Icon::new(url)]` on `#[tool]`, `#[resource]`, and
+`#[prompt]`; `output_schema = json!({..})` and `Tool::annotations` on a
+tool; `annotations`, `size`, and `cache(ttl, scope)` on a `Resource`; and
+`meta` on a `Prompt`. `FastMCP` takes `title`, `description`,
+`website_url`, and `icons`. `Resource::file(uri, path)` and
+`Resource::directory(uri, path, DirectoryListing::new())` serve a file or a
+directory listing from an absolute path, and `tools::feedback_tool(handler)`
+is Python's `create_feedback_tool`. `Tool::app(AppConfig)` and
+`Tool::visibility` set an MCP Apps tool's `_meta.ui`; read `docs/apps.md`.
 
 The macros find the library through the `fastmcp-rs` dependency in the
 package's `Cargo.toml`, under whatever name it has there. A package that

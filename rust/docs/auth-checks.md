@@ -52,6 +52,46 @@ async fn main() {
 }
 ```
 
+The attributes take the same expression after `auth =`:
+
+```rust
+use fastmcp::{FastMCP, auth::require_scopes, client::Client, prompt, prompts, resource, resources, tool, tools};
+
+/// Delete every note.
+#[tool(auth = require_scopes(["notes:admin"]))]
+fn purge_notes() -> String {
+    "purged".to_owned()
+}
+
+/// The audit log.
+#[resource("notes://audit", auth = require_scopes(["notes:admin"]))]
+fn audit_log() -> String {
+    "nothing yet".to_owned()
+}
+
+/// Review the notes.
+#[prompt(auth = [require_scopes(["notes:read"]), require_scopes(["notes:admin"])])]
+fn review() -> String {
+    "Review the notes.".to_owned()
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mcp = FastMCP::new("notes")
+        .tools(tools![purge_notes])
+        .resources(resources![audit_log])
+        .prompts(prompts![review]);
+
+    // In memory there is no token, so every guarded component is hidden.
+    let client = Client::connect(&mcp).await?;
+    assert!(client.list_tools().await?.is_empty());
+    assert!(client.list_resources().await?.is_empty());
+    assert!(client.list_prompts().await?.is_empty());
+    client.close().await?;
+    Ok(())
+}
+```
+
 A caller that fails a component's checks sees the server as if the
 component were not registered.  The lists leave it out, and a call, read,
 or get answers with the same error as for a name or URI the server does

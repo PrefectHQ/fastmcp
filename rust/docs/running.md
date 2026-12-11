@@ -21,10 +21,11 @@ server by value:
 | --- | --- |
 | `instructions` | Text that tells a model how to use the server. |
 | `version` | The version clients see. The default is the fastmcp-rs version. |
+| `title`, `description`, `website_url`, `icons` | What clients show about the server beside its name: a human-readable name, a short description, the address of its website, and its icons. |
 | `state` | A value that handlers read with a `State<T>` parameter; see [Tools](tools.md). |
 | `mask_error_details` | Hides the text of unexpected tool errors from clients; see [Tools](tools.md). A new server starts with the setting of `FASTMCP_MASK_ERROR_DETAILS`. |
 | `list_page_size` | The most items in one page of a list result. |
-| `cache` | The cache lifetime and scope that results advertise. |
+| `cache` | The cache lifetime and scope that results advertise; a resource can set its own (see [Resources](resources.md#cache-hints)). |
 | `request_state_key`, `request_state_keys`, `request_state_ttl` | How request state is sealed; see [Request state](#request-state). |
 | `auth` | A provider that verifies a bearer token on every HTTP request; see [Authentication](auth.md). |
 | `route` | An HTTP route beside the endpoint, such as a health check; see [Custom routes](#custom-routes). |

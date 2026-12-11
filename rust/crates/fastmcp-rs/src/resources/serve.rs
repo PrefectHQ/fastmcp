@@ -139,10 +139,12 @@ impl Operation for ReadResource {
                 .into()),
         };
         // Only a finished read carries cache hints; a request for input is
-        // not cacheable.
+        // not cacheable.  A hint that the resource or its handler set stays,
+        // as Python FastMCP keeps each field a handler set.
         result.map(|response| match response {
             ReadResourceResponse::Complete(mut result) => {
-                (result.ttl_ms, result.cache_scope) = hints;
+                result.ttl_ms = result.ttl_ms.or(hints.0);
+                result.cache_scope = result.cache_scope.or(hints.1);
                 ReadResourceResponse::Complete(result)
             }
             other => other,

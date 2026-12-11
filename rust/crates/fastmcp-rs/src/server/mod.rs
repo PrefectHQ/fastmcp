@@ -5,6 +5,7 @@ mod capabilities;
 pub(crate) mod changes;
 pub(crate) mod discover;
 pub(crate) mod dispatch;
+mod display;
 pub(crate) mod handle;
 mod handle_changes;
 pub(crate) mod handler;
@@ -133,6 +134,7 @@ impl FastMCP {
                 name: name.into(),
                 instructions: None,
                 version: None,
+                display: display::Display::default(),
                 tools: crate::tools::Registry::default(),
                 resources: crate::resources::Registry::default(),
                 prompts: crate::prompts::Registry::default(),
@@ -311,7 +313,7 @@ impl FastMCP {
     }
 
     /// Checks that the server can serve: every component's state is
-    /// registered, every tool's headers are valid, the extensions fit
+    /// registered, every tool can be registered, the extensions fit
     /// together, and the request-state key can be used.
     pub(crate) fn freeze(&self, over_http: bool) -> Result<Frozen, Error> {
         {

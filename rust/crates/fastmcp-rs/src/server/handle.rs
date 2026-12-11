@@ -32,6 +32,7 @@ pub(crate) struct Components {
     pub(crate) name: String,
     pub(crate) instructions: Option<String>,
     pub(crate) version: Option<String>,
+    pub(crate) display: super::display::Display,
     pub(crate) tools: crate::tools::Registry,
     pub(crate) resources: crate::resources::Registry,
     pub(crate) prompts: crate::prompts::Registry,
@@ -184,8 +185,10 @@ impl ServerHandle {
     /// # Errors
     ///
     /// Returns [`Error::InvalidTool`] when the tool's `x-mcp-header`
-    /// annotations are not valid, and [`Error::MissingState`] when it needs
-    /// a `State<T>` the server does not have.  The server is unchanged then.
+    /// annotations are not valid, its output schema does not describe an
+    /// object, or its app page is not a `ui://` URI; and
+    /// [`Error::MissingState`] when it needs a `State<T>` the server does
+    /// not have.  The server is unchanged then.
     pub fn add_tool(&self, tool: Tool) -> Result<(), Error> {
         tool.check_header()?;
         self.read().check_state(tool.required_state())?;

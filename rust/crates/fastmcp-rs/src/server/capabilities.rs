@@ -2,7 +2,7 @@
 //! version, and instructions.
 
 use rmcp::model::{
-    ExtensionCapabilities, Implementation, PromptsCapability, ProtocolVersion, ResourcesCapability,
+    ExtensionCapabilities, PromptsCapability, ProtocolVersion, ResourcesCapability,
     ServerCapabilities, ServerConfig, ToolsCapability,
 };
 use serde_json::{Value, from_value};
@@ -74,7 +74,11 @@ pub(crate) fn server_config(
         .clone()
         .unwrap_or_else(|| crate::version().to_owned());
     let mut config = ServerConfig::new(capabilities)
-        .with_server_info(Implementation::new(components.name.clone(), version))
+        .with_server_info(
+            components
+                .display
+                .implementation(components.name.clone(), version),
+        )
         .with_protocol_version(ProtocolVersion::V_2026_07_28);
     config.instructions.clone_from(&components.instructions);
     config

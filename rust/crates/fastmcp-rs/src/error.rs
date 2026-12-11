@@ -18,13 +18,14 @@ pub enum Error {
         /// The name of the missing type.
         type_name: &'static str,
     },
-    /// A tool's input schema has an `x-mcp-header` annotation that the
-    /// protocol does not allow.
+    /// A tool cannot be registered: its input schema has an `x-mcp-header`
+    /// annotation that the protocol does not allow, its output schema does
+    /// not describe an object, or its app page is not a `ui://` URI.
     #[error("tool {tool}: {reason}")]
     InvalidTool {
         /// The name of the tool.
         tool: String,
-        /// What is wrong with its annotation.
+        /// What is wrong with it.
         reason: String,
     },
     /// A server extension cannot be registered: its identifier is not

@@ -12,6 +12,7 @@ use proc_macro::TokenStream;
 
 mod crate_path;
 mod params;
+mod per_argument;
 mod prompt;
 mod resource;
 mod tool;
@@ -45,7 +46,12 @@ mod uri_template;
 /// - `tags = ["..", ..]` adds tags, sent as `_meta.fastmcp.tags`.
 /// - `read_only`, `destructive`, `idempotent`, and `open_world` set the
 ///   annotations of the same names.
-/// - `ui = "ui://.."` links the tool to an MCP Apps page.
+/// - `ui = "ui://.."` links the tool to an MCP Apps page; a URI in any
+///   other scheme is a compile error.
+/// - `icons = EXPR`, `output_schema = EXPR`, `auth = EXPR`, and
+///   `timeout = EXPR` pass the expression to the `Tool` builder method of
+///   the same name, such as `icons = [Icon::new("https://..")]` or
+///   `output_schema = json!({ "type": "object" })`.
 /// - `blocking` runs a synchronous function on tokio's blocking thread pool.
 /// - `crate = ".."` names the path to the `fastmcp` crate, when the macro
 ///   cannot find it in `Cargo.toml`, such as when it comes through another
@@ -73,8 +79,13 @@ pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// Arguments after the URI, all optional: `name = ".."`,
 /// `description = ".."`, `title = ".."`, `mime_type = ".."`,
-/// `tags = ["..", ..]`, `allow_traversal = ["variable", ..]`, and
-/// `crate = ".."`.  The default name is the function's name and the default
+/// `tags = ["..", ..]`, `allow_traversal = ["variable", ..]`,
+/// `icons = EXPR`, `auth = EXPR`, `complete(variable = EXPR, ..)`, and
+/// `crate = ".."`.  `icons` and `auth` pass the expression to the
+/// `Resource` builder method of the same name, and `complete` calls
+/// `Resource::complete("variable", EXPR)` for each template variable it
+/// names; naming a variable the URI template does not have is a compile
+/// error.  The default name is the function's name and the default
 /// description is its doc comment.
 ///
 /// `docs/resources.md` in the repository has examples of each.
@@ -96,7 +107,14 @@ pub fn resource(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// `Result` of one.  Register it with `prompts![name]`.
 ///
 /// Arguments, all optional: `name = ".."`, `description = ".."`,
-/// `title = ".."`, `tags = ["..", ..]`, and `crate = ".."`.  The default
+/// `title = ".."`, `tags = ["..", ..]`, `icons = EXPR`, `auth = EXPR`,
+/// `complete(argument = EXPR, ..)`, `argument_titles(argument = "..", ..)`,
+/// and `crate = ".."`.  `icons` and `auth` pass the expression to the
+/// `Prompt` builder method of the same name.  `complete` calls
+/// `Prompt::complete("argument", EXPR)` and `argument_titles` calls
+/// `Prompt::argument_title("argument", "..")` for each argument they
+/// name; naming a parameter that is not a prompt argument is a compile
+/// error.  The default
 /// name is the function's name and the default description is its doc
 /// comment.
 ///
