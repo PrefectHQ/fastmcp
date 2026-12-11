@@ -281,6 +281,24 @@ the `client-auth` feature.
   gets the client an internal error.
   `Error::InvalidExtension` and `Error::ExtensionStart` report an
   extension that cannot be served or fails to start.
+- The rest of Python FastMCP's `Context` that a stateless server can
+  serve: `client_id`, `client_extension`, `client_supports_extension`,
+  `transport` (a `TransportKind`: stdio, streamable HTTP, or memory),
+  public `mask_error_details`, `log_extra` and `log_data` for structured log data,
+  `logger(name)` for a named logger, log messages in Python's
+  `{"msg", "extra"}` shape, and `FromContext` with
+  `Context::extract`.  A handler can call its own server through the
+  middleware with `list_tools`, `list_resources`,
+  `list_resource_templates`, `list_prompts`, `read_resource`, and
+  `get_prompt`; these keep the request's caller, nest at most 32 deep,
+  fail once the server's lifespan has stopped, even from a detached context,
+  mask unexpected errors as the server masks, and store values in a layer
+  over the caller's.
+  Printing a `RequestSnapshot` or an `AccessToken` with `Debug` redacts
+  every credential header, such as `x-api-key`, and any claim that holds
+  the bearer token, and `all_http_headers` marks credential headers
+  sensitive.  `ContextSink::log_named` receives a named logger's messages,
+  and `RequestSnapshot` gains `transport`.
 - `ServerHandle::call_tool`, which runs a tool the way a `tools/call` ends,
   for work that outlives the request, and `Context::detached`, which
   restores a request from a `RequestSnapshot` taken with `ctx.snapshot()`

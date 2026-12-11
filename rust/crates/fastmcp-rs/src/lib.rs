@@ -121,7 +121,10 @@ mod doc_examples;
 #[cfg(doctest)]
 mod skill_examples;
 
-pub use context::{AccessToken, Context, ContextSink, LogLevel, RequestKind, RequestSnapshot};
+pub use context::{
+    AccessToken, Context, ContextSink, FromContext, LogLevel, Logger, RequestKind, RequestSnapshot,
+    TransportKind,
+};
 pub use error::{Error, ProtocolError};
 #[cfg(feature = "macros")]
 pub use fastmcp_rs_macros::{prompt, resource, tool};

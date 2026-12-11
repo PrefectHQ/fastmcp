@@ -29,6 +29,9 @@ pub(crate) struct Lifespan {
     ever_started: AtomicBool,
     /// Set once a request has checked for a lifespan that never started.
     checked: AtomicBool,
+    /// Set when the last holder leaves, and cleared when a start joins.
+    /// A server that never started is not stopped.
+    stopped: AtomicBool,
 }
 
 #[derive(Default)]
@@ -64,6 +67,7 @@ impl ServerHandle {
             started?;
         }
         state.holders += 1;
+        self.shared.lifespan.stopped.store(false, Ordering::Release);
         self.shared
             .lifespan
             .ever_started
@@ -82,6 +86,7 @@ impl ServerHandle {
         state.holders -= 1;
         *left = true;
         if state.holders == 0 {
+            self.shared.lifespan.stopped.store(true, Ordering::Release);
             stop_all(&mut state.started, STOP_TIMEOUT).await;
         }
     }
@@ -105,8 +110,27 @@ impl ServerHandle {
     async fn stop_abandoned(&self) {
         let mut state = self.shared.lifespan.state.lock().await;
         if state.holders == 0 {
+            // A first start that was cancelled never ran the lifespan, so it
+            // leaves a server that never started as it was.
+            let ever_started = self.shared.lifespan.ever_started.load(Ordering::Acquire);
+            if ever_started {
+                self.shared.lifespan.stopped.store(true, Ordering::Release);
+            }
             stop_all(&mut state.started, STOP_TIMEOUT).await;
         }
+    }
+
+    /// Serving the server again without a lifespan holder, as an embedded
+    /// HTTP service does, leaves it no longer stopped.
+    pub(crate) fn clear_stopped(&self) {
+        self.shared.lifespan.stopped.store(false, Ordering::Release);
+    }
+
+    /// Whether the lifespan ran and its last holder has left, so that the
+    /// extensions and providers a request uses are stopped.  In-process
+    /// calls refuse to run then.
+    pub(crate) fn stopped(&self) -> bool {
+        self.shared.lifespan.stopped.load(Ordering::Acquire)
     }
 }
 

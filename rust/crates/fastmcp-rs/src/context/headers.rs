@@ -3,6 +3,8 @@
 
 use http::HeaderMap;
 
+use super::redact::is_credential_header;
+
 /// Headers a handler should not copy onto a request to another service:
 /// credentials meant for this server, hop-by-hop headers that describe this
 /// connection, and headers whose values belong to this request's body.  The
@@ -53,4 +55,17 @@ pub(super) fn from_pairs(pairs: &[(String, String)]) -> HeaderMap {
         Some((name, http::HeaderValue::try_from(value).ok()?))
     });
     parsed.collect()
+}
+
+/// `headers` with each credential's value marked sensitive, which makes
+/// `Debug` print `Sensitive` for it and leaves the value itself unchanged.
+/// A value already marked, such as one that the application's own layer
+/// marked, stays marked.
+pub(super) fn marked(mut headers: HeaderMap) -> HeaderMap {
+    for (name, value) in &mut headers {
+        if is_credential_header(name.as_str()) {
+            value.set_sensitive(true);
+        }
+    }
+    headers
 }

@@ -229,6 +229,7 @@ impl ServerHandle {
 
     pub(crate) fn mark_serving(&self) {
         self.shared.serving.store(true, Ordering::Release);
+        self.clear_stopped();
     }
 
     /// The server's extensions, cloned out of the registry, so that the

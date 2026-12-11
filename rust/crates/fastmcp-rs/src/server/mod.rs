@@ -37,6 +37,7 @@ pub use self::{
 use crate::{
     Context, Error,
     completion::{self, CompletionRequest, Fallback, IntoCompletion},
+    context::TransportKind,
     protocol,
     tools::Tool,
 };
@@ -331,6 +332,7 @@ impl FastMCP {
             server: self.handle.clone(),
             shutdown: CancellationToken::new(),
             abort: CancellationToken::new(),
+            transport: over_http.then_some(TransportKind::StreamableHttp),
         };
         self.handle.mark_serving();
         Ok(frozen)
@@ -349,7 +351,24 @@ impl FastMCP {
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
     {
-        self.freeze(false)?.serve((reader, writer)).await
+        self.serve_as(None, reader, writer).await
+    }
+
+    /// Serves one connection of a client that connects over `transport`,
+    /// which the context of its requests reports.
+    pub(crate) async fn serve_as<R, W>(
+        &self,
+        transport: Option<TransportKind>,
+        reader: R,
+        writer: W,
+    ) -> Result<(), Error>
+    where
+        R: AsyncRead + Send + Unpin + 'static,
+        W: AsyncWrite + Send + Unpin + 'static,
+    {
+        let mut frozen = self.freeze(false)?;
+        frozen.transport = transport;
+        frozen.serve((reader, writer)).await
     }
 }
 
@@ -364,6 +383,8 @@ pub(crate) struct Frozen {
     /// Cancelled when the HTTP server gives up on requests still running,
     /// which drops their handlers.
     pub(crate) abort: CancellationToken,
+    /// How the clients of this server connect, when the server knows.
+    pub(crate) transport: Option<TransportKind>,
 }
 
 impl Frozen {

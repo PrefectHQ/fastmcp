@@ -33,17 +33,18 @@ pub struct AccessToken {
     pub original_client_id: Option<String>,
 }
 
-// Written by hand so that the token never reaches a log.
+// Written by hand so that the token never reaches a log, not even as a
+// claim that a verifier copied it into.
 impl std::fmt::Debug for AccessToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AccessToken")
-            .field("token", &"<redacted>")
+            .field("token", &super::redact::REDACTED)
             .field("client_id", &self.client_id)
             .field("scopes", &self.scopes)
             .field("expires_at", &self.expires_at)
             .field("resource", &self.resource)
             .field("subject", &self.subject)
-            .field("claims", &self.claims)
+            .field("claims", &super::redact::claims(&self.claims, &self.token))
             .field("original_client_id", &self.original_client_id)
             .finish()
     }

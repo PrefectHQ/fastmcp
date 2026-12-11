@@ -234,3 +234,41 @@ async fn an_extension_registered_after_the_start_is_refused() {
         (1, 2)
     );
 }
+
+#[tokio::test]
+async fn the_server_is_stopped_once_its_last_holder_leaves_until_it_starts_again() {
+    let (mcp, _received) = recorded();
+    let handle = mcp.handle();
+    let running = mcp.start().await.unwrap();
+    let while_running = handle.stopped();
+    running.stop().await;
+    let stopped = handle.stopped();
+    let again = mcp.start().await.unwrap();
+    let restarted = !handle.stopped();
+    again.stop().await;
+
+    assert_eq!((while_running, stopped, restarted), (false, true, true));
+}
+
+#[tokio::test]
+async fn an_abandoned_first_start_leaves_a_server_that_never_started_unstopped() {
+    let (mcp, _received) = recorded();
+    let handle = mcp.handle();
+
+    handle.stop_abandoned().await;
+
+    assert!(!handle.stopped());
+}
+
+#[cfg(feature = "http-server")]
+#[tokio::test]
+async fn serving_an_http_service_without_a_holder_is_not_stopped() {
+    let (mcp, _received) = recorded();
+    let handle = mcp.handle();
+    mcp.start().await.unwrap().stop().await;
+    let stopped = handle.stopped();
+
+    let _service = mcp.http_service().unwrap();
+
+    assert_eq!((stopped, handle.stopped()), (true, false));
+}

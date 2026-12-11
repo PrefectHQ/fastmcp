@@ -133,7 +133,10 @@ async fn a_detached_context_logs_and_reports_progress_through_its_sink() {
     received.recv_many(&mut calls, 3).await;
     assert_eq!(
         calls,
-        [r#"log Info "kept""#, r#"progress 1 Some(2.0) Some("half")"#]
+        [
+            r#"log Info {"extra":null,"msg":"kept"}"#,
+            r#"progress 1 Some(2.0) Some("half")"#
+        ]
     );
 }
 
@@ -248,7 +251,7 @@ async fn a_detached_context_runs_a_tool_through_the_server() {
         ),
         (
             json!("tools/call"),
-            Some(r#"log Info "working""#.to_owned())
+            Some(r#"log Info {"extra":null,"msg":"working"}"#.to_owned())
         )
     );
 }
@@ -367,3 +370,10 @@ fn debug_output_leaves_out_the_credentials() {
         "{printed}"
     );
 }
+
+mod extract;
+#[cfg(all(feature = "http-server", feature = "http-client"))]
+mod http_server;
+mod inprocess;
+mod redaction;
+mod request;
