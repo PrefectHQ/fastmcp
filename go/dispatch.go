@@ -56,11 +56,18 @@ func (s *Server) dispatch(next mcp.MethodHandler) mcp.MethodHandler {
 		return s.route(ctx, method, req, next)
 	}
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		req = s.restoreScreenedName(ctx, req)
+		ctx = withSentCall(ctx, req)
 		ctx = withRequest(ctx, &request{server: s, src: newLiveSource(method, req)})
 		paged, req, cursor := pagerOf(req)
 		return s.atBoundary(method, req, func() (mcp.Result, error) {
 			return s.traced(ctx, method, req, func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 				res, err := s.serveChain(ctx, method, req, route)
+				if err == nil {
+					if checkErr := s.checkUnroutedCall(ctx); checkErr != nil {
+						return nil, checkErr
+					}
+				}
 				if err != nil || paged == nil {
 					return res, err
 				}
@@ -82,7 +89,7 @@ func (s *Server) addMiddleware(wrap dispatchWrapper) {
 func (s *Server) route(ctx context.Context, method string, req mcp.Request, next mcp.MethodHandler) (mcp.Result, error) {
 	switch r := req.(type) {
 	case *mcp.ListToolsRequest:
-		return toolLister.list(ctx, s, r, next)
+		return toolLister.list(ctx, s, r, s.listBoundTools(next))
 	case *mcp.ListResourcesRequest:
 		return resourceLister.list(ctx, s, r, next)
 	case *mcp.ListResourceTemplatesRequest:
@@ -116,14 +123,26 @@ func (s *Server) route(ctx context.Context, method string, req mcp.Request, next
 // an error into what the client sees, so callTool does that itself.
 func (s *Server) callTool(next mcp.MethodHandler) ToolCallHandler {
 	call := func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error) {
+		markRouted(ctx)
+		ctx = withToolLookups(ctx)
 		if s.hidden(ctx, "tool", req.Params.Name) {
 			return nil, unknownComponent("tool", req.Params.Name)
+		}
+		if s.filtersComponents(ctx) {
+			if reached := s.reachedTool(ctx, req.Session, req.Extra, req.Params.Name); disabledItem(ctx, s, reached) {
+				if res, twin, err := s.callTwin(ctx, req, reached); twin {
+					return res, err
+				}
+				return nil, unknownComponent("tool", req.Params.Name)
+			}
+		}
+		if err := s.checkOwnHeaders(ctx, req); err != nil {
+			return nil, err
 		}
 		res, err := next(ctx, "tools/call", req)
 		if !sdkRefused(err, fmt.Sprintf("unknown tool %q", req.Params.Name)) {
 			return res, err
 		}
-		ctx = withToolLookups(ctx)
 		for i, p := range s.currentProviders() {
 			if tool, listed := s.providerTool(ctx, i, p, req.Params.Name); listed {
 				if checkErr := s.checkProviderCall(ctx, req, tool); checkErr != nil {
@@ -172,7 +191,12 @@ func (s *Server) readResource(ctx context.Context, req *mcp.ReadResourceRequest,
 			return s.completeRead(res, err, uri, route.mimeType)
 		}
 	}
-	if own.refused {
+	if own.refused || s.sdkReadDisabled(ctx, uri) {
+		if r, found := s.sdkFixed(ctx, uri); found && (!own.refused || own.disabledFixed) {
+			if res, twin, err := s.readTwin(ctx, req, r); twin {
+				return res, err
+			}
+		}
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
 	res, err := next(ctx, "resources/read", req)
@@ -180,6 +204,14 @@ func (s *Server) readResource(ctx context.Context, req *mcp.ReadResourceRequest,
 		return res, err
 	}
 	for _, p := range s.currentProviders() {
+		if s.providerReadDisabled(ctx, p, uri) {
+			if r, found := fixedResource(ctx, p, uri); found {
+				if res, twin, twinErr := s.readTwin(ctx, req, r); twin {
+					return res, twinErr
+				}
+			}
+			return nil, err
+		}
 		if provided, ok, providedErr := p.ReadResource(ctx, req); ok {
 			return s.completeRead(provided, providedErr, uri, "")
 		}
@@ -194,6 +226,14 @@ func (s *Server) readResource(ctx context.Context, req *mcp.ReadResourceRequest,
 func (s *Server) getPrompt(ctx context.Context, req *mcp.GetPromptRequest, next mcp.MethodHandler) (mcp.Result, error) {
 	if s.hidden(ctx, "prompt", req.Params.Name) {
 		return nil, unknownComponent("prompt", req.Params.Name)
+	}
+	if s.filtersComponents(ctx) {
+		if reached := s.reachedPrompt(ctx, req.Session, req.Extra, req.Params.Name); disabledItem(ctx, s, reached) {
+			if res, twin, err := s.getTwin(ctx, req, reached); twin {
+				return res, err
+			}
+			return nil, unknownComponent("prompt", req.Params.Name)
+		}
 	}
 	res, err := next(ctx, "prompts/get", req)
 	if !sdkRefused(err, fmt.Sprintf("unknown prompt %q", req.Params.Name)) {
@@ -249,6 +289,13 @@ func (l lister[P, R, T]) list(ctx context.Context, s *Server, req *mcp.ServerReq
 			continue
 		}
 		lists = append(lists, items)
+	}
+	if s.filtersComponents(ctx) {
+		// A disabled component leaves its key to the next list's, which
+		// is the twin that answers for it (see shownTwin).
+		for i, items := range lists {
+			lists[i] = slices.DeleteFunc(slices.Clone(items), func(item T) bool { return disabledItem(ctx, s, item) })
+		}
 	}
 	*l.items(list) = withoutHidden(ctx, s, l.method, merge(lists, l.key), l.key)
 	return list, nil

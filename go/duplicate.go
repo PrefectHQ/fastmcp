@@ -38,6 +38,9 @@ func (s *Server) admit(kind, key string) bool {
 	if key == listChangedSentinel {
 		panic(fmt.Sprintf("fastmcp: %s %q is reserved for list-changed notifications", kind, key))
 	}
+	if s.versioned.has(kind, key) {
+		panic(fmt.Sprintf("fastmcp: %s %q: cannot add an unversioned component where versioned ones are registered", kind, key))
+	}
 	s.mu.Lock()
 	taken := s.registered[componentKey{kind, key}]
 	s.mu.Unlock()

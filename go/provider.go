@@ -133,5 +133,7 @@ func (s *Server) AddProvider(p Provider, opts ...ProviderOption) {
 func (s *Server) currentProviders() []Provider {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]Provider(nil), s.providers...)
+	// The server's own versioned components come first, beside its
+	// unversioned ones; see versionedComponents.
+	return append([]Provider{s.versioned}, s.providers...)
 }

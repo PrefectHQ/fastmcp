@@ -67,28 +67,28 @@ func TestAListenerHearsOnlyOfChangesItCanSee(t *testing.T) {
 		want  string
 	}{
 		"a tool it may not see": {"read", func(s *fastmcp.Server) {
-			fastmcp.AddTool(s, "secret", hello, adminOnly)
+			fastmcp.AddTool(s, "secret", hello, needsAdmin)
 		}, "prompts"},
 		"a tool middleware hides": {"read", func(s *fastmcp.Server) {
 			fastmcp.AddTool(s, "secret", hello, fastmcp.Tags("admin"))
 		}, "prompts"},
 		"a tool it may see": {"admin", func(s *fastmcp.Server) {
-			fastmcp.AddTool(s, "secret", hello, adminOnly)
+			fastmcp.AddTool(s, "secret", hello, needsAdmin)
 		}, "tools"},
 		"removing a tool it may not see": {"read", func(s *fastmcp.Server) {
 			s.RemoveTool("guarded")
 		}, "prompts"},
 		"a template it may not see": {"read", func(s *fastmcp.Server) {
-			fastmcp.AddResourceTemplate(s, "secret://{id}", helloTemplate, adminOnly)
+			fastmcp.AddResourceTemplate(s, "secret://{id}", helloTemplate, needsAdmin)
 		}, "prompts"},
 		"a template it may see": {"admin", func(s *fastmcp.Server) {
-			fastmcp.AddResourceTemplate(s, "secret://{id}", helloTemplate, adminOnly)
+			fastmcp.AddResourceTemplate(s, "secret://{id}", helloTemplate, needsAdmin)
 		}, "resources"},
 		"replacing a tool it may not see": {"read", func(s *fastmcp.Server) {
-			fastmcp.AddTool(s, "guarded", hello, adminOnly)
+			fastmcp.AddTool(s, "guarded", hello, needsAdmin)
 		}, "prompts"},
 		"replacing a tool it may see with the same one": {"admin", func(s *fastmcp.Server) {
-			fastmcp.AddTool(s, "guarded", hello, adminOnly)
+			fastmcp.AddTool(s, "guarded", hello, needsAdmin)
 		}, "tools"},
 	}
 	for name, c := range cases {
@@ -96,7 +96,7 @@ func TestAListenerHearsOnlyOfChangesItCanSee(t *testing.T) {
 			t.Parallel()
 			s := fastmcp.New("listening", withTestStateKey(), quiet(),
 				fastmcp.WithMiddleware(fastmcp.NewAuthMiddleware(fastmcp.RestrictTag("admin", "admin"))))
-			fastmcp.AddTool(s, "guarded", hello, adminOnly)
+			fastmcp.AddTool(s, "guarded", hello, needsAdmin)
 			sent := listChangesSent(s)
 			heard := listenAs(t, s, c.token)
 
@@ -131,7 +131,7 @@ func TestAListenerOverStdioHearsOfEveryChange(t *testing.T) {
 				client.WithPromptListChanged(func(context.Context, *mcp.PromptListChangedRequest) { heard <- "prompts" }))
 			<-acked
 
-			fastmcp.AddTool(s, "secret", hello, adminOnly)
+			fastmcp.AddTool(s, "secret", hello, needsAdmin)
 			<-sent
 			fastmcp.AddPrompt(s, "public", helloPrompt)
 			<-sent
@@ -162,7 +162,7 @@ func TestAListenerWhoseListFailsHearsNothingOfIt(t *testing.T) {
 	sent := listChangesSent(s)
 	heard := listenAs(t, s, "admin")
 
-	fastmcp.AddTool(s, "secret", hello, adminOnly)
+	fastmcp.AddTool(s, "secret", hello, needsAdmin)
 	<-sent
 	fastmcp.AddPrompt(s, "public", helloPrompt)
 	<-sent
@@ -175,7 +175,7 @@ func TestAListenerWhoseListFailsHearsNothingOfIt(t *testing.T) {
 func TestNotifyToolsChangedReachesEveryListener(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("listening", withTestStateKey(), quiet())
-	fastmcp.AddTool(s, "secret", hello, adminOnly)
+	fastmcp.AddTool(s, "secret", hello, needsAdmin)
 	heard := listenAs(t, s, "read")
 
 	s.NotifyToolsChanged()

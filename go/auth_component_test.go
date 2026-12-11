@@ -72,8 +72,8 @@ type topicArgs struct {
 
 func helloPrompt(context.Context, topicArgs) (string, error) { return "hello", nil }
 
-// adminOnly gives a component a check that needs the admin scope.
-var adminOnly = fastmcp.Authorize(fastmcp.RequireScopes("admin"))
+// needsAdmin gives a component a check that needs the admin scope.
+var needsAdmin = fastmcp.Authorize(fastmcp.RequireScopes("admin"))
 
 // guardedServer has a public and an admin-only component of each kind.
 func guardedServer() *fastmcp.Server {
@@ -82,13 +82,13 @@ func guardedServer() *fastmcp.Server {
 			return &fastmcp.Completion{Values: []string{"any"}}, nil
 		}))
 	fastmcp.AddTool(s, "public", hello)
-	fastmcp.AddTool(s, "secret", hello, adminOnly)
+	fastmcp.AddTool(s, "secret", hello, needsAdmin)
 	fastmcp.AddResource(s, "data://public", helloResource)
-	fastmcp.AddResource(s, "data://secret", helloResource, adminOnly)
-	fastmcp.AddResourceTemplate(s, "secret://{id}", helloTemplate, adminOnly)
+	fastmcp.AddResource(s, "data://secret", helloResource, needsAdmin)
+	fastmcp.AddResourceTemplate(s, "secret://{id}", helloTemplate, needsAdmin)
 	fastmcp.AddResourceTemplate(s, "public://{id}", helloTemplate)
 	fastmcp.AddPrompt(s, "public", helloPrompt)
-	fastmcp.AddPrompt(s, "secret", helloPrompt, adminOnly)
+	fastmcp.AddPrompt(s, "secret", helloPrompt, needsAdmin)
 	return s
 }
 
@@ -251,9 +251,9 @@ func TestComponentChecksPassOverStdioAndDenyInMemory(t *testing.T) {
 // names. With removed, it has removed its own.
 func twinned(removed bool) *fastmcp.Server {
 	s := fastmcp.New("twinned", withTestStateKey(), quiet())
-	fastmcp.AddTool(s, "secret", hello, adminOnly)
-	fastmcp.AddPrompt(s, "secret", helloPrompt, adminOnly)
-	fastmcp.AddResource(s, "data://secret", helloResource, adminOnly)
+	fastmcp.AddTool(s, "secret", hello, needsAdmin)
+	fastmcp.AddPrompt(s, "secret", helloPrompt, needsAdmin)
+	fastmcp.AddResource(s, "data://secret", helloResource, needsAdmin)
 	s.AddProvider(fixedProvider{name: "provider", tools: []string{"secret"}, prompts: []string{"secret"}, resources: []string{"data://secret"}})
 	if removed {
 		s.RemoveTool("secret")
@@ -295,9 +295,9 @@ func TestReplacingAComponentReplacesItsChecks(t *testing.T) {
 		first, second []fastmcp.ToolOption
 		want          []string
 	}{
-		"guarded, then open":    {[]fastmcp.ToolOption{adminOnly}, nil, []string{"tool api"}},
-		"open, then guarded":    {nil, []fastmcp.ToolOption{adminOnly}, nil},
-		"guarded, then guarded": {[]fastmcp.ToolOption{adminOnly}, []fastmcp.ToolOption{fastmcp.Authorize(fastmcp.RequireScopes("read"))}, []string{"tool api"}},
+		"guarded, then open":    {[]fastmcp.ToolOption{needsAdmin}, nil, []string{"tool api"}},
+		"open, then guarded":    {nil, []fastmcp.ToolOption{needsAdmin}, nil},
+		"guarded, then guarded": {[]fastmcp.ToolOption{needsAdmin}, []fastmcp.ToolOption{fastmcp.Authorize(fastmcp.RequireScopes("read"))}, []string{"tool api"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -358,7 +358,7 @@ func TestAHiddenTemplateKeepsItsURIs(t *testing.T) {
 	}
 	guarded := func() *fastmcp.Server {
 		s := fastmcp.New("guarded", withTestStateKey(), quiet())
-		fastmcp.AddResourceTemplate(s, "secret://{id}", helloTemplate, adminOnly)
+		fastmcp.AddResourceTemplate(s, "secret://{id}", helloTemplate, needsAdmin)
 		s.AddProvider(fixedProvider{name: "provider", resources: []string{"secret://1"}})
 		return s
 	}
@@ -386,7 +386,7 @@ func TestAHiddenTemplateDoesNotTakeAURIFromAVisibleOne(t *testing.T) {
 			},
 			) (string, error) {
 				return "secret", nil
-			}, adminOnly)
+			}, needsAdmin)
 		}
 		return s
 	}

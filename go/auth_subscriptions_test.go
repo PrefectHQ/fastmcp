@@ -65,13 +65,13 @@ var subscriptionServers = map[string]func() *fastmcp.Server{
 	"component checks": func() *fastmcp.Server {
 		s := fastmcp.New("subscribe", quiet(), withTestStateKey())
 		fastmcp.AddResource(s, "data://public", helloResource)
-		fastmcp.AddResource(s, "data://secret", helloResource, adminOnly)
+		fastmcp.AddResource(s, "data://secret", helloResource, needsAdmin)
 		return s
 	},
 	"a hidden template": func() *fastmcp.Server {
 		s := fastmcp.New("subscribe", quiet(), withTestStateKey())
 		fastmcp.AddResource(s, "data://public", helloResource)
-		fastmcp.AddResourceTemplate(s, "data://{id}", helloTemplate, adminOnly)
+		fastmcp.AddResourceTemplate(s, "data://{id}", helloTemplate, needsAdmin)
 		return s
 	},
 	"middleware": func() *fastmcp.Server {

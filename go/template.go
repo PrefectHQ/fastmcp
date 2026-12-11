@@ -100,6 +100,16 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 	// cannot both pass admit.
 	s.adding.Lock()
 	defer s.adding.Unlock()
+	if v := ComponentVersion(registered.Meta); v != "" {
+		shown := *registered
+		shown.URITemplate = uriTemplate
+		matches := func(uri string) bool { _, ok := tmpl.match(uri); return ok }
+		if s.versioned.add("resource template", uriTemplate, &versionEntry{version: v, def: &shown, checks: cfg.auth, read: s.templateRead(route), matches: matches}) {
+			s.addCompleters("resource template", uriTemplate, cfg.completers, tmpl.vars)
+			s.changed("resource template")
+		}
+		return
+	}
 	if !s.admit("resource template", uriTemplate) {
 		return
 	}

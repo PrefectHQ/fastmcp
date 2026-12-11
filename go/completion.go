@@ -190,7 +190,9 @@ func (s *Server) checkReference(ctx context.Context, req *mcp.CompleteRequest, n
 	s.mu.Lock()
 	known := s.registered[componentKey{kind, name}]
 	s.mu.Unlock()
-	if known {
+	// A known component may still be disabled, which the merged list
+	// below leaves out.
+	if known && !s.filtersComponents(ctx) {
 		return nil
 	}
 	if kind == "prompt" {

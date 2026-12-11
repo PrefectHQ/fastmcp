@@ -69,25 +69,27 @@ func (l *listens) registered(kind string, keys ...string) {
 }
 
 // revisionsOf returns the registration count of each component in a
-// list result, in the order the list gives them.
+// list result, in the order the list gives them. A versioned component
+// counts the registrations of the version listed, so that registering or
+// removing a version the caller may not use changes nothing it sees.
 func (l *listens) revisionsOf(res mcp.Result) []uint64 {
 	var keys []componentKey
 	switch r := res.(type) {
 	case *mcp.ListToolsResult:
 		for _, t := range r.Tools {
-			keys = append(keys, componentKey{"tool", t.Name})
+			keys = append(keys, componentKey{"tool", revisionKey(t.Name, t.Meta)})
 		}
 	case *mcp.ListPromptsResult:
 		for _, p := range r.Prompts {
-			keys = append(keys, componentKey{"prompt", p.Name})
+			keys = append(keys, componentKey{"prompt", revisionKey(p.Name, p.Meta)})
 		}
 	case *mcp.ListResourcesResult:
 		for _, r := range r.Resources {
-			keys = append(keys, componentKey{"resource", r.URI})
+			keys = append(keys, componentKey{"resource", revisionKey(r.URI, r.Meta)})
 		}
 	case *mcp.ListResourceTemplatesResult:
 		for _, t := range r.ResourceTemplates {
-			keys = append(keys, componentKey{"resource template", t.URITemplate})
+			keys = append(keys, componentKey{"resource template", revisionKey(t.URITemplate, t.Meta)})
 		}
 	}
 	l.mu.Lock()
@@ -97,6 +99,15 @@ func (l *listens) revisionsOf(res mcp.Result) []uint64 {
 		revisions[i] = l.revisions[k]
 	}
 	return revisions
+}
+
+// revisionKey returns the key that registrations of a component are
+// counted under: its key, and for a versioned one, its version.
+func revisionKey(key string, meta mcp.Meta) string {
+	if v := ComponentVersion(meta); v != "" {
+		return key + "@" + v
+	}
+	return key
 }
 
 // A listenKey names one subscriptions/listen stream: its session and the

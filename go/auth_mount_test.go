@@ -25,7 +25,7 @@ type mountGuard struct {
 }
 
 var mountGuards = map[string]mountGuard{
-	"the child's checks": {nil, adminOnly},
+	"the child's checks": {nil, needsAdmin},
 	"the parent's middleware": {
 		[]fastmcp.ServerOption{fastmcp.WithMiddleware(fastmcp.NewAuthMiddleware(adminTagged))},
 		fastmcp.Tags("admin"),
@@ -132,7 +132,7 @@ func TestAMountedSkillWithAFileTheCallerMayNotReadIsNotServed(t *testing.T) {
 		"the parent's middleware": {guard, nil, func(*fastmcp.Server) {}},
 		"the child's middleware":  {nil, guard, func(*fastmcp.Server) {}},
 		"a guarded resource of the child's": {nil, nil, func(s *fastmcp.Server) {
-			fastmcp.AddResource(s, "skill://secret/refs/one.md", helloResource, adminOnly)
+			fastmcp.AddResource(s, "skill://secret/refs/one.md", helloResource, needsAdmin)
 		}},
 	}
 	for name, g := range guards {

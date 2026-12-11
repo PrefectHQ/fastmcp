@@ -98,17 +98,18 @@ func withoutHidden[T any](ctx context.Context, s *Server, method string, items [
 	kind := listKinds[method]
 	if kind == "resource" {
 		return slices.DeleteFunc(items, func(item T) bool {
-			return s.hidden(ctx, kind, key(item)) || s.readHidden(ctx, key(item))
+			return s.hidden(ctx, kind, key(item)) || s.readHidden(ctx, key(item)) || disabledItem(ctx, s, item)
 		})
 	}
-	return slices.DeleteFunc(items, func(item T) bool { return s.hidden(ctx, kind, key(item)) })
+	return slices.DeleteFunc(items, func(item T) bool { return s.hidden(ctx, kind, key(item)) || disabledItem(ctx, s, item) })
 }
 
 // readHidden reports whether the server refuses a read of uri by the
 // request in ctx because of a component of its own that the request may
-// not see. See [Server.ownRead].
+// not see, and no mounted twin may answer for it. See [Server.ownRead].
 func (s *Server) readHidden(ctx context.Context, uri string) bool {
-	return s.ownRead(ctx, uri).refused
+	read := s.ownRead(ctx, uri)
+	return read.refused && !read.disabledFixed
 }
 
 // An ownReader is what answers a read of one URI among the server's own
@@ -123,6 +124,10 @@ type ownReader struct {
 	// refused is true when a component the caller may not see would
 	// answer and none the caller may see matches the URI.
 	refused bool
+	// disabledFixed is true when the fixed resource at the URI is
+	// disabled for the caller and its checks allow the caller, so a
+	// mounted twin may answer for it (see readTwin).
+	disabledFixed bool
 }
 
 // ownRead decides who answers a read of uri for the request in ctx, from
@@ -131,8 +136,8 @@ type ownReader struct {
 // checks. A read tries the server's own fixed resource at uri, then its
 // templates in order, then the SDK's other resources and the providers.
 //
-// A component hidden from the caller answers as if it were not
-// registered: it is skipped, and the next of the server's own components
+// A component hidden from the caller, or disabled for it (see
+// [Server.Disable]), answers as if it were not registered: it is skipped, and the next of the server's own components
 // that the caller may see and that matches answers. When none matches but
 // a hidden one does, the read is refused as not found and goes no
 // further, so no resource added through [Server.MCP], provider, or
@@ -152,14 +157,15 @@ func (s *Server) ownRead(ctx context.Context, uri string) ownReader {
 		}
 	}
 	s.mu.Unlock()
+	fixedOff, routeOff := s.ownReadDisabled(ctx, uri, fixed, routes)
 
-	if fixed && (!fixedGuarded || !fixedAuth.denies(ctx)) {
+	if fixed && !fixedOff && (!fixedGuarded || !fixedAuth.denies(ctx)) {
 		return ownReader{fixed: true}
 	}
-	var read ownReader
+	read := ownReader{disabledFixed: fixed && fixedOff && (!fixedGuarded || !fixedAuth.denies(ctx))}
 	claimed := fixed
 	for i, r := range routes {
-		if checks[i] == nil || !checks[i].denies(ctx) {
+		if !routeOff[i] && (checks[i] == nil || !checks[i].denies(ctx)) {
 			read.routes = append(read.routes, r)
 			continue
 		}
@@ -219,7 +225,7 @@ func (s *Server) readableSkills(ctx context.Context, catalog map[string]*skills.
 // mayRead reports whether a read of uri would pass the server's own
 // checks and every middleware's [Middleware.CheckResourceAccess].
 func (s *Server) mayRead(ctx context.Context, uri string) bool {
-	if s.readHidden(ctx, uri) {
+	if s.readHidden(ctx, uri) || s.versioned.readRefused(ctx, uri) || s.readDisabled(ctx, uri) {
 		return false
 	}
 	req := &mcp.ReadResourceRequest{Params: &mcp.ReadResourceParams{URI: uri}}

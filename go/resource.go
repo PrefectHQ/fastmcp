@@ -45,16 +45,6 @@ func AddResource[Out any](s *Server, uri string,
 	}
 	cfg.mustBeValid("resource", uri)
 	convert, mimeType := contentsFor[Out](uri, cfg.mimeType)
-	// Held until the component is registered, so that two adds of one key
-	// cannot both pass admit.
-	s.adding.Lock()
-	defer s.adding.Unlock()
-	if !s.admit("resource", uri) {
-		return
-	}
-	s.register("resource", uri)
-	// Deferred, so subscribers hear of the change once the SDK has it.
-	defer s.changed("resource")
 	resource := &mcp.Resource{
 		URI:         uri,
 		Name:        cmp.Or(cfg.name, uri),
@@ -66,10 +56,27 @@ func AddResource[Out any](s *Server, uri string,
 		Size:        cfg.size,
 		Icons:       cfg.icons,
 	}
-	defer s.authorizeComponent("resource", uri, cfg.auth, resource)()
-	s.mcp.AddResource(resource, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	read := func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		return readResource(ctx, s, req, mimeType, cfg.cache, convert, fn)
-	})
+	}
+	// Held until the component is registered, so that two adds of one key
+	// cannot both pass admit.
+	s.adding.Lock()
+	defer s.adding.Unlock()
+	if v := ComponentVersion(resource.Meta); v != "" {
+		if s.versioned.add("resource", uri, &versionEntry{version: v, def: resource, checks: cfg.auth, read: s.versionRead(read, mimeType)}) {
+			s.changed("resource")
+		}
+		return
+	}
+	if !s.admit("resource", uri) {
+		return
+	}
+	s.register("resource", uri)
+	// Deferred, so subscribers hear of the change once the SDK has it.
+	defer s.changed("resource")
+	defer s.authorizeComponent("resource", uri, cfg.auth, resource)()
+	s.mcp.AddResource(resource, read)
 }
 
 // toContents turns a handler's value into resource contents.

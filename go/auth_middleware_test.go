@@ -167,7 +167,7 @@ func TestAuthMiddlewareSaysNotFoundForAComponentHiddenByItsOwnChecks(t *testing.
 	t.Parallel()
 	s := fastmcp.New("api", withTestStateKey(), quiet(),
 		fastmcp.WithMiddleware(fastmcp.NewAuthMiddleware(verdict(true, nil))))
-	fastmcp.AddTool(s, "secret", hello, adminOnly)
+	fastmcp.AddTool(s, "secret", hello, needsAdmin)
 	fastmcp.AddTool(s, "public", hello)
 	cs := connectAs(t, s, "read")
 

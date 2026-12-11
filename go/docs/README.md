@@ -19,6 +19,7 @@ Servers:
 - [Server Cards](server-cards.md)
 - [Authorization](auth.md)
 - [Authorization server](oauth.md)
+- [Visibility and versions](visibility.md)
 - [Auth checks](auth-checks.md)
 - [Middleware](middleware.md)
 - [Telemetry](telemetry.md)

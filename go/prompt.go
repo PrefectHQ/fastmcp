@@ -52,15 +52,6 @@ func AddPrompt[Args, Out any](s *Server, name string,
 	}
 	// Held until the component is registered, so that two adds of one key
 	// cannot both pass admit.
-	s.adding.Lock()
-	defer s.adding.Unlock()
-	if !s.admit("prompt", name) {
-		return
-	}
-	s.addCompleters("prompt", name, cfg.completers, valid)
-	s.register("prompt", name)
-	// Deferred, so subscribers hear of the change once the SDK has it.
-	defer s.changed("prompt")
 	prompt := &mcp.Prompt{
 		Name:        name,
 		Title:       cfg.title,
@@ -69,8 +60,7 @@ func AddPrompt[Args, Out any](s *Server, name string,
 		Meta:        cfg.wireMeta(),
 		Icons:       cfg.icons,
 	}
-	defer s.authorizeComponent("prompt", name, cfg.auth, prompt)()
-	s.mcp.AddPrompt(prompt, func(ctx context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+	get := func(ctx context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 		args, err := strargs.Decode[Args](req.Params.Arguments)
 		if err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
@@ -95,7 +85,25 @@ func AddPrompt[Args, Out any](s *Server, name string,
 			return &mcp.GetPromptResult{InputRequests: requests, RequestState: state}, nil
 		}
 		return res, nil
-	})
+	}
+	s.adding.Lock()
+	defer s.adding.Unlock()
+	if v := ComponentVersion(prompt.Meta); v != "" {
+		if s.versioned.add("prompt", name, &versionEntry{version: v, def: prompt, checks: cfg.auth, get: requireArguments(prompt, get)}) {
+			s.addCompleters("prompt", name, cfg.completers, valid)
+			s.changed("prompt")
+		}
+		return
+	}
+	if !s.admit("prompt", name) {
+		return
+	}
+	s.addCompleters("prompt", name, cfg.completers, valid)
+	s.register("prompt", name)
+	// Deferred, so subscribers hear of the change once the SDK has it.
+	defer s.changed("prompt")
+	defer s.authorizeComponent("prompt", name, cfg.auth, prompt)()
+	s.mcp.AddPrompt(prompt, get)
 }
 
 // messagesFor picks the conversion for Out once, at registration. The
