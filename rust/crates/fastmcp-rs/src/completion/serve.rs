@@ -1,12 +1,15 @@
 //! Answering `completion/complete`.
 
+use futures::future::OptionFuture;
+
 use crate::{
     Context, ProtocolError,
-    auth::{Access, Component},
+    auth::{Access, Component, Listing},
     context::Incoming,
     middleware::RequestError,
     prompts::Prompt,
     protocol::{CompleteRequestParams, CompleteResult, Reference},
+    providers::{found_prompt, found_resource},
     resources::Resource,
     server::{ServerHandle, dispatch::Operation},
 };
@@ -36,7 +39,7 @@ impl Operation for Complete {
             context,
             ..
         } = self.0;
-        let completer = route(&ctx, &reference, &argument.name)?;
+        let completer = route(&ctx, &reference, &argument.name).await?;
         let request = CompletionRequest {
             reference,
             argument: argument.name,
@@ -58,7 +61,11 @@ impl Operation for Complete {
 /// runs for it, so that a completer cannot be used to find out what
 /// exists.  A component hidden by its own checks answers as one the
 /// server does not have.  Python `FastMCP` answers both with no values.
-fn route(
+///
+/// A prompt or template that a provider serves, such as a mounted server's,
+/// is completed by this server's completer, as Python's parent completes
+/// it with its own handler: the provider's completers do not run.
+async fn route(
     ctx: &Context,
     reference: &Reference,
     argument: &str,
@@ -66,12 +73,15 @@ fn route(
     let server = ctx.server();
     let declared = server.read().completes();
     let named = declared.then(|| named(server, &Access::of(ctx), reference));
-    let named = named
-        .flatten()
-        .ok_or_else(|| refusal(declared, reference))?;
-    let own = match named {
-        Named::Prompt(prompt) => prompt.completer(argument),
-        Named::Template(template) => template.completer(argument),
+    let own = match named.flatten() {
+        Some(Named::Prompt(prompt)) => prompt.completer(argument),
+        Some(Named::Template(template)) => template.completer(argument),
+        None => {
+            let provided = declared.then(|| provided(ctx, reference));
+            let provided = OptionFuture::from(provided).await.flatten();
+            provided.ok_or_else(|| refusal(declared, reference))?;
+            None
+        }
     };
     Ok(own.or_else(|| server.read().completion.get()))
 }
@@ -79,15 +89,21 @@ fn route(
 /// Refuses a completion whose reference names a component that `allows`
 /// rejects, with the error for a reference that names nothing, so that a
 /// caller cannot tell the two apart.  A reference that names nothing the
-/// caller may see passes, and [`route`] refuses it.
-pub(crate) fn permit(
-    server: &ServerHandle,
+/// caller may see of the server's own is decided on what the server's
+/// providers serve, and one that names nothing passes, and [`route`]
+/// refuses it.
+pub(crate) async fn permit(
+    ctx: &Context,
     access: &Access,
     reference: &Reference,
     allows: impl FnOnce(Component<'_>) -> bool,
 ) -> Result<(), ProtocolError> {
+    let server = ctx.server();
     let allowed = match named(server, access, reference) {
-        None => true,
+        None => {
+            let provided = provided(ctx, reference).await;
+            provided.as_ref().map(Listing::component).is_none_or(allows)
+        }
         Some(Named::Prompt(prompt)) => allows(Component::Prompt(prompt.definition())),
         Some(Named::Template(template)) => allows(template.listed().component()),
     };
@@ -95,6 +111,19 @@ pub(crate) fn permit(
     allowed
         .then_some(())
         .ok_or_else(|| refusal(declared, reference))
+}
+
+/// What the first of the server's providers that serves what `reference`
+/// names serves.
+async fn provided(ctx: &Context, reference: &Reference) -> Option<Listing> {
+    let server = ctx.server();
+    if let Some(name) = reference.as_prompt_name() {
+        return found_prompt(server, name, ctx).await.map(Listing::Prompt);
+    }
+    let uri = reference.as_resource_uri().unwrap_or_default();
+    found_resource(server, uri, ctx)
+        .await
+        .map(Listing::Resource)
 }
 
 /// The prompt or template a completion reference names.

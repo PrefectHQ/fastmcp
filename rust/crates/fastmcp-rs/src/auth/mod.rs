@@ -55,6 +55,8 @@ use axum::routing::MethodRouter;
 #[cfg(feature = "http-server")]
 pub(crate) use self::bearer::Bearer;
 
+#[cfg(feature = "http-server")]
+pub(crate) use self::checks::with_caller_calling;
 pub(crate) use self::checks::{
     Access, Guarded, Listener, Listing, OverStdio, Touched, caller_tool, current_caller,
     injected_access, with_caller,

@@ -450,7 +450,8 @@ MCP 2026-07-28 sends resource-not-found with the invalid-params code,
 Any other error type that implements `std::error::Error` converts into a
 `ResourceError` with `?`, as an unexpected error, sent as an internal
 error. With `mask_error_details(true)` on the server, the client sees
-`the resource failed with an unexpected error` in place of its message, and
+`Error reading resource 'uri'`, which names the URI the client read, in
+place of its message, as Python FastMCP sends, and
 the server logs the original through `tracing`.
 
 ```rust
@@ -486,7 +487,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     assert_eq!(
         error_message(&client, "users://7/profile").await,
-        "the resource failed with an unexpected error"
+        "Error reading resource 'users://7/profile'"
     );
     client.close().await?;
     Ok(())

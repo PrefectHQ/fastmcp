@@ -230,6 +230,21 @@ fn call_regional(headers: &[(&str, &str)]) -> Request<Body> {
     post("localhost", &body, &headers)
 }
 
+fn regional() -> Tool {
+    Tool::new("regional", |_: Context, _: Regional| async { 0 })
+}
+
+/// A server with the tool `regional` of its own.
+fn own_regional() -> FastMCP {
+    FastMCP::new("s").tool(regional())
+}
+
+/// A server that serves `regional` from a mounted server, through a
+/// provider.
+fn mounted_regional() -> FastMCP {
+    FastMCP::new("s").mount(&FastMCP::new("child").tool(regional()), None)
+}
+
 #[rstest]
 #[case::missing(&[], StatusCode::BAD_REQUEST)]
 #[case::mismatched(&[("mcp-param-region", "us")], StatusCode::BAD_REQUEST)]
@@ -238,13 +253,59 @@ fn call_regional(headers: &[(&str, &str)]) -> Request<Body> {
 async fn a_tool_that_annotates_a_header_has_it_checked(
     #[case] headers: &[(&str, &str)],
     #[case] expected: StatusCode,
+    #[values(own_regional, mounted_regional)] server: fn() -> FastMCP,
 ) {
-    let tool = Tool::new("regional", |_: Context, _: Regional| async { 0 });
-    let service = FastMCP::new("s").tool(tool).http_service().unwrap();
+    let service = server().http_service().unwrap();
 
     let (status, body) = send(service, call_regional(headers)).await;
 
     assert_eq!(status, expected, "{body}");
+}
+
+/// `server` behind an `AuthMiddleware` that a caller with no token fails.
+fn guarded(server: fn() -> FastMCP) -> FastMCP {
+    let checks = crate::auth::AuthMiddleware::new(crate::auth::require_scopes(["admin"]));
+    server().middleware(checks)
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_tool_the_auth_middleware_hides_answers_a_mismatched_header_as_an_absent_one(
+    #[values(own_regional, mounted_regional)] server: fn() -> FastMCP,
+) {
+    let service = guarded(server).http_service().unwrap();
+
+    let (status, body) = send(service, call_regional(&[("mcp-param-region", "us")])).await;
+
+    assert_eq!(
+        (status, body.contains("not found or not authorized")),
+        (StatusCode::OK, true),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_call_of_a_tool_no_provider_has_is_unknown() {
+    let service = mounted_regional().http_service().unwrap();
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"_meta": meta(), "name": "other", "arguments": {}},
+    });
+    let headers = [
+        ("mcp-protocol-version", "2026-07-28"),
+        ("mcp-method", "tools/call"),
+        ("mcp-name", "other"),
+    ];
+
+    let (status, body) = send(service, post("localhost", &body, &headers)).await;
+
+    assert_eq!(
+        (status, body.contains("unknown tool: other")),
+        (StatusCode::OK, true),
+        "{body}"
+    );
 }
 
 #[tokio::test]

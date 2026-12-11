@@ -451,7 +451,8 @@ model reads that message, so write it for the model.
 Any other error type that implements `std::error::Error` converts into a
 `ToolError` with `?`, as an unexpected error. Its message also reaches the
 client, unless the server sets `mask_error_details(true)`: then the client
-sees `the tool failed with an unexpected error`. The server logs every
+sees `Error calling tool 'name'`, which names the tool and nothing else, as
+Python FastMCP sends. The server logs every
 unexpected error through `tracing`, masked or not. Messages from `ToolError::new` are never
 masked, so use it for what the model should read and `?` for the failures
 whose details should stay on the server, such as a database address.
@@ -488,7 +489,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(error_message(&client, "").await, "id must not be empty");
     assert_eq!(
         error_message(&client, "42").await,
-        "the tool failed with an unexpected error"
+        "Error calling tool 'lookup_note'"
     );
     client.close().await?;
     Ok(())
@@ -532,7 +533,7 @@ A call to a tool the server does not have is the same JSON-RPC error, code
 -32602.
 
 A function that panics does not stop the server. The panic becomes a tool
-error with the message `the tool failed with an unexpected error`, whether
+error with the message `Error calling tool 'name'`, whether
 or not the server masks error details.
 
 ## Options

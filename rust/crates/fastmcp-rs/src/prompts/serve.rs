@@ -41,16 +41,14 @@ impl Operation for ListPrompts {
         )
     }
 
-    fn answer(
-        self,
-        ctx: Context,
-    ) -> impl Future<Output = Result<ListPromptsResult, RequestError>> + Send {
+    async fn answer(self, ctx: Context) -> Result<ListPromptsResult, RequestError> {
         // Checks run user code, so they run on a copy, outside the lock.
         let registry = ctx.server().read().prompts.clone();
         let access = Access::of(&ctx);
         let visible = registry.iter().filter(|p| p.visible_to(&access));
         let prompts = visible.map(|prompt| prompt.definition.clone()).collect();
-        std::future::ready(Ok(ListPromptsResult::with_all_items(prompts)))
+        let prompts = crate::providers::list_prompts(&ctx, prompts).await;
+        Ok(ListPromptsResult::with_all_items(prompts))
     }
 }
 
@@ -68,8 +66,20 @@ impl Operation for GetPrompt {
     async fn answer(self, ctx: Context) -> Result<GetPromptResponse, RequestError> {
         let prompt = ctx.server().read().prompts.get(&self.0.name);
         let prompt = prompt.filter(|prompt| prompt.visible_to(&Access::of(&ctx)));
-        let prompt = prompt.ok_or_else(|| super::registry::unknown(&self.0.name))?;
+        let Some(prompt) = prompt else {
+            let unknown = super::registry::unknown(&self.0.name);
+            return crate::providers::render_prompt(self.0, ctx, unknown).await;
+        };
         prompt.get(self.0.arguments, ctx).await
+    }
+}
+
+/// [`visible`], else the prompt named `name` that the first of the
+/// server's providers whose lookup finds one serves.
+pub(crate) async fn served(ctx: &Context, access: &Access, name: &str) -> Option<protocol::Prompt> {
+    match visible(ctx.server(), access, name) {
+        Some(prompt) => Some(prompt),
+        None => crate::providers::found_prompt(ctx.server(), name, ctx).await,
     }
 }
 

@@ -8,7 +8,7 @@
 
 mod error;
 mod file;
-mod registry;
+pub(crate) mod registry;
 mod result;
 pub(crate) mod serve;
 mod template;
@@ -130,10 +130,13 @@ impl Resource {
         R: IntoResourceResult,
     {
         let handler = Arc::new(handler);
-        let handler: Handler = Arc::new(move |ctx, params| {
+        let handler: Handler = Arc::new(move |ctx: Context, params| {
             let handler = Arc::clone(&handler);
+            let requested = ctx.component().to_owned();
             let read = async move { handler(ctx, params).await.into_resource_result() };
-            AssertUnwindSafe(read).catch_unwind().map(recover).boxed()
+            let read = AssertUnwindSafe(read).catch_unwind();
+            read.map(move |outcome| recover(outcome, &requested))
+                .boxed()
         });
         let mime_type = crate::apps::default_mime_type(&uri).or(R::mime_type());
         Resource {
@@ -361,8 +364,9 @@ impl Resource {
 /// for a response that never comes.
 fn recover(
     outcome: std::thread::Result<Result<ResourceResult, ResourceError>>,
+    uri: &str,
 ) -> Result<ResourceResult, ResourceError> {
-    outcome.unwrap_or_else(|_| Err(ResourceError::new(Subject::Resource.masked())))
+    outcome.unwrap_or_else(|_| Err(ResourceError::new(Subject::Resource.masked(uri))))
 }
 
 impl std::fmt::Debug for Resource {

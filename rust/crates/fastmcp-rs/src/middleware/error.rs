@@ -107,27 +107,34 @@ impl RequestError {
     ///
     /// Returns the protocol error, when the error is one.
     pub fn into_tool_response(self, ctx: &Context) -> Result<CallToolResponse, ProtocolError> {
-        self.tool_response(ctx.mask_error_details())
+        self.tool_response(ctx.mask_error_details(), ctx.component())
     }
 
     /// [`into_tool_response`](Self::into_tool_response), with the server's
-    /// masking setting given as `mask`.
-    pub(crate) fn tool_response(self, mask: bool) -> Result<CallToolResponse, ProtocolError> {
+    /// masking setting given as `mask` and the tool's name as `name`.
+    pub(crate) fn tool_response(
+        self,
+        mask: bool,
+        name: &str,
+    ) -> Result<CallToolResponse, ProtocolError> {
         let text = match self.kind {
             Kind::Protocol(error) => return Err(error),
             Kind::Message(message) => message,
-            Kind::Unexpected(error) => Subject::Tool.unexpected(&*error, mask),
+            Kind::Unexpected(error) => Subject::Tool.unexpected(&*error, mask, name),
         };
         Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into())
     }
 
     /// The JSON-RPC error the client receives for a request about
-    /// `subject`.  `mask` hides the text of an unexpected error.
-    pub(crate) fn into_protocol(self, subject: Subject, mask: bool) -> ProtocolError {
+    /// `subject`, named `name`.  `mask` hides the text of an unexpected
+    /// error.
+    pub(crate) fn into_protocol(self, subject: Subject, mask: bool, name: &str) -> ProtocolError {
         match self.kind {
             Kind::Protocol(error) => error,
             Kind::Message(message) => ProtocolError::internal(message),
-            Kind::Unexpected(error) => ProtocolError::internal(subject.unexpected(&*error, mask)),
+            Kind::Unexpected(error) => {
+                ProtocolError::internal(subject.unexpected(&*error, mask, name))
+            }
         }
     }
 }
@@ -144,19 +151,25 @@ pub(crate) enum Subject {
 
 impl Subject {
     /// The text the client sees for an unexpected error when the server
-    /// masks error details, and for a handler that panicked.
-    pub(crate) fn masked(self) -> &'static str {
+    /// masks error details, and for a handler that panicked: Python's,
+    /// which names the tool, resource, or prompt `name` and nothing else.
+    pub(crate) fn masked(self, name: &str) -> String {
         match self {
-            Self::Tool => "the tool failed with an unexpected error",
-            Self::Resource => "the resource failed with an unexpected error",
-            Self::Prompt => "the prompt failed with an unexpected error",
-            Self::Request => "the request failed with an unexpected error",
+            Self::Tool => format!("Error calling tool '{name}'"),
+            Self::Resource => format!("Error reading resource '{name}'"),
+            Self::Prompt => format!("Error rendering prompt '{name}'"),
+            Self::Request => "the request failed with an unexpected error".to_owned(),
         }
     }
 
     /// Logs an unexpected error, which the client may not see, and returns
     /// the text the client sees.
-    fn unexpected(self, error: &(dyn std::error::Error + Send + Sync), mask: bool) -> String {
+    fn unexpected(
+        self,
+        error: &(dyn std::error::Error + Send + Sync),
+        mask: bool,
+        name: &str,
+    ) -> String {
         match self {
             Self::Tool => tracing::warn!(%error, "a tool failed with an unexpected error"),
             Self::Resource => tracing::warn!(%error, "a resource failed with an unexpected error"),
@@ -164,7 +177,7 @@ impl Subject {
             Self::Request => tracing::warn!(%error, "a request failed with an unexpected error"),
         }
         if mask {
-            self.masked().to_owned()
+            self.masked(name)
         } else {
             error.to_string()
         }

@@ -40,6 +40,9 @@ struct Middleware;
 #[doc = include_str!("../../../docs/builtin-middleware.md")]
 struct BuiltinMiddleware;
 
+#[doc = include_str!("../../../docs/composition.md")]
+struct Composition;
+
 #[doc = include_str!("../../../docs/running.md")]
 struct Running;
 

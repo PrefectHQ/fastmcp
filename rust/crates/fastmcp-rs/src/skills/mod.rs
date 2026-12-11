@@ -26,6 +26,7 @@ use serde_json::Value;
 pub use error::SkillError;
 pub use provider::{SkillsDirectoryProvider, SkillsDirectoryProviderBuilder};
 pub(crate) use serve::{Registry, request_catalog};
+pub(crate) use source::Skills;
 pub use source::{LoadError, SkillCatalogProvider, SkillSource};
 
 use crate::protocol::{self, JsonObject};

@@ -15,7 +15,7 @@ use super::{
     source::{SkillSource, Source},
 };
 use crate::{
-    Context, FastMCP, ProtocolError,
+    Context, FastMCP, ProtocolError, ServerHandle,
     extension::{Method, ServerExtension},
     protocol::{
         self, GetSkillRequestParams, JsonObject, PaginatedRequestParams, SKILLS_EXTENSION_ID,
@@ -61,8 +61,23 @@ impl FastMCP {
     }
 
     fn add_skill_component(self, add: impl FnOnce(&mut Registry)) -> Self {
-        let handle = self.handle();
-        let first = handle.update(Changed::RESOURCES, |components| {
+        self.handle().add_skill_component(add);
+        self
+    }
+}
+
+impl ServerHandle {
+    /// Serves the skills of `source` after the server's own, as
+    /// [`FastMCP::skill_source`] does.
+    pub(crate) fn add_skill_source(&self, source: impl SkillSource) {
+        let source = Source(Arc::new(source));
+        self.add_skill_component(|skills| skills.add_source(source));
+    }
+
+    /// Changes the server's skills with `add`, and registers the skills
+    /// extension with the first skill or source.
+    fn add_skill_component(&self, add: impl FnOnce(&mut Registry)) {
+        let first = self.update(Changed::RESOURCES, |components| {
             let first = components.skills.is_empty();
             add(&mut components.skills);
             first
@@ -70,7 +85,6 @@ impl FastMCP {
         if first {
             self.add_extension(Arc::new(SkillsExtension), false);
         }
-        self
     }
 }
 
@@ -155,7 +169,7 @@ async fn read_directory(
 /// The file at `uri` of one of the server's own skills, which every
 /// request sees; a source's skills load for a request, so they are not
 /// here.
-pub(crate) fn own_file(server: &crate::ServerHandle, uri: &str) -> Option<protocol::Resource> {
+pub(crate) fn own_file(server: &ServerHandle, uri: &str) -> Option<protocol::Resource> {
     let skills = server.read().skills.skills.clone();
     let resources = Catalog::of(&skills).resources();
     resources.into_iter().find(|resource| resource.uri == uri)

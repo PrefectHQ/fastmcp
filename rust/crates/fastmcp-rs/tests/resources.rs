@@ -374,7 +374,7 @@ fn failing(mask: bool) -> FastMCP {
 
 #[rstest]
 #[case::shown(false, "disk on fire")]
-#[case::masked(true, "the resource failed with an unexpected error")]
+#[case::masked(true, "Error reading resource 'fail://io'")]
 #[tokio::test]
 async fn unexpected_errors_are_internal_errors(#[case] mask: bool, #[case] message: &str) {
     assert_eq!(read_error(&failing(mask), "fail://io").await, message);
@@ -392,11 +392,11 @@ fn gone() -> Result<&'static str, ResourceError> {
 #[rstest]
 #[case::panic_in_the_future(
     Resource::new("fail://x", |_: Context, _: Params| async { explode() }),
-    "the resource failed with an unexpected error (-32603)"
+    "Error reading resource 'fail://x' (-32603)"
 )]
 #[case::panic_before_the_future(
     Resource::new("fail://x", |_: Context, _: Params| std::future::ready(explode())),
-    "the resource failed with an unexpected error (-32603)"
+    "Error reading resource 'fail://x' (-32603)"
 )]
 #[case::protocol_error_by_question_mark(
     Resource::new("fail://x", |_: Context, _: Params| async { gone() }),

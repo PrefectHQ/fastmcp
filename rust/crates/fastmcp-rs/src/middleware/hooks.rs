@@ -54,8 +54,9 @@ impl Hooked for CallTool {
     fn settle(
         outcome: Result<CallToolResponse, RequestError>,
         mask: bool,
+        name: &str,
     ) -> Result<CallToolResponse, ProtocolError> {
-        outcome.or_else(|error| error.tool_response(mask))
+        outcome.or_else(|error| error.tool_response(mask, name))
     }
 }
 

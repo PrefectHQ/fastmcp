@@ -115,9 +115,10 @@ impl fmt::Debug for ToolError {
     }
 }
 
-/// The error a tool reports when its handler panics.
-pub(crate) fn panicked() -> ToolError {
-    ToolError::new(Subject::Tool.masked())
+/// The error a tool reports when its handler panics, which names the tool
+/// `name`.
+pub(crate) fn panicked(name: &str) -> ToolError {
+    ToolError::new(Subject::Tool.masked(name))
 }
 
 /// Converts every outcome except input-required, keeping a failure as
@@ -159,7 +160,7 @@ mod tests {
     #[case::invalid_answer(Err(ToolError::invalid_answer("bad")), Ok(error_result("bad")))]
     #[case::unexpected(
         Err(ToolError::from(std::fmt::Error)),
-        Ok(error_result("the tool failed with an unexpected error"))
+        Ok(error_result("Error calling tool 't'"))
     )]
     #[case::protocol(
         Err(ToolError::protocol(ProtocolError::internal("x"))),
@@ -177,7 +178,7 @@ mod tests {
     fn settle(
         response: Result<CallToolResponse, RequestError>,
     ) -> Result<CallToolResponse, ProtocolError> {
-        response.or_else(|error| error.tool_response(true))
+        response.or_else(|error| error.tool_response(true, "t"))
     }
 
     #[test]

@@ -10,7 +10,7 @@ mod content;
 pub(crate) mod error;
 mod feedback;
 mod header;
-mod registry;
+pub(crate) mod registry;
 mod result;
 pub(crate) mod schema;
 pub(crate) mod serve;
@@ -97,14 +97,16 @@ impl Tool {
         let mut definition = protocol::Tool::new_with_raw(name, None, Arc::clone(&input_schema));
         definition.output_schema = R::output_schema().map(Arc::new);
         let handler = Arc::new(handler);
-        let handler: Handler = Arc::new(move |ctx, arguments| {
+        let handler: Handler = Arc::new(move |ctx: Context, arguments| {
             let handler = Arc::clone(&handler);
             let schema = Arc::clone(&input_schema);
+            let name = ctx.component().to_owned();
             let call = async move {
                 let arguments = args::parse(&Value::Object(arguments), &schema)?;
                 handler(ctx, arguments).await.into_tool_result()
             };
-            AssertUnwindSafe(call).catch_unwind().map(recover).boxed()
+            let call = AssertUnwindSafe(call).catch_unwind();
+            call.map(move |outcome| recover(outcome, &name)).boxed()
         });
         Tool {
             definition,
@@ -375,8 +377,9 @@ impl Tool {
 /// a response that never comes.
 fn recover(
     outcome: std::thread::Result<Result<ToolResult, ToolError>>,
+    name: &str,
 ) -> Result<ToolResult, ToolError> {
-    outcome.unwrap_or_else(|_| Err(error::panicked()))
+    outcome.unwrap_or_else(|_| Err(error::panicked(name)))
 }
 
 impl std::fmt::Debug for Tool {

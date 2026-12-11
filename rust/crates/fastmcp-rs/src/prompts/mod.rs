@@ -6,7 +6,7 @@
 
 mod argument;
 mod error;
-mod registry;
+pub(crate) mod registry;
 mod result;
 pub(crate) mod serve;
 
@@ -89,12 +89,14 @@ impl Prompt {
         R: IntoPromptResult + 'static,
     {
         let handler = Arc::new(handler);
-        let handler: Handler = Arc::new(move |ctx, arguments| {
+        let handler: Handler = Arc::new(move |ctx: Context, arguments| {
             // The handler is called inside the guarded future, so a panic
             // before it returns its future is caught as well.
             let handler = Arc::clone(&handler);
+            let name = ctx.component().to_owned();
             let call = async move { handler(ctx, arguments).await.into_prompt_result() };
-            AssertUnwindSafe(call).catch_unwind().map(recover).boxed()
+            let call = AssertUnwindSafe(call).catch_unwind();
+            call.map(move |outcome| recover(outcome, &name)).boxed()
         });
         Prompt {
             definition: protocol::Prompt::new(name, None::<String>, None),
@@ -208,8 +210,9 @@ impl Prompt {
 /// A handler's outcome, with a panic turned into a prompt error.
 fn recover(
     outcome: std::thread::Result<Result<PromptResult, PromptError>>,
+    name: &str,
 ) -> Result<PromptResult, PromptError> {
-    outcome.unwrap_or_else(|_| Err(error::panicked()))
+    outcome.unwrap_or_else(|_| Err(error::panicked(name)))
 }
 
 impl std::fmt::Debug for Prompt {
@@ -364,7 +367,7 @@ mod tests {
 
         assert_eq!(
             protocol_error(result),
-            Some(ProtocolError::internal("the prompt failed with an unexpected error").to_string())
+            Some(ProtocolError::internal("Error rendering prompt 'boom'").to_string())
         );
     }
 
@@ -382,7 +385,7 @@ mod tests {
 
         assert_eq!(
             protocol_error(result),
-            Some(ProtocolError::internal("the prompt failed with an unexpected error").to_string())
+            Some(ProtocolError::internal("Error rendering prompt 'fail'").to_string())
         );
     }
 

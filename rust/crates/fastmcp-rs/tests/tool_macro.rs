@@ -441,7 +441,7 @@ async fn a_panic_in_a_blocking_tool_is_masked() {
         .unwrap_err();
 
     assert!(
-        matches!(&error, ClientError::Tool(e) if e.message() == "the tool failed with an unexpected error"),
+        matches!(&error, ClientError::Tool(e) if e.message() == "Error calling tool 'panic_blocking'"),
         "{error:?}"
     );
     client.close().await.unwrap();

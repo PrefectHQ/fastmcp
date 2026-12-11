@@ -1,7 +1,7 @@
 //! The prompts a server serves.
 
 use super::Prompt;
-use crate::{ProtocolError, server::state::StateRequirement};
+use crate::{ProtocolError, providers::Duplicates, server::state::StateRequirement};
 
 /// The prompts a server serves, in registration order.
 /// A replacement takes the place of the one it replaces, as a key of a
@@ -9,21 +9,32 @@ use crate::{ProtocolError, server::state::StateRequirement};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Registry {
     prompts: Vec<Prompt>,
+    pub(crate) duplicates: Duplicates,
 }
 
 impl Registry {
+    /// Adds `prompt`, or does what the server's
+    /// [`OnDuplicate`](crate::providers::OnDuplicate) says with one whose
+    /// name is taken.
     pub(crate) fn add(&mut self, prompt: Prompt) {
         prompt.warn_undeclared_completers();
         let prompt = prompt.titled();
-        if let Some(index) = self.prompts.iter().position(|p| p.name() == prompt.name()) {
-            tracing::warn!(
-                prompt = prompt.name(),
-                "replacing a prompt registered earlier"
-            );
-            self.prompts[index] = prompt;
+        let Some(index) = self.prompts.iter().position(|p| p.name() == prompt.name()) else {
+            self.prompts.push(prompt);
             return;
+        };
+        if self.duplicates.replaces("prompt", prompt.name()) {
+            self.prompts[index] = prompt;
         }
-        self.prompts.push(prompt);
+    }
+
+    /// Adds `prompt` as [`add`](Self::add) does, unless its name is taken
+    /// and the server refuses duplicates.
+    pub(crate) fn try_add(&mut self, prompt: Prompt) -> Result<(), crate::Error> {
+        let taken = self.prompts.iter().any(|p| p.name() == prompt.name());
+        self.duplicates.check("prompt", prompt.name(), taken)?;
+        self.add(prompt);
+        Ok(())
     }
 
     /// Removes the prompt named `name`, and says whether there was one.
@@ -63,6 +74,6 @@ impl Registry {
     }
 }
 
-pub(super) fn unknown(name: &str) -> ProtocolError {
+pub(crate) fn unknown(name: &str) -> ProtocolError {
     ProtocolError::invalid_params(format!("unknown prompt: {name}"))
 }

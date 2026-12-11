@@ -141,6 +141,7 @@ impl FastMCP {
                 skills: crate::skills::Registry::default(),
                 completion: Fallback::default(),
                 completion_declared: false,
+                providers: crate::providers::Providers::default(),
                 state: StateMap::default(),
                 options: Options {
                     mask_error_details: *mask.as_ref().unwrap_or(&false),
@@ -297,7 +298,9 @@ impl FastMCP {
         self.configure(|c| c.options.request_state_ttl = ttl)
     }
 
-    /// Registers a tool.  A tool with the same name replaces the earlier one.
+    /// Registers a tool.  A tool with the name of one registered earlier
+    /// replaces it, unless [`on_duplicate`](Self::on_duplicate) says
+    /// otherwise.
     #[must_use]
     pub fn tool(self, tool: Tool) -> Self {
         let add = |handle: &ServerHandle, tool| {
@@ -316,20 +319,11 @@ impl FastMCP {
     /// registered, every tool can be registered, the extensions fit
     /// together, and the request-state key can be used.
     pub(crate) fn freeze(&self, over_http: bool) -> Result<Frozen, Error> {
-        {
-            let components = self.handle.read();
-            if let Some(error) = components.options.mask_env_error.clone() {
-                return Err(error.into());
-            }
-            components.missing_state()?;
-            components.tools.check_headers()?;
-            capabilities::warn_shadowed(&components);
-        }
-        self.handle().extensions().check()?;
+        self.handle.check_serving()?;
+        capabilities::warn_shadowed(&self.handle.read());
         if over_http && self.handle.configured_keys().is_none() {
             tracing::warn!("{RANDOM_KEY_WARNING}");
         }
-        self.handle.codec()?;
         let frozen = Frozen {
             server: self.handle.clone(),
             shutdown: CancellationToken::new(),

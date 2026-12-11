@@ -3,17 +3,20 @@
 //! listener cannot learn when a component hidden from it is added,
 //! replaced or removed, or when a resource it may not read changes.
 
+use std::collections::HashMap;
+
 use rmcp::{RoleServer, service::RequestContext};
 
 use super::{Access, AuthChecks, Component};
 use crate::{
     protocol,
+    providers::Namespace,
     resources::serve::{self as resources, Listed},
     server::{ServerHandle, changes::Event},
 };
 
 /// What a client lists of one component.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Listing {
     Tool(protocol::Tool),
     Resource(Listed),
@@ -21,15 +24,59 @@ pub(crate) enum Listing {
 }
 
 /// A component as clients list it, with its checks.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Guarded {
+    /// The component as the server whose listener hears of it lists it.
     listing: Listing,
+    /// The component's own checks, which decide on it as the server it is
+    /// registered on lists it.
     auth: AuthChecks,
+    /// The component as each server it passed through on its way up from a
+    /// mounted server lists it, from the one it is registered on, with the
+    /// checks of that server's `AuthMiddleware` layers.
+    below: Vec<Level>,
+}
+
+/// A component as one server lists it, with the checks of that server's
+/// `AuthMiddleware` layers.
+#[derive(Clone, Debug)]
+struct Level {
+    listing: Listing,
+    layers: Vec<AuthChecks>,
 }
 
 impl Guarded {
     pub(crate) fn new(listing: Listing, auth: AuthChecks) -> Self {
-        Self { listing, auth }
+        Self {
+            listing,
+            auth,
+            below: Vec::new(),
+        }
+    }
+
+    /// The component as it reaches a server that mounts the one that lists
+    /// it now, whose `AuthMiddleware` layers are `layers`, after `rename`
+    /// gives it the name or URI the mounting server lists it by.
+    fn through(&self, layers: &[AuthChecks], rename: &Rename) -> Self {
+        let mut below = self.below.clone();
+        below.push(Level {
+            listing: self.listing.clone(),
+            layers: layers.to_vec(),
+        });
+        let mut listing = self.listing.clone();
+        rename(&mut listing);
+        Self {
+            listing,
+            auth: self.auth.clone(),
+            below,
+        }
+    }
+
+    /// The component as the server it is registered on lists it.
+    fn origin(&self) -> &Listing {
+        self.below
+            .first()
+            .map_or(&self.listing, |level| &level.listing)
     }
 
     /// The name or URI the component is registered under.
@@ -43,13 +90,47 @@ impl Guarded {
     }
 
     fn component(&self) -> Component<'_> {
-        match &self.listing {
-            Listing::Tool(tool) => Component::Tool(tool),
-            Listing::Resource(listed) => listed.component(),
-            Listing::Prompt(prompt) => Component::Prompt(prompt),
+        self.listing.component()
+    }
+}
+
+impl Listing {
+    pub(crate) fn component(&self) -> Component<'_> {
+        match self {
+            Self::Tool(tool) => Component::Tool(tool),
+            Self::Resource(listed) => listed.component(),
+            Self::Prompt(prompt) => Component::Prompt(prompt),
+        }
+    }
+
+    /// The listing as a server that mounts this one in `namespace`, with the
+    /// tools `tool_names` maps from renamed, lists it.
+    pub(crate) fn mounted(
+        &mut self,
+        namespace: Option<&Namespace>,
+        tool_names: &HashMap<String, String>,
+    ) {
+        let name = |name: &str| namespace.map_or_else(|| name.to_owned(), |ns| ns.name(name));
+        let uri = |uri: &str| namespace.map_or_else(|| uri.to_owned(), |ns| ns.uri(uri));
+        match self {
+            Self::Tool(tool) => {
+                let renamed = tool_names
+                    .get(&*tool.name)
+                    .map_or(&*tool.name, String::as_str);
+                tool.name = name(renamed).into();
+            }
+            Self::Prompt(prompt) => prompt.name = name(&prompt.name),
+            Self::Resource(Listed::Resource(resource)) => resource.uri = uri(&resource.uri),
+            Self::Resource(Listed::Template(template)) => {
+                template.uri_template = uri(&template.uri_template);
+            }
         }
     }
 }
+
+/// How a mount renames a component's listing on its way up to the server
+/// that mounts the one it is registered on.
+pub(crate) type Rename = dyn Fn(&mut Listing) + Send + Sync;
 
 /// The components that one change added, replaced or removed: for a
 /// replacement, both the one replaced and the one that replaced it.
@@ -59,6 +140,19 @@ pub(crate) struct Touched(Vec<Guarded>);
 impl Touched {
     pub(crate) fn new(components: impl IntoIterator<Item = Option<Guarded>>) -> Self {
         Self(components.into_iter().flatten().collect())
+    }
+
+    /// The components as they reach a server that mounts the one that lists
+    /// them now, as [`Guarded::through`] makes each.
+    pub(crate) fn through(&self, layers: &[AuthChecks], rename: &Rename) -> Self {
+        let passed = self.0.iter().map(|guarded| guarded.through(layers, rename));
+        Self(passed.collect())
+    }
+
+    /// Every component of each of `touched`, for a change that reaches a
+    /// server by several mounts of one server.
+    pub(crate) fn joined(touched: impl IntoIterator<Item = Self>) -> Self {
+        Self(touched.into_iter().flat_map(|touched| touched.0).collect())
     }
 }
 
@@ -85,16 +179,30 @@ impl Listener {
     /// components it hears of when it may see one of them, before or after
     /// the change, since only then does a list it gets change.  A change to
     /// anything else, such as an announcement or a skill, every listener
-    /// hears.
+    /// hears.  A component of a mounted server it may see when the checks
+    /// of every server the change passed through allow it, each under the
+    /// name or URI that server lists it by.
     pub(crate) fn hears(&self, event: &Event) -> bool {
         let Some(touched) = event.touched.as_deref() else {
             return true;
         };
         let layers = self.layers();
-        touched
-            .0
+        touched.0.iter().any(|guarded| self.sees(&layers, guarded))
+    }
+
+    fn sees(&self, layers: &[AuthChecks], guarded: &Guarded) -> bool {
+        let own = self
+            .access
+            .allows(&guarded.auth, guarded.origin().component());
+        let mut below = guarded.below.iter();
+        let below = below.all(|level| self.passes(&level.layers, level.listing.component()));
+        own && below && self.passes(layers, guarded.component())
+    }
+
+    fn passes(&self, layers: &[AuthChecks], component: Component<'_>) -> bool {
+        layers
             .iter()
-            .any(|guarded| self.may_see(&layers, &guarded.auth, guarded.component()))
+            .all(|checks| self.access.allows(checks, component))
     }
 
     /// Whether the listener hears that the resource at `uri` changed: when
@@ -128,10 +236,7 @@ impl Listener {
     }
 
     fn may_see(&self, layers: &[AuthChecks], own: &AuthChecks, component: Component<'_>) -> bool {
-        self.access.allows(own, component)
-            && layers
-                .iter()
-                .all(|checks| self.access.allows(checks, component))
+        self.access.allows(own, component) && self.passes(layers, component)
     }
 }
 

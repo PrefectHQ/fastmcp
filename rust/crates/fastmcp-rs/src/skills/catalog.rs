@@ -167,6 +167,11 @@ impl Catalog {
         }))
     }
 
+    /// Every skill, by the path it is served at.
+    pub(crate) fn into_skills(self) -> Skills {
+        self.skills
+    }
+
     /// Every skill's entry, sorted by URI as the Python port sorts them.
     pub(crate) fn entries(&self) -> Vec<protocol::Skill> {
         let mut entries: Vec<_> = self
