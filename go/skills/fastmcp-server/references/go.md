@@ -255,6 +255,20 @@ Anywhere in a request, `fastmcp.LookupTool(ctx, name)` and its siblings
 return the component a request resolves to, with its tags in
 `_meta.fastmcp.tags`.
 Return a `fastmcp.Errorf` error from `OnCallTool` to send a tool error.
+Before you write middleware, check the `middleware` package, which has
+Python's built-ins: logging, structured logging, timing, error handling,
+retries, rate limiting, response size limits, tool injection, per-tool
+timeouts, usage reports, and `$ref` inlining for clients that do not
+follow references (`NewDereferenceRefsMiddleware()`, which Python adds
+by default and Go does not). Most are `middleware.New...(Options{})`, and
+the zero value is Python's defaults. For one tool's timeout, use the
+`Timeout` tool option rather than `ToolTimeoutMiddleware`; both run the same
+code, and a middleware of your own can call `fastmcp.CallToolWithTimeout`.
+`ToolInjectionMiddleware` is a `fastmcp.ToolInjector`: give an injected tool
+`Auth` checks and `AuthMiddleware` applies to it anywhere in the chain.
+Middleware sees errors before `WithMaskErrorDetails` masks them, so when
+`fastmcp.MasksErrorDetails(ctx)` is true the built-ins write an error's text
+only when the client could see it, unless the options set `ErrorDetails`.
 Read `docs/middleware.md`.
 
 ## Authorization

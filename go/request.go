@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
 	"runtime/debug"
@@ -257,8 +258,15 @@ func (r *request) capabilities() *mcp.ClientCapabilities {
 func protect[T any](r *request, fn func() (T, error)) (v T, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			r.server.logger().Error("fastmcp: a handler panicked",
-				"method", r.call.Method, "name", r.call.Name, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+			logger, call := slog.Default(), binding{}
+			if r != nil {
+				call = r.call
+				if r.server != nil {
+					logger = r.server.logger()
+				}
+			}
+			logger.Error("fastmcp: a handler panicked",
+				"method", call.Method, "name", call.Name, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
 			err = fmt.Errorf("fastmcp: the handler panicked: %v", p)
 		}
 	}()

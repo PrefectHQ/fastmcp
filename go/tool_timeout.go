@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // callWithTimeout calls the handler, within the tool's timeout when it has
@@ -28,12 +30,46 @@ func (t *toolCall[In, Out]) callWithTimeout(ctx context.Context, args In) (Out, 
 	if t.timeout <= 0 {
 		return t.fn(ctx, args)
 	}
-	limited, cancel := context.WithTimeout(ctx, t.timeout)
+	return runWithTimeout(ctx, t.timeout, t.timedOut, func(limited context.Context) (Out, error) {
+		return t.fn(limited, args)
+	})
+}
+
+// CallToolWithTimeout runs call, which makes the tool call for name
+// that ctx serves, and ends it at d the way [Timeout] ends a tool's
+// handler: it cancels the context call gets, answers at once with the
+// same tool error ("Tool 'name' execution timed out after 1.5s", which
+// matches [ErrToolTimeout]), and from then on drops the progress and log
+// records of whatever call still runs. A call that returns before d, and a
+// cancellation from the caller, pass through. It is for middleware that
+// sets a timeout from outside the registration, so that it behaves as the
+// option does. A d that is not positive means no limit.
+func CallToolWithTimeout(ctx context.Context, name string, d time.Duration, call func(context.Context) (mcp.Result, error)) (mcp.Result, error) {
+	if d <= 0 {
+		return call(ctx)
+	}
+	t := &toolCall[struct{}, mcp.Result]{name: name, timeout: d}
+	res, err := runWithTimeout(ctx, d, t.timedOut, call)
+	if _, timedOut := errors.AsType[*timeoutError](err); timedOut {
+		// A failure is a tool's own error, which the server turns into a
+		// tool error as it does for the option.
+		return nil, &failure{call: binding{Method: "tools/call", Name: name}, err: err}
+	}
+	return res, err
+}
+
+// runWithTimeout calls fn with a context that ends at d, on its own
+// goroutine, and answers with timedOut() when fn has not returned by then.
+func runWithTimeout[Out any](ctx context.Context, d time.Duration, timedOut func() error, fn func(context.Context) (Out, error)) (Out, error) {
+	limited, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 
-	r, _ := requestFrom(ctx)
-	gate := &gatedSource{requestSource: r.src}
-	r.src = gate
+	r, haveRequest := requestFrom(ctx)
+	var gate *gatedSource
+	if haveRequest {
+		gate = &gatedSource{requestSource: r.src}
+		r.src = gate
+	}
 
 	type outcome struct {
 		out Out
@@ -41,7 +77,7 @@ func (t *toolCall[In, Out]) callWithTimeout(ctx context.Context, args In) (Out, 
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		out, err := protect(r, func() (Out, error) { return t.fn(limited, args) })
+		out, err := protect(r, func() (Out, error) { return fn(limited) })
 		done <- outcome{out, err}
 	}()
 
@@ -57,12 +93,14 @@ func (t *toolCall[In, Out]) callWithTimeout(ctx context.Context, args In) (Out, 
 	if finished && limited.Err() == nil {
 		return o.out, o.err
 	}
-	gate.close()
+	if gate != nil {
+		gate.close()
+	}
 	var zero Out
 	if ctx.Err() != nil {
 		return zero, ctx.Err()
 	}
-	return zero, t.timedOut()
+	return zero, timedOut()
 }
 
 func (t *toolCall[In, Out]) timedOut() error {

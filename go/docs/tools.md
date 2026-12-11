@@ -724,6 +724,12 @@ push on the request's stream fails. A caller that cancels the request is
 not a timeout. `Timeout` panics at registration when the duration is not
 positive.
 
+Middleware that sets a timeout from outside the registration, such as
+`middleware.ToolTimeoutMiddleware`, calls `fastmcp.CallToolWithTimeout`
+around `next`, which ends the call the same way: the same message and tool
+error, an error that matches `ErrToolTimeout`, and the same dropping of late
+progress and log records.
+
 ## Reporting feedback
 
 `fastmcp.AddFeedbackTool` registers a tool named `submit_feedback` that an
