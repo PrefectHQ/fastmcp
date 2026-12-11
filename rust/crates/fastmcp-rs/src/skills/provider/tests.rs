@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rstest::rstest;
 use tempfile::TempDir;
@@ -155,27 +155,26 @@ async fn reload_on_request_follows_the_disk_and_logs_a_broken_edit() {
     );
 }
 
-/// The same path with the separators of this OS.
-fn native(path: &str) -> PathBuf {
-    Path::new(path).components().collect()
+/// A leading `~` is the home directory.  The home is a directory that is
+/// absolute on every OS, since a Unix-style path is not absolute on Windows.
+#[rstest]
+#[case::home("~/skills", "skills")]
+#[case::only_home("~", "")]
+fn a_leading_tilde_is_the_home_directory(#[case] root: &str, #[case] below: &str) {
+    let home = std::env::temp_dir();
+
+    let expanded = expand_home(Path::new(root), Some(&home)).unwrap();
+
+    assert_eq!(expanded, home.join(below));
 }
 
-#[rstest]
-#[case::home("~/skills", Some("/home/u"), Ok("/home/u/skills"))]
-#[case::only_home("~", Some("/home/u"), Ok("/home/u"))]
-#[case::no_home("~/skills", None, Err("cannot find the home directory that ~ names"))]
-fn a_leading_tilde_is_the_home_directory(
-    #[case] root: &str,
-    #[case] home: Option<&str>,
-    #[case] expected: Result<&str, &str>,
-) {
-    let expanded = expand_home(Path::new(root), home.map(Path::new));
+#[test]
+fn a_tilde_without_a_home_directory_is_an_error() {
+    let error = expand_home(Path::new("~/skills"), None).unwrap_err();
 
     assert_eq!(
-        expanded
-            .map(|path| path.components().collect::<PathBuf>())
-            .map_err(|error| error.to_string()),
-        expected.map(native).map_err(str::to_owned)
+        error.to_string(),
+        "cannot find the home directory that ~ names"
     );
 }
 
