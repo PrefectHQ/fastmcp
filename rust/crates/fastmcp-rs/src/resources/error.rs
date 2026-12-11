@@ -4,8 +4,9 @@ use std::fmt;
 
 use crate::{
     ProtocolError,
+    elicitation::InputRequired,
     middleware::{ErrorKind, RequestError},
-    tools::ToolError,
+    tools::{ToolError, error::Kind as ToolErrorKind},
 };
 
 /// A resource that could not be read.  The client receives it as a
@@ -17,11 +18,13 @@ use crate::{
 /// `?`, as an unexpected error, whose message is hidden when the server
 /// sets [`FastMCP::mask_error_details`](crate::FastMCP::mask_error_details).
 /// A [`ProtocolError`] converts into that JSON-RPC error, as
-/// [`ResourceError::protocol`] makes.
+/// [`ResourceError::protocol`] makes.  A [`ToolError`] converts too, which
+/// is what [`Context::elicit`](crate::Context::elicit) and the other
+/// methods that ask for input return, so `?` carries a request for input
+/// out of a resource.
 ///
 /// `ResourceError` does not implement [`std::error::Error`], so that the
-/// conversion from every error type can exist.  It has no conversion from
-/// [`ToolError`], because elicitation is available only in tools.
+/// conversion from every error type can exist.
 pub struct ResourceError {
     kind: Kind,
 }
@@ -30,6 +33,7 @@ enum Kind {
     Explicit(String),
     Protocol(ProtocolError),
     Unexpected(Box<dyn std::error::Error + Send + Sync>),
+    InputRequired(InputRequired),
 }
 
 impl ResourceError {
@@ -56,17 +60,36 @@ impl ResourceError {
             kind: Kind::Protocol(error),
         }
     }
+
+    /// The resource is waiting on input from the client.  The client
+    /// answers and reads the resource again, and the handler runs from the
+    /// top.
+    pub fn input_required(request: InputRequired) -> Self {
+        Self {
+            kind: Kind::InputRequired(request),
+        }
+    }
+
+    /// The error the middleware sees, or the requests for input that end
+    /// the round instead.
+    pub(crate) fn into_outcome(self) -> Result<RequestError, InputRequired> {
+        Ok(match self.kind {
+            Kind::Explicit(message) => RequestError::new(message),
+            Kind::Protocol(error) => RequestError::protocol(error),
+            Kind::Unexpected(error) => RequestError::unexpected(error),
+            Kind::InputRequired(request) => return Err(request),
+        })
+    }
 }
 
 /// The error the middleware sees: a message or a protocol error as it is,
-/// and an unexpected error with its cause.
+/// and an unexpected error with its cause.  A request for input is not an
+/// error where a round can end with one, so outside a round it is a
+/// message.
 impl From<ResourceError> for RequestError {
     fn from(error: ResourceError) -> Self {
-        match error.kind {
-            Kind::Explicit(message) => Self::new(message),
-            Kind::Protocol(error) => Self::protocol(error),
-            Kind::Unexpected(error) => Self::unexpected(error),
-        }
+        let waiting = error.to_string();
+        error.into_outcome().unwrap_or_else(|_| Self::new(waiting))
     }
 }
 
@@ -93,6 +116,23 @@ impl From<ProtocolError> for ResourceError {
     }
 }
 
+/// A tool error is what [`Context::elicit`](crate::Context::elicit) and the
+/// other methods that ask for input return.
+impl From<ToolError> for ResourceError {
+    fn from(error: ToolError) -> Self {
+        let kind = match error.kind {
+            ToolErrorKind::Explicit(message) => Kind::Explicit(message),
+            ToolErrorKind::Unexpected(error) => Kind::Unexpected(error),
+            ToolErrorKind::Protocol(error) => Kind::Protocol(error),
+            ToolErrorKind::InvalidAnswer(message) => {
+                Kind::Protocol(ProtocolError::invalid_params(message))
+            }
+            ToolErrorKind::InputRequired(request) => Kind::InputRequired(request),
+        };
+        Self { kind }
+    }
+}
+
 impl<E: std::error::Error + Send + Sync + 'static> From<E> for ResourceError {
     fn from(error: E) -> Self {
         Self {
@@ -107,6 +147,9 @@ impl fmt::Display for ResourceError {
             Kind::Explicit(message) => f.write_str(message),
             Kind::Protocol(error) => error.fmt(f),
             Kind::Unexpected(error) => error.fmt(f),
+            Kind::InputRequired(_) => {
+                f.write_str("the resource is waiting on input from the client")
+            }
         }
     }
 }
@@ -158,6 +201,7 @@ mod tests {
     use super::{ParamError, ResourceError};
     use crate::{
         ProtocolError,
+        elicitation::InputRequired,
         middleware::{RequestError, Subject},
         server::logs::Logs,
         tools::ToolError,
@@ -210,8 +254,49 @@ mod tests {
     }
 
     #[rstest]
+    #[case::explicit(ToolError::new("nope"), Ok(ProtocolError::internal("nope")))]
+    #[case::unexpected(
+        ToolError::from(std::fmt::Error),
+        Ok(ProtocolError::internal("an error occurred when formatting an argument"))
+    )]
+    #[case::protocol(
+        ToolError::protocol(ProtocolError::not_found("x")),
+        Ok(ProtocolError::not_found("x"))
+    )]
+    #[case::invalid_answer(
+        ToolError::invalid_answer("bad"),
+        Ok(ProtocolError::invalid_params("bad"))
+    )]
+    #[case::input_required(ToolError::input_required(InputRequired::default()), Err(()))]
+    fn a_tool_error_converts_with_its_meaning(
+        #[case] error: ToolError,
+        #[case] outcome: Result<ProtocolError, ()>,
+    ) {
+        let converted = ResourceError::from(error).into_outcome();
+
+        let settled = converted.map(|error| error.into_protocol(Subject::Resource, false));
+        assert_eq!(settled.map_err(|_| ()), outcome);
+    }
+
+    #[test]
+    fn a_request_for_input_outside_a_round_is_a_message() {
+        let error = ResourceError::input_required(InputRequired::default());
+
+        let converted = RequestError::from(error);
+
+        assert_eq!(
+            converted.into_protocol(Subject::Resource, false),
+            ProtocolError::internal("the resource is waiting on input from the client")
+        );
+    }
+
+    #[rstest]
     #[case::message(ResourceError::new("broke"), "broke")]
     #[case::protocol(ResourceError::not_found("gone"), "gone (-32002)")]
+    #[case::input_required(
+        ResourceError::input_required(InputRequired::default()),
+        "the resource is waiting on input from the client"
+    )]
     #[case::unexpected(
         ResourceError::from(std::fmt::Error),
         "an error occurred when formatting an argument"

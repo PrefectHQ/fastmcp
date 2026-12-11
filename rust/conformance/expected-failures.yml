@@ -18,21 +18,6 @@ server:
   # 0.1.0 has no completion API, so the server answers completion/complete
   # with method not found.
   - completion-complete
-  # A tool can ask for a sampling result with InputRequired::new, but 0.1.0
-  # has no API that returns the client's answer to the handler on the
-  # retry, so the server has no test_input_required_result_sampling tool.
-  - input-required-result-basic-sampling:sep-2322-sampling-incomplete
-  # A tool can ask for the client's roots with InputRequired::new, but 0.1.0
-  # has no API that returns the client's answer to the handler on the
-  # retry, so the server has no test_input_required_result_list_roots tool.
-  - input-required-result-basic-list-roots:sep-2322-list-roots-incomplete
-  # The scenario asks for an elicitation, a sampling result, and the roots
-  # in one round.  0.1.0 returns only elicitation answers to a handler.
-  - input-required-result-multiple-input-requests:sep-2322-multiple-inputs-incomplete
-  # The scenario asks for input from a prompt.  In 0.1.0 only tools can ask
-  # for input, so the server has no test_input_required_result_prompt
-  # prompt.
-  - input-required-result-non-tool-request:sep-2322-non-tool-incomplete
   # The scenario warns that a SKILL.md resource's name SHOULD be the
   # frontmatter name.  fastmcp-rs names every skill file `{skill}/{path}`,
   # as Python FastMCP does, so the ports list the same names; changing

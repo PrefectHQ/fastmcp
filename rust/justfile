@@ -119,7 +119,7 @@ conformance:
 # server, as `just test` does.
 interop:
     cargo test --package fastmcp-rs --test interop_skills_python \
-        --test interop_client_python --all-features --locked -- --ignored
+        --test interop_client_python --test interop_input_python --all-features --locked -- --ignored
     bash scripts/with-redis.sh cargo test --package fastmcp-rs-store-encrypted \
         --package fastmcp-rs-store-redis --test interop_python --all-features --locked \
         -- --ignored

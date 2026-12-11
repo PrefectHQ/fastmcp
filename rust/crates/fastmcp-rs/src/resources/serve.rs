@@ -12,7 +12,7 @@ use crate::{
     server::{
         Options,
         dispatch::Operation,
-        pagination::{hinted, hints, page, paged},
+        pagination::{hints, page, paged},
     },
     skills,
 };
@@ -100,7 +100,8 @@ impl Operation for ReadResource {
     type Output = ReadResourceResponse;
 
     fn incoming(&self) -> Incoming<'_> {
-        Incoming::method("resources/read").on(&self.0.uri, None)
+        let request = Incoming::method("resources/read").on(&self.0.uri, None);
+        request.answering(self.0.input_responses.clone(), self.0.request_state.clone())
     }
 
     /// A skill's file or manifest, else the first resource that serves the
@@ -124,14 +125,21 @@ impl Operation for ReadResource {
             )
         };
         let result = match (skill, found) {
-            (Some(result), _) => Ok(result),
+            (Some(result), _) => Ok(ReadResourceResponse::Complete(result)),
             (None, Ok((resource, params))) => resource.read(&self.0.uri, params, ctx).await,
             (None, Err(error)) => Err(catalog
                 .and_then(|catalog| catalog.failure(&ctx))
                 .unwrap_or(error)
                 .into()),
         };
-        let result = hinted!(result, hints)?;
-        Ok(ReadResourceResponse::Complete(result))
+        // Only a finished read carries cache hints; a request for input is
+        // not cacheable.
+        result.map(|response| match response {
+            ReadResourceResponse::Complete(mut result) => {
+                (result.ttl_ms, result.cache_scope) = hints;
+                ReadResourceResponse::Complete(result)
+            }
+            other => other,
+        })
     }
 }

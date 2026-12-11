@@ -10,6 +10,11 @@
 //! error, where `scripts/conformance.sh` reads the `listening on` line to
 //! learn the port.
 
+#![expect(
+    deprecated,
+    reason = "2026-07-28 deprecates sampling and roots, which the scenarios test"
+)]
+
 use std::{collections::BTreeMap, time::Duration};
 
 use fastmcp::{
@@ -18,8 +23,8 @@ use fastmcp::{
     prompt, prompts,
     prompts::{Arguments, Message, Prompt, PromptError, PromptResult},
     protocol::{
-        CacheScope, ElicitRequest, ElicitRequestParams, ElicitationSchema, InputRequest,
-        ResourceContents, Role,
+        CacheScope, CreateMessageResult, ElicitRequest, ElicitRequestParams, ElicitResult,
+        ElicitationSchema, InputRequest, ListRootsRequest, ListRootsResult, ResourceContents, Role,
     },
     resource, resources,
     skills::{Skill, SkillCatalogProvider, SkillError, SkillSource},
@@ -168,6 +173,11 @@ struct NameForm {
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
+struct ContextForm {
+    context: String,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
 struct ColorForm {
     color: String,
 }
@@ -233,7 +243,6 @@ fn test_input_required_result_multi_round(ctx: &Context) -> Result<String, ToolE
 
 /// The sampling request the capability scenarios ask for.  MCP 2026-07-28
 /// deprecates sampling, and the scenarios test it.
-#[expect(deprecated, reason = "the capability scenarios test sampling")]
 fn greeting() -> InputRequest {
     use fastmcp::protocol::{CreateMessageRequest, CreateMessageRequestParams, SamplingMessage};
     let messages = vec![SamplingMessage::user_text("Generate a short greeting")];
@@ -247,6 +256,85 @@ fn ask(requests: impl IntoIterator<Item = (&'static str, InputRequest)>) -> Tool
         .into_iter()
         .map(|(key, request)| (key.to_owned(), request));
     ToolError::input_required(InputRequired::new(requests))
+}
+
+/// The sampling request of a prompt for a model.  MCP 2026-07-28 deprecates
+/// sampling, and the scenarios test it.
+fn sampling(text: &str, max_tokens: u32) -> InputRequest {
+    use fastmcp::protocol::{CreateMessageRequest, CreateMessageRequestParams, SamplingMessage};
+    let params =
+        CreateMessageRequestParams::new(vec![SamplingMessage::user_text(text)], max_tokens);
+    InputRequest::CreateMessage(CreateMessageRequest::new(params))
+}
+
+/// The text of a sampling answer, or its kind when it is not text.
+fn sampled_text(answer: &CreateMessageResult) -> String {
+    let content = answer.message.content.first();
+    content.and_then(|block| block.as_text()).map_or_else(
+        || "content that is not text".to_owned(),
+        |text| text.text.clone(),
+    )
+}
+
+/// The URIs of the roots the client answered with.
+fn describe_roots(answer: &ListRootsResult) -> String {
+    let uris: Vec<&str> = answer.roots.iter().map(|root| root.uri.as_str()).collect();
+    format!("Roots: {} ({})", uris.len(), uris.join(", "))
+}
+
+/// Asks the client's model a question with an input-required result
+#[tool]
+fn test_input_required_result_sampling(ctx: &Context) -> Result<String, ToolError> {
+    let Some(answer) = ctx.input_response::<CreateMessageResult>("capital_question") else {
+        let question = sampling("What is the capital of France?", 100);
+        return Err(ask([("capital_question", question)]));
+    };
+    Ok(format!("Sampling response: {}", sampled_text(&answer)))
+}
+
+/// Asks for the client's roots with an input-required result
+#[tool]
+fn test_input_required_result_list_roots(ctx: &Context) -> Result<String, ToolError> {
+    let Some(answer) = ctx.input_response::<ListRootsResult>("client_roots") else {
+        let roots = InputRequest::ListRoots(ListRootsRequest::default());
+        return Err(ask([("client_roots", roots)]));
+    };
+    Ok(describe_roots(&answer))
+}
+
+/// Asks for an elicitation, a sampling result, and the roots in one round
+#[tool]
+fn test_input_required_result_multiple_inputs(ctx: &Context) -> Result<String, ToolError> {
+    let name = ctx.input_response::<ElicitResult>("user_name");
+    let greeting = ctx.input_response::<CreateMessageResult>("greeting");
+    let roots = ctx.input_response::<ListRootsResult>("client_roots");
+    let (Some(name), Some(greeting), Some(roots)) = (name, greeting, roots) else {
+        let schema = ElicitationSchema::from_type::<NameForm>()?;
+        let params = ElicitRequestParams::FormElicitationParams {
+            meta: None,
+            message: "What is your name?".to_owned(),
+            requested_schema: schema,
+        };
+        return Err(ask([
+            (
+                "user_name",
+                InputRequest::Elicitation(ElicitRequest::new(params)),
+            ),
+            ("greeting", sampling("Generate a greeting", 50)),
+            (
+                "client_roots",
+                InputRequest::ListRoots(ListRootsRequest::default()),
+            ),
+        ]));
+    };
+    let who = name.content.as_ref().and_then(|form| form["name"].as_str());
+    Ok(format!(
+        "Received {} from {}: {}; {:?}",
+        sampled_text(&greeting),
+        who.unwrap_or_default(),
+        describe_roots(&roots),
+        name.action
+    ))
 }
 
 /// Requires the sampling client capability; used to verify
@@ -312,6 +400,15 @@ fn template_data(id: String) -> Json<Value> {
         "templateTest": true,
         "data": data,
     }))
+}
+
+/// Asks for context with an input-required result
+#[prompt]
+fn test_input_required_result_prompt(ctx: &Context) -> Result<String, PromptError> {
+    let form = accepted(
+        ctx.elicit::<ContextForm>("user_context", "Please provide context for the prompt")?,
+    );
+    Ok(format!("Context: {}", form.context))
 }
 
 /// A simple prompt without arguments
@@ -415,6 +512,9 @@ fn server() -> Result<FastMCP, Error> {
             test_input_required_result_request_state,
             test_input_required_result_tampered_state,
             test_input_required_result_multi_round,
+            test_input_required_result_sampling,
+            test_input_required_result_list_roots,
+            test_input_required_result_multiple_inputs,
             test_missing_capability,
             test_input_required_result_capabilities,
         ])
@@ -423,6 +523,7 @@ fn server() -> Result<FastMCP, Error> {
             test_simple_prompt,
             test_prompt_with_arguments,
             test_prompt_with_image,
+            test_input_required_result_prompt,
         ])
         .prompt(test_prompt_with_embedded_resource())
         .skill(code_review_skill()?)
