@@ -17,7 +17,8 @@ that a Python FastMCP server accepts, a Go server with the same settings
 accepts too, and one that Python refuses, Go refuses.
 
 Authorization covers HTTP only. Over stdio there is no bearer token, as the
-spec says, and a handler sees none.
+spec says, and a handler sees none. To decide which components a caller
+with a valid token may see and use, see [Auth checks](auth-checks.md).
 
 ## Requiring a token
 

@@ -2,13 +2,16 @@ package fastmcp
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -32,7 +35,7 @@ func newStateSealer(secret []byte) stateSealer {
 	return stateSealer{must.Value(cipher.NewGCMWithRandomNonce(block))}
 }
 
-// envelope is the plaintext of a sealed requestState. The first five
+// envelope is the plaintext of a sealed requestState. The first six
 // fields are the claims checked on every retry; the rest carry what the
 // handler needs in its next round.
 type envelope struct {
@@ -41,6 +44,10 @@ type envelope struct {
 	Target   string `json:"t"`
 	Args     string `json:"a"` // hex SHA-256 of the canonical arguments
 	Audience string `json:"aud"`
+	// Principal is the hex SHA-256 of the caller's principal, or empty
+	// for a caller without a token, so state that one caller was sent
+	// does not work for another, which the Python SDK checks too.
+	Principal string `json:"p,omitempty"`
 
 	Answers mcp.InputResponseMap       `json:"answers,omitempty"`
 	Values  map[string]json.RawMessage `json:"values,omitempty"`
@@ -49,13 +56,14 @@ type envelope struct {
 // seal returns the requestState for the next round of the call b.
 func (s *Server) seal(b binding, answers mcp.InputResponseMap, values map[string]json.RawMessage) string {
 	env := envelope{
-		Expires:  time.Now().Add(s.cfg.stateTTL).UnixMilli(),
-		Method:   b.Method,
-		Target:   b.Name,
-		Args:     argsDigest(b.Args),
-		Audience: s.name,
-		Answers:  answers,
-		Values:   values,
+		Expires:   time.Now().Add(s.cfg.stateTTL).UnixMilli(),
+		Method:    b.Method,
+		Target:    b.Name,
+		Args:      argsDigest(b.Args),
+		Audience:  s.name,
+		Principal: principalDigest(b.Principal),
+		Answers:   answers,
+		Values:    values,
 	}
 	// The AEAD from NewGCMWithRandomNonce draws its own nonce and requires
 	// a nil one here.
@@ -83,7 +91,8 @@ func (s *Server) unseal(token string, b binding) (envelope, error) {
 		env.Method == b.Method &&
 		env.Target == b.Name &&
 		env.Args == argsDigest(b.Args) &&
-		env.Audience == s.name
+		env.Audience == s.name &&
+		subtle.ConstantTimeCompare([]byte(env.Principal), []byte(principalDigest(b.Principal))) == 1
 	if !valid {
 		return envelope{}, errBadState()
 	}
@@ -106,5 +115,49 @@ func argsDigest(args any) string {
 	var v any
 	must.OK(dec.Decode(&v))
 	sum := sha256.Sum256(must.Value(json.Marshal(v)))
+	return hex.EncodeToString(sum[:])
+}
+
+// boundToCaller returns b bound to the principal of the request in ctx.
+func boundToCaller(ctx context.Context, b binding) binding {
+	b.Principal, _ = principalOf(ctx)
+	return b
+}
+
+// principalOf returns the principal of the request in ctx, the
+// (client_id, issuer, subject) triple of its token as compact JSON, as
+// the Python SDK's principal_components and FastMCP's current_principal
+// write it, with null for an issuer or subject the token does not have.
+// It reports false for a request without a token. Two users of one OAuth
+// client are distinct principals when the token has a subject.
+func principalOf(ctx context.Context) (string, bool) {
+	token, ok := AccessToken(ctx)
+	if !ok {
+		return "", false
+	}
+	nullable := func(s string, present bool) string {
+		if !present {
+			return "null"
+		}
+		return pythonJSONString(s)
+	}
+	iss, hasIss := token.Claims["iss"]
+	issuer := ""
+	if s, isString := iss.(string); isString {
+		issuer = s
+	} else if hasIss && iss != nil {
+		issuer = fmt.Sprint(iss)
+	}
+	return "[" + pythonJSONString(token.ClientID) + "," +
+		nullable(issuer, hasIss && iss != nil) + "," +
+		nullable(token.Subject, token.Subject != "") + "]", true
+}
+
+// principalDigest returns the hex SHA-256 of principal, or "" for none.
+func principalDigest(principal string) string {
+	if principal == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(principal))
 	return hex.EncodeToString(sum[:])
 }

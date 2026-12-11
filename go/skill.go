@@ -67,6 +67,9 @@ func (s *Server) AddSkill(skill *skills.Skill) {
 
 	s.register("skill", name)
 	defer s.changed("skill")
+	// A skill's files have no checks of their own, so a resource it
+	// replaces at the same URI takes its checks with it.
+	defer s.forgetComponentAuth("resource", resourceURIs(skill)...)
 	// The replacement may have fewer files, and a file it drops must not
 	// stay readable.
 	if old != nil {

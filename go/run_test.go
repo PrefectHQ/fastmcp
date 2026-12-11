@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -135,6 +136,20 @@ func TestRunReportsBrokenStdio(t *testing.T) {
 	}
 }
 
+// connectOverOneConnection connects to url over a single HTTP connection.
+// A client that sends its next request before its last connection is back
+// in the pool dials another, which can end up unused; net/http counts a
+// connection that has sent nothing as active for its first 5 seconds, so
+// Shutdown waits out Run's 5-second timeout for it and Run fails. That
+// happens only when the machine is busy, so a test that checks for a clean
+// shutdown keeps to one connection.
+func connectOverOneConnection(t *testing.T, url string) *mcp.ClientSession {
+	t.Helper()
+	transport := ownTransport(t)
+	transport.MaxConnsPerHost = 1
+	return connectHTTPWith(t, url, &http.Client{Transport: transport})
+}
+
 func TestRunServesHTTPOnListenerUntilContextEnds(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -142,7 +157,7 @@ func TestRunServesHTTPOnListenerUntilContextEnds(t *testing.T) {
 	addNoopTool(s, "noop")
 	ln := listen(t)
 	done := runInBackground(ctx, s, fastmcp.WithListener(ln))
-	cs := connectHTTP(t, "http://"+ln.Addr().String()+"/mcp")
+	cs := connectOverOneConnection(t, "http://"+ln.Addr().String()+"/mcp")
 
 	got, err := cs.ListTools(t.Context(), nil)
 	if err != nil {
@@ -160,7 +175,7 @@ func TestRunAnswersNotFoundOffTheMCPPath(t *testing.T) {
 	ln := listen(t)
 	runInBackground(t.Context(), fastmcp.New("web", withTestStateKey(), quiet()), fastmcp.WithListener(ln))
 	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
-	transport := &mcp.StreamableClientTransport{Endpoint: "http://" + ln.Addr().String() + "/other", MaxRetries: -1}
+	transport := &mcp.StreamableClientTransport{Endpoint: "http://" + ln.Addr().String() + "/other", MaxRetries: -1, HTTPClient: ownClient(t)}
 
 	_, err := c.Connect(t.Context(), transport, &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})
 
@@ -357,7 +372,7 @@ func TestRunWarnsOnceAboutRandomStateKeyOverHTTP(t *testing.T) {
 	s := fastmcp.New("web", withRandomStateKey(), logs.logger())
 	ln := listen(t)
 	done := runInBackground(ctx, s, fastmcp.WithListener(ln))
-	cs := connectHTTP(t, "http://"+ln.Addr().String()+"/mcp")
+	cs := connectOverOneConnection(t, "http://"+ln.Addr().String()+"/mcp")
 	if _, err := cs.ListTools(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}

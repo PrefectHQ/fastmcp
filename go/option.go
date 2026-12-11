@@ -250,6 +250,7 @@ type toolConfig struct {
 	outputSchema       *jsonschema.Schema
 	ui                 string
 	metadata
+	auth []AuthCheck
 }
 
 type resourceConfig struct {
@@ -259,6 +260,7 @@ type resourceConfig struct {
 	exempt                       []string
 	completers                   map[string]CompleteFunc
 	metadata
+	auth []AuthCheck
 }
 
 type promptConfig struct {
@@ -267,6 +269,7 @@ type promptConfig struct {
 	meta               map[string]any
 	completers         map[string]CompleteFunc
 	metadata
+	auth []AuthCheck
 }
 
 func newToolConfig(opts []ToolOption) toolConfig {

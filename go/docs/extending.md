@@ -345,14 +345,16 @@ the client package does when it has a `WithToolListChanged`,
 `notifications/tools/list_changed`, `.../prompts/list_changed`, or
 `.../resources/list_changed` after each of those calls. The SDK waits 10
 milliseconds before it sends one, so changes made close together produce
-one notification. Adding a provider notifies for every list.
+one notification. Adding a provider notifies for every list it changes.
+A client hears of a change only when a list it may see changed; see
+[Auth checks](auth-checks.md).
 
 What a provider serves can change without the server hearing of it, such as
 when the upstream server of a proxy adds a tool. The provider, or the code
 that watches the upstream, calls `NotifyToolsChanged`,
 `NotifyPromptsChanged`, or `NotifyResourcesChanged` on the server, as
-Python FastMCP's `notify_tools_changed` and its siblings do. The server
-makes the SDK send the notification by adding and removing a placeholder
+Python FastMCP's `notify_tools_changed` and its siblings do, and they
+reach every listening client, whatever it may see. The server makes the SDK send the notification by adding and removing a placeholder
 component named `fastmcp.list-changed`, which no list shows and no call can
 reach, so the SDK keeps sending the notifications over its own listen
 streams, with their keep-alives.

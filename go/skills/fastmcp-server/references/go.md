@@ -279,6 +279,20 @@ serves them itself. Test against `auth/authtest`, a fake identity
 provider with key rotation, introspection, and faults. OAuth proxies are
 not ported. Read `docs/auth.md`.
 
+Per-component checks are `fastmcp.Authorize(checks...)`, an option of
+`AddTool`, `AddResource`, `AddResourceTemplate`, and `AddPrompt`, as
+Python's `auth=`; a caller that fails them gets the same answers as if the
+component did not exist. Server-wide checks are
+`fastmcp.WithMiddleware(fastmcp.NewAuthMiddleware(checks...))`. The checks
+are `fastmcp.RequireScopes`, `fastmcp.RestrictTag(tag, scopes...)`, and
+`fastmcp.RequireRoles(extract, roles...)`, where `extract` reads the roles
+from the token's claims; write your own with `fastmcp.AuthCheckFunc` and
+return a `*fastmcp.AuthorizationError` to deny with a message. Middleware
+that serves tools of its own implements `fastmcp.ToolInjector` and calls
+`fastmcp.CheckToolAccess` in its list and call hooks. Over stdio every
+check passes. With checks, use `WithCache(ttl, "private")`, not
+`"public"`. Read `docs/auth-checks.md`.
+
 ## Authorization server
 
 For a server that registers clients and issues its own tokens, use the

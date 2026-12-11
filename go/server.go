@@ -119,6 +119,17 @@ type Server struct {
 	// added, for code that asks every middleware something outside the
 	// chain, such as checkResourceAccess.
 	middlewares []Middleware
+	// componentAuth holds the checks of the server's own components that
+	// have them; see authorizeComponent.
+	componentAuth map[componentKey]componentAuth
+	// subscriptions counts the open subscriptions to resources, which
+	// NotifyResourceUpdated delivers through after checking each
+	// subscriber.
+	subscriptions map[subscription]int
+	// listens holds the open subscriptions/listen streams, so that a
+	// list-changed notification reaches only those whose caller sees the
+	// change; see screenListChanges.
+	listens listens
 }
 
 // componentKey names a registered component: its kind, such as "tool",
@@ -193,8 +204,8 @@ func New(name string, opts ...ServerOption) *Server {
 		PageSize:                  sdkPageSize,
 		Capabilities:              s.caps,
 		SupportedProtocolVersions: []string{protocolVersion},
-		SubscribeHandler:          acceptSubscription,
-		UnsubscribeHandler:        endSubscription,
+		SubscribeHandler:          s.acceptSubscription,
+		UnsubscribeHandler:        s.endSubscription,
 	}
 	if cfg.cache != nil {
 		cache := *cfg.cache
@@ -213,7 +224,9 @@ func New(name string, opts ...ServerOption) *Server {
 		WebsiteURL:  cfg.display.websiteURL,
 		Icons:       cfg.display.icons,
 	}, sdkOpts)
+	s.changes.listen(s.countAnnouncements)
 	s.changes.listen(s.notifyListeners)
+	s.mcp.AddSendingMiddleware(s.screenListChanges)
 	// One dispatcher, inside the count of running handlers, so the port
 	// owns the order of everything that runs around a request. push.Scope
 	// comes first, so that every layer can push on the request's stream

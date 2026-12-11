@@ -105,7 +105,7 @@ func connectOverHTTP(t *testing.T, s *fastmcp.Server) (*mcp.ClientSession, *body
 	t.Helper()
 	web := httptest.NewServer(s.Handler())
 	t.Cleanup(web.Close)
-	tee := &bodyTee{}
+	tee := &bodyTee{base: ownTransport(t)}
 	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
 	transport := &mcp.StreamableClientTransport{Endpoint: web.URL, HTTPClient: &http.Client{Transport: tee}}
 	cs, err := c.Connect(t.Context(), transport, &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})

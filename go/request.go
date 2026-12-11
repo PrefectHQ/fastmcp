@@ -47,6 +47,9 @@ type binding struct {
 	Method string // "tools/call", "resources/read", "prompts/get"
 	Name   string // tool name, resource URI, or prompt name
 	Args   any    // decoded arguments; hashed as canonical JSON, so it must marshal
+	// Principal is the caller's principal (see principalOf), or "" for a
+	// request without a token.
+	Principal string
 }
 
 // request is the per-request value that the context functions read.
@@ -75,6 +78,7 @@ type requestKey struct{}
 func begin[P mcp.Params](ctx context.Context, s *Server, req *mcp.ServerRequest[P], b binding,
 	responses mcp.InputResponseMap, state string,
 ) (context.Context, *request, error) {
+	b = boundToCaller(ctx, b)
 	r := &request{server: s, src: sourceOf(ctx, b.Method, req), call: b, responses: responses}
 	if state != "" {
 		env, err := s.unseal(state, b)

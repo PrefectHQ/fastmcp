@@ -105,6 +105,7 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 	}
 	s.addCompleters("resource template", uriTemplate, cfg.completers, tmpl.vars)
 	s.register("resource template", uriTemplate)
+	defer s.authorizeComponent("resource template", uriTemplate, cfg.auth, registered)()
 	s.mu.Lock()
 	s.addRoute(route)
 	// Recorded before the SDK can list the template, so that no list shows

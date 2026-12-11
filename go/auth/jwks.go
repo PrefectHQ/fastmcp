@@ -71,6 +71,7 @@ func newJWKSCache(opts JWTOptions, kty string) *jwksCache {
 	client := opts.HTTPClient
 	if client == nil {
 		client = &http.Client{
+			Transport:     ownTransport(),
 			Timeout:       10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}

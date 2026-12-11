@@ -229,7 +229,7 @@ func (c *httpConn) send(t *testing.T, data []byte) {
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	req.Header.Set("Mcp-Method", msg.Method)
 	req.Header.Set("Mcp-Name", msg.Params.Name)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := ownClient(t).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

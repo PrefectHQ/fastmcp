@@ -95,6 +95,8 @@ func (s *Server) route(ctx context.Context, method string, req mcp.Request, next
 		return s.getPrompt(ctx, r, next)
 	case *mcp.CompleteRequest:
 		return s.complete(ctx, r, next)
+	case *mcp.SubscriptionsListenRequest:
+		return s.listen(ctx, r, next)
 	}
 	return next(ctx, method, req)
 }
@@ -112,6 +114,9 @@ func (s *Server) route(ctx context.Context, method string, req mcp.Request, next
 // an error into what the client sees, so callTool does that itself.
 func (s *Server) callTool(next mcp.MethodHandler) ToolCallHandler {
 	call := func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error) {
+		if s.hidden(ctx, "tool", req.Params.Name) {
+			return nil, unknownComponent("tool", req.Params.Name)
+		}
 		res, err := next(ctx, "tools/call", req)
 		if !sdkRefused(err, fmt.Sprintf("unknown tool %q", req.Params.Name)) {
 			return res, err
@@ -144,7 +149,8 @@ func (s *Server) callTool(next mcp.MethodHandler) ToolCallHandler {
 // its templates in registration order, then the SDK's registry, which
 // holds resources and templates added directly through [Server.MCP], and
 // last the providers in order. A URI nobody serves gets the SDK's
-// "resource not found" error.
+// "resource not found" error. The server's own components that the caller
+// may not see are skipped, as [Server.ownRead] describes.
 //
 // The SDK's own template matcher is not used for the server's templates,
 // because it tries templates in sorted order, stops at the first it
@@ -155,17 +161,17 @@ func (s *Server) callTool(next mcp.MethodHandler) ToolCallHandler {
 // runs, so req.Params is set here, as it is for tools/call and prompts/get.
 func (s *Server) readResource(ctx context.Context, req *mcp.ReadResourceRequest, next mcp.MethodHandler) (mcp.Result, error) {
 	uri := req.Params.URI
-	s.mu.Lock()
-	fixed := s.registered[componentKey{"resource", uri}]
-	routes := slices.Clone(s.routes)
-	s.mu.Unlock()
-	if fixed {
+	own := s.ownRead(ctx, uri)
+	if own.fixed {
 		return next(ctx, "resources/read", req)
 	}
-	for _, route := range routes {
+	for _, route := range own.routes {
 		if res, matched, err := route.read(ctx, req); matched {
 			return s.completeRead(res, err, uri, route.mimeType)
 		}
+	}
+	if own.refused {
+		return nil, mcp.ResourceNotFoundError(uri)
 	}
 	res, err := next(ctx, "resources/read", req)
 	if !sdkRefused(err, "Resource not found") {
@@ -184,6 +190,9 @@ func (s *Server) readResource(ctx context.Context, req *mcp.ReadResourceRequest,
 // otherwise from the first provider that serves it. A name nobody serves
 // gets the SDK's "unknown prompt" error.
 func (s *Server) getPrompt(ctx context.Context, req *mcp.GetPromptRequest, next mcp.MethodHandler) (mcp.Result, error) {
+	if s.hidden(ctx, "prompt", req.Params.Name) {
+		return nil, unknownComponent("prompt", req.Params.Name)
+	}
 	res, err := next(ctx, "prompts/get", req)
 	if !sdkRefused(err, fmt.Sprintf("unknown prompt %q", req.Params.Name)) {
 		return res, err
@@ -239,7 +248,7 @@ func (l lister[P, R, T]) list(ctx context.Context, s *Server, req *mcp.ServerReq
 		}
 		lists = append(lists, items)
 	}
-	*l.items(list) = merge(lists, l.key)
+	*l.items(list) = withoutHidden(ctx, s, l.method, merge(lists, l.key), l.key)
 	return list, nil
 }
 

@@ -31,8 +31,14 @@ func withRandomStateKey() fastmcp.ServerOption {
 // endpoint at url, and closes the session when the test ends.
 func connectHTTP(t *testing.T, url string) *mcp.ClientSession {
 	t.Helper()
+	return connectHTTPWith(t, url, ownClient(t))
+}
+
+// connectHTTPWith connects to the MCP endpoint at url with client.
+func connectHTTPWith(t *testing.T, url string, client *http.Client) *mcp.ClientSession {
+	t.Helper()
 	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
-	transport := &mcp.StreamableClientTransport{Endpoint: url, MaxRetries: -1}
+	transport := &mcp.StreamableClientTransport{Endpoint: url, MaxRetries: -1, HTTPClient: client}
 	cs, err := c.Connect(t.Context(), transport, &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +158,7 @@ func TestRunAcceptsAllowedOrigin(t *testing.T) {
 	done := runInBackground(t.Context(), s, fastmcp.WithListener(ln),
 		fastmcp.WithHandlerOptions(fastmcp.AllowedOrigins("https://app.example.com")))
 
-	got := postStatus(t, http.DefaultClient, logs.servingURL(t, done), app)
+	got := postStatus(t, ownClient(t), logs.servingURL(t, done), app)
 
 	if got == http.StatusForbidden {
 		t.Fatalf("status %d", got)
@@ -240,7 +246,7 @@ func TestHandlerRefusalBodiesFollowPython(t *testing.T) {
 			req.Host = c.host
 			req.Header = c.header
 
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := ownClient(t).Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -32,7 +32,7 @@ func callWithHeaders(t *testing.T, url string, extra http.Header) (int, string) 
 	for k, v := range extra {
 		req.Header[k] = v
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := ownClient(t).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

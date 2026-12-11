@@ -128,9 +128,10 @@ func TestIntrospectionUsesTheGivenClient(t *testing.T) {
 	t.Parallel()
 	idp := activeIDP(t)
 	var sent atomic.Int32
+	transport := ownTransport(t)
 	client := &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
 		sent.Add(1)
-		return http.DefaultTransport.RoundTrip(r)
+		return transport.RoundTrip(r)
 	})}
 	v := introspectionVerifier(t, idp, auth.IntrospectionOptions{HTTPClient: client})
 

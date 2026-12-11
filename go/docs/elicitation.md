@@ -506,8 +506,10 @@ The answers so far and the values from `SetState` travel to the client in
 with them: the server encrypts and authenticates the state with AES-256-GCM,
 and binds it to the call it belongs to. A retry is refused when its state
 was sealed for a different method, tool, resource, or prompt, for different
-arguments, or by a server with a different name, or when the state is older
-than its time to live. The client gets one error for all of these:
+arguments, for a different caller, or by a server with a different name, or
+when the state is older than its time to live. The caller is the token's
+client ID, issuer, and subject, as the Python SDK binds it, so state sealed
+for one user does not work with another user's token, or with none. The client gets one error for all of these:
 `Invalid or expired requestState`.
 
 Two server options control sealing; [Running](running.md#request-state)

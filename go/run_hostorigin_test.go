@@ -52,7 +52,7 @@ func TestRunReadsHostAndOriginSettingsFromEnvironment(t *testing.T) {
 				header[k] = v
 			}
 
-			got := postStatusFor(t, http.DefaultClient, url, c.host, header)
+			got := postStatusFor(t, ownClient(t), url, c.host, header)
 
 			if got != c.want {
 				t.Fatalf("status %d, want %d", got, c.want)
@@ -66,8 +66,8 @@ func TestHandlerOptionsReplaceHostAndOriginSettingsFromEnvironment(t *testing.T)
 	vars := map[string]string{"FASTMCP_HTTP_ALLOWED_HOSTS": `["a.example"]`, "FASTMCP_HTTP_HOST_ORIGIN_PROTECTION": "false"}
 	url := runWithEnv(t, vars, fastmcp.WithHandlerOptions(fastmcp.AllowedHosts("b.example"), fastmcp.HostOriginProtection(true)))
 
-	listed := postStatusFor(t, http.DefaultClient, url, "b.example", http.Header{})
-	replaced := postStatusFor(t, http.DefaultClient, url, "a.example", http.Header{})
+	listed := postStatusFor(t, ownClient(t), url, "b.example", http.Header{})
+	replaced := postStatusFor(t, ownClient(t), url, "a.example", http.Header{})
 
 	if listed != passed || replaced != http.StatusMisdirectedRequest {
 		t.Fatalf("listed host %d, replaced host %d", listed, replaced)
@@ -216,7 +216,7 @@ func TestRunOnAWildcardBindChecksOnlyTheOriginByDefault(t *testing.T) {
 				header.Set("Origin", c.origin)
 			}
 
-			got := postStatusFor(t, http.DefaultClient, url, c.host, header)
+			got := postStatusFor(t, ownClient(t), url, c.host, header)
 
 			if got != c.want {
 				t.Fatalf("status %d, want %d", got, c.want)

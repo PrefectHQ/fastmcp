@@ -265,6 +265,30 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   to, with its tags, from a middleware hook, a handler, or anywhere else
   in a request.
 - `New` panics when `WithPageSize` is given a negative size.
+- Auth checks, as Python FastMCP's authorization checks: `AuthCheck`,
+  `AuthCheckFunc`, and `AuthContext`; `RequireScopes`, `RestrictTag`, and
+  `RequireRoles`; `RunAuthChecks`; `AuthorizationError` and
+  `InsufficientScopeError`. `Authorize` gives a tool, resource, template,
+  or prompt checks, as Python's `auth=`; a caller that fails them sees the
+  server as if the component were not registered, in lists, lookups,
+  calls, reads, gets, completion, and skills. `NewAuthMiddleware` applies
+  checks to every component, as Python's `AuthMiddleware`, and refuses a
+  call, read, or get with an error the client sees even when errors are
+  masked: one that names the scopes the token lacks, across the chain's
+  `AuthMiddleware` layers, or "not found or not authorized". Over stdio
+  every check passes. A read skips the server's own hidden resources and
+  templates, and refuses a URI that only a hidden one matches, so no
+  provider answers it. `NotifyResourceUpdated` skips the subscribers that
+  may not read the resource, and the list-changed notifications the server
+  sends for an added or removed component reach only the listeners whose
+  lists changed. A mounted server's components keep their checks, and the
+  parent's `AuthMiddleware` applies to them. Middleware that injects
+  tools implements `ToolInjector` and checks them with `CheckToolAccess`,
+  so the same checks apply to them.
+- Sealed request state is bound to the caller: a retry with another
+  token's client ID, issuer, or subject, or with a token where the first
+  round had none, is refused as `Invalid or expired requestState`, as the
+  Python SDK refuses it.
 - Dynamic registration and notifications: `RemoveTool`, `RemovePrompt`,
   `RemoveResource`, and `RemoveResourceTemplate` on the server, which
   report whether the component existed, and `NotifyToolsChanged`,

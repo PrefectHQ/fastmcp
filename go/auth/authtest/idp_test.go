@@ -17,7 +17,11 @@ func TestIdPAnswers404ForOtherPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	// A client of its own, because httptest.Server.Close in a parallel
+	// test closes the idle connections of http.DefaultTransport.
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	resp, err := (&http.Client{Transport: transport}).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

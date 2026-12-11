@@ -62,7 +62,7 @@ func connectWithToken(t *testing.T, url, token string) (*mcp.ClientSession, erro
 	t.Helper()
 	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
 	transport := &mcp.StreamableClientTransport{
-		Endpoint: url, MaxRetries: -1, HTTPClient: &http.Client{Transport: bearer(token)},
+		Endpoint: url, MaxRetries: -1, HTTPClient: &http.Client{Transport: withToken{token, ownTransport(t)}},
 	}
 	cs, err := c.Connect(t.Context(), transport, &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})
 	if err == nil {
@@ -120,10 +120,23 @@ type reply struct {
 	body       string
 }
 
+// withToken is an HTTP transport that sends a bearer token with each
+// request through base.
+type withToken struct {
+	token string
+	base  http.RoundTripper
+}
+
+func (w withToken) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+w.token)
+	return w.base.RoundTrip(r)
+}
+
 // send sends req and returns the response with its body read.
 func send(t *testing.T, req *http.Request) reply {
 	t.Helper()
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Transport: ownTransport(t)}).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,11 +14,12 @@ import (
 // changes hears of it. Only a tool added through this package is removed;
 // one added through [Server.MCP] is removed with the SDK's RemoveTools.
 func (s *Server) RemoveTool(name string) bool {
-	if !s.forget("tool", name) {
+	if !s.isRegistered("tool", name) {
 		return false
 	}
 	s.unlinkApp(name)
 	s.mcp.RemoveTools(name)
+	s.forget("tool", name)
 	s.changed("tool")
 	return true
 }
@@ -26,11 +27,12 @@ func (s *Server) RemoveTool(name string) bool {
 // RemovePrompt stops serving the prompt registered under name with
 // [AddPrompt], and reports whether there was one. See [Server.RemoveTool].
 func (s *Server) RemovePrompt(name string) bool {
-	if !s.forget("prompt", name) {
+	if !s.isRegistered("prompt", name) {
 		return false
 	}
 	s.forgetCompleters("prompt", name)
 	s.mcp.RemovePrompts(name)
+	s.forget("prompt", name)
 	s.changed("prompt")
 	return true
 }
@@ -45,10 +47,11 @@ func (s *Server) RemoveResource(uri string) bool {
 	if s.ownedBySkill(uri) {
 		return false
 	}
-	if !s.forget("resource", uri) {
+	if !s.isRegistered("resource", uri) {
 		return false
 	}
 	s.mcp.RemoveResources(uri)
+	s.forget("resource", uri)
 	s.changed("resource")
 	return true
 }
@@ -57,7 +60,7 @@ func (s *Server) RemoveResource(uri string) bool {
 // [AddResourceTemplate] under uriTemplate, written as it was there, and
 // reports whether there was one. See [Server.RemoveTool].
 func (s *Server) RemoveResourceTemplate(uriTemplate string) bool {
-	if !s.forget("resource template", uriTemplate) {
+	if !s.isRegistered("resource template", uriTemplate) {
 		return false
 	}
 	// The template parsed when it was added, so it parses again.
@@ -68,6 +71,7 @@ func (s *Server) RemoveResourceTemplate(uriTemplate string) bool {
 	s.mu.Unlock()
 	s.forgetCompleters("resource template", uriTemplate)
 	s.mcp.RemoveResourceTemplates(tmpl.sdkForm)
+	s.forget("resource template", uriTemplate)
 	s.changed("resource template")
 	return true
 }
@@ -84,15 +88,24 @@ func (s *Server) ownedBySkill(uri string) bool {
 	return false
 }
 
-// forget drops the record of a component registered through this package,
-// and reports whether there was one.
-func (s *Server) forget(kind, key string) bool {
+// isRegistered reports whether a component was registered under kind and
+// key through this package.
+func (s *Server) isRegistered(kind, key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.registered[componentKey{kind, key}]
+}
+
+// forget drops the record of a component registered through this
+// package, and its checks. The Remove methods call it only once the SDK
+// and the routes no longer serve the component: until then the checks
+// keep hiding it from the callers they deny.
+func (s *Server) forget(kind, key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	k := componentKey{kind, key}
-	known := s.registered[k]
 	delete(s.registered, k)
-	return known
+	delete(s.componentAuth, k)
 }
 
 // NotifyToolsChanged tells every client listening for tool list changes
@@ -100,39 +113,38 @@ func (s *Server) forget(kind, key string) bool {
 // or removed and when a provider is added; call it when a provider's
 // tools change on their own. Python FastMCP's notify_tools_changed.
 //
+// When the server notifies of an added or removed component itself, a
+// client hears of it only when the tool list it may see changed, as
+// [Authorize] and [AuthMiddleware] decide. NotifyToolsChanged reaches
+// every listening client, as in Python, including one that may see none
+// of the change.
+//
 // The SDK sends the notification 10 milliseconds after the last change, so
 // calls that keep coming faster than that postpone it until they stop.
 // Adding or removing the same component from two goroutines at once is not
 // supported: the server's record of it and the SDK's registry can end up
 // disagreeing.
-func (s *Server) NotifyToolsChanged() { s.changes.publish(toolsChanged) }
+func (s *Server) NotifyToolsChanged() { s.announce(toolsChanged) }
 
 // NotifyPromptsChanged tells every client listening for prompt list
 // changes that the list changed. See [Server.NotifyToolsChanged].
-func (s *Server) NotifyPromptsChanged() { s.changes.publish(promptsChanged) }
+func (s *Server) NotifyPromptsChanged() { s.announce(promptsChanged) }
 
 // NotifyResourcesChanged tells every client listening for resource list
 // changes that the list of resources or templates changed. See
 // [Server.NotifyToolsChanged].
-func (s *Server) NotifyResourcesChanged() { s.changes.publish(resourcesChanged) }
+func (s *Server) NotifyResourcesChanged() { s.announce(resourcesChanged) }
 
 // NotifyResourceUpdated tells the clients subscribed to uri that the
 // resource changed, so they can read it again. A client subscribes by
 // naming the URI in subscriptions/listen, which the SDK client's Subscribe
-// does. The URI is matched exactly, so pass it as clients see it. It
-// returns no error when nobody is subscribed. Python FastMCP's notify_resource_updated.
+// does. The URI is matched exactly, so pass it as clients see it. A client
+// that may not read the resource, because of [Authorize] or
+// [AuthMiddleware] checks, is not told. It returns no error when nobody is
+// subscribed. Python FastMCP's notify_resource_updated.
 func (s *Server) NotifyResourceUpdated(ctx context.Context, uri string) error {
-	return s.mcp.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: uri})
+	return s.notifySubscribers(ctx, uri)
 }
-
-// acceptSubscription and endSubscription are the SDK's subscribe hooks.
-// The SDK keeps the per-session registry that NotifyResourceUpdated
-// delivers through, and it needs the hooks to exist before it advertises
-// resource subscriptions. Any URI may be subscribed, because a template's
-// resources are not listed and a resource can appear later.
-func acceptSubscription(context.Context, *mcp.SubscribeRequest) error { return nil }
-
-func endSubscription(context.Context, *mcp.UnsubscribeRequest) error { return nil }
 
 // notifyListeners makes the SDK send list-changed notifications for the
 // lists in set, through the subscriptions/listen streams it already
