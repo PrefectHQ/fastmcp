@@ -586,8 +586,8 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
         if prop_name in required:
             params.append(f"{prop_name}: {type_str}")
         else:
-            default = prop_schema.get("default")
-            default_repr = repr(default) if default is not None else "..."
+            default = prop_schema.get("default", Ellipsis)
+            default_repr = "..." if default is Ellipsis else repr(default)
             params.append(f"{prop_name}: {type_str} = {default_repr}")
 
     sig = f"{tool.name}({', '.join(params)})"

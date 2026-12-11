@@ -910,6 +910,14 @@ class TestListCommandCLI:
         assert "greet(name: str) -> str" in captured.out
         assert "add(a: int, b: int) -> int" in captured.out
 
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_list_shows_explicit_none_default(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await list_command("fake://server")
+
+        assert "total(values: list | None = None) -> int" in capsys.readouterr().out
+
     async def test_list_wrapped_results_with_refs_and_boolean_schemas(
         self, capsys: pytest.CaptureFixture[str]
     ):
