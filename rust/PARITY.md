@@ -16,7 +16,7 @@ The plan has 30 workstreams, numbered below.  5 (push polyfill) and 30
 ## Status
 
 The `git log --oneline origin/main` of this repository is the ground truth
-for what landed; this table was written from main at `191a305`.
+for what landed.
 
 | # | Workstream | Status | Scope |
 | --- | --- | --- | --- |
@@ -550,6 +550,10 @@ Quality gates.  Run with `PATH=$HOME/.cargo/bin:$PATH`; the recipes are in
   (only `docs/` pages and the README are), and `CHANGELOG.md` need not list it.
 - Five repeats: `cargo nextest run` five times, shuffled.  No sleeps, no
   fixed ports; use tokio's paused time or fakes.
+- `just check` builds tests with all features.  When changing feature gates,
+  also compile the default-feature tests with
+  `cargo test --locked -p fastmcp-rs --no-run`; tests that call URL clients
+  require `http-client`.
 - A change a user would notice updates the page in `docs/` (indexed by
   `docs/llms.txt`, and listed in `doc_examples.rs` for a new page),
   `skills/fastmcp-server/references/rust.md` and `CHANGELOG.md`.  Doc
