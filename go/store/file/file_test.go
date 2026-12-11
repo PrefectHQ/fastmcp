@@ -121,8 +121,9 @@ func TestStoreRejectsCollectionNamesPythonRejects(t *testing.T) {
 		_, _, getErr := s.Get(t.Context(), c, "k")
 		putErr := s.Put(t.Context(), c, "k", json.RawMessage(`{}`), store.NoExpiry)
 		_, delErr := s.Delete(t.Context(), c, "k")
-		if getErr == nil || putErr == nil || delErr == nil {
-			t.Errorf("collection %q: Get %v, Put %v, Delete %v", c, getErr, putErr, delErr)
+		_, putIfAbsentErr := s.PutIfAbsent(t.Context(), c, "k", json.RawMessage(`{}`), store.NoExpiry)
+		if getErr == nil || putErr == nil || delErr == nil || putIfAbsentErr == nil {
+			t.Errorf("collection %q: Get %v, Put %v, Delete %v, PutIfAbsent %v", c, getErr, putErr, delErr, putIfAbsentErr)
 		}
 	}
 }
@@ -161,9 +162,10 @@ func TestADirectoryInPlaceOfAKeyFileIsAnError(t *testing.T) {
 	_, _, getErr := s.Get(t.Context(), "c", "k")
 	putErr := s.Put(t.Context(), "c", "k", json.RawMessage(`{}`), store.NoExpiry)
 	_, delErr := s.Delete(t.Context(), "c", "k")
+	_, putIfAbsentErr := s.PutIfAbsent(t.Context(), "c", "k", json.RawMessage(`{}`), store.NoExpiry)
 
-	if getErr == nil || putErr == nil || delErr == nil {
-		t.Errorf("Get %v, Put %v, Delete %v", getErr, putErr, delErr)
+	if getErr == nil || putErr == nil || delErr == nil || putIfAbsentErr == nil {
+		t.Errorf("Get %v, Put %v, Delete %v, PutIfAbsent %v", getErr, putErr, delErr, putIfAbsentErr)
 	}
 	if got := files(t, os.DirFS(dir)); !slices.Equal(got, []string{"c/k.json/inside"}) {
 		t.Errorf("the tree holds %q", got)
@@ -187,8 +189,12 @@ func TestPutFailsWhenTheCollectionIsAFile(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "c"), "")
 
-	if err := openAt(t, dir).Put(t.Context(), "c", "k", json.RawMessage(`{}`), store.NoExpiry); err == nil {
+	s := openAt(t, dir)
+	if err := s.Put(t.Context(), "c", "k", json.RawMessage(`{}`), store.NoExpiry); err == nil {
 		t.Error("Put succeeded")
+	}
+	if _, err := s.PutIfAbsent(t.Context(), "c", "k", json.RawMessage(`{}`), store.NoExpiry); err == nil {
+		t.Error("PutIfAbsent succeeded")
 	}
 }
 

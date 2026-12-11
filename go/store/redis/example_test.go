@@ -54,3 +54,10 @@ func ExampleStore_Delete() {
 	redeemed, err := s.Delete(context.Background(), "codes", "abc")
 	fmt.Println(redeemed, err)
 }
+
+// Of several replicas that receive the same assertion, one records its ID.
+func ExampleStore_PutIfAbsent() {
+	s := redis.New(goredis.NewClient(&goredis.Options{Addr: "localhost:6379"}))
+	recorded, err := s.PutIfAbsent(context.Background(), "jtis", "j1", json.RawMessage(`{}`), 5*time.Minute)
+	fmt.Println(recorded, err)
+}

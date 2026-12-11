@@ -226,11 +226,27 @@ func TestEveryCallReportsAClosedClient(t *testing.T) {
 	_, _, getErr := s.Get(t.Context(), "c", "k")
 	putErr := s.Put(t.Context(), "c", "k", json.RawMessage(`{}`), store.NoExpiry)
 	_, delErr := s.Delete(t.Context(), "c", "k")
+	_, putIfAbsentErr := s.PutIfAbsent(t.Context(), "c", "k", json.RawMessage(`{}`), store.NoExpiry)
 
-	for _, err := range []error{getErr, putErr, delErr} {
+	for _, err := range []error{getErr, putErr, delErr, putIfAbsentErr} {
 		if err == nil || !strings.Contains(err.Error(), "closed") {
 			t.Errorf("got %v", err)
 		}
+	}
+}
+
+// A key that holds another Redis type cannot be read, so PutIfAbsent
+// cannot tell whether it is free and reports the error.
+func TestPutIfAbsentReportsAKeyItCannotRead(t *testing.T) {
+	t.Parallel()
+	c := client(t)
+	collection := "put_if_absent_" + rand.Text()
+	if err := c.LPush(t.Context(), collection+"::k", "x").Err(); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := redis.New(c).PutIfAbsent(t.Context(), collection, "k", json.RawMessage(`{}`), store.NoExpiry)
+	if stored || err == nil || !strings.Contains(err.Error(), "WRONGTYPE") {
+		t.Errorf("got %v, %v", stored, err)
 	}
 }
 

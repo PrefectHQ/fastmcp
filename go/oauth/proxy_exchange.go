@@ -112,7 +112,10 @@ func (b *proxyBackend) ExchangeAuthorizationCode(ctx context.Context, client *Cl
 	if scope, ok := idp["scope"]; ok {
 		granted = parseScopes(scope)
 	}
-	granted = p.translateScopes(granted)
+	granted, err = p.translateScopes(granted)
+	if err != nil {
+		return nil, err
+	}
 	// Only the request that deletes the code redeems it, even across
 	// replicas that share the store.
 	consumed, err := p.codes.Delete(ctx, code.Code)
@@ -371,16 +374,17 @@ func (b *proxyBackend) ExchangeRefreshToken(ctx context.Context, client *Client,
 	if n, ok := intField(response, "expires_in"); ok && n <= 0 {
 		return nil, &TokenError{Code: "invalid_grant", Description: "Upstream access token has a non-positive expires_in"}
 	}
-	refreshed, l := p.applyRefresh(&set, response, scopes)
+	refreshed, l, hookErr := p.applyRefresh(&set, response, scopes)
 	extracted, claimsErr := p.extractClaims(ctx, set.RawTokenData)
 	if claimsErr == nil {
 		set.UpstreamClaims = nonNilClaims(extracted)
 	}
-	// The refreshed upstream tokens are kept even when the claims could
-	// not be extracted, since the provider may have rotated its refresh
-	// token.
+	// The refreshed upstream tokens are kept even when a hook failed,
+	// since the provider may have rotated its refresh token.
 	alive, err := p.storeRefreshed(ctx, set, l.storeTTL())
 	switch {
+	case hookErr != nil:
+		return nil, hookErr
 	case claimsErr != nil:
 		return nil, claimsErr
 	case err != nil:
@@ -429,7 +433,10 @@ func (p *Proxy) refreshUpstream(ctx context.Context, refreshToken string, scopes
 // FastMCP does, and returns the scopes granted and the grant's new
 // lifetimes. A rotated upstream refresh token replaces the old one; its
 // lifetime is refresh_expires_in, or the one it had, or the fallback.
-func (p *Proxy) applyRefresh(set *UpstreamTokenSet, response map[string]any, scopes []string) ([]string, grantLifetimes) {
+// When TranslateScopesFromIDP panics, set is still complete, with the
+// untranslated scopes, so the caller can keep a rotated refresh token,
+// and the panic is returned as an error.
+func (p *Proxy) applyRefresh(set *UpstreamTokenSet, response map[string]any, scopes []string) ([]string, grantLifetimes, error) {
 	now := p.opts.Now()
 	l := grantLifetimes{upstreamAccess: int64(defaultAccessTokenExpiry / time.Second)}
 	if n, ok := lifetimeField(response, "expires_in"); ok {
@@ -447,7 +454,7 @@ func (p *Proxy) applyRefresh(set *UpstreamTokenSet, response map[string]any, sco
 	if scope, ok := response["scope"]; ok {
 		refreshed = parseScopes(scope)
 	}
-	refreshed = p.translateScopes(refreshed)
+	refreshed, hookErr := p.translateScopes(refreshed)
 	set.Scope = scopeString(refreshed)
 	if rotated, _ := response["refresh_token"].(string); rotated != "" {
 		set.RefreshToken = &rotated
@@ -479,20 +486,34 @@ func (p *Proxy) applyRefresh(set *UpstreamTokenSet, response map[string]any, sco
 		}
 	}
 	l.refresh = max(l.refresh, 1)
-	return refreshed, l
+	return refreshed, l, hookErr
 }
 
 // translateScopes applies [ProxyHooks.TranslateScopesFromIDP], and
 // returns a list that is never nil, so a token response always says
-// which scopes it grants.
-func (p *Proxy) translateScopes(scopes []string) []string {
+// which scopes it grants. A hook that panics returns the scopes as they
+// were, with the panic as an error, since the hook runs after an upstream
+// refresh that may have rotated the refresh token, which must still be
+// stored.
+func (p *Proxy) translateScopes(scopes []string) (translated []string, err error) {
+	translated = scopes
 	if hook := p.opts.Hooks.TranslateScopesFromIDP; hook != nil {
-		scopes = hook(scopes)
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					err = fmt.Errorf("oauth: translating upstream scopes: panic: %v", r)
+				}
+			}()
+			translated = hook(scopes)
+		}()
+		if err != nil {
+			translated = scopes
+		}
 	}
-	if scopes == nil {
-		scopes = []string{}
+	if translated == nil {
+		translated = []string{}
 	}
-	return scopes
+	return translated, err
 }
 
 // extractClaims applies [ProxyHooks.ExtractUpstreamClaims]. A hook that

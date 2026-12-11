@@ -56,6 +56,23 @@ func (m *Memory) Put(_ context.Context, collection, key string, value json.RawMe
 	return nil
 }
 
+// PutIfAbsent stores value under collection and key unless a value that
+// has not expired is there.
+func (m *Memory) PutIfAbsent(_ context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	e, err := NewEntry(value, ttl)
+	if err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := compoundKey{collection, key}
+	if _, ok := m.live(k); ok {
+		return false, nil
+	}
+	m.entries[k] = e
+	return true, nil
+}
+
 // Delete removes the value under collection and key, and reports whether
 // this call removed it. An expired value counts as already gone.
 func (m *Memory) Delete(_ context.Context, collection, key string) (bool, error) {

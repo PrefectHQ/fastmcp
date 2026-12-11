@@ -2,6 +2,8 @@ package oauth
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/prefectlabs/fastmcp-go/store"
@@ -38,6 +40,7 @@ func (b *proxyBackend) GetClient(ctx context.Context, clientID string) (*Client,
 			patterns = p.opts.AllowedClientRedirectURIs
 		}
 		client.RedirectPolicy = proxyRedirects{patterns: patterns}
+		client.GrantTypes = p.grantTypes(client.grantTypes())
 		return &client, nil
 	}
 	if clientID != p.opts.UpstreamClientID {
@@ -46,10 +49,10 @@ func (b *proxyBackend) GetClient(ctx context.Context, clientID string) (*Client,
 	return &Client{
 		ClientID:                clientID,
 		RedirectURIs:            []string{placeholderRedirectURI},
-		GrantTypes:              []string{GrantAuthorizationCode, GrantRefreshToken},
+		GrantTypes:              p.grantTypes([]string{GrantAuthorizationCode, GrantRefreshToken}),
 		Scope:                   scopeString(p.defaultScopes),
 		TokenEndpointAuthMethod: authMethodNone,
-		RedirectPolicy:          proxyRedirects{patterns: p.opts.AllowedClientRedirectURIs, unregistered: p.opts.InsecureAllowAnyClientRedirectURI},
+		RedirectPolicy:          proxyRedirects{patterns: p.opts.AllowedClientRedirectURIs, unregistered: p.opts.Consent.showsConsent() || p.opts.InsecureAllowAnyClientRedirectURI},
 	}, nil
 }
 
@@ -63,6 +66,9 @@ func (b *proxyBackend) RegisterClient(ctx context.Context, client *Client) error
 		client.ApplicationType = "native"
 	}
 	for _, uri := range client.RedirectURIs {
+		if hasUserinfo(uri) {
+			return &RegistrationError{Code: "invalid_redirect_uri", Description: "Redirect URI '" + uri + "' must not contain userinfo."}
+		}
 		if !ValidateRedirectURI(uri, p.opts.AllowedClientRedirectURIs) {
 			return &RegistrationError{Code: "invalid_redirect_uri", Description: "Redirect URI '" + uri + "' is not allowed."}
 		}
@@ -108,6 +114,17 @@ func (b *proxyBackend) RegisterClient(ctx context.Context, client *Client) error
 	return nil
 }
 
+// grantTypes returns a client's grant types, with the JWT bearer grant
+// when the proxy accepts identity assertions: registration refuses that
+// grant, so a client that registers cannot ask for it, and Python
+// FastMCP's proxy gives it to every client.
+func (p *Proxy) grantTypes(registered []string) []string {
+	if p.opts.IdentityAssertion != nil && !slices.Contains(registered, GrantJWTBearer) {
+		return append(slices.Clone(registered), GrantJWTBearer)
+	}
+	return registered
+}
+
 // registrationTTL is how long a registration is kept.
 func (p *Proxy) registrationTTL() time.Duration {
 	if p.opts.ClientRegistrationTTL > 0 {
@@ -130,6 +147,20 @@ func (p *Proxy) renewRegistration(ctx context.Context, clientID string) error {
 	return p.clients.Put(ctx, clientID, record, p.opts.ClientRegistrationTTL)
 }
 
+// hasUserinfo reports whether uri has userinfo, as in
+// https://claude.ai@evil.example/cb, which reads as one host and goes to
+// another. The proxy refuses such a redirect URI whatever its patterns:
+// the consent page shows it to the user, and no real client needs one.
+func hasUserinfo(uri string) bool {
+	u, err := parsePyURL(uri)
+	return err == nil && strings.Contains(u.netloc, "@")
+}
+
+// userinfoRefused is the error for a redirect URI with userinfo.
+func userinfoRefused(uri string) error {
+	return &InvalidRedirectURIError{"Redirect URI '" + uri + "' must not contain userinfo."}
+}
+
 // proxyRedirects is the redirect rule of a client registered with the
 // proxy, Python FastMCP's ProxyDCRClient.validate_redirect_uri for a
 // client without a CIMD document. With patterns, a redirect URI must
@@ -141,11 +172,22 @@ type proxyRedirects struct {
 	patterns []string
 	// unregistered allows any redirect URI when there are no patterns,
 	// for the client the proxy makes up for the upstream client ID, which
-	// is public. It is set only with InsecureAllowAnyClientRedirectURI.
+	// is public. It is set when the proxy shows the consent page, which
+	// shows the user the redirect URI, as Python allows it, and otherwise
+	// only with InsecureAllowAnyClientRedirectURI.
 	unregistered bool
 }
 
 func (r proxyRedirects) ValidateRedirectURI(c *Client, requested *string) (string, error) {
+	uri, err := r.validate(c, requested)
+	if err == nil && hasUserinfo(uri) {
+		return "", userinfoRefused(uri)
+	}
+	return uri, err
+}
+
+// validate applies the rule, without the userinfo check.
+func (r proxyRedirects) validate(c *Client, requested *string) (string, error) {
 	if requested == nil {
 		resolved, err := ExactRedirects{}.ValidateRedirectURI(c, nil)
 		if err != nil {

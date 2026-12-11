@@ -108,6 +108,12 @@ type Provider struct {
 	// AllowedClientRedirectURIs, so a manager the operator built without
 	// patterns cannot let a document send a user's code anywhere.
 	documentPatterns []string
+	// uncheckedRedirects is set by an OAuth proxy without redirect
+	// patterns, whose clients' redirect URIs nobody vouched for. An error
+	// at /authorize then answers 400 instead of redirecting, since the
+	// redirect would reach the URI before the user sees it on the consent
+	// page, which makes the server an open redirector.
+	uncheckedRedirects bool
 
 	// resources maps the canonical form of the resource URL of each MCP
 	// endpoint the provider served routes for to the URL as advertised.

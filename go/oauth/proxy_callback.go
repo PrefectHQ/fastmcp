@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"html/template"
 	"maps"
 	"net/http"
@@ -15,18 +16,36 @@ import (
 	"golang.org/x/oauth2"
 )
 
+// Limits on what an authorization request stores. A client's state is an
+// opaque value it gets back, for which 4 KiB is plenty; an S256 challenge
+// is 43 bytes, and RFC 7636 caps a verifier at 128.
+const (
+	maxStateLength         = 4096
+	maxCodeChallengeLength = 128
+)
+
 // Authorize starts a transaction for a checked authorization request and
 // returns where to send the user: the upstream provider's authorization
 // endpoint, with the proxy's callback, its own PKCE challenge, and the
 // transaction ID as the state.
 func (b *proxyBackend) Authorize(ctx context.Context, client *Client, params AuthorizationParams) (string, error) {
+	// The request is unauthenticated and its transaction is kept for 15
+	// minutes, so what it stores is capped. The redirect URI is capped
+	// before this, and the scopes are a subset of the client's.
+	switch {
+	case len(params.State) > maxStateLength:
+		return "", &AuthorizeError{Code: "invalid_request", Description: fmt.Sprintf("state must be at most %d bytes", maxStateLength)}
+	case len(params.CodeChallenge) > maxCodeChallengeLength:
+		return "", &AuthorizeError{Code: "invalid_request", Description: fmt.Sprintf("code_challenge must be at most %d bytes", maxCodeChallengeLength)}
+	}
 	if hook := b.p.opts.Hooks.Authorize; hook != nil {
 		return hook(ctx, client, params, b.p.authorize)
 	}
 	return b.p.authorize(ctx, client, params)
 }
 
-// authorize is the default of [ProxyHooks.Authorize].
+// authorize is the default of [ProxyHooks.Authorize]. When the proxy
+// shows the consent page, it sends the user there first.
 func (p *Proxy) authorize(ctx context.Context, client *Client, params AuthorizationParams) (string, error) {
 	txn := ProxyTransaction{
 		TxnID:               tokenURLSafe(32),
@@ -55,6 +74,9 @@ func (p *Proxy) authorize(ctx context.Context, client *Client, params Authorizat
 	}
 	if err := p.transactions.Put(ctx, txn.TxnID, txn, transactionExpiry); err != nil {
 		return "", err
+	}
+	if p.opts.Consent.showsConsent() {
+		return p.consentURL(txn.TxnID), nil
 	}
 	return p.upstreamAuthorizeURL(txn), nil
 }
@@ -149,8 +171,17 @@ func (p *Proxy) callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// With a consent page, only the browser that approved may finish the
+	// flow, with a code or with an error, so a link to the callback
+	// cannot redirect someone else's browser to the client.
+	if found && p.opts.Consent.showsConsent() && !p.checkConsentBinding(w, r, txn) {
+		return
+	}
 	switch {
 	case idpError != "" && found:
+		if p.opts.Consent.showsConsent() {
+			p.expireCookie(w, p.bindingCookieName(txnID))
+		}
 		p.forwardUpstreamError(ctx, w, txn, idpError, query.Get("error_description"))
 		return
 	case idpError != "":
@@ -172,6 +203,17 @@ func (p *Proxy) callback(w http.ResponseWriter, r *http.Request) {
 		errorPage(w, http.StatusInternalServerError, "Token exchange with identity provider failed.")
 		return
 	}
+	// Deleting the transaction is what consumes it, so of two callbacks
+	// for one transaction at once only one issues a code.
+	consumed, err := p.transactions.Delete(ctx, txnID)
+	if err != nil {
+		p.callbackFailed(w, err)
+		return
+	}
+	if !consumed {
+		errorPage(w, http.StatusBadRequest, expiredTransaction)
+		return
+	}
 	code := tokenURLSafe(32)
 	now := p.opts.Now()
 	record := clientCode{
@@ -191,9 +233,8 @@ func (p *Proxy) callback(w http.ResponseWriter, r *http.Request) {
 		p.callbackFailed(w, err)
 		return
 	}
-	if _, err := p.transactions.Delete(ctx, txnID); err != nil {
-		p.callbackFailed(w, err)
-		return
+	if p.opts.Consent.showsConsent() {
+		p.expireCookie(w, p.bindingCookieName(txnID))
 	}
 	redirect(w, BuildClientRedirect(txn.ClientRedirectURI, [][2]string{{"code", code}, {"state", txn.ClientState}}, p.Issuer()))
 }

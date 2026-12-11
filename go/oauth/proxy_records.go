@@ -25,6 +25,7 @@ const (
 	collectionRefreshTokens  = "mcp-refresh-tokens"
 	collectionRotated        = "mcp-rotated-refresh-tokens"
 	collectionEndedGrants    = "mcp-ended-grants"
+	collectionConsentCSRF    = "mcp-consent-csrf-tokens"
 )
 
 // An ProxyTransaction is an authorization request an [Proxy] has

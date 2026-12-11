@@ -116,6 +116,15 @@ func ExampleStore_Delete() {
 	// Output: true
 }
 
+func ExampleStore_PutIfAbsent() {
+	ctx := context.Background()
+	s, _ := encrypted.New(store.NewMemory(), key)
+	first, _ := s.PutIfAbsent(ctx, "jtis", "j1", json.RawMessage(`{}`), store.NoExpiry)
+	second, _ := s.PutIfAbsent(ctx, "jtis", "j1", json.RawMessage(`{}`), store.NoExpiry)
+	fmt.Println(first, second)
+	// Output: true false
+}
+
 func ExampleKeyFromSecret() {
 	signing, _ := encrypted.KeyFromSecret("upstream-client-secret-value", "fastmcp-jwt-signing-key")
 	fmt.Println(signing)

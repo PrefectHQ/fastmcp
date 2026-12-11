@@ -42,11 +42,10 @@ func ExampleNewProxy() {
 		JWTSigningKey:                 "a long random secret",
 		TokenVerifier:                 exampleVerifier(),
 		BaseURL:                       "https://mcp.example.com",
-		// Without a consent page, these patterns are what keep a user's
-		// code from going to a redirect URI an attacker registered.
+		// The consent page, on by default, shows the user where each
+		// client's code goes; these patterns also limit where it may.
 		AllowedClientRedirectURIs: []string{"http://localhost:*", "http://127.0.0.1:*", "https://claude.ai/api/mcp/auth_callback"},
 		Store:                     store.NewMemory(),
-		Consent:                   oauth.ConsentExternal,
 	})
 	if err != nil {
 		panic(err)
@@ -201,14 +200,16 @@ func ExampleConsentMode() {
 }
 
 func ExampleConsentRequired() {
-	// The zero value; this version has no consent page to show.
+	// The zero value: the consent page on every authorization.
 	fmt.Println(consentProxy(oauth.ConsentRequired))
-	// Output: oauth: the consent page is not available in this version; set Consent to ConsentDisabled or ConsentExternal
+	// Output: <nil>
 }
 
 func ExampleConsentRemember() {
-	fmt.Println(consentProxy(oauth.ConsentRemember) != nil)
-	// Output: true
+	// The consent page once per client, redirect URI, and scopes in each
+	// browser.
+	fmt.Println(consentProxy(oauth.ConsentRemember))
+	// Output: <nil>
 }
 
 func ExampleConsentExternal() {

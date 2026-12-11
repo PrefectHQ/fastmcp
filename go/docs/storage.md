@@ -47,6 +47,13 @@ second, _ := s.Delete(ctx, "codes", "abc")
 fmt.Println(first, second)
 ```
 
+`PutIfAbsent` stores a value only when no live value is under the key,
+and reports whether it stored it. Of several callers at once, in every
+store, at most one sees true, so a caller that sees true has claimed the
+key. The OAuth proxy records each identity assertion's `jti` this way, so
+an assertion presented to several replicas at once is accepted once.
+Python's stores have no such operation.
+
 There is no way to list keys; Python FastMCP never needs one, and it is slow
 or unsafe in most backends.
 
@@ -166,6 +173,8 @@ Each value is the Redis key `<collection>::<key>`, so replicas that share a
 database share the store. `Delete` is one `GETDEL`, which needs Redis 6.2
 or later: of several replicas that redeem one code, at most one gets the
 value back, and it checks the value's expiry time before it reports true.
+`PutIfAbsent` reads the key under `WATCH` and sets it in `MULTI`, so a
+write by another replica in between makes it read again.
 
 A value with a time to live is set with `SET ... EX` and the seconds Python
 sets: the whole seconds left when the entry is written, at least one. A

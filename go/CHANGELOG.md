@@ -435,7 +435,9 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   interface (`Get`; `Put` with a positive time to live, or
   `store.NoExpiry`; and a `Delete` that reports whether this call removed
   a value that had not expired, so that at most one deleter wins, and only
-  for a live entry, in every store), the in-memory `store.NewMemory`, the
+  for a live entry, in every store; and `PutIfAbsent`, which stores only
+  over no live value, so that at most one of several callers at once
+  stores, which Python's stores lack), the in-memory `store.NewMemory`, the
   typed `store.Collection`, which stores a value that is not a JSON object
   as `{"items": value}` as Python's `PydanticAdapter` does, and
   `store/storetest`, which checks any implementation, including expiry.
@@ -492,11 +494,22 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   its own HS256 tokens that name the grant, swaps them for the upstream
   access token on each request, refreshes that token when it expires, and
   rotates refresh tokens with reuse detection. Its records match Python's,
-  so a Go proxy and a Python proxy can share a store. Without a consent
-  page, which this version lacks, it requires `AllowedClientRedirectURIs`
-  unless `InsecureAllowAnyClientRedirectURI` is set, and it departs from
-  Python in a few more places to close security gaps, which
-  `docs/oauth.md` lists. `auth/authtest`'s
+  so a Go proxy and a Python proxy can share a store. By default it shows
+  its own consent page, Python's `ConsentMixin`, which names the client
+  and the redirect URI its code goes to, protects the form with CSRF
+  tokens and the page from framing, and binds the flow to the browser
+  that approved, so a link cannot hand a user's code to an attacker;
+  `ConsentRemember` remembers decisions in signed cookies. Without the
+  page it requires `AllowedClientRedirectURIs` unless
+  `InsecureAllowAnyClientRedirectURI` is set. `ProxyOptions.IdentityAssertion`
+  accepts SEP-990 identity assertions (ID-JAGs) with the JWT bearer
+  grant. The proxy departs from Python in a few more places to close
+  security gaps, which `docs/oauth.md` lists. `NewOIDCProxy` refuses a
+  multi-tenant issuer, such as Azure's `/common`, unless a verifier that
+  names the accepted tenants is supplied. Without redirect patterns, `/authorize` answers errors
+  with 400 instead of redirecting; redirect URIs with userinfo are
+  refused; `state` is capped at 4096 bytes; and only one callback per
+  transaction issues a code. `auth/authtest`'s
   fake identity provider gains an authorization code flow, refresh,
   revocation, and a discovery document.
 - OpenTelemetry in the `otel` module, with the span names and attributes

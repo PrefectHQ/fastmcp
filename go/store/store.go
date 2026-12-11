@@ -42,6 +42,13 @@ type Store interface {
 	// can treat the value as consumed, such as a single-use authorization
 	// code, without reading it first.
 	Delete(ctx context.Context, collection, key string) (bool, error)
+	// PutIfAbsent stores value as Put does, but only when there is no
+	// value under collection and key that has not expired, and reports
+	// whether it stored it. When several callers put the same key at
+	// once, at most one of them sees true, so a caller that sees true can
+	// treat the key as claimed, such as an assertion ID that must be
+	// accepted once. Python's stores have no such operation.
+	PutIfAbsent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error)
 }
 
 // ErrInvalidValue is returned by Put when the value is not a JSON object.

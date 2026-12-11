@@ -34,12 +34,21 @@ type ConsentMode int
 
 const (
 	// ConsentRequired shows the consent page on every authorization,
-	// Python's True and its default. It protects against a confused
+	// Python's True and its default. The page names the client and the
+	// redirect URI its code will go to, and only the browser that
+	// approved can finish the flow. It protects against a confused
 	// deputy: without it, anyone who registers a client can send a user
-	// through the proxy and receive a code for that user.
+	// a link through the proxy and receive a code for that user, since
+	// the upstream provider's own consent screen names the proxy's app,
+	// not the client, and skips itself for an app the user approved
+	// before.
 	ConsentRequired ConsentMode = iota
 	// ConsentRemember shows the consent page the first time a browser
-	// authorizes a client and redirect URI, Python's "remember".
+	// authorizes a client for a redirect URI and scopes, and remembers
+	// the decision in a signed cookie for a year, Python's "remember". A
+	// remembered decision applies only to a navigation from the proxy's
+	// own site or one the user started; a link from another site gets
+	// the page again.
 	ConsentRemember
 	// ConsentExternal skips the consent page because something in front
 	// of the proxy provides the same protection, Python's "external".
@@ -117,16 +126,21 @@ type ProxyOptions struct {
 	// AllowedClientRedirectURIs are patterns, such as
 	// http://localhost:*, that an MCP client's redirect URIs must match.
 	// Nil lets a registered client use its registered redirect URIs, on
-	// any port of a loopback one; an empty, non-nil list allows none.
+	// any port of a loopback one, and lets the upstream client ID use any
+	// redirect URI with a safe scheme; an empty, non-nil list allows
+	// none. A proxy without a consent page needs patterns, unless
+	// InsecureAllowAnyClientRedirectURI is set.
 	AllowedClientRedirectURIs []string
 	// InsecureAllowAnyClientRedirectURI lets a proxy without a consent
-	// page run with AllowedClientRedirectURIs nil, so that any client may
-	// register any redirect URI with a safe scheme. Then anyone can
-	// register a client that redirects to them, send a user signed in at
-	// the upstream provider a link to authorize it, and receive a code
-	// for that user: the upstream provider's own consent screen names
-	// the proxy's app, not the client or where the code goes. Set it only
-	// for local development and tests.
+	// page, under ConsentExternal or ConsentDisabled, run with
+	// AllowedClientRedirectURIs nil, so that any client may register any
+	// redirect URI with a safe scheme. Then anyone can register a client
+	// that redirects to them, send a user signed in at the upstream
+	// provider a link to authorize it, and receive a code for that user:
+	// the upstream provider's own consent screen names the proxy's app,
+	// not the client or where the code goes. Set it only for local
+	// development and tests. A proxy that shows the consent page does not
+	// need it, since there the user sees the redirect URI and approves it.
 	InsecureAllowAnyClientRedirectURI bool
 	// ValidScopes are the scopes clients may register and request, which
 	// the metadata advertises. The default is the verifier's required
@@ -154,8 +168,14 @@ type ProxyOptions struct {
 	// derived from UpstreamClientSecret.
 	JWTSigningKey      string
 	JWTSigningKeyBytes []byte
-	// Consent says whether users approve each client first.
+	// Consent says whether users approve each client first. The zero
+	// value, ConsentRequired, shows the consent page every time.
 	Consent ConsentMode
+	// ConsentPage configures the consent page.
+	ConsentPage ConsentPage
+	// IdentityAssertion, when set, accepts SEP-990 identity assertions at
+	// the token endpoint, and every client may use the JWT bearer grant.
+	IdentityAssertion *IdentityAssertion
 
 	// FallbackAccessTokenExpiry is the upstream access token's lifetime
 	// when the provider does not say. The default is an hour when it
@@ -276,6 +296,10 @@ type Proxy struct {
 	refreshTokens  store.Collection[refreshTokenMetadata]
 	rotated        store.Collection[rotatedRefreshToken]
 	ended          store.Collection[endedGrant]
+	consentCSRF    store.Collection[consentCSRFToken]
+
+	assertions            *assertionValidator
+	revokedIdentityTokens store.Collection[float64]
 }
 
 // NewProxy returns a proxy for opts, or an error when a required
@@ -335,6 +359,9 @@ func NewProxy(opts ProxyOptions) (*Proxy, error) {
 		refreshTokens:  store.NewCollection[refreshTokenMetadata](opts.Store, collectionRefreshTokens),
 		rotated:        store.NewCollection[rotatedRefreshToken](opts.Store, collectionRotated),
 		ended:          store.NewCollection[endedGrant](opts.Store, collectionEndedGrants),
+		consentCSRF:    store.NewCollection[consentCSRFToken](opts.Store, collectionConsentCSRF),
+
+		revokedIdentityTokens: store.NewCollection[float64](opts.Store, collectionRevokedIDJAG),
 	}
 	p.warn()
 	providerOpts := p.providerOptions()
@@ -344,7 +371,13 @@ func NewProxy(opts ProxyOptions) (*Proxy, error) {
 	// The proxy's patterns apply to document clients even under a CIMD
 	// manager the operator built without them.
 	p.documentPatterns = opts.AllowedClientRedirectURIs
+	p.uncheckedRedirects = opts.AllowedClientRedirectURIs == nil
 	p.revocation, _ = NewProvider(&proxyBackend{p: p, revocation: true}, providerOpts)
+	if config := opts.IdentityAssertion; config != nil {
+		// RFC 7523 section 3: an assertion's audience identifies the
+		// authorization server, which its issuer does.
+		p.assertions = newAssertionValidator(*config, p.Issuer(), opts.Store, opts.Now, logger)
+	}
 	return p, nil
 }
 
@@ -361,11 +394,13 @@ func checkProxyOptions(opts ProxyOptions) error {
 		return errors.New("oauth: Store is required; for Python FastMCP's default, wrap a store/file store with store/encrypted and DeriveStorageKey")
 	case opts.ClientRegistrationTTL < 0:
 		return errors.New("oauth: ClientRegistrationTTL must not be negative")
-	case opts.Consent == ConsentRequired || opts.Consent == ConsentRemember:
-		return errors.New("oauth: the consent page is not available in this version; set Consent to ConsentDisabled or ConsentExternal")
-	// Every proxy runs without a consent page, so redirect patterns are
-	// all that stop a client from sending a user's code anywhere.
-	case opts.AllowedClientRedirectURIs == nil && !opts.InsecureAllowAnyClientRedirectURI:
+	case opts.IdentityAssertion != nil && opts.IdentityAssertion.check() != nil:
+		return opts.IdentityAssertion.check()
+	case opts.Consent < ConsentRequired || opts.Consent > ConsentDisabled:
+		return fmt.Errorf("oauth: unknown Consent mode %d", opts.Consent)
+	// Without a consent page, redirect patterns are all that stop a
+	// client from sending a user's code anywhere.
+	case !opts.Consent.showsConsent() && opts.AllowedClientRedirectURIs == nil && !opts.InsecureAllowAnyClientRedirectURI:
 		return errors.New(`oauth: a proxy without a consent page needs AllowedClientRedirectURIs, such as []string{"http://localhost:*"}, since otherwise anyone can register a client that redirects to them and receive a code for any user who follows a link; set InsecureAllowAnyClientRedirectURI only for local development and tests`)
 	}
 	switch opts.UpstreamAuthMethod {
@@ -381,11 +416,21 @@ func (p *Proxy) warn() {
 	if p.opts.AllowedClientRedirectURIs != nil && len(p.opts.AllowedClientRedirectURIs) == 0 {
 		p.logger.Warn("allowed_client_redirect_uris is empty list; no redirect URIs will be accepted. This will block all OAuth clients.")
 	}
-	if p.opts.InsecureAllowAnyClientRedirectURI && p.opts.AllowedClientRedirectURIs == nil {
+	if p.opts.InsecureAllowAnyClientRedirectURI && p.opts.AllowedClientRedirectURIs == nil && !p.opts.Consent.showsConsent() {
 		p.logger.Warn("InsecureAllowAnyClientRedirectURI is set: any client may register any redirect URI, and without a consent page anyone can receive a code for a user who follows their link. Only use it for local development or testing.")
 	}
-	if p.opts.Consent == ConsentDisabled {
+	switch p.opts.Consent {
+	case ConsentRequired:
+		// The default, which needs no word.
+	case ConsentDisabled:
 		p.logger.Warn("Authorization consent screen disabled - only use for local development or testing. In production, this screen protects against confused deputy attacks.")
+	case ConsentExternal:
+		p.logger.Info("Built-in consent screen disabled; consent is handled externally.")
+	case ConsentRemember:
+		p.logger.Info("Consent screen in 'remember' mode: silent consent on return visits for previously-approved clients (with Sec-Fetch-Site gating). Set Consent to ConsentRequired for strongest protection against AS-in-the-middle attacks.")
+	}
+	if !p.https() && p.opts.Consent.showsConsent() {
+		p.logger.Warn("Using non-secure cookies for development; deploy with HTTPS for production.")
 	}
 }
 
@@ -409,6 +454,10 @@ func (p *Proxy) providerOptions() Options {
 		UnknownClientHelp:        true,
 		TokenEndpointAuthMethods: []string{authMethodNone},
 	}
+	if config := p.opts.IdentityAssertion; config != nil {
+		opts.IdentityAssertion = true
+		opts.IdentityAssertionPublicClients = config.PublicClients
+	}
 	if !p.opts.DisableCIMD {
 		opts.CIMD = p.opts.CIMD
 		if opts.CIMD == nil {
@@ -425,7 +474,8 @@ func (p *Proxy) providerOptions() Options {
 }
 
 // Routes returns the authorization server's routes for an MCP endpoint at
-// mcpPath, with the proxy's /revoke and its callback at RedirectPath. It
+// mcpPath, with the proxy's /revoke, its callback at RedirectPath, and
+// the consent page at /consent when it shows one. It
 // also binds the tokens the proxy issues to the endpoint's resource URL:
 // a token's aud is that URL, and a token whose aud is not is refused.
 func (p *Proxy) Routes(mcpPath string) []fastmcp.AuthRoute {
@@ -440,6 +490,9 @@ func (p *Proxy) Routes(mcpPath string) []fastmcp.AuthRoute {
 		}
 	}
 	routes = append(routes, fastmcp.AuthRoute{Path: p.redirectPath, Handler: route(http.HandlerFunc(p.callback), http.MethodGet)})
+	if p.opts.Consent.showsConsent() {
+		routes = append(routes, fastmcp.AuthRoute{Path: consentPath, Handler: route(limitBody(http.HandlerFunc(p.consent)), http.MethodGet, http.MethodPost)})
+	}
 	if p.opts.Hooks.SetMCPPath != nil {
 		p.opts.Hooks.SetMCPPath(mcpPath, resource)
 	}
