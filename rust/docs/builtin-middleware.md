@@ -379,8 +379,10 @@ A failure is classified by what the client receives: a JSON-RPC error by its
 code, a failed tool as `tool_error`, a cancelled request as `cancelled`.
 The name is left out when the server has no such component, because it is
 then whatever the client sent. The duration runs from when the request
-reaches the middleware until the result returns to it, so add it before
-middleware that handle errors or answer without calling `next`.
+reaches the middleware until the result returns or the operation is cancelled.
+If an outer timeout drops the pending operation, usage records its elapsed
+time with `error.type=cancelled`. Add usage before middleware that handle
+errors or answer without calling `next` to measure the full request.
 
 The user is reported as `UserId` says: `UserId::hashed(salt)`, the default
 choice, a keyed SHA-256 digest (HMAC) so usage groups by user without

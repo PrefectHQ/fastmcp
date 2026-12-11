@@ -9,16 +9,32 @@ authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-# Unpublished until its workstream gives it code.
-publish = false
 
 [lib]
 name = "fastmcp_otel"
 
+[features]
+default = ["http-server"]
+# Marks the link to an HTTP server span that a request's `_meta` displaced
+# as `fastmcp.link.kind=http_ambient`, as Python FastMCP does.
+http-server = ["fastmcp-rs/http-server"]
+
 [dependencies]
 fastmcp-rs.workspace = true
 opentelemetry.workspace = true
+opentelemetry_sdk.workspace = true
+tracing.workspace = true
 tracing-opentelemetry.workspace = true
+tracing-subscriber = { workspace = true, default-features = false, features = ["registry"] }
+thiserror.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+fastmcp-rs = { workspace = true, features = ["client", "http-server", "http-client", "macros"] }
+opentelemetry_sdk = { workspace = true, features = ["testing", "metrics"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "process"] }
+tempfile.workspace = true
+rstest.workspace = true
 
 [lints]
 workspace = true

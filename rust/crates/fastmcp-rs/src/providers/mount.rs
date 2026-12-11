@@ -7,8 +7,6 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use tracing::Instrument;
-
 use super::{Provider, dispatch, mount_loop, namespace, renamed};
 use crate::{
     Context, Error, FastMCP, ProtocolError, ServerHandle,
@@ -189,8 +187,7 @@ struct Mounted {
 
 impl Mounted {
     /// Runs `operation` through the child's middleware with the child's
-    /// context for `request`, in a span that names the delegation, as
-    /// Python's `delegate_span` does.  An unexpected error leaves the child
+    /// context for `request`, in the span `telemetry::delegate` records.  An unexpected error leaves the child
     /// masked as the child masks it.
     async fn run<O: Hooked>(
         &self,
@@ -200,22 +197,14 @@ impl Mounted {
         subject: Subject,
     ) -> Result<O::Output, RequestError> {
         let child = self.child.handle();
-        let method = request.method.clone();
-        let span = tracing::info_span!(
-            "delegate",
-            otel.name = format!("delegate {}", request.component),
-            otel.kind = "internal",
-            fastmcp.provider.type = "FastMCPProvider",
-            fastmcp.component.key = request.component,
-            mcp.method.name = &*method,
-        );
+        let (method, component) = (request.method.clone(), request.component);
         let child_ctx = ctx.for_server(&child, request)?;
         let mask = child_ctx.mask_error_details();
         let name = child_ctx.component().to_owned();
-        let outcome = middleware::run(&child, operation, child_ctx)
-            .instrument(span)
-            .await;
-        outcome.map_err(|error| masked_for_parent(error, mask, subject, &name))
+        let outcome = middleware::run(&child, operation, child_ctx);
+        let masked = |error| masked_for_parent(error, mask, subject, &name);
+        let traced = crate::telemetry::Delegation::new(&method, component, subject);
+        traced.run(ctx, outcome, masked).await
     }
 
     /// Lists through the child's middleware, as a client of the child
@@ -424,8 +413,11 @@ pub(super) fn masked_for_parent(
         return error;
     }
     match error.into_kind() {
-        ErrorKind::Unexpected(cause) => {
-            tracing::warn!(error = %cause, "a mounted server's component failed with an unexpected error");
+        ErrorKind::Unexpected(_) => {
+            tracing::warn!(
+                component = name,
+                "a mounted server's component failed with an unexpected error"
+            );
             RequestError::new(subject.masked(name))
         }
         ErrorKind::Message(message) => RequestError::new(message),

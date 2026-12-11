@@ -129,10 +129,10 @@ conformance-authorization:
 # Run the interop tests against Python FastMCP: skills in both directions,
 # the manifest against `fastmcp inspect`,
 # the client against a Python server that requires a token, the stores'
-# golden files, file trees and Redis entries, and Python's verdicts on the
-# golden auth vectors.  Needs uv and network access: uv installs the FastMCP
-# version pinned in each script under interop/.  The Redis tests need a Redis
-# server, as `just test` does.
+# golden files, file trees and Redis entries, Python's verdicts on the
+# golden auth vectors, and the spans telemetry records.  Needs uv and
+# network access: uv installs the FastMCP version pinned in each script
+# under interop/.  The Redis tests need a Redis server, as `just test` does.
 interop:
     cargo test --package fastmcp-rs --test interop_skills_python \
         --test interop_client_python --test interop_input_python \
@@ -144,4 +144,6 @@ interop:
     cargo test --package fastmcp-rs-auth --test interop_python --all-features --locked \
         -- --ignored
     cargo test --package fastmcp-rs-oauth --test interop_python --all-features --locked \
+        -- --ignored
+    cargo test --package fastmcp-rs-otel --test interop_python --all-features --locked \
         -- --ignored

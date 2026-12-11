@@ -57,6 +57,7 @@ pub(crate) struct Handlers {
     pub(super) resources_changed: Option<Changed>,
     pub(super) resource_updated: Option<Notify<ResourceUpdatedNotificationParam>>,
     pub(super) extensions: Vec<Arc<dyn ClientExtension>>,
+    pub(super) telemetry: crate::telemetry::Hooks,
 }
 
 impl Handlers {
@@ -143,6 +144,7 @@ impl std::fmt::Debug for Handlers {
             .field("resources_changed", &self.resources_changed.is_some())
             .field("resource_updated", &self.resource_updated.is_some())
             .field("extensions", &self.extensions.len())
+            .field("telemetry", &self.telemetry)
             .finish()
     }
 }

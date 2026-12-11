@@ -22,6 +22,7 @@ Servers:
 - [Running](running.md)
 - [Server Cards](server-cards.md)
 - [Manifest](manifest.md)
+- [Telemetry](telemetry.md)
 
 Clients and testing:
 

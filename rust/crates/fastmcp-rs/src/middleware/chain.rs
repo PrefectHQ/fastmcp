@@ -20,7 +20,11 @@ use super::{
     Answer, DynMiddleware, RequestError, Stack, Subject,
     next::{Continue, Message, MessageNext, Reply},
 };
-use crate::{Context, ProtocolError, ServerHandle, server::dispatch::Operation};
+use crate::{
+    Context, ProtocolError, ServerHandle,
+    server::dispatch::Operation,
+    telemetry::{RequestTrace, WeakRequestTrace},
+};
 
 /// An operation that runs through the middleware.
 pub(crate) trait Hooked: Operation {
@@ -75,10 +79,24 @@ pub(crate) fn run<O: Hooked>(
     operation: O,
     ctx: Context,
 ) -> Answer<'static, O::Output> {
+    run_with_span(server, operation, ctx, None)
+}
+
+/// Runs the chain with the span that its terminal route enriches.
+/// Only dispatch supplies a span. Repeating `next` in its chain repeats
+/// the same route, even when several attempts overlap.
+pub(crate) fn run_with_span<O: Hooked>(
+    server: &ServerHandle,
+    operation: O,
+    ctx: Context,
+    request_span: Option<&RequestTrace>,
+) -> Answer<'static, O::Output> {
     let stack = server.read().middleware.clone();
     let rest: Rest<O> = Rest {
+        server: server.clone(),
         stack,
         position: 0,
+        request_span: request_span.map(RequestTrace::downgrade),
         operation: PhantomData,
     };
     rest.run(operation.into_params(), ctx)
@@ -86,16 +104,21 @@ pub(crate) fn run<O: Hooked>(
 
 /// The rest of the chain from one middleware on.
 pub(crate) struct Rest<O> {
+    /// The server whose middleware this is, which answers the request.
+    server: ServerHandle,
     stack: Stack,
     position: usize,
+    request_span: Option<WeakRequestTrace>,
     operation: PhantomData<fn() -> O>,
 }
 
 impl<O> Clone for Rest<O> {
     fn clone(&self) -> Self {
         Self {
+            server: self.server.clone(),
             stack: self.stack.clone(),
             position: self.position,
+            request_span: self.request_span.clone(),
             operation: PhantomData,
         }
     }
@@ -105,12 +128,20 @@ impl<O: Hooked> Rest<O> {
     /// Runs the middleware from this one on, and then the answer.
     pub(crate) fn run(&self, params: O::Params, ctx: Context) -> Answer<'static, O::Output> {
         let Some(middleware) = self.stack.get(self.position).cloned() else {
-            return O::from_params(params).answer(ctx).boxed();
+            let server = self.server.clone();
+            return crate::telemetry::route(
+                server,
+                O::from_params(params),
+                ctx,
+                self.request_span
+                    .as_ref()
+                    .and_then(WeakRequestTrace::upgrade),
+            )
+            .boxed();
         };
         let after = Self {
-            stack: self.stack.clone(),
             position: self.position + 1,
-            operation: PhantomData,
+            ..self.clone()
         };
         layer(middleware, params, ctx, after).boxed()
     }

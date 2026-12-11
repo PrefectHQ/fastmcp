@@ -59,6 +59,9 @@ use crate::{
 #[derive(Clone)]
 pub struct Context {
     inner: Arc<Inner>,
+    /// The URI template selected for a provider read, in the provider's
+    /// namespace. A mount can report it without running auth checks again.
+    pub(crate) provider_template: Option<String>,
     /// Cancelled when a time limit ends the call this context runs.  It is
     /// not part of `inner` because each attempt of a call, such as one a
     /// retry starts, has a limit of its own.
@@ -217,6 +220,7 @@ impl Context {
         let server_name = parts.server.name();
         Self {
             expired: CancellationToken::new(),
+            provider_template: None,
             inner: Arc::new(Inner {
                 source,
                 server: parts.server,
@@ -277,8 +281,8 @@ impl Context {
     pub(crate) fn with_limit(&self) -> (Self, CancellationToken) {
         let expired = self.expired.child_token();
         let limited = Self {
-            inner: Arc::clone(&self.inner),
             expired: expired.clone(),
+            ..self.clone()
         };
         (limited, expired)
     }
@@ -461,6 +465,16 @@ impl Context {
                 }
             });
         headers.as_ref()
+    }
+
+    /// The HTTP version of a live request that came over HTTP.
+    #[cfg(feature = "http-server")]
+    pub(crate) fn http_version(&self) -> Option<http::Version> {
+        let parts = match &self.inner.source {
+            Source::Live(request) => request.extensions.get::<http::request::Parts>(),
+            Source::Detached { .. } => None,
+        };
+        parts.map(|parts| parts.version)
     }
 
     /// The live peer, or the sink of a detached context.

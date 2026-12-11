@@ -115,6 +115,7 @@ mod server;
 pub mod skills;
 pub mod store;
 mod subscriptions;
+pub mod telemetry;
 pub mod tools;
 pub mod transport;
 

@@ -36,6 +36,7 @@ use std::{process::Stdio, time::Duration};
 use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio::task::JoinHandle;
+use tracing::Instrument;
 
 pub(crate) use self::handlers::Handlers;
 use self::listen::Listeners;
@@ -44,7 +45,10 @@ pub use self::{
     extension::ClientExtension,
     result::{ToolCallError, ToolCallResult},
 };
-use crate::{Error, FastMCP, ProtocolError, protocol};
+use crate::{
+    Error, FastMCP, ProtocolError, protocol,
+    telemetry::{ClientSpan, client_span},
+};
 
 /// An error from connecting to a server or from a request to it.
 #[derive(Debug, thiserror::Error)]
@@ -211,6 +215,24 @@ impl Connection {
         }))
     }
 
+    /// The span of a request with `method` for the tool, prompt, or
+    /// resource `key`.
+    pub(crate) fn span(&self, method: &str, key: &str) -> ClientSpan<'_> {
+        client_span(&self.handlers.telemetry, method, key)
+    }
+
+    /// [`request_meta`](Self::request_meta) with the trace context of
+    /// `span`, the request's client span, that the telemetry hooks add.
+    pub(crate) fn traced_meta(
+        &self,
+        method: &str,
+        span: &ClientSpan<'_>,
+    ) -> Option<RequestMetaObject> {
+        let mut meta = self.request_meta(method).unwrap_or_default();
+        span.inject(method, &mut meta);
+        (!meta.is_empty()).then_some(meta)
+    }
+
     /// The `_meta` for a request with this `method`: the log level the
     /// client asks for, and what each extension adds.
     pub(crate) fn request_meta(&self, method: &str) -> Option<RequestMetaObject> {
@@ -345,7 +367,8 @@ impl Client {
     /// Returns the server's protocol error, or a connection error.
     pub async fn list_tools(&self) -> Result<Vec<protocol::Tool>, ClientError> {
         let service = self.connection().service();
-        self.connection.request(service.list_all_tools()).await
+        let list = self.connection.request(service.list_all_tools());
+        self.traced("tools/list", "", list).await
     }
 
     /// Calls a tool with a JSON object of arguments, and returns its result.
@@ -379,10 +402,16 @@ impl Client {
         name: &str,
         arguments: Value,
     ) -> Result<protocol::CallToolResult, ClientError> {
-        let mut params = CallToolRequestParams::new(name.to_owned())
-            .with_arguments(serde_json::from_value(arguments)?);
-        params.meta = self.connection.request_meta("tools/call");
-        self.connection.drive(params).await
+        let span = self.connection.span("tools/call", name);
+        let call = async {
+            let mut params = CallToolRequestParams::new(name.to_owned())
+                .with_arguments(serde_json::from_value(arguments)?);
+            params.meta = self.connection.traced_meta("tools/call", &span);
+            self.connection.drive(params).await
+        };
+        let result = span.finish(call.instrument(span.span()).await)?;
+        span.tool_result(&result);
+        Ok(result)
     }
 
     /// Every resource the server lists, following cursors to the end.
@@ -392,7 +421,8 @@ impl Client {
     /// Returns the server's protocol error, or a connection error.
     pub async fn list_resources(&self) -> Result<Vec<protocol::Resource>, ClientError> {
         let service = self.connection().service();
-        self.connection.request(service.list_all_resources()).await
+        let list = self.connection.request(service.list_all_resources());
+        self.traced("resources/list", "", list).await
     }
 
     /// Every resource template the server lists, following cursors to the
@@ -405,9 +435,10 @@ impl Client {
         &self,
     ) -> Result<Vec<protocol::ResourceTemplate>, ClientError> {
         let service = self.connection().service();
-        self.connection
-            .request(service.list_all_resource_templates())
-            .await
+        let list = self
+            .connection
+            .request(service.list_all_resource_templates());
+        self.traced("resources/templates/list", "", list).await
     }
 
     /// Reads a resource.
@@ -419,9 +450,11 @@ impl Client {
         &self,
         uri: &str,
     ) -> Result<protocol::ReadResourceResult, ClientError> {
+        let span = self.connection.span("resources/read", uri);
         let mut params = ReadResourceRequestParams::new(uri);
-        params.meta = self.connection.request_meta("resources/read");
-        self.connection.drive(params).await
+        params.meta = self.connection.traced_meta("resources/read", &span);
+        let read = self.connection.drive(params).instrument(span.span());
+        span.finish(read.await)
     }
 
     /// Every prompt the server lists, following cursors to the end.
@@ -431,7 +464,8 @@ impl Client {
     /// Returns the server's protocol error, or a connection error.
     pub async fn list_prompts(&self) -> Result<Vec<protocol::Prompt>, ClientError> {
         let service = self.connection().service();
-        self.connection.request(service.list_all_prompts()).await
+        let list = self.connection.request(service.list_all_prompts());
+        self.traced("prompts/list", "", list).await
     }
 
     /// Gets a prompt with a JSON object of arguments.
@@ -445,10 +479,26 @@ impl Client {
         name: &str,
         arguments: Value,
     ) -> Result<protocol::GetPromptResult, ClientError> {
-        let mut params =
-            GetPromptRequestParams::new(name).with_arguments(serde_json::from_value(arguments)?);
-        params.meta = self.connection.request_meta("prompts/get");
-        self.connection.drive(params).await
+        let span = self.connection.span("prompts/get", name);
+        let get = async {
+            let mut params = GetPromptRequestParams::new(name)
+                .with_arguments(serde_json::from_value(arguments)?);
+            params.meta = self.connection.traced_meta("prompts/get", &span);
+            self.connection.drive(params).await
+        };
+        span.finish(get.instrument(span.span()).await)
+    }
+
+    /// Waits for `request`, a request with `method` for `key`, in a client
+    /// span.
+    async fn traced<T>(
+        &self,
+        method: &str,
+        key: &str,
+        request: impl Future<Output = Result<T, ClientError>>,
+    ) -> Result<T, ClientError> {
+        let span = self.connection.span(method, key);
+        span.finish(request.instrument(span.span()).await)
     }
 
     /// Closes the connection.  For a server in memory or a child process,

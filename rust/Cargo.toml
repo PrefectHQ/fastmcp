@@ -95,6 +95,8 @@ same-file = "1.0.6"
 
 # Telemetry.
 opentelemetry = "0.33.1"
+# The W3C trace context propagator, which `_meta` carries.
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
 tracing-opentelemetry = "0.34.0"
 
 # OpenAPI.  oas3's default `preserve-order` turns on serde_json's

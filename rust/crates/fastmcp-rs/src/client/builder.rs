@@ -187,6 +187,16 @@ impl ClientBuilder {
         self
     }
 
+    /// Calls `telemetry`'s hooks with the span of each list, call, read, and
+    /// get the client sends, so a telemetry bridge can send the span's
+    /// trace context in the request's `_meta`.  See
+    /// [`fastmcp::telemetry`](crate::telemetry).
+    #[must_use]
+    pub fn telemetry(mut self, telemetry: impl crate::telemetry::Telemetry) -> Self {
+        self.handlers.telemetry.push(Arc::new(telemetry));
+        self
+    }
+
     /// Fails each request that gets no answer within `limit` with
     /// [`ClientError::Timeout`].  Without this, a request waits as long as
     /// the server takes.

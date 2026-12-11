@@ -204,7 +204,12 @@ impl ToolCallNext {
         ctx: Context,
     ) -> Result<CallToolResponse, RequestError> {
         let Some(entry) = self.extensions.get(self.position).cloned() else {
-            return ctx.server().call_tool(params, ctx.clone()).await;
+            return ctx
+                .server()
+                .run_tool(params, ctx.clone(), |name| {
+                    crate::telemetry::local_component("tool", name);
+                })
+                .await;
         };
         let next = Self {
             position: self.position + 1,

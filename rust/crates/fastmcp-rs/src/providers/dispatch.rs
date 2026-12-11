@@ -241,12 +241,16 @@ pub(super) async fn looked_up(entry: &Entry, name: &str, ctx: &Context) -> Optio
 /// `unserved`.
 pub(crate) async fn read_resource(
     params: ReadResourceRequestParams,
-    ctx: Context,
+    mut ctx: Context,
     unserved: ProtocolError,
 ) -> Result<ReadResourceResponse, RequestError> {
     for entry in ctx.server().providers().list() {
-        if resource_of(entry, &params.uri, &ctx).await.is_none() {
+        let Some(listed) = resource_of(entry, &params.uri, &ctx).await else {
             continue;
+        };
+        ctx.provider_template = listed.template().map(|t| t.uri_template);
+        if let Some(template) = &ctx.provider_template {
+            crate::telemetry::provided_template(template);
         }
         let read = entry.provider.read_resource(params, ctx).await?;
         return read.ok_or_else(|| unserved.into());

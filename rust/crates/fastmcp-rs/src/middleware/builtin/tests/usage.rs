@@ -1,4 +1,5 @@
 use std::{
+    future::Future,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -9,9 +10,11 @@ use serde_json::json;
 
 use super::support::{Answers, authenticated, failing};
 use crate::{
-    AccessToken, CancellationToken, Context, FastMCP,
+    AccessToken, CancellationToken, Context, FastMCP, ProtocolError,
     client::Client,
-    middleware::{Middleware, Next, RequestError, Usage, UsageMiddleware, UserId},
+    middleware::{
+        Middleware, Next, RequestError, ToolInjectionMiddleware, Usage, UsageMiddleware, UserId,
+    },
     prompts::{Arguments, Prompt, PromptError},
     protocol::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock},
 };
@@ -75,6 +78,40 @@ async fn a_tool_call_is_reported_once(#[case] tool: &str, #[case] usage: Usage) 
     client.close().await.unwrap();
 
     assert_eq!(*usages.lock().unwrap(), [usage]);
+}
+
+struct RejectsInjected;
+
+impl Middleware for RejectsInjected {
+    fn on_call_tool(
+        &self,
+        _: CallToolRequestParams,
+        _: Context,
+        _: Next<CallToolRequestParams, CallToolResponse>,
+    ) -> impl Future<Output = Result<CallToolResponse, RequestError>> + Send {
+        std::future::ready(Err(RequestError::protocol(ProtocolError::invalid_params(
+            "rejected",
+        ))))
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_injected_tool_keeps_its_name_in_usage() {
+    let (usage, usages) = recording(UserId::Omit);
+    let mcp = FastMCP::new("s")
+        .middleware(ToolInjectionMiddleware::new([super::support::echo()]))
+        .middleware(usage)
+        .middleware(RejectsInjected);
+    let client = Client::connect(&mcp).await.unwrap();
+
+    let error = client.call_tool_raw("echo", json!({})).await.unwrap_err();
+    client.close().await.unwrap();
+
+    assert!(error.to_string().contains("-32602"), "{error}");
+    assert_eq!(
+        *usages.lock().unwrap(),
+        [expected("tools/call", "echo", "", "-32602")]
+    );
 }
 
 #[rstest]
@@ -168,6 +205,19 @@ async fn a_cancelled_request_is_reported_as_cancelled() {
     report_call(ctx, &middleware, Err("aborted")).await;
 
     assert_eq!(usages.lock().unwrap()[0].error_type, "cancelled");
+}
+
+#[tokio::test]
+async fn unwinding_a_middleware_skips_the_usage_recorder() {
+    let (middleware, usages) = recording(UserId::Omit);
+    let ctx = authenticated(&FastMCP::new("s"), CancellationToken::new(), None);
+    let next = Next::new(|_, _| async { panic!("middleware panicked") }.boxed());
+    let call = middleware.on_call_tool(CallToolRequestParams::new("echo"), ctx, next);
+
+    let outcome = std::panic::AssertUnwindSafe(call).catch_unwind().await;
+
+    assert!(outcome.is_err());
+    assert!(usages.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

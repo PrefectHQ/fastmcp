@@ -134,7 +134,15 @@ impl Operation for ReadResource {
         let found = registry.find(&self.0.uri, |r| r.visible_to(&access));
         let result = match (skill, found) {
             (Some(result), _) => Ok(ReadResourceResponse::Complete(result)),
-            (None, Ok((resource, params))) => resource.read(&self.0.uri, params, ctx).await,
+            (None, Ok((resource, params))) => {
+                let kind = if resource.template.is_some() {
+                    "resource_template"
+                } else {
+                    "resource"
+                };
+                crate::telemetry::local_component(kind, &resource.uri);
+                resource.read(&self.0.uri, params, ctx).await
+            }
             (None, Err(error)) => {
                 let unserved = catalog.and_then(|catalog| catalog.failure(&ctx));
                 crate::providers::read_resource(self.0, ctx, unserved.unwrap_or(error)).await
