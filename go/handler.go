@@ -1,6 +1,7 @@
 package fastmcp
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -41,6 +42,9 @@ type handlerConfig struct {
 	// endpoint is served, which the resource URL of its metadata names.
 	auth AuthProvider
 	path string
+	// maxBody is the most bytes of request body the server reads, or 0
+	// for the default.
+	maxBody int64
 }
 
 func newHandlerConfig(opts []HandlerOption) handlerConfig {
@@ -133,6 +137,31 @@ func Auth(provider AuthProvider) HandlerOption {
 // Auth.
 func MCPPath(path string) HandlerOption {
 	return func(c *handlerConfig) { c.path = path }
+}
+
+// defaultMaxBody is the default of [MaxRequestBodyBytes], which is
+// go-sdk's and Python's.
+const defaultMaxBody = mcp.DefaultMaxRequestBodyBytes
+
+// MaxRequestBodyBytes sets the most bytes of request body the server
+// reads, 4 MiB by default. The MCP endpoint answers a POST whose body is
+// larger with 413 Request Entity Too Large, without reading the rest. The
+// routes that [Server.Run] and [Server.Routes] serve beside it get the same
+// limit: a handler that reads past it gets an [*http.MaxBytesError].
+// MaxRequestBodyBytes panics when n is not positive.
+func MaxRequestBodyBytes(n int64) HandlerOption {
+	if n <= 0 {
+		panic(fmt.Sprintf("fastmcp: MaxRequestBodyBytes: %d is not positive", n))
+	}
+	return func(c *handlerConfig) { c.maxBody = n }
+}
+
+// bodyLimit returns the most bytes of request body the server reads.
+func (c handlerConfig) bodyLimit() int64 {
+	if c.maxBody == 0 {
+		return defaultMaxBody
+	}
+	return c.maxBody
 }
 
 // AuthRoutes returns a handler that serves the routes of provider for an
@@ -244,7 +273,7 @@ func (c handlerConfig) mcpPath() string {
 // [Server.Run] does both.
 func (s *Server) Handler(opts ...HandlerOption) http.Handler {
 	cfg := newHandlerConfig(append(s.serverHandlerOptions(), opts...))
-	return cfg.guarded(s.endpoint(cfg.authSetup()))
+	return cfg.guarded(s.endpoint(cfg.authSetup(), cfg.bodyLimit()))
 }
 
 // serverHandlerOptions returns the handler options that server options
@@ -257,8 +286,13 @@ func (s *Server) serverHandlerOptions() []HandlerOption {
 }
 
 // endpoint returns the MCP endpoint, behind the bearer check when auth is
-// set.
-func (s *Server) endpoint(auth *authSetup) http.Handler {
+// set, reading at most limit bytes of each request body.
+//
+// Python's stateless endpoint routes POST and DELETE alone, and Starlette
+// answers any other method with 405 before the bearer check, so this does
+// too. A stateless endpoint has no session for a DELETE to end, so go-sdk
+// answers one with 405 too, and both name POST as the only method allowed.
+func (s *Server) endpoint(auth *authSetup, limit int64) http.Handler {
 	s.markServing()
 	if s.randomStateKey() {
 		s.logger().Warn("fastmcp: the request state secret is random for this process; " +
@@ -271,12 +305,23 @@ func (s *Server) endpoint(auth *authSetup) http.Handler {
 		// The guard replaces the SDK's own loopback check, which refuses
 		// every Host that is not a loopback name and so would also refuse
 		// the hosts AllowedHosts lists.
-		&mcp.StreamableHTTPOptions{Stateless: true, PropagateRequestCancellation: true, DisableLocalhostProtection: true},
+		&mcp.StreamableHTTPOptions{
+			Stateless: true, PropagateRequestCancellation: true, DisableLocalhostProtection: true,
+			MaxRequestBodyBytes: limit,
+		},
 	), s.pushTimeout()))
-	if auth == nil {
-		return h
+	h = s.posted(h, limit)
+	if auth != nil {
+		h = newBearer(auth.provider, auth.metadataURL, h)
 	}
-	return newBearer(auth.provider, auth.metadataURL, h)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // guarded returns h behind the Host and Origin checks.
@@ -295,20 +340,10 @@ func (c handlerConfig) guarded(h http.Handler) http.Handler {
 func (c handlerConfig) providerRoutes(routes []AuthRoute) []AuthRoute {
 	guarded := make([]AuthRoute, len(routes))
 	for i, route := range routes {
-		strict := c.guarded(route.Handler)
-		guarded[i] = AuthRoute{Path: route.Path, Handler: strict}
-		if !strings.HasPrefix(route.Path, "/.well-known/oauth-") {
-			continue
+		guarded[i] = AuthRoute{Path: route.Path, Handler: c.guarded(route.Handler)}
+		if strings.HasPrefix(route.Path, "/.well-known/oauth-") {
+			guarded[i].Handler = c.readable(route.Handler)
 		}
-		lenient := c.guardedBy(route.Handler, true)
-		guarded[i].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.Method {
-			case http.MethodGet, http.MethodHead, http.MethodOptions:
-				lenient.ServeHTTP(w, r)
-			default:
-				strict.ServeHTTP(w, r)
-			}
-		})
 	}
 	return guarded
 }

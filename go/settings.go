@@ -64,3 +64,27 @@ func protectionMode(value string) (protection, error) {
 	}
 	return protectionDefault, fmt.Errorf("fastmcp: %s is %q, but it must be true, false, or auto", envProtection, value)
 }
+
+// envMaskErrorDetails names the environment variable that turns on
+// [WithMaskErrorDetails].
+const envMaskErrorDetails = "FASTMCP_MASK_ERROR_DETAILS"
+
+// maskErrorDetailsSetting reads FASTMCP_MASK_ERROR_DETAILS with lookup as
+// Python's settings read a boolean: 1, true, t, yes, y, and on are true,
+// and 0, false, f, no, n, and off are false, in any case. Any other value,
+// the empty one included, is an error, as it stops a Python server from
+// starting, because a masking setting that fails open sends internal error
+// text to clients. An unset variable is false.
+func maskErrorDetailsSetting(lookup func(string) (string, bool)) (bool, error) {
+	value, set := lookup(envMaskErrorDetails)
+	if !set {
+		return false, nil
+	}
+	switch strings.ToLower(value) {
+	case "0", "false", "f", "no", "n", "off":
+		return false, nil
+	case "1", "true", "t", "yes", "y", "on":
+		return true, nil
+	}
+	return false, fmt.Errorf("fastmcp: %s is %q; want 1, true, t, yes, y, on, 0, false, f, no, n, or off, in any case", envMaskErrorDetails, value)
+}

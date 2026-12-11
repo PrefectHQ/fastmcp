@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -199,12 +200,15 @@ type statusKey struct{}
 // A statusSlot records the HTTP status that the response to a request
 // must have, when the routing refuses the request for a reason the
 // protocol answers with a status of its own, such as a header mismatch,
-// which is 400. go-sdk sends a JSON-RPC error with 200, except for the
-// few codes it maps itself, so the HTTP endpoint reads the slot after the
-// SDK's handler returns.
+// which is 400, and the JSON-RPC error code of the refusal. go-sdk sends a
+// JSON-RPC error with 200, except for the few codes it maps itself, so the
+// HTTP endpoint reads the slot when the SDK writes the response, and gives
+// the status only to a response that is still the refusal's error:
+// middleware may have answered the request otherwise since.
 type statusSlot struct {
 	mu     sync.Mutex
 	status int
+	code   int64
 }
 
 // withStatusSlot returns ctx with an empty slot, for the HTTP endpoint to
@@ -221,12 +225,24 @@ func (s *statusSlot) get() int {
 	return s.status
 }
 
-// refuseWithStatus records status in the slot in ctx, when there is one,
-// and returns err.
+// refusal returns the recorded status and the refusal's JSON-RPC error
+// code, which is 0 for an error that has none.
+func (s *statusSlot) refusal() (int, int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status, s.code
+}
+
+// refuseWithStatus records status, and the code of err when it is a
+// JSON-RPC error, in the slot in ctx, when there is one, and returns err.
 func refuseWithStatus(ctx context.Context, status int, err error) error {
 	if slot, ok := ctx.Value(statusKey{}).(*statusSlot); ok {
+		var code int64
+		if rpcErr, isRPC := errors.AsType[*jsonrpc.Error](err); isRPC {
+			code = rpcErr.Code
+		}
 		slot.mu.Lock()
-		slot.status = status
+		slot.status, slot.code = status, code
 		slot.mu.Unlock()
 	}
 	return err

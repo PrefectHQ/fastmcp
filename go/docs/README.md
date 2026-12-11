@@ -16,6 +16,7 @@ Servers:
 - [Elicitation](elicitation.md)
 - [Apps](apps.md)
 - [Running](running.md)
+- [Server Cards](server-cards.md)
 - [Authorization](auth.md)
 - [Authorization server](oauth.md)
 - [Auth checks](auth-checks.md)

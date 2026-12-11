@@ -179,7 +179,7 @@ func TestRandomStateKey(t *testing.T) {
 	}{
 		"no secret":   {nil, true},
 		"option":      {[]ServerOption{WithStateKey(testSecret)}, false},
-		"environment": {[]ServerOption{WithEnv(func(string) string { return string(testSecret) })}, false},
+		"environment": {[]ServerOption{WithEnv(func(key string) string { return map[string]string{stateKeyEnv: string(testSecret)}[key] })}, false},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

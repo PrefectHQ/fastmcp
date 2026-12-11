@@ -53,9 +53,12 @@ func WithIO(r io.ReadCloser, w io.WriteCloser) RunOption {
 
 // ShutdownTimeout sets how long [Server.Run] waits for HTTP requests in
 // progress to finish after its context ends. Requests still running then
-// are cut off: their connections close and their handlers' contexts end.
-// Run still waits for each handler to return, so a handler that ignores
-// its context delays Run's return. The default is 5 seconds.
+// are cut off: their connections close, their handlers' contexts end, and
+// Run returns an error that wraps [context.DeadlineExceeded]. Run still
+// waits for each handler to return, a route's included, because Go cannot
+// stop a goroutine, so a handler that ignores its context delays Run's
+// return. The default is 30
+// seconds.
 func ShutdownTimeout(d time.Duration) RunOption {
 	return func(c *runConfig) { c.shutdownTimeout = d }
 }
@@ -99,9 +102,12 @@ func WithHandlerOptions(opts ...HandlerOption) RunOption {
 // and address from the environment.
 //
 // Over HTTP, Run serves [Server.Handler] at the endpoint path, which
-// [MCPPath] overrides, and the routes of the provider that [WithAuth] or
-// [Auth] gives, such as its protected resource metadata, each at its own
-// path. It answers 404 Not Found for every other path. Python FastMCP's
+// [MCPPath] overrides, and what [Server.Routes] serves, each at its own
+// path: the routes that [Server.Handle] added, the Server Card that
+// [WithServerCard] publishes, and the routes of the provider that
+// [WithAuth] or [Auth] gives, such as its protected resource metadata. It
+// answers 404 Not Found for every other path, and returns an error without
+// serving when two of these have one path. Python FastMCP's
 // Host and Origin checks cover every path, so a browser on another origin
 // can read the metadata wherever Python lets it. The endpoint, and every
 // provider route but a GET, HEAD, or OPTIONS request for the metadata at a
@@ -118,7 +124,7 @@ func (s *Server) Run(ctx context.Context, opts ...RunOption) error {
 		addr:            net.JoinHostPort(cmp.Or(s.getenv("FASTMCP_HOST"), "127.0.0.1"), cmp.Or(s.getenv("FASTMCP_PORT"), "8000")),
 		reader:          os.Stdin,
 		writer:          os.Stdout,
-		shutdownTimeout: 5 * time.Second,
+		shutdownTimeout: 30 * time.Second,
 	}
 	for _, o := range opts {
 		o(&cfg)
@@ -206,19 +212,26 @@ func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error 
 	}
 	path = hc.path
 	auth := hc.authSetup()
-	var authRoutes []AuthRoute
-	if auth != nil {
-		authRoutes = auth.routes
+	routes, err := s.sideRoutes(hc, auth)
+	if err != nil {
+		_ = ln.Close()
+		return err
 	}
+	stopping := make(chan struct{})
 	srv := &http.Server{
 		// Python's checks cover every path, as Python's guard is
-		// middleware around the whole app. The MCP endpoint and the
-		// provider routes other than its public metadata add the spec's
-		// check that an Origin names the Host.
-		Handler: hc.guardedBy(routeTable(hc.providerRoutes(authRoutes), &AuthRoute{Path: path, Handler: hc.guarded(s.endpoint(auth))}), true),
+		// middleware around the whole app. The MCP endpoint and every
+		// route, except a GET, HEAD, or OPTIONS request for a public one,
+		// add the spec's check that an Origin names the Host.
+		Handler: hc.guardedBy(routeTable(routes, &AuthRoute{Path: path, Handler: hc.guarded(s.endpoint(auth, hc.bodyLimit()))}), true),
 		// Bounds how long a client may take to send its headers, so a
 		// slow client cannot hold a connection open forever.
 		ReadHeaderTimeout: 10 * time.Second,
+		// Each request's context carries stopping, which ends its
+		// subscriptions/listen, if it is one, when shutdown starts.
+		BaseContext: func(net.Listener) context.Context {
+			return context.WithValue(context.Background(), stoppingKey{}, (<-chan struct{})(stopping))
+		},
 	}
 
 	served := make(chan error, 1)
@@ -241,6 +254,7 @@ func (s *Server) runHTTP(ctx context.Context, cfg runConfig, path string) error 
 
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.shutdownTimeout)
 	defer cancel()
+	close(stopping)
 	err = srv.Shutdown(shutdownCtx)
 	// Shutdown waits for requests in progress but does not end them, so
 	// Close cuts off the connections of any still running at the timeout.

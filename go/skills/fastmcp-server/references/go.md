@@ -236,11 +236,16 @@ is allowed with `fastmcp.AllowedHosts`, `fastmcp.AllowedOrigins` (both take
 `FASTMCP_HTTP_ALLOWED_ORIGINS` JSON arrays and
 `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` (`true`, `false`, `auto`). To call a server by hand, run
 `uvx fastmcp list <url>` (Python FastMCP 4.2.8 or later); the MCP Inspector
-2.18.0 speaks only 2025 revisions, and the server refuses it.
+2.18.0 speaks only 2025 revisions, and the server refuses it. Add HTTP
+routes such as a health check with `s.HandleFunc(path, fn)`; they need no
+bearer token, match exactly, and `fastmcp.PublicRoute()` lets other origins
+read them. `fastmcp.MaxRequestBodyBytes` limits bodies (4 MiB by default),
+`FASTMCP_MASK_ERROR_DETAILS=true` masks errors without code changes, and
+`fastmcp.WithServerCard` publishes a Server Card at `<endpoint>/server-card`.
 `s.Manifest(ctx)` returns the JSON that `fastmcp inspect --format fastmcp`
 prints for the same server: identity, tools, prompts, resources, templates,
 tags, icons, annotations, and `_meta`, as an anonymous caller sees them. Read
-`docs/running.md`.
+`docs/running.md` and `docs/server-cards.md`.
 
 ## Middleware
 

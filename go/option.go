@@ -24,6 +24,7 @@ type serverConfig struct {
 	cache        *mcp.Cacheable
 	logger       *slog.Logger
 	env          func(string) string
+	lookupEnv    func(string) (string, bool)
 	auth         AuthProvider
 	pushTimeout  time.Duration
 	display      serverDisplay
@@ -103,9 +104,16 @@ func WithLogger(logger *slog.Logger) ServerOption {
 
 // WithEnv sets the function the server reads environment variables with.
 // The default is [os.Getenv]. Tests use it to set variables without
-// changing the process environment.
+// changing the process environment. A variable getenv returns empty counts
+// as unset.
 func WithEnv(getenv func(string) string) ServerOption {
-	return func(c *serverConfig) { c.env = getenv }
+	return func(c *serverConfig) {
+		c.env = getenv
+		c.lookupEnv = func(key string) (string, bool) {
+			value := getenv(key)
+			return value, value != ""
+		}
+	}
 }
 
 // WithAuth makes the server require a bearer token on HTTP, which provider

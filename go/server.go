@@ -134,6 +134,9 @@ type Server struct {
 	// list-changed notification reaches only those whose caller sees the
 	// change; see screenListChanges.
 	listens listens
+	// http holds the routes and the Server Card that HTTP serves beside
+	// the MCP endpoint.
+	http httpState
 }
 
 // componentKey names a registered component: its kind, such as "tool",
@@ -149,12 +152,20 @@ type componentKey struct{ kind, key string }
 // to WithStateKey does not. It also panics when [WithPageSize] is given a
 // negative size, and when an extension from [WithExtension] cannot be
 // registered.
+//
+// New reads FASTMCP_MASK_ERROR_DETAILS, which turns on
+// [WithMaskErrorDetails] when it is 1, true, t, yes, y, or on, in any case.
+// It panics when the variable is set to anything but those or 0, false, f,
+// no, n, or off, the empty value included, as a Python FastMCP server
+// refuses to start with such a value, unless WithMaskErrorDetails is
+// given, which masks whatever the variable says.
 func New(name string, opts ...ServerOption) *Server {
 	cfg := serverConfig{
-		version:  Version(),
-		stateTTL: 10 * time.Minute,
-		logger:   slog.Default(),
-		env:      os.Getenv,
+		version:   Version(),
+		stateTTL:  10 * time.Minute,
+		logger:    slog.Default(),
+		env:       os.Getenv,
+		lookupEnv: os.LookupEnv,
 	}
 	for _, o := range opts {
 		o(&cfg)
@@ -163,6 +174,13 @@ func New(name string, opts ...ServerOption) *Server {
 	// otherwise surface as a panic on the first list request.
 	if cfg.pageSize < 0 {
 		panic(fmt.Sprintf("fastmcp: page size %d is negative", cfg.pageSize))
+	}
+	if !cfg.maskErrors {
+		mask, err := maskErrorDetailsSetting(cfg.lookupEnv)
+		if err != nil {
+			panic(err.Error())
+		}
+		cfg.maskErrors = mask
 	}
 
 	s := &Server{
@@ -235,7 +253,9 @@ func New(name string, opts ...ServerOption) *Server {
 	// owns the order of everything that runs around a request. push.Scope
 	// comes first, so that every layer can push on the request's stream
 	// and no push follows the response.
-	s.mcp.AddReceivingMiddleware(push.Scope, s.running.track, s.dispatch)
+	// httpScope comes before them all, because the HTTP endpoint runs the
+	// notifications it receives through the chain itself.
+	s.mcp.AddReceivingMiddleware(httpScope, push.Scope, s.running.track, s.dispatch)
 	for _, setup := range cfg.setup {
 		setup(s)
 	}

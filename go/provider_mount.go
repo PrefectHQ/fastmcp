@@ -47,9 +47,9 @@ import (
 // stops with the last to stop.
 //
 // Mount panics when child is s, or when child, or a server mounted on it,
-// already serves s's components: a request would loop. Python FastMCP's
-// mount also forwards child's custom HTTP routes; this package's servers
-// have none to forward.
+// already serves s's components: a request would loop. HTTP serves
+// child's routes, those [Server.HandleFunc] adds, beside s's own, and s's
+// route wins a path both have, as in Python FastMCP.
 func (s *Server) Mount(child *Server, opts ...ProviderOption) {
 	if child == s {
 		panic("fastmcp: a server cannot be mounted on itself")

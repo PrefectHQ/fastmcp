@@ -135,6 +135,33 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   request gets 403. `HostOriginProtection(false)` turns every check
   off. Behind a proxy that terminates TLS, list your own https origin with
   `AllowedOrigins`.
+- HTTP routes beside the MCP endpoint with `Server.HandleFunc` and
+  `Server.Handle`, as Python FastMCP's `custom_route`. A route needs no
+  bearer token and gets the endpoint's Host and Origin checks;
+  `PublicRoute` lets pages on other origins read it. Paths match exactly,
+  and a pattern-like path, a second route at one path, or a route at the
+  endpoint's, the Server Card's, or an auth route's path is an error.
+  Mounted servers' routes are served, with the parent's winning.
+  `Server.Routes` serves them on your own mux.
+- Server Cards (SEP-2127) with `WithServerCard`: `Run` serves the card at
+  the endpoint's path plus `/server-card`, with CORS, an ETag, and
+  `Cache-Control`, and without a bearer token. `ServerCard.Validate` checks
+  the extension's schema constraints.
+- `MaxRequestBodyBytes`, a limit on request bodies at the endpoint and on
+  routes, 4 MiB by default; a larger body at the endpoint gets 413.
+- `FASTMCP_MASK_ERROR_DETAILS`, read by `New` as Python FastMCP reads it.
+  A value that is not true or false, or an empty one, makes `New` panic.
+- Over HTTP, the notifications a client POSTs reach middleware's
+  `OnNotification` after the endpoint's checks and its 202. Methods other
+  than POST get 405 with `Allow: POST`, all but DELETE before the bearer
+  check, and a header that does not match a mounted or provided tool's
+  `Mcp-Param-*` value gets 400 unless middleware answers the call
+  otherwise.
+- `Run` and `Shutdown` wait for the handlers of routes, as for the MCP
+  endpoint's.
+- `ShutdownTimeout` defaults to 30 seconds, and `Run` ends open
+  `subscriptions/listen` streams when shutdown starts, so a listening
+  client no longer holds shutdown for the whole timeout.
 - Bearer token authorization on HTTP, the resource server side of MCP
   authorization, as Python FastMCP's: `WithAuth` gives a server an
   `AuthProvider`, the `Auth` handler option sets one for a single handler,

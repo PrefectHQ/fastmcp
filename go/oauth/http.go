@@ -57,6 +57,12 @@ func readBody(r *http.Request, limit int64) ([]byte, error) {
 		return nil, errBodyTooLarge
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	// A server serving these routes may set a lower limit of its own, as
+	// fastmcp.MaxRequestBodyBytes does, which ends the read with an
+	// *http.MaxBytesError.
+	if _, over := errors.AsType[*http.MaxBytesError](err); over {
+		return nil, errBodyTooLarge
+	}
 	if err != nil {
 		return nil, err
 	}
