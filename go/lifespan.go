@@ -41,7 +41,9 @@ func (s *Server) lifespanParts() []lifespanPart {
 // returns the first error; when one fails, Start stops the ones it
 // started, in reverse order. Calling Start again before [Server.Shutdown]
 // does nothing. A provider added after Start is not started until the
-// next Start.
+// next Start. When s is mounted on another server, starting that server
+// starts s too, and s's lifespan runs until both s's own Shutdown and the
+// Shutdown of every parent that started it have run.
 //
 // When a Shutdown is in progress, Start waits for it to finish, and
 // returns ctx's error if ctx ends first.
@@ -51,10 +53,18 @@ func (s *Server) lifespanParts() []lifespanPart {
 // Shutdown after it stops, so that extensions and providers with a
 // lifespan, such as a task worker or a proxy's connection, run.
 func (s *Server) Start(ctx context.Context) error {
-	if err := s.lockLife(ctx); err != nil {
-		return err
-	}
-	defer s.unlockLife()
+	return s.underLife(ctx, func() error {
+		if err := s.startParts(ctx); err != nil {
+			return err
+		}
+		s.selfHeld = true
+		return nil
+	})
+}
+
+// startParts starts the extensions and providers, unless they are running.
+// The caller holds the life lock.
+func (s *Server) startParts(ctx context.Context) error {
 	if s.started != nil {
 		return nil
 	}
@@ -104,25 +114,69 @@ func (s *Server) hasApplicationExtension() bool {
 // [Server.Start] started, in reverse order: the providers, then the
 // extensions. It returns their errors joined, and does nothing when
 // nothing is started. A program that serves [Server.Handler] calls it
-// after its HTTP server has shut down.
+// after its HTTP server has shut down. When s is mounted on a server that
+// started it and has not shut down, Shutdown waits for the handlers and
+// leaves the extensions and providers running for that server.
 //
 // When ctx ends before the handlers return, Shutdown stops waiting, stops
 // the providers and extensions anyway with ctx, and returns ctx's error
 // joined with theirs, as [http.Server.Shutdown] stops waiting for its
 // connections.
 func (s *Server) Shutdown(ctx context.Context) error {
+	return s.underLife(ctx, func() error {
+		if s.started == nil {
+			return nil
+		}
+		s.selfHeld = false
+		// A parent that started s still serves it, so s's in-process calls
+		// keep working, and its parts keep running, until that parent
+		// lets go.
+		if s.parentHolds > 0 {
+			return s.waitForHandlers(ctx)
+		}
+		s.shutDown.Store(true)
+		waitErr := s.waitForHandlers(ctx)
+		err := stopAll(ctx, s.started)
+		s.started = nil
+		return errors.Join(waitErr, err)
+	})
+}
+
+// holdForParent starts s for a parent it is mounted on, unless it is
+// running, and counts the parent as a holder of its lifespan.
+func (s *Server) holdForParent(ctx context.Context) error {
+	return s.underLife(ctx, func() error {
+		if err := s.startParts(ctx); err != nil {
+			return err
+		}
+		s.parentHolds++
+		return nil
+	})
+}
+
+// releaseForParent drops a parent's hold on s's lifespan, and stops s when
+// no holder is left.
+func (s *Server) releaseForParent(ctx context.Context) error {
+	return s.underLife(ctx, func() error {
+		s.parentHolds--
+		if s.parentHolds > 0 || s.selfHeld {
+			return nil
+		}
+		s.shutDown.Store(true)
+		err := stopAll(ctx, s.started)
+		s.started = nil
+		return err
+	})
+}
+
+// underLife runs f holding the life lock, or returns ctx's error if ctx
+// ends before the lock is free.
+func (s *Server) underLife(ctx context.Context, f func() error) error {
 	if err := s.lockLife(ctx); err != nil {
 		return err
 	}
 	defer s.unlockLife()
-	if s.started == nil {
-		return nil
-	}
-	s.shutDown.Store(true)
-	waitErr := s.waitForHandlers(ctx)
-	err := stopAll(ctx, s.started)
-	s.started = nil
-	return errors.Join(waitErr, err)
+	return f()
 }
 
 // lockLife takes the lock that serializes Start and Shutdown, or returns

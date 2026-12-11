@@ -339,3 +339,58 @@ func TestAddSkillPanicsWhenAnotherExtensionHasTheSkillsIdentifier(t *testing.T) 
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestDuplicateSkillFollowsOnDuplicate(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		behavior fastmcp.DuplicateBehavior
+		want     string
+	}{
+		"replace": {fastmcp.DuplicateReplace, "new"},
+		"ignore":  {fastmcp.DuplicateIgnore, "old"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("skills", fastmcp.WithOnDuplicate(c.behavior))
+			s.AddSkill(newSkill(t, "dup", map[string][]byte{"notes.md": []byte("old")}))
+			s.AddSkill(newSkill(t, "dup", map[string][]byte{"notes.md": []byte("new")}))
+
+			got := readContents(t, s, "skill://dup/notes.md")
+
+			if got.Text != c.want {
+				t.Fatalf("text %q, want %q", got.Text, c.want)
+			}
+		})
+	}
+}
+
+func TestDuplicateSkillFileKeepsTheResourceWhenIgnored(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills", fastmcp.WithOnDuplicate(fastmcp.DuplicateIgnore))
+	fastmcp.AddResource(s, "skill://notes/SKILL.md", returns("resource", nil))
+	s.AddSkill(newSkill(t, "notes", nil))
+
+	got := readContents(t, s, "skill://notes/SKILL.md")
+	manifest := readContents(t, s, "skill://notes/_manifest")
+
+	if got.Text != "resource" || manifest.Text == "" {
+		t.Fatalf("SKILL.md %q, manifest %q", got.Text, manifest.Text)
+	}
+}
+
+func TestDuplicateSkillPanicsBeforeChangingAnythingOnError(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills", fastmcp.WithOnDuplicate(fastmcp.DuplicateError))
+	fastmcp.AddResource(s, "skill://notes/SKILL.md", returns("resource", nil))
+
+	msg := panicMessage(func() { s.AddSkill(newSkill(t, "notes", nil)) })
+	resources, err := connect(t, s).ListResources(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(msg, "already registered") || len(resources.Resources) != 1 {
+		t.Fatalf("panic %q, resources %v", msg, resources.Resources)
+	}
+}

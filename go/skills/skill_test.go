@@ -146,6 +146,7 @@ func TestNewErrors(t *testing.T) {
 		"empty segment":        {"review", map[string][]byte{"a//b": nil}, "skill file path contains an invalid segment"},
 		"trailing slash":       {"review", map[string][]byte{"a/": nil}, "skill file path contains an invalid segment"},
 		"file is a directory":  {"review", map[string][]byte{"a": nil, "a/b": nil}, `skill file is also used as a directory: "a/b"`},
+		"a _manifest file":     {"review", map[string][]byte{"_manifest": nil}, "a skill file cannot be named _manifest"},
 		"too many files":       {"review", manyFiles(512), "a skill may contain at most 512 files"},
 		"too many bytes":       {"review", map[string][]byte{"big": make([]byte, 16*1024*1024)}, "a skill may contain at most 16777216 bytes"},
 		"too many bytes total": {"review", map[string][]byte{"a": make([]byte, 8*1024*1024), "b": make([]byte, 8*1024*1024)}, "a skill may contain at most 16777216 bytes"},
@@ -314,6 +315,56 @@ func TestWriteDirThenFromDir(t *testing.T) {
 	}
 	if string(got.Manifest()) != string(want.Manifest()) {
 		t.Fatalf("got\n%s\nwant\n%s", got.Manifest(), want.Manifest())
+	}
+}
+
+func TestFromDirFailsOnAMissingOrEmptyFolder(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	if err := os.Mkdir(filepath.Join(parent, "empty"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"missing": filepath.Join(parent, "missing", "review"),
+		"empty":   filepath.Join(parent, "empty"),
+	}
+	for name, dir := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := skills.FromDir(dir)
+
+			if err == nil {
+				t.Fatal("read a skill")
+			}
+		})
+	}
+}
+
+func TestFromDirRefusesALinkedOrMisnamedFolder(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	if err := interopSkill(t).WriteDir(filepath.Join(parent, "review")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(parent, "review"), filepath.Join(parent, "renamed")); err != nil {
+		t.Fatal(err)
+	}
+	link(t, "renamed", filepath.Join(parent, "review"))
+	cases := map[string]string{
+		"review":  "skill root must be a directory, not a symlink",
+		"renamed": `skill folder "renamed" must match its SKILL.md name "review"`,
+	}
+	for name, want := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := skills.FromDir(filepath.Join(parent, name))
+
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("got %v, want %q", err, want)
+			}
+		})
 	}
 }
 

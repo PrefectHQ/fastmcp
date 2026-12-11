@@ -22,7 +22,9 @@ import (
 // digest.
 //
 // A skill added under a name that is already served replaces the earlier
-// one, and the server logs a warning.
+// one, and the server logs a warning, unless [WithOnDuplicate] says
+// otherwise. A file whose URI another resource already has follows the
+// same rule; with [DuplicateIgnore] the other resource keeps the URI.
 //
 // AddSkill panics once the server has started serving, which is after the
 // first call of Handler, Run, InMemory, or MCP, because the first skill
@@ -31,34 +33,61 @@ import (
 // [WithExtension] has the skills extension's identifier.
 func (s *Server) AddSkill(skill *skills.Skill) {
 	name := skill.Name()
+	// Held until the component is registered, so that two adds of one key
+	// cannot both pass admit.
+	s.adding.Lock()
+	defer s.adding.Unlock()
+	if !s.admit("skill", name) {
+		return
+	}
+	s.mu.Lock()
+	old := s.skills[name]
+	s.mu.Unlock()
+	// Every file is admitted before anything changes, so a refused
+	// duplicate leaves the server as it was. A file of the skill being
+	// replaced is not a duplicate.
+	var replaced []string
+	if old != nil {
+		replaced = resourceURIs(old)
+	}
+	skipped := map[string]bool{}
+	for _, uri := range resourceURIs(skill) {
+		if !slices.Contains(replaced, uri) && !s.admit("resource", uri) {
+			skipped[uri] = true
+		}
+	}
+
 	s.mu.Lock()
 	if msg := s.installSkillsExtension("AddSkill", false); msg != "" {
 		s.mu.Unlock()
 		panic(msg)
 	}
-	old := s.skills[name]
 	s.skills[name] = skill
 	s.mu.Unlock()
 
 	s.register("skill", name)
 	defer s.changed("skill")
 	// The replacement may have fewer files, and a file it drops must not
-	// stay readable. Its own files are not duplicates of the old ones.
+	// stay readable.
 	if old != nil {
-		uris := resourceURIs(old)
-		s.unregister("resource", uris...)
-		s.mcp.RemoveResources(uris...)
+		s.unregister("resource", replaced...)
+		s.mcp.RemoveResources(replaced...)
 	}
 
 	for file, content := range skill.Files() {
 		r := skillFileResource(name, skill, file)
+		if skipped[r.URI] {
+			continue
+		}
 		text := strings.HasPrefix(r.MIMEType, "text/") && utf8.Valid(content)
 		s.register("resource", r.URI)
 		s.mcp.AddResource(r, fixedContents(r, content, text))
 	}
 	manifest := skillManifestResource(name, skill)
-	s.register("resource", manifest.URI)
-	s.mcp.AddResource(manifest, fixedContents(manifest, skill.Manifest(), true))
+	if !skipped[manifest.URI] {
+		s.register("resource", manifest.URI)
+		s.mcp.AddResource(manifest, fixedContents(manifest, skill.Manifest(), true))
+	}
 }
 
 // installSkillsExtension registers the skills extension for the method

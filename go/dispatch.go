@@ -48,6 +48,10 @@ type dispatchWrapper func(next mcp.MethodHandler) mcp.MethodHandler
 // FastMCP does. A middleware layer that filters a list or adds to it then
 // works on every component, not on one page.
 func (s *Server) dispatch(next mcp.MethodHandler) mcp.MethodHandler {
+	// The SDK's own handler serves whichever server the request's session
+	// belongs to, so mounting this server routes through it with a session
+	// of this server (see mountedServer).
+	s.sdk = next
 	route := func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		return s.route(ctx, method, req, next)
 	}
@@ -99,7 +103,9 @@ func (s *Server) route(ctx context.Context, method string, req mcp.Request, next
 // comes first: it holds the server's own tools and any added directly
 // through [Server.MCP], and the tools list puts them first too. A name the
 // SDK does not know goes to the first provider that serves it, and a name
-// nobody serves gets the SDK's "unknown tool" error.
+// nobody serves gets the SDK's "unknown tool" error. Before a provider
+// that lists the tool is called, the call is checked against the tool as
+// the SDK checks its own (checkProviderCall).
 //
 // A call on a context from [Detach], which an extension makes after the
 // request has ended or in place of it, has no boundary after it to turn
@@ -107,10 +113,16 @@ func (s *Server) route(ctx context.Context, method string, req mcp.Request, next
 func (s *Server) callTool(next mcp.MethodHandler) ToolCallHandler {
 	call := func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error) {
 		res, err := next(ctx, "tools/call", req)
-		if !sdkRefused(err, jsonrpc.CodeInvalidParams, fmt.Sprintf("unknown tool %q", req.Params.Name)) {
+		if !sdkRefused(err, fmt.Sprintf("unknown tool %q", req.Params.Name)) {
 			return res, err
 		}
-		for _, p := range s.currentProviders() {
+		ctx = withToolLookups(ctx)
+		for i, p := range s.currentProviders() {
+			if tool, listed := s.providerTool(ctx, i, p, req.Params.Name); listed {
+				if checkErr := s.checkProviderCall(ctx, req, tool); checkErr != nil {
+					return nil, checkErr
+				}
+			}
 			if provided, ok, providedErr := p.CallTool(ctx, req); ok {
 				return provided, providedErr
 			}
@@ -156,7 +168,7 @@ func (s *Server) readResource(ctx context.Context, req *mcp.ReadResourceRequest,
 		}
 	}
 	res, err := next(ctx, "resources/read", req)
-	if !sdkRefused(err, jsonrpc.CodeInvalidParams, "Resource not found") {
+	if !sdkRefused(err, "Resource not found") {
 		return res, err
 	}
 	for _, p := range s.currentProviders() {
@@ -173,7 +185,7 @@ func (s *Server) readResource(ctx context.Context, req *mcp.ReadResourceRequest,
 // gets the SDK's "unknown prompt" error.
 func (s *Server) getPrompt(ctx context.Context, req *mcp.GetPromptRequest, next mcp.MethodHandler) (mcp.Result, error) {
 	res, err := next(ctx, "prompts/get", req)
-	if !sdkRefused(err, jsonrpc.CodeInvalidParams, fmt.Sprintf("unknown prompt %q", req.Params.Name)) {
+	if !sdkRefused(err, fmt.Sprintf("unknown prompt %q", req.Params.Name)) {
 		return res, err
 	}
 	for _, p := range s.currentProviders() {
@@ -185,13 +197,13 @@ func (s *Server) getPrompt(ctx context.Context, req *mcp.GetPromptRequest, next 
 }
 
 // sdkRefused reports whether err is the error the SDK returns for a name
-// or URI its registry does not hold. The SDK has no lookup method, so
+// or URI its registry does not hold: invalid params, with message. The SDK has no lookup method, so
 // asking it to serve the request and matching its refusal is the only way
 // to know. When an SDK upgrade changes one of these errors, no provider is
 // reached, and TestCallsGoToTheServerThenTheFirstProvider fails.
-func sdkRefused(err error, code int64, message string) bool {
+func sdkRefused(err error, message string) bool {
 	rpcErr, ok := errors.AsType[*jsonrpc.Error](err)
-	return ok && rpcErr.Code == code && rpcErr.Message == message
+	return ok && rpcErr.Code == jsonrpc.CodeInvalidParams && rpcErr.Message == message
 }
 
 // A lister merges one list method's SDK result with the providers' lists,

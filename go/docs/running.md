@@ -27,6 +27,7 @@ configure the rest:
 | `WithStateKey`, `WithStateTTL` | How request state is sealed; see [Request state](#request-state). |
 | `WithEnv` | The function the server reads environment variables with. The default is `os.Getenv`. |
 | `WithPushTimeout` | How long a notification pushed on a request's stream, such as an event stream's, may take before it fails. The default is 10 seconds. |
+| `WithOnDuplicate` | What happens when a component is added under a name or URI already taken; see [Duplicate names](#duplicate-names). |
 
 Register tools, resources, and prompts on the server after `New`. Putting
 that in one function, often called `newServer`, lets `main` serve the
@@ -120,6 +121,48 @@ func ExampleWithInstructions() {
 	fmt.Println(c.Session().InitializeResult().Instructions)
 	_ = c.Close()
 	// Output: Check availability before you book a room.
+}
+```
+
+### Duplicate names
+
+A tool, resource, resource template, prompt, or skill added under a name or
+URI that one of the same kind already has replaces the earlier one, and
+the server logs a warning, as Python FastMCP's default `on_duplicate="warn"`
+does. `WithOnDuplicate` chooses another behavior: `DuplicateReplace`
+replaces without the warning, `DuplicateIgnore` keeps the earlier
+component, and `DuplicateError` panics and keeps the earlier component.
+Lists are sorted by name or URI, so a replacement is listed where the
+component it replaced was. Adds on one server run one at a time, so of
+two concurrent adds of one name under `DuplicateError`, one panics.
+
+```go
+// greetingFrom returns a server with two tools named greet, added in
+// order, and the text its greet tool returns.
+func greetingFrom(b fastmcp.DuplicateBehavior) string {
+	s := fastmcp.New("greeter", fastmcp.WithOnDuplicate(b))
+	fastmcp.AddTool(s, "greet", func(context.Context, struct{}) (string, error) { return "hello", nil })
+	fastmcp.AddTool(s, "greet", func(context.Context, struct{}) (string, error) { return "howdy", nil })
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, s.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := client.CallToolAs[string](ctx, c, "greet", nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	_ = c.Close()
+	return text
+}
+
+func ExampleWithOnDuplicate() {
+	fmt.Println(greetingFrom(fastmcp.DuplicateReplace))
+	fmt.Println(greetingFrom(fastmcp.DuplicateIgnore))
+	// Output:
+	// howdy
+	// hello
 }
 ```
 

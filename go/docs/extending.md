@@ -1,13 +1,14 @@
 ---
 title: Extending
-description: Add protocol extensions with their own methods and lifespan, serve components from providers, and run handlers after the request has ended.
+description: Add protocol extensions with their own methods and lifespan, serve components from providers, mount other servers, and run handlers after the request has ended.
 ---
 
 Most servers need only [tools](tools.md), [resources](resources.md), and
 [prompts](prompts.md). This page is for code that extends the server
 itself: a protocol extension such as background tasks, a source of
-components that the server does not register one by one, or work that runs
-after the request that started it has ended.
+components that the server does not register one by one, another server
+mounted on this one, or work that runs after the request that started it
+has ended.
 
 ## Extensions
 
@@ -181,8 +182,142 @@ and closes it in `Stop`, which the server calls with the extensions'
 lifespan, described above. `Start` starts only the providers added before
 it runs.
 
-The server does not validate a provider tool's arguments against its input
-schema, and does not check its `Mcp-Param-*` headers; the provider does.
+Before it calls a provider's tool, the server checks the call as it
+checks a call of its own tools: the arguments must satisfy the input
+schema the provider lists for the tool, and over HTTP, each `Mcp-Param-*`
+header must match the argument its `x-mcp-header` names. Arguments the
+schema refuses are a tool error with the validator's message. A header
+that does not match is the protocol's `HeaderMismatch` error, code -32020.
+The arguments reach the provider as the client sent them, without the
+schema's defaults filled in. A call of a tool the provider does not list,
+or whose schema the server cannot read, is passed on unchecked, and for an
+unreadable schema the server logs a warning. To find the tool, the server
+lists the tools of each provider before the one that serves the call, once
+per call, as Python FastMCP's `get_tool` does; a provider that lists over
+the network makes that round trip for each call.
+
+`AddProvider` takes the same options as `Mount`, below:
+`WithNamespace` and `WithToolNames`. `fastmcp.Namespace(prefix).Provider`
+wraps a provider in a namespace without adding it:
+
+```go
+func ExampleProviderOption() {
+	gateway := fastmcp.New("gateway")
+	gateway.AddProvider(shoutProvider{}, fastmcp.WithNamespace("loud"))
+
+	printTools(gateway)
+	// Output: loud_shout
+}
+```
+
+## Mounting servers
+
+`Mount` serves another server's tools, resources, templates, prompts, and
+skills through this one, as Python FastMCP's `mount` does. The mount is
+live: a component added to the mounted server later is served at once,
+and clients listening for list changes on the parent hear of it.
+`WithNamespace` keeps the mounted server's names apart from the parent's:
+in the namespace `weather`, the tool `forecast` is `weather_forecast` and
+the resource `data://cities` is `data://weather/cities`.
+
+```go
+// newWeather returns a server with one tool, forecast, and one resource,
+// data://cities.
+func newWeather() *fastmcp.Server {
+	weather := fastmcp.New("weather")
+	fastmcp.AddTool(weather, "forecast", func(_ context.Context, a cityArg) (string, error) {
+		return "Sunny in " + a.City, nil
+	})
+	fastmcp.AddResource(weather, "data://cities", func(context.Context) (string, error) {
+		return "London, Paris", nil
+	})
+	return weather
+}
+
+func ExampleServer_Mount() {
+	gateway := fastmcp.New("gateway")
+	gateway.Mount(newWeather(), fastmcp.WithNamespace("weather"))
+
+	ctx := context.Background()
+	c, err := client.Connect(ctx, gateway.InMemory())
+	if err != nil {
+		log.Fatal(err)
+	}
+	forecast, err := client.CallToolAs[string](ctx, c, "weather_forecast", cityArg{City: "London"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(forecast)
+	cities, err := c.ReadResource(ctx, "data://weather/cities")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(cities.Contents[0].Text)
+	_ = c.Close()
+	// Output:
+	// Sunny in London
+	// London, Paris
+}
+```
+
+A namespace prefixes tool and prompt names with the namespace and `_`, and
+puts it first in the path of a resource or template URI. A URI without
+`://`, such as `urn:example:config`, keeps its name. Resource links in a
+mounted tool's result or prompt's messages are rewritten into the
+namespace, so a client can read what they point at. Skills are served
+under the namespace too: the mounted server's `skill://deploy/SKILL.md` is
+`skill://weather/deploy/SKILL.md` on the parent.
+
+Without a namespace, the mounted server's components keep their names, and
+the parent's own components, and those of providers added before the
+mount, win a name both serve. `WithToolNames` renames tools before the
+namespace applies, and a renamed tool is no longer served under its old
+name:
+
+```go
+func ExampleWithToolNames() {
+	gateway := fastmcp.New("gateway")
+	gateway.Mount(newWeather(),
+		fastmcp.WithToolNames(map[string]string{"forecast": "outlook"}),
+		fastmcp.WithNamespace("weather"))
+
+	printTools(gateway)
+	// Output: weather_outlook
+}
+```
+
+A request for a mounted component runs the parent's middleware, then the
+mounted server's middleware and tool call interceptors, then its handler.
+The handler sees the client's request: its HTTP headers, its access
+token, and its capabilities, so it can log to the client, report
+progress, and ask for input with [elicitation](elicitation.md). A
+`Timeout` on a mounted tool times the call out as it does on the mounted
+server, with the same message and an error that matches `ErrToolTimeout`
+in the parent's middleware. In-process calls such as `fastmcp.ReadResource`
+from a mounted handler run through the mounted server's middleware and
+routing, as a client request to it would, and return `ErrShutdown` only
+once every server that started the mounted server has shut down. The
+parent turns errors into what the client sees once, after its own
+middleware. When the mounted server masks error details with
+`WithMaskErrorDetails`, the errors the parent sends for it are masked
+too, whether or not the parent masks its own.
+
+Skills come through the mounted server's middleware too: the parent asks
+the mounted server's `skills/list`, so a middleware that refuses it, or
+removes entries from it, hides those skills from the parent's
+`skills/list`, `skills/get`, and `resources/directory/read`. A masked
+error names the tool or URI the client called, such as
+`weather_forecast`, not the mounted server's own name for it.
+
+`Start` and `Shutdown` on the parent start and stop the mounted server's
+extensions and providers. A server mounted on several parents, or also
+started on its own with `Start` or `Run`, starts with the first of them to
+start and stops with the last to stop. When the
+mounted server serves skills, `Mount` registers the skills extension on
+the parent, so it panics when the parent is already serving without that
+extension, as `AddSkill` does. `Mount` panics when the mounted server is
+the parent, or already serves the parent's components through its own
+mounts, because a request would loop.
 
 ## Changing what the server serves
 

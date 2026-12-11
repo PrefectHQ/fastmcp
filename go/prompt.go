@@ -19,7 +19,8 @@ import (
 // it as JSON, so "3" is the number 3.
 //
 // A prompt registered under a name that is already registered replaces the
-// earlier one, and the server logs a warning.
+// earlier one, and the server logs a warning, unless [WithOnDuplicate] says
+// otherwise.
 //
 // Out decides the messages the client gets. A string is one user message.
 // A []*mcp.PromptMessage is sent as the messages. An [*mcp.GetPromptResult]
@@ -48,6 +49,13 @@ func AddPrompt[Args, Out any](s *Server, name string,
 	valid := make([]string, len(fields))
 	for i, f := range fields {
 		valid[i] = f.Name
+	}
+	// Held until the component is registered, so that two adds of one key
+	// cannot both pass admit.
+	s.adding.Lock()
+	defer s.adding.Unlock()
+	if !s.admit("prompt", name) {
+		return
 	}
 	s.addCompleters("prompt", name, cfg.completers, valid)
 	s.register("prompt", name)

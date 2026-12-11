@@ -1,12 +1,17 @@
 package fastmcp
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/prefectlabs/fastmcp-go/skills"
 )
@@ -27,6 +32,15 @@ type SkillsDirectoryProvider struct {
 	*SkillCatalogProvider
 	roots    []string
 	onDemand bool
+	// scan reads the roots; it is skills.ScanLogged outside tests.
+	scan func(logger *slog.Logger, roots ...string) (map[string]*skills.Skill, error)
+
+	// reloading is held from a reload's scan to its store, so that a reload
+	// that started earlier cannot store its older skills over a later one's.
+	reloading sync.Mutex
+	// requested shares one reload among the requests that need the skills
+	// at once, with SkillsReloadOnRequest.
+	requested singleflight.Group
 
 	mu      sync.Mutex
 	current map[string]*skills.Skill
@@ -48,7 +62,7 @@ func SkillsReloadOnRequest() SkillsDirectoryOption {
 // wins. A root that does not exist holds no skills. It fails when a folder
 // is not a valid skill; [skills.Scan] describes the error.
 func NewSkillsDirectoryProvider(roots []string, opts ...SkillsDirectoryOption) (*SkillsDirectoryProvider, error) {
-	p := &SkillsDirectoryProvider{}
+	p := &SkillsDirectoryProvider{scan: skills.ScanLogged}
 	p.SkillCatalogProvider = NewSkillCatalogProvider(p.load)
 	for _, root := range roots {
 		expanded, err := expandHome(root)
@@ -69,21 +83,42 @@ func NewSkillsDirectoryProvider(roots []string, opts ...SkillsDirectoryOption) (
 }
 
 // Reload reads the folders again. When a folder is invalid it returns the
-// error and keeps the skills read before.
+// error and keeps the skills read before. Reloads run one at a time, so
+// the skills served are those of the reload that started last. When the skills changed, the
+// server the provider was added to tells clients listening for resource
+// list changes, as [Server.NotifyResourcesChanged] does.
 func (p *SkillsDirectoryProvider) Reload() error {
-	found, err := skills.ScanLogged(p.logger(), p.roots...)
+	p.reloading.Lock()
+	defer p.reloading.Unlock()
+	found, err := p.scan(p.logger(), p.roots...)
 	if err != nil {
 		return err
 	}
 	p.mu.Lock()
+	changed := !sameCatalog(p.current, found)
 	p.current = found
 	p.mu.Unlock()
+	// Clients that listen for resource list changes re-read the skills;
+	// without this, an edit on disk would reach only clients that list
+	// again on their own.
+	if b := p.bound.Load(); changed && b != nil {
+		b.server.NotifyResourcesChanged()
+	}
 	return nil
+}
+
+// sameCatalog reports whether two catalogs serve the same skills with the
+// same files, by their manifests, which hold each file's digest.
+func sameCatalog(a, b map[string]*skills.Skill) bool {
+	return maps.EqualFunc(a, b, func(x, y *skills.Skill) bool { return bytes.Equal(x.Manifest(), y.Manifest()) })
 }
 
 func (p *SkillsDirectoryProvider) load(context.Context) (map[string]*skills.Skill, error) {
 	if p.onDemand {
-		if err := p.Reload(); err != nil {
+		// Requests that arrive while a reload runs share it, so a burst of
+		// reads scans the folders once, not once each.
+		_, err, _ := p.requested.Do("reload", func() (any, error) { return nil, p.Reload() })
+		if err != nil {
 			p.logger().Error("keeping the last valid skills", "error", err)
 		}
 	}

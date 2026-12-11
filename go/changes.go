@@ -39,7 +39,7 @@ var changeKinds = map[string]changeSet{
 type changeBus struct {
 	mu        sync.Mutex
 	subs      map[*changeSubscription]struct{}
-	listeners []func(changeSet)
+	listeners []func(set changeSet, hops int)
 }
 
 func newChangeBus() *changeBus {
@@ -47,7 +47,11 @@ func newChangeBus() *changeBus {
 }
 
 // publish records that the lists in set changed.
-func (b *changeBus) publish(set changeSet) {
+func (b *changeBus) publish(set changeSet) { b.publishAt(set, 0) }
+
+// publishAt records that the lists in set changed, after the change has
+// been forwarded hops times from the server it happened on.
+func (b *changeBus) publishAt(set changeSet, hops int) {
 	b.mu.Lock()
 	for sub := range b.subs {
 		sub.pending.Or(uint32(set))
@@ -59,7 +63,7 @@ func (b *changeBus) publish(set changeSet) {
 	listeners := slices.Clone(b.listeners)
 	b.mu.Unlock()
 	for _, l := range listeners {
-		l(set)
+		l(set, hops)
 	}
 }
 
@@ -68,6 +72,12 @@ func (b *changeBus) publish(set changeSet) {
 // a subscriber, a listener needs no goroutine or close, so it suits work
 // that is cheap and must not outlive the server.
 func (b *changeBus) listen(l func(changeSet)) {
+	b.relay(func(set changeSet, _ int) { l(set) })
+}
+
+// relay registers l as listen does, and also passes it the number of
+// times the change has been forwarded, for a listener that forwards it.
+func (b *changeBus) relay(l func(set changeSet, hops int)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.listeners = append(b.listeners, l)

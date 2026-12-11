@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -163,5 +165,132 @@ func TestTemplateReplacedThroughMCPIsListedAsTheSDKHasIt(t *testing.T) {
 
 	if len(list.ResourceTemplates) != 1 || list.ResourceTemplates[0].URITemplate != "git://{git%2Dref}" {
 		t.Fatalf("templates %+v", list.ResourceTemplates[0])
+	}
+}
+
+// registerTwice registers a tool, a resource, a template, and a prompt
+// twice each, first answering "first" and then "second", on a server with
+// the given duplicate behavior.
+func registerTwice(s *fastmcp.Server) {
+	for _, text := range []string{"first", "second"} {
+		fastmcp.AddTool(s, "greet", says[struct{}](text))
+		fastmcp.AddResource(s, "config://greeting", returns(text, nil))
+		fastmcp.AddResourceTemplate(s, "note://{id}", says[noteParams](text))
+		fastmcp.AddPrompt(s, "review", says[struct{}](text))
+	}
+}
+
+// servedTexts returns what the tool, the resource, the template, and the
+// prompt that registerTwice registered answer.
+func servedTexts(t *testing.T, s *fastmcp.Server) []string {
+	t.Helper()
+	tool := resultJSON(t, callTool(t, connect(t, s), "greet", nil))
+	res, err := getPrompt(t, s, "review", nil)
+	return []string{
+		tool,
+		readContents(t, s, "config://greeting").Text,
+		readContents(t, s, "note://7").Text,
+		promptText(t, res, err),
+	}
+}
+
+func TestOnDuplicateChoosesWhichComponentServesAndWhetherToWarn(t *testing.T) {
+	t.Parallel()
+	first := []string{`{"content":[{"type":"text","text":"first"}]}`, "first", "first", "user: first"}
+	second := []string{`{"content":[{"type":"text","text":"second"}]}`, "second", "second", "user: second"}
+	warned := []string{"tool greet", "resource config://greeting", "resource template note://{id}", "prompt review"}
+	cases := map[string]struct {
+		opts     []fastmcp.ServerOption
+		served   []string
+		warnings []string
+	}{
+		"warn by default": {nil, second, warned},
+		"warn":            {[]fastmcp.ServerOption{fastmcp.WithOnDuplicate(fastmcp.DuplicateWarn)}, second, warned},
+		"replace":         {[]fastmcp.ServerOption{fastmcp.WithOnDuplicate(fastmcp.DuplicateReplace)}, second, nil},
+		"ignore":          {[]fastmcp.ServerOption{fastmcp.WithOnDuplicate(fastmcp.DuplicateIgnore)}, first, nil},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			logs := newLogRecorder()
+			s := fastmcp.New("dup", append(c.opts, logs.logger())...)
+			registerTwice(s)
+
+			got := servedTexts(t, s)
+
+			if !slices.Equal(got, c.served) {
+				t.Fatalf("served %q, want %q", got, c.served)
+			}
+			if w := logs.replaced(); !slices.Equal(w, c.warnings) {
+				t.Fatalf("warnings %q, want %q", w, c.warnings)
+			}
+		})
+	}
+}
+
+func TestOnDuplicateErrorPanicsAndKeepsTheFirst(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(*fastmcp.Server){
+		"tool":     func(s *fastmcp.Server) { fastmcp.AddTool(s, "greet", says[struct{}]("second")) },
+		"resource": func(s *fastmcp.Server) { fastmcp.AddResource(s, "config://greeting", returns("second", nil)) },
+		"template": func(s *fastmcp.Server) { fastmcp.AddResourceTemplate(s, "note://{id}", says[noteParams]("second")) },
+		"prompt":   func(s *fastmcp.Server) { fastmcp.AddPrompt(s, "review", says[struct{}]("second")) },
+	}
+	for name, again := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("dup", fastmcp.WithOnDuplicate(fastmcp.DuplicateError))
+			fastmcp.AddTool(s, "greet", says[struct{}]("first"))
+			fastmcp.AddResource(s, "config://greeting", returns("first", nil))
+			fastmcp.AddResourceTemplate(s, "note://{id}", says[noteParams]("first"))
+			fastmcp.AddPrompt(s, "review", says[struct{}]("first"))
+
+			msg := panicMessage(func() { again(s) })
+
+			if !strings.Contains(msg, "already registered") {
+				t.Fatalf("panic %q", msg)
+			}
+			if got := servedTexts(t, s); got[1] != "first" || got[3] != "user: first" {
+				t.Fatalf("served %q", got)
+			}
+		})
+	}
+}
+
+func TestOnDuplicateIgnoreKeepsTheFirstCompleter(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("dup", fastmcp.WithOnDuplicate(fastmcp.DuplicateIgnore))
+	complete := func(values ...string) fastmcp.CompleteFunc {
+		return func(context.Context, string, map[string]string) ([]string, error) { return values, nil }
+	}
+	fastmcp.AddPrompt(s, "review", says[reviewArgs]("first"), fastmcp.Complete("topic", complete("terse")))
+	fastmcp.AddPrompt(s, "review", says[reviewArgs]("second"), fastmcp.Complete("topic", complete("verbose")))
+
+	res, err := connect(t, s).Complete(t.Context(), &mcp.CompleteParams{
+		Ref:      &mcp.CompleteReference{Type: "ref/prompt", Name: "review"},
+		Argument: mcp.CompleteParamsArgument{Name: "topic", Value: ""},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Equal(res.Completion.Values, []string{"terse"}) {
+		t.Fatalf("values %q", res.Completion.Values)
+	}
+}
+
+func TestDuplicateErrorRefusesOneOfTwoConcurrentAdds(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("strict", fastmcp.WithOnDuplicate(fastmcp.DuplicateError))
+	add := func() { fastmcp.AddTool(s, "t", func(context.Context, struct{}) (string, error) { return "", nil }) }
+	panics := make(chan string, 2)
+	var wg sync.WaitGroup
+	wg.Go(func() { panics <- panicMessage(add) })
+	wg.Go(func() { panics <- panicMessage(add) })
+
+	wg.Wait()
+
+	if first, second := <-panics, <-panics; (first == "") == (second == "") {
+		t.Fatalf("panics %q and %q", first, second)
 	}
 }
