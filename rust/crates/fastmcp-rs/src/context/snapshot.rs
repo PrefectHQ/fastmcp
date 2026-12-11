@@ -78,6 +78,10 @@ impl Context {
     }
 
     #[cfg(not(feature = "http-server"))]
+    #[expect(
+        clippy::unused_self,
+        reason = "the http-server build reads the headers from self"
+    )]
     fn header_pairs(&self) -> Option<Vec<(String, String)>> {
         None
     }

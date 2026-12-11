@@ -376,6 +376,10 @@ fn stop_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
 
 /// A future that resolves when the process receives Ctrl-C.
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the Unix version returns the error from installing its signal handlers"
+)]
 fn stop_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
     Ok(async {
         drop(tokio::signal::ctrl_c().await);
