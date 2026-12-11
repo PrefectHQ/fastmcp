@@ -2,28 +2,35 @@
 //! transports and their coverage are exercised end to end.
 //!
 //! It serves the transport `FASTMCP_TRANSPORT` selects and logs to standard
-//! error.  It always exits normally, because the coverage profile of a
-//! process is written only when it exits: over stdio it returns when the
-//! client closes standard input, and over HTTP, where standard input
-//! carries nothing, it returns when the test closes standard input.
+//! error.  The process must exit normally to write its coverage profile.
+//! Over stdio it exits when the client closes standard input.  Over HTTP
+//! it exits when the test closes standard input or a signal stops the server.
+
+use std::{io, thread};
 
 use fastmcp::{
     Error,
     transport::{Settings, Transport},
 };
 use fastmcp_rs_testserver::server;
-use tokio::io::AsyncReadExt;
+use tokio::sync::oneshot;
 
 /// Reads standard input until the test closes it.
 async fn stdin_closed() {
-    let mut sink = Vec::new();
-    drop(tokio::io::stdin().read_to_end(&mut sink).await);
+    let (sender, receiver) = oneshot::channel();
+    // The read can block while a signal stops the server. A detached thread
+    // lets the Tokio runtime shut down while the parent still holds stdin open.
+    drop(thread::spawn(move || {
+        drop(io::copy(&mut io::stdin().lock(), &mut io::sink()));
+        let _ = sender.send(());
+    }));
+    let _ = receiver.await;
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
     tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
+        .with_writer(io::stderr)
         .with_ansi(false)
         .init();
     let mcp = server()?;

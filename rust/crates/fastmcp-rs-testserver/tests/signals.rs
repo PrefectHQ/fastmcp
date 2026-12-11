@@ -7,16 +7,20 @@
 
 #![cfg(unix)]
 #![expect(
+    clippy::expect_used,
     clippy::unwrap_used,
     reason = "test helpers fail the test the same way the tests do"
 )]
 
-use std::process::Stdio;
+use std::{process::Stdio, time::Duration};
 
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::{ChildStderr, Command},
+    time::timeout,
 };
+
+const PROCESS_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn testserver() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_fastmcp-rs-testserver"));
@@ -39,35 +43,48 @@ async fn listening(stderr: ChildStderr) {
         .next_line()
         .await
         .unwrap()
-        .unwrap()
+        .expect("server closed stderr before reporting readiness")
         .contains("listening on ")
     {}
     tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
 }
 
-/// Starts the server, sends it `signal` once it listens, and returns
-/// whether the signal was sent and whether the server then exited with
-/// success.
-async fn stopped_by(signal: &str) -> (bool, bool) {
+/// Asserts that the server exits successfully after receiving `signal`.
+///
+/// `Child::wait` closes any stdin handle it owns. Hold that handle open
+/// until the server exits so stdin EOF cannot stop the server first.
+async fn assert_stops_by(signal: &str) {
     let mut child = testserver().spawn().unwrap();
-    listening(child.stderr.take().unwrap()).await;
+    timeout(PROCESS_TIMEOUT, listening(child.stderr.take().unwrap()))
+        .await
+        .expect("server did not start listening");
     let pid = child.id().unwrap().to_string();
-
-    let sent = Command::new("kill")
-        .args(["-s", signal, &pid])
-        .status()
-        .await;
-    let exited = child.wait().await;
-
-    (sent.unwrap().success(), exited.unwrap().success())
+    let stdin = child.stdin.take().unwrap();
+    let exited = timeout(PROCESS_TIMEOUT, async {
+        let sent = Command::new("kill")
+            .args(["-s", signal, &pid])
+            .kill_on_drop(true)
+            .status()
+            .await
+            .unwrap();
+        assert!(sent.success(), "could not send SIG{signal}: {sent}");
+        child.wait().await.unwrap()
+    })
+    .await
+    .expect("server did not exit after sending the signal");
+    drop(stdin);
+    assert!(
+        exited.success(),
+        "server exited after SIG{signal}: {exited}"
+    );
 }
 
 #[tokio::test]
 async fn sigterm_stops_the_server_cleanly() {
-    assert_eq!(stopped_by("TERM").await, (true, true));
+    assert_stops_by("TERM").await;
 }
 
 #[tokio::test]
 async fn sigint_stops_the_server_cleanly() {
-    assert_eq!(stopped_by("INT").await, (true, true));
+    assert_stops_by("INT").await;
 }
