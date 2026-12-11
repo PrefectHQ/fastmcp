@@ -388,20 +388,10 @@ impl FastMCP {
                 path: route.path.clone(),
                 reason,
             };
-            if !route.path.starts_with('/') {
-                return Err(refuse("the path does not start with /"));
+            if let Some(reason) = crate::transport::route_path_problem(&route.path) {
+                return Err(refuse(reason));
             }
-            if route.path.split('/').any(|s| s.starts_with([':', '*'])) {
-                return Err(refuse(
-                    "a path segment starts with : or *, which the router reads as a capture",
-                ));
-            }
-            if route.path.contains(['{', '}']) {
-                return Err(refuse(
-                    "the path has { or }, which the router reads as a capture",
-                ));
-            }
-            if !seen.insert(route.path.as_str()) {
+            if !seen.insert(crate::transport::route_key(&route.path)) {
                 return Err(refuse("two routes have this path"));
             }
         }

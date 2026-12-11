@@ -16,7 +16,9 @@ the API as `fastmcp::protocol`.
   library is `fastmcp`, so code writes `use fastmcp::...`.  It re-exports
   the macros.  Each component kind has a module (`tools/`, `resources/`,
   `prompts/`, `skills/`, `elicitation/`), next to `server/`, `context/`,
-  `extension/`, `client/`, and `transport/`.  A component module keeps its
+  `extension/`, `client/`, and `transport/`.  `transport/` holds the stdio
+  and HTTP serving, the Host and Origin guard, custom routes, and
+  `transport/card/`, the Server Card types and their endpoint.  A component module keeps its
   registry in `registry.rs` and the operations that answer its requests in
   `serve.rs`; `server/handler.rs` hands each request to them through
   `server/dispatch.rs` in one line.  Its `tests/` directory holds one file

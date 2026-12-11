@@ -352,9 +352,15 @@ client sends after its first request other than `server/discover`:
 `notifications/progress`, `notifications/roots/list_changed`, and any
 custom notification. rmcp drops a notification that arrives before then.
 
-Over Streamable HTTP, they never run for a notification. fastmcp-rs serves
-HTTP statelessly, and in that mode rmcp answers a notification with
-`202 Accepted` and does not pass it on to the server. The message has no `Context`, because a notification
+Over Streamable HTTP, they run for every POST whose body is a JSON-RPC
+notification, an object with a `method` and no `id`, as Python FastMCP
+runs them. rmcp answers a notification with `202 Accepted` and does not pass
+it on to the server in stateless mode, so the HTTP service reads the body,
+runs the hooks, and then hands the same bytes to rmcp, which still answers
+202. The hooks run after the Host, Origin, and bearer token checks, so a
+refused request runs none, and the body must fit `max_request_body_bytes`.
+A body that is not JSON, a request, or anything else is left to rmcp.
+The message has no `Context`, because a notification
 is not a request. An error or a panic in a notification hook is logged,
 and the notification is dropped, since there is no one to answer.
 

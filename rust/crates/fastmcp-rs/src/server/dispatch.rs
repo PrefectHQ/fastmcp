@@ -88,6 +88,7 @@ impl Handler {
         context: RequestContext<RoleServer>,
     ) -> Result<O::Output, ErrorData> {
         let cursor = operation.cursor();
+        let aborted = self.frozen().abort.clone();
         let ctx = Context::new(context, self.frozen(), operation.incoming());
         let ctx = ctx.map_err(|error| ProtocolError::internal(error.to_string()))?;
         let answer = async {
@@ -95,7 +96,17 @@ impl Handler {
             let chain = crate::middleware::run(ctx.server(), operation, ctx.clone());
             O::settle(chain.instrument(span).await, ctx.mask_error_details())
         };
-        let output = AssertUnwindSafe(answer).catch_unwind().await;
+        // A handler sees a cancelled request through its context and may
+        // finish, but a handler that ignores it would run on after the HTTP
+        // server gave up on its connection, so the answer is dropped when
+        // the server aborts.
+        let answer = async {
+            tokio::select! {
+                output = AssertUnwindSafe(answer).catch_unwind() => output,
+                () = aborted.cancelled() => Ok(Err(aborted_error())),
+            }
+        };
+        let output = answer.await;
         let output = output.unwrap_or_else(|_| Err(panicked()))?;
         let output = O::page(output, cursor.as_deref(), &ctx.server().read().options)?;
         Ok(output.identify(&self.frozen().server.info().server_info))
@@ -118,6 +129,11 @@ impl Handler {
         let result = self.dispatch(request, context).await?;
         Ok(serde_json::from_value(result.0).map_err(|e| invalid_result(&e))?)
     }
+}
+
+/// The error of a request whose server aborted before its answer was ready.
+fn aborted_error() -> ProtocolError {
+    ProtocolError::internal("the server stopped before the request finished")
 }
 
 /// The error a request gets when the code answering it panics.

@@ -1,5 +1,7 @@
 //! Settings read from code and the environment.
 
+use std::time::Duration;
+
 /// The bind host when neither code nor the environment sets one.
 const DEFAULT_HOST: &str = "127.0.0.1";
 
@@ -10,8 +12,16 @@ const DEFAULT_PORT: u16 = 8000;
 /// environment sets one.
 const DEFAULT_PATH: &str = "/mcp";
 
+/// The largest request body the MCP endpoint reads when nothing sets a
+/// limit: 4 MiB, rmcp's own default.
+const DEFAULT_MAX_REQUEST_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+/// How long a shutdown waits for requests in flight when nothing sets a
+/// time.
+const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// A setting that could not be read.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{variable} is {value:?}, but {expected}")]
 pub struct SettingsError {
     variable: &'static str,
@@ -71,6 +81,8 @@ pub struct HttpConfig {
     pub(crate) allowed_hosts: Option<Vec<String>>,
     pub(crate) allowed_origins: Option<Vec<String>>,
     pub(crate) host_origin_protection: Option<Protection>,
+    pub(crate) max_request_body_bytes: usize,
+    pub(crate) shutdown_timeout: Duration,
 }
 
 impl Default for HttpConfig {
@@ -82,6 +94,8 @@ impl Default for HttpConfig {
             allowed_hosts: None,
             allowed_origins: None,
             host_origin_protection: None,
+            max_request_body_bytes: DEFAULT_MAX_REQUEST_BODY_BYTES,
+            shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
         }
     }
 }
@@ -133,6 +147,29 @@ impl HttpConfig {
         self
     }
 
+    /// The most bytes of request body that the server reads, 4 MiB by
+    /// default.  The MCP endpoint answers a larger body with 413 Payload Too
+    /// Large, without reading the rest.  Custom routes get the same limit
+    /// for handlers that read the body with an axum extractor such as
+    /// `Bytes` or `Json`, and the extractor rejects a larger body.
+    #[must_use]
+    pub fn max_request_body_bytes(mut self, bytes: usize) -> Self {
+        self.max_request_body_bytes = bytes;
+        self
+    }
+
+    /// How long [`serve_http`](crate::FastMCP::serve_http) waits, after its
+    /// shutdown future resolves, for requests in flight to finish, 30
+    /// seconds by default.  When the time runs out it logs a warning, cuts the
+    /// open connections, which drops the handlers still running, stops the
+    /// server's extensions, and returns `Ok(())` with those requests
+    /// unanswered.
+    #[must_use]
+    pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
+        self.shutdown_timeout = timeout;
+        self
+    }
+
     /// Turns the Host and Origin checks on or off, whatever the bind address
     /// and allowlists are.
     #[must_use]
@@ -158,7 +195,10 @@ impl HttpConfig {
 /// | `FASTMCP_HTTP_ALLOWED_ORIGINS` | JSON array of browser origins to allow besides the server's own | none |
 /// | `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` | `true`, `false`, or `auto` | `auto`: the checks that the connection and the lists call for |
 ///
-/// An empty variable counts as unset.
+/// An empty variable counts as unset.  `FASTMCP_MASK_ERROR_DETAILS` is not
+/// here, because a server reads it when it is made, and refuses to serve
+/// when it cannot read it; see
+/// [`FastMCP::mask_error_details`](crate::FastMCP::mask_error_details).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Settings {
@@ -208,6 +248,31 @@ impl Settings {
         let protection = var("FASTMCP_HTTP_HOST_ORIGIN_PROTECTION");
         http.host_origin_protection = protection.map(protection_mode).transpose()?;
         Ok(Self { transport, http })
+    }
+}
+
+/// Whether `FASTMCP_MASK_ERROR_DETAILS` turns error masking on.  It reads a
+/// boolean the way Python's settings do: `1`, `true`, `t`, `yes`, `y`, and
+/// `on` are true, `0`, `false`, `f`, `no`, `n`, and `off` are false, in any
+/// case, and an empty variable counts as unset.
+///
+/// # Errors
+///
+/// Returns a [`SettingsError`] when the value is none of those.
+pub(crate) fn mask_error_details_setting(
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<bool, SettingsError> {
+    let Some(value) = lookup("FASTMCP_MASK_ERROR_DETAILS").filter(|v| !v.is_empty()) else {
+        return Ok(false);
+    };
+    match value.to_ascii_lowercase().as_str() {
+        "1" | "true" | "t" | "yes" | "y" | "on" => Ok(true),
+        "0" | "false" | "f" | "no" | "n" | "off" => Ok(false),
+        _ => Err(SettingsError {
+            variable: "FASTMCP_MASK_ERROR_DETAILS",
+            value,
+            expected: "it must be true or false",
+        }),
     }
 }
 
@@ -275,7 +340,7 @@ fn protection_mode(value: String) -> Result<Protection, SettingsError> {
 mod tests {
     use rstest::rstest;
 
-    use super::{HttpConfig, Protection, Settings, Transport};
+    use super::{HttpConfig, Protection, Settings, Transport, mask_error_details_setting};
 
     fn settings(vars: &[(&str, &str)]) -> Result<Settings, String> {
         Settings::from_lookup(|name| {
@@ -367,5 +432,46 @@ mod tests {
     )]
     fn malformed_variables_are_errors(#[case] var: (&str, &str), #[case] expected: &str) {
         assert_eq!(settings(&[var]), Err(expected.to_owned()));
+    }
+
+    fn masked(value: Option<&str>) -> Result<bool, String> {
+        mask_error_details_setting(|name| {
+            assert_eq!(name, "FASTMCP_MASK_ERROR_DETAILS");
+            value.map(str::to_owned)
+        })
+        .map_err(|error| error.to_string())
+    }
+
+    #[rstest]
+    #[case::unset(None, false)]
+    #[case::empty(Some(""), false)]
+    #[case::true_word(Some("true"), true)]
+    #[case::shouting(Some("TRUE"), true)]
+    #[case::one(Some("1"), true)]
+    #[case::yes(Some("yes"), true)]
+    #[case::on(Some("on"), true)]
+    #[case::t(Some("t"), true)]
+    #[case::y(Some("y"), true)]
+    #[case::false_word(Some("false"), false)]
+    #[case::zero(Some("0"), false)]
+    #[case::no(Some("no"), false)]
+    #[case::off(Some("off"), false)]
+    #[case::f(Some("f"), false)]
+    #[case::n(Some("n"), false)]
+    fn the_mask_variable_reads_a_boolean_as_python_does(
+        #[case] value: Option<&str>,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(masked(value), Ok(expected));
+    }
+
+    #[test]
+    fn a_mask_value_that_is_not_a_boolean_is_an_error() {
+        assert_eq!(
+            masked(Some("maybe")),
+            Err(
+                r#"FASTMCP_MASK_ERROR_DETAILS is "maybe", but it must be true or false"#.to_owned()
+            )
+        );
     }
 }

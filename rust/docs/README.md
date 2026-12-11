@@ -18,6 +18,7 @@ Servers:
 - [Apps](apps.md)
 - [Middleware](middleware.md)
 - [Running](running.md)
+- [Server Cards](server-cards.md)
 
 Clients and testing:
 

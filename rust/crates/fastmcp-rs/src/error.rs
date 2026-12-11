@@ -70,6 +70,22 @@ pub enum Error {
         /// What is wrong with it.
         reason: &'static str,
     },
+    /// A route added with [`FastMCP::route`](crate::FastMCP::route) cannot
+    /// be served: its path is not usable, or another route or the MCP
+    /// endpoint has it.
+    #[cfg(feature = "http-server")]
+    #[error("route {path}: {reason}")]
+    InvalidRoute {
+        /// The route's path.
+        path: String,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
+    /// The Server Card that [`FastMCP::server_card`](crate::FastMCP::server_card)
+    /// configured breaks a constraint of the card schema.
+    #[cfg(feature = "http-server")]
+    #[error(transparent)]
+    InvalidServerCard(#[from] crate::transport::card::ServerCardError),
     /// The connection to a client failed.
     #[error("the connection failed: {0}")]
     Serve(String),
