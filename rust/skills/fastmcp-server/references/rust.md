@@ -383,6 +383,18 @@ axum or hyper server. On a loopback bind the server checks `Host` and
 `Origin` against DNS rebinding as Python FastMCP does. Read
 `docs/running.md`.
 
+Change a server that is serving through `mcp.handle()`: `add_tool`,
+`add_resource`, and `add_prompt` return `Result`, and `remove_tool(name)`,
+`remove_resource(uri)`, and `remove_prompt(name)` return whether they
+removed one. `remove_resource` never removes a skill's files. Each change
+sends `notifications/*/list_changed` to clients that opened a
+`subscriptions/listen` stream (clients that set `on_tool_list_changed` and
+the like). When something the registry cannot see changes, call
+`notify_tools_changed`, `notify_prompts_changed`,
+`notify_resources_changed`, or `notify_resource_updated(uri)`; the last
+reaches clients that called `Client::subscribe(uri)`. A skill that changes
+on disk sends nothing unless you call `notify_resources_changed`.
+
 ## Authentication
 
 Over HTTP, `FastMCP::auth(provider)` requires a bearer token on every

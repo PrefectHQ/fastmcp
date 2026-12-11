@@ -102,8 +102,76 @@ async fn main() {
 `add_tool`, `add_resource`, and `add_prompt` run the checks that serving
 runs: a tool with invalid `x-mcp-header` annotations, or a component that
 needs a `State<T>` the server was never given, is refused with an error.
-`subscribe()` returns a receiver of `Changed` values, one for each change
-to the lists.
+`remove_tool(name)`, `remove_resource(uri)`, and `remove_prompt(name)`
+remove a component and return whether there was one; a resource template is
+removed by its URI template.  `remove_resource` removes registered
+resources only: the files of a skill belong to the skill, so it returns
+`false` for their URIs and leaves the skill whole.  `subscribe()` returns a
+receiver of `Changed` values, one for each change to the lists.
+
+### Telling clients about changes
+
+A client that opened a `subscriptions/listen` stream hears about each
+change to the lists the stream asked for, with
+`notifications/tools/list_changed`, `notifications/prompts/list_changed`,
+or `notifications/resources/list_changed`.  Every `add_*` and `remove_*`
+call sends one, and so does each change that comes through the same
+registry, such as a skill added while the server serves.  A server always
+advertises `listChanged` for tools, resources, and prompts, and
+`subscribe` for resources, because it can always send them.
+
+Python FastMCP never announces an add or a remove by itself, and
+its docs tell the caller to notify; fastmcp-rs announces each one, because
+the change bus predates the notify methods.  Calling a notify method after
+an add is harmless but unnecessary.
+
+Some changes the registry cannot see: a list that depends on something
+outside it, or a resource whose contents change.  Tell clients about those
+with the notify methods:
+
+```rust
+use fastmcp::{
+    FastMCP,
+    client::Client,
+    resources::{Params, Resource},
+};
+use tokio::sync::mpsc;
+
+#[tokio::main]
+async fn main() {
+    let today = Resource::new("notes://today", |_: fastmcp::Context, _: Params| async {
+        "buy milk"
+    })
+    .unwrap();
+    let mcp = FastMCP::new("notes").resource(today);
+    let (updates, mut heard) = mpsc::unbounded_channel();
+    let client = Client::builder()
+        .on_resource_updated(move |update| drop(updates.send(update.uri)))
+        .connect(&mcp)
+        .await
+        .unwrap();
+    client.subscribe("notes://today").await.unwrap();
+
+    mcp.handle().notify_resource_updated("notes://today");
+
+    assert_eq!(heard.recv().await.as_deref(), Some("notes://today"));
+    client.close().await.unwrap();
+}
+```
+
+`notify_tools_changed`, `notify_prompts_changed`, and
+`notify_resources_changed` announce a list change; `notify_resource_updated(uri)`
+announces that the contents at `uri` changed, to the streams that listed
+`uri` in `resourceSubscriptions`.  `Client::subscribe` opens such a stream.
+`resources/subscribe` and `resources/unsubscribe` do not exist in
+2026-07-28, so a server answers them with method not found.  When
+`serve_http` or `run_http` shuts down, each stream ends with the successful
+result that the specification asks for.  An embedded `HttpService` ends them
+when the application calls its `shutdown()`; see
+[Inside your own axum application](#inside-your-own-axum-application).
+A client that falls behind the server's change bus
+hears one notification for every list, or for every URI it watches, since
+it cannot tell which it missed.
 
 The builder methods change the same registry.  Before the server first
 serves, they check nothing, so a tool can be registered before the state
@@ -526,6 +594,36 @@ async fn main() {
     let client = Client::connect(url.as_str()).await.unwrap();
     assert_eq!(client.server_info().unwrap().name, "bookings");
     client.close().await.unwrap();
+
+    stop.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+}
+```
+
+A client's `subscriptions/listen` stream is a response that never finishes,
+so a graceful shutdown of your server waits for it.  Call
+`HttpService::shutdown()` from the shutdown future to end the streams
+first; keep a clone of the service for it:
+
+```rust
+use axum::Router;
+use fastmcp::FastMCP;
+use tokio::{net::TcpListener, sync::oneshot};
+
+#[tokio::main]
+async fn main() {
+    let service = FastMCP::new("bookings").http_service().unwrap();
+    let app = Router::new().nest_service("/mcp", service.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                drop(stopped.await);
+                service.shutdown();
+            })
+            .await
+    });
 
     stop.send(()).unwrap();
     serving.await.unwrap().unwrap();

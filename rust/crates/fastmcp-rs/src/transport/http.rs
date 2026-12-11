@@ -54,6 +54,9 @@ pub struct HttpService {
     inner: StreamableHttpService<Handler, NeverSessionManager>,
     guard: Option<Arc<Guard>>,
     bearer: Option<Arc<Bearer>>,
+    /// Cancelled by [`shutdown`](Self::shutdown); the handlers of this
+    /// service see it as cancellation.
+    shutdown: CancellationToken,
 }
 
 impl fmt::Debug for HttpService {
@@ -63,6 +66,20 @@ impl fmt::Debug for HttpService {
 }
 
 impl HttpService {
+    /// Ends the `subscriptions/listen` streams that clients hold open on
+    /// this service, each with the successful result the specification asks
+    /// for, and cancels the requests in flight, which see it through
+    /// [`Context::cancelled`](crate::Context::cancelled).
+    ///
+    /// A listen stream is a response that never finishes, so a graceful
+    /// shutdown of the application's server waits for it.  Call this from
+    /// the shutdown future, as in
+    /// `axum::serve(..).with_graceful_shutdown(async move { signal.await; service.shutdown() })`.
+    /// [`serve_http`](FastMCP::serve_http) does this itself.
+    pub fn shutdown(&self) {
+        self.shutdown.cancel();
+    }
+
     /// Answers `request`, after the Host and Origin checks and, when the
     /// server has an auth provider, the bearer token check, which puts the
     /// verified token in the request's extensions for
@@ -260,7 +277,7 @@ impl FastMCP {
             .auth_provider()
             .map(|p| Arc::new(Bearer::new(p, mcp_path)));
         let mut frozen = self.freeze(true)?;
-        frozen.shutdown = shutdown;
+        frozen.shutdown = shutdown.clone();
         // rmcp's own checks are off: an empty list there allows every
         // value, and the guard applies the Python rules instead.
         let config = StreamableHttpServerConfig::default()
@@ -277,6 +294,7 @@ impl FastMCP {
             inner,
             guard: guard.map(Arc::new),
             bearer,
+            shutdown,
         })
     }
 

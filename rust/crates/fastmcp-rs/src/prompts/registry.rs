@@ -24,8 +24,11 @@ impl Registry {
         self.prompts.push(prompt);
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.prompts.is_empty()
+    /// Removes the prompt named `name`, and says whether there was one.
+    pub(crate) fn remove(&mut self, name: &str) -> bool {
+        let before = self.prompts.len();
+        self.prompts.retain(|prompt| prompt.name() != name);
+        self.prompts.len() != before
     }
 
     pub(crate) fn list(&self) -> Vec<protocol::Prompt> {

@@ -108,6 +108,7 @@ pub mod resources;
 mod server;
 pub mod skills;
 pub mod store;
+mod subscriptions;
 pub mod tools;
 pub mod transport;
 

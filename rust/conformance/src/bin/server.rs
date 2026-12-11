@@ -24,7 +24,7 @@ use fastmcp::{
     resource, resources,
     skills::{Skill, SkillError},
     tool, tools,
-    tools::{Audio, Content, Image, ToolError, ToolResult},
+    tools::{Audio, Content, Image, Tool, ToolError, ToolResult},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -118,6 +118,34 @@ async fn send_progress(ctx: &Context) {
     for step in [0.0, 50.0, 100.0] {
         ctx.report_progress(step, Some(100.0), None).await;
     }
+}
+
+/// A tool that takes no arguments, for the tools the trigger hooks add.
+#[derive(Deserialize, JsonSchema)]
+struct NoArguments {}
+
+/// Diagnostic hook of the stateless scenario: changes the tool list, so
+/// that a client listening for tool changes gets a notification
+#[tool]
+fn test_trigger_tool_change(ctx: &Context) -> Result<&'static str, Error> {
+    let added = Tool::new("test_changed_tool", |_: Context, _: NoArguments| async {
+        "changed"
+    });
+    ctx.server()
+        .add_tool(added.description("A tool that test_trigger_tool_change adds"))?;
+    Ok("The tool list changed.")
+}
+
+/// Diagnostic hook of the stateless scenario: changes the prompt list, so
+/// that a client listening for prompt changes gets a notification
+#[tool]
+fn test_trigger_prompt_change(ctx: &Context) -> Result<&'static str, Error> {
+    let added = Prompt::new("test_changed_prompt", |_: Context, _: Arguments| async {
+        vec![Message::user("changed")]
+    });
+    ctx.server()
+        .add_prompt(added.description("A prompt that test_trigger_prompt_change adds"))?;
+    Ok("The prompt list changed.")
 }
 
 /// Tests tool that reports progress notifications
@@ -363,6 +391,8 @@ fn server() -> Result<FastMCP, Error> {
             test_tool_with_logging,
             test_logging_tool,
             test_tool_with_progress,
+            test_trigger_tool_change,
+            test_trigger_prompt_change,
             test_streaming_elicitation,
             test_input_required_result_elicitation,
             test_input_required_result_request_state,

@@ -21,16 +21,19 @@ impl Registry {
         self.tools.push(tool);
     }
 
+    /// Removes the tool named `name`, and says whether there was one.
+    pub(crate) fn remove(&mut self, name: &str) -> bool {
+        let before = self.tools.len();
+        self.tools.retain(|tool| tool.name() != name);
+        self.tools.len() != before
+    }
+
     pub(crate) fn get(&self, name: &str) -> Option<&Tool> {
         self.tools.iter().find(|tool| tool.name() == name)
     }
 
     pub(crate) fn definition(&self, name: &str) -> Option<protocol::Tool> {
         self.get(name).map(|tool| tool.definition().clone())
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.tools.is_empty()
     }
 
     /// An error for the first tool whose `x-mcp-header` annotations are

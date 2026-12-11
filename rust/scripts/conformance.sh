@@ -36,14 +36,24 @@ fi
 cat <&3 >&2 &
 
 status=0
-npx --yes "$suite" server --url "$url" --requirements 2026-07-28 --expected-failures "$expected" || status=1
+npx --yes "$suite" server --url "$url" --requirements 2026-07-28 --expected-failures "$expected" \
+	--output-dir "$dir/results" || status=1
 
-# These scenarios are not in what --requirements selects: the skills ones
-# belong to an extension, and the custom-header one is not scored for
-# 2026-07-28.  Name each one.  Without a skill or a tool with an
-# x-mcp-header on the server they pass vacuously, as every check is
-# skipped.
-for scenario in sep-2640-skills-directory sep-2640-skills-enumeration sep-2640-skills-manifest http-custom-header-server-validation; do
-	npx --yes "$suite" server --url "$url" --scenario "$scenario" --expected-failures "$expected" || status=1
+# The stateless scenario skips its subscription checks, and still passes,
+# when the server does not advertise list changes or does not answer
+# subscriptions/listen.  The server supports both, so a skipped check means
+# a regression that the pass count would hide.
+shopt -s nullglob
+results=("$dir"/results/server-server-stateless-*/checks.json)
+if ((${#results[@]} == 0)); then
+	echo "no server-stateless results were written, so its skipped checks cannot be checked" >&2
+	status=1
+fi
+for checks in "${results[@]}"; do
+	if grep -q '"status": "SKIPPED"' "$checks"; then
+		echo "server-stateless skipped checks that this server must pass:" >&2
+		grep -B4 '"status": "SKIPPED"' "$checks" | grep '"id"' >&2
+		status=1
+	fi
 done
 exit "$status"
