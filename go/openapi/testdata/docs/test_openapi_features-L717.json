@@ -1,0 +1,42 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "User API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://api.example.com/api/v1"
+  }
+ ],
+ "paths": {
+  "/users/{id}": {
+   "get": {
+    "operationId": "get_user",
+    "summary": "Get user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "User data",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

@@ -20,6 +20,7 @@ var publicPackages = []string{
 	"oauth", "oauth/providers",
 	"middleware",
 	"otel",
+	"openapi",
 	"events",
 	"tasks",
 	"transform",

@@ -9,7 +9,7 @@ behavior reference (`~/src/github.com/PrefectHQ/fastmcp`, read with
 The sibling Rust port (`fastmcp-rs`) follows this port's landed designs.  The
 next release is 0.2.0 (nothing is tagged yet).
 
-The plan has 30 workstreams.  Everything except 29 has landed.
+The plan has 30 workstreams.  All have landed.
 
 ## Status
 
@@ -47,53 +47,21 @@ The `git log --oneline origin/main` of this repository is the ground truth.
 | 26 | Named auth providers | landed ce5ce9c | `oauth/providers` |
 | 27 | Events | landed 3083b04 | `events` package |
 | 28 | Response caching middleware | landed | `middleware/caching*.go`, `changes_generation.go` |
-| 29 | OpenAPI | in progress, branch `openapi` | `openapi` nested module |
+| 29 | OpenAPI | landed | `openapi` nested module, docs, Python fixtures and interop |
 | 30 | Client task results and push events | landed e13ba74 | `client/tasks.go`, `client/events.go` |
 
 Also on main: 0d38035 (stdio cancel at shutdown, flaky-test fixes).
 
-## Where in-progress work stands
+## OpenAPI scope
 
-Each in-progress branch is pushed to origin with a `HANDOFF-<branch>.md` at
-its root that says where that work stopped, what is left, and the last check
-results.  Read it first, and delete it when the work lands.  Commits on these
-branches are `wip:` commits; `git log origin/main..origin/<branch>` shows the
-progress.
-
-| Branch | Workstream | State at handoff |
-| --- | --- | --- |
-| `openapi` | 29 OpenAPI | Matches Python on 68 documents and 69 calls; scoped coverage is 100%.  Independent review and full CI remain. |
-
-## Remaining scope
-
-### 29. OpenAPI (branch `openapi`, nested module `openapi`)
-
-Python: `S/server/providers/openapi/` (`provider.py`, `components.py`,
-`routing.py`) and `S/utilities/openapi/` (`parser.py`, `director.py`,
-`schemas.py`, `formatters.py`, `json_schema_converter.py`,
-`models.py`).  Module `github.com/prefectlabs/fastmcp-go/openapi`, on
-`kin-openapi`.  `FromOpenAPI(spec, client)` with route maps, exclusions,
-naming, tags, parameter styles, request bodies, timeouts and upstream-error
-mapping; one tool, resource or resource template per operation.  No
-`from_fastapi`; document reading the OpenAPI that Go frameworks emit.
-Built so far (about 157 files, mostly fixtures): `openapi/{document,
-provider,routes,request,serialize,caller,json}.go`, schema conversion
-(`schema_{compose,convert,input,output,refs}.go`), `testdata/docs/` (documents
-extracted from Python's tests) and `testdata/calls/` (call cases compared with
-Python's requests and results), `golden_test.go`, `calls_test.go`.  What is
-left: read the branch's `HANDOFF-openapi.md`; then compare against Python's
-route maps, parameter styles (`deepObject`, cookie, `simple`, `form`),
-request-body content types, timeouts, error mapping and `$ref` handling; add
-docs (`docs/openapi.md`, listed in `docs/llms.txt`), skill reference, CHANGELOG,
-`Example` functions for every exported identifier (`internal/doctest`
-enforces them); remove the "holds no code yet" `doc.go` text; check the
-nested-module rules: `replace` to `../`, a per-module 100% coverage gate,
-`go.mod` in `MODULES` and the `ci.yml` loop (`make modules-check`), and a
-`GOWORK=off` build.  Python's OpenAPI tests are the checklist.  Acceptance:
-`make check` green at 100% in every module.  Apply the same hidden-component
-rule to generated components (an operation excluded or disabled answers like
-an unknown one), bound upstream response bytes, and mask upstream error text
-unless Python returns it.
+The `openapi` nested module builds tools, resources and resource templates
+from OpenAPI 3.0 and 3.1 JSON documents. It covers route maps, names, tags,
+parameter styles, request bodies, schemas, references, timeouts and upstream
+errors. Fixtures compare listings and calls with Python FastMCP 4.2.8;
+`docs/openapi.md` describes the public API and its intentional differences.
+Generated components obey the same visibility rules as native components.
+Upstream responses have a byte limit, and transport error details stay
+masked. The module has a separate 100% coverage gate.
 
 ## Decisions that apply to this port
 
@@ -153,6 +121,11 @@ Chris decided (D-numbers are from the decisions record):
   stdin's end, so `echo req | server` still replies; Python cancels at once.
 
 ## Open bugs and follow-ups
+
+OpenAPI: the parser accepts JSON documents only and does not construct a
+provider directly from a FastAPI app. External references are rejected; Python
+skips invalid external references with a warning. The default tool title and
+empty `_meta.fastmcp.tags` differ from Python's root component listing.
 
 Result wrapping (do first): Python 4.2.8 wraps every non-object tool return,
 including `-> str`, as `{"result": ...}` with `outputSchema`

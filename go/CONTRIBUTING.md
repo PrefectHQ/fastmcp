@@ -70,6 +70,13 @@ other's stores. They need [uv](https://docs.astral.sh/uv/), which installs
 the Python versions pinned in `interop/testdata/skills_python.py` and
 `interop/testdata/store_python.py`, and a Redis server as above.
 
+The OpenAPI interop test compares component listings with Python FastMCP
+4.2.8. The OpenAPI tests also compare generated schemas, requests, and
+results with fixtures from that release. Regenerate them from the
+`openapi` directory with `uv run --script testdata/golden.py`. The Go
+tests identify where they follow newer upstream behavior, including extra
+JSON body properties allowed by the operation's schema (PrefectHQ/fastmcp#7216).
+
 The store tests also read golden files that Python FastMCP's own code
 writes, in the `testdata` directories of `store/file`, `store/encrypted`,
 and `store/redis`. `make interop` regenerates them and fails when they

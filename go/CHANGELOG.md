@@ -11,6 +11,8 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 2026-07-28 only.
 
 ### Added
+- Serve an OpenAPI 3 document as MCP tools, resources, and resource templates
+  with the new `openapi` module.
 
 - `middleware.ResponseCachingMiddleware` caches tool calls, resource reads,
   prompts, and component lists in a `store.Store`. Entries are scoped to a

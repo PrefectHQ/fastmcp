@@ -31,6 +31,7 @@ var pages = []string{
 	"telemetry.md",
 	"extending.md",
 	"proxy.md",
+	"openapi.md",
 	"events.md",
 	"tasks.md",
 	"transforms.md",

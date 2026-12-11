@@ -87,6 +87,22 @@ func TestTemplateVariableMayHaveAHyphen(t *testing.T) {
 	}
 }
 
+type dollarParams struct {
+	Top string `json:"$top"`
+}
+
+func TestTemplateVariableMayStartWithDollar(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("templates")
+	fastmcp.AddResourceTemplate(s, "query://{$top}", func(_ context.Context, p dollarParams) (string, error) {
+		return p.Top, nil
+	})
+	got := readContents(t, s, "query://7")
+	if got.Text != "7" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
 type partsParams struct {
 	Parts []string `json:"parts"`
 }
@@ -178,5 +194,18 @@ func TestTemplateNilResultIsAnError(t *testing.T) {
 
 	if got.Message != "reading resource raw://1: read handler returned nil information" {
 		t.Fatalf("got %d %q", got.Code, got.Message)
+	}
+}
+
+type petIDParams struct {
+	ID string `json:"pet.id"`
+}
+
+func TestTemplateVariableMayHaveADot(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("pets")
+	fastmcp.AddResourceTemplate(s, "pets://{pet.id}", func(_ context.Context, p petIDParams) (string, error) { return p.ID, nil })
+	if got := readContents(t, s, "pets://Milo"); got.Text != "Milo" {
+		t.Errorf("resource = %+v", got)
 	}
 }

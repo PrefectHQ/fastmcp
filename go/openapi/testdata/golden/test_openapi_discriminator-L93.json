@@ -1,0 +1,86 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /pets",
+    "inputSchema": {
+     "properties": {
+      "kind": {
+       "anyOf": [
+        {
+         "const": "cat"
+        },
+        {
+         "const": "dog"
+        }
+       ],
+       "description": "Selects the variant. Accepted values: 'cat', 'dog'. 'cat' uses kind, meowVolume; 'dog' uses kind, packSize. Send only the fields belonging to the selected variant."
+      },
+      "meowVolume": {
+       "type": "integer"
+      },
+      "packSize": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "type": "object"
+    },
+    "name": "create_pet",
+    "title": "Create Pet"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /pets",
+    "inputSchema": {
+     "properties": {
+      "kind": {
+       "anyOf": [
+        {
+         "const": "cat"
+        },
+        {
+         "const": "dog"
+        }
+       ],
+       "description": "Selects the variant. Accepted values: 'cat', 'dog'. 'cat' uses kind, meowVolume; 'dog' uses kind, packSize. Send only the fields belonging to the selected variant."
+      },
+      "meowVolume": {
+       "type": "integer"
+      },
+      "packSize": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "type": "object"
+    },
+    "name": "create_pet",
+    "title": "Create Pet"
+   }
+  ]
+ }
+}

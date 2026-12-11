@@ -1,0 +1,38 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Test API",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/users/{id}": {
+   "get": {
+    "operationId": "get_user",
+    "summary": "Get user by ID",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "include_details",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "User found"
+     }
+    }
+   }
+  }
+ }
+}

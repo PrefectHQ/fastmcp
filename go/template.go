@@ -19,9 +19,10 @@ import (
 // AddResourceTemplate registers a family of resources whose URIs match
 // uriTemplate. The template may use two kinds of variable: {name} matches
 // one path segment, and {name*} matches one or more segments, including the
-// slashes between them. A name may have letters, digits, underscores, and
-// hyphens. Each variable binds to the field of Params whose json name it
-// is, and its value is percent-decoded before fn sees it. As in Python
+// slashes between them. A name can use letters, digits, underscores,
+// hyphens, dollar signs, and dot-separated segments. Each variable binds
+// to the field of Params whose json name it is, and its value is
+// percent-decoded before fn sees it. As in Python
 // FastMCP, the query and fragment of a URI are not part of the match unless
 // the template writes a literal "?" or "#".
 //
@@ -222,7 +223,7 @@ type uriTemplate struct {
 
 var (
 	templateExpr = regexp.MustCompile(`\{([^{}]*)\}`)
-	templateVar  = regexp.MustCompile(`^([A-Za-z0-9_-]+)(\*?)$`)
+	templateVar  = regexp.MustCompile(`^([A-Za-z0-9_$-]+(?:\.[A-Za-z0-9_$-]+)*)(\*?)$`)
 )
 
 func parseTemplate(raw string) (*uriTemplate, error) {
@@ -249,7 +250,8 @@ func parseTemplate(raw string) (*uriTemplate, error) {
 		} else {
 			pattern.WriteString("([^/]+)")
 		}
-		sdkForm.WriteString("{" + strings.ReplaceAll(name, "-", "%2D") + m[2] + "}")
+		sdkName := strings.NewReplacer("-", "%2D", "$", "%24").Replace(name)
+		sdkForm.WriteString("{" + sdkName + m[2] + "}")
 		last = loc[1]
 	}
 	if err := t.addLiteral(raw[last:], &pattern, &sdkForm); err != nil {
