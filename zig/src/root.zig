@@ -285,7 +285,8 @@ pub const RunOptions = struct {
 
 /// An MCP server for `App`, described by `spec`:
 ///
-/// - `.name`, `.version` (required), `.title`, `.instructions`
+/// - `.name`, `.version` (required), `.title`, `.description`,
+///   `.website_url`, `.icons` (`[]const schema.Icon`), `.instructions`
 /// - `.tools`: method name → `ToolOptions`. A tool may return `void`, a
 ///   string (text content), `[]const schema.Content`, `schema.CallToolResult`
 ///   or `schema.Outcome(schema.CallToolResult)` as they are, or any other
@@ -478,6 +479,9 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             .name = spec.name,
             .version = spec.version,
             .title = if (@hasField(Spec, "title")) spec.title else null,
+            .description = if (@hasField(Spec, "description")) spec.description else null,
+            .websiteUrl = if (@hasField(Spec, "website_url")) spec.website_url else null,
+            .icons = if (@hasField(Spec, "icons")) spec.icons else null,
         };
 
         /// The `mcp.Options` this server is built with, without the
