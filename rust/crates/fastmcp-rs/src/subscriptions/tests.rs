@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
-use super::{CAPACITY, Pending, Update, Updates, stream_failed};
+use super::{CAPACITY, Pending, Update, Updates, outcome, stream_failed};
 use crate::{
     Context, FastMCP, ServerHandle,
     client::{Client, ClientBuilder, ConnectOptions, Connection},
@@ -247,6 +247,19 @@ async fn a_handler_whose_acknowledgment_failed_leaves_nothing_for_the_next() {
     handle.notify_prompts_changed();
 
     assert!(stream.changes.recv().await.unwrap().prompts);
+}
+
+#[test]
+fn a_stream_ends_gracefully_unless_a_send_failed() {
+    let closed = Some(SubscriptionSendError::SubscriptionClosed);
+
+    assert_eq!(
+        (outcome(None), outcome(closed)),
+        (
+            Ok(()),
+            Err(stream_failed(&SubscriptionSendError::SubscriptionClosed))
+        )
+    );
 }
 
 #[test]
