@@ -331,17 +331,34 @@ def gh(path: str, *, paginate: bool = False, timeout: int = 60):
     return [x for page in value for x in page] if paginate else value
 
 
+# a PR's auto-close references to issues in this repo, the same forms the
+# issue-link gate accepts
+CLOSES = re.compile(
+    r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*"
+    r"(?:https://github\.com/PrefectHQ/fastmcp/issues/|PrefectHQ/fastmcp#|#)(\d+)\b",
+    re.IGNORECASE,
+)
+
+
 def slim(item: dict) -> dict:
     labels = [label["name"] for label in item.get("labels", [])]
+    is_pr = "pull_request" in item
+    links = (
+        sorted({int(n) for n in CLOSES.findall(item.get("body") or "")})[:5]
+        if is_pr
+        else []
+    )
     return {
         "n": item["number"],
         "t": (item.get("title") or "")[:200],
-        "pr": "pull_request" in item,
+        "pr": is_pr,
         "draft": bool(item.get("draft")),
         "bot": is_bot(item.get("user")),
         "a": (item.get("user") or {}).get("login", ""),
         "as": item.get("author_association", ""),
         "labels": labels[:8],
+        "asg": [(u or {}).get("login", "") for u in item.get("assignees") or []][:3],
+        "links": links,
         "created": item["created_at"],
         "updated": item["updated_at"],
     }

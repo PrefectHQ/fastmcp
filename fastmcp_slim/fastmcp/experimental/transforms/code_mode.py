@@ -3,6 +3,7 @@ import importlib
 import json
 import sys
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
 
 if TYPE_CHECKING:
@@ -678,6 +679,11 @@ class CodeMode(CatalogTransform):
         )
         self._built_discovery_tools: list[Tool] | None = None
         self._cached_execute_tool: Tool | None = None
+        # Collects the meta-tools `get_tool` serves while `_shadowing_meta_tool`
+        # resolves a name, so the check follows the server's own lookup path.
+        self._meta_tool_hits: ContextVar[list[str] | None] = ContextVar(
+            f"_code_mode_meta_tool_hits_{id(self)}", default=None
+        )
 
     def _build_discovery_tools(self) -> list[Tool]:
         if self._built_discovery_tools is None:
@@ -698,12 +704,38 @@ class CodeMode(CatalogTransform):
         *,
         version: VersionSpec | None = None,
     ) -> Tool | None:
+        meta_tool = self._get_meta_tool(name)
+        if meta_tool is not None:
+            hits = self._meta_tool_hits.get()
+            if hits is not None:
+                hits.append(meta_tool.name)
+            return meta_tool
+        return await call_next(name, version=version)
+
+    def _get_meta_tool(self, name: str) -> Tool | None:
         for tool in self._build_discovery_tools():
             if tool.name == name:
                 return tool
         if name == self.execute_tool_name:
             return self._get_execute_tool()
-        return await call_next(name, version=version)
+        return None
+
+    async def _shadowing_meta_tool(self, ctx: Context, name: str) -> str | None:
+        """Return the meta-tool a server-level call to `name` would reach.
+
+        Catalog names are server-level: transforms added after CodeMode (a
+        `Namespace`, say) have already renamed them. Resolving the name through
+        the server walks those transforms back down to CodeMode's layer, so a
+        backend tool clashes only when CodeMode would actually serve its own
+        tool in its place.
+        """
+        hits: list[str] = []
+        token = self._meta_tool_hits.set(hits)
+        try:
+            await ctx.fastmcp.get_tool(name)
+        finally:
+            self._meta_tool_hits.reset(token)
+        return hits[0] if hits else None
 
     def _build_execute_description(self) -> str:
         if self.execute_description is not None:
@@ -749,6 +781,15 @@ class CodeMode(CatalogTransform):
                 tool = transform._find_tool(tool_name, backend_tools)
                 if tool is None:
                     raise NotFoundError(f"Unknown tool: {tool_name}")
+                meta_name = await transform._shadowing_meta_tool(ctx, tool.name)
+                if meta_name is not None:
+                    raise ToolError(
+                        f"call_tool({tool_name!r}) can't reach the backend tool "
+                        f"{tool.name!r}: CodeMode's own {meta_name!r} tool uses "
+                        "that name. Rename the backend tool, or give CodeMode's "
+                        "tool another name (Search(name=...), "
+                        "GetSchemas(name=...), or execute_tool_name=...)."
+                    )
 
                 try:
                     result = await ctx.fastmcp.call_tool(tool.name, params)

@@ -177,12 +177,45 @@ def test_plain_token_identity_retains_legacy_representation() -> None:
     assert principal_components(token) == ("client", "issuer", "reader")
     marker = auth_context_var.set(AuthenticatedUser(token))
     try:
-        assert get_task_scope() == "client|reader"
+        assert get_task_scope() == '["client","issuer","reader"]'
         assert authorization_context(AuthenticatedUser(token)) == {
             "client_id": "client",
             "issuer": "issuer",
             "subject": "reader",
         }
+    finally:
+        auth_context_var.reset(marker)
+
+
+def test_task_scope_separates_issuers_sharing_a_subject() -> None:
+    scopes = []
+    for issuer in ("https://issuer-a.example", "https://issuer-b.example"):
+        token = AccessToken(
+            token=issuer,
+            client_id="client",
+            subject="reader",
+            scopes=[],
+            claims={"iss": issuer, "sub": "reader"},
+        )
+        marker = auth_context_var.set(AuthenticatedUser(token))
+        try:
+            scopes.append(get_task_scope())
+        finally:
+            auth_context_var.reset(marker)
+    assert scopes[0] != scopes[1]
+
+
+def test_task_scope_without_issuer_keeps_client_and_subject() -> None:
+    token = AccessToken(
+        token="one",
+        client_id="client",
+        subject="reader",
+        scopes=[],
+        claims={"sub": "reader"},
+    )
+    marker = auth_context_var.set(AuthenticatedUser(token))
+    try:
+        assert get_task_scope() == "client|reader"
     finally:
         auth_context_var.reset(marker)
 

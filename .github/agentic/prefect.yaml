@@ -84,7 +84,7 @@ deployments:
           - prefect==3.8.2
           - fastapi==0.141.1
           - PyJWT[crypto]==2.15.1
-          - turbopuffer==3.1.0
+          - turbopuffer==3.2.2
           - fastmcp==4.2.4
         compute_profile: medium
         timeout: 7500
@@ -108,31 +108,6 @@ deployments:
         timezone: UTC
         parameters:
           phase: close
-    work_pool:
-      name: managed
-      job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-          - PyJWT[crypto]==2.15.1
-        compute_profile: small
-        timeout: 1200
-  - name: cloud-triage-digest
-    version: "{{ $FASTMCP_AGENTIC_REF }}"
-    entrypoint: flows/agentic_digest.py:digest
-    concurrency_limit: 1
-    schedules:
-      # 8am Chicago: the agent writes the day's digest.
-      - cron: "0 8 * * *"
-        timezone: America/Chicago
-        parameters:
-          mode: morning
-      # Every three hours: the agent posts only what shouldn't wait for morning.
-      - cron: "30 */3 * * *"
-        timezone: UTC
-        parameters:
-          mode: check
     work_pool:
       name: managed
       job_variables:
@@ -183,24 +158,6 @@ deployments:
           - PyJWT[crypto]==2.15.1
         compute_profile: small
         timeout: 600
-  - name: cloud-triage-audit
-    version: "{{ $FASTMCP_AGENTIC_REF }}"
-    entrypoint: flows/agentic_audit.py:audit
-    concurrency_limit: 1
-    schedules:
-      # 7am Chicago, before the digest: look for yesterday's wrong writes. Reports only.
-      - cron: "0 7 * * *"
-        timezone: America/Chicago
-    work_pool:
-      name: managed
-      job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-          - PyJWT[crypto]==2.15.1
-        compute_profile: small
-        timeout: 1200
   - name: cloud-pr-review
     version: "{{ $FASTMCP_AGENTIC_REF }}"
     entrypoint: flows/agentic_pr_review.py:pr_review
@@ -216,7 +173,7 @@ deployments:
           - fastapi==0.141.1
           - PyJWT[crypto]==2.15.1
         compute_profile: small
-        timeout: 2700
+        timeout: 1500
   - name: contributor-vouch
     version: "{{ $FASTMCP_AGENTIC_REF }}"
     entrypoint: flows/agentic_contributors.py:contributor_vouch
@@ -249,6 +206,6 @@ deployments:
         pip_packages:
           - prefect==3.8.2
           - fastapi==0.141.1
-          - turbopuffer==3.1.0
+          - turbopuffer==3.2.2
         compute_profile: small
         timeout: 1800

@@ -315,10 +315,10 @@ class TasksExtension(ServerExtension):
                     ),
                     data=missing_capability_error_data(),
                 )
-            return await create_task(tool, params.arguments, context)
+            return await _submit_through_mounts(tool, params, context)
 
         if mode == "optional" and opted_in:
-            return await create_task(tool, params.arguments, context)
+            return await _submit_through_mounts(tool, params, context)
 
         return await call_next()
 
@@ -346,6 +346,57 @@ class TasksExtension(ServerExtension):
                 yield
         finally:
             _release_worker_hooks()
+
+
+async def _submit_through_mounts(
+    tool: Any,
+    params: mcp_types.CallToolRequestParams,
+    context: Context,
+) -> ToolCallOutcome:
+    """Create the task inside the middleware of every server it was mounted from.
+
+    A foreground call to a mounted tool runs each child server's middleware on
+    its way to the tool body. The interceptor runs at the root, so without this
+    a tasked call would skip a child's `AuthMiddleware` (or any other gate) and
+    hand the tool straight to the worker. Each mount level's chain wraps the
+    submission here, with the arguments that chain passes on.
+    """
+    import mcp_types
+
+    from fastmcp.server.context import Context as FastMCPContext
+    from fastmcp.server.middleware import MiddlewareContext
+    from fastmcp.server.providers.fastmcp_provider import FastMCPProviderTool
+
+    async def descend(current: Any, arguments: dict[str, Any] | None) -> Any:
+        if not isinstance(current, FastMCPProviderTool):
+            return await create_task(tool, arguments, context)
+        server = current._server
+        name = current._original_name or current.name
+        version = VersionSpec(eq=current.version) if current.version else None
+        async with FastMCPContext(fastmcp=server) as child_ctx:
+            mw_context = MiddlewareContext[mcp_types.CallToolRequestParams](
+                message=mcp_types.CallToolRequestParams(
+                    name=name,
+                    arguments=dict(arguments or {}),
+                    _meta=params.meta,
+                ),
+                source="client",
+                type="request",
+                method="tools/call",
+                fastmcp_context=child_ctx,
+            )
+
+            async def terminal(ctx: MiddlewareContext[Any]) -> Any:
+                inner = await server.get_tool(ctx.message.name, version)
+                if inner is None:
+                    raise NotFoundError(f"Unknown tool: {ctx.message.name!r}")
+                return await descend(inner, ctx.message.arguments)
+
+            return await server._dispatch_component_middleware(
+                context=mw_context, call_next=terminal
+            )
+
+    return await descend(tool, params.arguments)
 
 
 # The worker-side hooks core exposes are process-global, but several servers in

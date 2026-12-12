@@ -8,10 +8,10 @@ tools-only, so the SEP-1686 prompt/resource mount cases are gone.
 
 Two architectural notes vs. SEP-1686:
 - The `tools/call` interceptor composes at the *registering* (parent/root)
-  server's dispatch and short-circuits before delegating into a mounted child,
-  so for a tasked call only the root's middleware wraps submission (the tool
-  body runs later in the worker). Child/grandchild middleware do not wrap a
-  tasked submission.
+  server's dispatch. For a mounted tool it submits the task inside each mounted
+  server's middleware chain, so child/grandchild middleware (including
+  `AuthMiddleware`) wrap a tasked submission as they wrap a foreground call;
+  the tool body runs later in the worker.
 - Worker server resolution is single-level: a tool reached through nested mounts
   resolves to the outermost mounted child (the mount point the call arrived
   through), which still reaches deeper components via its own mounts.
@@ -30,8 +30,11 @@ from mcp_types import Tool as MCPTool
 from mcp_types import ToolExecution
 
 from fastmcp import Context, FastMCP
+from fastmcp.exceptions import AuthorizationError
+from fastmcp.server.auth import require_scopes
 from fastmcp.server.dependencies import CurrentFastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.middleware.authorization import AuthMiddleware
 from fastmcp.server.providers.proxy import ClientFactoryT, ProxyTool
 from fastmcp.server.transforms import ToolTransform
 from fastmcp.tools.base import ToolResult
@@ -553,13 +556,10 @@ class ToolTracingMiddleware(Middleware):
 
 
 class TestMiddlewareWithMountedTasks:
-    async def test_root_middleware_wraps_task_submission(self):
-        """For a tasked call, the root's middleware wraps submission.
+    async def test_every_mount_level_middleware_wraps_task_submission(self):
+        """For a tasked call, each mount level's middleware wraps submission.
 
-        The interceptor composes at the registering (parent) server and
-        short-circuits before delegating into the mounted child, so child
-        middleware does not wrap a tasked submission; the tool body runs later
-        in the worker.
+        The tool body runs later in the worker, after every chain has returned.
         """
         calls: list[str] = []
 
@@ -585,7 +585,36 @@ class TestMiddlewareWithMountedTasks:
             assert final.result is not None
             assert final.result["structuredContent"]["result"] == 10
 
-        assert calls == ["parent:before", "parent:after", "grandchild:tool"]
+        assert calls == [
+            "parent:before",
+            "child:before",
+            "grandchild:before",
+            "grandchild:after",
+            "child:after",
+            "parent:after",
+            "grandchild:tool",
+        ]
+
+    async def test_child_auth_middleware_gates_task_submission(self):
+        """A mounted child's AuthMiddleware rejects a tasked call it would reject inline."""
+        ran: list[int] = []
+        child = FastMCP(
+            "Child", middleware=[AuthMiddleware(auth=require_scopes("admin"))]
+        )
+
+        @child.tool(task=True)
+        async def admin_op(x: int) -> int:
+            ran.append(x)
+            return x
+
+        parent = FastMCP("Parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(child, namespace="c")
+
+        async with running_task_server(parent):
+            with pytest.raises(AuthorizationError):
+                await submit_task(parent, "c_admin_op", {"x": 1})
+        assert ran == []
 
 
 class TestMountedDocketOwnership:

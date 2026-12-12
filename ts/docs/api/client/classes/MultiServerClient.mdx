@@ -1,0 +1,601 @@
+---
+title: "MultiServerClient"
+---
+
+Defined in: [client/multi-server.ts:68](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L68)
+
+## Implements
+
+- [`IClient`](/api/client/interfaces/IClient)
+
+## Constructors
+
+### Constructor
+
+```ts
+new MultiServerClient(config, options?): MultiServerClient;
+```
+
+Defined in: [client/multi-server.ts:100](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L100)
+
+#### Parameters
+
+##### config
+
+[`McpConfig`](/api/client/type-aliases/McpConfig)
+
+##### options?
+
+[`MultiServerOptions`](/api/client/interfaces/MultiServerOptions)
+
+#### Returns
+
+`MultiServerClient`
+
+## Methods
+
+### \[asyncDispose\]()
+
+```ts
+[asyncDispose](): Promise<void>;
+```
+
+Defined in: [client/multi-server.ts:185](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L185)
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`[asyncDispose]`](/api/client/interfaces/IClient#asyncdispose)
+
+***
+
+### callTool()
+
+```ts
+callTool<TData>(
+   name, 
+   args?, 
+   options?
+): Promise<CallToolResult<TData>>;
+```
+
+Defined in: [client/multi-server.ts:251](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L251)
+
+#### Type Parameters
+
+##### TData
+
+`TData` = `unknown`
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### args?
+
+`Record`&lt;`string`, `unknown`&gt;
+
+##### options?
+
+[`CallToolOptions`](/api/client/interfaces/CallToolOptions)
+
+#### Returns
+
+`Promise`&lt;[`CallToolResult`](/api/client/type-aliases/CallToolResult)&lt;`TData`&gt;&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`callTool`](/api/client/interfaces/IClient#calltool)
+
+***
+
+### callToolRaw()
+
+```ts
+callToolRaw<TData>(
+   name, 
+   args?, 
+   options?
+): Promise<CallToolResult<TData>>;
+```
+
+Defined in: [client/multi-server.ts:268](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L268)
+
+#### Type Parameters
+
+##### TData
+
+`TData` = `unknown`
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### args?
+
+`Record`&lt;`string`, `unknown`&gt;
+
+##### options?
+
+[`CallToolOptions`](/api/client/interfaces/CallToolOptions)
+
+#### Returns
+
+`Promise`&lt;[`CallToolResult`](/api/client/type-aliases/CallToolResult)&lt;`TData`&gt;&gt;
+
+***
+
+### close()
+
+```ts
+close(): Promise<void>;
+```
+
+Defined in: [client/multi-server.ts:171](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L171)
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`close`](/api/client/interfaces/IClient#close)
+
+***
+
+### complete()
+
+```ts
+complete(
+   ref, 
+   argument, 
+   context?, 
+   options?
+): Promise<CompletionResult>;
+```
+
+Defined in: [client/multi-server.ts:505](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L505)
+
+#### Parameters
+
+##### ref
+
+  \| \{
+  `name`: `string`;
+  `type`: `"ref/prompt"`;
+\}
+  \| \{
+  `type`: `"ref/resource"`;
+  `uri`: `string`;
+\}
+
+##### argument
+
+###### name
+
+`string`
+
+###### value
+
+`string`
+
+##### context?
+
+###### arguments?
+
+`Record`&lt;`string`, `string`&gt;
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;[`CompletionResult`](/api/client/type-aliases/CompletionResult)&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`complete`](/api/client/interfaces/IClient#complete)
+
+***
+
+### connect()
+
+```ts
+connect(): Promise<void>;
+```
+
+Defined in: [client/multi-server.ts:123](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L123)
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`connect`](/api/client/interfaces/IClient#connect)
+
+***
+
+### getPrompt()
+
+```ts
+getPrompt(
+   name, 
+   args?, 
+   options?
+): Promise<{
+[key: string]: unknown;
+}>;
+```
+
+Defined in: [client/multi-server.ts:386](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L386)
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### args?
+
+`Record`&lt;`string`, `string`&gt;
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\[`key`: `string`\]: `unknown`;
+\}&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`getPrompt`](/api/client/interfaces/IClient#getprompt)
+
+***
+
+### getProtocolEra()
+
+```ts
+getProtocolEra(serverName): ProtocolEra | undefined;
+```
+
+Defined in: [client/multi-server.ts:215](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L215)
+
+The protocol era negotiated with a specific named server: `'modern'` for
+2026-07-28, `'legacy'` for 2025-11-25 and earlier, `undefined` if the
+server name is unknown or not yet connected. See
+`MultiServerOptions.versionNegotiation` — the same mode is requested of
+every server, but each negotiates (and may land on) its own era
+independently, so this is necessarily per-server rather than a single
+client-wide value.
+
+#### Parameters
+
+##### serverName
+
+`string`
+
+#### Returns
+
+`ProtocolEra` \| `undefined`
+
+***
+
+### isConnected()
+
+```ts
+isConnected(): boolean;
+```
+
+Defined in: [client/multi-server.ts:189](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L189)
+
+#### Returns
+
+`boolean`
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`isConnected`](/api/client/interfaces/IClient#isconnected)
+
+***
+
+### listPrompts()
+
+```ts
+listPrompts(options?): Promise<{
+}[]>;
+```
+
+Defined in: [client/multi-server.ts:372](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L372)
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\}[]&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`listPrompts`](/api/client/interfaces/IClient#listprompts)
+
+***
+
+### listResources()
+
+```ts
+listResources(options?): Promise<{
+}[]>;
+```
+
+Defined in: [client/multi-server.ts:291](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L291)
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\}[]&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`listResources`](/api/client/interfaces/IClient#listresources)
+
+***
+
+### listResourceTemplates()
+
+```ts
+listResourceTemplates(options?): Promise<{
+}[]>;
+```
+
+Defined in: [client/multi-server.ts:312](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L312)
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\}[]&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`listResourceTemplates`](/api/client/interfaces/IClient#listresourcetemplates)
+
+***
+
+### listTools()
+
+```ts
+listTools(options?): Promise<{
+}[]>;
+```
+
+Defined in: [client/multi-server.ts:237](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L237)
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\}[]&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`listTools`](/api/client/interfaces/IClient#listtools)
+
+***
+
+### ping()
+
+```ts
+ping(options?): Promise<boolean>;
+```
+
+Defined in: [client/multi-server.ts:221](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L221)
+
+See Client.ping's docs — the same era-routing applies here, per server,
+since each connected server negotiates its own era independently.
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;`boolean`&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`ping`](/api/client/interfaces/IClient#ping)
+
+***
+
+### readResource()
+
+```ts
+readResource(uri, options?): Promise<(
+  | {
+}
+  | {
+})[]>;
+```
+
+Defined in: [client/multi-server.ts:333](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L333)
+
+#### Parameters
+
+##### uri
+
+`string`
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;(
+  \| \{
+\}
+  \| \{
+\})[]&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`readResource`](/api/client/interfaces/IClient#readresource)
+
+***
+
+### setLogLevel()
+
+```ts
+setLogLevel(level, options?): Promise<void>;
+```
+
+Defined in: [client/multi-server.ts:562](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L562)
+
+See Client.setLogLevel's docs — the same era-routing applies here, per
+server: legacy sends the real `logging/setLevel` RPC; modern records the
+level and threads it into `_meta` on that server's subsequent requests via
+`_metaParamsFor`, since `logging/setLevel` is absent from the modern wire
+registry (SEP-2577).
+
+#### Parameters
+
+##### level
+
+`LoggingLevel`
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`setLogLevel`](/api/client/interfaces/IClient#setloglevel)
+
+***
+
+### subscribeResource()
+
+```ts
+subscribeResource(
+   uri, 
+   handler, 
+   options?
+): Promise<void>;
+```
+
+Defined in: [client/multi-server.ts:406](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L406)
+
+See Client.subscribeResource's docs — the same era-routing applies here,
+per server, since each connected server negotiates its own era.
+
+#### Parameters
+
+##### uri
+
+`string`
+
+##### handler
+
+[`ResourceUpdateHandler`](/api/client/type-aliases/ResourceUpdateHandler)
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`subscribeResource`](/api/client/interfaces/IClient#subscriberesource)
+
+***
+
+### unsubscribeResource()
+
+```ts
+unsubscribeResource(uri, options?): Promise<void>;
+```
+
+Defined in: [client/multi-server.ts:448](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L448)
+
+#### Parameters
+
+##### uri
+
+`string`
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+#### Implementation of
+
+[`IClient`](/api/client/interfaces/IClient).[`unsubscribeResource`](/api/client/interfaces/IClient#unsubscriberesource)
+
+***
+
+### connect()
+
+```ts
+static connect(config, options?): Promise<MultiServerClient>;
+```
+
+Defined in: [client/multi-server.ts:193](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L193)
+
+#### Parameters
+
+##### config
+
+[`McpConfig`](/api/client/type-aliases/McpConfig)
+
+##### options?
+
+[`MultiServerOptions`](/api/client/interfaces/MultiServerOptions)
+
+#### Returns
+
+`Promise`&lt;`MultiServerClient`&gt;

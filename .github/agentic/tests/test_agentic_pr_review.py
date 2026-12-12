@@ -98,6 +98,68 @@ def test_skip_reason(changes, why):
     assert pr_review.skip_reason(pr(**changes)) == why
 
 
+def test_a_maintainer_with_private_membership_is_reviewed_on_open():
+    # The review app saw #6940's author, an org member, as a contributor.
+    contributor = pr(author_association="CONTRIBUTOR")
+
+    assert pr_review.skip_reason(contributor, writes=lambda login: True) is None
+    assert pr_review.skip_reason(contributor, writes=lambda login: False) == (
+        "contributor PR, reviewed with its issue"
+    )
+
+
+def test_a_failed_write_access_lookup_counts_as_no_access():
+    class Broken:
+        def request(self, path):
+            raise OSError("504")
+
+    assert pr_review.writer(Broken(), "someone") is False
+
+
+def test_a_review_that_github_fails_to_accept_is_posted_again():
+    import urllib.error
+
+    calls = []
+
+    def publish():
+        calls.append(1)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError("u", 500, "Internal Server Error", {}, None)
+        return {"review_id": 1}
+
+    assert pr_review.with_retries(publish, sleep=lambda _: None) == {"review_id": 1}
+    assert len(calls) == 3
+
+
+def test_a_dropped_connection_while_posting_is_retried():
+    import http.client
+
+    calls = []
+
+    def publish():
+        calls.append(1)
+        if len(calls) == 1:
+            raise http.client.RemoteDisconnected("closed without response")
+        return {"review_id": 1}
+
+    assert pr_review.with_retries(publish, sleep=lambda _: None) == {"review_id": 1}
+    assert len(calls) == 2
+
+
+def test_a_rejected_review_is_not_retried():
+    import urllib.error
+
+    calls = []
+
+    def publish():
+        calls.append(1)
+        raise urllib.error.HTTPError("u", 422, "Unprocessable", {}, None)
+
+    with pytest.raises(urllib.error.HTTPError):
+        pr_review.with_retries(publish, sleep=lambda _: None)
+    assert len(calls) == 1
+
+
 def test_backports_are_judged_by_mains_skills():
     assert pr_review.skills_revision(pr()) == BASE
     backport = pr(base={"sha": BASE, "ref": "release/3.x"})
@@ -154,6 +216,16 @@ def test_review_text_carries_marker_tier_and_change():
 def test_public_text_rules(changes):
     with pytest.raises(ValidationError):
         PrReview.model_validate(result(**changes))
+
+
+def test_an_inconclusive_review_can_say_what_would_settle_it():
+    # #6857: the reviewer couldn't conclude because the head conflicts with main,
+    # and said so; rejecting that failed the whole review run instead.
+    review = PrReview.model_validate(
+        result(outcome="inconclusive", requested_change="Rebase onto main.")
+    )
+    body = pr_review.review_text(7, HEAD, BASE, review.model_dump(mode="json"))
+    assert "Rebase onto main." in body
 
 
 def test_role_is_standalone_and_its_plan_is_built():
@@ -247,27 +319,3 @@ def test_an_inconclusive_review_never_narrows_the_next_one():
     )
     assert found["previous_review"]["outcome"] == "inconclusive"
     assert "changed_since" not in found and github.asked == []
-
-
-def test_the_reviewers_claims_are_checked_against_its_session():
-    plan = json.loads((WORKFLOWS / "fastmcp-stack-pr_review.plan.json").read_text())
-    assert plan["schema_version"] == "0.3"
-    expectations = plan["nodes"]["pr_review"]["outputs"]["result"]["expectations"]
-    assert set(expectations) == {"checks_ran", "findings_shown", "clean_means_tested"}
-    assert all(1 <= len(e["text"]) <= 1000 for e in expectations.values())
-    # Only the reviewer opts in; the other roles stay on the schema they had.
-    for other in ("assess", "reproduce", "triage_review", "digest"):
-        path = WORKFLOWS / f"fastmcp-stack-{other}.plan.json"
-        if path.exists():
-            assert json.loads(path.read_text())["schema_version"] == "0.2"
-
-
-def test_the_worker_outlives_the_review():
-    import yaml
-
-    deployments = yaml.safe_load((WORKFLOWS.parent / "prefect.yaml").read_text())
-    job = next(d for d in deployments["deployments"] if d["name"] == "cloud-pr-review")
-    # Startup and teardown need room past the flow's own budget.
-    assert job["work_pool"]["job_variables"]["timeout"] >= (
-        pr_review.pr_review.timeout_seconds + 300
-    )
