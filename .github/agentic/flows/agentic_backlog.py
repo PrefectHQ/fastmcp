@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
@@ -126,16 +126,31 @@ def handled_key(number: int) -> str:
 MAINTAINER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 
-def contributions(pulls: list[dict]) -> list[dict]:
-    """Open, ready pull requests from people outside the maintainers.
+GATE_LABEL = "missing-issue-link"
+# How far back a PR the issue-link gate closed still counts as waiting on a
+# decision about its author.
+GATED_WINDOW = timedelta(days=30)
 
-    Maintainers' own PRs and bot PRs are not triage's to review.
+
+def gated(pull: dict) -> bool:
+    """Closed by the issue-link gate and not merged: waiting on an assignment."""
+    labels = {label.get("name") for label in pull.get("labels") or []}
+    merged = pull.get("merged_at") or (pull.get("pull_request") or {}).get("merged_at")
+    return pull.get("state") == "closed" and not merged and GATE_LABEL in labels
+
+
+def contributions(pulls: list[dict]) -> list[dict]:
+    """Open, ready pull requests from people outside the maintainers, and their
+    PRs the issue-link gate closed.
+
+    The gate closes an outside PR within seconds of opening it, so a hand-off
+    that counted only open PRs never saw it arrive. Maintainers' own PRs and bot
+    PRs are not triage's to review.
     """
     return [
         pull
         for pull in pulls
-        if pull.get("state") == "open"
-        and not pull.get("draft")
+        if ((pull.get("state") == "open" and not pull.get("draft")) or gated(pull))
         and (pull.get("user") or {}).get("type") == "User"
         and pull.get("author_association") not in MAINTAINER_ASSOCIATIONS
     ]
@@ -203,6 +218,40 @@ def open_pulls(read: Callable[[str], object], pages: int = 3) -> list[dict]:
     raise ValueError("More open pull requests than the follow-through bound")
 
 
+def gated_pulls(read: Callable[[str], object], now: datetime) -> list[dict]:
+    """Outside PRs the issue-link gate closed within `GATED_WINDOW`.
+
+    The issues listing carries each PR's labels, body, author and comment count;
+    it has no head commit, which a closed PR doesn't need for its hand-off.
+    """
+    since = now - GATED_WINDOW
+    found: list[dict] = []
+    for page in range(1, 4):
+        rows = read(
+            f"repos/PrefectHQ/fastmcp/issues?state=closed&labels={GATE_LABEL}"
+            f"&sort=updated&direction=desc&per_page=100&page={page}"
+        )
+        if not isinstance(rows, list):
+            raise ValueError("Expected a page of gate-closed pull requests")
+        for row in rows:
+            closed = row.get("closed_at") if isinstance(row, dict) else None
+            if (
+                closed
+                and "pull_request" in row
+                and gated(row)
+                and datetime.fromisoformat(closed.replace("Z", "+00:00")) >= since
+            ):
+                found.append(row)
+        if len(rows) < 100:
+            break
+    return found
+
+
+def handoff_pulls(read: Callable[[str], object], now: datetime) -> list[dict]:
+    """Every contribution a hand-off depends on: open PRs and gate-closed ones."""
+    return open_pulls(read) + gated_pulls(read, now)
+
+
 def with_discussion(read: Callable[[str], object], pulls: list[dict]) -> list[dict]:
     """Add each PR's conversation comment count, which the pulls listing leaves out.
 
@@ -232,7 +281,7 @@ def handoffs(read: Callable[[str], object], numbers: list[int]) -> dict[str, str
     """
     if not numbers:
         return {}
-    pulls = open_pulls(read)
+    pulls = handoff_pulls(read, datetime.now(UTC))
     found = {}
     for number in numbers:
         issue = read(f"repos/PrefectHQ/fastmcp/issues/{number}")
