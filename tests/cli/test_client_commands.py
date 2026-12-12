@@ -960,6 +960,25 @@ class TestListCommandCLI:
 
         assert "tree() -> dict | None" in capsys.readouterr().out
 
+    @pytest.mark.parametrize("dereference_schemas", [True, False])
+    async def test_list_recursive_model_param(
+        self, dereference_schemas: bool, capsys: pytest.CaptureFixture[str]
+    ):
+        server = FastMCP("TreeServer", dereference_schemas=dereference_schemas)
+
+        @server.tool
+        def walk(root: Node, maybe: Node | None = None) -> Node:
+            return root
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server")
+
+        out = capsys.readouterr().out
+        assert "walk(root: dict, maybe: dict | None = ...) -> dict" in out
+
     @pytest.mark.usefixtures("_patch_client")
     async def test_list_json(self, capsys: pytest.CaptureFixture[str]):
         await list_command("fake://server", json_output=True)

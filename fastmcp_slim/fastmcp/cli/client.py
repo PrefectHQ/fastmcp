@@ -577,12 +577,14 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
     """Build ``name(param: type, ...) -> return_type`` from a tool's JSON schemas."""
 
     params: list[str] = []
-    schema = tool.input_schema
+    # Resolve refs while the root's $defs are in reach, as for the output.
+    schema = dereference_refs(tool.input_schema)
+    input_defs = schema.get("$defs")
     properties = schema.get("properties", {})
     required = set(schema.get("required", []))
 
     for prop_name, prop_schema in properties.items():
-        type_str = _json_schema_type_to_str(prop_schema)
+        type_str = _json_schema_type_to_str(prop_schema, input_defs)
         if prop_name in required:
             params.append(f"{prop_name}: {type_str}")
         else:
