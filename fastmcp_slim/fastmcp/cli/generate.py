@@ -221,6 +221,11 @@ def serialize_transport(
 # ---------------------------------------------------------------------------
 
 
+_RESERVED_PARAM_NAMES = frozenset(
+    {"_call_tool", "_json_text", "isinstance", "json", "str"}
+)
+
+
 def _to_python_identifier(name: str) -> str:
     """Sanitize a string into a valid Python identifier."""
     safe = re.sub(r"[^a-zA-Z0-9_]", "_", name)
@@ -229,6 +234,16 @@ def _to_python_identifier(name: str) -> str:
     safe = safe or "_unnamed"
     if keyword.iskeyword(safe):
         safe = f"{safe}_"
+    return safe
+
+
+def _to_param_identifier(prop_name: str) -> str:
+    """Sanitize a property name into a Python parameter name safe for tool bodies."""
+    safe = _to_python_identifier(prop_name)
+    if safe in _RESERVED_PARAM_NAMES:
+        # The command body refers to these names, so a parameter must not
+        # shadow them. Cyclopts drops the trailing underscore from the flag.
+        return f"{safe}_"
     return safe
 
 
@@ -242,23 +257,27 @@ def _resolve_tool_param_flags(
     - ``explicit_name`` is the explicit flag to pass to ``cyclopts.Parameter(name=...)``,
       or ``None`` if the parameter can rely on cyclopts' default name transform.
     """
-    items: list[tuple[str, str, str, str]] = []
+    items: list[tuple[str, str, str, str, bool]] = []
     for prop_name in properties:
-        safe_name = _to_python_identifier(prop_name)
-        if safe_name in {"_call_tool", "_json_text", "isinstance", "json", "str"}:
-            safe_name = f"{safe_name}_"
-        default_flag = _param_to_cli_flag(prop_name)
+        safe_name = _to_param_identifier(prop_name)
+        transformed = cyclopts.default_name_transform(safe_name)
+        default_flag = f"--{transformed}" if transformed else "--arg"
         norm_key = default_flag.replace("_", "-")
-        items.append((prop_name, safe_name, default_flag, norm_key))
+        # When cyclopts' default name transform reduces safe_name to empty
+        # (non-ASCII or underscore-only names), pass the fallback flag explicitly
+        # so cyclopts registers it instead of an unusable `--` option.
+        needs_explicit = not transformed
+        items.append((prop_name, safe_name, default_flag, norm_key, needs_explicit))
 
-    groups: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
-    for prop_name, safe_name, default_flag, norm_key in items:
-        groups[norm_key].append((prop_name, safe_name, default_flag))
+    groups: dict[str, list[tuple[str, str, str, bool]]] = defaultdict(list)
+    for prop_name, safe_name, default_flag, norm_key, needs_explicit in items:
+        groups[norm_key].append((prop_name, safe_name, default_flag, needs_explicit))
 
     # Fast path: no collisions anywhere in the tool
     if all(len(group) == 1 for group in groups.values()):
         return {
-            prop_name: (default_flag, None) for prop_name, _, default_flag, _ in items
+            prop_name: (default_flag, default_flag if needs_explicit else None)
+            for prop_name, _, default_flag, _, needs_explicit in items
         }
 
     result: dict[str, tuple[str, str | None]] = {}
@@ -267,38 +286,49 @@ def _resolve_tool_param_flags(
     # Pass 1: non-colliding flags claim their default
     for norm_key, group_items in groups.items():
         if len(group_items) == 1:
-            prop_name, _safe_name, default_flag = group_items[0]
-            result[prop_name] = (default_flag, None)
+            prop_name, _safe_name, default_flag, needs_explicit = group_items[0]
+            result[prop_name] = (
+                default_flag,
+                default_flag if needs_explicit else None,
+            )
             assigned_norms.add(norm_key)
 
-    # Pass 2: resolve colliding flags
+    # Pass 2a: colliding groups with a unique exact lowercase default claim it
+    # first so order within a group or suffixes from another group cannot steal it.
     for norm_key, group_items in groups.items():
-        if len(group_items) <= 1:
+        if len(group_items) <= 1 or norm_key in assigned_norms:
             continue
-
-        # If exactly one matches the default flag in lowercase snake_case, let it keep the default
         exact_default = [
-            (p, s, d)
-            for p, s, d in group_items
+            (p, s, d, ne)
+            for p, s, d, ne in group_items
             if f"--{p.replace('_', '-')}".lower() == d and p.islower()
         ]
-        default_prop = exact_default[0][0] if len(exact_default) == 1 else None
+        if len(exact_default) == 1:
+            prop_name, _safe_name, default_flag, needs_explicit = exact_default[0]
+            result[prop_name] = (
+                default_flag,
+                default_flag if needs_explicit else None,
+            )
+            assigned_norms.add(norm_key)
 
-        for prop_name, safe_name, default_flag in group_items:
-            if prop_name == default_prop and norm_key not in assigned_norms:
-                result[prop_name] = (default_flag, None)
-                assigned_norms.add(norm_key)
-            else:
-                candidate = f"--{safe_name.rstrip('_')}"
+    # Pass 2b: resolve remaining colliding flags
+    for group_items in groups.values():
+        if len(group_items) <= 1:
+            continue
+        for prop_name, safe_name, default_flag, _needs_explicit in group_items:
+            if prop_name in result:
+                continue
+            stripped = safe_name.strip("_")
+            candidate = f"--{stripped}" if stripped else default_flag
+            norm = candidate.replace("_", "-")
+            if norm in assigned_norms:
+                suffix = 2
+                while f"{norm}-{suffix}" in assigned_norms:
+                    suffix += 1
+                candidate = f"{candidate}-{suffix}"
                 norm = candidate.replace("_", "-")
-                if norm in assigned_norms:
-                    suffix = 2
-                    while f"{norm}-{suffix}" in assigned_norms:
-                        suffix += 1
-                    candidate = f"{candidate}-{suffix}"
-                    norm = candidate.replace("_", "-")
-                assigned_norms.add(norm)
-                result[prop_name] = (candidate, candidate)
+            assigned_norms.add(norm)
+            result[prop_name] = (candidate, candidate)
 
     return result
 
@@ -316,17 +346,13 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
     json_params: list[tuple[str, str]] = []  # (prop_name, decoder)
     seen_names: dict[str, str] = {}  # safe_name -> original prop_name
 
-    base_names = {_to_python_identifier(p) for p in properties}
+    base_names = {_to_param_identifier(p) for p in properties}
 
     for prop_name, prop_schema in properties.items():
         py_type, needs_json = _schema_to_python_type(prop_schema)
         help_text = prop_schema.get("description", "")
         is_required = prop_name in required
-        safe_name = _to_python_identifier(prop_name)
-        if safe_name in {"_call_tool", "_json_text", "isinstance", "json", "str"}:
-            # The command body refers to these names, so a parameter must not
-            # shadow them. Cyclopts drops the trailing underscore from the flag.
-            safe_name = f"{safe_name}_"
+        safe_name = _to_param_identifier(prop_name)
 
         # Disambiguate properties that sanitize to the same Python identifier
         # (a-b/a_b, user.name/user_name) instead of aborting the whole script.
@@ -351,7 +377,12 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
             help_text = f"{help_text}\\n{schema_help}" if help_text else schema_help
             json_params.append((prop_name, "json.loads"))
 
-        _, explicit_name = param_flags[prop_name]
+        cli_flag, explicit_name = param_flags[prop_name]
+        if (
+            explicit_name is None
+            and f"--{cyclopts.default_name_transform(safe_name)}" != cli_flag
+        ):
+            explicit_name = cli_flag
         flag_arg = f'name="{explicit_name}", ' if explicit_name else ""
 
         # Build parameter annotation
@@ -703,15 +734,12 @@ _JSON_SCHEMA_TYPE_LABELS: dict[str, str] = {
 def _param_to_cli_flag(prop_name: str) -> str:
     """Convert a JSON Schema property name to its CLI flag form.
 
-    Replicates cyclopts' default_name_transform: camelCase → snake_case,
-    lowercase, underscores → hyphens, strip leading/trailing hyphens.
+    Uses cyclopts' default_name_transform: PascalCase/camelCase → snake_case,
+    lowercase, underscores → hyphens, strip leading/trailing hyphens, falling
+    back to ``--arg`` when nothing remains (e.g. non-ASCII or underscore-only).
     """
-    safe = _to_python_identifier(prop_name)
-    # camelCase / PascalCase → snake_case
-    safe = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", safe)
-    safe = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", safe)
-    safe = safe.lower().replace("_", "-").strip("-")
-    return f"--{safe}" if safe else "--arg"
+    transformed = cyclopts.default_name_transform(_to_python_identifier(prop_name))
+    return f"--{transformed}" if transformed else "--arg"
 
 
 def _schema_type_label(prop_schema: dict[str, Any]) -> str:
