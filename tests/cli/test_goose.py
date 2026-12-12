@@ -11,6 +11,7 @@ from fastmcp.cli.install.goose import (
     goose_command,
     install_goose,
 )
+from fastmcp.cli.install.shared import ResolvedInstallArgs
 
 
 class TestSlugify:
@@ -275,9 +276,15 @@ class TestInstallGoose:
 
 class TestGooseCommand:
     @patch("fastmcp.cli.install.goose.install_goose")
-    @patch("fastmcp.cli.install.goose.process_common_args")
-    async def test_basic(self, mock_process, mock_install):
-        mock_process.return_value = (Path("server.py"), None, "test-server", [], {})
+    @patch("fastmcp.cli.install.goose.resolve_install_args")
+    async def test_basic(self, mock_resolve, mock_install):
+        mock_resolve.return_value = ResolvedInstallArgs(
+            file=Path("server.py"),
+            server_object=None,
+            name="test-server",
+            with_packages=[],
+            env_vars={},
+        )
         mock_install.return_value = True
         await goose_command("server.py")
         mock_install.assert_called_once_with(
@@ -289,9 +296,15 @@ class TestGooseCommand:
         )
 
     @patch("fastmcp.cli.install.goose.install_goose")
-    @patch("fastmcp.cli.install.goose.process_common_args")
-    async def test_failure_exits(self, mock_process, mock_install):
-        mock_process.return_value = (Path("server.py"), None, "test-server", [], {})
+    @patch("fastmcp.cli.install.goose.resolve_install_args")
+    async def test_failure_exits(self, mock_resolve, mock_install):
+        mock_resolve.return_value = ResolvedInstallArgs(
+            file=Path("server.py"),
+            server_object=None,
+            name="test-server",
+            with_packages=[],
+            env_vars={},
+        )
         mock_install.return_value = False
         with pytest.raises(SystemExit) as exc_info:
             await goose_command("server.py")

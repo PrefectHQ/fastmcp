@@ -9,6 +9,7 @@ import subprocess
 import sys
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -179,25 +180,48 @@ def parse_env_var(env_var: str) -> tuple[str, str]:
     return key.strip(), value.strip()
 
 
-async def process_common_args(
+@dataclass(frozen=True, slots=True)
+class ResolvedInstallArgs:
+    """Resolved installation arguments merged from CLI flags and fastmcp.json."""
+
+    file: Path
+    server_object: str | None
+    name: str
+    with_packages: list[str] = field(default_factory=list)
+    env_vars: dict[str, str] | None = None
+    with_editable: list[Path] = field(default_factory=list)
+    python_version: str | None = None
+    with_requirements: Path | None = None
+    project: Path | None = None
+
+
+async def resolve_install_args(
     server_spec: str,
-    server_name: str | None,
-    with_packages: list[str] | None,
-    env_vars: list[str] | None,
-    env_file: Path | None,
-) -> tuple[Path, str | None, str, list[str], dict[str, str] | None]:
-    """Process common arguments shared by all install commands.
+    *,
+    server_name: str | None = None,
+    with_packages: list[str] | None = None,
+    env_vars: list[str] | None = None,
+    env_file: Path | None = None,
+    with_editable: list[Path] | None = None,
+    python_version: str | None = None,
+    with_requirements: Path | None = None,
+    project: Path | None = None,
+) -> ResolvedInstallArgs:
+    """Resolve install arguments from CLI flags and an optional fastmcp.json file.
 
     Handles both fastmcp.json config files and traditional file.py:object syntax.
+    CLI flags take precedence over scalar fastmcp.json environment settings
+    (`python`, `requirements`, `project`), while list settings (`dependencies`,
+    `editable`) are merged and deduplicated.
     """
-    # Convert None to empty lists for list parameters
-    with_packages = with_packages or []
-    env_vars = env_vars or []
-    # Create MCPServerConfig from server_spec
-    config = None
+    cli_packages = list(with_packages or [])
+    cli_editable = list(with_editable or [])
+    env_vars = list(env_vars or [])
+
+    config: MCPServerConfig
     config_path: Path | None = None
     if server_spec.endswith(".json"):
-        config_path = Path(server_spec).resolve()
+        config_path = Path(os.path.abspath(Path(server_spec).expanduser()))
         if not config_path.exists():
             print(f"[red]Configuration file not found: {config_path}[/red]")
             sys.exit(1)
@@ -211,15 +235,9 @@ async def process_common_args(
                 # MCPConfig files aren't supported for install
                 print("[red]MCPConfig files are not supported for installation[/red]")
                 sys.exit(1)
-            else:
-                # It's a MCPServerConfig
-                config = MCPServerConfig.from_file(config_path)
 
-                # Merge packages from config if not overridden
-                if config.environment.dependencies:
-                    # Merge with CLI packages (CLI takes precedence)
-                    config_packages = list(config.environment.dependencies)
-                    with_packages = list(set(with_packages + config_packages))
+            # It's a MCPServerConfig
+            config = MCPServerConfig.from_file(config_path)
         except (json.JSONDecodeError, ValidationError) as e:
             print(f"[red]Invalid configuration file: {e}[/red]")
             sys.exit(1)
@@ -227,6 +245,29 @@ async def process_common_args(
         # Create config from file path
         source = FileSystemSource(path=server_spec)
         config = MCPServerConfig(source=source)
+
+    # Merge environment settings from config with CLI flags (CLI takes precedence
+    # for scalar settings; list settings are combined and deduplicated).
+    resolved_packages = list(
+        dict.fromkeys([*cli_packages, *(config.environment.dependencies or [])])
+    )
+    resolved_editable: list[Path] = []
+    seen_editable: set[Path] = set()
+    for editable_path in [*(config.environment.editable or []), *cli_editable]:
+        canonical = editable_path.expanduser().resolve()
+        if canonical not in seen_editable:
+            seen_editable.add(canonical)
+            resolved_editable.append(editable_path)
+
+    resolved_python = (
+        python_version if python_version is not None else config.environment.python
+    )
+    resolved_requirements = (
+        with_requirements
+        if with_requirements is not None
+        else config.environment.requirements
+    )
+    resolved_project = project if project is not None else config.environment.project
 
     # Extract file and server_object from the source
     # The FileSystemSource handles parsing path:object syntax
@@ -248,7 +289,13 @@ async def process_common_args(
             "file": str(file),
             "server_name": server_name,
             "server_object": server_object,
-            "with_packages": with_packages,
+            "with_packages": resolved_packages,
+            "with_editable": [str(p) for p in resolved_editable],
+            "python_version": resolved_python,
+            "with_requirements": (
+                str(resolved_requirements) if resolved_requirements else None
+            ),
+            "project": str(resolved_project) if resolved_project else None,
         },
     )
 
@@ -296,7 +343,44 @@ async def process_common_args(
             key, value = parse_env_var(env_var)
             env_dict[key] = value
 
-    return file, server_object, name, with_packages, env_dict
+    return ResolvedInstallArgs(
+        file=file,
+        server_object=server_object,
+        name=name,
+        with_packages=resolved_packages,
+        env_vars=env_dict,
+        with_editable=resolved_editable,
+        python_version=resolved_python,
+        with_requirements=resolved_requirements,
+        project=resolved_project,
+    )
+
+
+async def process_common_args(
+    server_spec: str,
+    server_name: str | None,
+    with_packages: list[str] | None,
+    env_vars: list[str] | None,
+    env_file: Path | None,
+) -> tuple[Path, str | None, str, list[str], dict[str, str] | None]:
+    """Process common arguments shared by all install commands.
+
+    Handles both fastmcp.json config files and traditional file.py:object syntax.
+    """
+    resolved = await resolve_install_args(
+        server_spec,
+        server_name=server_name,
+        with_packages=with_packages,
+        env_vars=env_vars,
+        env_file=env_file,
+    )
+    return (
+        resolved.file,
+        resolved.server_object,
+        resolved.name,
+        resolved.with_packages,
+        resolved.env_vars,
+    )
 
 
 def open_deeplink(url: str, *, expected_scheme: str) -> bool:

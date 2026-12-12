@@ -13,7 +13,7 @@ from rich import print as rich_print
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
-from .shared import process_common_args
+from .shared import resolve_install_args
 
 logger = get_logger(__name__)
 
@@ -135,21 +135,25 @@ async def stdio_command(
     Args:
         server_spec: Python file to run, optionally with :object suffix
     """
-    with_editable = with_editable or []
-    with_packages = with_packages or []
-    file, server_object, _name, packages, _env_dict = await process_common_args(
-        server_spec, server_name, with_packages, [], None
-    )
-
-    success = install_stdio(
-        file=file,
-        server_object=server_object,
+    resolved = await resolve_install_args(
+        server_spec,
+        server_name=server_name,
+        with_packages=with_packages,
         with_editable=with_editable,
-        with_packages=packages,
-        copy=copy,
         python_version=python,
         with_requirements=with_requirements,
         project=project,
+    )
+
+    success = install_stdio(
+        file=resolved.file,
+        server_object=resolved.server_object,
+        with_editable=resolved.with_editable,
+        with_packages=resolved.with_packages,
+        copy=copy,
+        python_version=resolved.python_version,
+        with_requirements=resolved.with_requirements,
+        project=resolved.project,
     )
 
     if not success:

@@ -64,7 +64,7 @@ class UVEnvironment(Environment):
 
         # Add project if specified
         if self.project:
-            args.extend(["--project", str(self.project.resolve())])
+            args.extend(["--project", str(self.project.expanduser().resolve())])
 
         # Add Python version if specified (only if no project, as project has its own Python)
         if self.python and not self.project:
@@ -78,12 +78,16 @@ class UVEnvironment(Environment):
 
         # Add requirements file
         if self.requirements:
-            args.extend(["--with-requirements", str(self.requirements.resolve())])
+            args.extend(
+                ["--with-requirements", str(self.requirements.expanduser().resolve())]
+            )
 
         # Add editable packages
         if self.editable:
             for editable_path in self.editable:
-                args.extend(["--with-editable", str(editable_path.resolve())])
+                args.extend(
+                    ["--with-editable", str(editable_path.expanduser().resolve())]
+                )
 
         # Add the command
         args.extend(command)
@@ -218,7 +222,7 @@ class UVEnvironment(Environment):
         if self.requirements:
             logger.debug(f"Adding requirements from {self.requirements}")
             # Resolve requirements path relative to current directory
-            req_path = Path(self.requirements).resolve()
+            req_path = Path(self.requirements).expanduser().resolve()
             try:
                 subprocess.run(
                     [
@@ -240,7 +244,9 @@ class UVEnvironment(Environment):
 
         # Add editable packages if specified
         if self.editable:
-            editable_paths = [str(Path(e).resolve()) for e in self.editable]
+            editable_paths = [
+                str(Path(e).expanduser().resolve()) for e in self.editable
+            ]
             logger.debug(f"Adding editable packages: {', '.join(editable_paths)}")
             try:
                 subprocess.run(

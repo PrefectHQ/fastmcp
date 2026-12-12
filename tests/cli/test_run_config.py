@@ -279,10 +279,17 @@ def test_config_subset_independence(tmp_path):
     assert config.deployment.port == 3000
 
 
-def test_environment_config_path_resolution(tmp_path):
-    """Test that paths in environment config are resolved correctly."""
+def test_environment_config_path_resolution(tmp_path, monkeypatch):
+    """Test that paths in environment config are resolved relative to config dir."""
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    caller_dir = tmp_path / "caller"
+    caller_dir.mkdir()
+    other_project = tmp_path / "other-project"
+    other_project.mkdir()
+
     # Create requirements file
-    reqs_file = tmp_path / "requirements.txt"
+    reqs_file = app_dir / "requirements.txt"
     reqs_file.write_text("fastmcp>=2.0")
 
     config_data = {
@@ -294,23 +301,28 @@ def test_environment_config_path_resolution(tmp_path):
         },
     }
 
-    config_file = tmp_path / "fastmcp.json"
+    config_file = app_dir / "fastmcp.json"
     config_file.write_text(json.dumps(config_data))
 
     # Create server file
-    server_file = tmp_path / "server.py"
+    server_file = app_dir / "server.py"
     server_file.write_text("# Server")
 
+    monkeypatch.chdir(caller_dir)
     config = load_mcp_server_config(config_file)
 
-    # Check that UV command is built with resolved paths
+    # Check that UV command is built with paths resolved relative to config file
     uv_cmd = config.environment.build_command(["fastmcp", "run", "server.py"])
 
     assert "--with-requirements" in uv_cmd
     assert "--project" in uv_cmd
-    # Path should be resolved relative to config file
+    assert "--with-editable" in uv_cmd
     req_idx = uv_cmd.index("--with-requirements") + 1
-    assert Path(uv_cmd[req_idx]).is_absolute() or uv_cmd[req_idx] == "requirements.txt"
+    proj_idx = uv_cmd.index("--project") + 1
+    edit_idx = uv_cmd.index("--with-editable") + 1
+    assert Path(uv_cmd[req_idx]) == reqs_file.resolve()
+    assert Path(uv_cmd[proj_idx]) == app_dir.resolve()
+    assert Path(uv_cmd[edit_idx]) == other_project.resolve()
 
 
 def test_relative_config_path_survives_deployment_cwd(tmp_path, monkeypatch):
@@ -350,7 +362,7 @@ def test_config_symlink_keeps_its_own_name(tmp_path, monkeypatch):
 
 
 def test_load_and_merge_config_anchors_paths_to_config_dir(tmp_path, monkeypatch):
-    """Relative source and requirements paths resolve beside fastmcp.json, not the cwd."""
+    """Relative source and environment paths resolve beside fastmcp.json, not the cwd."""
     config_dir = tmp_path / "project" / "config"
     config_dir.mkdir(parents=True)
     caller_dir = tmp_path / "caller"
@@ -360,7 +372,11 @@ def test_load_and_merge_config_anchors_paths_to_config_dir(tmp_path, monkeypatch
         json.dumps(
             {
                 "source": {"path": "../src/server.py"},
-                "environment": {"requirements": "requirements.txt"},
+                "environment": {
+                    "requirements": "requirements.txt",
+                    "project": "..",
+                    "editable": [".", "../shared"],
+                },
             }
         )
     )
@@ -370,6 +386,11 @@ def test_load_and_merge_config_anchors_paths_to_config_dir(tmp_path, monkeypatch
 
     assert config.source.path == os.path.abspath(tmp_path / "project/src/server.py")
     assert config.environment.requirements == config_dir / "requirements.txt"
+    assert config.environment.project == Path(os.path.abspath(tmp_path / "project"))
+    assert config.environment.editable == [
+        config_dir,
+        Path(os.path.abspath(tmp_path / "project/shared")),
+    ]
 
 
 def test_symlinked_config_anchors_paths_beside_the_link(tmp_path, monkeypatch):
@@ -377,7 +398,18 @@ def test_symlinked_config_anchors_paths_beside_the_link(tmp_path, monkeypatch):
     shared = tmp_path / "shared"
     shared.mkdir()
     target = shared / "fastmcp.json"
-    target.write_text(json.dumps({"source": {"path": "server.py"}}))
+    target.write_text(
+        json.dumps(
+            {
+                "source": {"path": "server.py"},
+                "environment": {
+                    "requirements": "requirements.txt",
+                    "project": ".",
+                    "editable": ["pkg"],
+                },
+            }
+        )
+    )
     project = tmp_path / "project"
     project.mkdir()
     link = project / "fastmcp.json"
@@ -392,3 +424,13 @@ def test_symlinked_config_anchors_paths_beside_the_link(tmp_path, monkeypatch):
 
     assert merged.source.path == os.path.abspath(project / "server.py")
     assert loaded.source.path == os.path.abspath(project / "server.py")
+    assert merged.environment.requirements == Path(
+        os.path.abspath(project / "requirements.txt")
+    )
+    assert loaded.environment.requirements == Path(
+        os.path.abspath(project / "requirements.txt")
+    )
+    assert merged.environment.project == Path(os.path.abspath(project))
+    assert loaded.environment.project == Path(os.path.abspath(project))
+    assert merged.environment.editable == [Path(os.path.abspath(project / "pkg"))]
+    assert loaded.environment.editable == [Path(os.path.abspath(project / "pkg"))]

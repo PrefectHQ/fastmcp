@@ -12,7 +12,7 @@ from rich import print
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
-from .shared import process_common_args, run_cli_command, validate_server_name
+from .shared import resolve_install_args, run_cli_command, validate_server_name
 
 logger = get_logger(__name__)
 
@@ -216,27 +216,31 @@ async def claude_code_command(
     Args:
         server_spec: Python file to install, optionally with :object suffix
     """
-    # Convert None to empty lists for list parameters
-    with_editable = with_editable or []
-    with_packages = with_packages or []
-    env_vars = env_vars or []
-    file, server_object, name, packages, env_dict = await process_common_args(
-        server_spec, server_name, with_packages, env_vars, env_file
-    )
-
-    success = install_claude_code(
-        file=file,
-        server_object=server_object,
-        name=name,
+    resolved = await resolve_install_args(
+        server_spec,
+        server_name=server_name,
+        with_packages=with_packages,
+        env_vars=env_vars,
+        env_file=env_file,
         with_editable=with_editable,
-        with_packages=packages,
-        env_vars=env_dict,
         python_version=python,
         with_requirements=with_requirements,
         project=project,
     )
 
+    success = install_claude_code(
+        file=resolved.file,
+        server_object=resolved.server_object,
+        name=resolved.name,
+        with_editable=resolved.with_editable,
+        with_packages=resolved.with_packages,
+        env_vars=resolved.env_vars,
+        python_version=resolved.python_version,
+        with_requirements=resolved.with_requirements,
+        project=resolved.project,
+    )
+
     if success:
-        print(f"[green]Successfully installed '{name}' in Claude Code[/green]")
+        print(f"[green]Successfully installed '{resolved.name}' in Claude Code[/green]")
     else:
         sys.exit(1)

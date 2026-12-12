@@ -14,7 +14,7 @@ from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
 from .shared import open_deeplink as _shared_open_deeplink
-from .shared import process_common_args
+from .shared import resolve_install_args
 
 logger = get_logger(__name__)
 
@@ -296,24 +296,28 @@ async def cursor_command(
     Args:
         server_spec: Python file to install, optionally with :object suffix
     """
-    # Convert None to empty lists for list parameters
-    with_editable = with_editable or []
-    with_packages = with_packages or []
-    env_vars = env_vars or []
-    file, server_object, name, with_packages, env_dict = await process_common_args(
-        server_spec, server_name, with_packages, env_vars, env_file
-    )
-
-    success = install_cursor(
-        file=file,
-        server_object=server_object,
-        name=name,
-        with_editable=with_editable,
+    resolved = await resolve_install_args(
+        server_spec,
+        server_name=server_name,
         with_packages=with_packages,
-        env_vars=env_dict,
+        env_vars=env_vars,
+        env_file=env_file,
+        with_editable=with_editable,
         python_version=python,
         with_requirements=with_requirements,
         project=project,
+    )
+
+    success = install_cursor(
+        file=resolved.file,
+        server_object=resolved.server_object,
+        name=resolved.name,
+        with_editable=resolved.with_editable,
+        with_packages=resolved.with_packages,
+        env_vars=resolved.env_vars,
+        python_version=resolved.python_version,
+        with_requirements=resolved.with_requirements,
+        project=resolved.project,
         workspace=workspace,
     )
 

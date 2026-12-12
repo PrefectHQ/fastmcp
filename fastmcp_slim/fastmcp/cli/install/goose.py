@@ -11,7 +11,7 @@ from rich import print
 
 from fastmcp.utilities.logging import get_logger
 
-from .shared import open_deeplink, process_common_args
+from .shared import open_deeplink, resolve_install_args
 
 logger = get_logger(__name__)
 
@@ -180,9 +180,6 @@ async def goose_command(
     Args:
         server_spec: Python file to install, optionally with :object suffix
     """
-    with_packages = with_packages or []
-    env_vars = env_vars or []
-
     if env_vars or env_file:
         print(
             "[red]Goose deeplinks cannot include environment variables.[/red]\n"
@@ -192,16 +189,37 @@ async def goose_command(
         )
         sys.exit(1)
 
-    file, server_object, name, with_packages, _env_dict = await process_common_args(
-        server_spec, server_name, with_packages, env_vars, env_file
+    resolved = await resolve_install_args(
+        server_spec,
+        server_name=server_name,
+        with_packages=with_packages,
+        env_vars=env_vars,
+        env_file=env_file,
+        python_version=python,
     )
 
+    unsupported_fields = [
+        field
+        for field, value in (
+            ("project", resolved.project),
+            ("requirements", resolved.with_requirements),
+            ("editable", resolved.with_editable),
+        )
+        if value
+    ]
+    if unsupported_fields:
+        print(
+            f"[yellow]Warning: Goose deeplinks use uvx and do not support "
+            f"{', '.join(unsupported_fields)} from fastmcp.json. "
+            "Use `fastmcp install mcp-json` for full environment support.[/yellow]"
+        )
+
     success = install_goose(
-        file=file,
-        server_object=server_object,
-        name=name,
-        with_packages=with_packages,
-        python_version=python,
+        file=resolved.file,
+        server_object=resolved.server_object,
+        name=resolved.name,
+        with_packages=resolved.with_packages,
+        python_version=resolved.python_version,
     )
 
     if not success:

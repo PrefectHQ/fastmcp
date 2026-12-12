@@ -12,6 +12,7 @@ from fastmcp.cli.install.cursor import (
     install_cursor_workspace,
     open_deeplink,
 )
+from fastmcp.cli.install.shared import ResolvedInstallArgs
 from fastmcp.mcp_config import StdioMCPServer
 
 
@@ -457,15 +458,15 @@ class TestCursorCommand:
     """Test the cursor CLI command."""
 
     @patch("fastmcp.cli.install.cursor.install_cursor")
-    @patch("fastmcp.cli.install.cursor.process_common_args")
-    async def test_cursor_command_basic(self, mock_process_args, mock_install):
+    @patch("fastmcp.cli.install.cursor.resolve_install_args")
+    async def test_cursor_command_basic(self, mock_resolve_args, mock_install):
         """Test basic cursor command execution."""
-        mock_process_args.return_value = (
-            Path("server.py"),
-            None,
-            "test-server",
-            [],
-            {},
+        mock_resolve_args.return_value = ResolvedInstallArgs(
+            file=Path("server.py"),
+            server_object=None,
+            name="test-server",
+            with_packages=[],
+            env_vars={},
         )
         mock_install.return_value = True
 
@@ -487,15 +488,15 @@ class TestCursorCommand:
         mock_exit.assert_not_called()
 
     @patch("fastmcp.cli.install.cursor.install_cursor")
-    @patch("fastmcp.cli.install.cursor.process_common_args")
-    async def test_cursor_command_failure(self, mock_process_args, mock_install):
+    @patch("fastmcp.cli.install.cursor.resolve_install_args")
+    async def test_cursor_command_failure(self, mock_resolve_args, mock_install):
         """Test cursor command when installation fails."""
-        mock_process_args.return_value = (
-            Path("server.py"),
-            None,
-            "test-server",
-            [],
-            {},
+        mock_resolve_args.return_value = ResolvedInstallArgs(
+            file=Path("server.py"),
+            server_object=None,
+            name="test-server",
+            with_packages=[],
+            env_vars={},
         )
         mock_install.return_value = False
 
