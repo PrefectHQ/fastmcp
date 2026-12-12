@@ -31,6 +31,7 @@ from fastmcp.utilities.openapi.director import (
     _missing_path_arguments,
     _prepare_parameter_map,
 )
+from fastmcp.utilities.openapi.schemas import _json_body_accepts_extra_properties
 from fastmcp.utilities.tasks import TaskConfig
 
 if TYPE_CHECKING:
@@ -269,9 +270,12 @@ class OpenAPITool(Tool):
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         """Execute the HTTP request using RequestDirector."""
         _, parameter_map = _prepare_parameter_map(self._route)
-        # The director drops arguments outside its parameter map; strict
-        # servers reject them instead, using the same key set.
-        if _strict_input_validation():
+        # The director drops arguments outside its parameter map unless the
+        # JSON body accepts extra fields; strict servers reject them instead,
+        # using the same key set.
+        if _strict_input_validation() and not _json_body_accepts_extra_properties(
+            self._route
+        ):
             accepted = {*self.parameters.get("properties", {}), *parameter_map}
             if unknown := sorted(arguments.keys() - accepted):
                 raise ValidationError(
@@ -309,6 +313,8 @@ class OpenAPITool(Tool):
             )
 
             _forward_client_headers(request, self._forward_client_headers)
+        except ValidationError:
+            raise
         except Exception as e:
             raise ValueError(
                 f"Error building request for {self._route.method.upper()} "

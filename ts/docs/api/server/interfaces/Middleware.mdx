@@ -1,0 +1,251 @@
+---
+title: "Middleware"
+---
+
+Defined in: [server/middleware.ts:26](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L26)
+
+A middleware hook. Either call `next()` and return (optionally transforming) its
+result, or short-circuit by returning your own result without calling `next()`.
+The return is typed `Promise<unknown>` because a hook can substitute any result
+shape for the method it intercepts; the framework resolves the concrete type at
+the call boundary.
+
+## Methods
+
+### checkResourceAccess()?
+
+```ts
+checkResourceAccess?(uri, context): void | Promise<void>;
+```
+
+Defined in: [server/middleware.ts:28](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L28)
+
+Authorize a resource read; also called before publishing a skill's manifest.
+
+#### Parameters
+
+##### uri
+
+`string`
+
+##### context
+
+[`McpContext`](/api/server/interfaces/McpContext)
+
+#### Returns
+
+`void` \| `Promise`&lt;`void`&gt;
+
+***
+
+### onCallTool()?
+
+```ts
+onCallTool?(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:37](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L37)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+***
+
+### onGetPrompt()?
+
+```ts
+onGetPrompt?(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:42](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L42)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+***
+
+### onListPrompts()?
+
+```ts
+onListPrompts?(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:43](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L43)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+***
+
+### onListResources()?
+
+```ts
+onListResources?(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:40](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L40)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+***
+
+### onListResourceTemplates()?
+
+```ts
+onListResourceTemplates?(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:41](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L41)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+***
+
+### onListTools()?
+
+```ts
+onListTools?(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:38](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L38)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+***
+
+### onReadResource()?
+
+```ts
+onReadResource?(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:39](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L39)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+***
+
+### onRequest()?
+
+```ts
+onRequest?(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:34](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L34)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+***
+
+### setup()?
+
+```ts
+setup?(server): void;
+```
+
+Defined in: [server/middleware.ts:31](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L31)
+
+Called once per Server instance. Use to register notification handlers or other server-level setup.
+
+#### Parameters
+
+##### server
+
+`Server`
+
+#### Returns
+
+`void`

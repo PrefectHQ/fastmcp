@@ -1,0 +1,63 @@
+---
+title: "RateLimitingMiddleware"
+---
+
+Defined in: [server/middleware.ts:288](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L288)
+
+Fixed-window counter rate limiter. Resets to full capacity after every windowMs interval.
+
+## Implements
+
+- [`Middleware`](/api/server/interfaces/Middleware)
+
+## Constructors
+
+### Constructor
+
+```ts
+new RateLimitingMiddleware(limit, windowMs?): RateLimitingMiddleware;
+```
+
+Defined in: [server/middleware.ts:292](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L292)
+
+#### Parameters
+
+##### limit
+
+`number`
+
+##### windowMs?
+
+`number` = `60_000`
+
+#### Returns
+
+`RateLimitingMiddleware`
+
+## Methods
+
+### onRequest()
+
+```ts
+onRequest(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:300](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L300)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+#### Implementation of
+
+[`Middleware`](/api/server/interfaces/Middleware).[`onRequest`](/api/server/interfaces/Middleware#onrequest)

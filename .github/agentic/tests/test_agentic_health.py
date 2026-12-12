@@ -46,11 +46,11 @@ def test_scheduled_jobs_flags_late_and_missing():
     finished = {name: NOW - timedelta(minutes=10) for name in SCHEDULED}
     assert scheduled_jobs(finished, NOW) == []
     finished["cloud-triage-follow-through"] = NOW - timedelta(hours=3)
-    finished["cloud-triage-digest"] = None
+    finished["fastmcp-stack-digest"] = None
     keys = {p["key"] for p in scheduled_jobs(finished, NOW)}
     assert keys == {
         "job-late:cloud-triage-follow-through",
-        "job-late:cloud-triage-digest",
+        "job-late:fastmcp-stack-digest",
     }
 
 

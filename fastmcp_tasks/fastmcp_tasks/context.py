@@ -51,10 +51,12 @@ def get_task_scope() -> str | None:
     Returns the raw scope identifier for the current access token, or
     ``None`` when no auth context is present (anonymous tasks).
 
-    The scope is composed as ``client_id|sub`` when the token carries a
-    ``sub`` claim — necessary for fixed-OAuth servers where ``client_id`` is
-    shared across all users — and falls back to ``client_id`` alone for
-    DCR/CIMD flows where the client identity is already per-user.
+    When the token carries a ``sub`` claim the scope includes it — necessary
+    for fixed-OAuth servers where ``client_id`` is shared across all users —
+    together with the ``iss`` claim when present, because ``sub`` is unique
+    only per issuer. Without ``iss`` the scope is ``client_id|sub``; without
+    ``sub`` it falls back to ``client_id`` alone for DCR/CIMD flows where the
+    client identity is already per-user.
 
     Encoding for Redis/Docket keys happens at the boundary in ``keys.py``;
     this function returns the raw value.
@@ -64,10 +66,14 @@ def get_task_scope() -> str | None:
     token = get_access_token()
     if token is None:
         return None
-    sub = token.claims.get("sub") if token.claims else None
-    if sub:
+    claims = token.claims or {}
+    sub = claims.get("sub")
+    if not sub:
+        return token.client_id
+    iss = claims.get("iss")
+    if iss is None:
         return f"{token.client_id}|{sub}"
-    return token.client_id
+    return json.dumps([token.client_id, str(iss), str(sub)], separators=(",", ":"))
 
 
 @dataclass(frozen=True, slots=True)

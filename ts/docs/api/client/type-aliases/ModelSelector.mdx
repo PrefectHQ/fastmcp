@@ -1,0 +1,12 @@
+---
+title: "ModelSelector"
+---
+
+```ts
+type ModelSelector = string | ((prefs) => string);
+```
+
+Defined in: [client/sampling/types.ts:10](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/sampling/types.ts#L10)
+
+Resolve a concrete model name from the server's modelPreferences.
+A plain string always uses that model; a function inspects the preferences.
