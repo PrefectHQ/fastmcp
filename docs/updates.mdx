@@ -6,6 +6,30 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.9" description="December 11, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.9: The Whole Nine Yards"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.9"
+cta="Read the release notes"
+>
+**A server started with `run()` on `127.0.0.1` or `localhost` now rejects requests whose `Host` or `Origin` names another host, with a `421`.** Tunnels such as ngrok and reverse proxies that forward their public hostname are refused until you allow them: list the hostname in `FASTMCP_HTTP_ALLOWED_HOSTS` (or pass `allowed_hosts`), or set `host_origin_protection=False` to turn the check off. Servers bound to other addresses, and apps served through `http_app()`, behave as before.
+
+Thanks to our 32 contributors, including 18 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 3.4.14" description="December 11, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.14: Life of Pi"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.14"
+cta="Read the release notes"
+>
+**A server started with `run()` on `127.0.0.1` or `localhost` now rejects requests whose `Host` or `Origin` names another host, with a `421`.** Tunnels such as ngrok and reverse proxies that forward their public hostname are refused until you allow them: list the hostname in `FASTMCP_HTTP_ALLOWED_HOSTS` (or pass `allowed_hosts`), or set `host_origin_protection=False` to turn the check off. Servers bound to other addresses, and apps served through `http_app()`, behave as before.
+
+Thanks to our 5 contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.8" description="December 9, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.8: You Shall Not Passthrough"
