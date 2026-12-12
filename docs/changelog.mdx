@@ -6,6 +6,22 @@ rss: true
 tag: NEW
 ---
 
+<Update label="v3.4.15" description="2026-12-12">
+
+**[v3.4.15: Token Resistance](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.15)**
+
+**A 3.x proxy that authenticates its callers no longer forwards the client's `Authorization` header to the backend server.** If your backend relied on receiving that token, give it its own credentials by setting `auth` or `headers` on the proxy's backend transport. Proxies without authentication still forward the header.
+
+Thanks to our 2 contributors.
+
+### Fixes 🐞
+* [3.x] Don't pass the client's token through an authenticated proxy by [@zzstoatzz](https://github.com/zzstoatzz) and [@kanywst](https://github.com/kanywst) in [#7263](https://github.com/PrefectHQ/fastmcp/pull/7263)
+
+
+**Full Changelog**: [v3.4.14...v3.4.15](https://github.com/PrefectHQ/fastmcp/compare/v3.4.14...v3.4.15)
+
+</Update>
+
 <Update label="v4.2.9" description="2026-12-11">
 
 **[v4.2.9: The Whole Nine Yards](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.9)**
