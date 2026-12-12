@@ -67,6 +67,7 @@ from prefect.states import Crashed
 from flows.agentic_backlog import (
     MAINTAINER_ASSOCIATIONS,
     addressed,
+    gated_pulls,
     handled_key,
     handoff_revision,
     open_pulls,
@@ -561,18 +562,20 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
     github = GitHub(secret_sync("fastmcp-triage-gh-token"))
     read = github.request
     pulls = open_pulls(read)
+    # Hand-offs also depend on PRs the issue-link gate closed; reviews don't.
+    contributed = pulls + gated_pulls(read, datetime.now(UTC))
     deployment_id, pinned = intake_target()
     source_sha = pinned["runtime"]["source_sha"]
-    issues = owed(read, github.pages, pulls)
+    issues = owed(read, github.pages, contributed)
     for number, item in unseen(github.pages, handled, datetime.now(UTC)).items():
         issues.setdefault(number, item)
     found = plan(
         issues,
-        pulls,
+        contributed,
         handled,
         source_sha,
         max_dispatch,
-        busy(unfinished(deployment_id), pulls),
+        busy(unfinished(deployment_id), contributed),
         attempts(deployment_id, source_sha),
         needs_repair,
     )

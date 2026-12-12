@@ -8,7 +8,7 @@ project (Prefect is not a FastMCP dependency). Cloud workers fetch an immutable
 
 | Job | Starts on | Uses a model | Writes to GitHub |
 |---|---|---|---|
-| `cloud-triage-intake` and `cloud-stack-batch` | an issue or ready PR event from someone without write access | yes (assess, reproduce, triage review) | area and `needs:triage` labels, review-app comments |
+| `cloud-triage-intake` and `cloud-stack-batch` | an issue or ready PR event from someone without write access | yes (assess, reproduce, triage review) | area and `needs:triage` labels, review-app comments, assigns authors of gate-closed PRs the reviewer cleared |
 | `cloud-pr-review` | each new head of a ready maintainer PR | yes | a comment-only review naming the head it judged |
 | `cloud-triage-follow-through` | hourly | no | nothing; it restarts intake and reviews that were dropped |
 | `cloud-triage-health` | hourly | no | nothing; Slack on weekdays |
@@ -18,7 +18,11 @@ project (Prefect is not a FastMCP dependency). Cloud workers fetch an immutable
 | `cloud-triage-memory-sync` | every 30 minutes | no | nothing; the search index |
 
 The GitHub Actions side is separate: the issue-link gate (`require-issue-link.yml`) closes
-outside PRs without an assigned issue and reopens them on assignment, the type labelers label
+outside PRs without an assigned issue and reopens them on assignment. When intake's reviewer
+finds a gate-closed PR a sound fix and proposes assigning its author, intake assigns them
+itself (`flows/agentic_assign.py` lists the checks), and the gate reopens the PR; anything it
+holds stays a maintainer's next step. A PR the gate closes counts as a change to its issue, so
+follow-through triages the issue again within the hour. The type labelers label
 new items, `approve-contributor-ci.yml` approves fork CI that doesn't touch `.github/`, and
 `triage-floor-feed.yml` publishes the floor.
 
@@ -110,7 +114,7 @@ skips items someone else holds. The server needs `WORK_ATPROTO_PASSWORD`; withou
 answer that claims are off.
 
 The Prefect Variable `fastmcp_triage_config` holds `github_writes` ("off", "dry_run" or "on",
-or per feature: `{"labels": "on", "sweep": "dry_run"}`; default "dry_run"), the sweep
+or per feature: `{"labels": "on", "assign": "on", "sweep": "dry_run"}`; default "dry_run"), the sweep
 thresholds under `sweep`, `memory` (`{"mode": "on"}`; default off), and `work` (claims, `{"mode": "on"}`; default off). All are read on every run, so changing them needs no deploy.
 Writes go out as the triage GitHub App, which needs Issues: write. Under `burst`, `max_items` (default 5) and
 `window_hours` (default 24) slow triage down for anyone who opens more issues and PRs than that
