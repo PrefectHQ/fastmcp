@@ -218,7 +218,7 @@ class LocalProvider(
 
     def _named(self, comp_type: type[_C], name: str) -> list[_C]:
         """Return the components of one type registered under a name or URI."""
-        return list(self._by_identity.get((comp_type, name), {}).values())  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+        return list(self._by_identity.get((comp_type, name), {}).values())  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     def _remove_component(self, key: str) -> None:
         """Remove a component from unified storage.
