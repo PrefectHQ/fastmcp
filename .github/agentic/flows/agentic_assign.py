@@ -111,8 +111,12 @@ def refusal(
     standing: Standing,
     burst_limits: BurstConfig,
     now: datetime,
+    pending: int = 0,
 ) -> str | None:
-    """Why this proposal can't be carried out now, or None when it can."""
+    """Why this proposal can't be carried out now, or None when it can.
+
+    `pending` counts assignments to the same author this run already accepted.
+    """
     if not checks_passed(recommendation):
         return "the reviewer's checks didn't all pass"
     number = recommendation["target_number"]
@@ -154,7 +158,7 @@ def refusal(
     if known != "vouched":
         if burst(read, login, 10**9, burst_limits, now):
             return "the author is in a burst"
-        if open_assignments(read, login) >= MAX_OPEN_ASSIGNMENTS:
+        if open_assignments(read, login) + pending >= MAX_OPEN_ASSIGNMENTS:
             return f"the author already holds {MAX_OPEN_ASSIGNMENTS} open assignments"
     return None
 
@@ -168,6 +172,7 @@ def plan_assignments(
 ) -> tuple[list[dict], list[dict]]:
     """(assignments to make, proposals held with the reason), in review order."""
     ready, held = [], []
+    accepted: dict[str, int] = {}
     for recommendation in proposals(review):
         entry = {
             "issue_number": recommendation["target_number"],
@@ -178,13 +183,22 @@ def plan_assignments(
             held.append({**entry, "reason": "over this run's assignment bound"})
             continue
         try:
-            why = refusal(recommendation, read, standing, burst_limits, now)
+            login = str(recommendation["assignee"]).lower()
+            why = refusal(
+                recommendation,
+                read,
+                standing,
+                burst_limits,
+                now,
+                accepted.get(login, 0),
+            )
         except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
             why = f"a lookup failed ({type(error).__name__})"
         if why:
             held.append({**entry, "reason": why})
         else:
             ready.append(entry)
+            accepted[login] = accepted.get(login, 0) + 1
     return ready, held
 
 

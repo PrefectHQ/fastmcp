@@ -221,8 +221,9 @@ def open_pulls(read: Callable[[str], object], pages: int = 3) -> list[dict]:
 def gated_pulls(read: Callable[[str], object], now: datetime) -> list[dict]:
     """Outside PRs the issue-link gate closed within `GATED_WINDOW`.
 
-    The issues listing carries each PR's labels, body, author and comment count;
-    it has no head commit, which a closed PR doesn't need for its hand-off.
+    The issues listing carries each PR's labels, body, author and comment count.
+    Its head commit comes from the PR itself, so a push to a closed PR changes
+    its issue's hand-off like a push to an open one.
     """
     since = now - GATED_WINDOW
     found: list[dict] = []
@@ -241,7 +242,9 @@ def gated_pulls(read: Callable[[str], object], now: datetime) -> list[dict]:
                 and gated(row)
                 and datetime.fromisoformat(closed.replace("Z", "+00:00")) >= since
             ):
-                found.append(row)
+                pull = read(f"repos/PrefectHQ/fastmcp/pulls/{row['number']}")
+                head = pull.get("head") if isinstance(pull, dict) else None
+                found.append({**row, "head": head})
         if len(rows) < 100:
             break
     return found

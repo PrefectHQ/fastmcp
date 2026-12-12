@@ -201,8 +201,54 @@ def test_gate_closed_pr_changes_the_issue_handoff() -> None:
         "repos/PrefectHQ/fastmcp/issues?state=closed&labels=missing-issue-link"
         "&sort=updated&direction=desc&per_page=100&page=1": [closed, old, merged]
     }
+    rows["repos/PrefectHQ/fastmcp/pulls/7271"] = {"head": {"sha": HEAD}}
     pulls = gated_pulls(lambda path: rows[path], NOW)
     assert [p["number"] for p in pulls] == [7271]
-    assert addressed(pulls) == {7240: [closed]}
+    assert addressed(pulls) == {7240: [{**closed, "head": {"sha": HEAD}}]}
     issue = {"number": 7240, "state": "open", "labels": [], "assignees": []}
     assert handoff_revision(issue, pulls) != handoff_revision(issue, [])
+    # A push to the closed PR changes the hand-off too.
+    rows["repos/PrefectHQ/fastmcp/pulls/7271"] = {"head": {"sha": "c" * 40}}
+    pushed = gated_pulls(lambda path: rows[path], NOW)
+    assert handoff_revision(issue, pushed) != handoff_revision(issue, pulls)
+
+
+def test_pending_assignments_count_toward_the_limit() -> None:
+    """Two proposals for one author in a run can't push them past the limit."""
+    second = recommendation(target_number=7300, related_pr=7301)
+    state = github(
+        **{
+            "repos/PrefectHQ/fastmcp/issues?assignee=yosefther&state=open&per_page=100": [
+                {"number": n} for n in (1, 2)
+            ],
+            "repos/PrefectHQ/fastmcp/issues/7300": {
+                "number": 7300,
+                "state": "open",
+                "user": {"login": "someone", "type": "User"},
+                "assignees": [],
+                "labels": [],
+            },
+            "repos/PrefectHQ/fastmcp/pulls/7301": {
+                **github()["repos/PrefectHQ/fastmcp/pulls/7275"],
+                "number": 7301,
+                "body": "Fixes #7300",
+            },
+            "repos/PrefectHQ/fastmcp/pulls/7301/files?per_page=100&page=1": [],
+            "repos/PrefectHQ/fastmcp/issues/7301/comments?per_page=100": [],
+        }
+    )
+    both = review(recommendation())
+    both["bins"]["existing_review"].append(
+        {
+            "issue_number": 7300,
+            "adversarial_review": {
+                "decision": "review_existing",
+                "recommendations": [second],
+            },
+        }
+    )
+    ready, held = plan_assignments(
+        both, reader(state), lambda login: "unknown", BurstConfig(), NOW
+    )
+    assert [r["issue_number"] for r in ready] == [7274]
+    assert "open assignments" in held[0]["reason"]
