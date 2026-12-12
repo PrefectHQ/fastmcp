@@ -91,7 +91,12 @@ def touches_workflows(read: Read, number: int) -> bool:
         )
         if not isinstance(files, list):
             return True
-        if any(str(f.get("filename", "")).startswith(".github/") for f in files):
+        # A rename out of .github/ changes it too, so check the old path as well.
+        if any(
+            str(f.get(key) or "").startswith(".github/")
+            for f in files
+            for key in ("filename", "previous_filename")
+        ):
             return True
         if len(files) < 100:
             return False

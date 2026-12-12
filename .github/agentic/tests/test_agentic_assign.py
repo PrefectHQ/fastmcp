@@ -134,6 +134,17 @@ def test_holds_when_pr_touches_workflows() -> None:
         }
     )
     assert ".github" in held_reason(recommendation(), state)
+    renamed = github(
+        **{
+            "repos/PrefectHQ/fastmcp/pulls/7275/files?per_page=100&page=1": [
+                {
+                    "filename": "scripts/run-tests.yml",
+                    "previous_filename": ".github/workflows/run-tests.yml",
+                }
+            ]
+        }
+    )
+    assert ".github" in held_reason(recommendation(), renamed)
 
 
 def test_holds_when_maintainer_answered_on_pr() -> None:
