@@ -15,7 +15,7 @@ const Notes = struct {
     pub fn remember(app: *Notes, ctx: *fastmcp.Context, args: struct {
         text: []const u8,
 
-        pub const docs = .{ .text = "what to remember, verbatim" };
+        pub const json_schema = .{ .fields = .{ .text = .{ .description = "what to remember, verbatim" } } };
     }) !struct { count: usize } {
         if (args.text.len == 0) return ctx.fail("nothing to remember", .{});
         try app.notes.append(app.gpa, try app.gpa.dupe(u8, args.text));

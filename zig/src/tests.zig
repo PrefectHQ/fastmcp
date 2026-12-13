@@ -24,7 +24,7 @@ const Notes = struct {
         name: []const u8,
         shout: bool = false,
 
-        pub const docs = .{ .name = "who to greet" };
+        pub const json_schema = .{ .fields = .{ .name = .{ .description = "who to greet" } } };
     }) ![]const u8 {
         const text = try ctx.print("hello, {s}", .{args.name});
         if (args.shout) for (text) |*c| {
@@ -914,8 +914,8 @@ test "a NaN or infinity in a result is an error that says where" {
 /// Forms whose answers and defaults are easy to get wrong.
 const Forms = struct {
     pub fn limits(ctx: *fastmcp.Context) !struct { max: f64, count: ?i64 } {
-        return switch (try ctx.elicit("limits", struct { max: f64 = std.math.inf(f64), count: ?i64 = 3 }, "?")) {
-            .accept => |a| .{ .max = if (std.math.isInf(a.max)) -1 else a.max, .count = a.count },
+        return switch (try ctx.elicit("limits", struct { max: ?f64 = null, count: ?i64 = 3 }, "?")) {
+            .accept => |a| .{ .max = a.max orelse -1, .count = a.count },
             .decline, .cancel => ctx.fail("no", .{}),
         };
     }
@@ -937,7 +937,7 @@ const FormsServer = fastmcp.Server(Forms, .{
     .tools = .{ .limits = .{}, .twice = .{} },
 });
 
-test "elicit: a default JSON cannot hold, and null for a default" {
+test "elicit: omitted limit and null for a default" {
     var app: Forms = .{};
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -1386,7 +1386,7 @@ test "events: bad arguments and reader rejections are protocol errors" {
     try testing.expectEqualStrings("bad cursor", rejected.failure.message);
 }
 
-// Field keywords and open-object results, as pydantic Field(...) and a
+// Field constraints and open-object results, as pydantic Field(...) and a
 // python `-> dict[str, Any]` tool.
 
 const Inbox = struct {
@@ -1394,7 +1394,7 @@ const Inbox = struct {
         limit: u16 = 100,
         note: ?[]const u8 = null,
 
-        pub const keywords = .{ .limit = .{ .minimum = 1, .maximum = 500 }, .note = .{ .maxLength = 4 } };
+        pub const json_schema = .{ .fields = .{ .limit = .{ .minimum = 1, .maximum = 500 }, .note = .{ .maxLength = 4 } } };
     }) !json.ArrayHashMap(json.Value) {
         var out: json.ArrayHashMap(json.Value) = .{};
         try out.map.put(ctx.arena, "limit", .{ .integer = args.limit });

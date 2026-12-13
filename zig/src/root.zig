@@ -30,7 +30,7 @@
 const std = @import("std");
 /// The slim layer underneath, for anything fastmcp does not wrap.
 pub const mcp = @import("mcp");
-pub const schema_gen = @import("schema_gen.zig");
+const zschema = @import("zschema");
 /// An Agent Skill as a value (see `skill.zig`).
 pub const Skill = @import("skill.zig").Skill;
 /// The skill catalog behind `.skills`, `.skill_dirs` and `.load_skills`.
@@ -181,7 +181,7 @@ pub const Context = struct {
         if (ctx.task) |t| {
             const request = try mcp.json_text.valueAlloc(ctx.arena, schema.ElicitRequest{ .form = .{
                 .message = message,
-                .requestedSchema = .{ .raw = comptime schema_gen.formOf(T) },
+                .requestedSchema = .{ .raw = comptime zschema.schemaOf(T, .{ .flat = true, .optional = .value_only, .closed = false }) },
             } }, .{ .emit_null_optional_fields = false });
             const answer = t.input(key, .{ .raw = request }) catch |err| switch (err) {
                 error.OutOfMemory => |e| return e,
@@ -195,7 +195,7 @@ pub const Context = struct {
         const raw = answers.get(key) orelse {
             ctx.pending = .{ .key = key, .request = .{ .form = .{
                 .message = message,
-                .requestedSchema = .{ .raw = comptime schema_gen.formOf(T) },
+                .requestedSchema = .{ .raw = comptime zschema.schemaOf(T, .{ .flat = true, .optional = .value_only, .closed = false }) },
             } } };
             return error.InputRequired;
         };
@@ -217,7 +217,7 @@ pub const Context = struct {
                 // The decoder takes more than the schema does: a number for
                 // an enum, a string for a number.
                 const given = try withoutNulls(T, ctx.arena, content);
-                if (!try fits(ctx.arena, comptime schema_gen.formOf(T), given))
+                if (!try fits(ctx.arena, comptime zschema.schemaOf(T, .{ .flat = true, .optional = .value_only, .closed = false }), given))
                     return ctx.reject(.invalid_params, mismatch);
                 const v = try withNulls(T, ctx.arena, given);
                 return .{ .accept = mcp.json_decode.fromValue(T, ctx.arena, v, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
@@ -535,7 +535,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 .name = options.name orelse method,
                 .title = options.title orelse defaultTitle(options.name orelse method),
                 .description = options.description,
-                .inputSchema = .{ .raw = schema_gen.of(sig.Args) },
+                .inputSchema = .{ .raw = zschema.schemaOf(sig.Args, .{}) },
                 .outputSchema = if (structured(R)) .{ .raw = outputSchema(R) } else null,
                 .annotations = options.annotations,
             };
@@ -578,7 +578,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             const final_app = app_methods;
             ext.* = .{
                 .id = id,
-                .settings = schema_gen.jsonOf(if (@hasField(E, "settings")) entry.settings else .{}),
+                .settings = zschema.jsonOf(if (@hasField(E, "settings")) entry.settings else .{}),
                 .methods = &final_wire,
                 .app_methods = &final_app,
             };
@@ -637,7 +637,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     @compileError("prompt " ++ method ++ ": argument " ++ name ++ " must be []const u8 or ?[]const u8");
                 arg.* = .{
                     .name = name,
-                    .description = if (@hasDecl(Args, "docs") and @hasField(@TypeOf(Args.docs), name)) @field(Args.docs, name) else null,
+                    .description = if (@hasDecl(Args, "json_schema") and @hasField(@TypeOf(Args.json_schema), "fields") and @hasField(@TypeOf(Args.json_schema.fields), name) and @hasField(@TypeOf(@field(Args.json_schema.fields, name)), "description")) @field(Args.json_schema.fields, name).description else null,
                     .required = F == []const u8 and attrs.default_value_ptr == null,
                 };
             }
@@ -737,8 +737,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 inline for (event_names, event_options, &self.event_types) |name, o, *t| t.* = .{
                     .name = name,
                     .description = o.description,
-                    .inputSchema = if (comptime EventArgs(o.payload) != void) .{ .raw = comptime schema_gen.of(EventArgs(o.payload)) } else null,
-                    .payloadSchema = .{ .raw = comptime schema_gen.of(o.payload) },
+                    .inputSchema = if (comptime EventArgs(o.payload) != void) .{ .raw = comptime zschema.schemaOf(EventArgs(o.payload), .{}) } else null,
+                    .payloadSchema = .{ .raw = comptime zschema.schemaOf(o.payload, .{}) },
                     .check = Handler.EventCheck(name, o).check,
                     .state = &self.handler,
                     .next_poll_ms = event_poll_ms,
@@ -921,7 +921,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 const R = sig.Result;
                 if (R == schema.Json) return value;
                 if (R == void) return .{ .raw = "{}" };
-                if (comptime !schema_gen.isObject(R)) @compileError("extension method " ++ method ++ " must return a struct, schema.Json or void");
+                if (comptime !zschema.isObject(R)) @compileError("extension method " ++ method ++ " must return a struct, schema.Json or void");
                 if (try nonFinite(req.arena, value)) |found| return req.reject(.internal_error, try found.message(req.arena, "Result"));
                 return .{ .raw = try mcp.json_text.valueAlloc(req.arena, value, .{}) };
             }
@@ -953,7 +953,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 var arguments = params.arguments;
                 if (!strict_input) {
                     const coerced = try laxArguments(sig.Args, req.arena, arguments orelse .{ .object = .empty });
-                    if (try inputProblem(req.arena, schema_gen.of(sig.Args), coerced)) |problem| return .{ .complete = .{
+                    if (try inputProblem(req.arena, zschema.schemaOf(sig.Args, .{}), coerced)) |problem| return .{ .complete = .{
                         .content = try req.arena.dupe(schema.Content, &.{.fromText(try std.fmt.allocPrint(
                             req.arena,
                             "Input validation error: Invalid arguments for tool {s}: {s}",
@@ -1271,12 +1271,12 @@ fn inputProblem(arena: Allocator, schema_text: []const u8, instance: json.Value)
         error.OutOfMemory => |e| return e,
         else => unreachable, // derived at compile time, always valid JSON
     };
-    const failure = mcp.json_schema.validate(arena, schema_value, instance, .{}) catch |err| switch (err) {
+    const failure = @import("zschema").validate(arena, schema_value, instance, .{}) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         error.TooDeep => return "value is nested too deeply to validate",
         error.PatternTooExpensive => return "value is too expensive to match against a pattern",
         // A derived schema has no $ref, pattern or malformed keyword.
-        error.UnsupportedRef, error.UnsupportedPattern, error.InvalidSchema => unreachable,
+        error.UnresolvedRef, error.UnsupportedPattern, error.InvalidSchema => unreachable,
     };
     const f = failure orelse return null;
     if (f.instance_path.len == 0) return f.message;
@@ -1297,7 +1297,7 @@ fn withoutNulls(comptime T: type, arena: Allocator, content: json.Value) Allocat
     return .{ .object = object };
 }
 
-/// Whether `content` is valid against `form`, a schema from `schema_gen`.
+/// Whether `content` is valid against `form`, a schema from `zschema`.
 /// Only running out of memory is an error, so that callers with explicit
 /// error sets do not inherit the validator's.
 fn fits(arena: Allocator, form: []const u8, content: json.Value) Allocator.Error!bool {
@@ -1305,7 +1305,7 @@ fn fits(arena: Allocator, form: []const u8, content: json.Value) Allocator.Error
         error.OutOfMemory => |e| return e,
         else => unreachable, // generated from a type
     };
-    const failure = mcp.json_schema.validate(arena, parsed, content, .{}) catch |err| switch (err) {
+    const failure = @import("zschema").validate(arena, parsed, content, .{}) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         // Nested too deeply, or a form this validator cannot apply.
         else => return false,
@@ -1473,8 +1473,8 @@ fn structured(comptime R: type) bool {
 }
 
 fn outputSchema(comptime R: type) []const u8 {
-    if (schema_gen.isObject(R)) return schema_gen.of(R);
-    return "{\"type\":\"object\",\"properties\":{\"result\":" ++ schema_gen.of(R) ++
+    if (zschema.isObject(R)) return zschema.schemaOf(R, .{});
+    return "{\"type\":\"object\",\"properties\":{\"result\":" ++ zschema.schemaOf(R, .{}) ++
         "},\"required\":[\"result\"],\"x-fastmcp-wrap-result\":true}";
 }
 
@@ -1500,7 +1500,7 @@ fn toolResult(comptime R: type, arena: Allocator, value: R) !schema.Outcome(sche
     // The text is the value itself; only structuredContent wraps a
     // non-object, as python FastMCP does.
     const text = try mcp.json_text.valueAlloc(arena, value, .{});
-    const structured_text = if (comptime schema_gen.isObject(R))
+    const structured_text = if (comptime zschema.isObject(R))
         text
     else
         try mcp.json_text.valueAlloc(arena, .{ .result = value }, .{});
@@ -1583,12 +1583,18 @@ fn nonFinite(arena: Allocator, value: anytype) Allocator.Error!?NonFinite {
     return null;
 }
 
-const isJsonMap = schema_gen.isJsonMap;
+/// Whether `T` is `std.json.ArrayHashMap(V)` for some `V`.
+fn isJsonMap(comptime T: type) bool {
+    if (@typeInfo(T) != .@"struct" or !@hasField(T, "map")) return false;
+    const Map = @FieldType(T, "map");
+    if (@typeInfo(Map) != .@"struct" or !@hasDecl(Map, "KV")) return false;
+    return @hasField(Map.KV, "value") and T == std.json.ArrayHashMap(@FieldType(Map.KV, "value"));
+}
 
 pub const testing = @import("testing.zig");
 
 test {
-    _ = schema_gen;
+    _ = zschema;
     _ = @import("skill.zig");
     _ = @import("tests.zig");
     _ = @import("catalog_tests.zig");
