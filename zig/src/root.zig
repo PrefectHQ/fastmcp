@@ -31,6 +31,17 @@ const std = @import("std");
 /// The slim layer underneath, for anything fastmcp does not wrap.
 pub const mcp = @import("mcp");
 const zschema = @import("zschema");
+/// Tool and event arguments, and tool results, as python FastMCP derives them
+/// from pydantic: a field's description and title sit on the property, beside
+/// the `anyOf` of an optional, not inside its value branch.
+const input_options: zschema.Options = .{ .property_annotations = true };
+/// Elicitation forms: flat, no `anyOf`, and open, as the spec restricts them.
+const form_options: zschema.Options = .{ .flat = true, .optional = .value_only, .closed = false };
+/// Event payloads are what the server sends, every field every time, so all
+/// are required, as pydantic has a model without defaults. They describe
+/// output, so neither closing the object nor an integer's type bounds tell a
+/// subscriber anything.
+const payload_options: zschema.Options = .{ .required = .all, .closed = false, .int_bounds = .none, .property_annotations = true };
 /// An Agent Skill as a value (see `skill.zig`).
 pub const Skill = @import("skill.zig").Skill;
 /// The skill catalog behind `.skills`, `.skill_dirs` and `.load_skills`.
@@ -181,7 +192,7 @@ pub const Context = struct {
         if (ctx.task) |t| {
             const request = try mcp.json_text.valueAlloc(ctx.arena, schema.ElicitRequest{ .form = .{
                 .message = message,
-                .requestedSchema = .{ .raw = comptime zschema.schemaOf(T, .{ .flat = true, .optional = .value_only, .closed = false }) },
+                .requestedSchema = .{ .raw = comptime zschema.schemaOf(T, form_options) },
             } }, .{ .emit_null_optional_fields = false });
             const answer = t.input(key, .{ .raw = request }) catch |err| switch (err) {
                 error.OutOfMemory => |e| return e,
@@ -195,7 +206,7 @@ pub const Context = struct {
         const raw = answers.get(key) orelse {
             ctx.pending = .{ .key = key, .request = .{ .form = .{
                 .message = message,
-                .requestedSchema = .{ .raw = comptime zschema.schemaOf(T, .{ .flat = true, .optional = .value_only, .closed = false }) },
+                .requestedSchema = .{ .raw = comptime zschema.schemaOf(T, form_options) },
             } } };
             return error.InputRequired;
         };
@@ -217,7 +228,7 @@ pub const Context = struct {
                 // The decoder takes more than the schema does: a number for
                 // an enum, a string for a number.
                 const given = try withoutNulls(T, ctx.arena, content);
-                if (!try fits(ctx.arena, comptime zschema.schemaOf(T, .{ .flat = true, .optional = .value_only, .closed = false }), given))
+                if (!try fits(ctx.arena, comptime zschema.schemaOf(T, form_options), given))
                     return ctx.reject(.invalid_params, mismatch);
                 const v = try withNulls(T, ctx.arena, given);
                 return .{ .accept = mcp.json_decode.fromValue(T, ctx.arena, v, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
@@ -535,7 +546,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 .name = options.name orelse method,
                 .title = options.title orelse defaultTitle(options.name orelse method),
                 .description = options.description,
-                .inputSchema = .{ .raw = zschema.schemaOf(sig.Args, .{}) },
+                .inputSchema = .{ .raw = zschema.schemaOf(sig.Args, input_options) },
                 .outputSchema = if (structured(R)) .{ .raw = outputSchema(R) } else null,
                 .annotations = options.annotations,
             };
@@ -737,8 +748,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 inline for (event_names, event_options, &self.event_types) |name, o, *t| t.* = .{
                     .name = name,
                     .description = o.description,
-                    .inputSchema = if (comptime EventArgs(o.payload) != void) .{ .raw = comptime zschema.schemaOf(EventArgs(o.payload), .{}) } else null,
-                    .payloadSchema = .{ .raw = comptime zschema.schemaOf(o.payload, .{}) },
+                    .inputSchema = if (comptime EventArgs(o.payload) != void) .{ .raw = comptime zschema.schemaOf(EventArgs(o.payload), input_options) } else null,
+                    .payloadSchema = .{ .raw = comptime zschema.schemaOf(o.payload, payload_options) },
                     .check = Handler.EventCheck(name, o).check,
                     .state = &self.handler,
                     .next_poll_ms = event_poll_ms,
@@ -1268,7 +1279,7 @@ fn laxItems(comptime T: type, arena: Allocator, value: json.Value) Allocator.Err
 /// `mcp` words it, or null when it does.
 fn inputProblem(comptime Args: type, req: *mcp.Request, instance: json.Value) error{ OutOfMemory, Rejected }!?[]const u8 {
     const arena = req.arena;
-    const failure = zschema.Checker(Args, .{}).validate(arena, instance) catch |err| switch (err) {
+    const failure = zschema.Checker(Args, input_options).validate(arena, instance) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         error.TooDeep => return "value is nested too deeply to validate",
         error.PatternTooExpensive => return "value is too expensive to match against a pattern",
@@ -1471,8 +1482,8 @@ fn structured(comptime R: type) bool {
 }
 
 fn outputSchema(comptime R: type) []const u8 {
-    if (zschema.isObject(R)) return zschema.schemaOf(R, .{});
-    return "{\"type\":\"object\",\"properties\":{\"result\":" ++ zschema.schemaOf(R, .{}) ++
+    if (zschema.isObject(R)) return zschema.schemaOf(R, input_options);
+    return "{\"type\":\"object\",\"properties\":{\"result\":" ++ zschema.schemaOf(R, input_options) ++
         "},\"required\":[\"result\"],\"x-fastmcp-wrap-result\":true}";
 }
 
