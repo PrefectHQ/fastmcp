@@ -689,3 +689,108 @@ class TestServerNameValidation:
     def test_rejects_shell_metacharacters(self, name: str):
         with pytest.raises(SystemExit):
             validate_server_name(name)
+
+
+class TestFastMCPJsonEnvironmentInstall:
+    """Test fastmcp.json environment fields (project, requirements, editable, python) are preserved."""
+
+    async def test_stdio_preserves_project_requirements_editable_and_python(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        from fastmcp.cli.install.stdio import stdio_command
+
+        proj_dir = tmp_path / "proj"
+        proj_dir.mkdir()
+        (proj_dir / "server.py").write_text("from fastmcp import FastMCP\nmcp = FastMCP('demo')\n")
+        (proj_dir / "requirements.txt").write_text("duckdb\n")
+        pkg_dir = tmp_path / "local_pkg"
+        pkg_dir.mkdir()
+
+        config_file = proj_dir / "fastmcp.json"
+        config_file.write_text(
+            json.dumps(
+                {
+                    "source": {"path": "server.py", "entrypoint": "mcp"},
+                    "environment": {
+                        "project": ".",
+                        "requirements": "requirements.txt",
+                        "editable": ["../local_pkg"],
+                        "dependencies": ["httpx"],
+                    },
+                }
+            )
+        )
+
+        await stdio_command(str(config_file))
+        out = capsys.readouterr().out
+        assert "--project" in out
+        assert str(proj_dir.resolve()) in out
+        assert "--with-requirements" in out
+        assert str((proj_dir / "requirements.txt").resolve()) in out
+        assert "--with-editable" in out
+        assert str(pkg_dir.resolve()) in out
+        assert "httpx" in out
+
+    async def test_stdio_preserves_python_when_no_project(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        from fastmcp.cli.install.stdio import stdio_command
+
+        proj_dir = tmp_path / "proj"
+        proj_dir.mkdir()
+        (proj_dir / "server.py").write_text("from fastmcp import FastMCP\nmcp = FastMCP('demo')\n")
+
+        config_file = proj_dir / "fastmcp.json"
+        config_file.write_text(
+            json.dumps(
+                {
+                    "source": {"path": "server.py", "entrypoint": "mcp"},
+                    "environment": {"python": "3.12"},
+                }
+            )
+        )
+
+        await stdio_command(str(config_file))
+        out = capsys.readouterr().out
+        assert "--python 3.12" in out
+
+    async def test_mcp_json_preserves_fastmcp_json_environment_and_cli_overrides(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        from fastmcp.cli.install.mcp_json import mcp_json_command
+
+        proj_dir = tmp_path / "proj"
+        proj_dir.mkdir()
+        (proj_dir / "server.py").write_text("from fastmcp import FastMCP\nmcp = FastMCP('demo')\n")
+        (proj_dir / "req.txt").write_text("duckdb\n")
+        override_req = tmp_path / "override.txt"
+        override_req.write_text("httpx\n")
+
+        config_file = proj_dir / "fastmcp.json"
+        config_file.write_text(
+            json.dumps(
+                {
+                    "source": {"path": "server.py", "entrypoint": "mcp"},
+                    "environment": {
+                        "requirements": "req.txt",
+                        "python": "3.12",
+                    },
+                }
+            )
+        )
+
+        await mcp_json_command(
+            str(config_file),
+            server_name="demo",
+            with_requirements=override_req,
+            python="3.13",
+        )
+        out = capsys.readouterr().out
+        parsed = json.loads(out)
+        args = parsed["demo"]["args"]
+        assert "--with-requirements" in args
+        assert str(override_req.resolve()) in args
+        assert str((proj_dir / "req.txt").resolve()) not in args
+        assert "--python" in args
+        assert "3.13" in args
+        assert "3.12" not in args

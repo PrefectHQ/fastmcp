@@ -11,7 +11,7 @@ from rich import print
 
 from fastmcp.utilities.logging import get_logger
 
-from .shared import open_deeplink, process_common_args
+from .shared import open_deeplink, process_common_args, resolve_config_environment
 
 logger = get_logger(__name__)
 
@@ -195,6 +195,7 @@ async def goose_command(
     file, server_object, name, with_packages, _env_dict = await process_common_args(
         server_spec, server_name, with_packages, env_vars, env_file
     )
+    python, _, _, _ = resolve_config_environment(server_spec, python=python)
 
     success = install_goose(
         file=file,

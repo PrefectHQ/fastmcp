@@ -299,6 +299,63 @@ async def process_common_args(
     return file, server_object, name, with_packages, env_dict
 
 
+def _anchor_to_dir(path: Path, config_dir: Path) -> Path:
+    """Resolve a relative path against *config_dir* without following symlinks."""
+    expanded = path.expanduser()
+    if expanded.is_absolute():
+        return expanded
+    return Path(os.path.abspath(config_dir / expanded))
+
+
+def resolve_config_environment(
+    server_spec: str,
+    *,
+    python: str | None = None,
+    with_requirements: Path | None = None,
+    project: Path | None = None,
+    with_editable: list[Path] | None = None,
+) -> tuple[str | None, Path | None, Path | None, list[Path] | None]:
+    """Merge CLI environment options with ``fastmcp.json`` environment settings.
+
+    CLI arguments take precedence over ``fastmcp.json`` values for scalar fields
+    (``python``, ``with_requirements``, ``project``), while ``editable`` paths
+    from ``fastmcp.json`` are merged with any CLI ``--with-editable`` paths.
+    Relative paths from ``fastmcp.json`` are anchored to the config file's
+    directory.
+    """
+    if not server_spec.endswith(".json"):
+        return python, with_requirements, project, with_editable
+
+    config_path = Path(server_spec).resolve()
+    if not config_path.exists():
+        return python, with_requirements, project, with_editable
+
+    config = MCPServerConfig.from_file(config_path)
+    config_dir = config_path.parent
+    env = config.environment
+
+    resolved_python = python if python is not None else env.python
+    resolved_requirements = (
+        with_requirements
+        if with_requirements is not None
+        else (_anchor_to_dir(env.requirements, config_dir) if env.requirements else None)
+    )
+    resolved_project = (
+        project
+        if project is not None
+        else (_anchor_to_dir(env.project, config_dir) if env.project else None)
+    )
+
+    resolved_editable: list[Path] | None = with_editable
+    if env.editable:
+        config_editable = [_anchor_to_dir(p, config_dir) for p in env.editable]
+        resolved_editable = list(
+            dict.fromkeys([*(with_editable or []), *config_editable])
+        )
+
+    return resolved_python, resolved_requirements, resolved_project, resolved_editable
+
+
 def open_deeplink(url: str, *, expected_scheme: str) -> bool:
     """Attempt to open a deeplink URL using the system's default handler.
 

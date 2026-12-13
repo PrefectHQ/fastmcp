@@ -14,7 +14,7 @@ from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
 from .shared import open_deeplink as _shared_open_deeplink
-from .shared import process_common_args
+from .shared import process_common_args, resolve_config_environment
 
 logger = get_logger(__name__)
 
@@ -302,6 +302,13 @@ async def cursor_command(
     env_vars = env_vars or []
     file, server_object, name, with_packages, env_dict = await process_common_args(
         server_spec, server_name, with_packages, env_vars, env_file
+    )
+    python, with_requirements, project, with_editable = resolve_config_environment(
+        server_spec,
+        python=python,
+        with_requirements=with_requirements,
+        project=project,
+        with_editable=with_editable,
     )
 
     success = install_cursor(
