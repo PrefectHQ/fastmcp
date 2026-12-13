@@ -46,6 +46,7 @@ from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import (
     ArtifactFilter,
     DeploymentFilter,
+    FlowFilter,
     FlowRunFilter,
 )
 from prefect.client.schemas.sorting import ArtifactSort, FlowRunSort
@@ -66,13 +67,17 @@ HEALTH_KEY = "fastmcp-triage-health"
 NEXT_KEY = "fastmcp-triage-next-{number}"
 
 # Scheduled deployments and the longest gap between finished runs that is normal.
-SCHEDULED = {
+SCHEDULED_DEPLOYMENTS = {
     "cloud-triage-follow-through": timedelta(hours=2),
     "cloud-triage-memory-sync": timedelta(hours=1),
-    "cloud-triage-digest": timedelta(hours=4),
     "cloud-triage-sweep": timedelta(hours=26),
-    "cloud-triage-audit": timedelta(hours=26),
 }
+# Scheduled code-node plans (agentic_code_nodes.py), by the flow they run under.
+SCHEDULED_PLANS = {
+    "fastmcp-stack-digest": timedelta(hours=4),
+    "fastmcp-stack-audit": timedelta(hours=26),
+}
+SCHEDULED = SCHEDULED_DEPLOYMENTS | SCHEDULED_PLANS
 BAD_STATES = frozenset({"Failed", "Crashed", "TimedOut", "Degraded"})
 RUN_WINDOW = timedelta(hours=2)
 
@@ -474,8 +479,12 @@ def last_finished() -> dict[str, datetime | None]:
     found: dict[str, datetime | None] = {}
     with get_client(sync_client=True) as client:
         for name in SCHEDULED:
+            plan = name in SCHEDULED_PLANS
             runs = client.read_flow_runs(
-                deployment_filter=DeploymentFilter(name={"any_": [name]}),
+                flow_filter=FlowFilter(name={"any_": [name]}) if plan else None,
+                deployment_filter=None
+                if plan
+                else DeploymentFilter(name={"any_": [name]}),
                 flow_run_filter=FlowRunFilter(state={"type": {"any_": ["COMPLETED"]}}),
                 sort=FlowRunSort.END_TIME_DESC,
                 limit=1,

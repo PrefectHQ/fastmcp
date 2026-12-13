@@ -12,10 +12,15 @@ from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
 from jsonschema_path import SchemaPath
 
+from fastmcp.exceptions import ValidationError
 from fastmcp.utilities.logging import get_logger
 
 from .models import HTTPRoute, ParameterInfo
-from .schemas import _combine_schemas_and_map_params, _ref_is_mergeable_object
+from .schemas import (
+    _combine_schemas_and_map_params,
+    _json_body_accepts_extra_properties,
+    _ref_is_mergeable_object,
+)
 
 logger = get_logger(__name__)
 
@@ -116,6 +121,33 @@ def _schema_is_object(
         ):
             return True
     return False
+
+
+def _schema_admits_object(
+    schema: Any,
+    definitions: dict[str, Any],
+    active_refs: frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether a schema accepts an object value, untyped schemas included."""
+    if not isinstance(schema, dict):
+        return schema is True
+    has_ref = isinstance(schema.get("$ref"), str)
+    schema, active_refs = _resolve_schema_ref(schema, definitions, active_refs)
+    if not schema:
+        return not has_ref
+    if "type" in schema:
+        return _schema_type_includes(schema, "object")
+    if "properties" in schema or "additionalProperties" in schema:
+        return True
+    for keyword, combine in (("anyOf", any), ("oneOf", any), ("allOf", all)):
+        members = schema.get(keyword)
+        if isinstance(members, list) and members:
+            if not combine(
+                _schema_admits_object(member, definitions, active_refs)
+                for member in members
+            ):
+                return False
+    return True
 
 
 def _schema_is_array_of_objects(
@@ -540,9 +572,11 @@ class RequestDirector:
         """
         Maps flat arguments back to their OpenAPI locations using the parameter map.
 
-        The parameter map is the only source of argument locations. Arguments
-        that are not in the map are dropped, so a route that declares no
-        parameters and no request body sends none.
+        The parameter map is the source of argument locations. Arguments that
+        are not in the map are dropped, so a route that declares no parameters
+        and no request body sends none. The exception is a flattened JSON body
+        whose schema allows `additionalProperties`: unmapped arguments are sent
+        as extra fields of that body.
 
         Args:
             route: HTTPRoute with parameter_map containing location mappings
@@ -560,15 +594,21 @@ class RequestDirector:
         route, parameter_map = _prepare_parameter_map(route)
         null_validator: Validator | None = None
         null_properties: dict[str, Any] = {}
+        null_extra: Any = False
+        extra_body_fields = _json_body_accepts_extra_properties(route)
+        parameter_schemas = {(p.name, p.location): p.schema_ for p in route.parameters}
 
         for arg_name, value in flat_args.items():
-            if arg_name not in parameter_map:
+            if arg_name in parameter_map:
+                mapping = parameter_map[arg_name]
+            elif extra_body_fields:
+                mapping = {"location": "body", "openapi_name": arg_name}
+            else:
                 logger.warning(
                     f"Argument '{arg_name}' not found in parameter map for {route.operation_id}"
                 )
                 continue
 
-            mapping = parameter_map[arg_name]
             location = mapping["location"]
             openapi_name = mapping["openapi_name"]
 
@@ -590,9 +630,25 @@ class RequestDirector:
                         schema, _ = _combine_schemas_and_map_params(route)
                     null_validator = Draft202012Validator(schema)
                     null_properties = schema.get("properties", {})
-                property_schema = null_properties.get(arg_name, False)
+                    null_extra = schema.get("additionalProperties", False)
+                property_schema = null_properties.get(arg_name, null_extra)
                 if not null_validator.evolve(schema=property_schema).is_valid(None):
                     continue
+
+            # Query and cookie serialization expands an object into
+            # caller-chosen names, so only a schema that admits one may get one.
+            if (
+                location in {"path", "query", "header", "cookie"}
+                and isinstance(value, dict)
+                and not _schema_admits_object(
+                    parameter_schemas.get((openapi_name, location)),
+                    dict(route.request_schemas),
+                )
+            ):
+                raise ValidationError(
+                    f"Argument '{arg_name}' is an object, but {location} "
+                    f"parameter '{openapi_name}' does not accept one"
+                )
 
             if location == "path":
                 path_params[openapi_name] = value

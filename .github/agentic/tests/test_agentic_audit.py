@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -29,14 +28,32 @@ def event(kind: str, number: int, hours: float, actor=BOT, label="", pr=False) -
     }
 
 
-def test_audit_plan_reads_the_config_key():
-    flow_id, version_id = uuid4(), uuid4()
-    plan = audit.audit_plan(
-        {"audit": {"flow_id": str(flow_id), "version_id": str(version_id)}}
-    )
-    assert plan is not None and plan.flow_id == flow_id
-    assert audit.audit_plan({}) is None
-    assert audit.audit_plan(None) is None
+def test_deliver_keeps_the_report_and_posts_when_asked(monkeypatch):
+    sent, kept = [], []
+    monkeypatch.setattr(audit, "post", sent.append)
+    monkeypatch.setattr(audit, "retain", kept.append)
+    mistake = {
+        "number": 7,
+        "write": "needs MRE",
+        "why": "it reproduced",
+        "undo": "remove it",
+    }
+    decision = {"mistakes": [mistake], "post": True, "text": "#7", "why": "one"}
+
+    delivery = audit.deliver(decision)["delivery"]
+
+    assert sent == ["#7"]
+    assert kept[0]["mistakes"] == [mistake]
+    assert delivery == {"posted": True, "mistakes": [7], "why": "one"}
+
+
+def test_deliver_stays_quiet_when_the_auditor_does(monkeypatch):
+    sent = []
+    monkeypatch.setattr(audit, "post", sent.append)
+    monkeypatch.setattr(audit, "retain", lambda report: None)
+    decision = {"mistakes": [], "post": False, "text": "", "why": "nothing wrong"}
+    assert audit.deliver(decision)["delivery"]["posted"] is False
+    assert sent == []
 
 
 def test_recent_events_stop_at_the_window():
