@@ -1405,7 +1405,7 @@ const Inbox = struct {
 
 const InboxServer = fastmcp.Server(Inbox, .{ .name = "inbox", .version = "0.0.1", .tools = .{ .list = .{} } });
 
-test "tools: field keywords are enforced and a json map result is an open object" {
+test "tools: field constraints are enforced and a json map result is an open object" {
     var app: Inbox = .{};
     var h: testing_mod.Harness(InboxServer) = undefined;
     try h.start(testing.io, testing.allocator, &app);
@@ -1434,4 +1434,30 @@ test "tools: field keywords are enforced and a json map result is an open object
         };
         try testing.expect(refused.get("isError").?.bool);
     }
+}
+
+const BadPattern = struct {
+    pub fn find(_: *fastmcp.Context, args: struct {
+        query: []const u8,
+
+        pub const json_schema = .{ .fields = .{ .query = .{ .pattern = "(" } } };
+    }) ![]const u8 {
+        return args.query;
+    }
+};
+
+const BadPatternServer = fastmcp.Server(BadPattern, .{ .name = "bad", .version = "0.0.1", .tools = .{ .find = .{} } });
+
+test "tools: a pattern in the type's own metadata that cannot be applied is -32603, not the caller's fault" {
+    var app: BadPattern = .{};
+    var h: testing_mod.Harness(BadPatternServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const answer = try h.call(a, "find", .{ .query = "x" });
+    try testing.expect(answer == .failure);
+    try testing.expectEqual(@as(i64, -32603), answer.failure.code);
 }

@@ -953,7 +953,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 var arguments = params.arguments;
                 if (!strict_input) {
                     const coerced = try laxArguments(sig.Args, req.arena, arguments orelse .{ .object = .empty });
-                    if (try inputProblem(req.arena, zschema.schemaOf(sig.Args, .{}), coerced)) |problem| return .{ .complete = .{
+                    if (try inputProblem(sig.Args, req, coerced)) |problem| return .{ .complete = .{
                         .content = try req.arena.dupe(schema.Content, &.{.fromText(try std.fmt.allocPrint(
                             req.arena,
                             "Input validation error: Invalid arguments for tool {s}: {s}",
@@ -1266,17 +1266,15 @@ fn laxItems(comptime T: type, arena: Allocator, value: json.Value) Allocator.Err
 
 /// Why `instance` does not match the derived schema `schema_text`, as
 /// `mcp` words it, or null when it does.
-fn inputProblem(arena: Allocator, schema_text: []const u8, instance: json.Value) Allocator.Error!?[]const u8 {
-    const schema_value = json.parseFromSliceLeaky(json.Value, arena, schema_text, .{}) catch |err| switch (err) {
-        error.OutOfMemory => |e| return e,
-        else => unreachable, // derived at compile time, always valid JSON
-    };
-    const failure = @import("zschema").validate(arena, schema_value, instance, .{}) catch |err| switch (err) {
+fn inputProblem(comptime Args: type, req: *mcp.Request, instance: json.Value) error{ OutOfMemory, Rejected }!?[]const u8 {
+    const arena = req.arena;
+    const failure = zschema.Checker(Args, .{}).validate(arena, instance) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         error.TooDeep => return "value is nested too deeply to validate",
         error.PatternTooExpensive => return "value is too expensive to match against a pattern",
-        // A derived schema has no $ref, pattern or malformed keyword.
-        error.UnresolvedRef, error.UnsupportedPattern, error.InvalidSchema => unreachable,
+        // A `pattern` or `$ref` from the type's own `json_schema` metadata
+        // that cannot be applied: the server's fault, not the caller's.
+        error.UnresolvedRef, error.UnsupportedPattern, error.InvalidSchema => return req.reject(.internal_error, "the tool's input schema cannot be applied"),
     };
     const f = failure orelse return null;
     if (f.instance_path.len == 0) return f.message;

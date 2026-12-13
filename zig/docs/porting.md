@@ -10,7 +10,7 @@ feature: if it takes handlers, `mcp` takes handlers.
 ## here today
 
 - tools, resources (and templates), prompts from plain methods; schemas from
-  zig types at compile time (`schema_gen`)
+  zig types at compile time (zschema)
 - errors as `isError` results (`ctx.fail`), protocol errors (`ctx.reject`)
 - skills: `Skill` values, `.skill_dirs`, `.load_skills`, and the
   `skills.Catalog` behind them (on `mcp.skills.extension`)
@@ -25,8 +25,8 @@ feature: if it takes handlers, `mcp` takes handlers.
 - background tasks: `.task = .optional | .required` on a tool, run by the
   server's own `mcp.tasks.Manager` (the extension slot is added only when a
   tool asks); `ctx.progress`, `ctx.elicit`, `ctx.cancelled` work inside
-- field keywords (`pub const keywords`, pydantic's `Field(ge=, max_length=)`),
-  enforced by the argument check; `json.ArrayHashMap(V)` results as open
+- field constraints (`pub const json_schema = .{ .fields = ... }` via zschema,
+  pydantic's `Field(ge=, max_length=)`), enforced by the argument check; `json.ArrayHashMap(V)` results as open
   objects, like a `-> dict[str, Any]` tool
 - bearer tokens without OAuth (`RunOptions.auth` with no authorization
   servers), like python's bare `TokenVerifier`
