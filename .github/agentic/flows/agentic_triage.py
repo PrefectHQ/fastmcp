@@ -27,7 +27,9 @@ from prefect.variables import Variable
 
 from flows.agentic_artifacts import plain, published_reviews, retain_markdown
 from flows.agentic_assign import (
+    DECISION_TYPE,
     apply_assignments,
+    decision_record,
     plan_assignments,
 )
 from flows.agentic_assign import (
@@ -645,6 +647,19 @@ def write_assignments(
                 app, secret_sync(app.private_key_block), permissions=LABEL_PERMISSIONS
             ) as client:
                 made = apply_assignments(ready, client.request, github)
+            now = datetime.now(UTC)
+            with get_client(sync_client=True) as prefect:
+                for entry in made:
+                    prefect.create_artifact(
+                        ArtifactCreate(
+                            key=f"{DECISION_TYPE}-{entry['issue_number']}",
+                            flow_run_id=owner,
+                            type=DECISION_TYPE,
+                            data=decision_record(
+                                entry, standing(entry["assignee"]), now
+                            ),
+                        )
+                    )
         if made or held:
             retain_markdown(
                 owner,

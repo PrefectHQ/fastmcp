@@ -66,6 +66,7 @@ def github(**overrides) -> dict:
         ],
         "repos/PrefectHQ/fastmcp/issues/7275/comments?per_page=100": [],
         "repos/PrefectHQ/fastmcp/issues?assignee=yosefther&state=open&per_page=100": [],
+        "users/yosefther": {"created_at": "2024-01-01T00:00:00Z"},
     }
     state.update(overrides)
     return state
@@ -92,8 +93,19 @@ def plan(rec: dict, state: dict | None = None, standing: str = "unknown", **kw):
 
 def test_assigns_author_of_checked_gate_closed_pr() -> None:
     ready, held = plan(recommendation())
-    assert ready == [{"issue_number": 7274, "pr_number": 7275, "assignee": "yosefther"}]
     assert held == []
+    assert [
+        {k: r[k] for k in ("issue_number", "pr_number", "assignee")} for r in ready
+    ] == [{"issue_number": 7274, "pr_number": 7275, "assignee": "yosefther"}]
+    assert ready[0]["evidence"]["head_sha"] == HEAD
+    assert ready[0]["evidence"]["checks"] == sorted(CHECKS)
+
+
+def test_holds_fresh_unvouched_accounts() -> None:
+    fresh = github(**{"users/yosefther": {"created_at": "2026-12-01T00:00:00Z"}})
+    assert "days old" in held_reason(recommendation(), fresh)
+    ready, _ = plan(recommendation(), fresh, standing="vouched")
+    assert ready
 
 
 def held_reason(rec: dict, state: dict | None = None, **kw) -> str:
@@ -263,3 +275,48 @@ def test_pending_assignments_count_toward_the_limit() -> None:
     )
     assert [r["issue_number"] for r in ready] == [7274]
     assert "open assignments" in held[0]["reason"]
+
+
+def test_decision_outcomes_follow_github() -> None:
+    from flows.agentic_audit import outcome
+
+    record = {
+        "issue_number": 7274,
+        "pr_number": 7275,
+        "assignee": "yosefther",
+        "at": "2026-12-12T23:45:00Z",
+        "assigned": True,
+    }
+    now = datetime(2026, 12, 20, tzinfo=UTC)
+
+    def state(pull: dict, assignees: list[str], commits: list[str] = ()) -> object:
+        rows = {
+            "repos/PrefectHQ/fastmcp/issues/7274": {
+                "assignees": [{"login": a} for a in assignees]
+            },
+            "repos/PrefectHQ/fastmcp/pulls/7275": pull,
+        }
+
+        def read(path: str) -> object:
+            if path.startswith("search/commits"):
+                return {"items": [{"commit": {"message": m}} for m in commits]}
+            return rows[path]
+
+        return read
+
+    merged = {"merged_at": "2026-12-14", "state": "closed"}
+    assert outcome(state(merged, ["yosefther"]), record, now)["outcome"] == "merged"
+    assert (
+        outcome(state(merged, [], ['Revert "fix (#7275)"']), record, now)["outcome"]
+        == "reverted"
+    )
+    opened = {"merged_at": None, "state": "open"}
+    assert outcome(state(opened, ["yosefther"]), record, now) == {
+        "outcome": "open",
+        "days": 7,
+    }
+    assert outcome(state(opened, []), record, now)["outcome"] == "unassigned"
+    closed = {"merged_at": None, "state": "closed"}
+    assert outcome(state(closed, ["yosefther"]), record, now)["outcome"] == "abandoned"
+    refused = {**record, "assigned": False}
+    assert outcome(state(closed, []), refused, now) == {"outcome": "not_assigned"}

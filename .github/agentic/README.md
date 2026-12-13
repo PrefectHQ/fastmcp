@@ -76,8 +76,13 @@ a person.
 The audit plan (`flows/agentic_audit.py`) looks for triage's own mistakes every morning
 before the digest. It gathers the closing-clock labels and closures automation applied in the
 last day, every automated write a person undid since, and every open item whose clock is still
-running, and the `audit` agent judges each against the issue itself. Its report goes to Slack;
-it writes nothing to GitHub.
+running, and the `audit` agent judges each against the issue itself. It also follows every
+decision triage carried out on its own in the last 30 days (each assignment is kept as a
+`fastmcp-triage-decision` artifact with its evidence) to its outcome on GitHub: merged,
+reverted, abandoned, unassigned by a person, or still open. The agent rates each decision
+good, bad or unclear, so a maintainer can review them and tighten the guards when triage
+gets played. Its report goes to Slack and the `fastmcp-triage-audit` artifact; it writes
+nothing to GitHub.
 
 `cloud-triage-health` (`flows/agentic_health.py`, hourly, no model) checks that nothing has
 silently stopped or dropped out of view: every scheduled job ran, no triage run failed or ended

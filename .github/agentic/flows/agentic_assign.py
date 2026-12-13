@@ -18,8 +18,13 @@ and these hold on GitHub right now:
 - the PR changes nothing under `.github/`;
 - no maintainer has answered on the PR since the gate closed it (usually a decline);
 - the contributor graph doesn't denounce the author;
-- the author isn't in a burst of new issues and PRs and doesn't already hold
-  `MAX_OPEN_ASSIGNMENTS` open assignments, unless the graph vouches for them.
+- unless the graph vouches for the author: their account is at least
+  `MIN_ACCOUNT_DAYS` old, they aren't in a burst of new issues and PRs, and they
+  don't already hold `MAX_OPEN_ASSIGNMENTS` open assignments.
+
+Every assignment made is recorded as a `fastmcp-triage-decision` artifact with its
+evidence, and the daily audit judges each one and follows its outcome (merged,
+abandoned, reverted, or unassigned by a person) so a maintainer can review them.
 
 Anything else stays a next step for a maintainer, as before. Writes follow
 `fastmcp_triage_config.github_writes` under the `assign` feature, so assignment can
@@ -43,6 +48,10 @@ REQUIRED_CHECKS = frozenset(
     {"scope_contract", "prior_discussion", "public_history", "bot_feedback"}
 )
 MAX_OPEN_ASSIGNMENTS = 3
+# An account younger than this is held for a person unless the graph vouches for it:
+# fresh accounts are the cheapest way to farm assignments.
+MIN_ACCOUNT_DAYS = 30
+DECISION_TYPE = "fastmcp-triage-decision"
 # Bounds one run's writes, whatever the review returned.
 MAX_PER_RUN = 3
 
@@ -71,7 +80,12 @@ def proposals(review: dict) -> list[dict]:
                 and recommendation.get("assignee")
                 and recommendation.get("head_sha")
             ):
-                found.append(recommendation)
+                found.append(
+                    {
+                        **recommendation,
+                        "review_run_id": item.get("triage_review_run_id"),
+                    }
+                )
                 break
     return found
 
@@ -108,6 +122,14 @@ def open_assignments(read: Read, login: str) -> int:
     if not isinstance(rows, list):
         raise ValueError("Unreadable assignments")
     return sum(1 for row in rows if "pull_request" not in row)
+
+
+def account_days(read: Read, login: str, now: datetime) -> int:
+    user = read(f"users/{login}")
+    created = user.get("created_at") if isinstance(user, dict) else None
+    if not created:
+        raise ValueError("Unreadable account")
+    return (now - datetime.fromisoformat(created.replace("Z", "+00:00"))).days
 
 
 def refusal(
@@ -161,6 +183,8 @@ def refusal(
     if known == "denounced":
         return "the contributor graph denounces the author"
     if known != "vouched":
+        if account_days(read, login, now) < MIN_ACCOUNT_DAYS:
+            return f"the author's account is under {MIN_ACCOUNT_DAYS} days old"
         if burst(read, login, 10**9, burst_limits, now):
             return "the author is in a burst"
         if open_assignments(read, login) + pending >= MAX_OPEN_ASSIGNMENTS:
@@ -184,6 +208,16 @@ def plan_assignments(
             "pr_number": recommendation["related_pr"],
             "assignee": str(recommendation["assignee"]),
         }
+        evidence = {
+            "head_sha": recommendation["head_sha"],
+            "review_run_id": recommendation.get("review_run_id"),
+            "reason": str(recommendation.get("reason") or "")[:1000],
+            "checks": sorted(
+                e.get("check")
+                for e in recommendation.get("norm_evidence") or []
+                if e.get("satisfied") is True
+            ),
+        }
         if len(ready) >= MAX_PER_RUN:
             held.append({**entry, "reason": "over this run's assignment bound"})
             continue
@@ -202,7 +236,7 @@ def plan_assignments(
         if why:
             held.append({**entry, "reason": why})
         else:
-            ready.append(entry)
+            ready.append({**entry, "evidence": evidence})
             accepted[login] = accepted.get(login, 0) + 1
     return ready, held
 
@@ -258,3 +292,17 @@ def summary(made: list[dict], held: list[dict], current_mode: str) -> str:
     if not made and not held:
         lines.append("Nothing proposed.")
     return "\n".join(lines) + "\n"
+
+
+def decision_record(result: dict, standing: str, now: datetime) -> dict:
+    """What the audit needs to judge one assignment later and follow its outcome."""
+    return {
+        "action": "assign_issue",
+        "at": now.isoformat(),
+        "issue_number": result["issue_number"],
+        "pr_number": result["pr_number"],
+        "assignee": result["assignee"],
+        "assigned": bool(result.get("assigned")),
+        "standing": standing,
+        **(result.get("evidence") or {}),
+    }
