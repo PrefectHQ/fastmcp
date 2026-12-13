@@ -164,11 +164,21 @@ class Mistake(BaseModel):
     undo: str = Field(min_length=1, max_length=300)
 
 
+class DecisionVerdict(BaseModel):
+    """The auditor's verdict on one decision triage carried out on its own."""
+
+    model_config = ConfigDict(extra="forbid")
+    number: int
+    verdict: Literal["good", "bad", "unclear"]
+    why: str = Field(min_length=1, max_length=600)
+
+
 class Audit(BaseModel):
     """Automated GitHub writes that look wrong, and what the auditor tells Slack."""
 
     model_config = ConfigDict(extra="forbid")
     mistakes: list[Mistake] = Field(max_length=30)
+    decisions: list[DecisionVerdict] = Field(default_factory=list, max_length=50)
     post: bool
     text: str = Field(max_length=3000)
     why: str = Field(min_length=1, max_length=1000)
@@ -455,11 +465,23 @@ problem; closing work someone is still doing. Judge from the issue, not from the
 Leave out writes you agree with and ones you can't judge from what you have; say in
 why how many you checked.
 
+context.decisions lists every assignment triage made on its own in the last 30 days:
+the issue, the gate-closed PR and its author, the reviewer's reason and passed checks,
+the author's standing in the contributor graph, and the outcome so far (merged,
+reverted, abandoned, unassigned by a person, or open with its age in days). For each,
+give a verdict in decisions: good when a careful maintainer would have assigned the
+same person for the same PR; bad when the evidence was thin or gamed (a report and fix
+from the same throwaway account, a PR that doesn't fix what the issue states, generated
+filler, one person collecting assignments); unclear when you can't tell. Weigh the
+outcome: reverted and unassigned are strong signs the decision was wrong, abandoned is a
+weaker one. Every bad decision is also a mistake (write "assigned @login", undo
+"unassign and decline the PR").
+
 For each mistake give the number, the write, why it's wrong in one or two sentences,
 and the undo (remove a label, reopen). Then write a short Slack message (mrkdwn,
 under about 12 lines) to the maintainer: mistakes first, linked as
 <https://github.com/PrefectHQ/fastmcp/issues/N|#N>, then a one-line count of reversals
-and checks. Return post false with an empty text when you found nothing and there were
+and checks, then one line with context.decision_outcomes. Return post false with an empty text when you found nothing and there were
 no reversals.""",
 }
 

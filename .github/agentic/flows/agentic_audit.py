@@ -19,8 +19,11 @@ from uuid import uuid4
 
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
+from prefect.client.schemas.filters import ArtifactFilter
+from prefect.client.schemas.sorting import ArtifactSort
 from prefect.events import emit_event
 
+from flows.agentic_assign import DECISION_TYPE
 from flows.agentic_github import GitHub
 from flows.agentic_labels import DUPLICATE_LABEL, MRE_LABEL
 from flows.agentic_stack_plans import Audit
@@ -33,6 +36,9 @@ CLOCK_LABELS = (MRE_LABEL, DUPLICATE_LABEL, SWEEP_LABEL)
 REPORT_KEY = "fastmcp-triage-audit"
 MAX_ITEMS = 30
 MAX_EVENT_PAGES = 10
+# How long the audit follows an autonomous decision to its outcome.
+DECISION_WINDOW = timedelta(days=30)
+MAX_DECISIONS = 50
 
 Request = Callable[[str], object]
 
@@ -171,7 +177,75 @@ def subject(request: Request, pages: Callable[[str], list[dict]], number: int) -
     }
 
 
-def gather(read: GitHub, now: datetime, hours: int) -> dict:
+def decision_records(now: datetime) -> list[dict]:
+    """Triage's autonomous decisions within `DECISION_WINDOW`, latest per issue."""
+    with get_client(sync_client=True) as client:
+        found = client.read_artifacts(
+            artifact_filter=ArtifactFilter(type={"any_": [DECISION_TYPE]}),
+            sort=ArtifactSort.CREATED_DESC,
+            limit=MAX_DECISIONS * 2,
+        )
+    records: dict[int, dict] = {}
+    for artifact in found:
+        data = artifact.data
+        if not isinstance(data, dict) or not data.get("at"):
+            continue
+        if parse_time(data["at"]) < now - DECISION_WINDOW:
+            continue
+        records.setdefault(data["issue_number"], data)
+    return list(records.values())[:MAX_DECISIONS]
+
+
+def outcome(request: Request, record: dict, now: datetime) -> dict:
+    """Where one autonomous decision ended up, from GitHub as it is now.
+
+    reverted: a commit on main reverts the PR. merged: the PR landed. unassigned:
+    a person took the assignee off the issue, which overrules the decision.
+    abandoned: the PR closed without merging. open: still under way, with its age.
+    """
+    issue = request(f"repos/{REPOSITORY}/issues/{record['issue_number']}")
+    pull = request(f"repos/{REPOSITORY}/pulls/{record['pr_number']}")
+    if not isinstance(issue, dict) or not isinstance(pull, dict):
+        return {"outcome": "unreadable"}
+    assignees = {str(a.get("login", "")).lower() for a in issue.get("assignees") or []}
+    days = (now - parse_time(record["at"])).days
+    if pull.get("merged_at"):
+        query = quote(f'repo:{REPOSITORY} "#{record["pr_number"]}" revert')
+        found = request(f"search/commits?q={query}&per_page=5")
+        items = found.get("items") if isinstance(found, dict) else None
+        reverted = any(
+            "revert" in str((item.get("commit") or {}).get("message", "")).lower()
+            for item in items or []
+        )
+        return {"outcome": "reverted" if reverted else "merged", "days": days}
+    if str(record["assignee"]).lower() not in assignees:
+        return {"outcome": "unassigned", "days": days}
+    if pull.get("state") == "closed":
+        return {"outcome": "abandoned", "days": days}
+    return {"outcome": "open", "days": days}
+
+
+def decisions(request: Request, records: list[dict], now: datetime) -> list[dict]:
+    """Each autonomous decision with its evidence and outcome, for the auditor."""
+    found = []
+    for record in records:
+        pull = request(f"repos/{REPOSITORY}/pulls/{record['pr_number']}")
+        found.append(
+            {
+                **record,
+                **outcome(request, record, now),
+                "pr_title": pull.get("title") if isinstance(pull, dict) else None,
+                "pr_body": (pull.get("body") or "")[:1500]
+                if isinstance(pull, dict)
+                else None,
+            }
+        )
+    return found
+
+
+def gather(
+    read: GitHub, now: datetime, hours: int, records: list[dict] | None = None
+) -> dict:
     events = recent_events(read.request, now - timedelta(hours=hours))
 
     def history(number: int) -> list[dict]:
@@ -187,8 +261,18 @@ def gather(read: GitHub, now: datetime, hours: int) -> dict:
             + [item["number"] for item in writes]
         )
     )
+    made = decisions(read.request, records or [], now)
     return {
         "since": (now - timedelta(hours=hours)).isoformat(),
+        "decisions": made,
+        "decision_outcomes": dict(
+            sorted(
+                {
+                    name: sum(1 for d in made if d.get("outcome") == name)
+                    for name in {d.get("outcome") for d in made}
+                }.items()
+            )
+        ),
         "writes": writes,
         "reversals": undone,
         "clocks": running,
@@ -219,7 +303,12 @@ def gather_context(hours: int) -> dict:
     """The gather code node: the writes, reversals and clocks the auditor judges."""
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
-    return {"context": {"now": now.isoformat(), **gather(read, now, hours)}}
+    return {
+        "context": {
+            "now": now.isoformat(),
+            **gather(read, now, hours, decision_records(now)),
+        }
+    }
 
 
 def deliver(decision: dict) -> dict:
@@ -229,6 +318,7 @@ def deliver(decision: dict) -> dict:
         {
             "at": datetime.now(UTC).isoformat(),
             "mistakes": [mistake.model_dump() for mistake in result.mistakes],
+            "decisions": [verdict.model_dump() for verdict in result.decisions],
             "why": result.why,
         }
     )
