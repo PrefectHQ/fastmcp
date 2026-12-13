@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .mcp = .{
-            .url = "https://tangled.org/zzstoatzz.io/mcp/archive/c4670c963134c502da361face90240c443c29329.tar.gz",
-            .hash = "mcp-0.0.1-skQ_hMRqGQB_MOeVfrJbrauR1gdTS-EsmDRv23UUp9tI",
+            .url = "https://tangled.org/zzstoatzz.io/mcp/archive/189bd57e05253ccb96527f68c631fabb6d8881fd.tar.gz",
+            .hash = "mcp-0.0.1-skQ_hM5xGQBICWQQr0CYIN1HsTlGL7W6W-yE7Lfz54Ls",
         },
         .hegel = .{
             .url = "https://tangled.org/zzstoatzz.io/hegel-zig/archive/68403020be7d52166d1e1d206514a73f4bec24ec.tar.gz",
