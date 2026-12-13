@@ -28,7 +28,7 @@ from mcp_types import Icon, ToolAnnotations
 from pydantic import Field, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from pydantic.json_schema import SkipJsonSchema
-from pydantic_core import to_json
+from pydantic_core import to_json, to_jsonable_python
 
 from fastmcp.decorators import get_fastmcp_meta
 from fastmcp.exceptions import ValidationError
@@ -188,10 +188,54 @@ def _validate_input(
     such as the string ``"10"`` for an ``int``. Python objects passed by an
     in-process caller are validated as Python, since serializing them can lose
     information (a ``SecretStr`` serializes masked).
+
+    Other input is validated as Python first: strictness declared on a
+    parameter (``Strict()``, a strict model) applies there too, and a
+    transformed tool adds its defaults as Python objects. If only JSON
+    arguments are rejected, the call is validated again as the JSON a client
+    would send, so their JSON spellings are accepted in every mode.
     """
-    if not strict or not _is_json_data(value):
+    if strict and _is_json_data(value):
+        return type_adapter.validate_json(to_json(value), strict=True)
+    try:
         return type_adapter.validate_python(value, strict=strict)
-    return type_adapter.validate_json(to_json(value), strict=True)
+    except PydanticValidationError as e:
+        sent = _as_sent(value, e)
+        if sent is None:
+            raise
+        try:
+            return type_adapter.validate_json(to_json(sent), strict=strict)
+        except PydanticValidationError:
+            pass
+        raise
+
+
+def _as_sent(value: Any, error: PydanticValidationError) -> dict[str, Any] | None:
+    """*value* as the JSON a client would send, for revalidating it.
+
+    ``None`` if *error* rejects an argument that is not JSON data, so a Python
+    object is never accepted in a form its parameter rejected, or if an
+    argument doesn't convert back to an equal value, as a ``SecretStr``
+    serializes masked.
+    """
+    if not isinstance(value, dict):
+        return None
+    rejected = {err["loc"][0] for err in error.errors() if err["loc"]}
+    if not all(_is_json_data(value.get(name)) for name in rejected):
+        return None
+    sent = {}
+    for key, item in value.items():
+        if _is_json_data(item):
+            sent[key] = item
+            continue
+        try:
+            converted = to_jsonable_python(item)
+            if TypeAdapter(type(item)).validate_python(converted) != item:
+                return None
+        except Exception:
+            return None
+        sent[key] = converted
+    return sent
 
 
 F = TypeVar("F", bound=Callable[..., Any])
