@@ -1385,3 +1385,53 @@ test "events: bad arguments and reader rejections are protocol errors" {
     try testing.expectEqual(@as(i64, -32602), rejected.failure.code);
     try testing.expectEqualStrings("bad cursor", rejected.failure.message);
 }
+
+// Field keywords and open-object results, as pydantic Field(...) and a
+// python `-> dict[str, Any]` tool.
+
+const Inbox = struct {
+    pub fn list(ctx: *fastmcp.Context, args: struct {
+        limit: u16 = 100,
+        note: ?[]const u8 = null,
+
+        pub const keywords = .{ .limit = .{ .minimum = 1, .maximum = 500 }, .note = .{ .maxLength = 4 } };
+    }) !json.ArrayHashMap(json.Value) {
+        var out: json.ArrayHashMap(json.Value) = .{};
+        try out.map.put(ctx.arena, "limit", .{ .integer = args.limit });
+        try out.map.put(ctx.arena, "anything", .{ .string = "goes" });
+        return out;
+    }
+};
+
+const InboxServer = fastmcp.Server(Inbox, .{ .name = "inbox", .version = "0.0.1", .tools = .{ .list = .{} } });
+
+test "tools: field keywords are enforced and a json map result is an open object" {
+    var app: Inbox = .{};
+    var h: testing_mod.Harness(InboxServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const listed = switch (try h.client.listTools(a, null)) {
+        .result => |r| r,
+        .failure => return error.TestUnexpectedResult,
+    };
+    const tool = listed.get("tools").?.array.items[0].object;
+    try testing.expect(tool.get("outputSchema").?.object.get("additionalProperties").?.bool);
+    try testing.expect(tool.get("outputSchema").?.object.get("properties") == null);
+
+    const ok = switch (try h.call(a, "list", .{ .limit = 7 })) {
+        .result => |r| r,
+        .failure => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqualStrings("goes", ok.get("structuredContent").?.object.get("anything").?.string);
+    for ([_][]const u8{ "{\"limit\":0}", "{\"limit\":501}", "{\"note\":\"too long\"}" }) |bad| {
+        const refused = switch (try h.client.callTool(a, "list", try json.parseFromSliceLeaky(json.Value, a, bad, .{}))) {
+            .result => |r| r,
+            .failure => return error.TestUnexpectedResult,
+        };
+        try testing.expect(refused.get("isError").?.bool);
+    }
+}
