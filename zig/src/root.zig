@@ -335,6 +335,65 @@ pub const SkillOptions = struct {
     directory_read: bool = false,
 };
 
+/// What the reader of payload `T` is asked (`.events`): the subscription's
+/// arguments (the `args` struct of `T.forSubscription`, or void when `T`
+/// has none), and the poll's cursor and limits. A null `cursor` means
+/// "start from now": return no events and the current position.
+pub fn EventPoll(comptime T: type) type {
+    return struct {
+        arguments: EventArgs(T),
+        cursor: ?[]const u8 = null,
+        /// Do not replay events older than this; set `truncated` when that
+        /// skipped some. Always null without a cursor.
+        max_age_ms: ?u64 = null,
+        /// The most events the batch may hold.
+        max_events: ?u64 = null,
+    };
+}
+
+/// One event a reader reports, with its payload as a `T`.
+pub fn Event(comptime T: type) type {
+    return struct {
+        data: T,
+        /// The upstream's stable id, so clients can drop duplicates. Null
+        /// gets a random one, different on every poll.
+        event_id: ?[]const u8 = null,
+        /// When it happened (ISO 8601); null means now.
+        timestamp: ?[]const u8 = null,
+        meta: ?schema.Json = null,
+    };
+}
+
+/// What an event reader returns for one poll.
+pub fn EventBatch(comptime T: type) type {
+    return struct {
+        events: []const Event(T) = &.{},
+        /// The position after `events`, which the client sends back on its
+        /// next poll. Null for an event type that cannot replay.
+        cursor: ?[]const u8 = null,
+        truncated: bool = false,
+        has_more: bool = false,
+        /// Overrides `.event_poll_ms` for this answer.
+        next_poll_ms: ?u64 = null,
+    };
+}
+
+/// An entry of `.events`.
+pub const EventOptions = struct {
+    /// The payload type: a struct whose fields are the payload schema. An
+    /// optional `pub fn forSubscription(event: T, args: Args) ?T` takes the
+    /// subscription arguments (`Args`, a struct, gives the input schema) and
+    /// decides per subscriber what it receives: the event, a changed copy,
+    /// or nothing, like python FastMCP's `for_subscription`.
+    payload: type,
+    /// The app method that reads the upstream: taking a
+    /// `fastmcp.EventPoll(payload)` and, each optional, the app and the
+    /// `*Context`, and returning
+    /// `!fastmcp.EventBatch(payload)`.
+    read: []const u8,
+    description: ?[]const u8 = null,
+};
+
 /// A method a custom extension adds, served by a method of the app.
 pub const ExtensionMethod = struct {
     /// The app's `pub` method.
@@ -413,6 +472,12 @@ pub const RunOptions = struct {
 ///   arguments are checked against the input schema. Unlike pydantic, a
 ///   boolean is never read as a number. When `true`, the arguments must
 ///   match the schema as sent.
+/// - `.events`: event name → `EventOptions`, served through the events
+///   extension (SEP-3415) with poll delivery, from readers: the server
+///   keeps no state, every `events/poll` runs the reader with the client's
+///   cursor (python FastMCP's `@events.reader`). A reader's errors are
+///   JSON-RPC errors (`ctx.reject(.forbidden, ...)` for a revoked caller).
+///   `.event_poll_ms` (default 30000, as python FastMCP) is `nextPollMs`.
 /// - `.task_options`: `mcp.tasks.Options` (TTL and polling interval) for
 ///   tools with `ToolOptions.task`. With any such tool the server runs a
 ///   task manager (an in-memory store) from `init` to `deinit` and serves
@@ -444,6 +509,21 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
     } else false;
     const task_options: mcp.tasks.Options = if (@hasField(Spec, "task_options")) coerce(mcp.tasks.Options, spec.task_options) else .{};
     const ToolAnswer = if (has_tasks) mcp.ToolOutcome else schema.Outcome(schema.CallToolResult);
+
+    const event_spec = if (@hasField(Spec, "events")) spec.events else .{};
+    const event_names = @typeInfo(@TypeOf(event_spec)).@"struct".field_names;
+    const has_events = event_names.len > 0;
+    const event_poll_ms: u64 = if (@hasField(Spec, "event_poll_ms")) spec.event_poll_ms else 30_000;
+    const event_options = comptime blk: {
+        var list: [event_names.len]EventOptions = undefined;
+        for (event_names, &list) |name, *o| {
+            o.* = coerce(EventOptions, @field(event_spec, name));
+            if (@typeInfo(o.payload) != .@"struct") @compileError("event " ++ name ++ ": payload must be a struct");
+            _ = Signature(App, o.read);
+        }
+        const final = list;
+        break :blk final;
+    };
 
     const tool_list = comptime blk: {
         var list: [tool_names.len]schema.Tool = undefined;
@@ -506,7 +586,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         const final = list;
         break :blk final;
     };
-    const extension_count = custom_extensions.len + @intFromBool(has_skills) + @intFromBool(has_tasks);
+    const extension_count = custom_extensions.len + @intFromBool(has_skills) + @intFromBool(has_tasks) + @intFromBool(has_events);
 
     const ResourceKind = enum { fixed, template };
     const resource_kinds = comptime blk: {
@@ -583,6 +663,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         /// `.extensions`, then the tasks extension (when a tool has
         /// `.task`).
         extensions: [extension_count]mcp.Extension,
+        event_types: [event_names.len]mcp.events.EventType,
+        event_registry: mcp.events.Registry,
         task_store: if (has_tasks) mcp.tasks.MemoryStore else void,
         task_manager: if (has_tasks) mcp.tasks.Manager else void,
         mcp: Mcp,
@@ -650,7 +732,20 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             inline for (custom_extensions, 0..) |ext, i| {
                 self.extensions[@intFromBool(has_skills) + i] = .bind(ext.id, .{ .raw = ext.settings }, ext.methods, &self.handler, Handler.ExtensionServe(i).serve);
             }
-            if (has_tasks) self.extensions[extension_count - 1] = self.task_manager.extension();
+            if (has_tasks) self.extensions[extension_count - 1 - @intFromBool(has_events)] = self.task_manager.extension();
+            if (has_events) {
+                inline for (event_names, event_options, &self.event_types) |name, o, *t| t.* = .{
+                    .name = name,
+                    .description = o.description,
+                    .inputSchema = if (comptime EventArgs(o.payload) != void) .{ .raw = comptime schema_gen.of(EventArgs(o.payload)) } else null,
+                    .payloadSchema = .{ .raw = comptime schema_gen.of(o.payload) },
+                    .check = Handler.EventCheck(name, o).check,
+                    .state = &self.handler,
+                    .next_poll_ms = event_poll_ms,
+                };
+                self.event_registry = .{ .types = &self.event_types };
+                self.extensions[extension_count - 1] = self.event_registry.extension();
+            }
             var options = mcpOptions();
             options.extensions = &self.extensions;
             self.mcp = try .init(io, gpa, &self.handler, options);
@@ -767,6 +862,52 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                             if (eql(u8, req.method, wire.name)) return h.runMethod(method, req);
                         }
                         return req.reject(.method_not_found, "Method not found");
+                    }
+                };
+            }
+
+            /// The check function of event type `name`: decodes the
+            /// subscription's arguments, runs the reader, and lets the
+            /// payload's `forSubscription` decide what this subscriber gets.
+            fn EventCheck(comptime name: []const u8, comptime o: EventOptions) type {
+                const T = o.payload;
+                const Args = EventArgs(T);
+                return struct {
+                    fn check(ectx: *mcp.events.Context, arguments: ?json.ObjectMap, cursor: ?[]const u8) anyerror!mcp.events.Batch {
+                        const h: *Core = @ptrCast(@alignCast(ectx.event.state.?));
+                        const req = ectx.req;
+                        const given: json.Value = .{ .object = arguments orelse .empty };
+                        const args = if (Args == void) {
+                            if (given.object.count() > 0) return req.reject(.invalid_params, try std.fmt.allocPrint(req.arena, "{s} takes no arguments", .{name}));
+                        } else try decodeArgs(Args, req, given, "Invalid arguments for event " ++ name);
+                        const Poll = EventPoll(T);
+                        if (comptime Signature(App, o.read).Args != Poll) @compileError("event reader " ++ o.read ++ " must take a fastmcp.EventPoll(" ++ @typeName(T) ++ ")");
+                        var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
+                        const poll: Poll = .{
+                            .arguments = args,
+                            .cursor = cursor,
+                            .max_age_ms = ectx.max_age_ms,
+                            .max_events = ectx.max_events,
+                        };
+                        const batch: EventBatch(T) = h.invoke(o.read, &ctx, poll) catch |err| return protocolFailure(req, &ctx, err);
+                        var occurrences: std.ArrayList(mcp.events.Occurrence) = .empty;
+                        for (batch.events) |event| {
+                            const data: T = if (comptime Args != void) T.forSubscription(event.data, args) orelse continue else event.data;
+                            if (try nonFinite(req.arena, data)) |found| return req.reject(.internal_error, try found.message(req.arena, "Event"));
+                            try occurrences.append(req.arena, .{
+                                .event_id = event.event_id,
+                                .timestamp = event.timestamp,
+                                .data = .{ .raw = try mcp.json_text.valueAlloc(req.arena, data, .{}) },
+                                .meta = event.meta,
+                            });
+                        }
+                        return .{
+                            .events = occurrences.items,
+                            .cursor = batch.cursor,
+                            .truncated = batch.truncated,
+                            .has_more = batch.has_more,
+                            .next_poll_ms = batch.next_poll_ms,
+                        };
                     }
                 };
             }
@@ -1004,6 +1145,16 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
         };
     };
+}
+
+/// The subscription arguments of payload `T`: the second parameter of its
+/// `forSubscription`, or `void` when it has none.
+fn EventArgs(comptime T: type) type {
+    if (!@hasDecl(T, "forSubscription")) return void;
+    const info = @typeInfo(@TypeOf(T.forSubscription)).@"fn";
+    if (info.param_types.len != 2 or info.param_types[0] != T or info.return_type != ?T or @typeInfo(info.param_types[1].?) != .@"struct")
+        @compileError(@typeName(T) ++ ".forSubscription must be fn (" ++ @typeName(T) ++ ", args: struct {...}) ?" ++ @typeName(T));
+    return info.param_types[1].?;
 }
 
 fn checkLoader(comptime App: type, comptime name: []const u8) void {
