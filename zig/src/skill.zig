@@ -24,7 +24,7 @@
 const std = @import("std");
 const mcp = @import("mcp");
 const catalog = @import("catalog.zig");
-const quote = @import("schema_gen.zig").quote;
+const quote = @import("zschema").quote;
 
 pub const Skill = struct {
     /// `/`-separated; its last segment is the skill's `name`.

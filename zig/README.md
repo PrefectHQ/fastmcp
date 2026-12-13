@@ -20,7 +20,7 @@ const Notes = struct {
     pub fn remember(app: *Notes, ctx: *fastmcp.Context, args: struct {
         text: []const u8,
 
-        pub const docs = .{ .text = "what to remember, verbatim" };
+        pub const json_schema = .{ .fields = .{ .text = .{ .description = "what to remember, verbatim" } } };
     }) !struct { count: usize } {
         if (args.text.len == 0) return ctx.fail("nothing to remember", .{});
         try app.notes.append(app.gpa, try app.gpa.dupe(u8, args.text));
@@ -48,7 +48,7 @@ pub fn main(init: std.process.Init) !void {
 - **a method per tool.** it takes, in any order and each optional, the app
   (`*App`), the context (`*fastmcp.Context`) and one argument struct. the
   struct is the tool's `inputSchema`: fields are required unless optional or
-  defaulted, defaults are advertised, `pub const docs` describes fields.
+  defaulted, defaults are advertised, `pub const json_schema` describes fields.
   as in FastMCP, a number or boolean a model sends as a string (`"3"`) is
   read as one before the schema check; `.strict_input_validation = true`
   takes arguments only as sent.

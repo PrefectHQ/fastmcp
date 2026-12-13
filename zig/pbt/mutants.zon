@@ -1,7 +1,4 @@
 .{
-    .{ .name = "schema: an optional field is required", .file = "src/schema_gen.zig", .old = "const optional = @typeInfo(F) == .optional or attrs.default_value_ptr != null;", .new = "const optional = attrs.default_value_ptr != null;" },
-    .{ .name = "schema: unknown members are allowed", .file = "src/schema_gen.zig", .old = "return out ++ \",\\\"additionalProperties\\\":false}\";", .new = "return out ++ \"}\";" },
-    .{ .name = "schema: integers have no maximum", .file = "src/schema_gen.zig", .old = "\\\"minimum\\\":{d},\\\"maximum\\\":{d}}}\", .{ std.math.minInt(T), std.math.maxInt(T) })", .new = "\\\"minimum\\\":{d},\\\"description\\\":\\\"{d}\\\"}}\", .{ std.math.minInt(T), std.math.maxInt(T) })" },
     .{ .name = "decode: absent nullable fields in lists are not filled in", .file = "src/root.zig", .old = "for (value.array.items) |item| array.appendAssumeCapacity(try withNulls(T, arena, item));", .new = "for (value.array.items) |item| array.appendAssumeCapacity(if (value.array.items.len > 99) try withNulls(T, arena, item) else item);" },
     .{ .name = "elicit: answers are not checked against the form", .file = "src/root.zig", .old = "return failure == null;", .new = "return failure == null or failure != null;" },
 }

@@ -5,6 +5,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const mcp = b.dependency("mcp", .{ .target = target, .optimize = optimize }).module("mcp");
 
+    const zs = b.dependency("zschema", .{ .target = target, .optimize = optimize }).module("zschema");
     const mod = b.addModule("fastmcp", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
@@ -12,6 +13,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "mcp", .module = mcp }},
     });
 
+    mod.addImport("zschema", zs);
     const tests = b.addTest(.{ .root_module = mod });
     const test_step = b.step("test", "Run the tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
@@ -46,6 +48,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "hegel", .module = hegel.module("hegel") },
         },
     }) });
+    pbt.root_module.addImport("zschema", zs);
     const run_pbt = b.addRunArtifact(pbt);
     run_pbt.has_side_effects = true;
     b.step("pbt", "run the property tests").dependOn(&run_pbt.step);

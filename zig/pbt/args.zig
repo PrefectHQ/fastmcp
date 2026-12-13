@@ -1,6 +1,6 @@
 //! Two readers of one input: a tool's published `inputSchema` and the decoder
 //! that turns the same JSON into the method's argument struct. The model is
-//! the type table in `schema_gen.zig`'s documentation, written out again
+//! the type table in `zschema`'s documentation, written out again
 //! here; it shares no code with either reader.
 
 const std = @import("std");
@@ -253,7 +253,7 @@ fn published(name: []const u8, h: *fastmcp.testing.Harness(Server), arena: Alloc
     } else unreachable;
     // Through text, as the bytes a server would receive.
     const instance = try json.parseFromSliceLeaky(json.Value, arena, try json.Stringify.valueAlloc(arena, sent, .{}), .{});
-    return try mcp.json_schema.validate(arena, schema, instance, .{}) == null;
+    return try @import("zschema").validate(arena, schema, instance, .{}) == null;
 }
 
 const Outcome = enum { admitted, refused };
