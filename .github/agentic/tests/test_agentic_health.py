@@ -13,10 +13,12 @@ from flows.agentic_health import (
     announce,
     bad_runs,
     office_hours,
+    ready_at,
     report,
     scheduled_jobs,
     stuck_handoffs,
     unapproved_ci,
+    unreviewed_prs,
     untracked_issues,
     waiting_shas,
     workflow_starts,
@@ -44,11 +46,11 @@ def test_scheduled_jobs_flags_late_and_missing():
     finished = {name: NOW - timedelta(minutes=10) for name in SCHEDULED}
     assert scheduled_jobs(finished, NOW) == []
     finished["cloud-triage-follow-through"] = NOW - timedelta(hours=3)
-    finished["cloud-triage-digest"] = None
+    finished["fastmcp-stack-digest"] = None
     keys = {p["key"] for p in scheduled_jobs(finished, NOW)}
     assert keys == {
         "job-late:cloud-triage-follow-through",
-        "job-late:cloud-triage-digest",
+        "job-late:fastmcp-stack-digest",
     }
 
 
@@ -171,6 +173,39 @@ def test_unapproved_ci_measures_the_wait_not_the_pr_age():
     assert [p["key"] for p in unapproved_ci(pulls, waiting, NOW)] == ["ci-unapproved:1"]
 
 
+def test_unapproved_ci_waits_from_when_a_draft_was_marked_ready():
+    pull = {
+        "number": 1,
+        "head": {"sha": "old"},
+        "user": {"type": "User"},
+        "author_association": "FIRST_TIME_CONTRIBUTOR",
+    }
+    waiting = {"old": NOW - timedelta(hours=8)}
+    just_ready = {1: NOW - timedelta(minutes=1)}.get
+    assert unapproved_ci([pull], waiting, NOW, just_ready) == []
+    long_ready = {1: NOW - timedelta(hours=7)}.get
+    assert [p["key"] for p in unapproved_ci([pull], waiting, NOW, long_ready)] == [
+        "ci-unapproved:1"
+    ]
+
+
+def test_ready_at_reads_the_last_ready_event():
+    def timeline(path):
+        if path.endswith("page=1"):
+            return [{"event": "commented"}] * 99 + [
+                {"event": "ready_for_review", "created_at": stamp(timedelta(days=2))}
+            ]
+        return [{"event": "ready_for_review", "created_at": stamp(timedelta(hours=1))}]
+
+    assert ready_at(timeline, 1) == NOW - timedelta(hours=1)
+    assert ready_at(lambda path: [], 1) is None
+
+    def forbidden(path):
+        raise PermissionError(path)
+
+    assert ready_at(forbidden, 1) is None
+
+
 def test_unapproved_ci_unreadable_is_a_problem():
     assert [p["key"] for p in unapproved_ci([], None, NOW)] == [
         "actions-unreadable:approval-queue"
@@ -287,3 +322,55 @@ def test_waiting_shas_ignores_runs_from_this_repository():
         ]
     }
     assert waiting_shas(lambda path: page) == {"b": NOW - timedelta(hours=8)}
+
+
+def test_unreviewed_prs_names_holds_and_missed_reviews():
+    def pull(number, **extra):
+        return {
+            "number": number,
+            "title": f"PR {number}",
+            "body": "",
+            "labels": [],
+            "draft": False,
+            "base": {"ref": "main"},
+            "head": {"sha": f"sha{number}"},
+            "user": {"type": "User"},
+            "author_association": "MEMBER",
+            **extra,
+        }
+
+    pulls = [
+        pull(1),  # reviewed at head
+        pull(2),  # pushed 3h ago, never reviewed
+        pull(3),  # pushed 30 minutes ago: the reviewer still has time
+        pull(4, title="[DNM] Try a thing"),
+        pull(5, title="Don't count draft time"),  # prose, not a hold
+        pull(6, draft=True),
+        pull(7, author_association="CONTRIBUTOR"),  # contributors too
+        pull(8),  # pushed before the reviewer ran: backlog
+        pull(9, labels=[{"name": "DNM"}]),  # a hold label is visible already
+        pull(10, title="[DNM] x", author_association="CONTRIBUTOR"),
+        pull(11, title="[DNM] x", base={"ref": "release/3.x"}),  # backports too
+    ]
+    reviewed = {1: "sha1"}.get
+    pushed = {
+        "sha2": NOW - timedelta(hours=3),
+        "sha3": NOW - timedelta(minutes=30),
+        "sha5": NOW - timedelta(hours=3),
+        "sha4": NOW - timedelta(hours=3),
+        "sha7": NOW - timedelta(hours=3),
+        "sha8": NOW - timedelta(days=30),
+        "sha9": NOW - timedelta(hours=3),
+        "sha10": NOW - timedelta(hours=3),
+        "sha11": NOW - timedelta(hours=3),
+    }.get
+    found = unreviewed_prs(pulls, reviewed, lambda n, sha: pushed(sha), NOW)
+    assert [p["key"] for p in found] == [
+        "pr-unreviewed:2",
+        "pr-held:4",
+        "pr-unreviewed:5",
+        "pr-unreviewed:7",
+        "pr-held:10",
+        "pr-held:11",
+    ]
+    assert "its title says “DNM”" in found[1]["what"]

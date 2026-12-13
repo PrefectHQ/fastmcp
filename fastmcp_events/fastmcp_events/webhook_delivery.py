@@ -72,6 +72,9 @@ _EVENTS_PER_PASS = 100
 _MAX_BACKOFF = timedelta(minutes=2)
 # Any practical interval reaches `_MAX_BACKOFF` long before this many doublings.
 _MAX_BACKOFF_DOUBLINGS = 32
+# How much of a receiver's answer is read, after decompression. A challenge
+# echo is tiny and a delivery's answer is unused.
+_MAX_RESPONSE_BYTES = 64 * 1024
 
 
 class _Subscription(BaseModel):
@@ -341,8 +344,14 @@ class WebhookDelivery:
     # Requests --------------------------------------------------------------
 
     def _check_target(self, url: str, secret: str) -> None:
-        parts = urlsplit(url)
-        if parts.scheme != "https" or not parts.hostname:
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError:
+            raise MCPError(
+                INVALID_PARAMS, "delivery.url must be an https URL"
+            ) from None
+        if parts.scheme != "https" or not parts.hostname or port == 0:
             raise MCPError(INVALID_PARAMS, "delivery.url must be an https URL")
         try:
             secret_bytes(secret)
@@ -354,7 +363,14 @@ class WebhookDelivery:
         # never granted, which SEP-3415 allows.
         if ttl_ms is None:
             return self.max_ttl
-        return min(max(timedelta(milliseconds=ttl_ms), self.min_ttl), self.max_ttl)
+        # Compare in integer microseconds before constructing `timedelta` so a
+        # huge client-supplied `ttl_ms` clamps cleanly instead of overflowing.
+        max_us = (
+            self.max_ttl.days * 86_400 + self.max_ttl.seconds
+        ) * 1_000_000 + self.max_ttl.microseconds
+        if ttl_ms * 1_000 >= max_us:
+            return self.max_ttl
+        return max(timedelta(milliseconds=ttl_ms), self.min_ttl)
 
     async def subscribe(
         self,
@@ -571,7 +587,7 @@ class WebhookDelivery:
         message_id = f"msg_verification_{secrets.token_hex(12)}"
         async with self._client() as client:
             try:
-                response = await self._post(
+                content = await self._post(
                     client, target.url, target.secret, message_id, subscription_id, body
                 )
             except _Failure as failure:
@@ -581,12 +597,13 @@ class WebhookDelivery:
                     data={"reason": failure.category},
                 ) from None
         echoed = None
-        try:
-            answer = response.json()
-            if isinstance(answer, dict):
-                echoed = answer.get("challenge")
-        except ValueError:
-            pass
+        if content is not None:
+            try:
+                answer = json.loads(content)
+                if isinstance(answer, dict):
+                    echoed = answer.get("challenge")
+            except ValueError:
+                pass
         # Compared as bytes: `compare_digest` raises on a non-ASCII str.
         if not isinstance(echoed, str) or not hmac.compare_digest(
             echoed.encode(), challenge.encode()
@@ -658,8 +675,11 @@ class WebhookDelivery:
         message_id: str,
         subscription_id: str,
         payload: Mapping[str, Any],
-    ) -> httpx2.Response:
+    ) -> bytes | None:
         """POST one signed body to the address `url` resolves to now.
+
+        Returns the decoded answer, or `None` once it runs past
+        `_MAX_RESPONSE_BYTES`; the rest is never read or decompressed.
 
         The whole attempt, from resolving the host to reading the last byte
         of the answer, gets `timeout` seconds: the HTTP client's timeout only
@@ -681,7 +701,7 @@ class WebhookDelivery:
         message_id: str,
         subscription_id: str,
         payload: Mapping[str, Any],
-    ) -> httpx2.Response:
+    ) -> bytes | None:
         parts = urlsplit(url)
         host = parts.hostname
         assert host is not None
@@ -693,12 +713,25 @@ class WebhookDelivery:
         headers = signed_headers(secret, message_id, subscription_id, body)
         headers["host"] = parts.netloc.rpartition("@")[2]
         try:
-            response = await client.post(
+            async with client.stream(
+                "POST",
                 pinned,
                 content=body,
                 headers=headers,
                 extensions={"sni_hostname": host},
-            )
+            ) as response:
+                if not response.is_success:
+                    # 410 and 413 say "do not send this again"; the event is given up.
+                    retry = response.status_code not in (410, 413)
+                    if 400 <= response.status_code < 500:
+                        raise _Failure("http_4xx", retry=retry)
+                    raise _Failure("http_5xx", retry=retry)
+                content = bytearray()
+                async for chunk in response.aiter_bytes():
+                    content += chunk
+                    if len(content) > _MAX_RESPONSE_BYTES:
+                        return None
+                return bytes(content)
         except httpx2.TimeoutException:
             raise _Failure("timeout") from None
         except httpx2.ConnectError as error:
@@ -710,13 +743,6 @@ class WebhookDelivery:
             raise _Failure(category) from None
         except httpx2.HTTPError:
             raise _Failure("connection_refused") from None
-        if response.is_success:
-            return response
-        # 410 and 413 say "do not send this again"; the event is given up.
-        retry = response.status_code not in (410, 413)
-        if 400 <= response.status_code < 500:
-            raise _Failure("http_4xx", retry=retry)
-        raise _Failure("http_5xx", retry=retry)
 
     def wake(self) -> None:
         """Start the next sender pass in this process now."""

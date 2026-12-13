@@ -311,7 +311,7 @@ class IncidentOpened(BaseModel):
         return self if self.region == region else None
 ```
 
-FastMCP refuses to register a header name the transport doesn't allow, and rejects a request whose header disagrees with its arguments with `HeaderMismatch` (`-32020`). The specification asks for that rejection to be an HTTP `400`. The MCP Python SDK only checks headers at the HTTP layer for core methods, so FastMCP checks event requests in the handler, and the error arrives as a JSON-RPC error on a `200` response. A FastMCP client that gets this error lists the event types again and retries once with the headers they now ask for.
+FastMCP refuses to register a header name the transport doesn't allow, and rejects a request whose header disagrees with its arguments with `HeaderMismatch` (`-32020`). The specification asks for that rejection to be an HTTP `400`. The MCP Python SDK only checks headers at the HTTP layer for core methods, so FastMCP checks event requests in the handler, and the error arrives as a JSON-RPC error on a `200` response. `subscribe_events()` handles this error by listing the event types again and retrying once with the headers they now ask for. `poll_events_mcp()` sends a single request and raises the error instead, so when you poll directly, call `list_events()` first so the client knows which headers each event needs.
 
 Proxies and gateways can see header values, so don't annotate arguments that may hold sensitive data.
 

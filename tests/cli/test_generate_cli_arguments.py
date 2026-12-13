@@ -140,15 +140,14 @@ async def test_complex_parameter_preserves_parsed_suffix_parameter(
         arguments["metadata"] = '{"role": "admin"}'
     await namespace["tool_create_user"](**arguments)
 
-    call_tool.assert_awaited_once_with(
-        "create_user",
-        {
-            "metadata": {"role": "admin"},
-            "metadata_parsed": (
-                "keep" if parsed_type == "string" else {"dept": "engineering"}
-            ),
-        },
-    )
+    expected_arguments = {
+        "metadata_parsed": (
+            "keep" if parsed_type == "string" else {"dept": "engineering"}
+        ),
+    }
+    if not use_default:
+        expected_arguments["metadata"] = {"role": "admin"}
+    call_tool.assert_awaited_once_with("create_user", expected_arguments)
 
 
 async def test_parameter_named_json_does_not_break_json_arguments() -> None:

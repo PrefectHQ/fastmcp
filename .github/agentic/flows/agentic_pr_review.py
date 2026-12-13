@@ -4,12 +4,15 @@ Intake skips PRs from maintainers, and agents open PRs as a maintainer, so most
 PRs used to land without an independent review. This flow reviews every ready
 maintainer PR at its current head and posts the result as a
 comment-only review from the reviewer App. Contributor PRs keep their review
-from the issue lane, so between the two every PR gets one. The review's marker names the head
+from the issue lane, and the hourly follow-through pass starts this flow with
+`catch_up` for any ready PR head, a contributor's included, that is still
+unreviewed an hour after its latest commit. The review's marker names the head
 and base it judged, so a merge can check that the latest review covers the
 current head. A session can't post as the App, so the review is the record.
 
 The reviewer's standards come from the PR's base, never its head: a PR can't
-rewrite the skill that judges it.
+rewrite the skill that judges it. A backport into a `release/` branch is judged by
+main's skills, since the maintenance branch may predate them.
 
 The agent plan and App come from `fastmcp_triage_config.pr_review`
 ({"plan": {"flow_id", "version_id"}, "app": {"app_id", "slug",
@@ -18,7 +21,11 @@ The agent plan and App come from `fastmcp_triage_config.pr_review`
 
 from __future__ import annotations
 
+import http.client
+import re
 import tempfile
+import time
+import urllib.error
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -28,8 +35,8 @@ from prefect.context import FlowRunContext
 from prefect.variables import Variable
 from pydantic import BaseModel, ConfigDict
 
-from flows.agentic_github import REPOSITORY, GitHub
-from flows.agentic_intake import HOLD
+from flows.agentic_github import REPOSITORY, GitHub, can_write
+from flows.agentic_intake import hold_reason
 from flows.agentic_labels import CONFIG_VARIABLE
 from flows.agentic_review_app import ReviewApp, review_client
 from flows.agentic_review_publication import EvidenceChanged, format_review, post_review
@@ -58,36 +65,171 @@ def review_config(config: object) -> PrReviewConfig | None:
     return PrReviewConfig.model_validate(raw) if isinstance(raw, dict) else None
 
 
-def skip_reason(pr: dict) -> str | None:
-    """Why this PR gets no review right now, or None to review it."""
-    text = "\n".join(
-        [pr["title"], pr.get("body") or "", *[x["name"] for x in pr["labels"]]]
-    )
+def reviewed_base(ref: str) -> bool:
+    return ref == "main" or ref.startswith("release/")
+
+
+def skills_revision(pr: dict) -> str:
+    """Where the reviewer's skills come from: the base on main, main for a backport.
+
+    Both are outside the PR, so it can't change what judges it. A release branch
+    can predate the skills, so a backport is judged by main's.
+    """
+    return pr["base"]["sha"] if pr["base"].get("ref") == "main" else "main"
+
+
+def skip_reason(
+    pr: dict,
+    catch_up: bool = False,
+    writes: Callable[[str], bool] = lambda login: False,
+) -> str | None:
+    """Why this PR gets no review right now, or None to review it.
+
+    `catch_up` is the hourly follow-through pass picking up a head nobody reviewed,
+    which takes contributor PRs too: the issue lane reviews those only when their
+    issue runs, and a run can fail or a gate reopen can arrive from a bot.
+    """
     if pr["state"] != "open" or pr.get("merged"):
         return "closed"
     if pr["draft"]:
         return "draft"
-    if HOLD.search(text):
-        return "held"
-    if pr["base"].get("ref") != "main":
-        # Maintenance and stacked bases may predate the reviewer's skills.
-        return "not based on main"
+    if not reviewed_base(pr["base"].get("ref") or ""):
+        # Stacked bases are reviewed when they retarget to main, and
+        # published-docs only takes copies of main.
+        return "not based on main or a release branch"
     if pr["user"].get("type") != "User":
         return "bot author"
-    if pr.get("author_association") not in MAINTAINER_ASSOCIATIONS:
+    # The app sees a maintainer whose org membership is private as a contributor,
+    # so check write access before handing their PR to the issue lane (#6940).
+    if (
+        not catch_up
+        and pr.get("author_association") not in MAINTAINER_ASSOCIATIONS
+        and not writes(pr["user"]["login"])
+    ):
         return "contributor PR, reviewed with its issue"
+    # Last, so "held" means a PR this lane would otherwise review.
+    if hold_reason(pr):
+        return "held"
     return None
 
 
-def reviewed_at(github: GitHub, number: int, reviewer: str) -> str | None:
-    """The head the reviewer's latest review on this PR judged."""
-    reviews = [
+def writer(github: GitHub, login: str) -> bool:
+    """Whether `login` can write to the repository; a failed lookup says no."""
+    try:
+        return can_write(github.request, login)
+    except (OSError, ValueError):
+        return False
+
+
+def transient(error: Exception) -> bool:
+    """A GitHub failure worth trying again: a server error or a lost connection."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    # A dropped connection (RemoteDisconnected, resets, timeouts) is an OSError or
+    # an http.client.HTTPException.
+    return isinstance(error, (OSError, http.client.HTTPException))
+
+
+def with_retries(
+    publish: Callable[[], dict],
+    delays: tuple[float, ...] = (5, 15, 40),
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """Publish, retrying GitHub server errors (#7217 and #7218 lost reviews to a 500).
+
+    `post_review` adopts a review GitHub accepted but whose response was lost, so
+    trying again never posts it twice.
+    """
+    for delay in delays:
+        try:
+            return publish()
+        except (OSError, http.client.HTTPException) as error:
+            if not transient(error):
+                raise
+            sleep(delay)
+    return publish()
+
+
+def latest_review(github: GitHub, number: int, reviewer: str) -> dict | None:
+    """The reviewer's latest review on this PR."""
+    reviews: list[dict] = [
         review
         for review in github.pages(f"repos/{REPOSITORY}/pulls/{number}/reviews")
         if review.get("user", {}).get("login") == reviewer
     ]
-    latest = max(reviews, key=lambda review: review["id"], default=None)
+    return max(reviews, key=lambda review: review["id"]) if reviews else None
+
+
+def reviewed_at(github: GitHub, number: int, reviewer: str) -> str | None:
+    """The head the reviewer's latest review on this PR judged."""
+    latest = latest_review(github, number, reviewer)
     return latest.get("commit_id") if latest else None
+
+
+# A head the reviewer judged, then the public part of what it said.
+REVIEW_OUTCOME = re.compile(r"\*\*(Light|Standard|Heavy) · ([a-z ]+)\.\*\*")
+
+
+def previous_review(
+    github: GitHub,
+    review: dict | None,
+    head: str,
+    base_sha: str,
+    pr_files: list[dict],
+) -> dict:
+    """What the last review of an older head said, and what changed since.
+
+    A re-review checks the earlier findings and attacks the change, instead of
+    starting over on the whole PR and finding a fresh corner each time.
+    """
+    if not review or not review.get("commit_id") or review["commit_id"] == head:
+        return {}
+    body = review.get("body") or ""
+    found = REVIEW_OUTCOME.search(body)
+    summary = body[found.start() :] if found else body
+    previous = {
+        "previous_review": {
+            "head_sha": review["commit_id"],
+            "tier": found.group(1).lower() if found else None,
+            "outcome": found.group(2).replace(" ", "_") if found else None,
+            "said": summary[:4000],
+        }
+    }
+    if previous["previous_review"]["outcome"] not in ("findings", "no_findings"):
+        # An inconclusive or unreadable review never finished a first pass, so
+        # the next one still owes the whole PR.
+        return previous
+    try:
+        compared = github.request(
+            f"repos/{REPOSITORY}/compare/{review['commit_id']}...{head}"
+        )
+        before = github.request(
+            f"repos/{REPOSITORY}/compare/{base_sha}...{review['commit_id']}"
+        )
+    except Exception:  # force-pushed away or unreadable: review the whole PR
+        return previous
+    # Only a head built on the reviewed one: GitHub compares a diverged pair (a
+    # rebase or force-push) from their merge base, so a fix dropped since the
+    # review would be missing from the list. Those get a whole review.
+    if not isinstance(compared, dict) or compared.get("status") != "ahead":
+        return previous
+    # Only the PR's own files, now or at the reviewed head (a file reverted since
+    # is a change to check too): merging or rebasing onto main also brings main's
+    # changes into the comparison, and those aren't this PR's to answer for.
+    mine = {item["path"] for item in pr_files}
+    if isinstance(before, dict):
+        mine |= {item["filename"] for item in before.get("files") or []}
+    files = [
+        {
+            "path": item["filename"],
+            "status": item["status"],
+            "additions": item["additions"],
+            "deletions": item["deletions"],
+        }
+        for item in compared.get("files") or []
+        if item["filename"] in mine
+    ][:MAX_FILES]
+    return {**previous, "changed_since": files}
 
 
 def pr_context(github: GitHub, pr: dict) -> dict:
@@ -123,7 +265,7 @@ def review_text(number: int, head: str, base: str, result: dict) -> str:
 
 
 @flow(name="fastmcp-pr-review", timeout_seconds=1200)
-def pr_review(number: int) -> dict:
+def pr_review(number: int, catch_up: bool = False) -> dict:
     logger = get_run_logger()
     config = review_config(Variable.get(CONFIG_VARIABLE, default={}))
     if config is None:
@@ -141,17 +283,19 @@ def pr_review(number: int) -> dict:
         ) as github:
             pr = github.request(f"repos/{REPOSITORY}/pulls/{number}")
             assert isinstance(pr, dict)
-            if why := skip_reason(pr):
+            if why := skip_reason(pr, catch_up, lambda login: writer(github, login)):
                 return {"reviewed": False, "why": why}
             head, base = pr["head"]["sha"], pr["base"]["sha"]
-            if reviewed_at(github, number, reviewer) == head:
+            latest = latest_review(github, number, reviewer)
+            if latest and latest.get("commit_id") == head:
                 return {"reviewed": False, "why": "head already reviewed"}
             state = pr_context(github, pr)
+            state |= previous_review(github, latest, head, base, state["files"])
             deadline = datetime.now(UTC) + timedelta(minutes=18)
             result, run_id = judge(
                 "pr_review",
                 config.plan,
-                skills(base)["pr_review_instructions"],
+                skills(skills_revision(pr))["pr_review_instructions"],
                 state,
                 owner,
                 deadline,
@@ -162,14 +306,16 @@ def pr_review(number: int) -> dict:
             )
             guard: Callable[[], None] = lambda: None  # noqa: E731
             try:
-                receipt = post_review(
-                    github,
-                    number,
-                    head,
-                    base,
-                    reviewer,
-                    review_text(number, head, base, result),
-                    guard,
+                receipt = with_retries(
+                    lambda: post_review(
+                        github,
+                        number,
+                        head,
+                        base,
+                        reviewer,
+                        review_text(number, head, base, result),
+                        guard,
+                    )
                 )
             except EvidenceChanged as error:
                 # A new head gets its own run from its synchronize event.

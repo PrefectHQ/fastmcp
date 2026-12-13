@@ -17,7 +17,10 @@ should be true:
   carries `needs:triage` or has a triage record;
 - every issue waiting on a person has a readable next step, and none says triage's
   own record needs repair for more than a day;
-- no outside PR's CI has waited more than six hours for a maintainer to approve it.
+- no outside PR's CI has waited more than six hours for a maintainer to approve it;
+- every ready maintainer PR into main pushed in the last week got the triage
+  reviewer's review of its head within two hours, and one held back by a DNM or
+  [DRAFT] marker in its title or description is named.
 
 Each failed check is a problem with a stable key. The full list is saved as the
 `fastmcp-triage-health` artifact every hour, and the weekday triage check works from
@@ -43,15 +46,19 @@ from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import (
     ArtifactFilter,
     DeploymentFilter,
+    FlowFilter,
     FlowRunFilter,
 )
 from prefect.client.schemas.sorting import ArtifactSort, FlowRunSort
 from prefect.context import FlowRunContext
 from prefect.events import emit_event
+from prefect.variables import Variable
 
 from flows.agentic_backlog import MAINTAINER_ASSOCIATIONS, handled_key
 from flows.agentic_github import GitHub
-from flows.agentic_labels import TRIAGE_LABEL
+from flows.agentic_intake import hold_reason
+from flows.agentic_labels import CONFIG_VARIABLE, TRIAGE_LABEL
+from flows.agentic_pr_review import review_config, skip_reason
 from flows.agentic_stack_runtime import secret_sync
 from flows.agentic_triage_review import REPAIR_PREFIX
 
@@ -60,13 +67,17 @@ HEALTH_KEY = "fastmcp-triage-health"
 NEXT_KEY = "fastmcp-triage-next-{number}"
 
 # Scheduled deployments and the longest gap between finished runs that is normal.
-SCHEDULED = {
+SCHEDULED_DEPLOYMENTS = {
     "cloud-triage-follow-through": timedelta(hours=2),
     "cloud-triage-memory-sync": timedelta(hours=1),
-    "cloud-triage-digest": timedelta(hours=4),
     "cloud-triage-sweep": timedelta(hours=26),
-    "cloud-triage-audit": timedelta(hours=26),
 }
+# Scheduled code-node plans (agentic_code_nodes.py), by the flow they run under.
+SCHEDULED_PLANS = {
+    "fastmcp-stack-digest": timedelta(hours=4),
+    "fastmcp-stack-audit": timedelta(hours=26),
+}
+SCHEDULED = SCHEDULED_DEPLOYMENTS | SCHEDULED_PLANS
 BAD_STATES = frozenset({"Failed", "Crashed", "TimedOut", "Degraded"})
 RUN_WINDOW = timedelta(hours=2)
 
@@ -94,6 +105,9 @@ ISSUE_WINDOW = timedelta(days=30)
 ISSUE_GRACE = timedelta(hours=1)
 NEXT_STEP_GRACE = timedelta(hours=24)
 CI_APPROVAL_GRACE = timedelta(hours=6)
+REVIEW_GRACE = timedelta(hours=2)
+# Older heads are backlog from before the reviewer ran, not a review it dropped.
+REVIEW_WINDOW = timedelta(days=7)
 
 # When Slack may hear about problems, and how long a cleared problem is remembered
 # so that one that flickers (a bad run aging out of RUN_WINDOW, a record re-run that
@@ -287,12 +301,17 @@ def stuck_handoffs(
 
 
 def unapproved_ci(
-    pulls: Iterable[dict], waiting: dict[str, datetime] | None, now: datetime
+    pulls: Iterable[dict],
+    waiting: dict[str, datetime] | None,
+    now: datetime,
+    ready_since: Callable[[int], datetime | None] = lambda number: None,
 ) -> list[Problem]:
     """Outside PRs whose CI has waited too long for a maintainer to approve it.
 
     `waiting` maps a head commit to when its first approval-required run was
     created; the wait is measured from there, not from when the PR was opened.
+    Draft PRs' runs are never approved, so for a PR marked ready for review
+    later, the wait starts when it was marked ready (`ready_since`).
     """
     if waiting is None:
         return [
@@ -313,6 +332,9 @@ def unapproved_ci(
         ):
             continue
         number = pull["number"]
+        ready = ready_since(number)
+        if ready is not None and now - ready < CI_APPROVAL_GRACE:
+            continue
         problems.append(
             {
                 "key": f"ci-unapproved:{number}",
@@ -322,6 +344,59 @@ def unapproved_ci(
                     "isn't working."
                 ),
                 "link": f"https://github.com/{REPOSITORY}/pull/{number}",
+            }
+        )
+    return problems
+
+
+def unreviewed_prs(
+    pulls: Iterable[dict],
+    reviewed_head: Callable[[int], str | None],
+    pushed_at: Callable[[int, str], datetime | None],
+    now: datetime,
+) -> list[Problem]:
+    """Ready PRs the triage reviewer is skipping or never got to.
+
+    Follow-through starts a review on an unreviewed head after an hour, so one
+    still unreviewed here failed that too.
+
+    The reviewer skips a PR its author holds back (a hold label, or DNM or [DRAFT]
+    in the title or description) without a word on GitHub. Say which PRs those
+    are and why, so a marker nobody meant as a hold doesn't stall a PR for hours.
+    """
+    problems = []
+    for pull in pulls:
+        number, head = pull["number"], (pull.get("head") or {}).get("sha")
+        why = skip_reason({"state": "open", "labels": [], **pull}, catch_up=True)
+        if why not in (None, "held") or not head or reviewed_head(number) == head:
+            continue
+        pushed = pushed_at(number, head)
+        if pushed is None or not REVIEW_GRACE <= now - pushed <= REVIEW_WINDOW:
+            continue
+        link = f"https://github.com/{REPOSITORY}/pull/{number}"
+        if why == "held":
+            reason = hold_reason(pull) or "it is held"
+            if "label" in reason:
+                continue  # a hold label is on the PR for anyone to see
+            problems.append(
+                {
+                    "key": f"pr-held:{number}",
+                    "what": (
+                        f"PR {named(pull)} gets no review from the triage reviewer "
+                        f"because {reason}. If it isn't meant as a hold, reword it."
+                    ),
+                    "link": link,
+                }
+            )
+            continue
+        problems.append(
+            {
+                "key": f"pr-unreviewed:{number}",
+                "what": (
+                    f"PR {named(pull)}: the triage reviewer hasn't reviewed its "
+                    f"latest commit, first seen more than {REVIEW_GRACE} ago."
+                ),
+                "link": link,
             }
         )
     return problems
@@ -404,8 +479,12 @@ def last_finished() -> dict[str, datetime | None]:
     found: dict[str, datetime | None] = {}
     with get_client(sync_client=True) as client:
         for name in SCHEDULED:
+            plan = name in SCHEDULED_PLANS
             runs = client.read_flow_runs(
-                deployment_filter=DeploymentFilter(name={"any_": [name]}),
+                flow_filter=FlowFilter(name={"any_": [name]}) if plan else None,
+                deployment_filter=None
+                if plan
+                else DeploymentFilter(name={"any_": [name]}),
                 flow_run_filter=FlowRunFilter(state={"type": {"any_": ["COMPLETED"]}}),
                 sort=FlowRunSort.END_TIME_DESC,
                 limit=1,
@@ -487,6 +566,56 @@ def waiting_shas(
     return found
 
 
+def ready_at(
+    read: Callable[[str], object], number: int, pages: int = 5
+) -> datetime | None:
+    """When a PR was last marked ready for review, if it ever was."""
+    latest_ready = None
+    for page in range(1, pages + 1):
+        try:
+            events = read(
+                f"repos/{REPOSITORY}/issues/{number}/timeline?per_page=100&page={page}"
+            )
+        except Exception:  # unreadable: measure from the held run instead
+            return latest_ready
+        if not isinstance(events, list):
+            return latest_ready
+        for event in events:
+            if isinstance(event, dict) and event.get("event") == "ready_for_review":
+                at = when(event.get("created_at"))
+                if at and (latest_ready is None or at > latest_ready):
+                    latest_ready = at
+        if len(events) < 100:
+            break
+    return latest_ready
+
+
+def reviewer_login() -> str:
+    config = review_config(Variable.get(CONFIG_VARIABLE, default={}))
+    return (config.app.slug if config else "fastmcp-triage-reviewer") + "[bot]"
+
+
+def reviewed_head(github: GitHub, reviewer: str, number: int) -> str | None:
+    """The head the reviewer's latest review of this PR judged."""
+    try:
+        reviews = github.pages(f"repos/{REPOSITORY}/pulls/{number}/reviews")
+    except Exception:  # unreadable: report it as unreviewed rather than drop it
+        return None
+    mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer]
+    latest = max(mine, key=lambda review: review["id"], default=None)
+    return latest.get("commit_id") if latest else None
+
+
+def commit_time(read: Callable[[str], object], sha: str) -> datetime | None:
+    try:
+        commit = read(f"repos/{REPOSITORY}/commits/{sha}")
+    except Exception:  # unreadable: no age, so no finding
+        return None
+    if not isinstance(commit, dict):
+        return None
+    return when(((commit.get("commit") or {}).get("committer") or {}).get("date"))
+
+
 @flow(name="fastmcp-triage-health", timeout_seconds=600)
 def health_check() -> dict:
     logger = get_run_logger()
@@ -500,6 +629,25 @@ def health_check() -> dict:
         f"repos/{REPOSITORY}/issues?state=open&labels={quote(TRIAGE_LABEL)}"
     )
     pulls = github.pages(f"repos/{REPOSITORY}/pulls?state=open")
+    reviewer = reviewer_login()
+    previous = latest(HEALTH_KEY) or {}
+    # When each unreviewed head was first seen, since a commit's own date says
+    # nothing about when it was pushed. The first run after this was added seeds
+    # it from commit dates so old backlog heads stay outside REVIEW_WINDOW.
+    before = previous.get("heads")
+    seeding = not isinstance(before, dict)
+    heads: dict[str, list[str]] = {}
+
+    def first_seen(number: int, sha: str) -> datetime | None:
+        old = (before or {}).get(str(number)) if not seeding else None
+        if isinstance(old, list) and len(old) == 2 and old[0] == sha:
+            seen = when(old[1])
+        else:
+            seen = commit_time(read, sha) if seeding else now
+        if seen is not None:
+            heads[str(number)] = [sha, seen.isoformat()]
+        return seen
+
     problems = [
         *scheduled_jobs(last_finished(), now),
         *bad_runs(recent_runs(now - RUN_WINDOW)),
@@ -510,9 +658,14 @@ def health_check() -> dict:
             lambda n: latest(NEXT_KEY.format(number=n)),
             now,
         ),
-        *unapproved_ci(pulls, waiting_shas(read), now),
+        *unapproved_ci(pulls, waiting_shas(read), now, lambda n: ready_at(read, n)),
+        *unreviewed_prs(
+            pulls,
+            lambda n: reviewed_head(github, reviewer, n),
+            first_seen,
+            now,
+        ),
     ]
-    previous = latest(HEALTH_KEY) or {}
     told = previous.get("told")
     if not isinstance(told, dict):  # reports from before `told`: all were posted
         told = {p["key"]: now.isoformat() for p in previous.get("problems") or []}
@@ -536,6 +689,7 @@ def health_check() -> dict:
         "problems": problems,
         "new": [problem["key"] for problem in new],
         "told": told,
+        "heads": heads,
         "held": held,
     }
     with get_client(sync_client=True) as client:

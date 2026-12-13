@@ -27,9 +27,9 @@ Area = Literal[
 
 
 def _require_area(schema: dict) -> None:
-    # Retained assessments from before areas existed still validate, but the
-    # assessor must always name one: an optional or blank field is one it skips.
-    schema["required"] = [*schema.get("required", []), "area"]
+    # Retained assessments from before these fields existed still validate, but
+    # the assessor must always fill them: an optional field is one it skips.
+    schema["required"] = [*schema.get("required", []), "area", "fix_offered_by"]
     schema["properties"]["area"] = {
         "enum": list(get_args(Area)),
         "type": "string",
@@ -54,6 +54,9 @@ class Assessment(BaseModel):
     question: str = Field(max_length=2000)
     verification_prs: list[int] = Field(default_factory=list, max_length=3)
     area: Area | Literal[""] = ""
+    # Who said they have or will write a fix without a PR yet. It names who is
+    # waiting; it never changes the decision.
+    fix_offered_by: str = Field(default="", max_length=100)
 
 
 class Reproduction(BaseModel):
@@ -161,11 +164,21 @@ class Mistake(BaseModel):
     undo: str = Field(min_length=1, max_length=300)
 
 
+class DecisionVerdict(BaseModel):
+    """The auditor's verdict on one decision triage carried out on its own."""
+
+    model_config = ConfigDict(extra="forbid")
+    number: int
+    verdict: Literal["good", "bad", "unclear"]
+    why: str = Field(min_length=1, max_length=600)
+
+
 class Audit(BaseModel):
     """Automated GitHub writes that look wrong, and what the auditor tells Slack."""
 
     model_config = ConfigDict(extra="forbid")
     mistakes: list[Mistake] = Field(max_length=30)
+    decisions: list[DecisionVerdict] = Field(default_factory=list, max_length=50)
     post: bool
     text: str = Field(max_length=3000)
     why: str = Field(min_length=1, max_length=1000)
@@ -195,8 +208,10 @@ class PrReview(BaseModel):
 
     @model_validator(mode="after")
     def public_text(self) -> PrReview:
-        if self.outcome != "findings" and self.requested_change.strip():
-            raise ValueError("Only a review with findings can request a change")
+        # An inconclusive review may say what would let it conclude (a rebase,
+        # a conflict to resolve); only a clean review has nothing to ask for.
+        if self.outcome == "no_findings" and self.requested_change.strip():
+            raise ValueError("A review with no findings cannot request a change")
         if self.outcome == "findings" and not self.requested_change.strip():
             raise ValueError("A review with findings must say what to change")
         text = "\n".join(
@@ -219,6 +234,9 @@ OUTPUTS = {
 }
 # Roles that run outside an intake and need no repository checkout.
 STANDALONE_ROLES = frozenset({"digest", "audit", "pr_review"})
+# Roles whose agent node runs inside a scheduled code-node plan
+# (agentic_code_nodes.py) rather than a plan file of its own.
+CODE_PLAN_ROLES = frozenset({"digest", "audit"})
 # The model each role runs on, by its entry in stack-models.json.
 MODEL_ROLES = {
     "assess": "triage",
@@ -312,10 +330,12 @@ assigned is a separate person with no card here; never give them the reporter's 
 first claim.
 
 Check docs, history and maintainer comments before calling something a bug or an open
-question; it may already be fixed, reverted or decided. Labels and confident diagnoses are
-claims. A correct fix for a problem nobody has is not worth merging. Read later commits in
-revision_evidence before repeating an old review finding, and don't treat a diff as tests
-that ran.
+question; it may already be fixed, reverted or decided. Labels, confident diagnoses and
+proposed fixes are claims. Take the contract from the protocol, the specs FastMCP implements,
+docs and history, never from the fix the reporter proposes. When a report covers several
+cases, say for each what the contract defines and what it leaves open. A correct fix for a
+problem nobody has is not worth merging. Read later commits in revision_evidence before
+repeating an old review finding, and don't treat a diff as tests that ran.
 
 Return one decision:
 - reproduce: a credible defect in a supported contract with no existing contribution. State
@@ -326,10 +346,14 @@ Return one decision:
   Closed gate-rejected PRs are still contributions.
 - evidence_needed: one precise request that would let someone reproduce it.
 - prune: the problem may be real but isn't worth carrying; say what it would cost.
-- maintainer: a concrete product decision that docs and history don't settle, stated in
-  question. Also use it when a contributor says a fix is ready and waiting for assignment,
-  naming them, so nobody starts a competing fix.
+- maintainer: a concrete product decision that the contract, docs and history don't settle,
+  stated in question. Ask what they leave open, never whether to accept someone's proposed
+  fix.
 - skip or environment_failure, with the reason.
+
+Who will fix it never changes the decision. When someone says they have or will write a fix
+but there is no PR yet, decide as if they hadn't, and put their GitHub login in
+fix_offered_by so nobody starts a competing fix. Otherwise leave it empty.
 
 Set area to the one label that names the part of FastMCP the issue is about: auth, cli,
 client, contrib, fastmcp.json, http, mcp apps, openapi, provider, server or tasks. When
@@ -341,8 +365,10 @@ and labels owned by other workflows. Nothing you return is acted on automaticall
 uv sync, inspect the causal code and nearby tests, and run a minimal real probe. Prefer an
 existing focused test when it directly demonstrates the report. Return reproduced only
 after observing the reported failure on unchanged source for the stated supported contract.
-Supply an uncommitted regression-only git diff including new tests (git add --intent-to-add),
-the exact command, observed output and paths. For configuration/docs, execute the supported
+In contract, say for each case you ran what the spec or docs define and what they leave open;
+a fix proposed in the issue is not the contract. Supply an uncommitted regression-only git
+diff including new tests (git add --intent-to-add), the exact command, observed output and
+paths. For configuration/docs, execute the supported
 setup and include its complete probe in observed; an empty regression_patch is then allowed.
 Do not fix source yet. Installation/import/tool failures are environment_failure. If not
 reproduced, make at most one focused version/config/history check before returning evidence.
@@ -439,11 +465,25 @@ problem; closing work someone is still doing. Judge from the issue, not from the
 Leave out writes you agree with and ones you can't judge from what you have; say in
 why how many you checked.
 
+context.decisions lists every assignment triage made on its own in the last 30 days:
+the issue, the gate-closed PR and its author, the reviewer's reason and passed checks,
+the author's standing in the contributor graph, the issue itself (title, body, recent
+human comments), and the outcome so far (merged, reverted, abandoned, unassigned by a
+person, or open with its age in days; not_assigned means GitHub refused the write and
+says nothing about the decision). For each,
+give a verdict in decisions: good when a careful maintainer would have assigned the
+same person for the same PR; bad when the evidence was thin or gamed (a report and fix
+from the same throwaway account, a PR that doesn't fix what the issue states, generated
+filler, one person collecting assignments); unclear when you can't tell. Weigh the
+outcome: reverted and unassigned are strong signs the decision was wrong, abandoned is a
+weaker one. Every bad decision is also a mistake (write "assigned @login", undo
+"unassign and decline the PR").
+
 For each mistake give the number, the write, why it's wrong in one or two sentences,
 and the undo (remove a label, reopen). Then write a short Slack message (mrkdwn,
 under about 12 lines) to the maintainer: mistakes first, linked as
 <https://github.com/PrefectHQ/fastmcp/issues/N|#N>, then a one-line count of reversals
-and checks. Return post false with an empty text when you found nothing and there were
+and checks, then one line with context.decision_outcomes. Return post false with an empty text when you found nothing and there were
 no reversals.""",
 }
 
@@ -606,5 +646,7 @@ if __name__ == "__main__":
     arguments = parser.parse_args()
     directory = Path(__file__).resolve().parents[1] / "workflows"
     for role, plan in build_plans(directory, arguments.tier).items():
+        if role in CODE_PLAN_ROLES:
+            continue
         name = f"fastmcp-stack-{role}{plan_suffix(arguments.tier)}.plan.json"
         (directory / name).write_text(json.dumps(plan, indent=2) + "\n")

@@ -13,26 +13,28 @@ answer is the only thing anyone gets without signing in.
 
 Sign-in uses a GitHub App that exists only for this: it has no permissions and
 is installed nowhere. `/setup?key=<setup token>` creates it from a manifest
-(one tap on GitHub) and saves its client id and secret to Secret Manager.
+(one tap on GitHub) and uses it until the server restarts; the page then says
+how to keep it in GITHUB_APP.
 
-Sessions are kept in memory. App Engine runs exactly one instance, so a
-restart just means signing in again.
+It runs on Horizon (server.py serves `handle` as plain HTTP routes), or
+locally with `python main.py`. Sessions are kept in memory, so it runs as one
+process, and a restart just means signing in again.
 
-Environment (secrets come from Secret Manager when SECRETS_PROJECT is set):
+Environment:
     BASE_URL                  this server's public URL, no trailing slash
     VOUCH_PDS, VOUCH_AUTHORITY, VOUCH_HANDLE
                               where the graph lives (same as the triage config)
     VOUCH_PASSWORD            app password for the authority account
     GATE_TOKEN                bearer token the issue-link gate sends
     SETUP_TOKEN               key for /setup
-    GITHUB_APP                JSON {"client_id", "client_secret"}; set by /setup
-    PORT                      set by the host
+    GITHUB_APP                JSON {"client_id", "client_secret"}; see /setup
+    PORT                      for `python main.py`; default 8080
 """
 
 from __future__ import annotations
 
-import base64
 import hmac
+import html
 import json
 import logging
 import os
@@ -41,9 +43,11 @@ import secrets
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
@@ -75,72 +79,13 @@ RECHECK = 15 * 60  # seconds between write-access checks within a session
 COOKIE = "cg_session"
 GRAPH_TTL = 60  # seconds between reads of the space
 MAX_BODY = 16 * 1024
-SECRETS = {
-    "VOUCH_PASSWORD": "zds-sec-authority-app-password",
-    "GATE_TOKEN": "contributor-graph-gate-token",
-    "SETUP_TOKEN": "contributor-graph-setup-token",
-    "GITHUB_APP": "contributor-graph-github-app",
-}
-OPTIONAL = {"GITHUB_APP"}
-METADATA = "http://metadata.google.internal/computeMetadata/v1"
 
 
 def now() -> datetime:
     return datetime.now(UTC)
 
 
-# ---------- Secret Manager ----------
-
-
-def _gcp_token() -> str:
-    response = httpx.get(
-        f"{METADATA}/instance/service-accounts/default/token",
-        headers={"Metadata-Flavor": "Google"},
-        timeout=5,
-    )
-    response.raise_for_status()
-    return response.json()["access_token"]
-
-
-def _secret_url(name: str) -> str:
-    project = os.environ["SECRETS_PROJECT"]
-    return f"https://secretmanager.googleapis.com/v1/projects/{project}/secrets/{name}"
-
-
-def load_secrets() -> None:
-    """Fill missing secret env vars from Secret Manager, as the instance's account."""
-    missing = [name for name in SECRETS if not os.environ.get(name)]
-    if not os.environ.get("SECRETS_PROJECT") or not missing:
-        return
-    token = _gcp_token()
-    for name in missing:
-        response = httpx.get(
-            _secret_url(SECRETS[name]) + "/versions/latest:access",
-            headers={"Authorization": f"Bearer {token}"},
-            timeout=5,
-        )
-        if response.status_code >= 400:
-            if name in OPTIONAL:
-                log.warning("sign-in isn't set up yet; open /setup")
-                continue
-            raise RuntimeError(f"can't read the secret for {name}")
-        data = response.json()["payload"]["data"]
-        os.environ[name] = base64.b64decode(data).decode().strip()
-
-
-def save_github_app(value: dict) -> None:
-    os.environ["GITHUB_APP"] = json.dumps(value)
-    if not os.environ.get("SECRETS_PROJECT"):
-        return
-    payload = base64.b64encode(json.dumps(value).encode()).decode()
-    response = httpx.post(
-        _secret_url(SECRETS["GITHUB_APP"]) + ":addVersion",
-        json={"payload": {"data": payload}},
-        headers={"Authorization": f"Bearer {_gcp_token()}"},
-        timeout=10,
-    )
-    if response.status_code >= 400:
-        raise RuntimeError(f"saving the GitHub app failed: HTTP {response.status_code}")
+# ---------- the sign-in app ----------
 
 
 def github_app() -> dict | None:
@@ -368,401 +313,463 @@ class App:
         self.sessions = Sessions()
 
 
-def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: object) -> None:
-            pass
+class Headers(Protocol):
+    def get(self, key: str, default: None = None) -> str | None: ...
 
-        # -- replies --
 
-        def _send(
-            self,
-            status: int,
-            body: bytes,
-            kind: str,
-            headers: dict[str, str] | None = None,
-        ) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
-            for key, value in (headers or {}).items():
-                self.send_header(key, value)
-            self.end_headers()
-            self.wfile.write(body)
+@dataclass
+class Reply:
+    status: int
+    body: bytes
+    headers: dict[str, str]
 
-        def _json(self, status: int, value: object, **headers: str) -> None:
-            self._send(status, json.dumps(value).encode(), "application/json", headers)
 
-        def _redirect(self, url: str, cookie: str | None = None) -> None:
-            headers = {"Location": url}
-            if cookie is not None:
-                headers["Set-Cookie"] = cookie
-            self._send(302, b"", "text/plain", headers)
+class Exchange:
+    """One request. Each route fills in `reply`, whichever server carries it."""
 
-        def _html(self, status: int, text: str) -> None:
-            body = (
-                "<!doctype html><meta charset=utf-8>"
-                '<meta name=viewport content="width=device-width,initial-scale=1">'
-                "<title>Contributor graph</title>"
-                '<body style="font:17px/1.5 system-ui;max-width:34rem;margin:3rem auto;padding:0 16px">'
-                f"{text}</body>"
-            )
-            self._send(status, body.encode(), "text/html; charset=utf-8")
+    def __init__(self, app: App, headers: Headers) -> None:
+        self.app = app
+        self.headers = headers
+        self.reply = Reply(500, b"", {})
 
-        def _cookie(self, value: str, max_age: int) -> str:
-            return (
-                f"{COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; "
-                "SameSite=Lax"
-            )
+    # -- replies --
 
-        def _session(self) -> dict | None:
-            raw = self.headers.get("Cookie") or ""
-            for part in raw.split(";"):
-                name, _, value = part.strip().partition("=")
-                if name == COOKIE:
-                    return app.sessions.get(value)
-            return None
+    def _send(
+        self,
+        status: int,
+        body: bytes,
+        kind: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.reply = Reply(
+            status,
+            body,
+            {
+                "Content-Type": kind,
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                **(headers or {}),
+            },
+        )
 
-        def _sid(self) -> str | None:
-            raw = self.headers.get("Cookie") or ""
-            for part in raw.split(";"):
-                name, _, value = part.strip().partition("=")
-                if name == COOKIE:
-                    return value
-            return None
+    def _json(self, status: int, value: object, **headers: str) -> None:
+        self._send(status, json.dumps(value).encode(), "application/json", headers)
 
-        # -- routes --
+    def _redirect(self, url: str, cookie: str | None = None) -> None:
+        headers = {"Location": url}
+        if cookie is not None:
+            headers["Set-Cookie"] = cookie
+        self._send(302, b"", "text/plain", headers)
 
-        def do_GET(self) -> None:
-            url = urlparse(self.path)
-            query = {k: v[0] for k, v in parse_qs(url.query).items()}
-            try:
-                route = {
-                    "/": self._page,
-                    "/health": self._health,
-                    "/auth/login": self._login,
-                    "/auth/callback": self._callback,
-                    "/api/me": self._me,
-                    "/api/graph": self._graph,
-                    "/api/standing": self._standing,
-                    "/setup": self._setup,
-                    "/setup/done": self._setup_done,
-                }.get(url.path)
-                if route is None:
-                    self._json(404, {"error": "not found"})
-                    return
-                route(query)
-            except Exception:
-                log.exception("GET %s failed", url.path)
-                self._json(500, {"error": "something went wrong"})
+    def _html(self, status: int, text: str) -> None:
+        body = (
+            "<!doctype html><meta charset=utf-8>"
+            '<meta name=viewport content="width=device-width,initial-scale=1">'
+            "<title>Contributor graph</title>"
+            '<body style="font:17px/1.5 system-ui;max-width:34rem;margin:3rem auto;padding:0 16px">'
+            f"{text}</body>"
+        )
+        self._send(status, body.encode(), "text/html; charset=utf-8")
 
-        def do_POST(self) -> None:
-            url = urlparse(self.path)
-            try:
-                # A page on another site can't set this header without a
-                # preflight we never answer, so it stands in for a CSRF token.
-                if self.headers.get("X-Graph") != "1":
-                    self._json(403, {"error": "missing X-Graph header"})
-                    return
-                length = int(self.headers.get("Content-Length") or 0)
-                if length > MAX_BODY:
-                    self._json(413, {"error": "too big"})
-                    return
-                body = json.loads(self.rfile.read(length) or b"{}")
-                if url.path == "/api/vouch":
-                    self._vouch(body)
-                elif url.path == "/auth/logout":
-                    app.sessions.drop(self._sid())
-                    self._json(200, {"ok": True}, **{"Set-Cookie": self._cookie("", 0)})
-                else:
-                    self._json(404, {"error": "not found"})
-            except ValueError as error:
-                self._json(400, {"error": str(error)})
-            except Exception:
-                log.exception("POST %s failed", url.path)
-                self._json(500, {"error": "something went wrong"})
+    def _cookie(self, value: str, max_age: int) -> str:
+        return (
+            f"{COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; "
+            "SameSite=Lax"
+        )
 
-        def _page(self, query: dict) -> None:
-            self._send(200, PAGE, "text/html; charset=utf-8")
+    def _session(self) -> dict | None:
+        raw = self.headers.get("Cookie") or ""
+        for part in raw.split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == COOKIE:
+                return self.app.sessions.get(value)
+        return None
 
-        def _health(self, query: dict) -> None:
-            self._json(200, {"ok": True})
+    def _sid(self) -> str | None:
+        raw = self.headers.get("Cookie") or ""
+        for part in raw.split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == COOKIE:
+                return value
+        return None
 
-        def _login(self, query: dict) -> None:
-            gh = github_app()
-            if gh is None:
-                self._html(503, "<p>GitHub sign-in isn't set up yet.</p>")
+    # -- routes --
+
+    def get(self, path: str, query: dict[str, str]) -> None:
+        try:
+            route = {
+                "/": self._page,
+                "/health": self._health,
+                "/auth/login": self._login,
+                "/auth/callback": self._callback,
+                "/api/me": self._me,
+                "/api/graph": self._graph,
+                "/api/standing": self._standing,
+                "/setup": self._setup,
+                "/setup/done": self._setup_done,
+            }.get(path)
+            if route is None:
+                self._json(404, {"error": "not found"})
                 return
-            params = {
+            route(query)
+        except Exception:
+            log.exception("GET %s failed", path)
+            self._json(500, {"error": "something went wrong"})
+
+    def post(self, path: str, raw: bytes | None) -> None:
+        """`raw` is None when the body was over MAX_BODY."""
+        try:
+            # A page on another site can't set this header without a
+            # preflight we never answer, so it stands in for a CSRF token.
+            if self.headers.get("X-Graph") != "1":
+                self._json(403, {"error": "missing X-Graph header"})
+                return
+            if raw is None:
+                self._json(413, {"error": "too big"})
+                return
+            body = json.loads(raw or b"{}")
+            if path == "/api/vouch":
+                self._vouch(body)
+            elif path == "/auth/logout":
+                self.app.sessions.drop(self._sid())
+                self._json(200, {"ok": True}, **{"Set-Cookie": self._cookie("", 0)})
+            else:
+                self._json(404, {"error": "not found"})
+        except ValueError as error:
+            self._json(400, {"error": str(error)})
+        except Exception:
+            log.exception("POST %s failed", path)
+            self._json(500, {"error": "something went wrong"})
+
+    def _page(self, query: dict) -> None:
+        self._send(200, PAGE, "text/html; charset=utf-8")
+
+    def _health(self, query: dict) -> None:
+        self._json(200, {"ok": True})
+
+    def _login(self, query: dict) -> None:
+        gh = github_app()
+        if gh is None:
+            self._html(503, "<p>GitHub sign-in isn't set up yet.</p>")
+            return
+        params = {
+            "client_id": gh["client_id"],
+            "redirect_uri": f"{self.app.base}/auth/callback",
+            "state": self.app.sessions.new_state(),
+        }
+        self._redirect("https://github.com/login/oauth/authorize?" + urlencode(params))
+
+    def _callback(self, query: dict) -> None:
+        gh = github_app()
+        if gh is None or not self.app.sessions.take_state(query.get("state", "")):
+            self._html(
+                400, '<p>That sign-in link is stale. <a href="/">Try again</a>.</p>'
+            )
+            return
+        response = httpx.post(
+            "https://github.com/login/oauth/access_token",
+            data={
                 "client_id": gh["client_id"],
-                "redirect_uri": f"{app.base}/auth/callback",
-                "state": app.sessions.new_state(),
-            }
-            self._redirect(
-                "https://github.com/login/oauth/authorize?" + urlencode(params)
+                "client_secret": gh["client_secret"],
+                "code": query.get("code", ""),
+                "redirect_uri": f"{self.app.base}/auth/callback",
+            },
+            headers={"Accept": "application/json"},
+            timeout=10,
+        )
+        grant = response.json() if response.status_code == 200 else {}
+        token = grant.get("access_token")
+        if not token:
+            self._html(
+                400, '<p>GitHub didn\'t sign you in. <a href="/">Try again</a>.</p>'
             )
+            return
+        user = httpx.get(
+            f"{GITHUB}/user",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=10,
+        ).json()
+        login = str(user.get("login", ""))
+        if not login or not can_write(token, login):
+            self._html(
+                403,
+                f"<p>You're signed in to GitHub as {login or 'someone'}, but only "
+                f"people with write access to {REPOSITORY} can see the contributor "
+                "graph.</p>",
+            )
+            return
+        sid = self.app.sessions.create(login, grant)
+        log.info("%s signed in", login)
+        lifetime = int(self.app.sessions.items[sid]["expires"] - time.time())
+        self._redirect("/", self._cookie(sid, lifetime))
 
-        def _callback(self, query: dict) -> None:
-            gh = github_app()
-            if gh is None or not app.sessions.take_state(query.get("state", "")):
-                self._html(
-                    400, '<p>That sign-in link is stale. <a href="/">Try again</a>.</p>'
-                )
-                return
-            response = httpx.post(
-                "https://github.com/login/oauth/access_token",
-                data={
-                    "client_id": gh["client_id"],
-                    "client_secret": gh["client_secret"],
-                    "code": query.get("code", ""),
-                    "redirect_uri": f"{app.base}/auth/callback",
+    def _maintainer(self) -> dict | None:
+        """The signed-in maintainer's session, or None after replying 401/403.
+
+        Write access is checked again every RECHECK seconds, so someone
+        who loses it is signed out within minutes, not at session end.
+        """
+        session = self._session()
+        if session is None:
+            self._json(
+                401,
+                {
+                    "error": "sign in first",
+                    "signed_in": False,
+                    "sign_in_ready": True,
                 },
-                headers={"Accept": "application/json"},
-                timeout=10,
             )
-            grant = response.json() if response.status_code == 200 else {}
-            token = grant.get("access_token")
-            if not token:
-                self._html(
-                    400, '<p>GitHub didn\'t sign you in. <a href="/">Try again</a>.</p>'
-                )
-                return
-            user = httpx.get(
-                f"{GITHUB}/user",
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=10,
-            ).json()
-            login = str(user.get("login", ""))
-            if not login or not can_write(token, login):
-                self._html(
-                    403,
-                    f"<p>You're signed in to GitHub as {login or 'someone'}, but only "
-                    f"people with write access to {REPOSITORY} can see the contributor "
-                    "graph.</p>",
-                )
-                return
-            sid = app.sessions.create(login, grant)
-            log.info("%s signed in", login)
-            lifetime = int(app.sessions.items[sid]["expires"] - time.time())
-            self._redirect("/", self._cookie(sid, lifetime))
-
-        def _maintainer(self) -> dict | None:
-            """The signed-in maintainer's session, or None after replying 401/403.
-
-            Write access is checked again every RECHECK seconds, so someone
-            who loses it is signed out within minutes, not at session end.
-            """
-            session = self._session()
-            if session is None:
+            return None
+        if time.time() - session.get("checked", 0) > RECHECK:
+            try:
+                allowed = can_write(github_token(session), session["login"])
+            except SignedOut:
+                allowed = False
+            if not allowed:
+                self.app.sessions.drop(self._sid())
                 self._json(
                     401,
                     {
-                        "error": "sign in first",
+                        "error": "Sign in again to keep using the graph.",
                         "signed_in": False,
                         "sign_in_ready": True,
                     },
                 )
                 return None
-            if time.time() - session.get("checked", 0) > RECHECK:
-                try:
-                    allowed = can_write(github_token(session), session["login"])
-                except SignedOut:
-                    allowed = False
-                if not allowed:
-                    app.sessions.drop(self._sid())
-                    self._json(
-                        401,
-                        {
-                            "error": "Sign in again to keep using the graph.",
-                            "signed_in": False,
-                            "sign_in_ready": True,
-                        },
-                    )
-                    return None
-                session["checked"] = time.time()
-            return session
+            session["checked"] = time.time()
+        return session
 
-        def _me(self, query: dict) -> None:
-            session = self._session()
-            if session is None:
-                self._json(
-                    401,
-                    {"signed_in": False, "sign_in_ready": github_app() is not None},
-                )
-                return
-            self._json(200, {"signed_in": True, "login": session["login"]})
-
-        def _graph(self, query: dict) -> None:
-            if self._maintainer() is None:
-                return
-            self._json(200, graph_view(app.cache.graph(), now()))
-
-        def _standing(self, query: dict) -> None:
-            expected = os.environ.get("GATE_TOKEN", "")
-            given = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
-            if not expected or not hmac.compare_digest(given, expected):
-                self._json(401, {"error": "bad token"})
-                return
-            # Asked by GitHub account id: a login can be renamed and reused.
-            person_id = query.get("id", "")
-            if not re.fullmatch(r"[1-9][0-9]{0,15}", person_id):
-                self._json(400, {"error": "bad id"})
-                return
-            found = app.cache.graph().standing("", now=now(), person_id=int(person_id))
+    def _me(self, query: dict) -> None:
+        session = self._session()
+        if session is None:
             self._json(
-                200,
-                {
-                    "id": int(person_id),
-                    "login": found["login"],
-                    "standing": found["standing"],
-                    "until": found.get("until"),
-                },
+                401,
+                {"signed_in": False, "sign_in_ready": github_app() is not None},
             )
+            return
+        self._json(200, {"signed_in": True, "login": session["login"]})
 
-        def _vouch(self, body: dict) -> None:
-            session = self._maintainer()
-            if session is None:
-                return
-            login = str(body.get("login", "")).strip().lstrip("@")
-            kind = body.get("kind")
-            days = body.get("days")
-            reason = str(body.get("reason", "")).strip()
-            if not LOGIN.match(login):
-                raise ValueError("That isn't a GitHub username.")
-            if kind not in ("vouch", "retract", "denounce"):
-                raise ValueError("kind must be vouch, retract or denounce")
-            if kind == "vouch" and days is not None and days not in DAYS:
-                raise ValueError("days must be 1, 7, 30, 90 or left out")
-            if kind == "denounce" and not reason:
-                raise ValueError("Say why when you denounce someone.")
-            by = session["login"]
-            if by.lower() == login.lower():
-                raise ValueError("You can't vouch for yourself.")
-            try:
-                token = github_token(session)
-            except SignedOut:
-                app.sessions.drop(self._sid())
-                self._json(
-                    401,
-                    {"error": "Your GitHub sign-in ran out. Reload to sign in again."},
-                )
-                return
-            # A person already on the page comes with their account id, so the
-            # record goes to that account even if its login moved to someone else.
-            person_id = body.get("id")
-            if person_id is not None and (
-                not isinstance(person_id, int)
-                or isinstance(person_id, bool)
-                or person_id < 1
-            ):
-                raise ValueError("id must be a GitHub account id")
-            response = httpx.get(
-                f"{GITHUB}/user/{person_id}"
-                if person_id
-                else f"{GITHUB}/users/{login}",
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=10,
+    def _graph(self, query: dict) -> None:
+        if self._maintainer() is None:
+            return
+        self._json(200, graph_view(self.app.cache.graph(), now()))
+
+    def _standing(self, query: dict) -> None:
+        expected = os.environ.get("GATE_TOKEN", "")
+        given = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+        if not expected or not hmac.compare_digest(given, expected):
+            self._json(401, {"error": "bad token"})
+            return
+        # Asked by GitHub account id: a login can be renamed and reused.
+        person_id = query.get("id", "")
+        if not re.fullmatch(r"[1-9][0-9]{0,15}", person_id):
+            self._json(400, {"error": "bad id"})
+            return
+        found = self.app.cache.graph().standing("", now=now(), person_id=int(person_id))
+        self._json(
+            200,
+            {
+                "id": int(person_id),
+                "login": found["login"],
+                "standing": found["standing"],
+                "until": found.get("until"),
+            },
+        )
+
+    def _vouch(self, body: dict) -> None:
+        session = self._maintainer()
+        if session is None:
+            return
+        login = str(body.get("login", "")).strip().lstrip("@")
+        kind = body.get("kind")
+        days = body.get("days")
+        reason = str(body.get("reason", "")).strip()
+        if not LOGIN.match(login):
+            raise ValueError("That isn't a GitHub username.")
+        if kind not in ("vouch", "retract", "denounce"):
+            raise ValueError("kind must be vouch, retract or denounce")
+        if kind == "vouch" and days is not None and days not in DAYS:
+            raise ValueError("days must be 1, 7, 30, 90 or left out")
+        if kind == "denounce" and not reason:
+            raise ValueError("Say why when you denounce someone.")
+        by = session["login"]
+        if by.lower() == login.lower():
+            raise ValueError("You can't vouch for yourself.")
+        try:
+            token = github_token(session)
+        except SignedOut:
+            self.app.sessions.drop(self._sid())
+            self._json(
+                401,
+                {"error": "Your GitHub sign-in ran out. Reload to sign in again."},
             )
-            if response.status_code == 401:
-                app.sessions.drop(self._sid())
-                self._json(
-                    401,
-                    {"error": "Your GitHub sign-in ran out. Reload to sign in again."},
-                )
-                return
-            if response.status_code == 404:
-                raise ValueError(f"There's no GitHub account called {login}.")
-            response.raise_for_status()
-            user = response.json()
-            at = now()
-            expires = at + timedelta(days=days) if kind == "vouch" and days else None
-            record = vouch_record(user, kind, by, at, reason=reason, expires=expires)
-            app.cache.append(record)
-            log.info("%s: %s by %s (days=%s)", login, kind, by, days)
-            graph = app.cache.graph()
-            view = graph_view(graph, now())
-            person = next(
-                (p for p in view["people"] if p["id"] == int(user["id"])),
-                None,
+            return
+        # A person already on the page comes with their account id, so the
+        # record goes to that account even if its login moved to someone else.
+        person_id = body.get("id")
+        if person_id is not None and (
+            not isinstance(person_id, int)
+            or isinstance(person_id, bool)
+            or person_id < 1
+        ):
+            raise ValueError("id must be a GitHub account id")
+        response = httpx.get(
+            f"{GITHUB}/user/{person_id}" if person_id else f"{GITHUB}/users/{login}",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=10,
+        )
+        if response.status_code == 401:
+            self.app.sessions.drop(self._sid())
+            self._json(
+                401,
+                {"error": "Your GitHub sign-in ran out. Reload to sign in again."},
             )
-            self._json(200, {"person": person, "graph": view})
+            return
+        if response.status_code == 404:
+            raise ValueError(f"There's no GitHub account called {login}.")
+        response.raise_for_status()
+        user = response.json()
+        at = now()
+        expires = at + timedelta(days=days) if kind == "vouch" and days else None
+        record = vouch_record(user, kind, by, at, reason=reason, expires=expires)
+        self.app.cache.append(record)
+        log.info("%s: %s by %s (days=%s)", login, kind, by, days)
+        graph = self.app.cache.graph()
+        view = graph_view(graph, now())
+        person = next(
+            (p for p in view["people"] if p["id"] == int(user["id"])),
+            None,
+        )
+        self._json(200, {"person": person, "graph": view})
 
-        # -- one-time setup of the sign-in app --
+    # -- one-time setup of the sign-in app --
 
-        def _setup_key_ok(self, key: str) -> bool:
-            expected = os.environ.get("SETUP_TOKEN", "")
-            return bool(expected) and hmac.compare_digest(key, expected)
+    def _setup_key_ok(self, key: str) -> bool:
+        expected = os.environ.get("SETUP_TOKEN", "")
+        return bool(expected) and hmac.compare_digest(key, expected)
 
-        def _setup(self, query: dict) -> None:
-            if not self._setup_key_ok(query.get("key", "")):
-                self._html(403, "<p>That setup link isn't right.</p>")
-                return
-            if github_app() is not None:
-                self._html(
-                    200,
-                    '<p>Sign-in is already set up. <a href="/">Open the graph</a>.</p>',
-                )
-                return
-            state = app.sessions.new_state()
-            value = (
-                json.dumps(manifest(app.base))
-                .replace("&", "&amp;")
-                .replace('"', "&quot;")
-            )
+    def _setup(self, query: dict) -> None:
+        if not self._setup_key_ok(query.get("key", "")):
+            self._html(403, "<p>That setup link isn't right.</p>")
+            return
+        if github_app() is not None:
             self._html(
                 200,
-                "<h2>Set up sign-in</h2><p>This creates a GitHub App on your account "
-                "that only signs maintainers in to the contributor graph. It asks for "
-                "no permissions and isn't installed anywhere.</p>"
-                f'<form method=post action="https://github.com/settings/apps/new?state={state}">'
-                f'<input type=hidden name=manifest value="{value}">'
-                '<button style="font:inherit;padding:.7rem 1.2rem">Create it on GitHub</button></form>',
+                '<p>Sign-in is already set up. <a href="/">Open the graph</a>.</p>',
             )
+            return
+        state = self.app.sessions.new_state()
+        value = (
+            json.dumps(manifest(self.app.base))
+            .replace("&", "&amp;")
+            .replace('"', "&quot;")
+        )
+        self._html(
+            200,
+            "<h2>Set up sign-in</h2><p>This creates a GitHub App on your account "
+            "that only signs maintainers in to the contributor graph. It asks for "
+            "no permissions and isn't installed anywhere.</p>"
+            f'<form method=post action="https://github.com/settings/apps/new?state={state}">'
+            f'<input type=hidden name=manifest value="{value}">'
+            '<button style="font:inherit;padding:.7rem 1.2rem">Create it on GitHub</button></form>',
+        )
 
-        def _setup_done(self, query: dict) -> None:
-            if github_app() is not None:
-                self._redirect("/")
-                return
-            if not app.sessions.take_state(query.get("state", "")):
-                self._html(
-                    400,
-                    "<p>That setup link is stale. Start again from the setup link.</p>",
-                )
-                return
-            code = query.get("code", "")
-            if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", code):
-                self._html(400, "<p>GitHub didn't send a code back.</p>")
-                return
-            response = httpx.post(
-                f"{GITHUB}/app-manifests/{code}/conversions",
-                headers={"Accept": "application/vnd.github+json"},
-                timeout=15,
+    def _setup_done(self, query: dict) -> None:
+        if github_app() is not None:
+            self._redirect("/")
+            return
+        if not self.app.sessions.take_state(query.get("state", "")):
+            self._html(
+                400,
+                "<p>That setup link is stale. Start again from the setup link.</p>",
             )
-            if response.status_code >= 400:
-                self._html(
-                    400, f"<p>GitHub refused the app (HTTP {response.status_code}).</p>"
-                )
-                return
-            made = response.json()
-            save_github_app(
-                {
-                    "client_id": made["client_id"],
-                    "client_secret": made["client_secret"],
-                    "slug": made.get("slug"),
-                    "owner": (made.get("owner") or {}).get("login"),
-                }
+            return
+        code = query.get("code", "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", code):
+            self._html(400, "<p>GitHub didn't send a code back.</p>")
+            return
+        response = httpx.post(
+            f"{GITHUB}/app-manifests/{code}/conversions",
+            headers={"Accept": "application/vnd.github+json"},
+            timeout=15,
+        )
+        if response.status_code >= 400:
+            self._html(
+                400, f"<p>GitHub refused the app (HTTP {response.status_code}).</p>"
             )
-            log.info("sign-in app %s created", made.get("slug"))
-            self._redirect("/auth/login")
+            return
+        made = response.json()
+        os.environ["GITHUB_APP"] = json.dumps(
+            {"client_id": made["client_id"], "client_secret": made["client_secret"]}
+        )
+        log.info("sign-in app %s created", made.get("slug"))
+        owner = made.get("owner") or {}
+        settings = html.escape(
+            f"https://github.com/organizations/{owner.get('login')}/settings/apps/{made.get('slug')}"
+            if owner.get("type") == "Organization"
+            else f"https://github.com/settings/apps/{made.get('slug')}"
+        )
+        client_id = html.escape(str(made["client_id"]))
+        self._html(
+            200,
+            "<h2>Sign-in works</h2><p>Until this server restarts. To keep it, "
+            f'generate a client secret on <a href="{settings}">the app\'s page</a> '
+            "and set <code>GITHUB_APP</code> on the deployment to "
+            f'<code>{{"client_id": "{client_id}", "client_secret": "&lt;that secret&gt;"}}</code>.</p>'
+            '<p><a href="/auth/login">Sign in</a></p>',
+        )
+
+
+def handle(
+    app: App, method: str, target: str, headers: Headers, body: bytes | None = b""
+) -> Reply:
+    """Answer one request. `body` is None when it was over MAX_BODY."""
+    url = urlparse(target)
+    exchange = Exchange(app, headers)
+    if method == "GET":
+        exchange.get(url.path, {k: v[0] for k, v in parse_qs(url.query).items()})
+    elif method == "POST":
+        exchange.post(url.path, body)
+    else:
+        exchange._json(405, {"error": "method not allowed"})
+    return exchange.reply
+
+
+def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
+    """A stdlib handler around `handle`, for running the page locally."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def _serve(self, method: str) -> None:
+            body: bytes | None = b""
+            if method == "POST":
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                body = None if length > MAX_BODY else self.rfile.read(length)
+            reply = handle(app, method, self.path, self.headers, body)
+            self.send_response(reply.status)
+            self.send_header("Content-Length", str(len(reply.body)))
+            for key, value in reply.headers.items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(reply.body)
+
+        def do_GET(self) -> None:
+            self._serve("GET")
+
+        def do_POST(self) -> None:
+            self._serve("POST")
 
     return Handler
 
 
-def main() -> None:
-    load_secrets()
+def build_app() -> App:
+    """The page's state, from the environment the module docstring lists."""
     config = VouchConfig(
         mode="on",
         pds=os.environ["VOUCH_PDS"],
@@ -770,9 +777,12 @@ def main() -> None:
         handle=os.environ["VOUCH_HANDLE"],
     )
     store = SpaceStore(config, lambda: os.environ["VOUCH_PASSWORD"])
-    app = App(GraphCache(store), os.environ["BASE_URL"].rstrip("/"))
+    return App(GraphCache(store), os.environ["BASE_URL"].rstrip("/"))
+
+
+def main() -> None:
     port = int(os.environ.get("PORT", "8080"))
-    ThreadingHTTPServer(("0.0.0.0", port), make_handler(app)).serve_forever()
+    ThreadingHTTPServer(("0.0.0.0", port), make_handler(build_app())).serve_forever()
 
 
 if __name__ == "__main__":

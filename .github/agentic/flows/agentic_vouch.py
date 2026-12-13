@@ -540,7 +540,7 @@ class SpaceStore:
             raise PdsError("vouch config needs pds, authority and handle")
         self.config = config
         self.base = config.pds.rstrip("/") + "/xrpc/"
-        self.space = f"at://{config.authority}/space/{SPACE_TYPE}/self"
+        self.space = f"at:space/{config.authority}/{SPACE_TYPE}/self"
         self._password = password
         self._client = client or httpx.Client(timeout=20)
         self._token: str | None = None

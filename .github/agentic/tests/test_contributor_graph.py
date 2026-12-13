@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from datetime import UTC, datetime, timedelta
@@ -273,3 +274,40 @@ def test_the_page_and_the_gate_agree_after_login_reuse(running):
             asked["until"],
         )
     assert {p["id"]: p["standing"] for p in view["people"]}[2] == "denounced"
+
+
+def test_horizon_app_serves_the_same_routes(running, monkeypatch):
+    app, _, _ = running
+    from contributor_graph import server as horizon
+
+    # server.py imports main.py as `main`, a second copy of this module
+    monkeypatch.setattr(horizon, "_app", app)
+    monkeypatch.setattr(horizon.graph, "now", server.now)
+    sid = app.sessions.create("nate", "token")
+    transport = httpx.ASGITransport(app=horizon.mcp.http_app())
+
+    async def calls() -> None:
+        await _horizon_calls(transport, sid, horizon, monkeypatch)
+
+    asyncio.run(calls())
+
+
+async def _horizon_calls(transport, sid, horizon, monkeypatch) -> None:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.get("/health")).json() == {"ok": True}
+        page = await client.get("/")
+        assert page.headers["content-type"].startswith("text/html")
+        assert (await client.get("/api/standing?id=2")).status_code == 401
+        found = await client.get(
+            "/api/standing?id=2", headers={"Authorization": "Bearer gate"}
+        )
+        assert found.json()["standing"] == "vouched"
+        view = await client.get("/api/graph", cookies={server.COOKIE: sid})
+        assert [p["login"] for p in view.json()["people"]] == ["alice", "bob"]
+        assert view.headers["cache-control"] == "no-store"
+        assert (await client.post("/api/vouch", json={})).status_code == 403
+        monkeypatch.setattr(horizon.graph, "MAX_BODY", 10)
+        big = await client.post(
+            "/api/vouch", content=b"x" * 20, headers={"X-Graph": "1"}
+        )
+        assert big.status_code == 413
