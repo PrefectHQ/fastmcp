@@ -22,6 +22,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SecretStr,
+    Strict,
     StrictInt,
     field_validator,
 )
@@ -818,3 +819,56 @@ class TestExpectedToolFailureLogging:
         assert records, "expected an 'Error calling tool' exception log"
         assert records[0].levelname == "ERROR"
         assert records[0].exc_info is not None
+
+
+class Color(enum.Enum):
+    RED = "red"
+
+
+class TestParameterLevelStrictJsonSpellings:
+    """Parameter-level strictness must accept the JSON spelling of non-JSON types."""
+
+    async def test_strict_enum_parameter_accepts_json_value_on_lax_server(self):
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        def paint(color: Annotated[Color, Strict()]) -> str:
+            return color.value
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("paint", {"color": "red"})
+            assert isinstance(result.content[0], TextContent)
+            assert result.content[0].text == "red"
+
+
+class TestLaxServerNonStrictJsonInput:
+    """Non-strict parameters on a lax server keep pydantic's lax JSON coercions."""
+
+    async def test_lax_coercions_still_apply_to_non_strict_parameters(self):
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        def summarize(
+            count: int,
+            due: datetime.date,
+            ids: tuple[int, ...],
+            color: Color,
+            owner: uuid.UUID,
+        ) -> str:
+            return f"{count}|{due.isoformat()}|{sum(ids)}|{color.value}|{owner.version}"
+
+        owner = str(uuid.uuid4())
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "summarize",
+                {
+                    "count": "10",
+                    "due": "2026-01-01",
+                    "ids": [1, 2, 3],
+                    "color": "red",
+                    "owner": owner,
+                },
+            )
+            assert isinstance(result.content[0], TextContent)
+            uuid_version = uuid.UUID(owner).version
+            assert result.content[0].text == f"10|2026-01-01|6|red|{uuid_version}"

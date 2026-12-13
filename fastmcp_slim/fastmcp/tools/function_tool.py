@@ -183,15 +183,17 @@ def _validate_input(
     Tool arguments are JSON, but pydantic's strict mode on Python input only
     accepts already-built objects: an enum member, a ``datetime``, a ``UUID``, a
     dataclass instance, a ``tuple`` or ``set``. Their JSON spellings, which the
-    input schema tells clients to send, would never validate. Strict validation
-    of JSON data therefore runs in JSON mode, which still rejects lax coercions
-    such as the string ``"10"`` for an ``int``. Python objects passed by an
-    in-process caller are validated as Python, since serializing them can lose
-    information (a ``SecretStr`` serializes masked).
+    input schema tells clients to send, would never validate. JSON data is
+    therefore validated in JSON mode, whether ``strict`` is set server-wide or
+    only on individual parameters (``Strict()``, ``Field(strict=True)``, or a
+    model's ``ConfigDict(strict=True)``). JSON mode still rejects lax coercions
+    such as the string ``"10"`` for a strict ``int``. Python objects passed by
+    an in-process caller are validated as Python, since serializing them can
+    lose information (a ``SecretStr`` serializes masked).
     """
-    if not strict or not _is_json_data(value):
+    if not _is_json_data(value):
         return type_adapter.validate_python(value, strict=strict)
-    return type_adapter.validate_json(to_json(value), strict=True)
+    return type_adapter.validate_json(to_json(value), strict=strict)
 
 
 F = TypeVar("F", bound=Callable[..., Any])
