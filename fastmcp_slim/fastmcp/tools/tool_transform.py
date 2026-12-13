@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Callable
 from contextvars import ContextVar
 from copy import deepcopy
@@ -475,6 +476,25 @@ class TransformedTool(Tool):
 
                 if not has_factory_default:
                     arguments[param_name] = deepcopy(param_schema["default"])
+
+        provided_args = set(arguments.keys())
+        unknown_args = provided_args - set(properties.keys())
+        if (
+            unknown_args
+            and self.parameters.get("additionalProperties", True) is False
+        ):
+            raise ValidationError(
+                f"Got unexpected keyword argument(s): {', '.join(sorted(unknown_args))}",
+                log_level=logging.WARNING,
+            )
+
+        required_args = set(self.parameters.get("required", []))
+        missing_args = required_args - provided_args
+        if missing_args:
+            raise ValidationError(
+                f"Missing required argument(s): {', '.join(sorted(missing_args))}",
+                log_level=logging.WARNING,
+            )
 
         token = _current_tool.set(self)
         try:

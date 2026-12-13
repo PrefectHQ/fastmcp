@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, with_config
 from fastmcp import FastMCP
 from fastmcp.client.client import Client
 from fastmcp.dependencies import CurrentContext, Depends
+from fastmcp.exceptions import ValidationError
 from fastmcp.server.context import Context
 from fastmcp.tools import Tool, forward, forward_raw, tool
 from fastmcp.tools.base import ToolResult
@@ -190,9 +192,53 @@ async def test_dropped_args_error_if_provided(add_tool):
         add_tool, transform_args={"old_y": ArgTransform(hide=True)}
     )
     with pytest.raises(
-        TypeError, match="Got unexpected keyword argument\\(s\\): old_y"
+        ValidationError, match="Got unexpected keyword argument\\(s\\): old_y"
     ):
         await new_tool.run(arguments={"old_x": 1, "old_y": 2})
+
+
+async def test_transformed_tool_missing_and_unknown_args_are_validation_errors(
+    caplog: pytest.LogCaptureFixture,
+):
+    """Missing/unknown args on a transformed tool report ValidationError (not internal error)."""
+
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    mcp = FastMCP(mask_error_details=True)
+    parent = Tool.from_function(add)
+    mcp.add_tool(parent)
+    mcp.add_tool(
+        Tool.from_tool(parent, name="add2", transform_args={"a": ArgTransform(name="x")})
+    )
+
+    async def custom_add(x: int, b: int) -> ToolResult:
+        return await forward(x=x, b=b)
+
+    mcp.add_tool(
+        Tool.from_tool(
+            parent,
+            name="add3",
+            transform_fn=custom_add,
+            transform_args={"a": ArgTransform(name="x")},
+        )
+    )
+
+    async with Client(mcp) as client:
+        with caplog.at_level(logging.WARNING):
+            for tool_name, args, expected in [
+                ("add2", {"x": 1}, "Missing required argument(s): b"),
+                ("add2", {"x": 1, "b": 2, "zz": 3}, "Got unexpected keyword argument(s): zz"),
+                ("add3", {"x": 1}, "Missing required argument(s): b"),
+                ("add3", {"x": 1, "b": 2, "zz": 3}, "Got unexpected keyword argument(s): zz"),
+            ]:
+                result = await client.call_tool(tool_name, args, raise_on_error=False)
+                assert result.is_error
+                assert isinstance(result.content[0], TextContent)
+                assert expected in result.content[0].text
+                assert f"Error calling tool '{tool_name}'" not in result.content[0].text
+
+    assert not any(r.levelno >= logging.ERROR for r in caplog.records)
 
 
 async def test_hidden_arg_with_constant_default(add_tool):
