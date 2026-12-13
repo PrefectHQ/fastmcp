@@ -12,10 +12,17 @@
 //! | structs                 | `{"type":"object","properties":...}`          |
 //! | `?T`                    | `T` or `null`, not required                   |
 //! | `std.json.Value`        | `{}` (anything)                               |
+//! | `std.json.ArrayHashMap(V)` | `{"type":"object","additionalProperties":V}` |
 //!
 //! A struct field is required unless it is optional or has a default. A
 //! struct can describe its fields with a `pub const docs` literal mapping
-//! field names to strings, which become each property's `description`.
+//! field names to strings, which become each property's `description`, and
+//! constrain them with `pub const keywords`, mapping field names to JSON
+//! Schema keywords (`.{ .limit = .{ .minimum = 1, .maximum = 500 } }`), as
+//! pydantic's `Field(ge=..., max_length=...)`. Keywords apply to the value
+//! (inside the `anyOf` of an optional), and `minimum`/`maximum` replace an
+//! integer's type bounds, which they must lie within. Arguments are checked
+//! against the schema, so a keyword is enforced, not only advertised.
 
 const std = @import("std");
 
@@ -36,7 +43,7 @@ pub fn formOf(comptime T: type) []const u8 {
         var required: []const u8 = "";
         for (s.field_names, s.field_types, s.field_attrs, 0..) |name, F, attrs, i| {
             const optional = @typeInfo(F) == .optional;
-            var field = schemaOf(if (optional) @typeInfo(F).optional.child else F);
+            var field = valueSchema(if (optional) @typeInfo(F).optional.child else F, keywordsOf(T, name));
             if (describe(T, name)) |text| field = withMember(field, "description", quote(text));
             if (attrs.default_value_ptr != null) {
                 if (literal(F, attrs.defaultValue(F).?)) |default| {
@@ -66,6 +73,10 @@ pub fn isObject(comptime T: type) bool {
 fn schemaOf(comptime T: type) []const u8 {
     if (T == []const u8 or T == []u8 or T == [:0]const u8) return "{\"type\":\"string\"}";
     if (T == std.json.Value) return "{}";
+    if (isJsonMap(T)) {
+        const V = @FieldType(@FieldType(T, "map").KV, "value");
+        return "{\"type\":\"object\",\"additionalProperties\":" ++ (if (V == std.json.Value) "true" else schemaOf(V)) ++ "}";
+    }
     return switch (@typeInfo(T)) {
         .bool => "{\"type\":\"boolean\"}",
         // the type is the bound: the decoder refuses anything outside it.
@@ -107,7 +118,7 @@ fn objectSchema(comptime T: type) []const u8 {
     var required: []const u8 = "";
     for (s.field_names, s.field_types, s.field_attrs, 0..) |name, F, attrs, i| {
         if (i > 0) props = props ++ ",";
-        var field = schemaOf(F);
+        var field = valueSchema(F, keywordsOf(T, name));
         if (describe(T, name)) |text| field = withMember(field, "description", quote(text));
         if (attrs.default_value_ptr != null) {
             if (literal(F, attrs.defaultValue(F).?)) |default| field = withMember(field, "default", default);
@@ -126,6 +137,47 @@ fn describe(comptime T: type, comptime name: []const u8) ?[]const u8 {
     if (!@hasDecl(T, "docs")) return null;
     if (!@hasField(@TypeOf(T.docs), name)) return null;
     return @field(T.docs, name);
+}
+
+/// The `keywords` entry for field `name` of `T`, or an empty literal.
+fn keywordsOf(comptime T: type, comptime name: []const u8) @TypeOf(if (@hasDecl(T, "keywords") and @hasField(@TypeOf(T.keywords), name)) @field(T.keywords, name) else .{}) {
+    return if (@hasDecl(T, "keywords") and @hasField(@TypeOf(T.keywords), name)) @field(T.keywords, name) else .{};
+}
+
+/// The schema of a field of type `F` with JSON Schema `keywords` applied
+/// to its value.
+fn valueSchema(comptime F: type, comptime keywords: anytype) []const u8 {
+    comptime {
+        const names = @typeInfo(@TypeOf(keywords)).@"struct".field_names;
+        if (names.len == 0) return schemaOf(F);
+        switch (@typeInfo(F)) {
+            .optional => |o| return "{\"anyOf\":[" ++ valueSchema(o.child, keywords) ++ ",{\"type\":\"null\"}]}",
+            .int => {
+                const min = if (@hasField(@TypeOf(keywords), "minimum")) keywords.minimum else std.math.minInt(F);
+                const max = if (@hasField(@TypeOf(keywords), "maximum")) keywords.maximum else std.math.maxInt(F);
+                if (min < std.math.minInt(F) or max > std.math.maxInt(F))
+                    @compileError(std.fmt.comptimePrint("minimum {d} / maximum {d} lie outside {s}; pick a wider integer type", .{ min, max, @typeName(F) }));
+                var out = std.fmt.comptimePrint("{{\"type\":\"integer\",\"minimum\":{d},\"maximum\":{d}}}", .{ min, max });
+                for (names) |k| if (!std.mem.eql(u8, k, "minimum") and !std.mem.eql(u8, k, "maximum")) {
+                    out = withMember(out, k, jsonOf(@field(keywords, k)));
+                };
+                return out;
+            },
+            else => {
+                var out = schemaOf(F);
+                for (names) |k| out = withMember(out, k, jsonOf(@field(keywords, k)));
+                return out;
+            },
+        }
+    }
+}
+
+/// Whether `T` is `std.json.ArrayHashMap(V)` for some `V`.
+pub fn isJsonMap(comptime T: type) bool {
+    if (@typeInfo(T) != .@"struct" or !@hasField(T, "map")) return false;
+    const Map = @FieldType(T, "map");
+    if (@typeInfo(Map) != .@"struct" or !@hasDecl(Map, "KV")) return false;
+    return @hasField(Map.KV, "value") and T == std.json.ArrayHashMap(@FieldType(Map.KV, "value"));
 }
 
 /// `schema` (an object) with one more member at the end.
@@ -235,6 +287,21 @@ test "forms use only what the spec allows" {
     try testing.expectEqualStrings(
         \\{"type":"object","properties":{"city":{"type":"string","description":"where to"},"nights":{"type":"integer","minimum":0,"maximum":255,"default":2},"flexible":{"type":"boolean"},"class":{"type":"string","enum":["economy","first"]}},"required":["city"]}
     , formOf(Form));
+}
+
+test "keywords constrain field values, and json maps are open objects" {
+    const Args = struct {
+        limit: u16 = 100,
+        note: ?[]const u8 = null,
+        payload: std.json.ArrayHashMap(std.json.Value),
+        counts: std.json.ArrayHashMap(u8),
+
+        pub const keywords = .{ .limit = .{ .minimum = 1, .maximum = 500 }, .note = .{ .maxLength = 280 } };
+    };
+    try testing.expectEqualStrings(
+        \\{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":500,"default":100},"note":{"anyOf":[{"type":"string","maxLength":280},{"type":"null"}],"default":null},"payload":{"type":"object","additionalProperties":true},"counts":{"type":"object","additionalProperties":{"type":"integer","minimum":0,"maximum":255}}},"required":["payload","counts"],"additionalProperties":false}
+    , of(Args));
+    try testing.expect(isObject(std.json.ArrayHashMap(std.json.Value)));
 }
 
 test "a default JSON cannot hold is left out" {

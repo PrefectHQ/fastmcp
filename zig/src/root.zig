@@ -1583,13 +1583,7 @@ fn nonFinite(arena: Allocator, value: anytype) Allocator.Error!?NonFinite {
     return null;
 }
 
-/// Whether `T` is `std.json.ArrayHashMap(V)` for some `V`.
-fn isJsonMap(comptime T: type) bool {
-    if (@typeInfo(T) != .@"struct" or !@hasField(T, "map")) return false;
-    const Map = @FieldType(T, "map");
-    if (@typeInfo(Map) != .@"struct" or !@hasDecl(Map, "KV")) return false;
-    return @hasField(Map.KV, "value") and T == json.ArrayHashMap(@FieldType(Map.KV, "value"));
-}
+const isJsonMap = schema_gen.isJsonMap;
 
 pub const testing = @import("testing.zig");
 
