@@ -716,6 +716,7 @@ async def test_handler_keeps_tools_when_tool_choice_is_none():
         }
     ]
     assert requests[0]["tool_choice"] == {"type": "none"}
+    assert isinstance(result, CreateMessageResultWithTools)
     assert result.content_as_list[0] == TextContent(type="text", text="hi")
 
 
