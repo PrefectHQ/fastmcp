@@ -1121,3 +1121,126 @@ test "strict arguments: a string for an integer is refused as sent" {
     try testing.expectEqualStrings("Input validation error: Invalid arguments for tool mix: /n: expected \"integer\", got string", testing_mod.firstText(refused).?);
     try testing.expectEqualStrings("{\"n\":3,\"big\":0,\"ratio\":0,\"on\":false,\"ids\":0,\"k\":null}", try h.callText(a, "mix", .{ .n = 3 }));
 }
+
+const Jobs = struct {
+    runs: std.atomic.Value(u32) = .init(0),
+
+    pub fn double(app: *Jobs, ctx: *fastmcp.Context, args: struct { n: i64 }) !struct { total: i64 } {
+        _ = app.runs.fetchAdd(1, .monotonic);
+        try ctx.progress(1, 2, null);
+        return .{ .total = args.n * 2 };
+    }
+
+    pub fn export_all(ctx: *fastmcp.Context) ![]const u8 {
+        return if (ctx.task != null) "exported in the background" else "exported";
+    }
+
+    pub fn confirm(ctx: *fastmcp.Context) ![]const u8 {
+        return switch (try ctx.elicit("ok", struct { sure: bool }, "Really?")) {
+            .accept => |a| if (a.sure) "confirmed" else "not sure",
+            .decline, .cancel => "stopped",
+        };
+    }
+
+    pub fn refuse(ctx: *fastmcp.Context) !void {
+        return ctx.reject(.invalid_params, "no such export");
+    }
+
+    pub fn explode(ctx: *fastmcp.Context) !void {
+        return ctx.fail("disk on fire", .{});
+    }
+};
+
+const JobsServer = fastmcp.Server(Jobs, .{
+    .name = "jobs",
+    .version = "0.1.0",
+    .tools = .{
+        .double = .{ .task = .optional },
+        .export_all = .{ .task = .required },
+        .confirm = .{ .task = .required },
+        .refuse = .{ .task = .required },
+        .explode = .{ .task = .required },
+    },
+    .task_options = .{ .poll_interval_ms = 5 },
+});
+
+/// A client that declares the tasks extension and form elicitation, and
+/// answers every form with `sure: true`.
+const TaskClient = struct {
+    pub const capabilities = "{\"extensions\":{\"io.modelcontextprotocol/tasks\":{}},\"elicitation\":{\"form\":{}}}";
+
+    pub fn elicit(_: *TaskClient, arena: std.mem.Allocator, _: ?json.ObjectMap) !json.Value {
+        return json.parseFromSliceLeaky(json.Value, arena, "{\"action\":\"accept\",\"content\":{\"sure\":true}}", .{});
+    }
+};
+
+test "tasks: a .task tool runs in the background for a client that declared the extension" {
+    var app: Jobs = .{};
+    var h: testing_mod.HarnessWith(JobsServer, TaskClient) = undefined;
+    try h.startWith(testing.io, testing.allocator, &app, .{});
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    _ = try h.client.connect(a);
+    try testing.expect(try h.client.serverExtension(a, mcp.tasks.extension_id, null) != null);
+
+    // The call answers with a task handle; the result arrives through it.
+    const created = try h.call(a, "double", .{ .n = 21 });
+    try testing.expect(mcp.client.taskIdOf(created) != null);
+    const await_options: mcp.Client(TaskClient).AwaitOptions = .{ .timeout = .fromSeconds(5) };
+    const doubled = switch (try h.client.callToolResolved(a, "double", try json.parseFromSliceLeaky(json.Value, a, "{\"n\":21}", .{}), await_options)) {
+        .result => |r| r,
+        .failure => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqual(@as(i64, 42), doubled.get("structuredContent").?.object.get("total").?.integer);
+
+    // The context knows it is a task; elicit becomes a task input request.
+    const exported = switch (try h.client.callToolResolved(a, "export_all", null, await_options)) {
+        .result => |r| r,
+        .failure => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqualStrings("exported in the background", testing_mod.firstText(exported).?);
+    const confirmed = switch (try h.client.callToolResolved(a, "confirm", null, await_options)) {
+        .result => |r| r,
+        .failure => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqualStrings("confirmed", testing_mod.firstText(confirmed).?);
+
+    // ctx.fail completes the task with an isError result; ctx.reject fails it.
+    const exploded = switch (try h.client.callToolResolved(a, "explode", null, await_options)) {
+        .result => |r| r,
+        .failure => return error.TestUnexpectedResult,
+    };
+    try testing.expect(exploded.get("isError").?.bool);
+    try testing.expectEqualStrings("disk on fire", testing_mod.firstText(exploded).?);
+    const refused = try h.client.callToolResolved(a, "refuse", null, await_options);
+    try testing.expect(refused == .failure);
+    try testing.expectEqual(@as(i64, -32602), refused.failure.code);
+}
+
+test "tasks: without the extension an optional tool runs as a call and a required one is refused" {
+    var app: Jobs = .{};
+    var h: testing_mod.Harness(JobsServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const doubled = switch (try h.call(a, "double", .{ .n = 4 })) {
+        .result => |r| r,
+        .failure => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqual(@as(i64, 8), doubled.get("structuredContent").?.object.get("total").?.integer);
+    const refused = try h.call(a, "export_all", .{});
+    try testing.expect(refused == .failure);
+    try testing.expectEqual(@as(i64, -32021), refused.failure.code);
+    // Bad arguments are caught when the call comes in, task or not.
+    const bad = switch (try h.call(a, "double", .{ .n = "four" })) {
+        .result => |r| r,
+        .failure => return error.TestUnexpectedResult,
+    };
+    try testing.expect(bad.get("isError").?.bool);
+}

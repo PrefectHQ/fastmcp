@@ -46,10 +46,17 @@ const log = std.log.scoped(.fastmcp);
 pub const ToolAnnotations = schema.ToolAnnotations;
 
 /// Per request: the arena results are allocated from, the HTTP headers, the
-/// caller's identity, and ways to fail.
+/// caller's identity, and ways to fail. A tool running as a background task
+/// (`ToolOptions.task`) gets one too, with `task` set and no `request`.
 pub const Context = struct {
-    request: *mcp.Request,
-    /// Everything allocated here lives until the response is written.
+    /// The request being answered; null while a background task runs.
+    request: ?*mcp.Request,
+    /// The background task this tool runs as, if any.
+    task: ?*mcp.tasks.Context = null,
+    /// Where change notifications go (`notifyResourceUpdated`).
+    hub: ?*mcp.hub.Hub = null,
+    /// Everything allocated here lives until the response is written (in
+    /// a task: until its result is stored).
     arena: Allocator,
     io: Io,
     /// Set by `fail`; the message the client sees.
@@ -63,14 +70,18 @@ pub const Context = struct {
 
     /// The value of HTTP request header `name` (case-insensitive), or null
     /// on stdio and when absent. Borrowed for the request.
+    /// Null in a background task.
     pub fn header(ctx: *const Context, name: []const u8) ?[]const u8 {
-        const h = ctx.request.exchange.headers orelse return null;
+        const req = ctx.request orelse return null;
+        const h = req.exchange.headers orelse return null;
         return h.get(name);
     }
 
-    /// The verified OAuth token, when the HTTP endpoint checks them.
+    /// The verified access token, when the HTTP endpoint checks them. Null
+    /// in a background task.
     pub fn auth(ctx: *const Context) ?*const mcp.TokenInfo {
-        return ctx.request.authInfo();
+        const req = ctx.request orelse return null;
+        return req.authInfo();
     }
 
     /// Fails the tool with a message the model sees (`isError`). In a
@@ -83,8 +94,10 @@ pub const Context = struct {
 
     /// A protocol error for the client rather than the model: bad input the
     /// schema could not catch. `message` must outlive the request.
+    /// In a background task the task fails with this error.
     pub fn reject(ctx: *Context, code: mcp.jsonrpc.ErrorCode, message: []const u8) error{Rejected} {
-        return ctx.request.reject(code, message);
+        if (ctx.task) |t| return t.reject(code, message);
+        return ctx.request.?.reject(code, message);
     }
 
     /// Formats into the request arena.
@@ -92,27 +105,44 @@ pub const Context = struct {
         return std.fmt.allocPrint(ctx.arena, fmt, args);
     }
 
-    /// Reports progress, when the client asked for it.
+    /// Reports progress, when the client asked for it. In a background
+    /// task it becomes the task's `statusMessage` (the message, or
+    /// `value/total`), as in python FastMCP.
     pub fn progress(ctx: *Context, value: f64, total: ?f64, message: ?[]const u8) !void {
-        return ctx.request.progress(value, total, message);
+        if (ctx.task) |t| {
+            const text = message orelse if (total) |all|
+                try std.fmt.allocPrint(ctx.arena, "{d}/{d}", .{ value, all })
+            else
+                try std.fmt.allocPrint(ctx.arena, "{d}", .{value});
+            return t.setStatusMessage(text);
+        }
+        return ctx.request.?.progress(value, total, message);
     }
 
-    /// Whether the client cancelled this request.
+    /// Whether the client cancelled this request (or task, or its TTL ran
+    /// out).
     pub fn cancelled(ctx: *const Context) bool {
-        return ctx.request.cancelled();
+        if (ctx.task) |t| return t.cancelled();
+        return ctx.request.?.cancelled();
     }
 
     /// Tells clients subscribed to `uri` that the resource changed, like
     /// python FastMCP's `notify_resource_updated`. `uri` is matched exactly
     /// and borrowed for the call. Does nothing with `.subscriptions = false`.
     pub fn notifyResourceUpdated(ctx: *Context, uri: []const u8) Allocator.Error!void {
-        return ctx.request.publish(.{ .resource_updated = uri });
+        return ctx.publish(.{ .resource_updated = uri });
     }
 
     /// Tells listening clients that the resource list changed, like python
     /// FastMCP's `notify_resources_changed`.
     pub fn notifyResourcesChanged(ctx: *Context) Allocator.Error!void {
-        return ctx.request.publish(.resources_list_changed);
+        return ctx.publish(.resources_list_changed);
+    }
+
+    fn publish(ctx: *Context, change: mcp.hub.Change) Allocator.Error!void {
+        if (ctx.request) |req| return req.publish(change);
+        const hub = ctx.hub orelse return;
+        return hub.publish(ctx.io, change);
     }
 
     /// The user's answer to an elicitation: the form's values, or that
@@ -143,9 +173,24 @@ pub const Context = struct {
     /// ```
     ///
     /// Tools only; `key` must be unique within the tool. Answers borrow
-    /// the request arena.
+    /// the request arena. In a background task the question goes out as one
+    /// of the task's `inputRequests` and `elicit` waits for the answer; a
+    /// task cancelled meanwhile reads as `.cancel`.
     pub fn elicit(ctx: *Context, comptime key: []const u8, comptime T: type, message: []const u8) !Elicited(T) {
         comptime checkElicitSchema(T);
+        if (ctx.task) |t| {
+            const request = try mcp.json_text.valueAlloc(ctx.arena, schema.ElicitRequest{ .form = .{
+                .message = message,
+                .requestedSchema = .{ .raw = comptime schema_gen.formOf(T) },
+            } }, .{ .emit_null_optional_fields = false });
+            const answer = t.input(key, .{ .raw = request }) catch |err| switch (err) {
+                error.OutOfMemory => |e| return e,
+                // The task was cancelled: as good as the user cancelling.
+                error.Canceled => return .cancel,
+                else => return t.reject(.internal_error, "the client cannot answer an elicitation"),
+            };
+            return ctx.accepted(T, answer);
+        }
         const answers = try ctx.gathered();
         const raw = answers.get(key) orelse {
             ctx.pending = .{ .key = key, .request = .{ .form = .{
@@ -154,10 +199,15 @@ pub const Context = struct {
             } } };
             return error.InputRequired;
         };
-        const answer = switch (raw) {
-            .object => |o| schema.ElicitResult.fromObject(o),
-            else => null,
-        } orelse return ctx.reject(.invalid_params, "Invalid input response");
+        return ctx.accepted(T, switch (raw) {
+            .object => |o| o,
+            else => return ctx.reject(.invalid_params, "Invalid input response"),
+        });
+    }
+
+    /// An elicitation answer (an `ElicitResult` object) as `Elicited(T)`.
+    fn accepted(ctx: *Context, comptime T: type, raw: json.ObjectMap) !Elicited(T) {
+        const answer = schema.ElicitResult.fromObject(raw) orelse return ctx.reject(.invalid_params, "Invalid input response");
         return switch (answer.action) {
             .decline => .decline,
             .cancel => .cancel,
@@ -169,7 +219,11 @@ pub const Context = struct {
                 const given = try withoutNulls(T, ctx.arena, content);
                 if (!try fits(ctx.arena, comptime schema_gen.formOf(T), given))
                     return ctx.reject(.invalid_params, mismatch);
-                return .{ .accept = try decodeArgs(T, ctx.request, given, mismatch) };
+                const v = try withNulls(T, ctx.arena, given);
+                return .{ .accept = mcp.json_decode.fromValue(T, ctx.arena, v, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+                    error.OutOfMemory => |e| return e,
+                    else => return ctx.reject(.invalid_params, mismatch),
+                } };
             },
         };
     }
@@ -178,11 +232,12 @@ pub const Context = struct {
     fn gathered(ctx: *Context) !*json.ObjectMap {
         if (ctx.answers == null) {
             var map: json.ObjectMap = .empty;
-            if (ctx.request.request_state) |state| if (answersOf(ctx.arena, state)) |carried| {
+            const req = ctx.request.?;
+            if (req.request_state) |state| if (answersOf(ctx.arena, state)) |carried| {
                 var it = carried.iterator();
                 while (it.next()) |e| try map.put(ctx.arena, e.key_ptr.*, e.value_ptr.*);
             };
-            if (ctx.request.input_responses) |fresh| {
+            if (req.input_responses) |fresh| {
                 var it = fresh.iterator();
                 while (it.next()) |e| try map.put(ctx.arena, e.key_ptr.*, e.value_ptr.*);
             }
@@ -243,7 +298,15 @@ pub const ToolOptions = struct {
     title: ?[]const u8 = null,
     description: ?[]const u8 = null,
     annotations: ?schema.ToolAnnotations = null,
+    /// Whether the tool runs as a background task (the tasks extension,
+    /// SEP-2663), as python FastMCP's `task=`: `.optional` makes it a task
+    /// when the client declared the extension and an ordinary call when it
+    /// did not; `.required` refuses such a client (`-32021`).
+    task: TaskMode = .forbidden,
 };
+
+/// `ToolOptions.task`.
+pub const TaskMode = enum { forbidden, optional, required };
 
 pub const ResourceOptions = struct {
     /// A URI, or an RFC 6570 template whose variables are the fields of the
@@ -350,6 +413,10 @@ pub const RunOptions = struct {
 ///   arguments are checked against the input schema. Unlike pydantic, a
 ///   boolean is never read as a number. When `true`, the arguments must
 ///   match the schema as sent.
+/// - `.task_options`: `mcp.tasks.Options` (TTL and polling interval) for
+///   tools with `ToolOptions.task`. With any such tool the server runs a
+///   task manager (an in-memory store) from `init` to `deinit` and serves
+///   the tasks extension.
 /// - `.cache_ttl_ms`, `.cache_scope`: caching hints on discover and the lists, which
 ///   never change at run time (default: `0`, `.private`, as python FastMCP:
 ///   a list may depend on who asks, so a shared cache is opt-in).
@@ -365,6 +432,18 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
     const cache_scope: schema.CacheScope = if (@hasField(Spec, "cache_scope")) spec.cache_scope else .private;
     const subscriptions: bool = if (@hasField(Spec, "subscriptions")) spec.subscriptions else true;
     const strict_input: bool = if (@hasField(Spec, "strict_input_validation")) spec.strict_input_validation else false;
+
+    const tool_modes = comptime blk: {
+        var modes: [tool_names.len]TaskMode = undefined;
+        for (tool_names, &modes) |method, *mode| mode.* = coerce(ToolOptions, @field(tools, method)).task;
+        const final = modes;
+        break :blk final;
+    };
+    const has_tasks = for (tool_modes) |mode| {
+        if (mode != .forbidden) break true;
+    } else false;
+    const task_options: mcp.tasks.Options = if (@hasField(Spec, "task_options")) coerce(mcp.tasks.Options, spec.task_options) else .{};
+    const ToolAnswer = if (has_tasks) mcp.ToolOutcome else schema.Outcome(schema.CallToolResult);
 
     const tool_list = comptime blk: {
         var list: [tool_names.len]schema.Tool = undefined;
@@ -427,7 +506,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         const final = list;
         break :blk final;
     };
-    const extension_count = custom_extensions.len + @intFromBool(has_skills);
+    const extension_count = custom_extensions.len + @intFromBool(has_skills) + @intFromBool(has_tasks);
 
     const ResourceKind = enum { fixed, template };
     const resource_kinds = comptime blk: {
@@ -500,8 +579,12 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         pub const Mcp = mcp.Server(Handler);
 
         handler: Handler,
-        /// The Skills extension (when the spec has skills), then `.extensions`.
+        /// The Skills extension (when the spec has skills), then
+        /// `.extensions`, then the tasks extension (when a tool has
+        /// `.task`).
         extensions: [extension_count]mcp.Extension,
+        task_store: if (has_tasks) mcp.tasks.MemoryStore else void,
+        task_manager: if (has_tasks) mcp.tasks.Manager else void,
         mcp: Mcp,
 
         pub const info: schema.Implementation = .{
@@ -545,11 +628,19 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         /// `self.extensions`, so `self` must not move afterwards. `app` is
         /// borrowed. Reads `.skill_dirs`.
         pub fn init(self: *Self, io: Io, gpa: Allocator, app: *App) InitError!void {
-            self.handler = .{ .app = app, .skills = if (has_skills) .init(gpa, .{
-                .ttl_ms = cache_ttl_ms,
-                .cache_scope = cache_scope,
-                .directory_read = skill_options.directory_read,
-            }) else {} };
+            if (has_tasks) {
+                self.task_store = .init(gpa);
+                self.task_manager = .init(gpa, io, self.task_store.store(), task_options);
+            }
+            self.handler = .{
+                .app = app,
+                .skills = if (has_skills) .init(gpa, .{
+                    .ttl_ms = cache_ttl_ms,
+                    .cache_scope = cache_scope,
+                    .directory_read = skill_options.directory_read,
+                }) else {},
+                .tasks = if (has_tasks) &self.task_manager else {},
+            };
             errdefer self.deinit();
             if (has_skills) {
                 for (skill_list) |skill| try self.handler.skills.add(skill.source());
@@ -559,13 +650,19 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             inline for (custom_extensions, 0..) |ext, i| {
                 self.extensions[@intFromBool(has_skills) + i] = .bind(ext.id, .{ .raw = ext.settings }, ext.methods, &self.handler, Handler.ExtensionServe(i).serve);
             }
+            if (has_tasks) self.extensions[extension_count - 1] = self.task_manager.extension();
             var options = mcpOptions();
             options.extensions = &self.extensions;
             self.mcp = try .init(io, gpa, &self.handler, options);
         }
 
-        /// Frees what `init` took for skills; nothing otherwise.
+        /// Frees what `init` took for skills, and cancels the background
+        /// tasks still running and waits for them.
         pub fn deinit(self: *Self) void {
+            if (has_tasks) {
+                self.task_manager.deinit();
+                self.task_store.deinit();
+            }
             if (has_skills) self.handler.skills.deinit();
         }
 
@@ -635,6 +732,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         pub const Core = struct {
             app: *App,
             skills: if (has_skills) skills.Catalog else void,
+            tasks: if (has_tasks) *mcp.tasks.Manager else void,
 
             /// The skills this request sees: the fixed ones, plus what
             /// `.load_skills` adds for it.
@@ -691,20 +789,24 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return .{ .tools = &tool_list, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
-            pub fn callTool(h: *Core, req: *mcp.Request, params: schema.CallToolParams) !schema.Outcome(schema.CallToolResult) {
-                inline for (tool_names, tool_list) |method, tool| {
-                    if (eql(u8, params.name, tool.name)) return h.runTool(method, tool.name, req, params);
+            pub fn callTool(h: *Core, req: *mcp.Request, params: schema.CallToolParams) !ToolAnswer {
+                inline for (tool_names, tool_list, tool_modes) |method, tool, mode| {
+                    if (eql(u8, params.name, tool.name)) return h.runTool(method, tool.name, mode, req, params);
                 }
                 return req.reject(.invalid_params, "Unknown tool");
             }
 
+            /// A tool call: run here, or (`ToolOptions.task`, for a client
+            /// that declared the tasks extension) started as a background
+            /// task once its arguments check out.
             fn runTool(
                 h: *Core,
                 comptime method: []const u8,
                 comptime name: []const u8,
+                comptime mode: TaskMode,
                 req: *mcp.Request,
                 params: schema.CallToolParams,
-            ) !schema.Outcome(schema.CallToolResult) {
+            ) !ToolAnswer {
                 const sig = Signature(App, method);
                 var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
                 var arguments = params.arguments;
@@ -733,21 +835,69 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         } };
                     },
                 };
+                if (mode != .forbidden) {
+                    if (mcp.tasks.declared(req.client_capabilities)) {
+                        const job: TaskJob = .{ .core = h, .hub = req.hub };
+                        return h.tasks.start(req, params, .required, TaskRun(method, name).run, job);
+                    }
+                    if (mode == .required) return req.rejectWithData(.missing_required_client_capability, "Missing required client capability", .{ .raw = mcp.tasks.required_capability_data });
+                }
                 const value = h.invoke(method, &ctx, args) catch |err| {
                     const e: anyerror = err;
-                    if (e == error.OutOfMemory) return error.OutOfMemory;
-                    if (e == error.Rejected) return error.Rejected;
                     if (e == error.InputRequired) if (try ctx.inputRequired()) |asked| return .{ .input_required = asked };
-                    const message = if (e == error.ToolFailed)
-                        ctx.failure orelse "tool failed"
-                    else
-                        try std.fmt.allocPrint(req.arena, "{s} failed: {s}", .{ name, @errorName(e) });
-                    return .{ .complete = .{
-                        .content = try req.arena.dupe(schema.Content, &.{.fromText(message)}),
-                        .isError = true,
-                    } };
+                    return .{ .complete = try failedTool(req.arena, &ctx, name, e) };
                 };
-                return toolResult(sig.Result, req.arena, value);
+                return answerOf(try toolResult(sig.Result, req.arena, value));
+            }
+
+            /// `toolResult` as this server's `callTool` answers.
+            fn answerOf(outcome: schema.Outcome(schema.CallToolResult)) ToolAnswer {
+                if (!has_tasks) return outcome;
+                return switch (outcome) {
+                    .complete => |c| .{ .complete = c },
+                    .input_required => |i| .{ .input_required = i },
+                };
+            }
+
+            /// What a background task needs of the server: copied into the
+            /// task, so it must outlive it (the server does, until `deinit`
+            /// waits for every task).
+            const TaskJob = struct {
+                core: *Core,
+                hub: ?*mcp.hub.Hub,
+            };
+
+            /// Tool `method` as a background task: the arguments were
+            /// checked when the call came in; its errors end the task as
+            /// they would end a call (an `isError` result), except
+            /// `ctx.reject`, which fails it.
+            fn TaskRun(comptime method: []const u8, comptime name: []const u8) type {
+                return struct {
+                    fn run(job: TaskJob, task: *mcp.tasks.Context) !schema.CallToolResult {
+                        const sig = Signature(App, method);
+                        var ctx: Context = .{ .request = null, .task = task, .hub = job.hub, .arena = task.arena, .io = task.io };
+                        var arguments = task.params.arguments orelse json.Value{ .object = .empty };
+                        if (!strict_input) arguments = try laxArguments(sig.Args, task.arena, arguments);
+                        const args: sig.Args = if (@typeInfo(sig.Args).@"struct".field_names.len == 0) .{} else mcp.json_decode.fromValue(
+                            sig.Args,
+                            task.arena,
+                            try withNulls(sig.Args, task.arena, arguments),
+                            .{ .ignore_unknown_fields = true },
+                        ) catch |err| switch (err) {
+                            error.OutOfMemory => |e| return e,
+                            else => return task.reject(.invalid_params, "Invalid arguments for tool " ++ name),
+                        };
+                        const value = job.core.invoke(method, &ctx, args) catch |err| {
+                            const e: anyerror = err;
+                            if (e == error.InputRequired) return task.reject(.internal_error, "a background task asks with ctx.elicit, which waits; it cannot stop for input");
+                            return failedTool(task.arena, &ctx, name, e);
+                        };
+                        return switch (try toolResult(sig.Result, task.arena, value)) {
+                            .complete => |c| c,
+                            .input_required => task.reject(.internal_error, "a background task cannot answer input_required"),
+                        };
+                    }
+                };
             }
 
             pub fn listResources(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListResourcesResult {
@@ -881,6 +1031,22 @@ fn skillsOf(comptime value: anytype) []const Skill {
         }
         return value;
     }
+}
+
+/// A failed tool's `isError` result: `ctx.fail`'s message, or the error's
+/// name. Out of memory, rejections and cancellation stay errors.
+fn failedTool(arena: Allocator, ctx: *Context, comptime name: []const u8, err: anyerror) !schema.CallToolResult {
+    if (err == error.OutOfMemory) return error.OutOfMemory;
+    if (err == error.Rejected) return error.Rejected;
+    if (err == error.Canceled) return error.Canceled;
+    const message = if (err == error.ToolFailed)
+        ctx.failure orelse "tool failed"
+    else
+        try std.fmt.allocPrint(arena, "{s} failed: {s}", .{ name, @errorName(err) });
+    return .{
+        .content = try arena.dupe(schema.Content, &.{.fromText(message)}),
+        .isError = true,
+    };
 }
 
 /// A resource or prompt that failed: a JSON-RPC error, since there is no

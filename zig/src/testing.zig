@@ -23,10 +23,18 @@ pub fn Harness(comptime S: type) type {
 /// A harness whose client answers input requests with `Input`, an
 /// `mcp.Client` handler: with `pub fn elicit(*Input, Allocator, ?json.ObjectMap) !json.Value`
 /// the client declares form elicitation and `call` drives multi round-trip
-/// tools to their final result.
+/// tools to their final result. `pub const capabilities` (JSON text), when
+/// `Input` declares it, replaces what the client declares (to declare the
+/// tasks extension, say).
 pub fn HarnessWith(comptime S: type, comptime Input: type) type {
     return struct {
         const Self = @This();
+        const capabilities: []const u8 = if (@hasDecl(Input, "capabilities"))
+            Input.capabilities
+        else if (@hasDecl(Input, "elicit"))
+            "{\"elicitation\":{\"form\":{}}}"
+        else
+            "{}";
 
         server: S,
         link: mcp.memory.Link,
@@ -47,7 +55,7 @@ pub fn HarnessWith(comptime S: type, comptime Input: type) type {
             self.input = input;
             try self.client.initStream(gpa, io, &self.input, self.link.clientReader(), self.link.clientWriter(), .{
                 .info = .{ .name = "fastmcp-test", .version = "0" },
-                .capabilities = if (@hasDecl(Input, "elicit")) "{\"elicitation\":{\"form\":{}}}" else "{}",
+                .capabilities = capabilities,
             });
         }
 
