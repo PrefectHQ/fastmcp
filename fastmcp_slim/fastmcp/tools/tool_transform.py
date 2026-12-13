@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Callable
 from contextvars import ContextVar
 from copy import deepcopy
@@ -47,6 +48,15 @@ logger = get_logger(__name__)
 
 # Metadata preserved when replacing a property's JSON Schema type.
 _PROPERTY_PRESERVE_KEYS = _METADATA_KEYS | frozenset({"default", "examples", "example"})
+
+
+class _TransformArgumentError(ValidationError, TypeError):
+    """Invalid arguments to a transformed tool.
+
+    Reported as a validation error so clients see it as a bad call. It also
+    subclasses TypeError, which is what these checks raised before, so direct
+    Python callers that catch TypeError keep working.
+    """
 
 
 def _is_preserved_property_key(key: str) -> bool:
@@ -889,15 +899,17 @@ class TransformedTool(Tool):
             unknown_args = provided_args - valid_args
 
             if unknown_args:
-                raise TypeError(
-                    f"Got unexpected keyword argument(s): {', '.join(sorted(unknown_args))}"
+                raise _TransformArgumentError(
+                    f"Got unexpected keyword argument(s): {', '.join(sorted(unknown_args))}",
+                    log_level=logging.WARNING,
                 )
 
             # Check required arguments
             missing_args = new_required - provided_args
             if missing_args:
-                raise TypeError(
-                    f"Missing required argument(s): {', '.join(sorted(missing_args))}"
+                raise _TransformArgumentError(
+                    f"Missing required argument(s): {', '.join(sorted(missing_args))}",
+                    log_level=logging.WARNING,
                 )
 
             # Map arguments to parent names

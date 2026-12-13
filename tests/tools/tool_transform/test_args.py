@@ -597,3 +597,18 @@ class TestRenamedArgValidationErrors:
         assert await call_tool_error(find_tool, arguments) == await call_tool_error(
             search_tool, arguments
         )
+
+
+async def test_missing_argument_is_validation_error_when_masked():
+    """Bad calls to a transformed tool are reported, not masked as internal errors."""
+    parent = Tool.from_function(search)
+    find_tool = Tool.from_tool(
+        parent, name="find", transform_args={"q": ArgTransform(name="query")}
+    )
+    mcp = FastMCP(mask_error_details=True)
+    mcp.add_tool(find_tool)
+    async with Client(mcp) as client:
+        result = await client.call_tool("find", {"n": 5}, raise_on_error=False)
+    assert result.is_error
+    assert isinstance(result.content[0], TextContent)
+    assert "Missing required argument(s): query" in result.content[0].text
