@@ -793,6 +793,13 @@ class WebhookDelivery:
                                     await self._deliver_one(
                                         client_for, registration, subscription_id
                                     )
+                                except Exception:
+                                    # One subscription's failure must not
+                                    # cancel the others in this task group.
+                                    logger.exception(
+                                        "Webhook delivery for subscription %s failed",
+                                        subscription_id,
+                                    )
                                 finally:
                                     await self._release(subscription_id)
 

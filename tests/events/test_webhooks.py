@@ -1206,3 +1206,39 @@ async def test_a_long_failing_endpoint_backs_off_without_stopping_others():
     assert progress.attempts == 61
     assert progress.next_attempt_at is not None
     assert progress.next_attempt_at - datetime.now(UTC) <= timedelta(minutes=2)
+
+
+class BreaksOneSubscription(MockedDelivery):
+    """Raises an unexpected error while delivering to `broken`."""
+
+    broken: str | None = None
+
+    async def _deliver_one(self, client_for, registration, subscription_id):
+        if subscription_id == self.broken:
+            raise RuntimeError("corrupt record")
+        await super()._deliver_one(client_for, registration, subscription_id)
+
+
+async def test_an_unexpected_error_in_one_subscription_spares_the_others(receiver):
+    delivery = BreaksOneSubscription(receiver)
+    server, events = make_server(delivery)
+    async with connect(server) as client:
+        broken = await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    async with connect(server, token="bob") as client:
+        await subscribe_webhook(
+            client,
+            "alert.fired",
+            url="https://localhost/hooks/b",
+            secret=receiver.secrets[0],
+        )
+    delivery.broken = broken.id
+    await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+    await events.deliver_webhooks()
+
+    assert [
+        (r.url.path, e["eventId"]) for r, e in receiver.messages if "type" not in e
+    ] == [("/hooks/b", "a")]
+    # The broken subscription's sending turn is still handed back.
+    assert await delivery._get(f"sending-{broken.id}") is None
