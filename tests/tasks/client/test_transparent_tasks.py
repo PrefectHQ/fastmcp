@@ -245,3 +245,56 @@ async def test_in_task_input_answered_by_handler_set_after_construction(
         result = await client.call_tool("plan_dinner", {})
 
     assert result.data == "Tonight: a vegetarian Thai dinner!"
+
+
+async def test_call_tool_timeout_cancels_server_task():
+    """Timing out a tasked call_tool sends tasks/cancel so the server stops."""
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    mcp = FastMCP("cancel-on-timeout")
+    mcp.add_extension(TasksExtension())
+
+    @mcp.tool(task=True)
+    async def long_job() -> str:
+        started.set()
+        try:
+            await asyncio.sleep(10)
+            return "done"
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async with Client(mcp, mode="auto") as client:
+        with pytest.raises((TimeoutError, MCPError)):
+            await client.call_tool("long_job", {}, timeout=0.2)
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        await asyncio.wait_for(cancelled.wait(), timeout=2.0)
+
+
+async def test_call_tool_cancellation_cancels_server_task():
+    """Cancelling a tasked call_tool sends tasks/cancel so the server stops."""
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    mcp = FastMCP("cancel-on-cancel")
+    mcp.add_extension(TasksExtension())
+
+    @mcp.tool(task=True)
+    async def long_job() -> str:
+        started.set()
+        try:
+            await asyncio.sleep(10)
+            return "done"
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async with Client(mcp, mode="auto") as client:
+        call = asyncio.create_task(client.call_tool("long_job", {}))
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        await asyncio.sleep(0.1)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        await asyncio.wait_for(cancelled.wait(), timeout=2.0)

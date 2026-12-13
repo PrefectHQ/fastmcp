@@ -27,6 +27,7 @@ import asyncio
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, cast
 
+import anyio
 import mcp_types
 from mcp.client.extension import ClaimContext, ClientExtension, ResultClaim
 from mcp.client.session import ClientRequestContext, ClientSession, ElicitationFnT
@@ -360,12 +361,26 @@ class TasksClientExtension(ClientExtension):
         (raise `ToolError`) applies uniformly, and the completed inlined result is
         schema-valid so the SDK's output-schema revalidation passes.
         """
-        final = await _drive_to_terminal(
-            ctx.session,
-            create_result.task_id,
-            self._elicitation_callback,
-            ctx.read_timeout_seconds,
-        )
+        try:
+            final = await _drive_to_terminal(
+                ctx.session,
+                create_result.task_id,
+                self._elicitation_callback,
+                ctx.read_timeout_seconds,
+            )
+        except BaseException:
+            # Timeout, cancellation, or any client-side abort while driving the
+            # task: send tasks/cancel so the server does not keep running it.
+            with anyio.CancelScope(shield=True):
+                try:
+                    await _send_cancel(
+                        ctx.session,
+                        create_result.task_id,
+                        read_timeout_seconds=5.0,
+                    )
+                except Exception:
+                    pass
+            raise
         if final.status == "completed":
             return _inlined_call_tool_result(final.result)
         if final.status == "failed":
