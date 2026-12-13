@@ -32,7 +32,7 @@ from fastmcp.exceptions import ToolError, ValidationError
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.transforms import ToolTransform
 from fastmcp.tools.base import Tool, ToolResult
-from fastmcp.tools.tool_transform import ToolTransformConfig
+from fastmcp.tools.tool_transform import ArgTransform, ToolTransformConfig
 
 
 class UserProfile(BaseModel):
@@ -818,3 +818,48 @@ class TestExpectedToolFailureLogging:
         assert records, "expected an 'Error calling tool' exception log"
         assert records[0].levelname == "ERROR"
         assert records[0].exc_info is not None
+
+
+async def test_strict_validation_with_transformed_python_object_defaults():
+    """Strict input validation still accepts JSON enum/date args when ArgTransform supplies Python defaults."""
+
+    class Color(enum.Enum):
+        RED = "red"
+
+    def paint(color: Color, when: datetime.date, count: int = 1) -> str:
+        return f"{color.value} on {when} x{count}"
+
+    mcp = FastMCP("TestServer", strict_input_validation=True)
+    parent = Tool.from_function(paint)
+    mcp.add_tool(
+        Tool.from_tool(
+            parent,
+            name="paint_today",
+            transform_args={
+                "when": ArgTransform(hide=True, default_factory=datetime.date.today)
+            },
+        )
+    )
+    fixed_date = datetime.date(2026, 1, 15)
+    mcp.add_tool(
+        Tool.from_tool(
+            parent,
+            name="paint_fixed",
+            transform_args={"when": ArgTransform(default=fixed_date)},
+        )
+    )
+
+    async with Client(mcp) as client:
+        res_today = await client.call_tool("paint_today", {"color": "red"})
+        assert res_today.data == f"red on {datetime.date.today()} x1"
+
+        res_fixed = await client.call_tool("paint_fixed", {"color": "red"})
+        assert res_fixed.data == "red on 2026-01-15 x1"
+
+        # Strict mode must still reject lax string-to-int coercion
+        with pytest.raises(ToolError):
+            await client.call_tool("paint_today", {"color": "red", "count": "2"})
+
+        # Invalid enum value is still rejected
+        with pytest.raises(ToolError):
+            await client.call_tool("paint_today", {"color": "blue"})

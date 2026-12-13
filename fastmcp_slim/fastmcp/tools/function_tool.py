@@ -28,7 +28,7 @@ from mcp_types import Icon, ToolAnnotations
 from pydantic import Field, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from pydantic.json_schema import SkipJsonSchema
-from pydantic_core import to_json
+from pydantic_core import SchemaValidator, to_json
 
 from fastmcp.decorators import get_fastmcp_meta
 from fastmcp.exceptions import ValidationError
@@ -175,6 +175,60 @@ def _is_json_data(value: Any) -> bool:
     return False
 
 
+def _coerce_json_arguments(
+    type_adapter: TypeAdapter[Any], value: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate JSON-shaped entries in *value* in strict JSON mode.
+
+    When a mixed dict (some JSON values from a client, some Python objects
+    such as ``ArgTransform`` defaults) is validated under ``strict=True``,
+    validating the whole dict in Python mode would reject JSON spellings for
+    enums, dates, models, etc. Pre-validating each JSON-shaped parameter
+    value in strict JSON mode converts those entries into their Python types
+    while leaving non-JSON objects untouched for ``validate_python``.
+    """
+    core = type_adapter.core_schema
+    definitions = None
+    if core.get("type") == "definitions":
+        definitions = core.get("definitions")
+        core = core.get("schema", {})
+    if core.get("type") != "call":
+        return value
+    args_schema = core.get("arguments_schema", {})
+    if args_schema.get("type") != "arguments":
+        return value
+
+    param_schemas = {
+        param["name"]: param["schema"]
+        for param in args_schema.get("arguments_schema", [])
+        if "name" in param and "schema" in param
+    }
+    var_kwargs_schema = args_schema.get("var_kwargs_schema")
+
+    updated = dict(value)
+    for key, item in value.items():
+        if not _is_json_data(item):
+            continue
+        param_schema = param_schemas.get(key, var_kwargs_schema)
+        if param_schema is None:
+            continue
+        if definitions is not None:
+            param_schema = {
+                "type": "definitions",
+                "schema": param_schema,
+                "definitions": definitions,
+            }
+        try:
+            updated[key] = SchemaValidator(param_schema).validate_json(
+                to_json(item), strict=True
+            )
+        except PydanticValidationError:
+            # Leave invalid JSON values as-is so the full type_adapter
+            # reports the error with the parameter's loc and title.
+            pass
+    return updated
+
+
 def _validate_input(
     type_adapter: TypeAdapter[Any], value: Any, *, strict: bool | None
 ) -> Any:
@@ -189,9 +243,13 @@ def _validate_input(
     in-process caller are validated as Python, since serializing them can lose
     information (a ``SecretStr`` serializes masked).
     """
-    if not strict or not _is_json_data(value):
+    if not strict:
         return type_adapter.validate_python(value, strict=strict)
-    return type_adapter.validate_json(to_json(value), strict=True)
+    if _is_json_data(value):
+        return type_adapter.validate_json(to_json(value), strict=True)
+    if isinstance(value, dict):
+        value = _coerce_json_arguments(type_adapter, value)
+    return type_adapter.validate_python(value, strict=True)
 
 
 F = TypeVar("F", bound=Callable[..., Any])
