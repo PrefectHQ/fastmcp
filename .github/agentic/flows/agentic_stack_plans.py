@@ -467,8 +467,10 @@ why how many you checked.
 
 context.decisions lists every assignment triage made on its own in the last 30 days:
 the issue, the gate-closed PR and its author, the reviewer's reason and passed checks,
-the author's standing in the contributor graph, and the outcome so far (merged,
-reverted, abandoned, unassigned by a person, or open with its age in days). For each,
+the author's standing in the contributor graph, the issue itself (title, body, recent
+human comments), and the outcome so far (merged, reverted, abandoned, unassigned by a
+person, or open with its age in days; not_assigned means GitHub refused the write and
+says nothing about the decision). For each,
 give a verdict in decisions: good when a careful maintainer would have assigned the
 same person for the same PR; bad when the evidence was thin or gamed (a report and fix
 from the same throwaway account, a PR that doesn't fix what the issue states, generated

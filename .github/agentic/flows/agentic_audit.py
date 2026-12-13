@@ -202,7 +202,11 @@ def outcome(request: Request, record: dict, now: datetime) -> dict:
     reverted: a commit on main reverts the PR. merged: the PR landed. unassigned:
     a person took the assignee off the issue, which overrules the decision.
     abandoned: the PR closed without merging. open: still under way, with its age.
+    not_assigned: GitHub didn't take the assignment, so there is nothing to follow.
     """
+    if not record.get("assigned"):
+        # GitHub refused the write; nobody overruled anything.
+        return {"outcome": "not_assigned"}
     issue = request(f"repos/{REPOSITORY}/issues/{record['issue_number']}")
     pull = request(f"repos/{REPOSITORY}/pulls/{record['pr_number']}")
     if not isinstance(issue, dict) or not isinstance(pull, dict):
@@ -225,8 +229,13 @@ def outcome(request: Request, record: dict, now: datetime) -> dict:
     return {"outcome": "open", "days": days}
 
 
-def decisions(request: Request, records: list[dict], now: datetime) -> list[dict]:
-    """Each autonomous decision with its evidence and outcome, for the auditor."""
+def decisions(
+    request: Request,
+    pages: Callable[[str], list[dict]],
+    records: list[dict],
+    now: datetime,
+) -> list[dict]:
+    """Each autonomous decision with its evidence, outcome and the issue itself."""
     found = []
     for record in records:
         pull = request(f"repos/{REPOSITORY}/pulls/{record['pr_number']}")
@@ -234,6 +243,7 @@ def decisions(request: Request, records: list[dict], now: datetime) -> list[dict
             {
                 **record,
                 **outcome(request, record, now),
+                "issue": subject(request, pages, record["issue_number"]),
                 "pr_title": pull.get("title") if isinstance(pull, dict) else None,
                 "pr_body": (pull.get("body") or "")[:1500]
                 if isinstance(pull, dict)
@@ -261,7 +271,7 @@ def gather(
             + [item["number"] for item in writes]
         )
     )
-    made = decisions(read.request, records or [], now)
+    made = decisions(read.request, read.pages, records or [], now)
     return {
         "since": (now - timedelta(hours=hours)).isoformat(),
         "decisions": made,

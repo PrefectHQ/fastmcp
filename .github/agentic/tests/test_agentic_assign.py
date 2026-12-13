@@ -285,6 +285,7 @@ def test_decision_outcomes_follow_github() -> None:
         "pr_number": 7275,
         "assignee": "yosefther",
         "at": "2026-12-12T23:45:00Z",
+        "assigned": True,
     }
     now = datetime(2026, 12, 20, tzinfo=UTC)
 
@@ -317,3 +318,5 @@ def test_decision_outcomes_follow_github() -> None:
     assert outcome(state(opened, []), record, now)["outcome"] == "unassigned"
     closed = {"merged_at": None, "state": "closed"}
     assert outcome(state(closed, ["yosefther"]), record, now)["outcome"] == "abandoned"
+    refused = {**record, "assigned": False}
+    assert outcome(state(closed, []), refused, now) == {"outcome": "not_assigned"}
