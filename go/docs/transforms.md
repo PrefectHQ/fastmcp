@@ -121,8 +121,15 @@ func ExampleTools() {
 }
 ```
 
-A tool's old name stops working once a config renames it. When a config
-cannot apply to the tool it names, because it names an argument the tool
+A tool's old name stops working once a config renames it. If the new
+name already belongs to another tool, the renamed tool takes its place
+in listings and calls. It keeps its own task mode and annotations unless
+the config replaces the annotations. If the source is absent or hidden,
+the original tool at the destination remains available to callers who
+can see it. Python FastMCP 4.2.8 can list that tool but refuse the call
+when the source is absent.
+
+When a config cannot apply because it names an argument the tool
 does not have or hides a required argument with no default, the server
 hides that tool and logs the reason once.
 

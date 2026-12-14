@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 
@@ -81,5 +82,74 @@ func TestARenamedToolWhoseProviderForbidsTasksRunsAtOnce(t *testing.T) {
 
 	if !errors.Is(farErr, client.ErrNotATask) || nearErr != nil || near == nil {
 		t.Fatalf("faraway %v, nearby %v %v", farErr, near, nearErr)
+	}
+}
+
+func shadowingServer(t *testing.T, options ...tasks.Option) *fastmcp.Server {
+	t.Helper()
+	return serve(t, tasks.New(options...), func(s *fastmcp.Server) {
+		fastmcp.AddTool(s, "ship", func(context.Context, struct{}) (string, error) { return "sent", nil })
+		fastmcp.AddTool(s, "deliver", func(context.Context, struct{}) (string, error) { return "shadowed", nil })
+		s.AddTransform(transform.Tools(map[string]transform.ToolConfig{"ship": {Name: "send"}}))
+		s.AddTransform(transform.Tools(map[string]transform.ToolConfig{"send": {Name: "deliver"}}))
+	})
+}
+
+func TestARequiredToolKeepsItsModeWhenItTakesAnOptionalToolsName(t *testing.T) {
+	t.Parallel()
+	s := shadowingServer(t, tasks.Tool("ship", tasks.Required), tasks.Tool("deliver", tasks.Optional))
+	cs := rawClient(t, s, false)
+
+	_, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "deliver", Arguments: map[string]any{}})
+
+	if code(err) != -32021 {
+		t.Fatalf("got %v, want missing capability", err)
+	}
+}
+
+func TestAReusedNameDoesNotGiveTheNewToolTheOldToolsMode(t *testing.T) {
+	t.Parallel()
+	cs := rawClient(t, shadowingServer(t, tasks.Tool("deliver", tasks.Required)), false)
+
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "deliver", Arguments: map[string]any{}})
+
+	if err != nil || text(t, res) != "sent" {
+		t.Fatalf("got %v, %v", res, err)
+	}
+}
+
+func advertisedModes(t *testing.T, s *fastmcp.Server) map[string]any {
+	t.Helper()
+	response := httptest.NewRecorder()
+	s.Handler().ServeHTTP(response, rpcRequest(t, "http://localhost/mcp", "tools/list", map[string]any{}))
+	return executions([]map[string]any{rpcResult(t, response.Body.Bytes())})
+}
+
+func TestTheListAdvertisesTheModeOfTheToolThatAnswers(t *testing.T) {
+	t.Parallel()
+	s := shadowingServer(t, tasks.Tool("ship", tasks.Required), tasks.Tool("deliver", tasks.Optional))
+	found := advertisedModes(t, s)
+
+	want := map[string]any{"deliver": map[string]any{"taskSupport": "required"}}
+	if !reflect.DeepEqual(found, want) {
+		t.Fatalf("got %v, want %v", found, want)
+	}
+}
+
+func TestRemovingTheRenamedToolRestoresTheShadowedToolsMode(t *testing.T) {
+	t.Parallel()
+	s := shadowingServer(t, tasks.Tool("ship", tasks.Required), tasks.Tool("deliver", tasks.Optional))
+	s.RemoveTool("ship")
+	found := advertisedModes(t, s)
+	cs := rawClient(t, s, false)
+
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "deliver", Arguments: map[string]any{}})
+
+	want := map[string]any{"deliver": map[string]any{"taskSupport": "optional"}}
+	if !reflect.DeepEqual(found, want) {
+		t.Errorf("got %v, want %v", found, want)
+	}
+	if err != nil || text(t, res) != "shadowed" {
+		t.Fatalf("got %v, %v", res, err)
 	}
 }

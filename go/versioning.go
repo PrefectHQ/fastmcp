@@ -131,6 +131,7 @@ type versionEntry struct {
 	// def is the component as lists show it: an *mcp.Tool, *mcp.Prompt,
 	// *mcp.Resource, or *mcp.ResourceTemplate.
 	def    any
+	hints  toolHints
 	checks []AuthCheck
 	call   mcp.ToolHandler
 	get    mcp.PromptHandler

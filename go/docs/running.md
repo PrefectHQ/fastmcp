@@ -747,7 +747,9 @@ carry less than Python's:
 - The read-only and idempotent hints print `false` only when set with
   `ReadOnlyHint(false)` or `IdempotentHint(false)`, and only for the
   server's own tools, because the SDK's fields cannot tell false from
-  unset. A resource priority of zero prints when set with `SetPriority`.
+  unset. The hints follow the listed version through a rename. Replacing
+  the annotations also replaces the hints. A resource priority of zero
+  prints when set with `SetPriority`.
 - Tags are sorted, and components are listed sorted by name or URI.
 - `server.capabilities` is the fixed value Python prints, not what this
   server advertises.

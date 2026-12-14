@@ -144,7 +144,7 @@ type Server struct {
 	// falseHints holds, for each tool of the server's own, the hints that
 	// were set to false on purpose, which the manifest shows as false and
 	// not as null.
-	falseHints map[string]falseHints
+	falseHints map[string]toolHints
 	// subscriptions counts the open subscriptions to resources, which
 	// NotifyResourceUpdated delivers through after checking each
 	// subscriber.

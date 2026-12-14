@@ -138,6 +138,7 @@ type toolTransform struct {
 
 func (t *toolTransform) ListTools(_ context.Context, tools []*mcp.Tool) ([]*mcp.Tool, error) {
 	out := make([]*mcp.Tool, 0, len(tools))
+	renamed := make(map[string]*mcp.Tool)
 	for _, tool := range tools {
 		cfg, ok := t.configs[tool.Name]
 		if !ok {
@@ -146,11 +147,19 @@ func (t *toolTransform) ListTools(_ context.Context, tools []*mcp.Tool) ([]*mcp.
 		}
 		if shaped, err := shape(cfg, tool); err == nil {
 			out = append(out, shaped.def)
+			if shaped.def.Name != tool.Name {
+				renamed[shaped.def.Name] = shaped.def
+			}
 		} else {
 			t.report(tool.Name, err)
 		}
 	}
-	return out, nil
+	// GetTool resolves a successful rename before the tool it shadows.
+	// Keep that definition even when the shadowed name sorts first.
+	return slices.DeleteFunc(out, func(tool *mcp.Tool) bool {
+		winner := renamed[tool.Name]
+		return winner != nil && winner != tool
+	}), nil
 }
 
 func (t *toolTransform) GetTool(ctx context.Context, name string, next fastmcp.GetToolFunc) (fastmcp.Tool, bool) {
@@ -164,18 +173,12 @@ func (t *toolTransform) GetTool(ctx context.Context, name string, next fastmcp.G
 		return tool, ok
 	}
 	if !ok || tool.Definition == nil {
-		return fastmcp.Tool{}, false
+		return t.fallback(ctx, name, next)
 	}
 	shaped, err := shape(cfg, tool.Definition)
 	if err != nil {
 		t.report(original, err)
-		// The tool is hidden, so its new name is free: a tool by that name
-		// that the layer below serves answers to it, as the list shows it.
-		if _, taken := t.configs[name]; original != name && !taken {
-			fallback, ok := next(ctx, name)
-			return fallback, ok && fallback.Definition != nil
-		}
-		return fastmcp.Tool{}, false
+		return t.fallback(ctx, name, next)
 	}
 	if shaped.def.Name != name {
 		return fastmcp.Tool{}, false
@@ -185,6 +188,16 @@ func (t *toolTransform) GetTool(ctx context.Context, name string, next fastmcp.G
 	tool.Call = shaped.call(cfg.Fn, tool)
 	tool.Definition = shaped.def
 	return tool, true
+}
+
+// If a rename has no visible source or cannot apply, ListTools keeps
+// the tool already served under that name unless it too has a config.
+func (t *toolTransform) fallback(ctx context.Context, name string, next fastmcp.GetToolFunc) (fastmcp.Tool, bool) {
+	if _, taken := t.configs[name]; taken {
+		return fastmcp.Tool{}, false
+	}
+	tool, ok := next(ctx, name)
+	return tool, ok && tool.Definition != nil && tool.Definition.Name == name
 }
 
 // report logs that the config of the tool name cannot apply, once.

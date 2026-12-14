@@ -49,23 +49,14 @@ func modeAt(ctx context.Context, s *fastmcp.Server, e *Extension, name string) M
 	return modeAt(ctx, child, childExt, inner)
 }
 
-// toolConfig returns e's setting for s's tool name: by that name, or else
-// by the name of the tool below s's transforms, so that a setting follows
-// its tool through a rename, as Python FastMCP's task setting on a tool
-// does.
+// A task setting belongs to the tool below the transforms. A rename can
+// take another tool's name without taking that tool's setting.
 func (e *Extension) toolConfig(ctx context.Context, s *fastmcp.Server, name string) (toolConfig, bool) {
-	if tc, ok := e.cfg.tools[name]; ok {
-		return tc, true
+	if s != nil {
+		if below, ok := s.ToolNameBeforeTransforms(ctx, name); ok {
+			name = below
+		}
 	}
-	if s == nil {
-		// Outside a request no server serves the tool, so no transform
-		// renamed it.
-		return toolConfig{}, false
-	}
-	below, ok := s.ToolNameBeforeTransforms(ctx, name)
-	if !ok || below == name {
-		return toolConfig{}, false
-	}
-	tc, ok := e.cfg.tools[below]
+	tc, ok := e.cfg.tools[name]
 	return tc, ok
 }
