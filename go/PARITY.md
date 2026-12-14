@@ -158,7 +158,7 @@ Wire parity:
   can run past it. `transform/search.go` limits the pattern length and text
   size but has no separate limit on the compiled program.
 - Check `skills/scan.go` for a symlink swap between resolving and opening
-  a folder, and for deeply nested folders.
+  a folder.
 - Over HTTP, invalid params arrive as HTTP 400 with the go-sdk's
   `rejected by transport: Bad Request` message. Handle this in the port
   per D6/D7. Legacy HTTP version errors now include the requested version.

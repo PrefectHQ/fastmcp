@@ -180,7 +180,9 @@ The skill is served at its path relative to its root, so
   its `SKILL.md`. An invalid folder is an error from
   `NewSkillsDirectoryProvider`, naming every such folder, so a server never
   starts with skills missing.
-- Hidden folders, such as `.git`, are skipped.
+- The scan visits folders depth first, in name order within each folder.
+  It skips hidden folders such as `.git`. The file system determines how
+  deep a path can be.
 - A symbolic link is followed only when it points at a skill folder.
   Inside a skill folder, files are read through an `os.Root`, so a file
   swapped for a link while the folder is read is refused, never read from

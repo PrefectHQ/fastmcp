@@ -242,6 +242,13 @@ func (f failFS) Open(name string) (fs.File, error) {
 	return f.fsys.Open(name)
 }
 
+// An unlistableFS permits stat on the skill root but refuses to list it.
+type unlistableFS struct{ fstest.MapFS }
+
+func (unlistableFS) ReadDir(string) ([]fs.DirEntry, error) {
+	return nil, fs.ErrPermission
+}
+
 func TestFromFSErrors(t *testing.T) {
 	t.Parallel()
 	valid := fstest.MapFS{
@@ -263,12 +270,13 @@ func TestFromFSErrors(t *testing.T) {
 			with("link", &fstest.MapFile{Data: []byte("review"), Mode: fs.ModeSymlink}), "link",
 			"skill root must be a directory",
 		},
-		"symlink":     {with("review/link", &fstest.MapFile{Data: []byte("SKILL.md"), Mode: fs.ModeSymlink}), "review", "skill contains a symlink: link"},
-		"device":      {with("review/sub/dev", &fstest.MapFile{Mode: fs.ModeDevice}), "review", "skill contains a non-regular file: sub/dev"},
-		"unreadable":  {failFS{with("review/notes.md", &fstest.MapFile{}), "review/notes.md"}, "review", "open failed"},
-		"unlistable":  {failFS{with("review/sub/notes.md", &fstest.MapFile{}), "review/sub"}, "review", "open failed"},
-		"too large":   {with("review/big", &fstest.MapFile{Data: make([]byte, 16*1024*1024)}), "review", "a skill may contain at most 16777216 bytes"},
-		"no SKILL.md": {fstest.MapFS{"review/notes.md": {}}, "review", "a skill must contain SKILL.md"},
+		"symlink":         {with("review/link", &fstest.MapFile{Data: []byte("SKILL.md"), Mode: fs.ModeSymlink}), "review", "skill contains a symlink: link"},
+		"device":          {with("review/sub/dev", &fstest.MapFile{Mode: fs.ModeDevice}), "review", "skill contains a non-regular file: sub/dev"},
+		"unreadable":      {failFS{with("review/notes.md", &fstest.MapFile{}), "review/notes.md"}, "review", "open failed"},
+		"unlistable root": {unlistableFS{valid}, "review", "permission denied"},
+		"unlistable":      {failFS{with("review/sub/notes.md", &fstest.MapFile{}), "review/sub"}, "review", "open failed"},
+		"too large":       {with("review/big", &fstest.MapFile{Data: make([]byte, 16*1024*1024)}), "review", "a skill may contain at most 16777216 bytes"},
+		"no SKILL.md":     {fstest.MapFS{"review/notes.md": {}}, "review", "a skill must contain SKILL.md"},
 		"wrong folder": {
 			fstest.MapFS{"other/SKILL.md": {Data: skillMD("")}},
 			"other",
