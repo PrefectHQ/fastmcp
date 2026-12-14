@@ -66,6 +66,15 @@ component depends on the rest of the list is judged on that component
 alone. When a transform lists several aliases for the same component,
 the server checks each alias separately. Disabling one leaves the others
 available. The original name counts only if the transform lists it too.
+
+For a local registration or a direct mount of a server without transforms,
+each alias lists its own available versions and serves the newest of those
+by default. An explicit version or range selects one version and fails
+if that version is hidden under the requested alias. The server reruns
+the full list transforms once per alias whose versions differ from the
+source's. For a direct mount it also asks the child to list that version
+through its middleware, so the alias gets the correct schema.
+
 When a transform fails or panics on that one-component list, or on an
 empty one, and any rule applies, the component is disabled. A component
 a transform leaves out of the list, as a search transform does, is judged
@@ -299,10 +308,10 @@ server with `fastmcp.CallTool`.
 
 ## What differs from Python FastMCP
 
-- The server selects a version before a transform lists aliases. If a
-  rule hides only the newest version of one alias, another alias can
-  keep that version visible. The first alias then disappears instead of
-  falling back to an older version.
+- When a mount uses options, the child has transforms of its own, or
+  the component comes from a deeper mount, a parent transform sees
+  only the version the child lists. Apply alias and visibility rules
+  where the component is registered to select versions independently.
 - `ToolConfig.Fn` takes the arguments as a map, checked against the
   transformed schema; Python builds the schema from the function's
   signature.

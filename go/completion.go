@@ -161,6 +161,11 @@ func (s *Server) complete(ctx context.Context, req *mcp.CompleteRequest, next mc
 	if p.Context != nil {
 		cr.Arguments = p.Context.Arguments
 	}
+	address := p.Ref.Name
+	if p.Ref.Type == "ref/resource" {
+		address = p.Ref.URI
+	}
+	ctx = s.asAlias(ctx, address)
 	registered, err := s.checkReference(ctx, req, next)
 	if err != nil {
 		return nil, err
@@ -277,15 +282,13 @@ func (s *Server) candidates(ctx context.Context, req *CompletionRequest, registe
 	s.mu.Unlock()
 	// A mount can supply the listed template while the local one is
 	// disabled. Its presence must not enable the local completer.
-	if kind == "resource template" {
-		if entries := s.versioned.versionsOf(kind, registered); len(entries) > 0 {
-			fn = nil
-			if entry, ok := s.versioned.choose(ctx, entries, VersionSpec{}, false); ok {
-				fn = entry.completers[req.Argument]
-			}
-		} else if fn != nil && s.filtersComponents(ctx) && !s.localTemplateVisible(ctx, registered) {
-			fn = nil
+	if entries := s.versioned.versionsOf(kind, registered); len(entries) > 0 {
+		fn = nil
+		if entry, ok := s.versioned.choose(ctx, entries, VersionSpec{}, false); ok {
+			fn = entry.completers[req.Argument]
 		}
+	} else if kind == "resource template" && fn != nil && s.filtersComponents(ctx) && !s.localTemplateVisible(ctx, registered) {
+		fn = nil
 	}
 	switch {
 	case fn != nil:

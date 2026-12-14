@@ -21,6 +21,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- Aliases of local components and direct mounts of servers without
+  transforms each list and serve their newest visible version. Local
+  completions follow that version too.
+
 - HTTP requests naming an older protocol version now receive JSON-RPC
   error -32022 with the requested version, whether the client sent it in
   the header or in an `initialize` request.

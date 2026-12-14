@@ -60,7 +60,11 @@ func (s *Server) Mount(child *Server, opts ...ProviderOption) {
 	if childSkills {
 		s.installSkillsExtension("Mount", nil)
 	}
-	s.AddProvider(&mountedServer{child: child}, opts...)
+	mount := &mountedServer{child: child}
+	if len(opts) == 0 {
+		mount.parent = s
+	}
+	s.AddProvider(mount, opts...)
 }
 
 // A ProviderOption changes how [Server.AddProvider] or [Server.Mount]
@@ -202,7 +206,8 @@ func (s *Server) mountSession() *mcp.ServerSession {
 // mountedServer is a [Provider] that serves a mounted server's components
 // through its middleware and routing.
 type mountedServer struct {
-	child *Server
+	child  *Server
+	parent *Server
 	// listsOwn is set when the server lists its own components through a
 	// mountedServer, as Manifest does, so that they are not marked as
 	// mounted.
@@ -217,6 +222,7 @@ func (m *mountedServer) serve(ctx context.Context, method string, req mcp.Reques
 	terminal := func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		return m.child.route(ctx, method, req, m.child.sdk)
 	}
+	ctx = m.selectAlias(ctx, req)
 	ctx = withClientCall(ctx)
 	res, err := m.child.serveChain(ctx, method, req, terminal)
 	return res, m.child.maskForParent(ctx, err)
@@ -275,7 +281,7 @@ func clientCall(ctx context.Context) binding {
 // same way, so checking a call shows no middleware a tools/list the
 // client never sent.
 func (m *mountedServer) lookupTool(ctx context.Context, name string) (*mcp.Tool, bool) {
-	return m.child.transformedTool(ctx, m.child.mountSession(), callerExtra(ctx), name)
+	return m.child.transformedTool(m.selectAlias(ctx, nil), m.child.mountSession(), callerExtra(ctx), name)
 }
 
 // list runs a list request through the child and returns its result.
@@ -308,7 +314,8 @@ func (m *mountedServer) ListTools(ctx context.Context) ([]*mcp.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return markMounted(ctx, m, res.Tools, func(t *mcp.Tool) *mcp.Meta { return &t.Meta }), nil
+	items := markMounted(ctx, m, res.Tools, func(t *mcp.Tool) *mcp.Meta { return &t.Meta })
+	return mountedAliasesFor(ctx, m, items, m.ListTools)
 }
 
 func (m *mountedServer) ListResources(ctx context.Context) ([]*mcp.Resource, error) {
@@ -317,7 +324,8 @@ func (m *mountedServer) ListResources(ctx context.Context) ([]*mcp.Resource, err
 	if err != nil {
 		return nil, err
 	}
-	return markMounted(ctx, m, res.Resources, func(r *mcp.Resource) *mcp.Meta { return &r.Meta }), nil
+	items := markMounted(ctx, m, res.Resources, func(r *mcp.Resource) *mcp.Meta { return &r.Meta })
+	return mountedAliasesFor(ctx, m, items, m.ListResources)
 }
 
 func (m *mountedServer) ListResourceTemplates(ctx context.Context) ([]*mcp.ResourceTemplate, error) {
@@ -328,7 +336,8 @@ func (m *mountedServer) ListResourceTemplates(ctx context.Context) ([]*mcp.Resou
 	if err != nil {
 		return nil, err
 	}
-	return markMounted(ctx, m, res.ResourceTemplates, func(t *mcp.ResourceTemplate) *mcp.Meta { return &t.Meta }), nil
+	items := markMounted(ctx, m, res.ResourceTemplates, func(t *mcp.ResourceTemplate) *mcp.Meta { return &t.Meta })
+	return mountedAliasesFor(ctx, m, items, m.ListResourceTemplates)
 }
 
 func (m *mountedServer) ListPrompts(ctx context.Context) ([]*mcp.Prompt, error) {
@@ -337,7 +346,8 @@ func (m *mountedServer) ListPrompts(ctx context.Context) ([]*mcp.Prompt, error) 
 	if err != nil {
 		return nil, err
 	}
-	return markMounted(ctx, m, res.Prompts, func(pr *mcp.Prompt) *mcp.Meta { return &pr.Meta }), nil
+	items := markMounted(ctx, m, res.Prompts, func(pr *mcp.Prompt) *mcp.Meta { return &pr.Meta })
+	return mountedAliasesFor(ctx, m, items, m.ListPrompts)
 }
 
 // CallTool calls the child's tool, and reports false when the child

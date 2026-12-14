@@ -89,7 +89,7 @@ func AddPrompt[Args, Out any](s *Server, name string,
 	s.adding.Lock()
 	defer s.adding.Unlock()
 	if v := ComponentVersion(prompt.Meta); v != "" {
-		if s.versioned.add("prompt", name, &versionEntry{version: v, def: prompt, checks: cfg.auth, get: requireArguments(prompt, get)}) {
+		if s.versioned.add("prompt", name, &versionEntry{version: v, def: prompt, checks: cfg.auth, get: requireArguments(prompt, get), completers: cfg.completers}) {
 			s.addCompleters("prompt", name, cfg.completers, valid)
 			s.changed("prompt")
 		}

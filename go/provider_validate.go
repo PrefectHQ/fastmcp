@@ -82,6 +82,7 @@ type toolLookup struct {
 	server   *Server
 	provider int
 	name     string
+	alias    string
 }
 
 type foundTool struct {
@@ -106,7 +107,7 @@ func (s *Server) providerTool(ctx context.Context, i int, p Provider, name strin
 	if !ok {
 		return listedTool(ctx, p, name)
 	}
-	key := toolLookup{s, i, name}
+	key := toolLookup{s, i, name, s.alias(ctx)}
 	cache.mu.Lock()
 	hit, cached := cache.found[key]
 	cache.mu.Unlock()

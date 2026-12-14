@@ -29,6 +29,7 @@ func (s *Server) toolNameBelow(ctx context.Context, session *mcp.ServerSession, 
 	if len(ts) == 0 {
 		return name, true
 	}
+	ctx = s.asAlias(ctx, name)
 	tool, below, ok := toolBelow(ctx, ts, name, s.ownTools(session, extra, nil))
 	if !ok || tool.denied(ctx) || s.hiddenAsServed(ctx, tool.Definition) {
 		return "", false

@@ -164,8 +164,14 @@ func WithIcons(icons ...mcp.Icon) ServerOption {
 // []any. ComponentTags reads both, skips an entry that is not a string,
 // and returns nil when the component has no tags.
 func ComponentTags(meta mcp.Meta) []string {
+	return componentStrings(meta, "tags")
+}
+
+// Middleware may have round-tripped metadata through JSON, which turns
+// a slice of strings into a slice of interface values.
+func componentStrings(meta mcp.Meta, key string) []string {
 	ns := metaFields(meta["fastmcp"])
-	switch tags := ns["tags"].(type) {
+	switch tags := ns[key].(type) {
 	case []string:
 		return append([]string(nil), tags...)
 	case []any:

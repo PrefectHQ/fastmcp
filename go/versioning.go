@@ -259,11 +259,14 @@ func (v *versionedComponents) keysOf(kind string) []string {
 // usable reports whether the request in ctx may use e: the server's
 // visibility rules and version filters leave it enabled, and its auth
 // checks pass.
-func (v *versionedComponents) usable(ctx context.Context, e *versionEntry) bool {
+func (v *versionedComponents) usable(ctx context.Context, e *versionEntry, entries []*versionEntry) bool {
 	if v.s.disabled(ctx, e.def) {
 		return false
 	}
-	return len(e.checks) == 0 || !(componentAuth{e.checks, e.def}).denies(ctx)
+	if len(e.checks) > 0 && (componentAuth{e.checks, e.def}).denies(ctx) {
+		return false
+	}
+	return v.s.servesAlias(ctx, e, entries) && v.s.mountAllows(ctx, e, entries)
 }
 
 // choose returns the version of entries that a request in ctx reaches.
@@ -280,7 +283,7 @@ func (v *versionedComponents) choose(ctx context.Context, entries []*versionEntr
 		if !v.s.versionsAllow(view) {
 			continue
 		}
-		if v.usable(ctx, e) {
+		if v.usable(ctx, e, entries) {
 			return e, true
 		}
 		if requested {
@@ -297,24 +300,21 @@ func listed[T any](ctx context.Context, v *versionedComponents, kind string, wit
 	var out []T
 	for _, key := range v.keysOf(kind) {
 		var usable []*versionEntry
-		for _, e := range v.versionsOf(kind, key) {
+		entries := v.versionsOf(kind, key)
+		for _, e := range entries {
 			if spec, ok := ctx.Value(templateReadVersion{}).(VersionSpec); ok && kind == "resource template" && !spec.Matches(e.version) {
 				continue
 			}
-			if v.usable(ctx, e) {
+			if v.usable(ctx, e, entries) {
 				usable = append(usable, e)
 			}
 		}
 		if len(usable) == 0 {
 			continue
 		}
-		versions := make([]string, len(usable))
-		for i, e := range usable {
-			versions[i] = e.version
-		}
-		newest, _ := usable[0].def.(T)
-		meta := metaOf(usable[0].def)
-		out = append(out, withMeta(newest, withNested(maps.Clone(meta), "fastmcp", "versions", slices.Compact(versions))))
+		shown := listedVersion(usable, withMeta)
+		recordAliases(ctx, v.s, shown, usable, withMeta)
+		out = append(out, shown)
 	}
 	return out
 }

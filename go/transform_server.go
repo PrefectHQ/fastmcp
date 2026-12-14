@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -18,6 +19,9 @@ import (
 // keeps the first component of each name or URI, as merge does.
 func (s *Server) listTransformed(ctx context.Context, req mcp.Request, next mcp.MethodHandler) (mcp.Result, error) {
 	ts := s.currentTransforms()
+	if len(ts) != 0 {
+		ctx = context.WithValue(s.asAlias(ctx, ""), aliasCatalogKey{s}, &sync.Map{})
+	}
 	switch r := req.(type) {
 	case *mcp.ListToolsRequest:
 		res, err := toolLister.list(ctx, s, r, s.listBoundTools(next))
@@ -51,7 +55,7 @@ func transformedList[P mcp.Params, R mcp.Result, T any](ctx context.Context, s *
 			return res, err
 		}
 		typed, _ := res.(R)
-		items, err := listThrough(ctx, ts, *l.items(typed), list)
+		items, err := projectAliases(ctx, s, ts, *l.items(typed), l.key, list)
 		if err != nil {
 			return nil, err
 		}
@@ -70,6 +74,7 @@ func (s *Server) callTransformed(call ToolCallHandler) ToolCallHandler {
 		if len(ts) == 0 {
 			return call(ctx, req)
 		}
+		ctx = s.asAlias(ctx, req.Params.Name)
 		tool, ok := toolChain(ts, s.ownTools(req.Session, req.Extra, call))(ctx, req.Params.Name)
 		if !ok || tool.Call == nil || tool.denied(ctx) || tool.Definition != nil && s.hiddenAsServed(ctx, tool.Definition) {
 			return nil, unknownComponent("tool", req.Params.Name)
@@ -173,6 +178,7 @@ func (s *Server) transformedTool(ctx context.Context, session *mcp.ServerSession
 		return tool, ok && (!s.filtersComponents(ctx) || !disabledItem(ctx, s, tool))
 	}
 	// A lookup calls nothing, so the tools it finds have no handler.
+	ctx = s.asAlias(ctx, name)
 	tool, ok := toolChain(ts, s.ownTools(session, extra, nil))(ctx, name)
 	return tool.Definition, ok && tool.Definition != nil && !tool.denied(ctx) && !s.hiddenAsServed(ctx, tool.Definition)
 }
@@ -186,6 +192,7 @@ func (s *Server) readTransformed(ctx context.Context, req *mcp.ReadResourceReque
 	if len(ts) == 0 {
 		return read(ctx, req)
 	}
+	ctx = s.asAlias(ctx, req.Params.URI)
 	hidden := s.servedResourceCheck(ctx, ts, req, next, s.currentProviders())
 	if hidden(req.Params.URI) {
 		return nil, mcp.ResourceNotFoundError(req.Params.URI)
@@ -213,6 +220,7 @@ func (s *Server) getTransformed(ctx context.Context, req *mcp.GetPromptRequest, 
 	if len(ts) == 0 {
 		return get(ctx, req)
 	}
+	ctx = s.asAlias(ctx, req.Params.Name)
 	if s.servedPromptHidden(ctx, ts, req, next) {
 		return nil, unknownComponent("prompt", req.Params.Name)
 	}
