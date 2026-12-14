@@ -19,6 +19,12 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 - `ProxyProvider.Skills` isolates cached skill lists and files by the
   caller's transport, verified token, and headers eligible for forwarding.
 
+### Fixed
+
+- When a custom extension already serves a skills method, `AddSkill`,
+  `AddSkillsProvider`, and `Mount` of a server with skills panic without
+  leaving the server locked or installing any skills methods.
+
 ### Added
 - FastMCP and OpenAPI listings include `_meta.fastmcp.tags` even when a
   component has no tags. Clients receive an empty array in that case.

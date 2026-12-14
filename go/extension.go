@@ -3,6 +3,7 @@ package fastmcp
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -160,15 +161,21 @@ func (s *Server) installExtension(e registeredExtension, methods []Method, setti
 	if s.extension(e.id) != nil {
 		panic(fmt.Sprintf("fastmcp: extension %q is already registered", e.id))
 	}
+	// The SDK cannot unregister a custom method. Check every name before
+	// installing any, so a conflict leaves the server usable after recovery.
+	owners := maps.Clone(s.methods)
 	for _, m := range methods {
-		if owner, ok := s.methods[m.name]; ok {
+		if owner, ok := owners[m.name]; ok {
 			panic(fmt.Sprintf("fastmcp: extension %q serves method %q, which extension %q already serves", e.id, m.name, owner))
 		}
+		owners[m.name] = e.id
+	}
+	for _, m := range methods {
 		if err := m.install(s.mcp); err != nil {
 			panic(fmt.Sprintf("fastmcp: extension %q: %v", e.id, err))
 		}
-		s.methods[m.name] = e.id
 	}
+	s.methods = owners
 	s.caps.AddExtension(e.id, settings)
 	s.extensions = append(s.extensions, e)
 }

@@ -30,7 +30,8 @@ import (
 // first call of Handler, Run, InMemory, or MCP, because the first skill
 // registers the skills extension, and the SDK reads the capabilities that
 // changes without a lock. It also panics when an extension from
-// [WithExtension] has the skills extension's identifier.
+// [WithExtension] has the skills extension's identifier or serves one of
+// its methods. A conflict leaves the server unchanged.
 func (s *Server) AddSkill(skill *skills.Skill) {
 	name := skill.Name()
 	// Held until the component is registered, so that two adds of one key
@@ -57,13 +58,7 @@ func (s *Server) AddSkill(skill *skills.Skill) {
 		}
 	}
 
-	s.mu.Lock()
-	if msg := s.installSkillsExtension("AddSkill", false); msg != "" {
-		s.mu.Unlock()
-		panic(msg)
-	}
-	s.skills[name] = skill
-	s.mu.Unlock()
+	s.installSkillsExtension("AddSkill", skill)
 
 	s.register("skill", name)
 	defer s.changed("skill")
@@ -93,34 +88,32 @@ func (s *Server) AddSkill(skill *skills.Skill) {
 	}
 }
 
-// installSkillsExtension registers the skills extension for the method
-// named caller unless it is registered, and returns the message to panic
-// with when it cannot: the server is serving, or another extension has the
-// identifier. The caller holds s.mu, which markServing also takes, so
-// serving cannot start between the check and the change to the
+// installSkillsExtension registers the extension and, for AddSkill, the
+// skill itself under the same lock as markServing. A provider or mount
+// can join an existing extension while serving because it changes no
 // capabilities.
-//
-// With joinExisting, a server that is serving and already has the
-// extension is not an error, because adding a source then changes no
-// capability.
-func (s *Server) installSkillsExtension(caller string, joinExisting bool) string {
+func (s *Server) installSkillsExtension(caller string, skill *skills.Skill) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	registered := s.extension(skills.ExtensionID)
 	_, ours := registered.(skillsExtension)
-	if ours && joinExisting {
-		return ""
+	if ours && skill == nil {
+		return
 	}
 	if s.serving.Load() {
-		return "fastmcp: " + caller + " after the server started serving"
+		panic("fastmcp: " + caller + " after the server started serving")
 	}
 	if registered != nil && !ours {
-		return fmt.Sprintf("fastmcp: %s cannot serve skills, because another extension, %T, has the identifier %q",
-			caller, registered, skills.ExtensionID)
+		panic(fmt.Sprintf("fastmcp: %s cannot serve skills, because another extension, %T, has the identifier %q",
+			caller, registered, skills.ExtensionID))
 	}
 	if registered == nil {
 		ext := skillsExtension{server: s}
 		s.installExtension(registeredExtension{ext.Identifier(), ext}, ext.Methods(), ext.Settings())
 	}
-	return ""
+	if skill != nil {
+		s.skills[skill.Name()] = skill
+	}
 }
 
 // skillsExtension is the io.modelcontextprotocol/skills extension: the

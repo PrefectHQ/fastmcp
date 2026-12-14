@@ -186,7 +186,10 @@ bytes in path order, not a map. To serve skills from disk, add
 its siblings) with `s.AddSkillsProvider`, not `AddProvider`, so the skills
 extension lists them; a skill is served at its folder's path, such as
 `skill://ops/deploy/`. The server answers `resources/directory/read` for
-every skill directory. Read `docs/skills.md`.
+every skill directory. Reserve `skills/list`, `skills/get`, and
+`resources/directory/read` for the skills extension. If another extension
+serves one, registering skills panics and leaves the server unchanged.
+Read `docs/skills.md`.
 
 ## Completion, removal, and notifications
 
