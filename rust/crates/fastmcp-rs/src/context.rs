@@ -16,7 +16,6 @@ mod transport;
 mod values;
 
 pub use access_token::AccessToken;
-pub(crate) use access_token::live_token;
 pub use extract::FromContext;
 pub use kind::RequestKind;
 pub use logging::{LogLevel, Logger};
@@ -59,6 +58,7 @@ use crate::{
 #[derive(Clone)]
 pub struct Context {
     inner: Arc<Inner>,
+    pub(crate) dispatch: crate::visibility::Dispatch,
     /// The URI template selected for a provider read, in the provider's
     /// namespace. A mount can report it without running auth checks again.
     pub(crate) provider_template: Option<String>,
@@ -66,6 +66,7 @@ pub struct Context {
     /// Mounts and retries keep the flag. A handler's own calls start fresh.
     pub(crate) task_leg: bool,
     pub(crate) task_version: Option<TaskVersion>,
+    pub(crate) version_mount: Option<Arc<crate::versions::Mount>>,
     /// Cancelled when a time limit ends the call this context runs.  It is
     /// not part of `inner` because each attempt of a call, such as one a
     /// retry starts, has a limit of its own.
@@ -230,8 +231,10 @@ impl Context {
         Self {
             expired: CancellationToken::new(),
             provider_template: None,
+            dispatch: crate::visibility::Dispatch::default(),
             task_leg: false,
             task_version: None,
+            version_mount: None,
             inner: Arc::new(Inner {
                 source,
                 server: parts.server,
@@ -279,6 +282,7 @@ impl Context {
         let values = Arc::clone(&self.inner.values);
         let mut call = self.for_call_with(request, self.inner.depth, values);
         call.task_version.clone_from(&self.task_version);
+        call.version_mount.clone_from(&self.version_mount);
         call
     }
 

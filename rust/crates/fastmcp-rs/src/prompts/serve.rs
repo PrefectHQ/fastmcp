@@ -56,7 +56,7 @@ impl Operation for ListPrompts {
 /// without its transforms: its own, then its providers'.
 pub(crate) async fn listed(ctx: &Context) -> Vec<protocol::Prompt> {
     // Checks run user code, so they run on a copy, outside the lock.
-    let access = Access::of(ctx);
+    let access = Access::listing(ctx);
     let registry = ctx.server().selected_prompts(Some(&access));
     let visible = registry.iter().filter(|p| p.visible_to(&access));
     let prompts = visible.map(|prompt| prompt.definition.clone()).collect();
@@ -100,6 +100,12 @@ pub(crate) async fn render_below(
         let unknown = super::registry::unknown(&params.name);
         return crate::providers::render_prompt(params, ctx, unknown).await;
     };
+    if !ctx
+        .server()
+        .permits_dispatch(&ctx.dispatch, Component::Prompt(prompt.definition()))
+    {
+        return Err(super::registry::unknown(ctx.dispatch.name(&params.name)).into());
+    }
     crate::telemetry::local_component("prompt", &params.name);
     prompt.get(params.arguments, ctx).await
 }

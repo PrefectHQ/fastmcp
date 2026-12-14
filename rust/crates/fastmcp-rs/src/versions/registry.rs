@@ -10,6 +10,8 @@ use crate::{
     ServerHandle,
     auth::{Access, Component, Guarded, Touched},
     protocol::{JsonObject, RequestMetaObject},
+    transforms::{Transforms, VersionCandidate},
+    visibility::Rules,
 };
 
 pub(crate) fn metadata(key: &str, value: Value) -> JsonObject {
@@ -61,16 +63,52 @@ struct Choice {
     versions: Vec<String>,
 }
 
+/// Select among the versions visible under both the registered and
+/// transformed names. Hidden versions must never enter the metadata.
+impl Rules {
+    fn exposes_version(
+        &self,
+        entry: &dyn Entry,
+        transforms: &Transforms,
+        caller: Option<&Access>,
+    ) -> bool {
+        let mount = caller.and_then(|access| access.version_mount.as_deref());
+        if !self.active() && mount.is_none() {
+            return true;
+        }
+        let mut candidate = VersionCandidate(entry.guarded_entry().listing);
+        self.project(&mut candidate, transforms)
+            && mount.is_none_or(|mount| mount.allows(&mut candidate))
+    }
+
+    pub(super) fn project(
+        &self,
+        candidate: &mut VersionCandidate,
+        transforms: &Transforms,
+    ) -> bool {
+        for transform in transforms.list() {
+            if !self.allows_source(candidate.0.component()) {
+                return false;
+            }
+            transform.project_version(candidate);
+        }
+        self.allows(candidate.0.component())
+    }
+}
+
 fn choose(
     candidates: &[(usize, &dyn Entry)],
     caller: Option<&Access>,
     filters: &[VersionFilter],
+    rules: &Rules,
+    transforms: &Transforms,
     layers: &[crate::auth::AuthChecks],
 ) -> Option<Choice> {
     let pinned = caller.and_then(|a| a.task_version.as_ref());
     let wanted = caller
         .filter(|a| a.task_version.is_none())
         .and_then(|a| a.requested.as_ref());
+    let mut blocked = None;
     let mut available = Vec::new();
     for &(index, entry) in candidates {
         let version = entry.version_id();
@@ -89,6 +127,16 @@ fn choose(
         if wanted.is_some_and(|spec| !spec.matches(Some(version))) {
             continue;
         }
+        if !rules.exposes_version(entry, transforms, caller) {
+            // A disabled local registration shadows a provider's twin.
+            // Keep a hidden definition only when there is no usable local
+            // version. The usual source and final checks withhold it.
+            blocked = Some(Choice {
+                selected: index,
+                versions: Vec::new(),
+            });
+            continue;
+        }
         available.push((index, entry, version));
     }
     available.sort_by(|a, b| version_sort_key(Some(b.2)).cmp(&version_sort_key(Some(a.2))));
@@ -98,9 +146,21 @@ fn choose(
         available.truncate(1);
     }
     available.retain(|(_, entry, _)| {
-        caller.is_none_or(|a| entry.guarded_entry().allowed_version(a, layers))
+        caller.is_none_or(|access| {
+            let guarded = entry.guarded_entry();
+            guarded.allowed_version(access, layers)
+                && access.version_mount.as_ref().is_none_or(|mount| {
+                    let mut candidate = VersionCandidate(guarded.listing);
+                    for transform in transforms.list() {
+                        transform.project_version(&mut candidate);
+                    }
+                    mount.authorized(access, &mut candidate)
+                })
+        })
     });
-    let selected = available.first()?.0;
+    let Some(&(selected, _, _)) = available.first() else {
+        return blocked;
+    };
     let versions = available
         .into_iter()
         .map(|(_, _, v)| v.to_owned())
@@ -115,11 +175,15 @@ pub(crate) fn selected<T: Entry>(
     server: &ServerHandle,
     caller: Option<&Access>,
 ) -> Vec<T> {
-    let (filters, layers) = {
+    let (filters, layers, rules, transforms) = {
         let components = server.read();
         (
             components.version_filters.clone(),
             components.middleware.auth_checks(),
+            caller
+                .and_then(|access| access.listing_rules.clone())
+                .unwrap_or_else(|| components.visibility.clone()),
+            components.transforms.clone(),
         )
     };
     if filters.is_empty()
@@ -139,7 +203,7 @@ pub(crate) fn selected<T: Entry>(
     }
     let choices: Vec<_> = groups
         .iter()
-        .filter_map(|group| choose(group, caller, &filters, &layers))
+        .filter_map(|group| choose(group, caller, &filters, &rules, &transforms, &layers))
         .collect();
     let mut entries: Vec<_> = entries.into_iter().map(Some).collect();
     choices

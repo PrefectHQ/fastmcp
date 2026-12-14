@@ -99,6 +99,8 @@ impl ServerHandle {
         let name = format!("mounted server {}", child_handle.name());
         let mounted = Mounted {
             child: child.clone(),
+            namespace: namespace.filter(|ns| !ns.is_empty()).map(Namespace::new),
+            tool_names: Arc::new(tool_names.clone()),
             running: tokio::sync::Mutex::default(),
         };
         let through = relay_through(&child_handle, namespace, tool_names.clone());
@@ -184,11 +186,30 @@ fn serves(server: &ServerHandle, target: &ServerHandle) -> bool {
 /// A mounted server, as a provider of its parent.
 struct Mounted {
     child: FastMCP,
+    namespace: Option<Namespace>,
+    tool_names: Arc<HashMap<String, String>>,
     /// The hold on the child's lifespan, while the parent's runs.
     running: tokio::sync::Mutex<Option<Running>>,
 }
 
 impl Mounted {
+    fn context(
+        &self,
+        ctx: &Context,
+        child: &ServerHandle,
+        request: Incoming<'_>,
+    ) -> Result<Context, Error> {
+        let rules = if request.method.ends_with("/list") {
+            ctx.listing_visibility()
+        } else {
+            ctx.server().visibility()
+        };
+        let mut nested = ctx.for_server(child, request)?;
+        nested.version_mount =
+            crate::versions::Mount::through(ctx, self.namespace.clone(), &self.tool_names, rules);
+        Ok(nested)
+    }
+
     /// Runs `operation` through the child's middleware with the child's
     /// context for `request`, in the span `telemetry::delegate` records.  An unexpected error leaves the child
     /// masked as the child masks it.
@@ -201,7 +222,7 @@ impl Mounted {
     ) -> Result<O::Output, RequestError> {
         let child = self.child.handle();
         let (method, component) = (request.method.clone(), request.component);
-        let child_ctx = ctx.for_server(&child, request)?;
+        let child_ctx = self.context(ctx, &child, request)?;
         let mask = child_ctx.mask_error_details();
         let name = child_ctx.component().to_owned();
         let outcome = middleware::run(&child, operation, child_ctx);
@@ -219,7 +240,7 @@ impl Mounted {
         method: &'static str,
     ) -> Result<O::Output, RequestError> {
         let child = self.child.handle();
-        let child_ctx = ctx.for_server(&child, Incoming::method(method))?;
+        let child_ctx = self.context(ctx, &child, Incoming::method(method))?;
         middleware::run(&child, operation, child_ctx).await
     }
 }
@@ -230,8 +251,8 @@ impl Mounted {
     /// caller see, else its providers', with no middleware at any depth.
     async fn serving(&self, uri: &str, ctx: &Context) -> Result<Option<Listed>, RequestError> {
         let child = self.child.handle();
-        let child_ctx = ctx.for_server(&child, Incoming::method("resources/read"))?;
-        Ok(crate::resources::serve::served(&child_ctx, &Access::of(ctx), uri).await)
+        let child_ctx = self.context(ctx, &child, Incoming::method("resources/read"))?;
+        Ok(crate::resources::serve::served(&child_ctx, &Access::of(&child_ctx), uri).await)
     }
 }
 
@@ -252,7 +273,7 @@ impl Provider for Mounted {
     /// lookup because the call may never reach the child.
     async fn get_tool(&self, name: &str, ctx: &Context) -> Result<Option<Tool>, RequestError> {
         let child = self.child.handle();
-        let child_ctx = ctx.for_server(&child, Incoming::method("tools/call"))?;
+        let child_ctx = self.context(ctx, &child, Incoming::method("tools/call"))?;
         // A parent transform can replace a handler without ever calling
         // the child. Its lookup must enforce the child's middleware now.
         let check_layers = crate::transforms::checks::collecting();
@@ -262,7 +283,7 @@ impl Provider for Mounted {
             let tool = child.served_tool(name, &child_ctx).await?;
             return Ok(tool.map(|tool| tool.definition().clone()));
         }
-        Ok(crate::tools::serve::served(&child_ctx, &Access::of(ctx), name).await)
+        Ok(crate::tools::serve::served(&child_ctx, &Access::of(&child_ctx), name).await)
     }
 
     async fn call_tool(
@@ -286,8 +307,8 @@ impl Provider for Mounted {
     /// the server the client called runs it.
     async fn tool_task_config(&self, name: &str, ctx: &Context) -> Option<TaskConfig> {
         let child = self.child.handle();
-        let child_ctx = ctx
-            .for_server(&child, Incoming::method("tools/call"))
+        let child_ctx = self
+            .context(ctx, &child, Incoming::method("tools/call"))
             .ok()?;
         child
             .find_tool(name, &child_ctx)
@@ -365,8 +386,8 @@ impl Provider for Mounted {
     /// else its providers', with no middleware at any depth, as for a tool.
     async fn get_prompt(&self, name: &str, ctx: &Context) -> Result<Option<Prompt>, RequestError> {
         let child = self.child.handle();
-        let child_ctx = ctx.for_server(&child, Incoming::method("prompts/get"))?;
-        Ok(crate::prompts::serve::served(&child_ctx, &Access::of(ctx), name).await)
+        let child_ctx = self.context(ctx, &child, Incoming::method("prompts/get"))?;
+        Ok(crate::prompts::serve::served(&child_ctx, &Access::of(&child_ctx), name).await)
     }
 
     /// Renders through the child's middleware.  The server asks only after

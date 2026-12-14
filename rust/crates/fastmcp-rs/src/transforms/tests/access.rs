@@ -69,3 +69,28 @@ async fn removing_a_restricted_tag_cannot_expose_a_tool(
     assert!(found.is_none());
     assert_eq!(result.is_error, Some(true));
 }
+
+#[rstest]
+#[case::source("read")]
+#[case::inner("show")]
+#[case::namespaced("api_show")]
+#[case::outer("display")]
+#[tokio::test]
+async fn visibility_checks_each_name_of_a_nested_provider_tool(#[case] disabled: &str) {
+    use crate::visibility::Match;
+    let provider = Transformed::new(Reports).with(super::rename("read", "show"));
+    let server = FastMCP::new("s")
+        .add_provider(provider, Some("api"))
+        .add_transform(super::rename("api_show", "display"))
+        .disable(Match::default().names([disabled]));
+    let client = Client::connect(&server).await.unwrap();
+    let listed = client.list_tools().await.unwrap();
+    let found = server
+        .handle()
+        .served_tool("display", &detached(&server))
+        .await
+        .unwrap();
+    client.close().await.unwrap();
+    assert_eq!(listed.len(), 0);
+    assert!(found.is_none());
+}

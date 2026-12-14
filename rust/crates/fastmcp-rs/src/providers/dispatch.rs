@@ -9,7 +9,7 @@ use futures::future::join_all;
 use super::{Answer, DynProvider, Entry};
 use crate::{
     Context, ProtocolError, ServerHandle,
-    auth::Access,
+    auth::{Access, Component},
     context::Incoming,
     middleware::RequestError,
     protocol::{
@@ -143,9 +143,12 @@ pub(crate) async fn call_tool(
         .on(&params.name, params.arguments.as_ref())
         .answering(params.input_responses.clone(), params.request_state.clone());
     let mut delegated = ctx.for_call(request);
+    delegated.dispatch = ctx.dispatch.clone();
     delegated.task_leg = ctx.task_leg;
     let ctx = delegated;
-    let unknown = || ProtocolError::invalid_params(format!("unknown tool: {}", params.name));
+    let unknown = || {
+        ProtocolError::invalid_params(format!("unknown tool: {}", ctx.dispatch.name(&params.name)))
+    };
     let caller = crate::auth::current_caller();
     for entry in server.providers().list() {
         let Some(tool) = looked_up(entry, &params.name, &ctx).await else {
@@ -155,7 +158,9 @@ pub(crate) async fn call_tool(
         // that the server's `AuthMiddleware` denies answers as an unknown
         // tool does, as the server's own hidden tool does.
         let allowed = |access| crate::tools::serve::layers_allow(server, access, &tool);
-        if !caller.as_ref().is_none_or(allowed) {
+        if !server.permits_dispatch(&ctx.dispatch, Component::Tool(&tool))
+            || !caller.as_ref().is_none_or(allowed)
+        {
             return Err(unknown().into());
         }
         // A provider can replace a removed local tool, or take over
@@ -279,7 +284,12 @@ fn skipped(entry: &Entry, key: &str, error: Option<&RequestError>) {
 pub(super) async fn looked_up(entry: &Entry, name: &str, ctx: &Context) -> Option<Tool> {
     let found = entry.provider.get_tool(name, ctx).await;
     skipped(entry, name, found.as_ref().err());
-    found.ok().flatten()
+    // A provider may take over a name after a version is removed from the
+    // registry. It must serve the task's original version to take over a leg.
+    found
+        .ok()
+        .flatten()
+        .filter(|tool| ctx.matches_task_version(tool))
 }
 
 /// Reads a URI that the server's own resources do not serve from the first
@@ -294,6 +304,12 @@ pub(crate) async fn read_resource(
         let Some(listed) = resource_of(entry, &params.uri, &ctx).await else {
             continue;
         };
+        if !ctx
+            .server()
+            .permits_dispatch(&ctx.dispatch, listed.component())
+        {
+            return Err(crate::resources::registry::unknown(ctx.dispatch.name(&params.uri)).into());
+        }
         ctx.provider_template = listed.template().map(|t| t.uri_template);
         if let Some(template) = &ctx.provider_template {
             crate::telemetry::provided_template(template);
@@ -312,8 +328,14 @@ pub(crate) async fn render_prompt(
     unserved: ProtocolError,
 ) -> Result<GetPromptResponse, RequestError> {
     for entry in ctx.server().providers().list() {
-        if prompt_of(entry, &params.name, &ctx).await.is_none() {
+        let Some(prompt) = prompt_of(entry, &params.name, &ctx).await else {
             continue;
+        };
+        if !ctx
+            .server()
+            .permits_dispatch(&ctx.dispatch, Component::Prompt(&prompt))
+        {
+            return Err(crate::prompts::registry::unknown(ctx.dispatch.name(&params.name)).into());
         }
         let render = entry.provider.render_prompt(params, ctx).await?;
         return render.ok_or_else(|| unserved.into());

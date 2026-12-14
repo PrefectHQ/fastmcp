@@ -64,8 +64,8 @@ impl InjectedTool {
     /// What the tool's own checks, its guard, and the server's
     /// `AuthMiddleware` say about the caller of `ctx`, in that order: the
     /// first that does not allow the caller decides.
-    fn access(&self, ctx: &Context) -> Access {
-        let checked = crate::auth::injected_access(ctx, &self.tool);
+    fn access(&self, ctx: &Context, rules: &crate::visibility::Rules) -> Access {
+        let checked = crate::auth::injected_access(ctx, &self.tool, rules);
         if matches!(checked, Access::Hidden) {
             return checked;
         }
@@ -149,7 +149,10 @@ impl ToolInjectionMiddleware {
     /// whether or not it may call it.
     pub(crate) fn serving(&self, ctx: &Context, name: &str) -> Option<Tool> {
         let injected = self.find(name)?;
-        let seen = !matches!(injected.access(ctx), Access::Hidden);
+        let seen = !matches!(
+            injected.access(ctx, &ctx.server().visibility()),
+            Access::Hidden
+        );
         seen.then(|| injected.tool.clone())
     }
 
@@ -168,8 +171,9 @@ impl Middleware for ToolInjectionMiddleware {
     ) -> Result<Vec<protocol::Tool>, RequestError> {
         let mut listed = next.run((), ctx.clone()).await?;
         let mut added = Vec::new();
+        let rules = ctx.listing_visibility();
         for injected in &self.tools {
-            let allowed = match injected.access(&ctx) {
+            let allowed = match injected.access(&ctx, &rules) {
                 Access::Hidden => continue,
                 Access::Allowed => true,
                 Access::Refused(_) => false,
@@ -193,7 +197,7 @@ impl Middleware for ToolInjectionMiddleware {
         let Some(injected) = self.find(&params.name) else {
             return next.run(params, ctx).await;
         };
-        match injected.access(&ctx) {
+        match injected.access(&ctx, &ctx.server().visibility()) {
             Access::Hidden => return next.run(params, ctx).await,
             Access::Refused(error) => return Err(error),
             Access::Allowed => {}

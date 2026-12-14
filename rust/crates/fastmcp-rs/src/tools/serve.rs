@@ -63,7 +63,7 @@ impl Operation for ListTools {
 /// its transforms: its own, then its providers'.
 pub(crate) async fn listed(ctx: &Context) -> Vec<protocol::Tool> {
     // Checks run user code, so they run on a copy, outside the lock.
-    let access = Access::of(ctx);
+    let access = Access::listing(ctx);
     let registry = ctx.server().selected_tools(Some(&access));
     let visible = registry.iter().filter(|tool| tool.visible_to(&access));
     let tools = visible.map(|tool| tool.definition().clone()).collect();
@@ -111,6 +111,14 @@ fn injected(ctx: &Context, name: &str) -> Option<Tool> {
     ctx.get::<InjectedCall>()
         .map(|call| call.0)
         .filter(|tool| tool.name() == name)
+}
+
+impl Context {
+    pub(crate) fn matches_task_version(&self, tool: &protocol::Tool) -> bool {
+        self.task_version
+            .as_ref()
+            .is_none_or(|pin| pin.0.as_deref() == Component::Tool(tool).version())
+    }
 }
 
 impl ServerHandle {
@@ -161,10 +169,10 @@ impl ServerHandle {
         if injected(&ctx, &params.name).is_some() || !transforms::transformed(self) {
             return call_below(self, params, ctx, None, resolved).await;
         }
-        let access = crate::auth::current_caller();
+        let access = Access::current(&ctx);
         let served =
             transforms::tool(self, &ctx, &params.name, access.as_ref(), true, resolved).await?;
-        let Some(tool) = served else {
+        let Some(tool) = served.filter(|tool| ctx.matches_task_version(tool.definition())) else {
             return Err(super::registry::unknown(&params.name).into());
         };
         // A transform may replace the whole handler without forwarding.
@@ -222,23 +230,24 @@ impl ServerHandle {
     /// The tasks extension reads it before it makes a task, so that a
     /// hidden tool answers a task call as an unknown one does.
     pub async fn find_tool(&self, name: &str, ctx: &Context) -> Option<FoundTool> {
-        if let Some(tool) = injected(ctx, name) {
-            return tool.runnable_by(self, &Access::of(ctx)).then(|| FoundTool {
+        let found = if let Some(tool) = injected(ctx, name) {
+            tool.runnable_by(self, &Access::of(ctx)).then(|| FoundTool {
                 definition: tool.definition().clone(),
                 task: tool.task_config(),
-            });
-        }
-        if !transforms::transformed(self) {
-            return self.find_below(name, ctx).await;
-        }
-        let access = Access::of(ctx);
-        let served = transforms::tool(self, ctx, name, Some(&access), true, None)
-            .await
-            .ok()??;
-        Some(FoundTool {
-            definition: served.definition().clone(),
-            task: served.task_config(self, ctx).await?,
-        })
+            })
+        } else if transforms::transformed(self) {
+            let access = Access::of(ctx);
+            let served = transforms::tool(self, ctx, name, Some(&access), true, None)
+                .await
+                .ok()??;
+            Some(FoundTool {
+                definition: served.definition().clone(),
+                task: served.task_config(self, ctx).await?,
+            })
+        } else {
+            self.find_below(name, ctx).await
+        };
+        found.filter(|tool| ctx.matches_task_version(&tool.definition))
     }
 
     /// Resolves the tool before server transforms, including the task
@@ -298,7 +307,7 @@ pub(crate) async fn call_below(
 ) -> Result<CallToolResponse, RequestError> {
     let injected = injected(&ctx, &params.name);
     let from_registry = injected.is_none();
-    let access = crate::auth::current_caller();
+    let access = Access::current(&ctx);
     let tool = injected.or_else(|| server.selected_tool(&params.name, access.as_ref()));
     let runnable = |tool: &Tool| access.as_ref().is_none_or(|a| tool.runnable_by(server, a));
     let Some(tool) = tool else {
@@ -306,8 +315,10 @@ pub(crate) async fn call_below(
     };
     // The task can spend time queued or waiting for input. Check the
     // same copy that runs, even if a mount or middleware changed it.
-    if ctx.task_leg && !tool.task_config().supports_tasks() {
-        return Err(super::registry::unknown(&params.name).into());
+    if !server.permits_dispatch(&ctx.dispatch, Component::Tool(tool.definition()))
+        || (ctx.task_leg && !tool.task_config().supports_tasks())
+    {
+        return Err(super::registry::unknown(ctx.dispatch.name(&params.name)).into());
     }
     if !runnable(&tool) {
         if ctx.task_leg {

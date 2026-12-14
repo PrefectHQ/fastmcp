@@ -45,6 +45,12 @@ pub use self::{
 };
 use crate::{Context, FastMCP, ServerHandle, middleware::RequestError, server::changes::Changed};
 
+/// A registration considered for version selection before the async
+/// transform pipeline runs. Built-in renames project its visible identity.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct VersionCandidate(pub(crate) crate::auth::Listing);
+
 /// A change to the components a server or a provider serves, the port of
 /// Python `FastMCP`'s `Transform`.
 ///
@@ -69,6 +75,8 @@ use crate::{Context, FastMCP, ServerHandle, middleware::RequestError, server::ch
 /// or a panic in a transform fails the request, so a component is never
 /// served past a transform that could not decide about it.
 pub trait Transform: Send + Sync + 'static {
+    #[doc(hidden)]
+    fn project_version(&self, _candidate: &mut VersionCandidate) {}
     /// The tools to list in place of `tools`.
     fn list_tools(
         &self,

@@ -245,3 +245,184 @@ async fn adding_or_removing_a_hidden_version_does_not_announce_a_visible_one() {
     assert_eq!(rx.recv().await.as_deref(), Some("prompts"));
     client.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn visibility_changes_announce_only_lists_the_listener_saw_change() {
+    use crate::visibility::Match;
+    let child = guarded().prompt(prompt("visible"));
+    let mcp = FastMCP::new("parent").mount(&child, Some("lib"));
+    let (client, mut rx) = listening(&mcp).await;
+
+    child.handle().disable(Match::default().names(["secret"]));
+    child.handle().disable(Match::default().names(["visible"]));
+    assert_eq!(rx.recv().await.as_deref(), Some("prompts"));
+
+    child.handle().disable(Match::default().names(["visible"]));
+    mcp.handle().disable(Match::default().names(["lib_open"]));
+    assert_eq!(rx.recv().await.as_deref(), Some("tools"));
+
+    child.handle().enable(Match::default().names(["visible"]));
+    assert_eq!(rx.recv().await.as_deref(), Some("prompts"));
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn changes_to_disabled_components_are_silent() {
+    let mcp =
+        guarded().disable(crate::visibility::Match::default().names(["quiet", "files://open"]));
+    let (client, mut rx) = listening(&mcp).await;
+    mcp.handle().add_tool(tool("quiet")).unwrap();
+    assert!(mcp.handle().remove_tool("quiet"));
+    mcp.handle().notify_prompts_changed();
+    assert_eq!(rx.recv().await.as_deref(), Some("prompts"));
+
+    client.subscribe("files://open").await.unwrap();
+    client.subscribe("files://loud").await.unwrap();
+    mcp.handle().notify_resource_updated("files://open");
+    mcp.handle().notify_resource_updated("files://loud");
+    assert_eq!(rx.recv().await.as_deref(), Some("updated files://loud"));
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn resources_hidden_inside_a_mount_do_not_send_updates() {
+    let child = FastMCP::new("child")
+        .resource(resource("files://quiet"))
+        .resource(resource("files://loud"))
+        .disable(crate::visibility::Match::default().names(["files://quiet"]));
+    let parent = FastMCP::new("parent").mount(&child, Some("lib"));
+    let (client, mut rx) = listening(&parent).await;
+    client.subscribe("files://lib/quiet").await.unwrap();
+    client.subscribe("files://lib/loud").await.unwrap();
+    parent.handle().notify_resource_updated("files://lib/quiet");
+    parent.handle().notify_resource_updated("files://lib/loud");
+    assert_eq!(rx.recv().await.as_deref(), Some("updated files://lib/loud"));
+    client.close().await.unwrap();
+}
+
+#[rstest]
+#[case::hidden(FastMCP::disable, "prompts")]
+#[case::allowed(FastMCP::enable_only, "tools")]
+#[tokio::test]
+async fn visibility_of_a_renamed_registration_decides_add_and_remove_notices(
+    #[case] apply: fn(FastMCP, crate::visibility::Match) -> FastMCP,
+    #[case] expected: &str,
+) {
+    use crate::transforms::{ToolTransform, ToolTransformConfig};
+    let rename = ToolTransform::new([("foo", ToolTransformConfig::new().name("bar"))]).unwrap();
+    let mcp = FastMCP::new("s").add_transform(rename);
+    let selector = crate::visibility::Match::default().names(["bar"]);
+    let mcp = apply(mcp, selector);
+    let (client, mut rx) = listening(&mcp).await;
+    mcp.handle().add_tool(tool("foo")).unwrap();
+    assert!(mcp.handle().remove_tool("foo"));
+    mcp.handle().notify_prompts_changed();
+    mcp.handle().notify_prompts_changed();
+    assert_eq!(rx.recv().await.as_deref(), Some(expected));
+    assert_eq!(rx.recv().await.as_deref(), Some(expected));
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn visibility_of_an_injected_tool_uses_the_rules_for_each_list() {
+    let mcp =
+        FastMCP::new("s").middleware(crate::middleware::ToolInjectionMiddleware::new([tool(
+            "extra",
+        )]));
+    let (client, mut rx) = listening(&mcp).await;
+    mcp.handle()
+        .disable(crate::visibility::Match::default().names(["extra"]));
+    mcp.handle().notify_prompts_changed();
+    assert_eq!(rx.recv().await.as_deref(), Some("tools"));
+    client.close().await.unwrap();
+}
+
+#[rstest]
+#[case::prompt(|h: &ServerHandle| h.add_prompt(prompt("p")).unwrap(), "ns_p", "prompts")]
+#[case::resource(|h: &ServerHandle| h.add_resource(resource("data://r")).unwrap(), "data://ns/r", "resources")]
+#[case::template(|h: &ServerHandle| h.add_resource(resource("data://{id}")).unwrap(), "data://ns/{id}", "resources")]
+#[tokio::test]
+async fn visibility_of_namespaced_additions_is_evaluated_after_transforms(
+    #[case] register: fn(&ServerHandle),
+    #[case] served: &str,
+    #[case] notice: &str,
+) {
+    let mcp = FastMCP::new("s")
+        .add_transform(crate::providers::Namespace::new("ns"))
+        .enable_only(crate::visibility::Match::default().names([served]));
+    let (client, mut rx) = listening(&mcp).await;
+    register(&mcp.handle());
+    mcp.handle().notify_tools_changed();
+    assert_eq!(rx.recv().await.as_deref(), Some(notice));
+    client.close().await.unwrap();
+}
+
+#[rstest]
+#[case::hidden(FastMCP::disable, "prompts")]
+#[case::allowed(FastMCP::enable_only, "tools")]
+#[tokio::test]
+async fn visibility_of_a_mounted_registration_uses_the_parent_transform(
+    #[case] apply: fn(FastMCP, crate::visibility::Match) -> FastMCP,
+    #[case] expected: &str,
+) {
+    let child = FastMCP::new("child");
+    let mcp = FastMCP::new("s")
+        .mount(&child, Some("lib"))
+        .add_transform(crate::providers::Namespace::new("ns"));
+    let mcp = apply(
+        mcp,
+        crate::visibility::Match::default().names(["ns_lib_foo"]),
+    );
+    let (client, mut rx) = listening(&mcp).await;
+    child.handle().add_tool(tool("foo")).unwrap();
+    mcp.handle().notify_prompts_changed();
+    assert_eq!(rx.recv().await.as_deref(), Some(expected));
+    client.close().await.unwrap();
+}
+
+#[rstest]
+#[case::raw(FastMCP::new("s"), "echo")]
+#[case::renamed(FastMCP::new("s").add_transform(crate::providers::Namespace::new("ns")), "ns_echo")]
+#[tokio::test]
+async fn visibility_suppresses_hidden_versions_and_reports_changed_version_lists(
+    #[case] server: FastMCP,
+    #[case] name: &str,
+) {
+    let rule = crate::visibility::Match::default()
+        .names([name])
+        .version(crate::versions::VersionSpec::exact("2"));
+    let server = server.tool(tool("echo").version("3")).disable(rule.clone());
+    let (client, mut rx) = listening(&server).await;
+    let h = server.handle();
+    h.add_tool(tool("echo").version("2")).unwrap();
+    assert!(h.remove_tool_version("echo", "2"));
+    h.add_tool(tool("echo").version("2")).unwrap();
+    h.notify_prompts_changed();
+    assert_eq!(rx.recv().await.as_deref(), Some("prompts"));
+    h.enable(rule);
+    h.notify_prompts_changed();
+    assert_eq!(rx.recv().await.as_deref(), Some("tools"));
+    client.close().await.unwrap();
+}
+
+fn versions_before_two() -> FastMCP {
+    use crate::versions::{VersionFilter, VersionSpec};
+    FastMCP::new("filtered").version_filter(VersionFilter::new(VersionSpec::default().lt("2")))
+}
+
+#[rstest]
+#[case::child_filters(versions_before_two(), FastMCP::new("parent"), "prompts")]
+#[case::parent_filters(FastMCP::new("child"), versions_before_two(), "tools")]
+#[tokio::test]
+async fn version_filters_on_registration_notices_belong_to_the_origin(
+    #[case] child: FastMCP,
+    #[case] parent: FastMCP,
+    #[case] first: &str,
+) {
+    let parent = parent.mount(&child, Some("lib"));
+    let (client, mut rx) = listening(&parent).await;
+    child.handle().add_tool(tool("echo").version("2")).unwrap();
+    parent.handle().notify_prompts_changed();
+    assert_eq!(rx.recv().await.as_deref(), Some(first));
+    client.close().await.unwrap();
+}

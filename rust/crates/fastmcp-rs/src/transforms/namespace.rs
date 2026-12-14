@@ -86,6 +86,12 @@ fn read_in<
 }
 
 impl Transform for Namespace {
+    fn project_version(&self, candidate: &mut super::VersionCandidate) {
+        candidate
+            .0
+            .mounted(Some(self), &std::collections::HashMap::new());
+    }
+
     fn list_tools(
         &self,
         tools: Vec<ServedTool>,

@@ -42,7 +42,7 @@ for what landed.
 | 20a | `OAuthProxy`, `OidcProxyBuilder` | landed a09198a | Token swap, refresh, revocation |
 | 20b | Consent and `Store::put_if_absent` | landed 0b083b3 | Consent page, identity assertion (SEP-990), atomic create-only store op |
 | 21 | Transforms | implemented, conformance and workspace coverage pending | `add_transform`, tool transforms, search, as-tools |
-| 22 | Visibility and versioning | partial | Versioned registrations, lookup and filters. Visibility rules remain. |
+| 22 | Visibility and versioning | implemented for local registrations | Visibility rules, versions and filters |
 | 23 | Proxy | not started | `create_proxy`, feature `proxy` |
 | 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-rs-tasks` |
 | 25 | Sessions | not started | `UserSession`, per-user visibility |
@@ -186,7 +186,7 @@ Python: `S/server/transforms/` (`tool_transform.py`, `prompts_as_tools.py`,
 Departure to decide: Go makes `DereferenceRefsMiddleware` opt-in; schemars
 output carries `$ref` for nested types, so decide whether it is default-on.
 
-### 22. Visibility and versioning (partial)
+### 22. Visibility and versioning
 
 [`fastmcp::versions`](docs/versions.md) provides PEP 440 ordering,
 deterministic selection keys and `VersionSpec` matching and intersection.
@@ -195,19 +195,24 @@ As in Go, disjoint specs exclude all versions, even a literal
 on listing and lookup. Python 4.2.8 lifts string pins from request metadata.
 Rust also accepts range objects as Go does. Tasks pin the original version
 for execution and access checks on polls. VersionFilter applies to a server's
-own registrations. Filtering arbitrary providers and the version selector
-on visibility rules remain to integrate.
+own registrations. Visibility also follows versions through mounts and
+built-in renames. Version selection through arbitrary providers and
+custom renames remains open.
+
+[Visibility](docs/visibility.md) covers server-wide enable, disable and
+enable_only by name, URI, exact key, kind, tag and version. An explicit disable
+on a source follows its aliases even if a transform drops its tags.
+An allowlist applies to the final served name. Search leaves out app-only
+tools while direct calls remain available, as in Python and Go.
+Disabled local components block mounted twins. Rule changes compare
+the lists each subscriber can see. Per-caller rules remain in 25.
 
 Needs 7, 14, 15 (landed).  Python: `S/server/transforms/visibility.py`,
 `S/server/transforms/version_filter.py`, `S/utilities/versions.py`,
 `docs/servers/visibility.mdx`.  Go: `visibility.go`, `visibility_headers.go`,
 `visibility_transforms.go`, `visibility_twins.go`, `version.go`,
-`versioning.go`, `versionspec.go`, `docs/visibility.md`.  Build
-`enable`/`disable` by name, tag, version or key with `only=True`, sending
-list-changed; app-only tools; `version=`, highest version listed,
-`_meta.fastmcp.version`, `VersionFilter`, `remove_tool(name, version)`.  Per-user
-rules ship in 25.  The macro crate's `version` arm is owned by the tasks
-builder; coordinate.  Bug classes from the Go reviews (each needs a test):
+`versioning.go`, `versionspec.go`, `docs/visibility.md`. The regression
+tests cover these cases from the Go reviews.
 - The `Mcp-Param-*` header screen must run before anything that can reveal a
   hidden tool: an escaped method name, trailing data after the JSON body, a
   case-variant `X-MCP-Header`, and a tool that becomes visible after a
@@ -215,8 +220,8 @@ builder; coordinate.  Bug classes from the Go reviews (each needs a test):
   unknown-tool text and status, not a header-mismatch error.
 - Adding or removing a disabled or denied version must not notify
   listeners.
-- A disabled component blocks a mounted twin in Rust as in Go; Python lets
-  the twin answer (decide, document).
+- A disabled local component blocks a mounted twin in Rust. Python and Go
+  allow some mounted twins to answer. See the visibility guide.
 - The check and the call read the same registered copy.
 
 ### 23. Proxy (not started)

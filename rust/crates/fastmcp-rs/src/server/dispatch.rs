@@ -73,6 +73,23 @@ pub(crate) trait Operation: Send + Sized + 'static {
     ) -> impl Future<Output = Result<Self::Output, RequestError>> + Send;
 }
 
+impl super::Frozen {
+    /// A request's context, including the transport marker used by auth
+    /// checks when a subscription compares its caller's lists.
+    pub(crate) fn request_context(
+        &self,
+        context: RequestContext<RoleServer>,
+        incoming: Incoming<'_>,
+    ) -> Result<Context, ProtocolError> {
+        let ctx = Context::new(context, self, incoming);
+        let ctx = ctx.map_err(|error| ProtocolError::internal(error.to_string()))?;
+        if self.over_stdio() {
+            ctx.insert(crate::auth::OverStdio);
+        }
+        Ok(ctx)
+    }
+}
+
 impl Handler {
     /// Answers `operation`: builds its context and span, runs it through
     /// the middleware chain, settles its outcome, pages a list, and names
@@ -90,11 +107,9 @@ impl Handler {
     ) -> Result<O::Output, ErrorData> {
         let cursor = operation.cursor();
         let aborted = self.frozen().abort.clone();
-        let ctx = Context::new(context, self.frozen(), operation.incoming());
-        let ctx = ctx.map_err(|error| ProtocolError::internal(error.to_string()))?;
-        if self.frozen().over_stdio() {
-            ctx.insert(crate::auth::OverStdio);
-        }
+        let ctx = self
+            .frozen()
+            .request_context(context, operation.incoming())?;
         // Lookups and in-process calls that the chain makes read the caller
         // from this scope; see `auth::checks::caller`.
         let caller = crate::auth::Access::of(&ctx);

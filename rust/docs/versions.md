@@ -73,6 +73,11 @@ let server = FastMCP::new("Greetings")
     .version_filter(VersionFilter::new(range).exclude_unversioned());
 ```
 
+A [visibility rule](visibility.md) can narrow a version range to individual
+components. `Match::version` skips unversioned registrations. The server
+applies these rules before choosing a version and assembling each
+component's `_meta.fastmcp.versions`.
+
 ## Match a version
 
 `VersionSpec::default()` accepts every version. Add an inclusive lower bound

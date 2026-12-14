@@ -128,7 +128,12 @@ impl Catalog {
         let mut denied = Vec::new();
         for (path, skill) in &self.skills {
             for resource in resources(path, skill) {
-                if !crate::middleware::may_read(ctx, &resource.uri).await {
+                if !ctx
+                    .server()
+                    .visibility()
+                    .allows(crate::auth::Component::Resource(&resource))
+                    || !crate::middleware::may_read(ctx, &resource.uri).await
+                {
                     denied.push(path.clone());
                     break;
                 }

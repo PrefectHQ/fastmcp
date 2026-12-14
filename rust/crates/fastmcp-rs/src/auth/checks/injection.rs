@@ -17,9 +17,13 @@ use crate::{Context, middleware, tools::Tool};
 /// the tool's own checks deny it, refused with the error of the first
 /// `AuthMiddleware` that denies it, and otherwise allowed.  Over stdio
 /// every check passes.
-pub(crate) fn injected_access(ctx: &Context, tool: &Tool) -> middleware::Access {
+pub(crate) fn injected_access(
+    ctx: &Context,
+    tool: &Tool,
+    rules: &crate::visibility::Rules,
+) -> middleware::Access {
     let access = Access::of(ctx);
-    if !tool.visible_to(&access) {
+    if !rules.allows(super::Component::Tool(tool.definition())) || !tool.visible_to(&access) {
         return middleware::Access::Hidden;
     }
     let layers = ctx.server().read().middleware.auth_layers();

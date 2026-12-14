@@ -232,3 +232,26 @@ fn both_search_transforms_report_their_options() {
     assert!(format!("{regex:?}").contains("discover"));
     assert!(format!("{ranked:?}").contains("discover"));
 }
+
+#[tokio::test]
+async fn app_only_tools_are_callable_but_disabled_tools_stay_out_of_search() {
+    let server = catalog().disable(fastmcp::visibility::Match::default().names(["open_file"]));
+    let client = connect(&server).await;
+    let found = client
+        .call_tool_raw("search_tools", json!({"pattern":"."}))
+        .await
+        .unwrap();
+    let app = client.call_tool_raw("app", json!({})).await.unwrap();
+    let disabled = client
+        .call_tool_raw("call_tool", json!({"name":"open_file"}))
+        .await
+        .unwrap();
+    client.close().await.unwrap();
+
+    assert_eq!(found.structured_content, Some(json!({"result": []})));
+    assert_eq!(text(&app), "app");
+    assert_eq!(
+        text(&disabled),
+        "Error calling tool 'call_tool': Unknown tool: 'open_file'"
+    );
+}

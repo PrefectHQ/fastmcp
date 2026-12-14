@@ -204,3 +204,95 @@ async fn a_detached_task_cannot_use_a_direct_only_tool_through_a_transform() {
         .await;
     assert_eq!(result.unwrap_err().message(), "unknown tool: ship");
 }
+
+#[tokio::test]
+async fn visibility_is_checked_on_the_registered_copy_that_would_run() {
+    let server = FastMCP::new("s")
+        .tool(echo("deploy"))
+        .disable(crate::visibility::Match::default().tags(["private"]));
+    let ctx = detached(&server);
+    let handle = server.handle();
+    let found = handle.served_tool("deploy", &ctx).await.unwrap().unwrap();
+
+    handle.add_tool(echo("deploy").tags(["private"])).unwrap();
+    let outcome = found.call(CallToolRequestParams::new("deploy"), ctx).await;
+    assert_eq!(
+        outcome.unwrap_err().to_string(),
+        "unknown tool: deploy (-32602)"
+    );
+}
+
+fn public_deploy() -> FastMCP {
+    FastMCP::new("s")
+        .tool(echo("deploy").tags(["public"]))
+        .add_transform(Namespace::new("ns"))
+        .enable_only(crate::visibility::Match::default().tags(["public"]))
+}
+
+#[rstest]
+#[case::replacement(|handle: &crate::ServerHandle| handle.add_tool(echo("deploy")).unwrap())]
+#[case::alias_disabled(|handle: &crate::ServerHandle| handle.disable(crate::visibility::Match::default().names(["ns_deploy"])))]
+#[tokio::test]
+async fn visibility_of_a_resolved_alias_is_checked_again_before_dispatch(
+    #[case] change: fn(&crate::ServerHandle),
+) {
+    let server = public_deploy();
+    let ctx = detached(&server);
+    let handle = server.handle();
+    let found = handle
+        .served_tool("ns_deploy", &ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    change(&handle);
+    let result = found
+        .call(CallToolRequestParams::new("ns_deploy"), ctx)
+        .await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "unknown tool: ns_deploy (-32602)"
+    );
+}
+
+#[tokio::test]
+async fn visibility_of_a_replacement_is_checked_when_a_transform_forwards() {
+    use crate::transforms::{ToolTransform, ToolTransformConfig};
+    let forward =
+        ToolTransformConfig::new().function(|ctx: Context, args: JsonObject, forward| async move {
+            ctx.server().add_tool(echo("deploy")).unwrap();
+            forward.call_raw(args).await
+        });
+    let server =
+        public_deploy().add_transform(ToolTransform::new([("ns_deploy", forward)]).unwrap());
+    let ctx = detached(&server);
+    let handle = server.handle();
+    let result = handle
+        .call_tool(CallToolRequestParams::new("ns_deploy"), ctx)
+        .await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "unknown tool: ns_deploy (-32602)"
+    );
+}
+
+#[tokio::test]
+async fn a_resolved_version_cannot_dispatch_another_registration() {
+    let server = FastMCP::new("s")
+        .tool(echo("deploy").version("1"))
+        .add_transform(Namespace::new("ns"));
+    let ctx = detached(&server);
+    let handle = server.handle();
+    let tool = handle
+        .served_tool("ns_deploy", &ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    handle.add_tool(echo("deploy").version("2")).unwrap();
+    let result = tool
+        .call(CallToolRequestParams::new("ns_deploy"), ctx)
+        .await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "unknown tool: ns_deploy (-32602)"
+    );
+}
