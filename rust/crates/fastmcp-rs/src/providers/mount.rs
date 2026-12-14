@@ -10,7 +10,7 @@ use std::{
 use super::{Provider, mount_loop, namespace, renamed};
 use crate::{
     Context, Error, FastMCP, ProtocolError, ServerHandle,
-    auth::{Access, Listing, Touched},
+    auth::Access,
     context::Incoming,
     extension::StartError,
     manifest::mark_mounted,
@@ -22,7 +22,7 @@ use crate::{
     },
     providers::Namespace,
     resources::serve::{ListResourceTemplates, ListResources, Listed, ReadResource},
-    server::{Running, changes::Through},
+    server::Running,
     tools::{
         TaskConfig,
         serve::{CallTool, ListTools},
@@ -103,7 +103,6 @@ impl ServerHandle {
             tool_names: Arc::new(tool_names.clone()),
             running: tokio::sync::Mutex::default(),
         };
-        let through = relay_through(&child_handle, namespace, tool_names.clone());
         let provider = renamed::wrap(Arc::new(mounted), tool_names);
         let provider = namespace::wrap(provider, namespace);
         self.add_entry(&name, provider, Some(child_handle.clone()));
@@ -115,29 +114,9 @@ impl ServerHandle {
             });
         }
         let parent = Arc::downgrade(&self.shared.changes);
-        child_handle.shared.changes.relay(parent, through);
+        child_handle.shared.changes.relay(parent);
         Ok(())
     }
-}
-
-/// What a mount's relay makes of the components a change to `child`
-/// touched: they keep the checks of `child`'s `AuthMiddleware` layers,
-/// which decide on them as `child` lists them, and take the names and URIs
-/// the parent lists them by.  It holds `child` weakly, since `child`'s bus
-/// holds it.
-fn relay_through(
-    child: &ServerHandle,
-    namespace: Option<&str>,
-    tool_names: HashMap<String, String>,
-) -> Through {
-    let child = Arc::downgrade(&child.shared);
-    let namespace = namespace.filter(|ns| !ns.is_empty()).map(Namespace::new);
-    let rename = move |listing: &mut Listing| listing.mounted(namespace.as_ref(), &tool_names);
-    Arc::new(move |touched: &Touched| {
-        let child = child.upgrade().map(|shared| ServerHandle { shared });
-        let layers = child.map(|child| child.read().middleware.auth_checks());
-        touched.through(&layers.unwrap_or_default(), &rename)
-    })
 }
 
 impl FastMCP {

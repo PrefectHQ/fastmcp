@@ -24,6 +24,9 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
 - Mounted skill listings and access checks use the same catalog throughout
   a request, even when a live source changes between pages.
 
+- A list change through multiple mount paths reaches each listener
+  once when the listener can see the changed component on any path.
+
 ### Added
 
 - [Response caching](docs/builtin-middleware.md#cache-responses) stores

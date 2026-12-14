@@ -137,3 +137,31 @@ async fn editing_another_callers_rules_never_changes_this_requests_lookups() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn a_caller_can_see_a_diamond_change_through_one_intermediate_mount() {
+    let leaf = FastMCP::new("leaf");
+    let left = FastMCP::new("left")
+        .mount(&leaf, None)
+        .disable(Match::all());
+    let right = FastMCP::new("right")
+        .mount(&leaf, None)
+        .disable(Match::all());
+    let top = FastMCP::new("top")
+        .mount(&left, Some("left"))
+        .mount(&right, Some("right"));
+    request(&right, "a")
+        .enable_components(Match::default().names(["read"]))
+        .await
+        .unwrap();
+    let a = Listener::new(request(&top, "a"));
+    let b = Listener::new(request(&top, "b"));
+    let mut changes = top.handle().subscribe();
+
+    leaf.handle().add_tool(read()).unwrap();
+    let event = next(&mut changes).await;
+
+    assert_eq!(a.changes(&event).await, Changed::TOOLS);
+    assert_eq!(b.changes(&event).await, Changed::NONE);
+    assert_eq!(changes.try_recv(), None);
+}

@@ -1,5 +1,5 @@
-use super::{CAPACITY, ChangeBus, Changed, Event, Through};
-use crate::{Context, FastMCP, auth::Touched, tools::Tool};
+use super::{CAPACITY, ChangeBus, Changed, Event};
+use crate::{Context, FastMCP, tools::Tool};
 
 #[tokio::test]
 async fn a_receiver_gets_each_change_in_order() {
@@ -49,7 +49,7 @@ async fn adding_a_tool_through_the_handle_is_a_tools_change() {
 #[tokio::test]
 async fn a_change_relayed_in_a_loop_is_sent_once() {
     let bus = std::sync::Arc::new(ChangeBus::default());
-    bus.relay(std::sync::Arc::downgrade(&bus), passed());
+    bus.relay(std::sync::Arc::downgrade(&bus));
     let mut changes = bus.subscribe();
 
     bus.publish(Changed::TOOLS);
@@ -60,30 +60,28 @@ async fn a_change_relayed_in_a_loop_is_sent_once() {
     );
 }
 
-/// A relay that passes no touched components on.
-fn passed() -> Through {
-    std::sync::Arc::new(|_: &Touched| Touched::new([]))
-}
+#[test]
+fn a_busy_parent_announces_a_diamond_change_only_once() {
+    use std::sync::Arc;
 
-#[tokio::test]
-async fn a_change_that_arrives_again_after_another_is_sent_once() {
-    let bus = ChangeBus::default();
-    let mut changes = bus.subscribe();
-    let (first, second) = (
-        Event::new(Changed::TOOLS, None),
-        Event::new(Changed::PROMPTS, None),
-    );
+    let leaf = ChangeBus::default();
+    let left = Arc::new(ChangeBus::default());
+    let right = Arc::new(ChangeBus::default());
+    let root = Arc::new(ChangeBus::default());
+    leaf.relay(Arc::downgrade(&left));
+    leaf.relay(Arc::downgrade(&right));
+    left.relay(Arc::downgrade(&root));
+    right.relay(Arc::downgrade(&root));
+    let change = Event::new(Changed::TOOLS, None);
 
-    bus.send(&first);
-    bus.send(&second);
-    bus.send(&first);
+    leaf.visit_parents(&mut |parent| {
+        parent.broadcast(&change);
+        for _ in 0..CAPACITY {
+            root.publish(Changed::PROMPTS);
+        }
+    });
 
-    assert_eq!(
-        (
-            changes.recv().await,
-            changes.recv().await,
-            changes.try_recv()
-        ),
-        (Some(Changed::TOOLS), Some(Changed::PROMPTS), None)
-    );
+    // Three parent visits, each interleaved with an entire buffer of
+    // unrelated changes, plus one tool change on the root itself.
+    assert_eq!(root.revision().1, 3 * CAPACITY as u64 + 1);
 }

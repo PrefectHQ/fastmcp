@@ -18,7 +18,8 @@ use crate::{
     protocol as p,
     providers::Namespace,
     resources::serve::Listed,
-    server::changes::{ChangeBus, Changed},
+    server::{Changed, handle::Shared},
+    visibility::Change,
 };
 use tokio::time::timeout;
 
@@ -30,7 +31,7 @@ pub(super) struct Changes {
 
 #[derive(Debug)]
 struct Mount {
-    bus: Weak<ChangeBus>,
+    server: Weak<Shared>,
     namespace: Option<Namespace>,
 }
 
@@ -52,7 +53,7 @@ impl Changes {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         mounts.push(Mount {
-            bus: Arc::downgrade(&server.shared.changes),
+            server: Arc::downgrade(&server.shared),
             namespace: namespace
                 .filter(|name| !name.is_empty())
                 .map(Namespace::new),
@@ -139,7 +140,7 @@ async fn deliver(
 
 impl Mount {
     fn publish(&self, changed: Changed, items: &[Listing]) -> bool {
-        let Some(bus) = self.bus.upgrade() else {
+        let Some(shared) = self.server.upgrade() else {
             return false;
         };
         if !items.is_empty() {
@@ -147,7 +148,12 @@ impl Mount {
                 item.mounted(self.namespace.as_ref(), &HashMap::new());
                 Some(Guarded::new(item, crate::auth::AuthChecks::default()))
             });
-            bus.publish_touched(changed, Touched::new(affected));
+            // A proxy is a provider on this server. Compare its affected
+            // definitions before applying the server's transforms and mounts.
+            let server = ServerHandle { shared };
+            let change =
+                Change::registration(&server, &server.read().visibility, Touched::new(affected));
+            server.shared.changes.visibility_changed(changed, change);
         }
         true
     }
@@ -247,7 +253,7 @@ mod tests {
     fn no_changed_entries_means_no_front_notification() {
         let front = FastMCP::new("front").handle();
         let mount = Mount {
-            bus: std::sync::Arc::downgrade(&front.shared.changes),
+            server: std::sync::Arc::downgrade(&front.shared),
             namespace: None,
         };
         let mut events = front.subscribe();
@@ -258,7 +264,7 @@ mod tests {
     #[test]
     fn a_dropped_mount_is_removed() {
         let mount = Mount {
-            bus: Weak::new(),
+            server: Weak::new(),
             namespace: None,
         };
         assert!(!mount.publish(Changed::TOOLS, &[]));
