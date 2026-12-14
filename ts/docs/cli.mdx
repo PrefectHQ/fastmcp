@@ -76,11 +76,12 @@ For build tooling that consumes the same manifest from TypeScript and Python ser
 fastmcp inspect --file server.ts --format fastmcp
 ```
 
-`fastmcp list` covers the same ground for a server already running, connecting over a URL or a `--command`. Use `inspect --file` when you have the source and want it spun up for you; use `list` when the server is already up and you are talking to it over the wire. When you pass `--command`, give the binary and its arguments separately rather than one string — `--command npx --args tsx,server.ts`, not a single `"npx tsx server.ts"` — so the binary resolves correctly.
+`fastmcp list` covers the same ground for a server already running, connecting over a URL or a `--command`. Use `inspect --file` when you have the source and want it spun up for you; use `list` when the server is already up and you are talking to it over the wire. `--command` takes the whole stdio command as one quoted string, binary first: the CLI splits it on whitespace and launches the server with the rest as its arguments, so an individual argument cannot contain spaces.
 
 ```bash
 fastmcp list --url http://localhost:3000
 fastmcp list --url http://localhost:3000 --resources --prompts --json
+fastmcp list --command "npx tsx server.ts"
 ```
 
 ## Call tools and read resources
@@ -137,7 +138,7 @@ fastmcp install goose server.ts
 fastmcp install mcp-json server.ts      # project-local mcp.json
 ```
 
-Pass `--args` (comma-separated) and `--env` (comma-separated `KEY=VALUE`) to configure the entry that gets written. When a target already has an entry for the server, the CLI confirms before overwriting it.
+Pass `--args` (space-separated, quoted as one value) and `--env` (comma-separated `KEY=VALUE`) to configure the entry that gets written. When a target already has an entry for the server, the CLI confirms before overwriting it.
 
 `install` registers a source file on this machine. To distribute a server, [ship it as a package](/servers/running#ship-as-a-package) that hosts launch with `npx`.
 
