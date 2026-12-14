@@ -197,8 +197,6 @@ Wire parity:
   and `skills/README.md` wording are stale follow-ups.  Publishing is deferred.
 
 Known flakes (make each deterministic or isolate it):
-- `client.TestWithTimeoutBoundsEachRoundOnEveryTransport` has a 1 s
-  connect limit that can expire under shuffle and race.
 - golangci-lint's lock is shared across sibling worktrees: parallel `make check`
   can fail with "parallel golangci-lint is running"; rerun.
 

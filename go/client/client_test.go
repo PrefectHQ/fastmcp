@@ -10,12 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
 	"github.com/prefectlabs/fastmcp-go/client"
+	"github.com/prefectlabs/fastmcp-go/fastmcptest"
 	"github.com/prefectlabs/fastmcp-go/skills"
 )
 
@@ -201,14 +203,19 @@ func confirmTool(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResu
 
 func TestElicitationHandlerAnswersInputRequests(t *testing.T) {
 	t.Parallel()
-	s := fastmcp.New("confirm")
-	addTool(s, "delete", confirmTool)
-	c := connect(t, s, client.WithElicitationHandler(acceptYes))
+	for _, tr := range fastmcptest.Transports() {
+		t.Run(tr.Name, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("confirm")
+			addTool(s, "delete", confirmTool)
+			c := tr.Connect(t, s, client.WithTimeout(time.Minute), client.WithElicitationHandler(acceptYes))
 
-	got, err := client.CallToolAs[string](t.Context(), c, "delete", nil)
+			got, err := client.CallToolAs[string](t.Context(), c, "delete", nil)
 
-	if err != nil || got != "accept true" {
-		t.Fatalf("got %q, %v", got, err)
+			if err != nil || got != "accept true" {
+				t.Fatalf("got %q, %v", got, err)
+			}
+		})
 	}
 }
 
