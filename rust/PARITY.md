@@ -264,6 +264,11 @@ An injected tool shadows a registered tool of the same name for the
 current request. A worker cannot restore the injection. The server
 rejects an attempt to dispatch the injected tool as a task.
 
+Task lookup and execution apply the server's middleware to both local
+and mounted tools. A worker treats a denied or direct-only tool as
+unknown. A detached handler uses the server's request-state lifetime
+unless its sink supplies a deadline.
+
 On shutdown a private `memory://` worker clears its queue, task records,
 and reservations. Named dockets keep their state across restarts.
 Docket 0.7.1 retains the in-memory store for each URL for the life of
