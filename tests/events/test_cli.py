@@ -226,3 +226,65 @@ def test_events_command_lives_under_experimental():
     )
     assert command is list_events_command
     assert "events" not in app
+
+
+SOURCES_SERVER = """
+from pydantic import BaseModel
+
+from fastmcp import FastMCP
+from fastmcp_events import EventFeed, EventsExtension
+
+mcp = FastMCP("fed")
+events = EventsExtension(sources=False)
+mcp.add_extension(events)
+
+
+@events.event("tick")
+class Tick(BaseModel):
+    n: int
+
+
+@events.source
+async def ticks(feed: EventFeed) -> None:
+    import pathlib
+
+    await events.emit(Tick(n=1), event_id="1")
+    pathlib.Path(__file__).with_name("ran").write_text("yes")
+    await feed.save_position("1")
+"""
+
+
+async def test_sources_command_lists_a_servers_sources(tmp_path, capsys):
+    from fastmcp_events.cli import sources_command
+
+    server_file = tmp_path / "server.py"
+    server_file.write_text(SOURCES_SERVER)
+    with pytest.raises(SystemExit) as exit_info:
+        await sources_command(str(server_file), list_only=True)
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.split() == ["ticks"]
+
+
+async def test_sources_command_exits_1_when_there_are_none(tmp_path, capsys):
+    from fastmcp_events.cli import sources_command
+
+    server_file = tmp_path / "server.py"
+    server_file.write_text("from fastmcp import FastMCP\nmcp = FastMCP('plain')\n")
+    with pytest.raises(SystemExit) as exit_info:
+        await sources_command(str(server_file), list_only=True)
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out == ""
+
+
+async def test_sources_command_runs_the_sources_without_serving(tmp_path):
+    from fastmcp_events.cli import sources_command
+
+    server_file = tmp_path / "server.py"
+    server_file.write_text(SOURCES_SERVER)
+    with anyio.move_on_after(5):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(sources_command, str(server_file))
+            while not (tmp_path / "ran").exists():
+                await anyio.sleep(0.01)
+            tg.cancel_scope.cancel()
+    assert (tmp_path / "ran").read_text() == "yes"
