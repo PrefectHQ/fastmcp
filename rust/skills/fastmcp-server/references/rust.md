@@ -629,6 +629,11 @@ the OAuth proxy. For GitHub, Google, Discord, Hugging Face, Clerk or
 WorkOS, start with `fastmcp_auth_providers::OAuthProfile` and call
 `.proxy(client_id, Some(secret), base_url)?` before setting the store.
 
+For Microsoft Entra ID or Azure AD B2C, use
+`fastmcp_auth_providers::AzureProvider`. Pass short API scopes. A multi-tenant
+authority requires `allowed_tenants` or an exact `token_issuer`. See
+`docs/remote-providers.md` for verification and delegated API calls.
+
 A server that issues its own tokens uses the `fastmcp-rs-oauth` package,
 whose library is `fastmcp_oauth`: `AuthorizationServer::builder(provider,
 base_url)` serves the OAuth 2.1 endpoints (metadata, `/authorize`,

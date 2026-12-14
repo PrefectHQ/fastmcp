@@ -29,6 +29,10 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   documents as tools, resources and templates with the `fastmcp-rs-openapi`
   companion crate.
 
+- [Microsoft Entra ID and Azure AD B2C](docs/remote-providers.md#microsoft-entra-id-and-azure-ad-b2c)
+  support proxy and direct verification. Entra applications can request
+  delegated API access with `AzureProvider::on_behalf_of`.
+
 - [Sessions](docs/sessions.md) persist JSON state for an authenticated user
   or a named session. Add `SessionProvider` to expose creation and deletion.
   Callers can have their own visibility rules, and servers can limit state
