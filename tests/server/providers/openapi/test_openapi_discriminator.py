@@ -465,3 +465,29 @@ class TestImplicitDiscriminatorMapping:
         schema = await tool_schema(implicit_mapping_spec(body_ref="Cat"))
 
         assert set(schema["properties"]) == {"petType", "meowVolume"}
+
+    async def test_subschema_ref_keeps_its_own_discriminator(self):
+        """A ref into a component keeps the subschema's discriminator."""
+        spec = implicit_mapping_spec(body_ref="Pet/properties/payload")
+        schemas = spec["components"]["schemas"]
+        schemas["Pet"]["properties"]["payload"] = {
+            "type": "object",
+            "properties": {"kind": {"type": "string"}},
+            "required": ["kind"],
+            "discriminator": {
+                "propertyName": "kind",
+                "mapping": {"box": "#/components/schemas/Box"},
+            },
+        }
+        schemas["Box"] = {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string"},
+                "width": {"type": "integer"},
+            },
+        }
+
+        schema = await tool_schema(spec)
+
+        assert set(schema["properties"]) == {"kind", "width"}
+        assert "'box' uses width" in schema["properties"]["kind"]["description"]

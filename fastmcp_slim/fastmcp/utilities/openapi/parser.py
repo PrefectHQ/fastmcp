@@ -241,9 +241,13 @@ class OpenAPIParser(
 
             # A top-level $ref is inlined, so the component's name is gone by
             # the time its discriminator is flattened; carry over the mapping
-            # parse() spelled out for it.
-            if isinstance(schema_obj, self.reference_cls) and isinstance(
-                schema_obj.ref, str
+            # parse() spelled out for it. Only a ref to the whole component
+            # qualifies; one into it (`.../Pet/properties/x`) is a subschema.
+            if (
+                isinstance(schema_obj, self.reference_cls)
+                and isinstance(schema_obj.ref, str)
+                and schema_obj.ref.startswith("#/components/schemas/")
+                and schema_obj.ref.count("/") == 3
             ):
                 name = _ref_component_name(schema_obj.ref)
                 completed = self._completed_discriminators.get(name or "")
