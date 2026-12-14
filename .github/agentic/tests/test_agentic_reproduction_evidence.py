@@ -49,25 +49,27 @@ def test_exact_regression_patch_materializes_on_recorded_base(repository):
     assert proof["paths"] == ["tests/first.txt"]
 
 
-def test_truncated_patch_is_not_accepted_as_reusable_evidence(repository):
+def test_truncated_patch_is_rejected_without_failing_the_run(repository):
     directory, base, patch = repository
-    with pytest.raises(RuntimeError, match="corrupt patch"):
-        materialize_regression(
-            directory,
-            {
-                "base_sha": base,
-                "regression_patch": patch.rstrip("\n"),
-            },
-        )
+    proof = materialize_regression(
+        directory,
+        {
+            "base_sha": base,
+            "regression_patch": patch.rstrip("\n"),
+        },
+    )
+    assert proof["status"] == "rejected"
+    assert "corrupt patch" in proof["reason"]
 
 
 def test_reproduction_cannot_modify_library_code(repository):
     directory, base, patch = repository
-    with pytest.raises(ValueError, match="tests only"):
-        materialize_regression(
-            directory,
-            {
-                "base_sha": base,
-                "regression_patch": patch.replace("tests/", "fastmcp_slim/"),
-            },
-        )
+    proof = materialize_regression(
+        directory,
+        {
+            "base_sha": base,
+            "regression_patch": patch.replace("tests/", "fastmcp_slim/"),
+        },
+    )
+    assert proof["status"] == "rejected"
+    assert "tests only" in proof["reason"]

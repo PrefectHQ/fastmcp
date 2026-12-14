@@ -291,6 +291,24 @@ def test_sampling_content_to_google_genai_part_tool_result_empty():
     assert part.function_response.response == {"result": ""}
 
 
+@pytest.mark.parametrize(
+    ("is_error", "key"), [(None, "result"), (False, "result"), (True, "error")]
+)
+def test_sampling_content_to_google_genai_part_tool_result_error_status(is_error, key):
+    """Gemini reads the "error" key as a failed call, so is_error must reach it."""
+    content = ToolResultContent(
+        type="tool_result",
+        tool_use_id="call_1",
+        is_error=is_error,
+        content=[TextContent(type="text", text="not found")],
+    )
+
+    part = _sampling_content_to_google_genai_part(content, {"call_1": "lookup"})
+
+    assert part.function_response is not None
+    assert part.function_response.response == {key: "not found"}
+
+
 def test_sampling_content_to_google_genai_part_tool_result_uses_paired_name():
     """Tool-use IDs are opaque and must resolve through their paired call."""
     content = ToolResultContent(

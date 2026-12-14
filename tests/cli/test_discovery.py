@@ -432,14 +432,22 @@ class TestScanClaudeCode:
 
 
 class TestScanCursorWorkspace:
-    def test_finds_config_in_cwd(self, tmp_path: Path):
+    def test_finds_config_in_cwd(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(
+            "fastmcp.cli.discovery.Path.home", lambda: tmp_path / "home"
+        )
         cursor_path = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_path, _STDIO_CONFIG)
         servers = _scan_cursor_workspace(tmp_path)
         assert len(servers) == 2
         assert all(s.source == "cursor" for s in servers)
 
-    def test_finds_config_in_parent(self, tmp_path: Path):
+    def test_finds_config_in_parent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(
+            "fastmcp.cli.discovery.Path.home", lambda: tmp_path / "home"
+        )
         cursor_path = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_path, _STDIO_CONFIG)
         child = tmp_path / "src" / "deep"
@@ -688,8 +696,9 @@ class TestScanGoose:
 # ---------------------------------------------------------------------------
 
 
-def _suppress_user_scanners(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Suppress all scanners that read real user config files."""
+def _suppress_user_scanners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Suppress user scanners and confine the Cursor home read to the test tree."""
+    monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
     monkeypatch.setattr("fastmcp.cli.discovery._scan_claude_desktop", lambda: [])
     monkeypatch.setattr("fastmcp.cli.discovery._scan_claude_code", lambda start_dir: [])
     monkeypatch.setattr("fastmcp.cli.discovery._scan_gemini", lambda start_dir: [])
@@ -697,6 +706,46 @@ def _suppress_user_scanners(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestDiscoverServers:
+    def test_skips_non_utf8_cursor_config(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        _write_config(tmp_path / "mcp.json", _STDIO_CONFIG)
+        cursor_config = tmp_path / ".cursor" / "mcp.json"
+        cursor_config.parent.mkdir()
+        cursor_config.write_text(
+            '{"mcpServers": {"café": {"command": "python"}}}', encoding="cp1252"
+        )
+        _suppress_user_scanners(monkeypatch, tmp_path)
+
+        servers = discover_servers(start_dir=tmp_path)
+
+        assert f"Invalid UTF-8 in {cursor_config}" in caplog.text
+        assert {(server.source, server.name) for server in servers} == {
+            ("project", "weather"),
+            ("project", "github"),
+        }
+
+    def test_non_utf8_global_cursor_config_keeps_workspace_servers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        global_config = tmp_path / ".cursor" / "mcp.json"
+        global_config.parent.mkdir()
+        global_config.write_text(
+            '{"mcpServers": {"café": {"command": "python"}}}', encoding="cp1252"
+        )
+        workspace = tmp_path / "project"
+        _write_config(workspace / ".cursor" / "mcp.json", _REMOTE_CONFIG)
+        _suppress_user_scanners(monkeypatch, tmp_path)
+
+        servers = discover_servers(start_dir=workspace)
+        assert [(s.source, s.name) for s in servers] == [
+            ("cursor", name) for name in _REMOTE_CONFIG["mcpServers"]
+        ]
+        assert resolve_name(servers[0].name, start_dir=workspace) is not None
+
     def test_combines_sources(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         # Set up project mcp.json
         project_config = tmp_path / "mcp.json"
@@ -706,7 +755,7 @@ class TestDiscoverServers:
         cursor_config = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_config, _REMOTE_CONFIG)
 
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
 
         servers = discover_servers(start_dir=tmp_path)
         sources = {s.source for s in servers}
@@ -724,7 +773,7 @@ class TestDiscoverServers:
         cursor_config = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_config, _STDIO_CONFIG)
 
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
 
         servers = discover_servers(start_dir=tmp_path)
         weather_servers = [s for s in servers if s.name == "weather"]
@@ -741,7 +790,7 @@ class TestResolveName:
     @pytest.fixture(autouse=True)
     def _isolate_scanners(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         """Suppress scanners that read real user configs and confine walks to tmp_path."""
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
         monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
 
     def test_unique_match(self, tmp_path: Path):
@@ -806,7 +855,7 @@ class TestResolveServerSpecNameFallback:
     def test_bare_name_resolves(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         config_path = tmp_path / "mcp.json"
         _write_config(config_path, _STDIO_CONFIG)
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
         monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
 
         # Monkeypatch resolve_name in client module to use our tmp_path

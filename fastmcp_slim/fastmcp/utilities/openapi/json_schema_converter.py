@@ -31,17 +31,39 @@ _EXCLUSIVE_BOUNDS = {
     "exclusiveMaximum": "maximum",
 }
 
-# Fields that should be recursively processed
-RECURSIVE_FIELDS = {
+# Fields whose values map arbitrary names/patterns to sub-schemas
+_SUBSCHEMA_MAP_FIELDS = frozenset(
+    {
+        "properties",
+        "patternProperties",
+        "$defs",
+        "$definitions",
+        "dependentSchemas",
+    }
+)
+
+# Fields that should be recursively processed (aligned with _replace_ref_with_defs in schemas.py)
+RECURSIVE_FIELDS: dict[str, type] = {
     "properties": dict,
+    "patternProperties": dict,
     "$defs": dict,
     "$definitions": dict,
+    "dependentSchemas": dict,
     "items": dict,
     "additionalProperties": dict,
+    "contains": dict,
+    "contentSchema": dict,
+    "propertyNames": dict,
+    "unevaluatedItems": dict,
+    "unevaluatedProperties": dict,
+    "if": dict,
+    "then": dict,
+    "else": dict,
+    "not": dict,
     "allOf": list,
     "anyOf": list,
     "oneOf": list,
-    "not": dict,
+    "prefixItems": list,
 }
 
 
@@ -132,46 +154,48 @@ def convert_openapi_schema_to_json_schema(
 
     # Step 5: Recursively process nested schemas
     for field_name, field_type in RECURSIVE_FIELDS.items():
-        if field_name in result:
-            if field_type is dict and isinstance(result[field_name], dict):
-                if field_name in ("properties", "$defs", "$definitions"):
-                    # Handle maps of schemas (properties, $defs, $definitions)
-                    result[field_name] = {
-                        name: convert_openapi_schema_to_json_schema(
-                            sub_schema,
-                            openapi_version,
-                            remove_read_only,
-                            remove_write_only,
-                            convert_one_of_to_any_of,
-                            definitions,
-                        )
-                        if isinstance(sub_schema, dict)
-                        else sub_schema
-                        for name, sub_schema in result[field_name].items()
-                    }
-                else:
-                    result[field_name] = convert_openapi_schema_to_json_schema(
-                        result[field_name],
-                        openapi_version,
-                        remove_read_only,
-                        remove_write_only,
-                        convert_one_of_to_any_of,
-                        definitions,
-                    )
-            elif field_type is list and isinstance(result[field_name], list):
-                result[field_name] = [
-                    convert_openapi_schema_to_json_schema(
-                        item,
-                        openapi_version,
-                        remove_read_only,
-                        remove_write_only,
-                        convert_one_of_to_any_of,
-                        definitions,
-                    )
-                    if isinstance(item, dict)
-                    else item
-                    for item in result[field_name]
-                ]
+        if field_name not in result:
+            continue
+        field_value = result[field_name]
+        if not isinstance(field_value, field_type):
+            continue
+        if field_name in _SUBSCHEMA_MAP_FIELDS and isinstance(field_value, dict):
+            result[field_name] = {
+                name: convert_openapi_schema_to_json_schema(
+                    sub_schema,
+                    openapi_version,
+                    remove_read_only,
+                    remove_write_only,
+                    convert_one_of_to_any_of,
+                    definitions,
+                )
+                if isinstance(sub_schema, dict)
+                else sub_schema
+                for name, sub_schema in field_value.items()
+            }
+        elif isinstance(field_value, dict):
+            result[field_name] = convert_openapi_schema_to_json_schema(
+                field_value,
+                openapi_version,
+                remove_read_only,
+                remove_write_only,
+                convert_one_of_to_any_of,
+                definitions,
+            )
+        elif isinstance(field_value, list):
+            result[field_name] = [
+                convert_openapi_schema_to_json_schema(
+                    item,
+                    openapi_version,
+                    remove_read_only,
+                    remove_write_only,
+                    convert_one_of_to_any_of,
+                    definitions,
+                )
+                if isinstance(item, dict)
+                else item
+                for item in field_value
+            ]
 
     return result
 
@@ -256,6 +280,29 @@ def _has_write_only_properties(schema: dict[str, Any]) -> bool:
     )
 
 
+def _subschema_needs_conversion(
+    sub_schema: dict[str, Any],
+    openapi_version: str | None,
+    remove_read_only: bool,
+    remove_write_only: bool,
+    convert_one_of_to_any_of: bool,
+) -> bool:
+    """Check whether a nested sub-schema requires OpenAPI-to-JSON-Schema conversion."""
+    return (
+        _has_openapi_specific_fields(sub_schema)
+        or (remove_read_only and _has_read_only_properties(sub_schema))
+        or (remove_write_only and _has_write_only_properties(sub_schema))
+        or (convert_one_of_to_any_of and "oneOf" in sub_schema)
+        or _needs_recursive_processing(
+            sub_schema,
+            openapi_version,
+            remove_read_only,
+            remove_write_only,
+            convert_one_of_to_any_of,
+        )
+    )
+
+
 def _needs_recursive_processing(
     schema: dict[str, Any],
     openapi_version: str | None,
@@ -265,69 +312,46 @@ def _needs_recursive_processing(
 ) -> bool:
     """Check if the schema needs recursive processing (smarter than just checking for recursive fields)."""
     for field_name, field_type in RECURSIVE_FIELDS.items():
-        if field_name in schema:
-            if field_type is dict and isinstance(schema[field_name], dict):
-                if field_name in ("properties", "$defs", "$definitions"):
-                    # Check if any schema in the map needs conversion
-                    for sub_schema in schema[field_name].values():
-                        if isinstance(sub_schema, dict):
-                            nested_needs_conversion = (
-                                _has_openapi_specific_fields(sub_schema)
-                                or (remove_read_only and sub_schema.get("readOnly"))
-                                or (remove_write_only and sub_schema.get("writeOnly"))
-                                or (convert_one_of_to_any_of and "oneOf" in sub_schema)
-                                or _needs_recursive_processing(
-                                    sub_schema,
-                                    openapi_version,
-                                    remove_read_only,
-                                    remove_write_only,
-                                    convert_one_of_to_any_of,
-                                )
-                            )
-                            if nested_needs_conversion:
-                                return True
-                else:
-                    # Check if nested schema needs conversion
-                    nested_needs_conversion = (
-                        _has_openapi_specific_fields(schema[field_name])
-                        or (
-                            remove_read_only
-                            and _has_read_only_properties(schema[field_name])
-                        )
-                        or (
-                            remove_write_only
-                            and _has_write_only_properties(schema[field_name])
-                        )
-                        or (convert_one_of_to_any_of and "oneOf" in schema[field_name])
-                        or _needs_recursive_processing(
-                            schema[field_name],
-                            openapi_version,
-                            remove_read_only,
-                            remove_write_only,
-                            convert_one_of_to_any_of,
-                        )
-                    )
-                    if nested_needs_conversion:
-                        return True
-            elif field_type is list and isinstance(schema[field_name], list):
-                # Check if any list item needs conversion
-                for item in schema[field_name]:
-                    if isinstance(item, dict):
-                        nested_needs_conversion = (
-                            _has_openapi_specific_fields(item)
-                            or (remove_read_only and _has_read_only_properties(item))
-                            or (remove_write_only and _has_write_only_properties(item))
-                            or (convert_one_of_to_any_of and "oneOf" in item)
-                            or _needs_recursive_processing(
-                                item,
-                                openapi_version,
-                                remove_read_only,
-                                remove_write_only,
-                                convert_one_of_to_any_of,
-                            )
-                        )
-                        if nested_needs_conversion:
-                            return True
+        if field_name not in schema:
+            continue
+        field_value = schema[field_name]
+        if not isinstance(field_value, field_type):
+            continue
+        if field_name in _SUBSCHEMA_MAP_FIELDS and isinstance(field_value, dict):
+            if any(
+                isinstance(sub_schema, dict)
+                and _subschema_needs_conversion(
+                    sub_schema,
+                    openapi_version,
+                    remove_read_only,
+                    remove_write_only,
+                    convert_one_of_to_any_of,
+                )
+                for sub_schema in field_value.values()
+            ):
+                return True
+        elif isinstance(field_value, dict):
+            if _subschema_needs_conversion(
+                field_value,
+                openapi_version,
+                remove_read_only,
+                remove_write_only,
+                convert_one_of_to_any_of,
+            ):
+                return True
+        elif isinstance(field_value, list):
+            if any(
+                isinstance(item, dict)
+                and _subschema_needs_conversion(
+                    item,
+                    openapi_version,
+                    remove_read_only,
+                    remove_write_only,
+                    convert_one_of_to_any_of,
+                )
+                for item in field_value
+            ):
+                return True
     return False
 
 

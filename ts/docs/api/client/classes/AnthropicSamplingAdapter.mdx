@@ -1,0 +1,55 @@
+---
+title: "AnthropicSamplingAdapter"
+---
+
+Defined in: [client/sampling/anthropic.ts:117](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/sampling/anthropic.ts#L117)
+
+Implemented by all sampling adapters.
+
+## Implements
+
+- [`SamplingAdapter`](/api/client/interfaces/SamplingAdapter)
+
+## Constructors
+
+### Constructor
+
+```ts
+new AnthropicSamplingAdapter(client, options?): AnthropicSamplingAdapter;
+```
+
+Defined in: [client/sampling/anthropic.ts:121](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/sampling/anthropic.ts#L121)
+
+#### Parameters
+
+##### client
+
+`Anthropic`
+
+##### options?
+
+[`SamplingAdapterOptions`](/api/client/interfaces/SamplingAdapterOptions) & \{
+  `defaultModel?`: `string`;
+\}
+
+#### Returns
+
+`AnthropicSamplingAdapter`
+
+## Methods
+
+### asHandler()
+
+```ts
+asHandler(): SamplingHandler;
+```
+
+Defined in: [client/sampling/anthropic.ts:129](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/sampling/anthropic.ts#L129)
+
+#### Returns
+
+[`SamplingHandler`](/api/client/type-aliases/SamplingHandler)
+
+#### Implementation of
+
+[`SamplingAdapter`](/api/client/interfaces/SamplingAdapter).[`asHandler`](/api/client/interfaces/SamplingAdapter#ashandler)

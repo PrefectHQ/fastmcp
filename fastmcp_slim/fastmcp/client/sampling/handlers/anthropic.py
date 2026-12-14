@@ -84,13 +84,21 @@ def _image_content_to_anthropic_block(content: ImageContent) -> ImageBlockParam:
 def _tool_result_content_to_anthropic(
     content: Sequence[Any],
 ) -> str | list[TextBlockParam | ImageBlockParam]:
-    """Preserve text and image blocks inside Anthropic tool results."""
+    """Preserve text and image blocks inside Anthropic tool results.
+
+    Anthropic tool results accept text and image blocks only, so audio is
+    rejected rather than silently dropped.
+    """
     content_blocks: list[TextBlockParam | ImageBlockParam] = []
     for item in content:
         if isinstance(item, TextContent):
             content_blocks.append(TextBlockParam(type="text", text=item.text))
         elif isinstance(item, ImageContent):
             content_blocks.append(_image_content_to_anthropic_block(item))
+        elif isinstance(item, AudioContent):
+            raise ValueError(
+                "AudioContent in tool results is not supported by Anthropic"
+            )
 
     if not content_blocks:
         return ""
@@ -402,7 +410,8 @@ class AnthropicSamplingHandler:
         Returns None for "none" mode, signaling that tools should be omitted
         from the request entirely (Anthropic doesn't have an explicit "none" option).
         """
-        if tool_choice.mode == "auto":
+        # `mode` is optional in the MCP schema; an omitted mode means "auto".
+        if tool_choice.mode in ("auto", None):
             return ToolChoiceAutoParam(type="auto")
         elif tool_choice.mode == "required":
             return ToolChoiceAnyParam(type="any")

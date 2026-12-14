@@ -1,12 +1,12 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
     "python_full_version == '3.14.*'",
     "python_full_version == '3.13.*'",
     "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.12' or (python_full_version == '3.12.*' and sys_platform != 'emscripten')",
+    "(python_full_version < '3.13' and sys_platform != 'emscripten') or (python_full_version < '3.12' and sys_platform == 'emscripten')",
 ]
 
 [options]
@@ -31,6 +31,7 @@ uncalled-for = false
 [manifest]
 members = [
     "fastmcp",
+    "fastmcp-events",
     "fastmcp-remote",
     "fastmcp-slim",
     "fastmcp-tasks",
@@ -161,7 +162,7 @@ resolution-markers = [
     "python_full_version == '3.14.*'",
     "python_full_version == '3.13.*'",
     "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.12' or (python_full_version == '3.12.*' and sys_platform != 'emscripten')",
+    "(python_full_version < '3.13' and sys_platform != 'emscripten') or (python_full_version < '3.12' and sys_platform == 'emscripten')",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c7/94/1009e248bbfbab11397abca7193bea6626806be9a327d399810d523a07cb/beartype-0.22.9.tar.gz", hash = "sha256:8f82b54aa723a2848a56008d18875f91c1db02c32ef6a62319a002e3e25a975f", size = 1608866, upload-time = "2025-12-13T06:50:30.72Z" }
 wheels = [
@@ -803,6 +804,9 @@ azure = [
 code-mode = [
     { name = "fastmcp-slim", extra = ["code-mode"] },
 ]
+events = [
+    { name = "fastmcp-events" },
+]
 gemini = [
     { name = "fastmcp-slim", extra = ["gemini"] },
 ]
@@ -820,7 +824,8 @@ tasks = [
 dev = [
     { name = "dirty-equals" },
     { name = "fastapi" },
-    { name = "fastmcp", extra = ["anthropic", "apps", "azure", "code-mode", "gemini", "jev", "openai", "tasks"] },
+    { name = "fastmcp", extra = ["anthropic", "apps", "azure", "code-mode", "events", "gemini", "jev", "openai", "tasks"] },
+    { name = "fastmcp-events", extra = ["redis"] },
     { name = "fastmcp-remote" },
     { name = "httpx" },
     { name = "hypothesis" },
@@ -845,11 +850,13 @@ dev = [
     { name = "pytest-timeout" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "standardwebhooks" },
     { name = "ty" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "fastmcp-events", marker = "extra == 'events'", editable = "fastmcp_events" },
     { name = "fastmcp-slim", extras = ["anthropic"], marker = "extra == 'anthropic'", editable = "fastmcp_slim" },
     { name = "fastmcp-slim", extras = ["apps"], marker = "extra == 'apps'", editable = "fastmcp_slim" },
     { name = "fastmcp-slim", extras = ["azure"], marker = "extra == 'azure'", editable = "fastmcp_slim" },
@@ -860,13 +867,14 @@ requires-dist = [
     { name = "fastmcp-slim", extras = ["openai"], marker = "extra == 'openai'", editable = "fastmcp_slim" },
     { name = "fastmcp-tasks", marker = "extra == 'tasks'", editable = "fastmcp_tasks" },
 ]
-provides-extras = ["anthropic", "apps", "azure", "code-mode", "gemini", "jev", "openai", "tasks"]
+provides-extras = ["anthropic", "apps", "azure", "code-mode", "events", "gemini", "jev", "openai", "tasks"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "dirty-equals", specifier = ">=0.9.0" },
     { name = "fastapi", specifier = ">=0.115.12" },
-    { name = "fastmcp", extras = ["anthropic", "apps", "azure", "code-mode", "gemini", "jev", "openai", "tasks"], editable = "." },
+    { name = "fastmcp", extras = ["anthropic", "apps", "azure", "code-mode", "events", "gemini", "jev", "openai", "tasks"], editable = "." },
+    { name = "fastmcp-events", extras = ["redis"], editable = "fastmcp_events" },
     { name = "fastmcp-remote", editable = "fastmcp_remote" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "hypothesis", specifier = ">=6.170.15" },
@@ -891,8 +899,30 @@ dev = [
     { name = "pytest-timeout", specifier = ">=2.4.0" },
     { name = "pytest-xdist", specifier = ">=3.6.1" },
     { name = "ruff", specifier = ">=0.12.8" },
+    { name = "standardwebhooks", specifier = ">=1.3.0" },
     { name = "ty", specifier = ">=0.0.104" },
 ]
+
+[[package]]
+name = "fastmcp-events"
+source = { editable = "fastmcp_events" }
+dependencies = [
+    { name = "fastmcp-slim", extra = ["mcp"] },
+]
+
+[package.optional-dependencies]
+redis = [
+    { name = "pydocket" },
+    { name = "redis" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastmcp-slim", extras = ["mcp"], editable = "fastmcp_slim" },
+    { name = "pydocket", marker = "extra == 'redis'", specifier = ">=0.29.1" },
+    { name = "redis", marker = "extra == 'redis'", specifier = "!=8.1.0" },
+]
+provides-extras = ["redis"]
 
 [[package]]
 name = "fastmcp-remote"
@@ -937,6 +967,7 @@ client = [
     { name = "mcp" },
     { name = "opentelemetry-api" },
     { name = "py-key-value-aio", extra = ["filetree", "memory"] },
+    { name = "pyyaml" },
     { name = "starlette" },
 ]
 code-mode = [
@@ -955,6 +986,7 @@ mcp = [
     { name = "httpx2" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
+    { name = "pyyaml" },
     { name = "starlette" },
 ]
 openai = [
@@ -1033,6 +1065,8 @@ requires-dist = [
     { name = "pyperclip", marker = "extra == 'server'", specifier = ">=1.9.0" },
     { name = "python-dotenv", specifier = ">=1.1.0" },
     { name = "python-multipart", marker = "extra == 'server'", specifier = ">=0.0.26" },
+    { name = "pyyaml", marker = "extra == 'client'", specifier = ">=6.0,<7.0" },
+    { name = "pyyaml", marker = "extra == 'mcp'", specifier = ">=6.0,<7.0" },
     { name = "pyyaml", marker = "extra == 'server'", specifier = ">=6.0,<7.0" },
     { name = "rich", specifier = ">=13.9.4" },
     { name = "starlette", marker = "extra == 'client'", specifier = ">=1.0.1" },
@@ -3089,6 +3123,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/28/e3/55dcc2cfbc3ca9c29519eb6884dd1415ecb53b0e934862d3559ddcb7e20b/stack_data-0.6.3.tar.gz", hash = "sha256:836a778de4fec4dcd1dcd89ed8abff8a221f58308462e1c4aa2a3cf30148f0b9", size = 44707, upload-time = "2023-09-30T13:58:05.479Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f1/7b/ce1eafaf1a76852e2ec9b22edecf1daa58175c090266e9f6c64afcd81d91/stack_data-0.6.3-py3-none-any.whl", hash = "sha256:d5558e0c25a4cb0853cddad3d77da9891a08cb85dd9f9f91b9f8cd66e511e695", size = 24521, upload-time = "2023-09-30T13:58:03.53Z" },
+]
+
+[[package]]
+name = "standardwebhooks"
+version = "1.3.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/6d/41/c53141ee70970c3e553e90b4aaa65cdcbdd72fabbab91ff3b0a63f902526/standardwebhooks-1.3.0.tar.gz", hash = "sha256:ee071d454f1d349802678d4990fdebd6c2d629be11be294f561343b6db200608", size = 4987, upload-time = "2026-11-17T21:27:13.524Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bf/e4/4e66444745a07b6cfeb0c3b058fe1d042b5928c8b8c0f3047d3610895aed/standardwebhooks-1.3.0-py3-none-any.whl", hash = "sha256:5bec388e29d3e8c6211af66affa1430ac801cb02f3b132484ef4b8f89d32a5ad", size = 5556, upload-time = "2026-11-17T21:27:12.306Z" },
 ]
 
 [[package]]

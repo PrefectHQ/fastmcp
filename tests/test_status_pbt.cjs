@@ -148,7 +148,7 @@ for (const hash of ["#pbt-coverage/%", "#pbt-coverage/fastmcp.nope"]) {
   test(`an unusable link (${hash}) still draws the map`, async () => {
     const h = harness({ hash, report: report(1) });
     await flush();
-    assert.match(text(h.elements.get("pbt-freshness")), /^Measured/);
+    assert.match(text(h.elements.get("pbt-freshness")), /^measured/);
     assert.ok(h.elements.get("pbt-map").children.length > 0);
     assert.equal(selectedName(h), undefined);
   });

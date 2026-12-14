@@ -139,6 +139,8 @@ A reused session keeps the settings it connected with, so backend tool results a
 
 Proxies forward eligible incoming HTTP headers, including `Authorization` and custom headers, to HTTP and SSE backends by default. Headers configured on the backend transport take precedence. Cookies and connection-specific headers are excluded.
 
+When the proxy has its own `auth`, it doesn't forward the client's `Authorization` header: that token was issued for the proxy, and MCP servers must not pass it through. Give the backend its own credentials on its transport.
+
 When your backend uses its own configured headers or authentication, set `forward_incoming_headers=False` on its `ProxyClient`. The setting also applies to every backend in an MCP configuration.
 
 ```python
