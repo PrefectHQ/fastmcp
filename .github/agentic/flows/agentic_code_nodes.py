@@ -72,7 +72,12 @@ def main({parameters}) -> Outputs:
         archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode="r:gz")
     root = tempfile.mkdtemp()
     with archive:
-        members = [m for m in archive.getmembers() if "/.github/agentic/" in m.name]
+        # The flows read .github/languages.json too, so it travels with them.
+        members = [
+            m
+            for m in archive.getmembers()
+            if "/.github/agentic/" in m.name or m.name.endswith("/.github/languages.json")
+        ]
         archive.extractall(root, members=members, filter="data")
     (top,) = os.listdir(root)
     sys.path.insert(0, os.path.join(root, top, ".github", "agentic"))
