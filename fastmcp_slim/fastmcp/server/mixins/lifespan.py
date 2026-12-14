@@ -178,13 +178,21 @@ class LifespanMixin:
 
     @asynccontextmanager
     async def _lifespan_manager(self: FastMCP) -> AsyncGenerator[None, None]:
-        async with self._lifespan_lock:
-            if self._lifespan_result_set:
-                self._lifespan_ref_count += 1
-                should_enter_lifespan = False
-            else:
-                self._lifespan_ref_count = 1
-                should_enter_lifespan = True
+        while True:
+            async with self._lifespan_lock:
+                starting = self._lifespan_starting
+                if starting is None:
+                    if self._lifespan_result_set:
+                        self._lifespan_ref_count += 1
+                        should_enter_lifespan = False
+                    else:
+                        self._lifespan_ref_count = 1
+                        self._lifespan_starting = anyio.Event()
+                        should_enter_lifespan = True
+                    break
+            # Another entry is starting the lifespan: share it once it is up,
+            # or start it ourselves if that attempt failed.
+            await starting.wait()
 
         if not should_enter_lifespan:
             try:
@@ -228,6 +236,7 @@ class LifespanMixin:
 
                 self._lifespan_result = user_lifespan_result
                 self._lifespan_result_set = True
+                self._end_lifespan_start()
 
                 # Start lifespans for all providers. An earlier provider's lifespan
                 # can add bundled providers to a later one, so reconcile against
@@ -253,3 +262,11 @@ class LifespanMixin:
                         if self._lifespan_ref_count == 0:
                             self._lifespan_result_set = False
                             self._lifespan_result = None
+                    # Startup failed before the lifespan was shared.
+                    self._end_lifespan_start()
+
+    def _end_lifespan_start(self: FastMCP) -> None:
+        """Release the entries waiting for this lifespan to start."""
+        if self._lifespan_starting is not None:
+            self._lifespan_starting.set()
+            self._lifespan_starting = None

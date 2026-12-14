@@ -97,6 +97,63 @@ class TestServerLifespan:
 
         assert lifespan_events == ["enter", "exit"]
 
+    async def test_concurrent_first_entries_share_one_lifespan(self):
+        """Two clients connecting at once start the lifespan once (#5515)."""
+        lifespan_events: list[str] = []
+        release = anyio.Event()
+
+        @asynccontextmanager
+        async def server_lifespan(mcp: FastMCP) -> AsyncGenerator[None, None]:
+            lifespan_events.append("enter")
+            await anyio.sleep(0.05)
+            try:
+                yield
+            finally:
+                lifespan_events.append("exit")
+
+        mcp = FastMCP("TestServer", lifespan=server_lifespan)
+
+        async def connect() -> None:
+            async with mcp._lifespan_manager():
+                await release.wait()
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(connect)
+            tg.start_soon(connect)
+            await anyio.sleep(0.2)
+            assert lifespan_events == ["enter"]
+            release.set()
+
+        assert lifespan_events == ["enter", "exit"]
+
+    async def test_entry_waiting_on_a_failed_start_starts_the_lifespan(self):
+        attempts: list[str] = []
+
+        @asynccontextmanager
+        async def server_lifespan(mcp: FastMCP) -> AsyncGenerator[None, None]:
+            attempts.append("enter")
+            await anyio.sleep(0.05)
+            if len(attempts) == 1:
+                raise RuntimeError("first start fails")
+            yield
+
+        mcp = FastMCP("TestServer", lifespan=server_lifespan)
+        outcomes: list[str] = []
+
+        async def connect() -> None:
+            try:
+                async with mcp._lifespan_manager():
+                    outcomes.append("started")
+            except RuntimeError:
+                outcomes.append("failed")
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(connect)
+            tg.start_soon(connect)
+
+        assert attempts == ["enter", "enter"]
+        assert sorted(outcomes) == ["failed", "started"]
+
     async def test_server_lifespan_context_available(self):
         """Test that server_lifespan context is available to tools."""
 
