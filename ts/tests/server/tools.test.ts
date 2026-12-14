@@ -474,6 +474,40 @@ describeEachEra('Server — Tools', (combo) => {
         await close()
       }
     })
+
+    it('non-object output schemas succeed after listTools() with wrapped structuredContent', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      mcp.tool({ name: 'count', description: 'count', output: z.number() }, () => 7)
+      mcp.tool({ name: 'greet', description: 'greet', output: z.string() }, () => 'hi')
+      mcp.tool({ name: 'numbers', description: 'numbers', output: z.array(z.number()) }, () => [1, 2])
+      mcp.tool({ name: 'box', description: 'box', output: z.object({ n: z.number() }) }, () => ({ n: 7 }))
+
+      const { client, close } = await setup(combo, mcp)
+      try {
+        const { tools } = await client.listTools()
+        for (const tool of tools) {
+          expect(tool.outputSchema?.type).toBe('object')
+        }
+
+        const countRes = await client.callTool({ name: 'count', arguments: {} })
+        expect(countRes.isError).toBeFalsy()
+        expect(countRes.structuredContent).toEqual({ result: 7 })
+
+        const greetRes = await client.callTool({ name: 'greet', arguments: {} })
+        expect(greetRes.isError).toBeFalsy()
+        expect(greetRes.structuredContent).toEqual({ result: 'hi' })
+
+        const numbersRes = await client.callTool({ name: 'numbers', arguments: {} })
+        expect(numbersRes.isError).toBeFalsy()
+        expect(numbersRes.structuredContent).toEqual({ result: [1, 2] })
+
+        const boxRes = await client.callTool({ name: 'box', arguments: {} })
+        expect(boxRes.isError).toBeFalsy()
+        expect(boxRes.structuredContent).toEqual({ n: 7 })
+      } finally {
+        await close()
+      }
+    })
   })
 
   describe('return value conversion', () => {

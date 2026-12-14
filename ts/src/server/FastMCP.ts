@@ -832,11 +832,20 @@ export class FastMCP {
                 (t.input
                   ? await toJsonSchema(t.input, `tool "${t.name}" input`, this._logger)
                   : { type: 'object' as const })
-              const outputSchema =
+              const rawOutputSchema =
                 t.outputSchema ??
                 (t.output
                   ? await toJsonSchema(t.output, `tool "${t.name}" output`, this._logger)
                   : undefined)
+              const outputSchema =
+                rawOutputSchema && rawOutputSchema.type !== 'object'
+                  ? {
+                      type: 'object' as const,
+                      properties: { result: rawOutputSchema },
+                      required: ['result'],
+                      'x-fastmcp-wrap-result': true,
+                    }
+                  : rawOutputSchema
               const uiMeta = clientIsUiCapable && t.ui
                 ? {
                     resourceUri: t.ui.resourceUri ?? `ui://${t.name}`,
@@ -952,7 +961,16 @@ export class FastMCP {
 
             let resultValue = await executePromise
             if (resolvedTool.config.output && !resolvedTool.delegatesValidation) resultValue = await validateInput(resolvedTool.config.output, resultValue)
-            const callResult = convertResult(resultValue, opts?.stateless, this._logger)
+            let callResult = convertResult(resultValue, opts?.stateless, this._logger)
+            if (
+              callResult.structuredContent === undefined &&
+              (resolvedTool.config.output !== undefined || resolvedTool.config.outputSchema !== undefined) &&
+              resultValue !== undefined &&
+              resultValue !== null &&
+              !(resultValue instanceof ToolResult)
+            ) {
+              callResult = { ...callResult, structuredContent: { result: resultValue } }
+            }
             // Graceful degradation: a non-UI client gets the text fallback the Apps spec
             // requires, which content already holds, so only the render payload is dropped.
             // An output schema keeps structuredContent: the spec and the SDK client require it.
