@@ -318,6 +318,10 @@ order. Both parts of the URI
 are percent-encoded as Python's `urllib.parse.quote(x, safe="/")` does, so
 a file named `a+b.md` in the skill `review` is at `skill://review/a%2Bb.md`.
 
+In `resources/list`, each resource name includes the skill path and the
+file path. For example, the resource at `skill://review/SKILL.md` has
+the name `review/SKILL.md`. The skill's frontmatter name is `review`.
+
 A file is sent as text when its MIME type is `text/*` and its bytes are
 valid UTF-8, and as a base64 blob otherwise. The MIME type comes from the
 file's extension, as in Python's `mimetypes` table, with `.md` as

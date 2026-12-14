@@ -191,9 +191,11 @@ fn main() {
 
 ## The extension
 
-A server advertises the MCP Apps extension when any tool links to a page or
-any fixed resource has a `ui://` URI. Its capabilities then carry this
-entry, which tells a host the server has pages to show:
+A server advertises the MCP Apps extension when a local tool has
+`_meta.ui` or a local resource or resource template uses the `ui://`
+scheme. A `ui://` template alone is enough. Every caller sees the same
+capabilities, so the server ignores components with their own auth checks
+when deciding whether to include this entry.
 
 ```json
 {
@@ -206,10 +208,8 @@ entry, which tells a host the server has pages to show:
 ```
 
 `fastmcp::apps::UI_EXTENSION_ID` holds the extension's identifier,
-`io.modelcontextprotocol/ui`. A server with neither kind of component
-advertises nothing, so a host does not look for pages it does not have.
-A resource template with a `ui://` URI does not count: a server whose only
-app component is such a template does not advertise the extension.
+`io.modelcontextprotocol/ui`. A server without a qualifying component
+omits the Apps entry.
 
 ## Hosts without apps
 
