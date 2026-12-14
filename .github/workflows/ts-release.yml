@@ -54,7 +54,9 @@ jobs:
         id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
-          version-script: npx changeset version && npm install --package-lock-only --ignore-scripts
+          # The action runs this without a shell, so `&&` would reach changeset as
+          # arguments. Keep the chain in a package.json script.
+          version-script: npm run version-packages
           publish-script: npx changeset publish
           pr-title: "Version Packages"
           commit-message: "chore: version packages"

@@ -176,7 +176,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ["22.22", "24", "latest"]
+        # Stable release lines only. setup-node's `latest` resolves to the top
+        # of the Node release index, which now lists alpha builds first.
+        node: ["22.22", "24", "26"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
