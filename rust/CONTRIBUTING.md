@@ -40,10 +40,8 @@ interop tests need [uv](https://docs.astral.sh/uv/).
 
 ## Checks
 
-`just check` runs every check that CI runs except conformance and interop,
-and each CI job runs one of the recipes below, so a passing `just check`
-means a passing CI run on Linux for every other job.  `just` with no
-arguments lists the recipes.
+`just check` runs every check that CI runs except conformance and interop.
+`just` with no arguments lists the recipes.
 
 | Recipe             | What it checks                                                        |
 | ------------------ | --------------------------------------------------------------------- |
@@ -62,10 +60,12 @@ arguments lists the recipes.
 | `just interop`     | Skills round-trip with, and the client works against, Python FastMCP. |
 
 CI runs the tests on Linux, macOS, and Windows, and the other checks on Linux.
-On Windows, separate jobs build the libraries and binaries, examples, two
-groups of integration tests, and doctests. Each job selects Cargo targets
-before linking. To reproduce one job, run its `just nextest` command from
-`.github/workflows/ci.yml` or `just doctests`. Use `just test` for all five.
+Linux and Windows split the Cargo targets before linking.  One job runs
+the library, binary, and benchmark tests, two run examples, and three run
+integration tests.  Doctests run separately.  To reproduce one job, run
+`just doctests` or pass the job's `targets` from `.github/workflows/ci.yml`
+to `just nextest`, for example `just nextest --test='[e-n]*'`.  Use
+`just test` for the full suite, as CI does on macOS.
 
 ## Conformance and interop
 
@@ -111,6 +111,19 @@ function that takes and returns `proc_macro2::TokenStream`, and unit-test the
 expansion function.
 
 ## Coverage
+
+CI runs `just cov-shard` on Linux for each of the six nextest groups.
+Each job uploads an LLVM profile and the coverage mappings from its test
+binaries.  `just cov-report` requires all six artifacts and checks line
+coverage across the whole workspace.  The artifacts expire after two days.
+If they have expired, rerun all jobs to regenerate them.  Run `just cov`
+locally to check the same targets in one pass.
+
+To reproduce the merge on Linux, use the pinned `cargo-llvm-cov` from
+`.github/workflows/ci.yml` for its `--object` support. Run `just cov-shard`
+with each shard's name and targets, for example
+`just cov-shard unit --lib --bins --benches`. Then run `just cov-report`
+to check the six profiles in `target/coverage/`.
 
 `just cov` fails when even one line is missed, and its threshold stays at
 100%.  The only exclusions are whole files, in the justfile's
