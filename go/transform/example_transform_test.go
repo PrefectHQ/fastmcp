@@ -228,7 +228,7 @@ func ExampleRegexSearch() {
 	// Output:
 	// call_tool(arguments, name)
 	// search_tools(pattern)
-	// [{"name":"convert_currency","description":"Convert money between currencies.","inputSchema":{"type":"object","additionalProperties":false},"outputSchema":{"type":"object","properties":{"result":{"type":"string"}},"required":["result"],"x-fastmcp-wrap-result":true}}]
+	// [{"name":"convert_currency","description":"Convert money between currencies.","inputSchema":{"type":"object","additionalProperties":false},"outputSchema":{"type":"object","properties":{"result":{"type":"string"}},"required":["result"],"x-fastmcp-wrap-result":true},"_meta":{"fastmcp":{"tags":[]}}}]
 }
 
 func ExampleBM25Search() {
