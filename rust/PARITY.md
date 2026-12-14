@@ -43,10 +43,10 @@ for what landed.
 | 20b | Consent and `Store::put_if_absent` | landed 0b083b3 | Consent page, identity assertion (SEP-990), atomic create-only store op |
 | 21 | Transforms | landed c9420a4 | `add_transform`, tool transforms, search, as-tools |
 | 22 | Visibility and versioning | landed 4f775ed and 63b4be6 | Local version registration, filters and server-wide visibility |
-| 23 | Proxy | implemented | `create_proxy`, feature `proxy` |
+| 23 | Proxy | landed 03d0480 | `create_proxy`, feature `proxy` |
 | 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-rs-tasks` |
-| 25 | Sessions | implemented, review findings fixed | `UserSession`, per-user visibility |
-| 26 | Named auth providers | not started (wave 4b) | `fastmcp-rs-auth-providers` |
+| 25 | Sessions | landed fe11418 | `UserSession`, per-user visibility |
+| 26 | Named auth providers | partial | Eight remote providers, proxy groups remain |
 | 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
 | 28 | Response caching middleware | not started | On the store |
 | 29 | OpenAPI | not started | `fastmcp-rs-openapi` |
@@ -366,7 +366,11 @@ change rules for every caller; an unreadable stored rules record must not
 lock the caller out beyond expiry (let the reset path clear it).  Acceptance:
 security review.
 
-### 26. Named auth providers (not started; wave 4b)
+### 26. Named auth providers (partial)
+
+`fastmcp_auth_providers::RemoteProvider` covers the eight remote providers
+below. Its tests replay the Go discovery fixtures and exercise Descope's
+five-second retry delay. The two proxy groups and security review remain.
 
 Needs 20a (landed).  `RemoteAuthProvider` group needs only 3.  Python:
 `S/server/auth/providers/` (`auth0, authplane, aws, azure, clerk, descope,

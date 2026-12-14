@@ -612,6 +612,11 @@ component and refuses with "insufficient scope (required: ...)" when only
 scopes are missing. Over stdio every check passes; in memory there is no
 token. Read `docs/auth-checks.md`.
 
+For Auth0 MCP, AuthKit, Authplane, Descope, Keycloak, PropelAuth, Scalekit
+and Supabase, use `fastmcp_auth_providers::RemoteProvider` from
+`fastmcp-rs-auth-providers`. Read `docs/remote-providers.md` for the issuer,
+audience and scope settings.
+
 A server that issues its own tokens uses the `fastmcp-rs-oauth` package,
 whose library is `fastmcp_oauth`: `AuthorizationServer::builder(provider,
 base_url)` serves the OAuth 2.1 endpoints (metadata, `/authorize`,

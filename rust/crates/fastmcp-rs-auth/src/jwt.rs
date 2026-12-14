@@ -9,6 +9,7 @@ use fastmcp::{
 };
 use jsonwebtoken::{DecodingKey, crypto::aws_lc};
 use serde_json::Value;
+use tokio::sync::watch;
 
 use crate::{
     ConfigError, http_client,
@@ -69,6 +70,8 @@ pub struct JwtVerifier {
     keys: Keys,
     issuers: Vec<String>,
     audiences: Vec<String>,
+    resource_audience: Option<watch::Receiver<String>>,
+    permissions_claim: Option<String>,
     required_scopes: Vec<String>,
     urls: BaseUrls,
 }
@@ -89,6 +92,8 @@ pub struct JwtVerifierBuilder {
     jwks_uri: Option<String>,
     issuers: Vec<String>,
     audiences: Vec<String>,
+    resource_audience: Option<watch::Receiver<String>>,
+    permissions_claim: Option<String>,
     algorithm: Algorithm,
     required_scopes: Vec<String>,
     urls: BaseUrls,
@@ -120,8 +125,24 @@ impl JwtVerifierBuilder {
         self
     }
 
+    /// Requires the current resource URL in `aud` in addition to any
+    /// configured audience. The server can update the URL when mounting
+    /// its routes. If the sender goes away the last URL stays in force.
+    pub fn resource_audience(mut self, audience: watch::Receiver<String>) -> Self {
+        self.resource_audience = Some(audience);
+        self
+    }
+
+    /// Adds the named claim's permissions to the scopes before checking
+    /// required scopes. Auth0 uses `permissions` alongside `scope` or
+    /// `scp`, either as whitespace-separated text or a list.
+    pub fn permissions_claim(mut self, claim: impl Into<String>) -> Self {
+        self.permissions_claim = Some(claim.into());
+        self
+    }
+
     /// Adds an audience of which a token's `aud` must name at least one.
-    /// With none, `aud` is not checked.
+    /// With none, only a configured resource audience is checked.
     pub fn audience(mut self, audience: impl Into<String>) -> Self {
         self.audiences.push(audience.into());
         self
@@ -242,7 +263,7 @@ impl JwtVerifierBuilder {
                 Keys::Jwks(Box::new(cache))
             }
         };
-        if self.audiences.is_empty() {
+        if self.audiences.is_empty() && self.resource_audience.is_none() {
             tracing::warn!(
                 "JwtVerifier has no audience, so it accepts tokens issued for any service; the MCP spec says a server MUST refuse tokens not issued for it"
             );
@@ -252,6 +273,8 @@ impl JwtVerifierBuilder {
             keys,
             issuers: self.issuers,
             audiences: self.audiences,
+            resource_audience: self.resource_audience,
+            permissions_claim: self.permissions_claim,
             required_scopes: self.required_scopes,
             urls: self.urls,
         })
@@ -341,7 +364,22 @@ impl JwtVerifier {
                 claims.get("aud")
             ));
         }
-        let scopes = scopes(&claims).ok_or("the token's scopes are not strings")?;
+        if let Some(binding) = &self.resource_audience {
+            let url = binding.borrow();
+            if url.is_empty() || !audience_matches(claims.get("aud"), std::slice::from_ref(&*url)) {
+                return Err("the token does not name this resource".to_owned());
+            }
+        }
+        let mut scopes = scopes(&claims).ok_or("the token's scopes are not strings")?;
+        match self
+            .permissions_claim
+            .as_ref()
+            .and_then(|key| claims.get(key))
+        {
+            Some(Value::String(text)) => scopes.extend(python::split(text)),
+            Some(Value::Array(items)) => scopes.extend(items.iter().filter_map(python::text)),
+            _ => {}
+        }
         if let Some(missing) = self.required_scopes.iter().find(|s| !scopes.contains(s)) {
             return Err(format!("the token lacks the required scope {missing:?}"));
         }

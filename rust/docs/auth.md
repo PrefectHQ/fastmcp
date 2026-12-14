@@ -383,6 +383,12 @@ token, an endpoint that cannot be reached included, as in Python.
 
 ## Remote authorization servers
 
+For vendor defaults, see [Remote identity providers](remote-providers.md).
+If you configure a `JwtVerifier` directly, `permissions_claim("permissions")`
+adds Auth0 permissions before checking required scopes. The
+`resource_audience` method takes a Tokio watch receiver for the mounted URL.
+It requires that URL in `aud` alongside any configured audience.
+
 `RemoteAuthProvider` is what a server that trusts an outside authorization
 server, such as Auth0, Okta, Keycloak, or Microsoft Entra ID, usually
 wants. It verifies tokens with the verifier you give it, and serves the

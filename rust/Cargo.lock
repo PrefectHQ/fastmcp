@@ -945,8 +945,17 @@ dependencies = [
 name = "fastmcp-rs-auth-providers"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "fastmcp-rs",
  "fastmcp-rs-auth",
  "fastmcp-rs-oauth",
+ "reqwest",
+ "rstest",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
 ]
 
 [[package]]

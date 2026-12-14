@@ -1,0 +1,18 @@
+{
+    "issuer": "https://keycloak.example.com/realms/myrealm",
+    "authorization_endpoint": "https://keycloak.example.com/realms/myrealm/protocol/openid-connect/auth",
+    "token_endpoint": "https://keycloak.example.com/realms/myrealm/protocol/openid-connect/token",
+    "introspection_endpoint": "https://keycloak.example.com/realms/myrealm/protocol/openid-connect/token/introspect",
+    "userinfo_endpoint": "https://keycloak.example.com/realms/myrealm/protocol/openid-connect/userinfo",
+    "end_session_endpoint": "https://keycloak.example.com/realms/myrealm/protocol/openid-connect/logout",
+    "jwks_uri": "https://keycloak.example.com/realms/myrealm/protocol/openid-connect/certs",
+    "registration_endpoint": "https://keycloak.example.com/realms/myrealm/clients-registrations/openid-connect",
+    "revocation_endpoint": "https://keycloak.example.com/realms/myrealm/protocol/openid-connect/revoke",
+    "grant_types_supported": ["authorization_code", "implicit", "refresh_token", "password", "client_credentials", "urn:openid:params:grant-type:ciba", "urn:ietf:params:oauth:grant-type:device_code"],
+    "response_types_supported": ["code", "none", "id_token", "token", "id_token token", "code id_token", "code token", "code id_token token"],
+    "subject_types_supported": ["public", "pairwise"],
+    "id_token_signing_alg_values_supported": ["PS384", "RS384", "EdDSA", "ES384", "HS256", "HS512", "ES256", "RS256", "HS384", "ES512", "PS256", "PS512", "RS512"],
+    "token_endpoint_auth_methods_supported": ["private_key_jwt", "client_secret_basic", "client_secret_post", "tls_client_auth", "client_secret_jwt"],
+    "code_challenge_methods_supported": ["plain", "S256"],
+    "scopes_supported": ["openid", "profile", "email", "offline_access", "roles", "web-origins", "acr", "basic", "address", "phone", "microprofile-jwt", "organization"]
+}
