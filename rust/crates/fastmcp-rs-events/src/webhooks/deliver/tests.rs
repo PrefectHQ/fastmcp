@@ -165,6 +165,12 @@ async fn a_busy_subscription_or_principal_resumes_on_the_next_pass_with_a_free_p
     events.deliver_webhooks().await.unwrap();
     let progress = webhooks.load_progress("sub").await.unwrap().unwrap();
     assert_eq!(progress.cursor, Some(commits.head().await.unwrap()));
+
+    // The subscription can expire independently of its index and cursor.
+    let key = crate::webhooks::records::subscription_key("sub");
+    webhooks.remove(&key).await.unwrap();
+    events.deliver_webhooks().await.unwrap();
+    assert!(webhooks.load_progress("sub").await.unwrap().is_none());
     running.stop().await;
 }
 

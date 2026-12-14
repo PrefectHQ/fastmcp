@@ -239,9 +239,21 @@ impl Webhooks {
         let Some(sub) = self.load_subscription(id).await? else {
             return self.forget(registration.name(), id, None).await;
         };
-        let Some(_admitted) = self.senders.admit(&sub.principal) else {
-            return Ok(());
-        };
+        if let Some(_admitted) = self.senders.admit(&sub.principal) {
+            self.deliver_admitted(events, registration, id, cancel, sub)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn deliver_admitted(
+        &self,
+        events: &EventsExtension,
+        registration: &Registration,
+        id: &str,
+        cancel: &CancellationToken,
+        sub: Subscription,
+    ) -> Result<(), BoxError> {
         let mut progress = self.load_progress(id).await?.unwrap_or_default();
         if progress.next_attempt_at.is_some_and(|at| self.now() < at) {
             return Ok(());
