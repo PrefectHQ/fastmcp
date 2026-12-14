@@ -3,10 +3,14 @@ package fastmcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -22,8 +26,10 @@ import (
 // against the backend's entry, and leaves out a skill whose files do not
 // match it or that has more than 512 files or 16 MiB. It reads at most
 // 1,000 skills and 64 MiB in all, and leaves out the skills past that.
-// It lists the backend's skills again after the time [WithProxyCacheTTL]
-// sets, and reads again only the skills whose entries changed.
+// It caches one caller's skills. A change of transport, verified token,
+// or forwardable headers forces a new list and new file reads. For the
+// same caller it lists again after the time [WithProxyCacheTTL] sets and
+// rereads only changed skills.
 func WithProxySkills() ProxyOption {
 	return func(p *ProxyProvider) { p.skills = true }
 }
@@ -46,6 +52,46 @@ type proxiedSkill struct {
 	entry skills.Entry
 }
 
+// Replacing the whole cache on a caller change bounds the provider to
+// one catalog. An outstanding read can only populate its own cache.
+type proxySkillCache struct {
+	caller [sha256.Size]byte
+	listCache[proxiedSkill]
+}
+
+// The backend can authorize a file by any forwarded header, including
+// credentials the front server never verifies. Hash the raw bytes with
+// lengths because JSON replaces invalid UTF-8 in header values.
+func (p *ProxyProvider) skillsForCaller(ctx context.Context) *proxySkillCache {
+	token, _ := AccessToken(ctx)
+	identity, err := json.Marshal(token)
+	if err != nil || token != nil && !utf8.ValidString(token.Token) {
+		return &proxySkillCache{}
+	}
+	var key bytes.Buffer
+	add := func(value string) {
+		_ = binary.Write(&key, binary.BigEndian, uint64(len(value)))
+		key.WriteString(value)
+	}
+	add(Transport(ctx))
+	add(string(identity))
+	headers := forwardableHeaders(ctx)
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		add(name)
+		_ = binary.Write(&key, binary.BigEndian, uint64(len(headers[name])))
+		for _, value := range headers[name] {
+			add(value)
+		}
+	}
+	caller := sha256.Sum256(key.Bytes())
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.skillCache == nil || p.skillCache.caller != caller {
+		p.skillCache = &proxySkillCache{caller: caller}
+	}
+	return p.skillCache
+}
+
 // Skills returns the backend's skills when [WithProxySkills] made the
 // provider a skill source, and none otherwise.
 func (p *ProxyProvider) Skills(ctx context.Context) (map[string]*skills.Skill, error) {
@@ -53,15 +99,16 @@ func (p *ProxyProvider) Skills(ctx context.Context) (map[string]*skills.Skill, e
 		return nil, nil
 	}
 	responsecache.PreventStorage(ctx)
-	found, fresh := p.skillCache.get(p.ttl)
+	cache := p.skillsForCaller(ctx)
+	found, fresh := cache.get(p.ttl)
 	if !fresh {
-		generation := p.skillCache.begin()
+		generation, previous := cache.begin()
 		var err error
-		found, err = p.readSkills(ctx)
+		found, err = p.readSkills(ctx, previous)
 		if err != nil {
 			return nil, err
 		}
-		p.skillCache.put(generation, found)
+		cache.put(generation, found)
 	}
 	catalog := make(map[string]*skills.Skill, len(found))
 	for _, s := range found {
@@ -73,10 +120,11 @@ func (p *ProxyProvider) Skills(ctx context.Context) (map[string]*skills.Skill, e
 // readSkills reads the skills the backend lists, on one connection. A
 // skill whose entry equals the one an earlier read used is that read's
 // skill, since the entry holds each file's digest.
-func (p *ProxyProvider) readSkills(ctx context.Context) ([]*proxiedSkill, error) {
-	p.mu.Lock()
-	known := p.skillsRead
-	p.mu.Unlock()
+func (p *ProxyProvider) readSkills(ctx context.Context, previous []*proxiedSkill) ([]*proxiedSkill, error) {
+	known := make(map[string]*proxiedSkill, len(previous))
+	for _, s := range previous {
+		known[s.entry.URI] = s
+	}
 	var found []*proxiedSkill
 	err := p.do(ctx, func(b *backendSession, _ *frontCall) error {
 		entries, err := listSkills(ctx, b.cs)
@@ -89,20 +137,15 @@ func (p *ProxyProvider) readSkills(ctx context.Context) ([]*proxiedSkill, error)
 			} else if s, ok := readSkill(ctx, b.cs, e); ok {
 				found = append(found, s)
 			}
+			// A canceled resource read looks like a missing file. Never
+			// replace the catalog with a partial result.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	read := make(map[string]*proxiedSkill, len(found))
-	for _, s := range found {
-		read[s.entry.URI] = s
-	}
-	p.mu.Lock()
-	p.skillsRead = read
-	p.mu.Unlock()
-	return found, nil
+	return found, err
 }
 
 // sameEntry reports whether a and b describe the same skill: the same

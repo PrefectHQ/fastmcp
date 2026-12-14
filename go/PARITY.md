@@ -41,7 +41,7 @@ The `git log --oneline origin/main` of this repository is the ground truth.
 | 20b | Consent, identity assertion | landed fed9fb0 | Consent page, SEP-990, store `PutIfAbsent` |
 | 21 | Transforms | landed 5f580b9 | `transform` package |
 | 22 | Visibility and versioning | landed 3dc9062 | enable/disable, versions |
-| 23 | Proxy | landed e15f2d7 | `NewProxy`, `NewProxyProvider` |
+| 23 | Proxy | landed e15f2d7 | `NewProxy`, `NewProxyProvider`, caller isolation for cached skill lists and files |
 | 24 | Background tasks | landed 0d7e280 | `tasks` package |
 | 25 | Sessions | landed ebf682a | `UserSession`, per-caller visibility |
 | 26 | Named auth providers | landed ce5ce9c | `oauth/providers` |
@@ -170,9 +170,6 @@ Wire parity:
   twins are not handled.
 - A task-augmented call to a proxied tool creates a task that then fails;
   refuse at creation (a provider hook in `tasks.InterceptToolCall`).
-- `ProxyProvider.Skills` caches materialized backend skill files across
-  callers for its TTL.  Partition that cache by the forwarded caller's
-  identity before a backend can serve caller-specific skills.
 - A stdio server waits up to `ShutdownTimeout` for open subscriptions after
   stdin EOF; a stdio `Run` waits forever for a stream handler that ignores its
   context after disconnect: bound it like HTTP.

@@ -262,10 +262,14 @@ that gets only a few environment variables (`WithCommandEnv`,
 `WithCommandDir`, `WithCommandStartTimeout`), or
 `fastmcp.ProxyTransport(t)`. `fastmcp.NewProxyProvider(target)` is
 `ProxyProvider`, for `AddProvider` with a namespace, or for
-`AddSkillsProvider` with `WithProxySkills()`. Progress, logs, list
-changes, and requests for input pass through; the front server seals the
-backend's `requestState` for the caller, masks backend errors on calls as
-Python does, and applies its auth checks. Read `docs/proxy.md`.
+`AddSkillsProvider` with `WithProxySkills()`. The provider caches one
+caller's skill list and files. It reads both again when the transport,
+verified token, or headers eligible for forwarding change.
+
+Progress, logs, list changes, and requests for input pass through.
+The front server seals the backend's `requestState` for the caller, masks
+backend errors on calls as Python does, and applies its auth checks. Read
+`docs/proxy.md`.
 
 ## Events
 

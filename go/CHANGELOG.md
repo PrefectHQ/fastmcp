@@ -10,6 +10,11 @@ tag must have a section here; RELEASING.md describes the steps.
 The first release, 0.1.0. It serves and speaks MCP protocol version
 2026-07-28 only.
 
+### Security
+
+- `ProxyProvider.Skills` isolates cached skill lists and files by the
+  caller's transport, verified token, and headers eligible for forwarding.
+
 ### Added
 - Tool returns with a non-object data type now advertise an object output
   schema and send the value under `structuredContent.result`, with the
