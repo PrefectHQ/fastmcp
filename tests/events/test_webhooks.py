@@ -434,16 +434,34 @@ async def test_two_replicas_send_each_event_once(receiver):
 async def test_concurrent_subscribes_both_stay_in_the_index(receiver):
     from key_value.aio.stores.memory import MemoryStore
 
-    class SlowIndexStore(MemoryStore):
+    reads = 0
+    later_reads = anyio.Event()
+
+    class HoldingIndexStore(MemoryStore):
+        """Hold the first read of the event index until two more have happened.
+
+        That is the losing order for an unlocked read-modify-write: the other
+        subscribe reads, writes and checks its entry while this read waits,
+        then this one writes back what it read, without the other's entry.
+        A process that serializes its own index updates never makes the two
+        later reads while the first is held, so the hold gives up instead.
+        """
+
         async def get(self, key, *, collection=None):
+            nonlocal reads
             value = await super().get(key, collection=collection)
-            if key.startswith("index-"):
-                await anyio.sleep(0.001)  # let the two subscribes interleave
+            if key == "index-alert.fired":
+                reads += 1
+                if reads == 1:
+                    with anyio.move_on_after(0.1):
+                        await later_reads.wait()
+                elif reads == 3:
+                    later_reads.set()
             return value
 
     server = FastMCP("alerts", auth=tokens())
     events = EventsExtension(
-        emit_buffer=1, webhooks=MockedDelivery(receiver, store=SlowIndexStore())
+        emit_buffer=1, webhooks=MockedDelivery(receiver, store=HoldingIndexStore())
     )
     server.add_extension(events)
     events.event("alert.fired")(AlertFired)

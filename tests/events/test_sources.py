@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from contextlib import AsyncExitStack
 from typing import Literal
 
@@ -300,6 +301,9 @@ async def test_a_source_stops_when_its_lease_is_lost():
 
 
 async def test_a_source_stops_when_its_lease_renewal_hangs():
+    # Checked through the deadline the hanging renewal runs under, not the
+    # time the source took to stop: a stalled loop on a busy CI runner fires
+    # the deadline late, which no lease code can prevent.
     server = FastMCP("network")
     log = InMemoryEventLog()
     events = EventsExtension(log=log)
@@ -307,12 +311,22 @@ async def test_a_source_stops_when_its_lease_renewal_hangs():
     events.event("commit")(Commit)
     real = log.hold_source
     calls = 0
+    first_asked = 0.0
+    renewal_deadline = math.inf
+    renewal_cancelled = False
 
     async def hangs_on_renewal(source: str, holder: str, ttl: float) -> bool:
-        nonlocal calls
+        nonlocal calls, first_asked, renewal_deadline, renewal_cancelled
         calls += 1
+        if calls == 1:
+            first_asked = anyio.current_time()
         if calls == 2:
-            await anyio.sleep_forever()
+            renewal_deadline = anyio.current_effective_deadline()
+            try:
+                await anyio.sleep_forever()
+            except anyio.get_cancelled_exc_class():
+                renewal_cancelled = True
+                raise
         return await real(source, holder, ttl)
 
     log.hold_source = hangs_on_renewal
@@ -330,10 +344,12 @@ async def test_a_source_stops_when_its_lease_renewal_hangs():
     async with client(server):
         with anyio.fail_after(3):
             await running.wait()
-            started = anyio.current_time()
             await stopped.wait()
-        # Stopped by the lease's own expiry, not left running past it.
-        assert anyio.current_time() - started <= source_module._LEASE_S + 0.05
+    # The renewal may only run until the lease taken by the first call lapses
+    # (1ms covers reading the clock twice), and the source stops because it
+    # was cut off there, not because it ever answered.
+    assert renewal_deadline <= first_asked + source_module._LEASE_S + 0.001
+    assert renewal_cancelled
 
 
 async def test_a_slow_lease_answer_does_not_let_two_replicas_run_a_source(

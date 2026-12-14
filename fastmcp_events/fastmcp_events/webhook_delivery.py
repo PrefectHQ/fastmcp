@@ -20,6 +20,7 @@ import random
 import secrets
 import socket
 import ssl
+import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -65,6 +66,7 @@ _COLLECTION = "fastmcp-events-webhooks"
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 _INDEX_ATTEMPTS = 5
 _INDEX_JITTER = 0.01
+_INDEX_LOCKS = 64
 _TERMINAL_CODES = frozenset({NOT_FOUND, FORBIDDEN, UNSUPPORTED})
 # One pass delivers at most this many events per subscription, so one busy
 # subscription cannot hold a pass open forever.
@@ -242,6 +244,10 @@ class WebhookDelivery:
         self.max_verifications_per_host = max_verifications_per_host
         self._wake = anyio.Event()
         self._sender_id = secrets.token_hex(8)
+        # Index updates read the whole entry and write it back. Within one
+        # process they take a lock per key (sharded, so the set stays small),
+        # so concurrent subscribes on the same replica never drop each other.
+        self._index_locks = [anyio.Lock() for _ in range(_INDEX_LOCKS)]
 
     # Storage ---------------------------------------------------------------
 
@@ -298,27 +304,34 @@ class WebhookDelivery:
     async def _set_index(self, key: str, entries: dict[str, float]) -> None:
         await self._put(key, entries, self.max_ttl.total_seconds())
 
+    def _index_lock(self, key: str) -> anyio.Lock:
+        return self._index_locks[int(_digest(key)[:8], 16) % _INDEX_LOCKS]
+
     async def _add_to_index(self, key: str, subscription_id: str, until: float) -> None:
-        # The store has no compare-and-swap, so a subscribe or unsubscribe
-        # racing this one can write the index back without our entry, and the
-        # subscription would go unsent until its next refresh, by which time
-        # its events may have left retention. Check again after waiting longer
-        # than the racing write takes, and add the entry back if it is gone.
+        # The store has no compare-and-swap, so another replica's subscribe or
+        # unsubscribe racing this one can write the index back without our
+        # entry, and the subscription would go unsent until its next refresh,
+        # by which time its events may have left retention. Check again after
+        # waiting longer than the racing write takes, and add the entry back
+        # if it is gone. `took` is measured with `perf_counter`: the loop clock
+        # ticks every ~16ms on Windows and would often read it as zero.
         for _ in range(_INDEX_ATTEMPTS):
-            started = anyio.current_time()
-            index = await self._index(key)
-            index[subscription_id] = until
-            await self._set_index(key, index)
-            took = anyio.current_time() - started
+            started = time.perf_counter()
+            async with self._index_lock(key):
+                index = await self._index(key)
+                index[subscription_id] = until
+                await self._set_index(key, index)
+            took = time.perf_counter() - started
             await anyio.sleep(2 * took + random.uniform(0, _INDEX_JITTER))
             if subscription_id in await self._index(key):
                 return
         logger.warning("Could not add subscription %s to %s", subscription_id, key)
 
     async def _remove_from_index(self, key: str, subscription_id: str) -> None:
-        index = await self._index(key)
-        if index.pop(subscription_id, None) is not None:
-            await self._set_index(key, index)
+        async with self._index_lock(key):
+            index = await self._index(key)
+            if index.pop(subscription_id, None) is not None:
+                await self._set_index(key, index)
 
     async def _reserve(self, client_key: str, subscription_id: str) -> None:
         """Take a place among the client's subscriptions before anything slow.
@@ -560,9 +573,7 @@ class WebhookDelivery:
         if principal is not None:
             keys.append(_client_index(principal))
         for key in keys:
-            index = await self._index(key)
-            if index.pop(subscription_id, None) is not None:
-                await self._set_index(key, index)
+            await self._remove_from_index(key, subscription_id)
 
     async def _verify_endpoint(
         self, principal: str, subscription_id: str, target: Any
