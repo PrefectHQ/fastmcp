@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-14T12:38:11+00:00",
- "source_commit": "bfec79100f4ffd5b2389a5136615ea1a377d3034",
+ "generated_at": "2026-12-14T13:34:39+00:00",
+ "source_commit": "2317889e27b7545f78dda46fecf1c0eec702ee35",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -1168,7 +1168,7 @@
    "module": "fastmcp.client.transports.http",
    "path": "fastmcp_slim/fastmcp/client/transports/http.py",
    "public": true,
-   "statements": 70,
+   "statements": 68,
    "hit": 0,
    "functions": 10,
    "functions_hit": 0,
@@ -1176,7 +1176,7 @@
     {
      "name": "StreamableHttpTransport",
      "kind": "class",
-     "statements": 70,
+     "statements": 68,
      "hit": 0
     }
    ],
