@@ -171,6 +171,25 @@ def _serialize_auth(auth: httpx2.Auth) -> str:
     )
 
 
+def _portable_transport(
+    server_spec: str, resolved: str | dict[str, Any] | ClientTransport
+) -> str | dict[str, Any] | ClientTransport:
+    """Return the transport to write into a generated CLI.
+
+    A Python-file spec spawns the fastmcp beside this interpreter. The generated
+    script outlives this environment, so it looks fastmcp up on PATH instead.
+    Commands from server configs are written exactly as configured.
+    """
+    python_file = server_spec.endswith(".py") or _split_file_object(server_spec)
+    if (
+        python_file
+        and isinstance(resolved, StdioTransport)
+        and resolved.command == _fastmcp_executable()
+    ):
+        return StdioTransport(command="fastmcp", args=resolved.args)
+    return resolved
+
+
 def serialize_transport(
     resolved: str | dict[str, Any] | ClientTransport,
 ) -> tuple[str, set[str]]:
@@ -184,12 +203,7 @@ def serialize_transport(
         return repr(resolved), set()
 
     if isinstance(resolved, StdioTransport):
-        command = resolved.command
-        # A `.py` spec spawns the fastmcp beside this interpreter. The generated
-        # script outlives this environment, so it looks fastmcp up on PATH.
-        if command == _fastmcp_executable():
-            command = "fastmcp"
-        parts = [f"command={command!r}", f"args={resolved.args!r}"]
+        parts = [f"command={resolved.command!r}", f"args={resolved.args!r}"]
         if resolved.env:
             parts.append(f"env={resolved.env!r}")
         if resolved.cwd:
@@ -980,7 +994,9 @@ async def generate_cli_command(
     resolved = resolve_server_spec(server_spec)
     # Serialize before _build_client, which may replace the transport's auth.
     try:
-        transport_code, extra_imports = serialize_transport(resolved)
+        transport_code, extra_imports = serialize_transport(
+            _portable_transport(server_spec, resolved)
+        )
     except ValueError as exc:
         console.print(f"[bold red]Error:[/bold red] {exc}")
         sys.exit(1)
