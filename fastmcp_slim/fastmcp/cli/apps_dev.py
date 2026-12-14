@@ -1586,7 +1586,7 @@ def _make_dev_app(
         since = int(request.query_params.get("since", "0"))
         entries = message_log.get_since(since)
         return Response(
-            content=json.dumps(entries),
+            content=json.dumps(entries, allow_nan=False),
             media_type="application/json",
         )
 
