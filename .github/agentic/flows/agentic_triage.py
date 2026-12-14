@@ -30,6 +30,7 @@ from flows.agentic_assign import (
     DECISION_TYPE,
     apply_assignments,
     decision_record,
+    failed_gate_runs,
     plan_assignments,
 )
 from flows.agentic_assign import (
@@ -48,7 +49,7 @@ from flows.agentic_burst import burst, burst_config, burst_line
 from flows.agentic_claims import claim_work
 from flows.agentic_digest import record_next_step
 from flows.agentic_freshness import revalidate
-from flows.agentic_github import can_write
+from flows.agentic_github import REPOSITORY, can_write
 from flows.agentic_intake import evidence_revision, upgrade_policy_outcomes
 from flows.agentic_labels import (
     CONFIG_VARIABLE,
@@ -63,6 +64,7 @@ from flows.agentic_outcome import next_steps, subjects
 from flows.agentic_review_app import (
     ASSIGN_PERMISSIONS,
     LABEL_PERMISSIONS,
+    RERUN_PERMISSIONS,
     review_client,
 )
 from flows.agentic_stack import same_json
@@ -647,12 +649,21 @@ def write_assignments(
             app = runtime.reviewer_app
             if app is None:
                 raise ValueError("Assignments require the triage GitHub App")
-            with review_client(
-                app,
-                secret_sync(app.private_key_block),
-                permissions=ASSIGN_PERMISSIONS,
-            ) as client:
-                made = apply_assignments(ready, client.request, github)
+            key = secret_sync(app.private_key_block)
+
+            def rerun(head_sha: str) -> None:
+                runs = failed_gate_runs(github, head_sha)
+                if not runs:
+                    return
+                with review_client(app, key, permissions=RERUN_PERMISSIONS) as actions:
+                    for run in runs:
+                        actions.request(
+                            f"repos/{REPOSITORY}/actions/runs/{run}/rerun-failed-jobs",
+                            {},
+                        )
+
+            with review_client(app, key, permissions=ASSIGN_PERMISSIONS) as client:
+                made = apply_assignments(ready, client.request, github, rerun)
             now = datetime.now(UTC)
             with get_client(sync_client=True) as prefect:
                 for entry in made:

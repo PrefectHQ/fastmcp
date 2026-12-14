@@ -274,7 +274,10 @@ def plan_assignments(
 
 
 def apply_assignments(
-    assignments: list[dict], request: Callable[..., object], read: Read
+    assignments: list[dict],
+    request: Callable[..., object],
+    read: Read,
+    rerun: Callable[[str], None] | None = None,
 ) -> list[dict]:
     """Assign each author, then read the issue back: GitHub drops an assignee it
     won't accept without an error. A dropped one gets the gate's bypass instead."""
@@ -297,29 +300,60 @@ def apply_assignments(
         assigned = entry["assignee"].lower() in logins
         result = {**entry, "assigned": assigned}
         if not assigned:
-            result["bypassed"] = bypass(entry["pr_number"], request, read)
+            result["bypassed"] = bypass(entry["pr_number"], request, read, rerun)
         results.append(result)
     return results
 
 
-def bypass(pr: int, request: Callable[..., object], read: Read) -> bool:
+def bypass(
+    pr: int,
+    request: Callable[..., object],
+    read: Read,
+    rerun: Callable[[str], None] | None = None,
+) -> bool:
     """Reopen a gate-closed PR the way a maintainer would, then read it back.
 
     The gate skips events from bots and PRs carrying its bypass label, so neither
-    the reopen nor its hourly sweep closes the PR again.
+    the reopen nor its hourly sweep closes the PR again. The gate's label comes off
+    only once the PR is open, so a failed reopen leaves the PR as the gate left it
+    and the next intake can try again. Then the gate's failed runs on the head are
+    re-run, which turns its check green as the gate's own reopen would.
     """
+    path = f"repos/{REPOSITORY}/issues/{pr}/labels"
     try:
-        request(f"repos/{REPOSITORY}/issues/{pr}/labels", {"labels": [BYPASS_LABEL]})
-        request(f"repos/{REPOSITORY}/issues/{pr}/labels/{GATE_LABEL}", method="DELETE")
+        request(path, {"labels": [BYPASS_LABEL]})
         request(f"repos/{REPOSITORY}/pulls/{pr}", {"state": "open"}, method="PATCH")
-    except Exception:  # noqa: BLE001 - read back below decides
+    except Exception:  # noqa: BLE001 - undone below, read back decides
         pass
     pull = read(f"repos/{REPOSITORY}/pulls/{pr}")
-    return (
-        isinstance(pull, dict)
-        and pull.get("state") == "open"
-        and BYPASS_LABEL in labels_of(pull)
+    if not isinstance(pull, dict) or pull.get("state") != "open":
+        try:
+            request(f"{path}/{BYPASS_LABEL}", method="DELETE")
+        except Exception:  # noqa: BLE001 - the PR stays closed either way
+            pass
+        return False
+    try:
+        request(f"{path}/{GATE_LABEL}", method="DELETE")
+        if rerun is not None and (pull.get("head") or {}).get("sha"):
+            rerun(pull["head"]["sha"])
+    except Exception:  # noqa: BLE001 - the PR is open; leftovers are cosmetic
+        pass
+    return BYPASS_LABEL in labels_of(pull)
+
+
+def failed_gate_runs(read: Read, head_sha: str) -> list[int]:
+    """The issue-link gate's failed runs on a head, to re-run after a bypass."""
+    found = read(
+        f"repos/{REPOSITORY}/actions/workflows/require-issue-link.yml/runs"
+        f"?head_sha={head_sha}&per_page=100"
     )
+    runs = found.get("workflow_runs") if isinstance(found, dict) else None
+    return [
+        run["id"]
+        for run in runs or []
+        if run.get("status") == "completed"
+        and run.get("conclusion") in {"failure", "timed_out", "cancelled"}
+    ]
 
 
 def next_step(result: dict) -> str:
