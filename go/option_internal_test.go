@@ -98,14 +98,18 @@ func TestToolWireMeta(t *testing.T) {
 		opts []ToolOption
 		want mcp.Meta
 	}{
-		"nothing": {nil, nil},
+		"nothing": {nil, mcp.Meta{"fastmcp": map[string]any{"tags": []string{}}}},
 		"meta only": {
 			[]ToolOption{Meta(map[string]any{"a": 1})},
-			mcp.Meta{"a": 1},
+			mcp.Meta{"a": 1, "fastmcp": map[string]any{"tags": []string{}}},
 		},
 		"tags sorted without duplicates": {
 			[]ToolOption{Tags("b", "a", "b")},
 			mcp.Meta{"fastmcp": map[string]any{"tags": []string{"a", "b"}}},
+		},
+		"SDK namespace with metadata tags": {
+			[]ToolOption{Meta(mcp.Meta{"fastmcp": mcp.Meta{"owner": "ops", "tags": []string{"admin"}}})},
+			mcp.Meta{"fastmcp": map[string]any{"owner": "ops", "tags": []string{"admin"}}},
 		},
 		"tags merged into fastmcp meta": {
 			[]ToolOption{Meta(map[string]any{"fastmcp": map[string]any{"v": 1}}), Tags("a")},
@@ -117,11 +121,11 @@ func TestToolWireMeta(t *testing.T) {
 		},
 		"ui": {
 			[]ToolOption{UI("ui://chart")},
-			mcp.Meta{"ui": map[string]any{"resourceUri": "ui://chart"}},
+			mcp.Meta{"fastmcp": map[string]any{"tags": []string{}}, "ui": map[string]any{"resourceUri": "ui://chart"}},
 		},
 		"ui merged into ui meta": {
 			[]ToolOption{Meta(map[string]any{"ui": map[string]any{"prefersBorder": true}}), UI("ui://chart")},
-			mcp.Meta{"ui": map[string]any{"prefersBorder": true, "resourceUri": "ui://chart"}},
+			mcp.Meta{"fastmcp": map[string]any{"tags": []string{}}, "ui": map[string]any{"prefersBorder": true, "resourceUri": "ui://chart"}},
 		},
 	}
 	for name, tc := range cases {

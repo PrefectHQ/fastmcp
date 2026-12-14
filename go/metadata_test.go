@@ -119,7 +119,7 @@ func TestComponentMetadataIsInTheLists(t *testing.T) {
 		}, iconJSON},
 		{"prompt meta", listedPrompts, func(s *fastmcp.Server) {
 			fastmcp.AddPrompt(s, "p", says[noParams]("x"), fastmcp.Meta(map[string]any{"team": "billing"}))
-		}, `"_meta":{"team":"billing"}`},
+		}, `"_meta":{"fastmcp":{"tags":[]},"team":"billing"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -170,14 +170,14 @@ func TestResourceAnnotationsAreCopiedPerRegistration(t *testing.T) {
 	}
 }
 
-func TestDefaultMetadataSendsNothingExtra(t *testing.T) {
+func TestDefaultMetadataSendsOnlyEmptyTags(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("meta")
 	fastmcp.AddResource(s, "file:///r", says0("x"))
 
 	got := listedResources(t, connect(t, s))
 
-	if want := `{"mimeType":"text/plain","name":"file:///r","uri":"file:///r"}`; got != want {
+	if want := `{"_meta":{"fastmcp":{"tags":[]}},"mimeType":"text/plain","name":"file:///r","uri":"file:///r"}`; got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
@@ -285,5 +285,27 @@ func TestAHandlerTTLWithoutAScopeBeatsTheOption(t *testing.T) {
 	got := []any{hinted.TTLMs, hinted.CacheScope, plain.TTLMs, plain.CacheScope}
 	if want := []any{5000, "public", 5000, "public"}; wireJSON(t, got) != wireJSON(t, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestUntaggedComponentsListEmptyTags(t *testing.T) {
+	t.Parallel()
+	leaf := publicServer()
+	middle := fastmcp.New("middle")
+	middle.Mount(leaf, fastmcp.WithNamespace("leaf"))
+	root := fastmcp.New("root")
+	root.Mount(middle, fastmcp.WithNamespace("middle"))
+	for name, list := range map[string]listing{
+		"tool": listedTools, "resource": listedResources,
+		"template": listedTemplates, "prompt": listedPrompts,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, server := range []*fastmcp.Server{leaf, root} {
+				if got := list(t, connect(t, server)); !strings.Contains(got, `"_meta":{"fastmcp":{"tags":[]}}`) {
+					t.Errorf("missing empty tags in %s", got)
+				}
+			}
+		})
 	}
 }

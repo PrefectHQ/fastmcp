@@ -78,8 +78,6 @@ func jsonValue(t *testing.T, v any) map[string]any {
 //
 //   - Python gives every tool a title made from its name, and fastmcp-go
 //     gives a tool no title it was not given;
-//   - Python sends _meta.fastmcp.tags even when it is empty, and
-//     fastmcp-go leaves out an empty _meta;
 //   - fastmcp-go lists components sorted by name or URI, and Python in
 //     the order it built them.
 func normalized(lists map[string]any) map[string]any {
@@ -89,17 +87,6 @@ func normalized(lists map[string]any) map[string]any {
 			fields, _ := item.(map[string]any)
 			if kind == "tools" {
 				delete(fields, "title")
-			}
-			meta, _ := fields["_meta"].(map[string]any)
-			ns, _ := meta["fastmcp"].(map[string]any)
-			if tags, _ := ns["tags"].([]any); len(tags) == 0 {
-				delete(ns, "tags")
-			}
-			if len(ns) == 0 {
-				delete(meta, "fastmcp")
-			}
-			if len(meta) == 0 {
-				delete(fields, "_meta")
 			}
 		}
 		slices.SortFunc(items, func(x, y any) int {

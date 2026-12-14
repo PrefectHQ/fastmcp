@@ -349,25 +349,23 @@ func (c toolConfig) wireMeta() mcp.Meta {
 }
 
 // wireMeta returns the resource's _meta: its Meta entries, plus
-// fastmcp.tags when it has tags, and the ui entries of App.
+// fastmcp.tags and the ui entries of App.
 func (c resourceConfig) wireMeta() mcp.Meta {
 	return withApp(wireMeta(c.meta, c.tags), c.app, "")
 }
 
-// wireMeta returns the prompt's _meta: its Meta entries, plus fastmcp.tags
-// when it has tags.
+// wireMeta returns the prompt's _meta: its Meta entries, plus fastmcp.tags.
 func (c promptConfig) wireMeta() mcp.Meta { return wireMeta(c.meta, c.tags) }
 
-// wireMeta returns nil when there is nothing to send, so the _meta key is
-// left out of the component.
+// Python FastMCP lists tags as a sorted set and sends [] for an empty set.
 func wireMeta(meta map[string]any, tags []string) mcp.Meta {
-	out := mcp.Meta(maps.Clone(meta))
-	if len(tags) > 0 {
-		// Python FastMCP sends tags sorted, and a set has no duplicates.
-		sorted := slices.Compact(slices.Sorted(slices.Values(tags)))
-		out = withNested(out, "fastmcp", "tags", sorted)
+	// Visibility and auth checks can depend on tags set through Meta.
+	if len(tags) == 0 {
+		tags = ComponentTags(meta)
 	}
-	return out
+	sorted := append([]string{}, tags...)
+	slices.Sort(sorted)
+	return withNested(maps.Clone(meta), "fastmcp", "tags", slices.Compact(sorted))
 }
 
 // withNested sets meta[outer][inner], keeping the other keys of an
@@ -377,10 +375,17 @@ func withNested(meta mcp.Meta, outer, inner string, value any) mcp.Meta {
 		meta = mcp.Meta{}
 	}
 	nested := map[string]any{}
-	if existing, ok := meta[outer].(map[string]any); ok {
-		maps.Copy(nested, existing)
-	}
+	maps.Copy(nested, metaFields(meta[outer]))
 	nested[inner] = value
 	meta[outer] = nested
 	return meta
+}
+
+// A namespace can come from the SDK as mcp.Meta or from JSON as a plain map.
+func metaFields(value any) map[string]any {
+	if meta, ok := value.(mcp.Meta); ok {
+		return meta
+	}
+	fields, _ := value.(map[string]any)
+	return fields
 }

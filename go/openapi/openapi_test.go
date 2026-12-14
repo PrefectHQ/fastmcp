@@ -611,3 +611,35 @@ func kindListed(t *testing.T, c *client.Client) string {
 	}
 	return "excluded"
 }
+
+func TestComponentMetadataTagsControlVisibility(t *testing.T) {
+	t.Parallel()
+	s, err := openapi.New("pets", []byte(petsDoc), openapi.WithServerURL(),
+		openapi.WithComponentFunc(func(_ openapi.Route, c *openapi.Component) {
+			c.Tags = nil
+			c.Meta = mcp.Meta{"fastmcp": mcp.Meta{"owner": "ops", "tags": []any{"admin"}}}
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fastmcptest.Connect(t, s)
+	tools, err := client.ListTools(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(tools[0].Meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"fastmcp":{"owner":"ops","tags":["admin"]}}` {
+		t.Errorf("got metadata %s", got)
+	}
+	s.Disable(fastmcp.Match{Tags: []string{"admin"}})
+	tools, err = client.ListTools(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools) != 0 {
+		t.Errorf("listed %v", tools)
+	}
+}

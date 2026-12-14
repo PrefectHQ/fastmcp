@@ -160,7 +160,7 @@ func TestListsShowTheNewestUsableVersionWithTheOthers(t *testing.T) {
 		token string
 		want  string
 	}{
-		"denied the newest": {"read", "map[version:1.0 versions:[1.0]]"},
+		"denied the newest": {"read", "map[tags:[] version:1.0 versions:[1.0]]"},
 		"allowed":           {"admin", "map[tags:[beta] version:2.0 versions:[2.0 1.0]]"},
 	}
 	for name, c := range cases {

@@ -22,6 +22,7 @@ func TestComponentTagsReadsBothForms(t *testing.T) {
 		{"no tags", mcp.Meta{"fastmcp": map[string]any{}}, nil},
 		{"tags are not a list", mcp.Meta{"fastmcp": map[string]any{"tags": "a"}}, nil},
 		{"in process", mcp.Meta{"fastmcp": map[string]any{"tags": []string{"a", "b"}}}, []string{"a", "b"}},
+		{"SDK namespace", mcp.Meta{"fastmcp": mcp.Meta{"tags": []string{"admin"}}}, []string{"admin"}},
 		{"decoded", mcp.Meta{"fastmcp": map[string]any{"tags": []any{"a", 3, "b"}}}, []string{"a", "b"}},
 	}
 	for _, tt := range tests {
@@ -55,5 +56,29 @@ func TestHasTagOnAListedTool(t *testing.T) {
 
 	if !slices.Equal(got, []bool{true, false}) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestComponentTagsReturnsNilForAnEmptyList(t *testing.T) {
+	t.Parallel()
+	meta := mcp.Meta{"fastmcp": map[string]any{"tags": []string{}}}
+	if got := fastmcp.ComponentTags(meta); got != nil {
+		t.Fatalf("got %#v, want nil", got)
+	}
+}
+
+func TestMetadataTagsStillRestrictToolAccess(t *testing.T) {
+	t.Parallel()
+	auth := fastmcp.WithMiddleware(fastmcp.NewAuthMiddleware(fastmcp.RestrictTag("admin", "admin")))
+	s := fastmcp.New("tags", auth)
+	empty := fastmcp.New("tags", auth)
+	fastmcp.AddTool(s, "secret", hello, fastmcp.Meta(mcp.Meta{"fastmcp": mcp.Meta{"tags": []string{"admin"}}}))
+	cs := connect(t, s)
+	call := probes["call"]
+	if got, want := call(t.Context(), cs), call(t.Context(), connect(t, empty)); got != want {
+		t.Errorf("restricted tool returned %q, unknown returned %q", got, want)
+	}
+	if got := listed(t, cs); len(got) != 0 {
+		t.Errorf("listed %v", got)
 	}
 }

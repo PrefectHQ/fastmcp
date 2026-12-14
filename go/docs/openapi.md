@@ -36,7 +36,9 @@ to hide an operation, `openapi.Resource` for a fixed URI, or
 `openapi.ResourceTemplate` to give clients a URI with path variables.
 `WithRouteMapFunc` can choose the component type programmatically.
 `WithComponentFunc` lets you edit names, descriptions, annotations, and
-tags before clients see them.
+tags before clients see them. If `Component.Tags` is empty, the provider
+uses tags from `Component.Meta`. Untagged components list
+`_meta.fastmcp.tags` as `[]`.
 
 ## Calling the API
 

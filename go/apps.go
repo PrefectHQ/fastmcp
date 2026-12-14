@@ -238,9 +238,6 @@ func withApp(meta mcp.Meta, app *AppConfig, uri string) mcp.Meta {
 	if app != nil {
 		// An empty config still declares the component an app.
 		if _, set := meta["ui"].(map[string]any); !set {
-			if meta == nil {
-				meta = mcp.Meta{}
-			}
 			meta["ui"] = map[string]any{}
 		}
 		for key, value := range app.toMeta() {

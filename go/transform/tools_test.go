@@ -236,7 +236,9 @@ func (defsProvider) CallTool(_ context.Context, req *mcp.CallToolRequest) (mcp.R
 
 func TestToolsTagAToolWithNoMeta(t *testing.T) {
 	t.Parallel()
-	got := listed(t, finder(), "other", transform.Tools(map[string]transform.ToolConfig{"other": {Tags: []string{"x"}}}))
+	s := fastmcp.New("odd")
+	s.AddProvider(described{})
+	got := listed(t, s, "odd", transform.Tools(map[string]transform.ToolConfig{"odd": {Tags: []string{"x"}}}))
 
 	if meta, _ := json.Marshal(got["_meta"]); string(meta) != `{"fastmcp":{"tags":["x"]}}` {
 		t.Fatalf("got %s", meta)
