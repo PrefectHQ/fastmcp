@@ -43,5 +43,9 @@
   "memory_server": {
     "url": "https://fastmcp-oss-triage-memory.fastmcp.app/mcp",
     "header_block_id": "2bcc6295-de4c-4c67-9da0-8d76afd78d71"
+  },
+  "code_nodes": {
+    "prefect_api_url": "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581",
+    "service_account_block_id": "5ba21768-79e0-456f-bd8c-f27598e148be"
   }
 }

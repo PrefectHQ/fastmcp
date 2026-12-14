@@ -166,19 +166,26 @@ def pytest_result(command: dict, report: Path) -> dict:
     for case in root.iter("testcase"):
         state = "passed"
         detail = ""
+        teardown = False
         for kind in ("error", "failure", "skipped"):
             node = case.find(kind)
             if node is not None:
                 state = kind
                 detail = (node.text or node.get("message", ""))[-2000:]
+                teardown = node.get("message", "").startswith("failed on teardown")
                 break
-        result["cases"].append(
-            {
-                "id": f"{case.get('classname', '')}::{case.get('name', '')}",
-                "state": state,
-                "detail": detail,
-            }
-        )
+        case_id = f"{case.get('classname', '')}::{case.get('name', '')}"
+        previous = result["cases"][-1] if result["cases"] else None
+        # Pytest reports a teardown error as a second case with the same id. When
+        # the test body already failed, that error is fallout from the failure.
+        if (
+            teardown
+            and previous is not None
+            and previous["id"] == case_id
+            and previous["state"] == "failure"
+        ):
+            continue
+        result["cases"].append({"id": case_id, "state": state, "detail": detail})
     if command["returncode"] == 2:
         errors = [
             case["detail"] for case in result["cases"] if case["state"] == "error"

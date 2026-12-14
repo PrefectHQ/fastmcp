@@ -410,3 +410,26 @@ def test_every_lexicon_is_named_for_its_path():
         assert doc["id"].startswith(
             ("io.prefect.triage.floor.", "io.prefect.triage.work.")
         )
+
+
+def test_slim_keeps_assignees_and_the_issues_a_pr_closes():
+    base = {
+        "number": 9,
+        "user": {"login": "jane", "type": "User"},
+        "labels": [],
+        "assignees": [{"login": "kim"}],
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T00:00:00Z",
+    }
+    pr = feed.slim(
+        base
+        | {
+            "pull_request": {},
+            "body": "Fixes #12, closes PrefectHQ/fastmcp#13 and "
+            "resolves https://github.com/PrefectHQ/fastmcp/issues/14; see #15",
+        }
+    )
+    assert pr["asg"] == ["kim"]
+    assert pr["links"] == [12, 13, 14]
+    issue = feed.slim(base | {"body": "fixes #12"})
+    assert issue["links"] == []

@@ -1878,7 +1878,9 @@ class FastMCP(
                     hashed = parse_hashed_backend_name(name)
                     if hashed is not None:
                         digest, local_name = hashed
-                        tool = await self.get_tool_by_hash(digest, local_name)
+                        tool = await self.get_tool_by_hash(
+                            digest, local_name, version=version
+                        )
 
                 if tool is None:
                     raise NotFoundError(f"Unknown tool: {name!r}")
@@ -1953,10 +1955,20 @@ class FastMCP(
                     raise ToolError(f"Error calling tool {name!r}: {e}") from e
 
     async def _check_resource_access(
-        self, uri: str, version: VersionSpec | None = None
+        self,
+        uri: str,
+        version: VersionSpec | None = None,
+        *,
+        canonical: bool = False,
     ) -> None:
+        """Run the middleware access checks a read of `uri` would run.
+
+        Pass `canonical=True` when `uri` is already known to be the URI the
+        read resolves to, such as a concrete resource's own URI.
+        """
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
-            uri = await self._canonical_resource_uri(uri, version)
+            if not canonical:
+                uri = await self._canonical_resource_uri(uri, version)
             context = MiddlewareContext(
                 message=mcp_types.ReadResourceRequestParams(
                     uri=uri, _meta=_version_request_meta(version)
