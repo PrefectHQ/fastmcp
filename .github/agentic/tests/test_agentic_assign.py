@@ -188,21 +188,68 @@ def test_holds_denounced_and_busy_authors_but_not_vouched_ones() -> None:
     assert ready
 
 
-def test_apply_reads_back_dropped_assignment() -> None:
+def test_apply_reads_back_assignment() -> None:
     entry = {"issue_number": 7274, "pr_number": 7275, "assignee": "yosefther"}
     posted = []
     state = github()
-    made = apply_assignments(
-        [entry], lambda path, body: posted.append((path, body)), reader(state)
-    )
-    assert posted == [
-        ("repos/PrefectHQ/fastmcp/issues/7274/assignees", {"assignees": ["yosefther"]})
-    ]
-    assert made[0]["assigned"] is False
-    assert "didn't take" in next_step(made[0])
     state["repos/PrefectHQ/fastmcp/issues/7274"]["assignees"] = [{"login": "Yosefther"}]
-    made = apply_assignments([entry], lambda path, body: None, reader(state))
+    made = apply_assignments(
+        [entry], lambda path, body=None, **kw: posted.append(path), reader(state)
+    )
+    assert posted == ["repos/PrefectHQ/fastmcp/issues/7274/assignees"]
+    assert made[0]["assigned"] is True
     assert next_step(made[0]) == "assigned @yosefther, PR #7275 reopens: review it"
+
+
+def test_refused_assignment_reopens_the_pr_with_the_gate_bypass() -> None:
+    """GitHub drops an assignee who never commented on the issue (PHLIH, #7244):
+    the App reopens the PR with the gate's bypass label, as a maintainer would."""
+    entry = {"issue_number": 7274, "pr_number": 7275, "assignee": "yosefther"}
+    state = github()
+    pull = state["repos/PrefectHQ/fastmcp/pulls/7275"]
+    calls = []
+
+    def request(path, body=None, *, method=None):
+        calls.append((method or "POST", path, body))
+        if path.endswith("/labels"):
+            pull["labels"].append({"name": "bypass-issue-check"})
+        elif method == "DELETE":
+            pull["labels"] = [
+                label
+                for label in pull["labels"]
+                if label["name"] != "missing-issue-link"
+            ]
+        elif method == "PATCH":
+            pull["state"] = "open"
+
+    made = apply_assignments([entry], request, reader(state))
+    assert calls[1:] == [
+        (
+            "POST",
+            "repos/PrefectHQ/fastmcp/issues/7275/labels",
+            {"labels": ["bypass-issue-check"]},
+        ),
+        (
+            "DELETE",
+            "repos/PrefectHQ/fastmcp/issues/7275/labels/missing-issue-link",
+            None,
+        ),
+        ("PATCH", "repos/PrefectHQ/fastmcp/pulls/7275", {"state": "open"}),
+    ]
+    assert made[0]["assigned"] is False and made[0]["bypassed"] is True
+    assert "reopened PR #7275" in next_step(made[0])
+
+
+def test_failed_bypass_is_reported_not_raised() -> None:
+    entry = {"issue_number": 7274, "pr_number": 7275, "assignee": "yosefther"}
+
+    def request(path, body=None, *, method=None):
+        if not path.endswith("/assignees"):
+            raise RuntimeError("403")
+
+    made = apply_assignments([entry], request, reader(github()))
+    assert made[0]["bypassed"] is False
+    assert "didn't take" in next_step(made[0])
 
 
 def test_gate_closed_pr_changes_the_issue_handoff() -> None:

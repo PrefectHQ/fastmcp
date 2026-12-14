@@ -150,6 +150,9 @@ def reporting_plan(
 ) -> dict:
     """gather (code) -> the role's agent -> deliver (code).
 
+    deliver gets the gathered context too, so it can keep the facts it gathered
+    (not only what the agent said about them).
+
     The agent node is the role plan's own, so its objective and model stay in
     agentic_stack_plans; it gets the gathered context and no instructions.
     """
@@ -164,7 +167,7 @@ def reporting_plan(
         "deliver": code_node(
             "deliver",
             deliver,
-            {"decision": decision},
+            {"decision": decision, "context": OBJECT},
             {"delivery": OBJECT},
             settings,
             300,
@@ -183,6 +186,11 @@ def reporting_plan(
             {"type": "node_output", "node": role, "output": "result"},
             "deliver",
             "decision",
+        ),
+        edge(
+            {"type": "node_output", "node": "gather", "output": "context"},
+            "deliver",
+            "context",
         ),
     ]
     return {

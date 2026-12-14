@@ -8,6 +8,11 @@ it in a maintainer's queue: the triage GitHub App assigns the author, and the
 gate's own `issues.assigned` path reopens the PR for normal review. Assignment is a
 commitment to review, never a merge.
 
+GitHub won't assign someone who never commented on the issue, and drops the
+assignee without an error. Then the App does what a maintainer does by hand: it
+labels the PR `bypass-issue-check` (the gate's own sticky override), clears the
+gate's label, and reopens the PR.
+
 Only the reviewer's own proposal counts, and only when every check it names passed
 and these hold on GitHub right now:
 
@@ -41,6 +46,8 @@ from flows.agentic_digest import maintainer_answered
 from flows.agentic_intake import directly_addresses, hold_reason
 from flows.agentic_labels import labels_of, writable
 from flows.agentic_outcome import GATE_LABEL
+
+BYPASS_LABEL = "bypass-issue-check"
 
 REPOSITORY = "PrefectHQ/fastmcp"
 # Checks a reviewer must have passed, by name, before its proposal is carried out.
@@ -270,7 +277,7 @@ def apply_assignments(
     assignments: list[dict], request: Callable[..., object], read: Read
 ) -> list[dict]:
     """Assign each author, then read the issue back: GitHub drops an assignee it
-    won't accept without an error."""
+    won't accept without an error. A dropped one gets the gate's bypass instead."""
     results = []
     for entry in assignments:
         number = entry["issue_number"]
@@ -287,14 +294,40 @@ def apply_assignments(
             if isinstance(current, dict)
             else set()
         )
-        results.append({**entry, "assigned": entry["assignee"].lower() in logins})
+        assigned = entry["assignee"].lower() in logins
+        result = {**entry, "assigned": assigned}
+        if not assigned:
+            result["bypassed"] = bypass(entry["pr_number"], request, read)
+        results.append(result)
     return results
+
+
+def bypass(pr: int, request: Callable[..., object], read: Read) -> bool:
+    """Reopen a gate-closed PR the way a maintainer would, then read it back.
+
+    The gate skips events from bots and PRs carrying its bypass label, so neither
+    the reopen nor its hourly sweep closes the PR again.
+    """
+    try:
+        request(f"repos/{REPOSITORY}/issues/{pr}/labels", {"labels": [BYPASS_LABEL]})
+        request(f"repos/{REPOSITORY}/issues/{pr}/labels/{GATE_LABEL}", method="DELETE")
+        request(f"repos/{REPOSITORY}/pulls/{pr}", {"state": "open"}, method="PATCH")
+    except Exception:  # noqa: BLE001 - read back below decides
+        pass
+    pull = read(f"repos/{REPOSITORY}/pulls/{pr}")
+    return (
+        isinstance(pull, dict)
+        and pull.get("state") == "open"
+        and BYPASS_LABEL in labels_of(pull)
+    )
 
 
 def next_step(result: dict) -> str:
     who, pr = result["assignee"], result["pr_number"]
     if result.get("assigned"):
         return f"assigned @{who}, PR #{pr} reopens: review it"
+    if result.get("bypassed"):
+        return f"reopened PR #{pr} by @{who} (GitHub refused the assignment): review it"
     return f"GitHub didn't take the assignment of @{who}: assign by hand or decline PR #{pr}"
 
 
@@ -304,7 +337,13 @@ def summary(made: list[dict], held: list[dict], current_mode: str) -> str:
         if current_mode != "on":
             verb = "Would assign"
         else:
-            verb = "Assigned" if entry.get("assigned") else "GitHub dropped"
+            verb = (
+                "Assigned"
+                if entry.get("assigned")
+                else "Reopened the PR of"
+                if entry.get("bypassed")
+                else "GitHub dropped"
+            )
         lines.append(
             f"- {verb} @{entry['assignee']} to #{entry['issue_number']} "
             f"(PR #{entry['pr_number']})"
@@ -328,6 +367,7 @@ def decision_record(result: dict, standing: str, now: datetime) -> dict:
         "pr_number": result["pr_number"],
         "assignee": result["assignee"],
         "assigned": bool(result.get("assigned")),
+        "bypassed": bool(result.get("bypassed")),
         "standing": standing,
         **(result.get("evidence") or {}),
     }

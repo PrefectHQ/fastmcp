@@ -60,7 +60,11 @@ from flows.agentic_labels import (
     triage_labels,
 )
 from flows.agentic_outcome import next_steps, subjects
-from flows.agentic_review_app import LABEL_PERMISSIONS, review_client
+from flows.agentic_review_app import (
+    ASSIGN_PERMISSIONS,
+    LABEL_PERMISSIONS,
+    review_client,
+)
 from flows.agentic_stack import same_json
 from flows.agentic_stack_policy import Batch
 from flows.agentic_stack_runtime import (
@@ -644,7 +648,9 @@ def write_assignments(
             if app is None:
                 raise ValueError("Assignments require the triage GitHub App")
             with review_client(
-                app, secret_sync(app.private_key_block), permissions=LABEL_PERMISSIONS
+                app,
+                secret_sync(app.private_key_block),
+                permissions=ASSIGN_PERMISSIONS,
             ) as client:
                 made = apply_assignments(ready, client.request, github)
             now = datetime.now(UTC)
