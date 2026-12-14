@@ -18,7 +18,7 @@ use crate::{
     Error,
     auth::Touched,
     elicitation::state::{Codec, codec, key_from_env},
-    extension::Extensions,
+    extension::{Entry, Extensions},
     prompts::Prompt,
     resources::Resource,
     tools::Tool,
@@ -159,6 +159,15 @@ pub struct ServerHandle {
     pub(crate) shared: Arc<Shared>,
 }
 
+/// Two handles are equal when they are handles to the same server.
+impl PartialEq for ServerHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+}
+
+impl Eq for ServerHandle {}
+
 impl ServerHandle {
     pub(crate) fn new(components: Components) -> Self {
         Self {
@@ -296,6 +305,38 @@ impl ServerHandle {
         self.extensions().check()?;
         self.codec()?;
         self.providers().served().try_for_each(Self::check_serving)
+    }
+
+    /// An error when a tool the server serves, as its own or through a
+    /// mounted server, runs as a background task and the server has no
+    /// `io.modelcontextprotocol/tasks` extension to run it, which would
+    /// run the tool at once without a word.  Python `FastMCP` refuses to
+    /// serve then too.  A mounted server's tools run on the tasks
+    /// extension of the server the client called, so a mounted server
+    /// needs none of its own.
+    pub(crate) fn check_tasks(&self) -> Result<(), Error> {
+        let extensions = self.extensions();
+        let mut identifiers = extensions.list().iter().map(Entry::identifier);
+        if identifiers.any(|identifier| identifier == crate::protocol::TASKS_EXTENSION_ID) {
+            return Ok(());
+        }
+        let mut pending = vec![self.clone()];
+        while let Some(server) = pending.pop() {
+            let components = server.read();
+            let mut tools = components.tools.iter();
+            if let Some(tool) = tools.find(|tool| tool.task_config().supports_tasks()) {
+                return Err(Error::InvalidTool {
+                    tool: tool.name().to_owned(),
+                    reason: format!(
+                        "it runs as a background task, which needs the {} extension from the fastmcp-rs-tasks crate, and the server has none",
+                        crate::protocol::TASKS_EXTENSION_ID
+                    ),
+                });
+            }
+            drop(components);
+            pending.extend(server.providers().served().cloned());
+        }
+        Ok(())
     }
 
     /// The server's extensions, cloned out of the registry, so that the

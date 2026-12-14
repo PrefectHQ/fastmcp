@@ -317,9 +317,11 @@ impl FastMCP {
 
     /// Checks that the server can serve: every component's state is
     /// registered, every tool can be registered, the extensions fit
-    /// together, and the request-state key can be used.
+    /// together, a tool that runs as a background task has a tasks
+    /// extension to run it, and the request-state key can be used.
     pub(crate) fn freeze(&self, over_http: bool) -> Result<Frozen, Error> {
         self.handle.check_serving()?;
+        self.handle.check_tasks()?;
         capabilities::warn_shadowed(&self.handle.read());
         if over_http && self.handle.configured_keys().is_none() {
             tracing::warn!("{RANDOM_KEY_WARNING}");

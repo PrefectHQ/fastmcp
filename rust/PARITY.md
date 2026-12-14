@@ -44,7 +44,7 @@ for what landed.
 | 21 | Transforms | in progress, branch `transforms` | `add_transform`, tool transforms, search, as-tools |
 | 22 | Visibility and versioning | not started | enable/disable, versions |
 | 23 | Proxy | not started | `create_proxy`, feature `proxy` |
-| 24 | Background tasks on docket-rs | in progress, branch `tasks` | `fastmcp-rs-tasks` |
+| 24 | Background tasks on docket-rs | implemented, conformance and coverage pending | `fastmcp-rs-tasks` |
 | 25 | Sessions | not started | `UserSession`, per-user visibility |
 | 26 | Named auth providers | not started (wave 4b) | `fastmcp-rs-auth-providers` |
 | 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
@@ -62,7 +62,7 @@ progress.
 | Branch | Workstream | State at handoff |
 | --- | --- | --- |
 | `transforms` | 21 transforms | Does not compile (19 errors after the last edits).  Core lookup was tested before them. |
-| `tasks` | 24 tasks on docket-rs | The crate's tests pass; coverage, conformance fixtures and docs left.  Does not advertise `execution.taskSupport` yet: resolve before landing. |
+| `tasks` | 24 tasks on docket-rs | Integrated with telemetry, consent, result wrapping, and events in `tasks-integrated`. See the remaining checks and listing difference below. |
 
 ## Remaining scope
 
@@ -232,6 +232,45 @@ Bug classes from the Go reviews:
 - Python 4.2.8 drops log messages from stdio backends; ours need not.
 
 ### 24. Background tasks on docket-rs
+
+The extension implements `tasks/get`, `tasks/update`, and `tasks/cancel`.
+Results arrive inline on `tasks/get`. There are no separate `tasks/result`
+or `tasks/list` methods. A task keeps its quota slot until its record
+expires and any queued or running work ends. Retrying cancellation
+delivers it to Docket even if the first request stopped after recording
+the cancellation.
+
+Polling refreshes the record but cannot extend a signed input deadline.
+The worker checks when the server recorded the final answer, so time
+in the queue does not invalidate it. Replicas must share the signing key.
+See [Background tasks](docs/tasks.md).
+
+An injected tool shadows a registered tool of the same name for the
+current request. A worker cannot restore the injection. The server
+rejects an attempt to dispatch the injected tool as a task.
+
+On shutdown a private `memory://` worker clears its queue, task records,
+and reservations. Named dockets keep their state across restarts.
+Docket 0.7.1 retains the in-memory store for each URL for the life of
+the process. Its public clear operation leaves stream and consumer
+group metadata behind.
+
+A missing execution after an input update gets five seconds for
+submission. The next poll or cancellation after that window records
+a failure. Replaying the tool could duplicate side effects. This assumes
+synchronized replica clocks. Record writes and Docket submission are
+separate operations.
+
+The Python 4.2.8 HTTP probe omitted `execution.taskSupport` from
+`tools/list`. Rust also omits it because rmcp 3.13's typed `Tool` has
+no such field. Go advertises it. This difference remains open.
+
+The task tests cover all 953 lines in the crate. The Python 4.2.8
+client test uses stdio. The ten-scenario HTTP suite expects
+`tasks-mrtr-composition` to fail because the server requests input
+after task creation.
+
+#### Acceptance criteria
 
 Needs landed 1, 3, 4, 6, 9.  Python: `fastmcp_tasks/fastmcp_tasks/`
 (`extension.py`, `handlers.py`, `keys.py`, `input_loop.py`,

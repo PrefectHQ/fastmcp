@@ -1,6 +1,8 @@
 //! Where a detached [`Context`](crate::Context) sends its log messages and
 //! progress.
 
+use std::time::Duration;
+
 use futures::{FutureExt, future::BoxFuture};
 use serde_json::Value;
 
@@ -44,6 +46,15 @@ pub trait ContextSink: Send + Sync + 'static {
         let _ = (progress, total, message);
         std::future::ready(())
     }
+
+    /// How long the request state of an input round that the detached
+    /// handler ends stays valid, in place of the server's
+    /// [`request_state_ttl`](crate::FastMCP::request_state_ttl), or `None`
+    /// for the server's. A background task can give each round its own
+    /// deadline when it signs the request state.
+    fn request_state_ttl(&self) -> Option<Duration> {
+        None
+    }
 }
 
 impl ContextSink for () {}
@@ -62,6 +73,7 @@ pub(super) trait DynSink: Send + Sync {
         total: Option<f64>,
         message: Option<String>,
     ) -> BoxFuture<'_, ()>;
+    fn request_state_ttl(&self) -> Option<Duration>;
 }
 
 impl<S: ContextSink> DynSink for S {
@@ -84,5 +96,9 @@ impl<S: ContextSink> DynSink for S {
         message: Option<String>,
     ) -> BoxFuture<'_, ()> {
         ContextSink::progress(self, progress, total, message).boxed()
+    }
+
+    fn request_state_ttl(&self) -> Option<Duration> {
+        ContextSink::request_state_ttl(self)
     }
 }

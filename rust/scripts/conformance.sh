@@ -56,4 +56,14 @@ for checks in "${results[@]}"; do
 		status=1
 	fi
 done
+# --requirements leaves extension scenarios unscored. Run each separately
+# so a regression in any one of the task methods fails the job.
+tasks_expected=$(dirname "$expected")/tasks-expected-failures.yml
+for scenario in tasks-capability-negotiation tasks-lifecycle tasks-wire-fields \
+    tasks-request-state-removal tasks-mrtr-input tasks-request-headers \
+    tasks-dispatch-and-envelope tasks-required-task-error tasks-mrtr-composition \
+    tasks-status-notifications; do
+	npx --yes "$suite" server --url "$url" --scenario "$scenario" \
+		--expected-failures "$tasks_expected" --output-dir "$dir/$scenario" || status=1
+done
 exit "$status"

@@ -34,8 +34,8 @@ use std::{fmt, sync::Arc};
 use futures::{FutureExt, future::BoxFuture};
 
 pub(crate) use self::dispatch::{
-    call_tool, found_prompt, found_resource, found_tool, list_prompts, list_resource_templates,
-    list_resources, list_tools, read_resource, render_prompt,
+    call_tool, found_prompt, found_resource, found_tool, found_with_task, list_prompts,
+    list_resource_templates, list_resources, list_tools, read_resource, render_prompt,
 };
 #[cfg(feature = "http-server")]
 pub(crate) use self::headers::called_tool;
@@ -53,6 +53,7 @@ use crate::{
         ReadResourceRequestParams, ReadResourceResponse, Resource, ResourceTemplate, Tool,
     },
     server::changes::Changed,
+    tools::TaskConfig,
 };
 
 /// Components that live outside a server's own registry, such as those of
@@ -112,6 +113,26 @@ pub trait Provider: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Option<CallToolResponse>, RequestError>> + Send {
         let _ = (params, ctx);
         std::future::ready(Ok(None))
+    }
+
+    /// How the calls of the tool named `name` run as background tasks,
+    /// which the server's tasks extension reads after
+    /// [`get_tool`](Self::get_tool) has found the tool.  The default is
+    /// [`TaskConfig::forbidden`], so a provider's tools run at once unless
+    /// it says otherwise.  A provider that forwards calls to another
+    /// server, as a proxy does, keeps the default, because the other
+    /// server runs the call.  A provider that wraps another passes the
+    /// question on, or its tools run at once. Return `None` when a
+    /// delegated lookup denies the caller or no longer finds the tool.
+    /// A visible tool that runs only directly returns
+    /// `Some(TaskConfig::forbidden())`.
+    fn tool_task_config(
+        &self,
+        name: &str,
+        ctx: &Context,
+    ) -> impl Future<Output = Option<TaskConfig>> + Send {
+        let _ = (name, ctx);
+        std::future::ready(Some(TaskConfig::forbidden()))
     }
 
     /// Every fixed resource the provider serves.
@@ -242,6 +263,11 @@ pub(crate) trait DynProvider: Send + Sync {
         params: CallToolRequestParams,
         ctx: Context,
     ) -> Answer<'_, Option<CallToolResponse>>;
+    fn tool_task_config<'a>(
+        &'a self,
+        name: &'a str,
+        ctx: &'a Context,
+    ) -> BoxFuture<'a, Option<TaskConfig>>;
     fn list_resources<'a>(&'a self, ctx: &'a Context) -> Answer<'a, Vec<Resource>>;
     fn list_resource_templates<'a>(&'a self, ctx: &'a Context)
     -> Answer<'a, Vec<ResourceTemplate>>;
@@ -282,6 +308,14 @@ impl<P: Provider> DynProvider for P {
         ctx: Context,
     ) -> Answer<'_, Option<CallToolResponse>> {
         Provider::call_tool(self, params, ctx).boxed()
+    }
+
+    fn tool_task_config<'a>(
+        &'a self,
+        name: &'a str,
+        ctx: &'a Context,
+    ) -> BoxFuture<'a, Option<TaskConfig>> {
+        Provider::tool_task_config(self, name, ctx).boxed()
     }
 
     fn list_resources<'a>(&'a self, ctx: &'a Context) -> Answer<'a, Vec<Resource>> {

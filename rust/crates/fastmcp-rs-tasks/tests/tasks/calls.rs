@@ -1,0 +1,281 @@
+//! Which calls run as tasks: the tool's mode against whether the client
+//! declared the tasks extension, and the calls that get their own error at
+//! once with no task.
+
+use crate::harness;
+
+use fastmcp::{
+    Context, FastMCP,
+    auth::require_scopes,
+    client::Client,
+    protocol::CallToolResponse,
+    tools::{TaskConfig, Tool, ToolError},
+};
+use fastmcp_tasks::TasksExtension;
+use harness::{call, connect, result_text, settle, start};
+use rstest::rstest;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize, JsonSchema)]
+struct Who {
+    name: String,
+}
+
+fn greet(name: &str, task: impl Into<TaskConfig>) -> Tool {
+    Tool::new(name, |_: Context, who: Who| async move {
+        format!("Hello, {}!", who.name)
+    })
+    .task(task)
+}
+
+fn server(tools: impl IntoIterator<Item = Tool>) -> FastMCP {
+    FastMCP::new("s")
+        .tools(tools)
+        .extension(TasksExtension::new().name(harness::docket_name()))
+}
+
+/// Whether the call's response is a task, or the tool's text.
+fn kind(response: &CallToolResponse) -> String {
+    match response {
+        CallToolResponse::Task(_) => "task".to_owned(),
+        CallToolResponse::Complete(result) => result.content[0].as_text().unwrap().text.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+#[rstest]
+#[case::optional_with_the_extension(TaskConfig::optional(), true, "task")]
+#[case::required_with_the_extension(TaskConfig::required(), true, "task")]
+#[case::optional_without_it_runs_at_once(TaskConfig::optional(), false, "Hello, Ada!")]
+#[case::forbidden_runs_at_once(TaskConfig::forbidden(), true, "Hello, Ada!")]
+#[tokio::test]
+async fn the_mode_and_the_client_decide(
+    #[case] mode: TaskConfig,
+    #[case] declared: bool,
+    #[case] expected: &str,
+) {
+    let mcp = server([greet("greet", mode)]);
+    let client = if declared {
+        connect(&mcp).await
+    } else {
+        Client::connect(&mcp).await.unwrap()
+    };
+
+    let response = call(&client, "greet", json!({ "name": "Ada" }))
+        .await
+        .unwrap();
+
+    assert_eq!(kind(&response), expected);
+}
+
+#[tokio::test]
+async fn a_required_tool_refuses_a_client_without_the_extension() {
+    let client = Client::connect(&server([greet("greet", true).task(TaskConfig::required())]))
+        .await
+        .unwrap();
+
+    let refused = call(&client, "greet", json!({ "name": "Ada" })).await;
+
+    assert_eq!(
+        refused.unwrap_err(),
+        (
+            -32021,
+            "Tool 'greet' requires the tasks extension (io.modelcontextprotocol/tasks); the client did not declare it for this request.".to_owned()
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_task_completes_with_the_tool_s_result() {
+    let client = connect(&server([greet("greet", true)])).await;
+
+    let id = start(&client, "greet", json!({ "name": "Ada" })).await;
+    let task = settle(&client, &id).await;
+
+    assert_eq!(
+        (&task["status"], result_text(&task)),
+        (&json!("completed"), "Hello, Ada!")
+    );
+    assert_eq!(
+        task["result"]["structuredContent"],
+        json!({"result":"Hello, Ada!"})
+    );
+    assert_eq!(task["result"]["_meta"]["fastmcp"]["wrap_result"], true);
+}
+
+#[tokio::test]
+async fn a_new_task_is_working_with_the_tool_s_poll_interval() {
+    let tool = greet(
+        "greet",
+        TaskConfig::optional().poll_interval(std::time::Duration::from_millis(250)),
+    );
+    let client = connect(&server([tool])).await;
+
+    let response = call(&client, "greet", json!({ "name": "Ada" }))
+        .await
+        .unwrap();
+
+    let CallToolResponse::Task(created) = response else {
+        panic!("no task: {response:?}");
+    };
+    assert_eq!(
+        (
+            created.task.status,
+            created.task.poll_interval_ms,
+            created.task.ttl_ms
+        ),
+        (
+            fastmcp::protocol::TaskStatus::Working,
+            Some(250),
+            Some(900_000)
+        )
+    );
+}
+
+/// The error of calling `name` with `arguments`.
+async fn error(client: &Client, name: &str, arguments: Value) -> Value {
+    match call(client, name, arguments).await {
+        Ok(CallToolResponse::Complete(result)) => {
+            json!(["result", result.content[0].as_text().unwrap().text])
+        }
+        Ok(other) => json!(["other", format!("{other:?}")]),
+        Err((code, message)) => json!([code, message]),
+    }
+}
+
+#[tokio::test]
+async fn a_hidden_task_tool_answers_as_an_unknown_tool_does() {
+    let hidden = greet("secret", TaskConfig::required()).auth(require_scopes(["admin"]));
+    let client = connect(&server([hidden])).await;
+
+    let (secret, unknown) = (
+        error(&client, "secret", json!({ "name": "Ada" })).await,
+        error(&client, "nothing", json!({ "name": "Ada" })).await,
+    );
+
+    assert_eq!(
+        secret,
+        unknown
+            .to_string()
+            .replace("nothing", "secret")
+            .parse::<Value>()
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn arguments_that_do_not_fit_make_no_task() {
+    let mcp = server([greet("greet", TaskConfig::required())]);
+    let (tasks, plain) = (
+        connect(&mcp).await,
+        connect(&server([greet("greet", false)])).await,
+    );
+
+    let (with_tasks, without) = (
+        error(&tasks, "greet", json!({ "nom": "Ada" })).await,
+        error(&plain, "greet", json!({ "nom": "Ada" })).await,
+    );
+
+    assert_eq!(with_tasks, without);
+}
+
+#[tokio::test]
+async fn a_tool_error_completes_the_task_with_an_error_result() {
+    let failing = Tool::new("fail", |_: Context, _: Who| async {
+        Err::<String, _>(ToolError::new("This job intentionally fails for testing"))
+    })
+    .task(true);
+    let client = connect(&server([failing])).await;
+
+    let id = start(&client, "fail", json!({ "name": "Ada" })).await;
+    let task = settle(&client, &id).await;
+
+    assert_eq!(
+        (
+            &task["status"],
+            &task["result"]["isError"],
+            result_text(&task)
+        ),
+        (
+            &json!("completed"),
+            &json!(true),
+            "This job intentionally fails for testing"
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_protocol_error_fails_the_task_with_the_error() {
+    let failing = Tool::new("fail", |_: Context, _: Who| async {
+        Err::<String, _>(fastmcp::ProtocolError::internal(
+            "Protocol-level failure for testing",
+        ))
+    })
+    .task(true);
+    let client = connect(&server([failing])).await;
+
+    let id = start(&client, "fail", json!({ "name": "Ada" })).await;
+    let task = settle(&client, &id).await;
+
+    assert_eq!(
+        (&task["status"], &task["error"], &task["statusMessage"]),
+        (
+            &json!("failed"),
+            &json!({ "code": -32603, "message": "Protocol-level failure for testing" }),
+            &json!("Protocol-level failure for testing")
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_panicking_tool_completes_the_task_as_a_direct_call_does() {
+    let panicking = Tool::new("panic", |_: Context, _: Who| async {
+        panic!("secret detail");
+        #[expect(unreachable_code, reason = "the handler's type needs a result")]
+        "never"
+    })
+    .task(true);
+    let client = connect(&server([panicking])).await;
+
+    let id = start(&client, "panic", json!({ "name": "Ada" })).await;
+    let task = settle(&client, &id).await;
+
+    let direct = Client::connect(&server([]).tool(Tool::new(
+        "panic",
+        |_: Context, _: Who| async {
+            panic!("secret detail");
+            #[expect(unreachable_code, reason = "the handler's type needs a result")]
+            "never"
+        },
+    )))
+    .await
+    .unwrap();
+    let direct = call(&direct, "panic", json!({ "name": "Ada" }))
+        .await
+        .unwrap();
+    let CallToolResponse::Complete(direct) = direct else {
+        panic!("the direct call made a task");
+    };
+    let direct = serde_json::to_value(direct).unwrap();
+    assert_eq!(
+        (
+            &task["status"],
+            &task["result"]["content"],
+            &task["result"]["isError"]
+        ),
+        (&json!("completed"), &direct["content"], &json!(true))
+    );
+}
+
+#[tokio::test]
+async fn a_server_with_task_tools_and_no_extension_does_not_serve() {
+    let mcp = FastMCP::new("s").tool(greet("greet", true));
+
+    let refused = Client::connect(&mcp).await;
+
+    assert!(refused.unwrap_err().to_string().contains(
+        "it runs as a background task, which needs the io.modelcontextprotocol/tasks extension"
+    ));
+}

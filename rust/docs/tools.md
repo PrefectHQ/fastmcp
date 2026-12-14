@@ -11,6 +11,13 @@ to do something. For content that the client reads by URI, use a
 [resource](resources.md), and for a message template that a user picks, use a
 [prompt](prompts.md).
 
+A long call can return a task ID while a worker runs the tool. See
+[Background tasks](tasks.md) for `#[tool(task)]` and `TasksExtension`.
+Use a registered tool for background work. An injected tool belongs to
+one request, so a worker cannot restore it. If an injected tool shadows
+a registered task, the injected tool's mode applies. A request to run
+the injected tool in the background fails with `-32602`.
+
 ## Registering a tool
 
 `#[tool]` turns a function into a tool, and `tools![..]` collects tools for

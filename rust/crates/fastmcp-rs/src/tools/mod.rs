@@ -14,6 +14,7 @@ pub(crate) mod registry;
 mod result;
 pub(crate) mod schema;
 pub(crate) mod serve;
+mod task;
 
 use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
@@ -29,6 +30,8 @@ pub use self::{
     error::ToolError,
     feedback::{FeedbackReport, feedback_tool},
     result::{IntoToolResult, Json, ToolResult},
+    serve::FoundTool,
+    task::{TaskConfig, TaskMode},
 };
 use crate::{
     Context,
@@ -72,6 +75,7 @@ pub struct Tool {
     handler: Handler,
     state: Vec<StateRequirement>,
     timeout: Option<Duration>,
+    task: TaskConfig,
     pub(crate) auth: crate::auth::AuthChecks,
     /// The tags, which every change to `_meta` writes back into
     /// `_meta.fastmcp.tags`.
@@ -113,6 +117,7 @@ impl Tool {
             handler,
             state: Vec::new(),
             timeout: None,
+            task: TaskConfig::forbidden(),
             auth: crate::auth::AuthChecks::default(),
             tags: Vec::new(),
             invalid_output_schema: None,
@@ -287,6 +292,17 @@ impl Tool {
         self
     }
 
+    /// Makes the tool's calls run as background tasks, as Python
+    /// `FastMCP`'s `task=` does: `true` or [`TaskConfig::optional`] when
+    /// the client asks, [`TaskConfig::required`] always.  The tasks run on
+    /// the server's `io.modelcontextprotocol/tasks` extension, from the
+    /// `fastmcp-rs-tasks` crate, and serving fails without one.
+    #[must_use]
+    pub fn task(mut self, config: impl Into<TaskConfig>) -> Tool {
+        self.task = config.into();
+        self
+    }
+
     /// Merges an MCP Apps configuration into the tool's `_meta.ui`.
     #[must_use]
     pub fn app(self, config: AppConfig) -> Tool {
@@ -319,6 +335,10 @@ impl Tool {
 
     pub(crate) fn definition(&self) -> &protocol::Tool {
         &self.definition
+    }
+
+    pub(crate) fn task_config(&self) -> TaskConfig {
+        self.task
     }
 
     pub(crate) fn required_state(&self) -> Vec<StateRequirement> {

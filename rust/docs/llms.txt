@@ -8,6 +8,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 
 - [Quickstart](quickstart.md): Install fastmcp-rs, write a server with one tool, test it, and run it.
 - [Tools](tools.md): Expose Rust functions as operations that a model can call, with schemas built from Rust types.
+- [Background tasks](tasks.md) covers polling, input requests, and cancellation for long tool calls.
 - [Resources](resources.md): Serve content that clients read by URI, from fixed resources and URI templates.
 - [Prompts](prompts.md): Offer reusable message templates that users pick and fill in.
 - [Completion](completion.md): Suggest values for a prompt's arguments and a resource template's variables while the user types.

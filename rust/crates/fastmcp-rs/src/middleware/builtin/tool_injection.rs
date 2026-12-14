@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use crate::{
-    Context,
+    Context, ProtocolError,
     middleware::{Middleware, Next, RequestError},
-    protocol::{self, CallToolRequestParams, CallToolResponse},
-    tools::Tool,
+    protocol::{
+        self, CallToolRequestParams, CallToolResponse, ErrorCode, ErrorData, TASKS_EXTENSION_ID,
+    },
+    tools::{TaskMode, Tool},
 };
 
 /// What an [`InjectedTool`]'s guard says about a caller.
@@ -202,10 +204,38 @@ impl Middleware for ToolInjectionMiddleware {
             .get::<InjectedCall>()
             .is_none_or(|set| set.0.name() != params.name)
         {
+            check_task(&ctx, &injected.tool)?;
             ctx.insert(InjectedCall(injected.tool.clone()));
         }
         next.run(params, ctx).await
     }
+}
+
+/// The detached worker cannot recover a request's injected handler.
+/// A mounted server may also inject a tool while handling a queued leg.
+fn check_task(ctx: &Context, tool: &Tool) -> Result<(), ProtocolError> {
+    let task = tool.task_config();
+    let declared = ctx.client_supports_extension(TASKS_EXTENSION_ID);
+    if ctx.task_leg || (task.supports_tasks() && declared) {
+        return Err(ProtocolError::invalid_params(
+            "An injected tool cannot run as a background task.",
+        ));
+    }
+    if task.mode() == TaskMode::Required {
+        let message = format!(
+            "Tool '{}' requires the tasks extension ({TASKS_EXTENSION_ID}); the client did not declare it for this request.",
+            tool.name()
+        );
+        let data =
+            serde_json::json!({"requiredCapabilities":{"extensions":{TASKS_EXTENSION_ID:{}}}});
+        return Err(ErrorData::new(
+            ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY,
+            message,
+            Some(data),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// The injected tool that answers the current `tools/call`, which

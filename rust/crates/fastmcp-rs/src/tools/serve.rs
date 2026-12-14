@@ -2,7 +2,9 @@
 
 use std::borrow::Cow;
 
-use super::Tool;
+use serde_json::Value;
+
+use super::{TaskConfig, Tool};
 use crate::{
     Context, ProtocolError, ServerHandle,
     auth::{Access, Component, Guarded, Listing},
@@ -11,7 +13,8 @@ use crate::{
     extension::ToolCallNext,
     middleware::{InjectedCall, RequestError},
     protocol::{
-        self, CallToolRequestParams, CallToolResponse, ListToolsResult, PaginatedRequestParams,
+        self, CallToolRequestParams, CallToolResponse, JsonObject, ListToolsResult,
+        PaginatedRequestParams,
     },
     server::{
         Options,
@@ -72,14 +75,23 @@ impl Operation for CallTool {
     /// replaced while the interceptors run, so
     /// [`ServerHandle::call_tool`] checks the one it runs again.
     async fn answer(self, ctx: Context) -> Result<CallToolResponse, RequestError> {
-        let registered = ctx.server().read().tools.get(&self.0.name).cloned();
-        let hidden = registered.is_some_and(|tool| !tool.visible_to(&Access::of(&ctx)));
+        let selected = injected(&ctx, &self.0.name)
+            .or_else(|| ctx.server().read().tools.get(&self.0.name).cloned());
+        let hidden = selected.is_some_and(|tool| !tool.visible_to(&Access::of(&ctx)));
         if hidden {
             return Err(super::registry::unknown(&self.0.name).into());
         }
         let next = ToolCallNext::first(&ctx.server().extensions());
         next.run(self.0, ctx).await
     }
+}
+
+/// Lookups in the interceptor chain must see the same handler as
+/// dispatch. An injected tool shadows a registered task of the same name.
+fn injected(ctx: &Context, name: &str) -> Option<Tool> {
+    ctx.get::<InjectedCall>()
+        .map(|call| call.0)
+        .filter(|tool| tool.name() == name)
 }
 
 impl ServerHandle {
@@ -124,19 +136,25 @@ impl ServerHandle {
         ctx: Context,
         resolved: fn(&str),
     ) -> Result<CallToolResponse, RequestError> {
-        let injected = ctx
-            .get::<InjectedCall>()
-            .filter(|call| call.0.name() == params.name);
+        let injected = injected(&ctx, &params.name);
         let from_registry = injected.is_none();
-        let tool = match injected {
-            Some(call) => Some(call.0),
-            None => self.read().tools.get(&params.name).cloned(),
-        };
+        let tool = injected.or_else(|| self.read().tools.get(&params.name).cloned());
         let caller = crate::auth::current_caller();
         let runnable = |tool: &Tool| caller.as_ref().is_none_or(|a| tool.runnable_by(self, a));
-        let Some(tool) = tool.filter(runnable) else {
+        let Some(tool) = tool else {
             return crate::providers::call_tool(self, params, ctx).await;
         };
+        // The task can spend time queued or waiting for input. Check the
+        // same copy that runs, even if a mount or middleware changed it.
+        if ctx.task_leg && !tool.task_config().supports_tasks() {
+            return Err(super::registry::unknown(&params.name).into());
+        }
+        if !runnable(&tool) {
+            if ctx.task_leg {
+                return Err(super::registry::unknown(&params.name).into());
+            }
+            return crate::providers::call_tool(self, params, ctx).await;
+        }
         if from_registry {
             resolved(tool.name());
         }
@@ -146,6 +164,82 @@ impl ServerHandle {
             .answering(params.input_responses, params.request_state);
         let ctx = ctx.for_call(request);
         drive(&ctx, |ctx| tool.call(&ctx, arguments.clone())).await
+    }
+}
+
+/// A tool as a `tools/call` by the context's caller would reach it, which
+/// [`ServerHandle::find_tool`] returns.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct FoundTool {
+    /// The tool's definition, under the name the call used.
+    pub definition: protocol::Tool,
+    /// How the tool's calls run as background tasks.
+    pub task: TaskConfig,
+}
+
+impl FoundTool {
+    /// What is wrong with `arguments` for the tool's input schema, in the
+    /// words of the error a call with them would get, or `None` when the
+    /// check finds nothing.  It checks types, enums, bounds, required
+    /// arguments, and arguments a closed schema does not name, so a call
+    /// it passes can still fail to deserialize.
+    pub fn argument_problem(&self, arguments: Option<&JsonObject>) -> Option<String> {
+        let arguments = Value::Object(arguments.cloned().unwrap_or_default());
+        super::args::mismatch(&arguments, &self.definition.input_schema)
+            .map(|reason| format!("invalid arguments: {reason}"))
+    }
+}
+
+impl ServerHandle {
+    /// The tool that a `tools/call` of `name` from `ctx`'s caller would
+    /// run. An injected tool takes precedence over the server's own tool.
+    /// A local tool hidden by its checks or by `AuthMiddleware`
+    /// answers as an unknown tool. If no
+    /// local tool matches, the first matching provider serves the call,
+    /// through mounted servers, namespaces, and renames.  `None` is what
+    /// the call would answer as an unknown tool.
+    ///
+    /// The tasks extension reads it before it makes a task, so that a
+    /// hidden tool answers a task call as an unknown one does.
+    pub async fn find_tool(&self, name: &str, ctx: &Context) -> Option<FoundTool> {
+        let access = Access::of(ctx);
+        let own = injected(ctx, name).or_else(|| self.read().tools.get(name).cloned());
+        if let Some(tool) = own {
+            return tool.runnable_by(self, &access).then(|| FoundTool {
+                definition: tool.definition().clone(),
+                task: tool.task_config(),
+            });
+        }
+        crate::providers::found_with_task(self, &access, name, ctx).await
+    }
+
+    /// Answers a `tools/call` with `ctx`, a [detached](Context::detached)
+    /// context, as the server answers a client's call after its middleware
+    /// and interceptors: it runs [`call_tool`](Self::call_tool) as the
+    /// context's caller, so the tool's checks and every `AuthMiddleware`'s
+    /// apply to the snapshot's access token, and a tool's failure becomes
+    /// a result with `isError: true`, its text hidden when the server
+    /// masks error details.
+    ///
+    /// Each round checks that the tool still allows task execution.
+    /// A replacement that only allows direct calls answers as unknown.
+    ///
+    /// # Errors
+    ///
+    /// Returns the call's protocol error, such as an unknown tool's.
+    pub async fn answer_task_call(
+        &self,
+        params: CallToolRequestParams,
+        ctx: Context,
+    ) -> Result<CallToolResponse, ProtocolError> {
+        let name = params.name.clone();
+        let request = Incoming::method(Cow::Borrowed("tools/call")).on(&name, None);
+        let mut ctx = ctx.for_call(request);
+        ctx.task_leg = true;
+        let caller = Access::of(&ctx);
+        let outcome = crate::auth::with_caller(caller, self.call_tool(params, ctx.clone())).await;
+        outcome.or_else(|error| error.into_tool_response(&ctx))
     }
 }
 
@@ -216,7 +310,7 @@ impl Tool {
     /// Whether the caller of `access` may run this tool: its own checks
     /// and every `AuthMiddleware` on `server` allow it.  The checks run
     /// user code, so the caller must not hold the registry's lock.
-    fn runnable_by(&self, server: &ServerHandle, access: &Access) -> bool {
+    pub(crate) fn runnable_by(&self, server: &ServerHandle, access: &Access) -> bool {
         self.visible_to(access) && layers_allow(server, access, self.definition())
     }
 }

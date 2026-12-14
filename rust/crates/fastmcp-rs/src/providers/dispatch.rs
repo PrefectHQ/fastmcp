@@ -9,6 +9,7 @@ use futures::future::join_all;
 use super::{Answer, DynProvider, Entry};
 use crate::{
     Context, ProtocolError, ServerHandle,
+    auth::Access,
     context::Incoming,
     middleware::RequestError,
     protocol::{
@@ -16,6 +17,7 @@ use crate::{
         ReadResourceRequestParams, ReadResourceResponse, Resource, ResourceTemplate, Tool,
     },
     resources::serve::Listed,
+    tools::FoundTool,
 };
 
 /// A provider's list method, as a function the merge can call on each.
@@ -131,7 +133,9 @@ pub(crate) async fn call_tool(
     let request = Incoming::method(Cow::Borrowed("tools/call"))
         .on(&params.name, params.arguments.as_ref())
         .answering(params.input_responses.clone(), params.request_state.clone());
-    let ctx = ctx.for_call(request);
+    let mut delegated = ctx.for_call(request);
+    delegated.task_leg = ctx.task_leg;
+    let ctx = delegated;
     let unknown = || ProtocolError::invalid_params(format!("unknown tool: {}", params.name));
     let caller = crate::auth::current_caller();
     for entry in server.providers().list() {
@@ -143,6 +147,17 @@ pub(crate) async fn call_tool(
         // tool does, as the server's own hidden tool does.
         let allowed = |access| crate::tools::serve::layers_allow(server, access, &tool);
         if !caller.as_ref().is_none_or(allowed) {
+            return Err(unknown().into());
+        }
+        // A provider can replace a removed local tool, or take over
+        // after another provider declines the call. It must opt in itself.
+        if ctx.task_leg
+            && !entry
+                .provider
+                .tool_task_config(&params.name, &ctx)
+                .await
+                .is_some_and(|task| task.supports_tasks())
+        {
             return Err(unknown().into());
         }
         if let Some(response) = entry
@@ -163,6 +178,28 @@ pub(crate) async fn found_tool(server: &ServerHandle, name: &str, ctx: &Context)
         if let Some(tool) = looked_up(entry, name, ctx).await {
             return Some(tool);
         }
+    }
+    None
+}
+
+/// The tool `name` that a call reaches through `server`'s providers, as
+/// [`call_tool`] routes it, with the task configuration its provider
+/// gives it, or `None` when the call would answer as an unknown tool.
+pub(crate) async fn found_with_task(
+    server: &ServerHandle,
+    access: &Access,
+    name: &str,
+    ctx: &Context,
+) -> Option<FoundTool> {
+    for entry in server.providers().list() {
+        let Some(definition) = looked_up(entry, name, ctx).await else {
+            continue;
+        };
+        if !crate::tools::serve::layers_allow(server, access, &definition) {
+            return None;
+        }
+        let task = entry.provider.tool_task_config(name, ctx).await?;
+        return Some(FoundTool { definition, task });
     }
     None
 }

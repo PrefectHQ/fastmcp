@@ -151,6 +151,11 @@ with `crate`, as in `#[tool(crate = "my_sdk::fastmcp")]`; `#[resource]` and
 
 ## Errors
 
+For background tasks, add `fastmcp-rs-tasks`, register
+`.extension(fastmcp_tasks::TasksExtension::new())`, and mark the tool with
+`#[tool(task)]`. To require task support, use
+`#[tool(task = fastmcp::tools::TaskConfig::required())]`. See `docs/tasks.md`.
+
 A tool that returns `Result<_, ToolError>` reports failure two ways.
 `ToolError::new("...")` is a message written for the caller: the client gets
 a result with `isError: true` and that text. Any other error converts into a
