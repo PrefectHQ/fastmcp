@@ -399,9 +399,8 @@ documented shutdown order does not hang; clamp `maxAgeMs` and `ttlMs` before
 converting to `Duration` (a huge `ttlMs` gets the longest lease); a slow
 receiver must not hold the shared sender pass; a send interval of zero must
 not spin; `maxAgeMs: 0` is expressible; HTTP 400 on header mismatch is
-correct (Python's client retries).  Branch layout: `events` holds the core and
-poll/stream/source tests; `events-redis` the Redis log; `events-webhooks` the
-webhook delivery; merge the helpers into `events` (see its handoff note).
+correct (Python's client retries). A busy principal keeps its subscription
+and cursor. The next delivery pass retries admission when a slot is free.
 
 ### 28. Response caching middleware (not started)
 
