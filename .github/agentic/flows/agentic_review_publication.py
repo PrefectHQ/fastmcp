@@ -174,14 +174,27 @@ def post_review(
                 "reason": "Fresh review and verification found unchanged public feedback",
                 "previous_review": review_receipt(number, latest, reviewer),
             }
-        # Legacy/edited same-revision prose must not be silently adopted. Structured
-        # changed findings, including resolutions, can produce a new guarded review.
+        # A review this app posted on the same head and baseline without
+        # comparable findings (the PR reviewer's format, older prose, or a human
+        # edit) already stands for this revision. Don't adopt it as this
+        # review, and don't post a second one over it: report it as kept. This
+        # used to fail delivery, and follow-through re-ran the whole triage on
+        # the unchanged revision up to three times per deploy, failing the same
+        # way each time. Structured changed findings, including resolutions, can
+        # still produce a new guarded review.
         if (
             latest
             and (latest.get("body") or "").startswith(marker)
             and (feedback is None or previous is None)
         ):
-            raise ValueError("A different review already exists for this revision")
+            return {
+                "pr_number": number,
+                "status": "kept_existing_review",
+                "verified_head_sha": head,
+                "verified_baseline_sha": baseline,
+                "reason": "A review of this head and baseline already exists",
+                "previous_review": review_receipt(number, latest, reviewer),
+            }
         review = github.request(
             prefix + "/reviews", {"commit_id": head, "event": "COMMENT", "body": body}
         )
