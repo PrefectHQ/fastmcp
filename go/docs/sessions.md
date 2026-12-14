@@ -195,7 +195,16 @@ and `end_session` deletes a session at once. Callers without a token are
 one caller, so on a server without authentication the session limit is
 shared by every client. The server counts a caller's sessions in the
 session store, in the collection `fastmcp_session_index`, which Python
-does not read.
+does not read. Each create or change reserves a slot while the server
+writes the state. Afterward the server starts the index's expiry timer
+so the index lasts at least as long as the session. If setting that
+timer fails, the index may persist until the next write. A full index
+is checked against live sessions, so ended or expired IDs free up slots.
+An unreadable index blocks creation and updates until it expires or is
+repaired. Existing sessions remain readable and can still be ended.
+
+Use the same limits and lifetime on all replicas. The count is approximate
+when replicas write concurrently or when a writer bypasses the index.
 
 ```go
 s := fastmcp.New("shop", fastmcp.WithMaxSessionSize(64))

@@ -3,7 +3,6 @@ package fastmcp
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -29,10 +28,16 @@ func ownerOf(ctx context.Context) (*Server, error) {
 // request in ctx, which CreateSession made and so expires.
 func (s *Server) sessionOf(ctx context.Context, id string) *SessionState {
 	principal, ok := principalOf(ctx)
-	return &SessionState{
+	session := &SessionState{
 		store: s.sessionStore(), key: sessionKey(principal, ok, id),
 		ttl: s.sessions.sessionTTL(), maxSize: s.sessions.maxSessionSize(),
 	}
+	if limit := s.sessions.maxCallerSessions(); limit > 0 && id != userSessionID {
+		session.quota = &sessionQuota{
+			mu: &s.sessions.indexMu, key: principalSegment(principal, ok), id: id, limit: limit,
+		}
+	}
+	return session
 }
 
 // UserSession returns the session of the caller of the request in ctx,
@@ -95,59 +100,10 @@ func CreateSession(ctx context.Context) (SessionID, error) {
 		return "", err
 	}
 	id := newUUID()
-	if limit := s.sessions.maxCallerSessions(); limit > 0 {
-		if err := s.admitSession(ctx, id, limit); err != nil {
-			return "", err
-		}
-	}
 	if err := s.sessionOf(ctx, id).create(ctx, time.Now()); err != nil {
 		return "", err
 	}
 	return SessionID(id), nil
-}
-
-// sessionIndexCollection is the store collection of each caller's index
-// of the sessions CreateSession made for it: a Go record that Python
-// FastMCP does not read, so it is kept apart from Python's state.
-const sessionIndexCollection = "fastmcp_session_index"
-
-// admitSession records id in the index of the caller's sessions, unless
-// the caller has limit live sessions. The index lists every session made
-// since it was last trimmed; a full one is trimmed to the sessions that
-// still exist, which leaves out those that ended or expired.
-func (s *Server) admitSession(ctx context.Context, id string, limit int) error {
-	principal, ok := principalOf(ctx)
-	key := principalSegment(principal, ok)
-	st := s.sessionStore()
-	s.sessions.indexMu.Lock()
-	defer s.sessions.indexMu.Unlock()
-	raw, _, err := st.Get(ctx, sessionIndexCollection, key)
-	if err != nil {
-		return err
-	}
-	var index struct {
-		IDs []string `json:"ids"`
-	}
-	// An index that does not decode counts nothing.
-	_ = json.Unmarshal(raw, &index)
-	if len(index.IDs) >= limit {
-		live := []string{}
-		for _, existing := range index.IDs {
-			exists, err := s.sessionOf(ctx, existing).exists(ctx)
-			if err != nil {
-				return err
-			}
-			if exists {
-				live = append(live, existing)
-			}
-		}
-		if index.IDs = live; len(live) >= limit {
-			return &Error{err: fmt.Errorf("fastmcp: the caller has %d sessions, the most the server allows "+
-				"(see WithMaxCallerSessions); end one with end_session first", len(live))}
-		}
-	}
-	index.IDs = append(index.IDs, id)
-	return st.Put(ctx, sessionIndexCollection, key, mustJSON(index), s.sessions.sessionTTL())
 }
 
 // EndSession deletes the caller's session id and its state, so the ID no

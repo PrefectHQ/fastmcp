@@ -89,6 +89,7 @@ type SessionState struct {
 	store store.Store
 	key   string
 	id    SessionID
+	quota *sessionQuota
 	// ttl is the time to live of each write, and maxSize the most bytes
 	// the stored object may take, or 0 for no limit.
 	ttl     time.Duration
@@ -101,7 +102,11 @@ type SessionState struct {
 // and the ID. Hashing keeps the caller's identity out of the key and a ":"
 // in it from splitting the key.
 func sessionKey(principal string, hasPrincipal bool, id string) string {
-	return "session:" + principalSegment(principal, hasPrincipal) + ":" + id
+	return sessionKeyForSegment(principalSegment(principal, hasPrincipal), id)
+}
+
+func sessionKeyForSegment(segment, id string) string {
+	return "session:" + segment + ":" + id
 }
 
 // principalSegment returns the hex SHA-256 of principal, or "anon".
@@ -140,6 +145,13 @@ func (s *SessionState) save(ctx context.Context, object map[string]json.RawMessa
 	if s.maxSize > 0 && len(raw) > s.maxSize {
 		return fmt.Errorf("fastmcp: the session's state would take %d bytes, more than the %d the server allows (see WithMaxSessionSize)", len(raw), s.maxSize)
 	}
+	if s.quota != nil {
+		return s.quota.write(ctx, s, raw)
+	}
+	return s.write(ctx, raw)
+}
+
+func (s *SessionState) write(ctx context.Context, raw json.RawMessage) error {
 	// Only GetSession sets id. Creation and the implicit user bucket
 	// can write new keys. A resolved handle must never recreate one
 	// that expired or was deleted after the read.
@@ -385,8 +397,9 @@ func WithMaxSessionSize(n int) ServerOption {
 // FastMCP. The default is 100.
 //
 // The server counts the sessions it made in the session store, so
-// servers sharing a store share the count, though two that create a
-// caller's sessions at the same moment can each admit one past it.
+// servers sharing a store share the count. Use the same lifetime and
+// limit on every server. Concurrent writes across servers can make the
+// count approximate.
 func WithMaxCallerSessions(n int) ServerOption {
 	return func(c *serverConfig) {
 		c.setup = append(c.setup, func(s *Server) { s.sessions.maxCount = &n })

@@ -179,7 +179,9 @@ Wire parity:
   for them to return, so a handler that ignores cancellation can block
   `Run` indefinitely (see `run.go`).
 - An unreadable stored rules record blocks that caller until expiry (same
-  as Python). The session-count cap is approximate across replicas.
+  as Python). The session index covers creation and renewal through the
+  state write. Concurrent updates across replicas can still lose index
+  changes, so the count remains approximate across replicas.
 - Automatic list-changed re-runs each listener's list through middleware per
   change (O(listeners x middleware)); revisit if listen counts grow.
 - Windows: with a real socket, a stalled client's events stream ends by request
