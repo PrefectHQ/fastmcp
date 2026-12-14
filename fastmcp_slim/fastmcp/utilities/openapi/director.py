@@ -45,6 +45,17 @@ def _query_scalar_to_str(value: Any) -> str:
     return str(value)
 
 
+def _query_value_to_str(value: Any) -> str:
+    """Convert a value nested in a query parameter to its query-string form.
+
+    Objects and arrays have no query-string encoding of their own at this
+    depth, so they are sent as JSON, like nested form-urlencoded body values.
+    """
+    if isinstance(value, dict | list):
+        return _json.dumps(value, allow_nan=False)
+    return _query_scalar_to_str(value)
+
+
 def _uses_default_multipart_encoding(encoding: dict[str, Any]) -> bool:
     """Explicit defaults serialize like omitted encoding; overrides stay unchanged."""
     defaults = {
@@ -857,7 +868,7 @@ class RequestDirector:
                             property_name = _query_scalar_to_str(k)
                             if param_info.style == "deepObject":
                                 property_name = f"{key}[{property_name}]"
-                            add(property_name, _query_scalar_to_str(v))
+                            add(property_name, _query_value_to_str(v))
                     else:
                         delimiter = self._STYLE_DELIMITERS.get(style, ",")
                         # form,explode=false on objects: key,value pairs
@@ -865,7 +876,7 @@ class RequestDirector:
                         parts: list[str] = []
                         for k, v in value.items():
                             parts.append(_query_scalar_to_str(k))
-                            parts.append(_query_scalar_to_str(v))
+                            parts.append(_query_value_to_str(v))
                         add(key, delimiter.join(parts))
                     continue
                 if not explode:
@@ -873,8 +884,15 @@ class RequestDirector:
                     if isinstance(value, list):
                         if not value:
                             continue
-                        add(key, delimiter.join(_query_scalar_to_str(v) for v in value))
+                        add(key, delimiter.join(_query_value_to_str(v) for v in value))
                         continue
+                if isinstance(value, list):
+                    # httpx repeats the key for each item and leaves scalars
+                    # to its own encoding; only nested values need JSON.
+                    value = [
+                        _query_value_to_str(v) if isinstance(v, dict | list) else v
+                        for v in value
+                    ]
             add(key, value)
         return serialized
 
