@@ -2,39 +2,48 @@
 // skips the stacks a pull request cannot affect. Pushes to main and manual runs
 // test everything.
 //
-// Each language owns a set of paths. A change to a path that no language owns
-// (CI config, shared scripts, unknown files) tests every language, so an
-// unclassified file can never skip coverage. To add a language, add an entry
-// to LANGUAGES and a job for it in ci.yml.
+// Each language owns a set of paths, listed in .github/languages.json. The same
+// file drives the language labels on issues and PRs and the triage workflow, so
+// adding a language there (and a job for it in ci.yml) is all CI needs. A change
+// to a path that no language owns (CI config, shared scripts, unknown files)
+// tests every language, so an unclassified file can never skip coverage.
 
-export const LANGUAGES = {
-  python: [
-    /^fastmcp_[a-z_]+\//,
-    /^tests\//,
-    /^examples\//,
-    /^pyproject\.toml$/,
-    /^uv\.lock$/,
-    /^loq\.toml$/,
-    /^\.pre-commit-config\.yaml$/,
-    /^\.github\/actions\/(setup-uv|run-pytest)\//,
-    /^\.github\/workflows\/run-tests\.yml$/,
-  ],
-  ts: [
-    /^ts\//,
-    /^\.changeset\//,
-    /^package\.json$/,
-    /^package-lock\.json$/,
-    /^\.github\/workflows\/ts-ci\.yml$/,
-  ],
-};
+import { readFileSync } from "node:fs";
+
+export const LANGUAGE_CONFIG = JSON.parse(
+  readFileSync(new URL("../languages.json", import.meta.url), "utf8"),
+);
+
+export const LANGUAGES = Object.fromEntries(
+  Object.entries(LANGUAGE_CONFIG).map(([key, language]) => [
+    key,
+    language.paths.map((pattern) => new RegExp(pattern)),
+  ]),
+);
 
 // Prose that only the Python documentation tests read. Changing it runs those
 // tests and nothing else.
-const PYTHON_DOCS = [
-  /^(README|CONTRIBUTING|CODE_OF_CONDUCT)\.md$/,
-  /^docs\/.*\.(md|mdx)$/,
-  /^docs\/python-sdk-pages\.json$/,
-];
+const PYTHON_DOCS = LANGUAGE_CONFIG.python.docs.map(
+  (pattern) => new RegExp(pattern),
+);
+
+// The languages a set of changed paths belongs to, for the `lang:` labels.
+// Documentation counts for its language. Paths no language owns count for none,
+// so a CI-only change gets no language label.
+export function languagesOf(paths) {
+  const found = new Set();
+  for (const path of paths) {
+    for (const [key, language] of Object.entries(LANGUAGE_CONFIG)) {
+      if (
+        [...language.paths, ...language.docs].some((pattern) =>
+          new RegExp(pattern).test(path),
+        )
+      )
+        found.add(key);
+    }
+  }
+  return Object.keys(LANGUAGE_CONFIG).filter((key) => found.has(key));
+}
 
 const ALL = Object.fromEntries(
   [...Object.keys(LANGUAGES), "python-docs"].map((key) => [key, true]),
