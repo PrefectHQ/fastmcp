@@ -178,14 +178,24 @@ async fn a_mounted_middleware_denial_does_not_leak_header_requirements() {
     assert_eq!(allowed.0, StatusCode::BAD_REQUEST);
 }
 
+#[rstest]
+#[case::renamed("deploy", "west_ops_send")]
+#[case::unchanged("other", "west_ops_deploy")]
 #[tokio::test]
-async fn a_parent_transform_cannot_expose_a_mounted_tools_header_requirements() {
+async fn a_parent_transform_cannot_expose_a_mounted_tools_header_requirements(
+    #[case] renamed: &str,
+    #[case] mounted: &'static str,
+) {
     let child = FastMCP::new("child").tool(deploy().auth(restrict_tag("secret", ["admin"])));
     let regional_server =
-        FastMCP::new("regional").mount_with_tool_names(&child, Some("ops"), [("deploy", "send")]);
+        FastMCP::new("regional").mount_with_tool_names(&child, Some("ops"), [(renamed, "send")]);
     let gateway = FastMCP::new("gateway")
         .mount(&regional_server, Some("west"))
-        .add_transform(rename("west_ops_send", "ship").tagged(&["secret"]));
+        .add_transform(rename(mounted, "ship").tagged(&["secret"]));
+    let client = crate::client::Client::connect(&gateway).await.unwrap();
+    let listed = client.list_tools().await.unwrap();
+    client.close().await.unwrap();
+    assert_eq!(listed.len(), 0);
     let service = regional(gateway);
 
     let hidden = answer(service.clone(), "ship", call("ship", "reader", "eu", "us")).await;

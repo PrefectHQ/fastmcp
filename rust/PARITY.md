@@ -41,8 +41,8 @@ for what landed.
 | 19 | Manifest | landed 191a305 | `Server::manifest` (inspect JSON) |
 | 20a | `OAuthProxy`, `OidcProxyBuilder` | landed a09198a | Token swap, refresh, revocation |
 | 20b | Consent and `Store::put_if_absent` | landed 0b083b3 | Consent page, identity assertion (SEP-990), atomic create-only store op |
-| 21 | Transforms | implemented, conformance and workspace coverage pending | `add_transform`, tool transforms, search, as-tools |
-| 22 | Visibility and versioning | implemented for local registrations | Visibility rules, versions and filters |
+| 21 | Transforms | landed c9420a4 | `add_transform`, tool transforms, search, as-tools |
+| 22 | Visibility and versioning | landed 4f775ed and 63b4be6 | Local version registration, filters and server-wide visibility |
 | 23 | Proxy | not started | `create_proxy`, feature `proxy` |
 | 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-rs-tasks` |
 | 25 | Sessions | not started | `UserSession`, per-user visibility |
@@ -50,19 +50,6 @@ for what landed.
 | 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
 | 28 | Response caching middleware | not started | On the store |
 | 29 | OpenAPI | not started | `fastmcp-rs-openapi` |
-
-## Where in-progress work stands
-
-Each in-progress branch is pushed to origin with a `HANDOFF-<branch>.md` at
-its root that says where that work stopped, what is left, and the last check
-results.  Read it first, and delete it when the work lands.  Commits on these
-branches are `wip:` commits; `git log origin/main..origin/<branch>` shows the
-progress.
-
-| Branch | Workstream | State at handoff |
-| --- | --- | --- |
-| `transforms` | 21 transforms | Integrated with background tasks, telemetry, and result wrapping in `transforms-integrated`. |
-| `tasks` | 24 tasks on docket-rs | Integrated with telemetry, consent, result wrapping, and events in `tasks-integrated`. See the remaining checks and listing difference below. |
 
 ## Remaining scope
 
@@ -147,9 +134,10 @@ checks the mode again before each call. Local spans record the original
 component key, and masked tool errors use the name the client called.
 
 `RegexSearch` and `Bm25Search` ship with the core crate. The BM25 scorer
-uses Python's tokenization and NFKC normalization. List change notifications
-still use the registered component's permissions. Visibility and version
-selection remain in workstream 22.
+uses Python's tokenization and NFKC normalization. Parent transforms
+preserve a mounted tool's access checks even when the mount renames
+other tools. The parent completes mounted prompts by their served name.
+Namespaced skill files can be read at their listed resource URIs.
 
 Python: `S/server/transforms/` (`tool_transform.py`, `prompts_as_tools.py`,
 `resources_as_tools.py`, `search/{base,regex,bm25}.py`, `namespace.py`,
