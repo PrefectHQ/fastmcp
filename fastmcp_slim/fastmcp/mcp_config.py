@@ -25,6 +25,7 @@ Example configuration:
 from __future__ import annotations
 
 import datetime
+import json
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
@@ -37,6 +38,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    field_validator,
     model_validator,
 )
 from typing_extensions import override
@@ -198,7 +200,7 @@ class StdioMCPServer(BaseModel):
 
     # Common optional fields
     args: list[str] = Field(default_factory=list)
-    env: dict[str, Any] = Field(default_factory=dict)
+    env: dict[str, str] = Field(default_factory=dict)
 
     # Transport specification
     transport: Literal["stdio"] = "stdio"
@@ -219,6 +221,17 @@ class StdioMCPServer(BaseModel):
     authentication: dict[str, Any] | None = None  # Auth configuration object
 
     model_config = ConfigDict(extra="allow")  # Preserve unknown fields
+
+    @field_validator("env", mode="before")
+    @classmethod
+    def _stringify_env_scalars(cls, value: Any) -> Any:
+        """Stringify JSON numbers and booleans, as Node-based MCP clients do."""
+        if not isinstance(value, dict):
+            return value
+        return {
+            key: json.dumps(item) if isinstance(item, bool | int | float) else item
+            for key, item in value.items()
+        }
 
     def to_transport(self) -> StdioTransport | FastMCPTransport:
         from fastmcp.client.transports import StdioTransport

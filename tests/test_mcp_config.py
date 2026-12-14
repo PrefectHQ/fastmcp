@@ -720,6 +720,56 @@ def test_parse_multiple_servers():
     assert mcp_config.mcpServers["test_server_2"].env == {"TEST": "test"}
 
 
+def test_stdio_env_scalar_values_become_strings():
+    """JSON numbers and booleans in `env` are stringified like Node clients do."""
+    config = {
+        "mcpServers": {
+            "test_server": {
+                "command": "echo",
+                "env": {"PORT": 8080, "RATIO": 1.5, "DEBUG": True, "QUIET": False},
+            }
+        }
+    }
+    server = MCPConfig.from_dict(config).mcpServers["test_server"]
+    assert isinstance(server, StdioMCPServer)
+    expected = {"PORT": "8080", "RATIO": "1.5", "DEBUG": "true", "QUIET": "false"}
+    assert server.env == expected
+
+    transport = server.to_transport()
+    assert isinstance(transport, StdioTransport)
+    assert transport.env == expected
+
+
+@requires_subprocess
+async def test_stdio_env_numeric_value_reaches_subprocess():
+    script = inspect.cleandoc(
+        """
+        import os
+        from fastmcp import FastMCP
+
+        mcp = FastMCP("env")
+
+        @mcp.tool
+        def read_env() -> str:
+            return os.environ["PORT"] + "," + os.environ["DEBUG"]
+
+        mcp.run()
+        """
+    )
+    config = {
+        "mcpServers": {
+            "env_server": {
+                "command": sys.executable,
+                "args": ["-c", script],
+                "env": {"PORT": 8080, "DEBUG": True},
+            }
+        }
+    }
+    async with Client(config) as client:
+        result = await client.call_tool("read_env")
+    assert result.data == "8080,true"
+
+
 def _make_add_server() -> FastMCP:
     app = FastMCP()
 
