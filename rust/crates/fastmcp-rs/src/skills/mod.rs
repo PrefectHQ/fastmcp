@@ -23,6 +23,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use serde_json::Value;
 
+pub(crate) use catalog::Catalog;
 pub use error::SkillError;
 pub use provider::{SkillsDirectoryProvider, SkillsDirectoryProviderBuilder};
 pub(crate) use serve::{Registry, request_catalog};
@@ -30,6 +31,8 @@ pub(crate) use source::Skills;
 pub use source::{LoadError, SkillCatalogProvider, SkillSource};
 
 use crate::protocol::{self, JsonObject};
+
+pub(crate) type RequestCatalog = tokio::sync::OnceCell<Box<Catalog>>;
 
 /// The most files and bytes one skill may have, as in the Python port.
 #[derive(Clone, Copy, Debug)]

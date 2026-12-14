@@ -265,8 +265,7 @@ pub(crate) async fn served(ctx: &Context, access: &Access, uri: &str) -> Option<
 pub(crate) async fn served_below(ctx: &Context, access: &Access, uri: &str) -> Option<Listed> {
     if uri.starts_with("skill://") {
         let catalog = skills::request_catalog(ctx).await;
-        let mut files = catalog.resources().into_iter();
-        if let Some(file) = files.find(|file| file.uri == uri) {
+        if let Some(file) = catalog.resource(uri).filter(|file| file.uri == uri) {
             return Some(Listed::Resource(file));
         }
     }

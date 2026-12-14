@@ -224,7 +224,10 @@ as a whole: the files only a later source has at that path are not in
 `resources/list`, not in `resources/directory/read`, and not readable, so a
 skill's entry always describes the files a read returns. A skill inside
 another skill's path, or around it, is left out too. Python FastMCP omits a
-path that two sources serve; fastmcp-rs serves the first.
+path that two sources serve. Rust serves the first, including when both
+sources are [mounted servers](composition.md#skills). A request loads
+each source once for discovery and file access checks. A later request
+for a listed file can see a newer catalog.
 
 Scans never overlap, and requests that arrive while one runs share the next
 one, so a burst of requests costs two scans, not one each. A provider that
@@ -292,6 +295,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+A loader that checks access to a skill file using the context it received
+can see the server's directly registered skills. Source results become
+available together once all loaders have finished. This lets a loader
+check a file without waiting for its own result.
 
 A loader that returns paths that break those rules, or that panics, fails
 like one that returns an error. The server logs a failure when it starts and

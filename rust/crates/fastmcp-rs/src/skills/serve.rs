@@ -178,11 +178,20 @@ pub(crate) fn own_file(server: &ServerHandle, uri: &str) -> Option<protocol::Res
     resources.into_iter().find(|resource| resource.uri == uri)
 }
 
-/// The skills this request sees.  The registry's lock is not held while the
-/// sources load.
-pub(crate) async fn request_catalog(ctx: &Context) -> Catalog {
-    let snapshot = ctx.server().read().skills.clone();
-    Catalog::build(&snapshot.skills, &snapshot.sources, ctx, &snapshot.reported).await
+/// Access checks, the pages of a mounted list and the files behind its
+/// entries must agree even when a source changes between calls.
+pub(crate) async fn request_catalog(ctx: &Context) -> &Catalog {
+    if let Some(local) = &ctx.source_catalog {
+        return local;
+    }
+    ctx.skill_catalog()
+        .get_or_init(|| async {
+            let snapshot = ctx.server().read().skills.clone();
+            Box::new(
+                Catalog::build(&snapshot.skills, &snapshot.sources, ctx, &snapshot.reported).await,
+            )
+        })
+        .await
 }
 
 /// The skills a server serves.  A skill replaces an earlier one of the

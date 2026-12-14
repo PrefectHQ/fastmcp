@@ -516,6 +516,14 @@ Chris decided (D-numbers are from the decisions record):
 - Event, task and session limits: see 24, 25 and 27 above.
 - `notifications/tasks` dropped (Python sends none).
 
+## Mounted skills and tool names
+
+`mount_with_tool_names` renames child tools before applying the namespace.
+Mounts forward the child's visible skills, including their supporting files.
+Each request uses one catalog across access checks and child listing pages.
+Rust and Go keep the first skill at a shared path. Python 4.2.8 omits
+colliding mounts. See [Composition](docs/composition.md#skills).
+
 ## Component tags
 
 Local tools, prompts, resources and templates list `_meta.fastmcp.tags`
@@ -527,11 +535,6 @@ providers control their own metadata.
 ## Open bugs and follow-ups
 
 Wire and parity:
-- A missing resource answers -32002 here; Python answers -32602.  Check
-  against the spec, then align.
-- Mounted children's skills are not forwarded to the parent's `skills/list`;
-  Python's `tool_names` renaming is missing; a provider tool's `Mcp-Param`
-  mismatch answers 200 (rmcp: 400); masked text should name the component.
 - Diamond mounts: a listener can miss a change it may see, because the top
   sends once, judged by the first path (R3-S1); 64 or more other changes
   between a diamond's two paths cause a duplicate announce (R3-N1); a tool
@@ -540,10 +543,8 @@ Wire and parity:
   components before deciding.
 - `ServerHandle::get_tool` finds only registered tools; the HTTP `Mcp-Param`
   header check ignores injected tools.  Notifications and `call_tool` find
-  `AuthMiddleware` only at the top of the stack; skills discovery rebuilds the
-  catalog once per file under `AuthMiddleware`; skill-source updates are not
-  delivered under it.  An auth-hidden tool with a mismatched `Mcp-Param`
-  header must answer exactly like an unknown tool (the Go port had this bug).
+  `AuthMiddleware` only at the top of the stack. Skill-source updates are
+  not delivered under it.
 - `RequestError` cannot implement `std::error::Error` (blanket `From`
   overlap); attribute macros do not inject `FromContext` parameters (needs
   `#[from_context]`); an in-process call past the stopped check can still run

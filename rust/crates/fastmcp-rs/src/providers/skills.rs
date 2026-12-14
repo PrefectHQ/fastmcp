@@ -31,10 +31,10 @@ impl SkillSource for MountedSkills {
         let child_ctx = ctx.for_server(&child, Incoming::method("skills/list"))?;
         let listed = listed(&self.child, &child_ctx).await?;
         let catalog = request_catalog(&child_ctx).await;
-        let skills = catalog.into_skills().into_iter();
+        let skills = catalog.skills().iter();
         let skills = skills.filter(|(path, _)| listed.contains(&wire::file_uri(path, "SKILL.md")));
         Ok(skills
-            .map(|(path, skill)| (self.path(&path), skill))
+            .map(|(path, skill)| (self.path(path), skill.clone()))
             .collect())
     }
 }

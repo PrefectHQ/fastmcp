@@ -448,8 +448,9 @@ Read `docs/storage.md`.
 applied to each request that reaches it; `None` keeps their names.
 `mount_with_tool_names` also renames the child's tools, as Python's
 `tool_names` does, and a child's skills are served by the parent's skills
-extension. A
-`Provider` (from `fastmcp::providers`) serves components from anywhere: add
+extension. The namespace prefixes every skill file URI. Each request
+sees one catalog across all pages it fetches from a child.
+A `Provider` (from `fastmcp::providers`) serves components from anywhere: add
 it with `add_provider(provider, namespace)`, and return `Ok(None)` from a
 call, read, or get it does not serve. The server's own components come
 first, then providers in the order added. `on_duplicate(OnDuplicate::Error)`
