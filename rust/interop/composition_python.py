@@ -79,14 +79,22 @@ async def seen_by_client(target) -> dict:
     tool, the URI and text of each read's contents, a rendered prompt, and
     a masked failure."""
     async with Client(target) as client:
+        tools = await client.list_tools()
+        forecast_tool = next(t for t in tools if t.name == "weather_forecast")
         seen = {
-            "tools": sorted(t.name for t in await client.list_tools()),
+            "tools": sorted(t.name for t in tools),
+            "forecast_output_schema": forecast_tool.output_schema,
             "resources": sorted(str(r.uri) for r in await client.list_resources()),
             "templates": sorted(t.uri_template for t in await client.list_resource_templates()),
             "prompts": sorted(p.name for p in await client.list_prompts()),
         }
         forecast = await client.call_tool("weather_forecast", {"city": "Oslo"})
         seen["weather_forecast"] = forecast.content[0].text
+        seen["weather_forecast_result"] = {
+            "structured_content": forecast.structured_content,
+            "wrap_result": (forecast.meta or {}).get("fastmcp", {}).get("wrap_result"),
+            "data": forecast.data,
+        }
         seen["long_range"] = (await client.call_tool("long_range", {"city": "Lima"})).content[0].text
         seen["weather_link"] = str((await client.call_tool("weather_link", {})).content[0].uri)
         boom = await client.call_tool("boom", {}, raise_on_error=False)

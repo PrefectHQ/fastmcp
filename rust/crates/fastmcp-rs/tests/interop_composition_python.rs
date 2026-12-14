@@ -130,4 +130,21 @@ async fn pythons_client_sees_a_rust_gateway_as_a_python_one() {
             &json!(["boom", "long_range", "weather_forecast", "weather_link"])
         )
     );
+    assert_eq!(
+        seen["rust"]["forecast_output_schema"],
+        json!({
+            "type": "object",
+            "properties": { "result": { "type": "string" } },
+            "required": ["result"],
+            "x-fastmcp-wrap-result": true
+        })
+    );
+    assert_eq!(
+        seen["rust"]["weather_forecast_result"],
+        json!({
+            "structured_content": { "result": "sunny in Oslo" },
+            "wrap_result": true,
+            "data": "sunny in Oslo"
+        })
+    );
 }

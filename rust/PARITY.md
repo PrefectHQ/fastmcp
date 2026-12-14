@@ -32,7 +32,7 @@ for what landed.
 | 10 | HTTP serving | landed 05352d6 | Routes, body limits, Server Cards, shutdown |
 | 11 | Skills providers | landed b96616b | Directory providers and reload |
 | 12 | Authorization-server base | landed ec97a9c | `OAuthProvider`, ported `mcp.server.auth` handlers, CIMD |
-| 13 | Component metadata, `AppConfig` | landed ba00f73 | Metadata, file resources, output wrapping |
+| 13 | Component metadata, `AppConfig` | landed ba00f73 | Metadata, file resources, output wrapping including strings, automatic structured content only for objects without a schema |
 | 14 | Composition | landed 2f83d51 | Providers, `mount`, namespaces |
 | 15 | Auth checks | landed bfa3e96 | `require_scopes`, `require_roles`, `restrict_tag`, `AuthMiddleware` |
 | 16 | Telemetry | landed dc5728a | Spans, `fastmcp-rs-otel`, usage histogram |
@@ -457,12 +457,6 @@ Chris decided (D-numbers are from the decisions record):
 - `notifications/tasks` dropped (Python sends none).
 
 ## Open bugs and follow-ups
-
-Result wrapping (do first, small): Python 4.2.8 wraps every non-object tool
-return, including `-> str`, as `{"result": ...}` with `outputSchema`
-`x-fastmcp-wrap-result` and `_meta.fastmcp.wrap_result`.  Rust wraps numbers,
-bools and non-object `Json<T>` but not `String` or `&str`.  Wrap `str`; update
-the interop tests (`interop/` and `crates/fastmcp-rs/tests/interop_*.rs`).
 
 Wire and parity:
 - A missing resource answers -32002 here; Python answers -32602.  Check
