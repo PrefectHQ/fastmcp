@@ -16,6 +16,9 @@ longest first), and for each one:
   artifact, carries out only upheld closes that point at something checkable
   (a duplicate, a replacement, a merged fix, or a draft or unlinked pull request idle
   for more than 14 days) and upheld assignments (with the same checks intake uses),
+  and hands duplicate issues to the existing duplicate lifecycle (a `possible
+  duplicate issue` comment plus `potential-duplicate`, which closes after three days
+  unless a person comments or reacts 👎) instead of closing them,
   and keeps everything a maintainer has to say yes or no to in the
   `fastmcp-triage-backlog` artifact.
 
@@ -47,7 +50,7 @@ from flows.agentic_assign import DECISION_TYPE, live_refusal
 from flows.agentic_backlog import referenced_issues
 from flows.agentic_burst import BurstConfig
 from flows.agentic_intake import hold_reason
-from flows.agentic_labels import labels_of
+from flows.agentic_labels import DUPLICATE_LABEL, labels_of
 from flows.agentic_outcome import GATE_LABEL
 from flows.agentic_stack_plans import Challenges, Disposition, Dispositions
 
@@ -421,6 +424,8 @@ def close_refusal(
         if parse_time(item["updated_at"]) > now - timedelta(days=IDLE_DAYS):
             return f"it was active in the last {IDLE_DAYS} days"
         return None
+    if reason == "duplicate" and is_pr(item):
+        return "a duplicate pull request is the maintainer's call (or superseded)"
     canonical = read(f"{ROOT}/issues/{disposition.canonical}")
     if not isinstance(canonical, dict):
         return "the canonical item is unreadable"
@@ -497,7 +502,12 @@ def plan_writes(
         if why:
             entry["held"] = why
         else:
-            entry["act"] = disposition.verdict.lower()
+            entry["act"] = (
+                "flag_duplicate"
+                if disposition.verdict == "CLOSE"
+                and disposition.close_reason == "duplicate"
+                else disposition.verdict.lower()
+            )
             writes += 1
             if disposition.verdict == "ASSIGN":
                 login = str(disposition.assignee).lower()
@@ -556,6 +566,16 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
             return False
         request(f"{ROOT}/issues/{number}/comments", {"body": disposition.public_note})
         return True
+    if entry["act"] == "flag_duplicate":
+        # The duplicate lifecycle owns the close: scripts/auto_close_duplicates.py
+        # closes after its cooldown unless a person comments or reacts 👎.
+        request(
+            f"{ROOT}/issues/{number}/comments",
+            {"body": duplicate_notice(disposition)},
+        )
+        request(f"{ROOT}/issues/{number}/labels", {"labels": [DUPLICATE_LABEL]})
+        current = read(f"{ROOT}/issues/{number}")
+        return isinstance(current, dict) and DUPLICATE_LABEL in labels_of(current)
     request(f"{ROOT}/issues/{number}/comments", {"body": disposition.public_note})
     body: dict = {"state": "closed"}
     if kind == "issue":
@@ -563,6 +583,16 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
     request(f"{ROOT}/issues/{number}", body, method="PATCH")
     current = read(f"{ROOT}/issues/{number}")
     return isinstance(current, dict) and current.get("state") == "closed"
+
+
+def duplicate_notice(disposition: Disposition) -> str:
+    """The comment the duplicate lifecycle recognizes ("possible duplicate issue")."""
+    return (
+        f"Possible duplicate issue: #{disposition.canonical}\n\n"
+        f"{disposition.public_note}\n\n"
+        "This will close in 3 days unless someone comments here or reacts 👎 "
+        "to this comment."
+    )
 
 
 def record(entry: dict, mode: str, now: datetime, done: bool | None) -> dict:
@@ -605,6 +635,7 @@ def decision(entry: dict, now: datetime, done: bool) -> dict:
         "close_reason": disposition.close_reason,
         "canonical": disposition.canonical,
         "closed": done,
+        **({"via": DUPLICATE_LABEL} if entry["act"] == "flag_duplicate" else {}),
     }
 
 

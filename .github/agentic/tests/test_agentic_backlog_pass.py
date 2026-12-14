@@ -156,7 +156,7 @@ def test_select_takes_the_longest_waiting_items_with_no_current_verdict():
     assert len(select(items, {}, set(), BacklogConfig(per_run=1), NOW)) == 1
 
 
-def test_upheld_duplicate_close_with_a_live_canonical_is_carried_out():
+def test_upheld_duplicate_with_a_live_canonical_is_flagged_not_closed():
     target = issue(10)
     state = {f"{ROOT}/issues/10": target, f"{ROOT}/issues/5": issue(5)}
     plans = plan_writes(
@@ -168,7 +168,7 @@ def test_upheld_duplicate_close_with_a_live_canonical_is_carried_out():
         set(),
         NOW,
     )
-    assert plans[0]["act"] == "close" and plans[0]["held"] is None
+    assert plans[0]["act"] == "flag_duplicate" and plans[0]["held"] is None
 
 
 @pytest.mark.parametrize(
@@ -353,19 +353,23 @@ def test_dry_run_records_every_verdict_and_writes_nothing():
         plans, "dry_run", None, reader(state), {10: "issue"}, NOW
     )
     assert decisions == []
-    assert records[0]["act"] == "close" and records[0]["done"] is None
+    assert records[0]["act"] == "flag_duplicate" and records[0]["done"] is None
     assert records[0]["item_updated_at"] == OLD
 
 
-def test_on_comments_closes_and_records_a_decision():
+def test_on_hands_a_duplicate_to_the_duplicate_lifecycle():
     target = issue(10)
     state = {f"{ROOT}/issues/10": target, f"{ROOT}/issues/5": issue(5)}
     calls = []
 
     def request(path, body, method=None):
         calls.append((path, body, method))
-        if method == "PATCH":
-            state[path] = {**state[path], "state": "closed"}
+        if path.endswith("/labels"):
+            issue_path = path.removesuffix("/labels")
+            state[issue_path] = {
+                **state[issue_path],
+                "labels": [{"name": name} for name in body["labels"]],
+            }
 
     plans = plan_writes(
         context(target),
@@ -379,18 +383,83 @@ def test_on_comments_closes_and_records_a_decision():
     records, decisions = deliver_plans(
         plans, "on", request, reader(state), {10: "issue"}, NOW
     )
+    path, body, method = calls[0]
+    assert path == f"{ROOT}/issues/10/comments" and method is None
+    # the phrase scripts/auto_close_duplicates.py looks for, then the note
+    assert body["body"].lower().startswith("possible duplicate issue: #5")
+    assert "Closing as a duplicate of #5." in body["body"]
+    assert calls[1] == (
+        f"{ROOT}/issues/10/labels",
+        {"labels": ["potential-duplicate"]},
+        None,
+    )
+    assert not any(method == "PATCH" for _, _, method in calls)
+    assert records[0]["done"] is True
+    assert decisions[0]["action"] == "close"
+    assert decisions[0]["via"] == "potential-duplicate"
+
+
+def test_on_comments_closes_and_records_a_decision():
+    target = issue(10)
+    fix = issue(5, pull_request={"merged_at": "2026-12-01T00:00:00Z"})
+    state = {f"{ROOT}/issues/10": target, f"{ROOT}/issues/5": fix}
+    calls = []
+
+    def request(path, body, method=None):
+        calls.append((path, body, method))
+        if method == "PATCH":
+            state[path] = {**state[path], "state": "closed"}
+
+    plans = plan_writes(
+        context(target),
+        batch(
+            disposition(
+                close_reason="already_fixed",
+                public_note="Fixed by #5, which has merged.",
+            )
+        ),
+        challenges(10),
+        reader(state),
+        never_assign,
+        set(),
+        NOW,
+    )
+    records, decisions = deliver_plans(
+        plans, "on", request, reader(state), {10: "issue"}, NOW
+    )
     assert calls[0] == (
         f"{ROOT}/issues/10/comments",
-        {"body": "Closing as a duplicate of #5."},
+        {"body": "Fixed by #5, which has merged."},
         None,
     )
     assert calls[1] == (
         f"{ROOT}/issues/10",
-        {"state": "closed", "state_reason": "duplicate"},
+        {"state": "closed", "state_reason": "completed"},
         "PATCH",
     )
     assert records[0]["done"] is True
     assert decisions[0]["action"] == "close" and decisions[0]["closed"] is True
+    assert "via" not in decisions[0]
+
+
+def test_duplicate_pull_requests_are_not_flagged():
+    target = issue(10, pull_request={"url": "x"})
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/issues/5": issue(5),
+        f"{ROOT}/pulls/10": {"number": 10, "draft": False, "title": "t", "body": ""},
+    }
+    plans = plan_writes(
+        context(target),
+        batch(disposition()),
+        challenges(10),
+        reader(state),
+        never_assign,
+        set(),
+        NOW,
+    )
+    assert plans[0]["act"] is None
+    assert "duplicate pull request" in plans[0]["held"]
 
 
 def test_dropped_assignment_posts_nothing():
@@ -455,6 +524,23 @@ def test_audit_counts_a_reopened_close_as_overruled():
     assert outcome(reader(state), {**record, "closed": False}, NOW) == {
         "outcome": "not_closed"
     }
+
+
+def test_audit_follows_a_flagged_duplicate_through_its_cooldown():
+    record = {
+        "action": "close",
+        "issue_number": 10,
+        "closed": True,
+        "via": "potential-duplicate",
+        "at": OLD,
+    }
+    flagged = issue(10, labels=[{"name": "potential-duplicate"}])
+    state = {f"{ROOT}/issues/10": flagged}
+    assert outcome(reader(state), record, NOW)["outcome"] == "flagged"
+    state[f"{ROOT}/issues/10"] = issue(10)
+    assert outcome(reader(state), record, NOW)["outcome"] == "vetoed"
+    state[f"{ROOT}/issues/10"] = issue(10, state="closed")
+    assert outcome(reader(state), record, NOW)["outcome"] == "closed"
 
 
 def assign_proposal(number: int, pr: int, assignee: str = "dev") -> dict:

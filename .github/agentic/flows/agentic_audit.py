@@ -233,13 +233,22 @@ def outcome(request: Request, record: dict, now: datetime) -> dict:
 
 def close_outcome(request: Request, record: dict, now: datetime) -> dict:
     """reopened: a person undid the close, which overrules it. closed: it stands.
-    not_closed: the write didn't take, so there is nothing to follow."""
+    not_closed: the write didn't take, so there is nothing to follow. A duplicate
+    handed to the duplicate lifecycle is flagged while it waits, vetoed once a
+    person stopped it."""
     if not record.get("closed"):
         return {"outcome": "not_closed"}
     item = request(f"repos/{REPOSITORY}/issues/{record['issue_number']}")
     if not isinstance(item, dict):
         return {"outcome": "unreadable"}
     days = (now - parse_time(record["at"])).days
+    if record.get("via") and item.get("state") != "closed":
+        # A flagged duplicate waits out its cooldown; a person removing the label
+        # (or commenting, which makes the lifecycle remove it) vetoes it.
+        flagged = record["via"] in {
+            label.get("name") for label in item.get("labels") or []
+        }
+        return {"outcome": "flagged" if flagged else "vetoed", "days": days}
     return {
         "outcome": "closed" if item.get("state") == "closed" else "reopened",
         "days": days,
