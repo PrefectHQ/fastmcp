@@ -532,9 +532,28 @@ Without explicit tags, Rust and Go keep metadata tags because visibility
 rules can depend on them. Python 4.2.8 replaces them with `[]`. Custom
 providers control their own metadata.
 
+## Conformance expectations
+
+`scripts/conformance.sh` fails if the suite omits the `server-stateless`
+results or skips any check in that scenario, including subscription checks.
+
+`conformance/expected-failures.yml` lists
+`sep-2640-skills-manifest:sep-2640-skillmd-metadata-name`. The suite
+recommends the frontmatter name, such as `review`. Like Python FastMCP
+and Go, Rust lists the file as `review/SKILL.md` in `resources/list`.
+
+The script scores the ten task scenarios separately.
+`conformance/tasks-expected-failures.yml` lists `tasks-mrtr-composition`.
+The suite asks for input before task creation. Like Python, Rust creates
+the task first and handles input through `tasks/get` and `tasks/update`.
+
 ## Open bugs and follow-ups
 
 Wire and parity:
+- Python FastMCP 4.2.8 advertises `io.modelcontextprotocol/ui` unconditionally
+  with empty settings. Rust advertises it with `mimeTypes` when a local tool
+  has UI metadata or a local resource or template uses `ui://`. Components
+  with their own auth checks do not count. See [Apps](docs/apps.md#the-extension).
 - In a diamond mount, a tool falls through to the next provider when
   the finding provider returns nothing. Prompts and resources answer
   unknown (R3-N2).
@@ -549,12 +568,7 @@ Wire and parity:
 - Skills: YAML 1.1 parity is deferred (`yaml_serde` cannot report scalar
   style, so `name: yes` is accepted); the MIME table has about 20 extensions
   against Python's `mimetypes`; `Skill::new` YAML quoting differs from Go
-  (digests unaffected); the SKILL.md resource name is `{skill}/SKILL.md` (Python)
-  while the conformance check wants the frontmatter name (listed as an
-  expected failure).
-- Conformance skips 5 server-stateless subscription checks.
-- `docs/apps.md` says a `ui://` template alone does not advertise the apps
-  extension, but `capabilities.rs` does; align doc and code with Go and Python.
+  (digests unaffected).
 - `Route` duplicates `AuthRoute` path validation; merge.
 - File store: a read-only entry file makes `delete` return false and leaves it
   under a `.tmp` name (edge case, decide); the cull's compare-then-remove can
