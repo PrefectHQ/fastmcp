@@ -84,7 +84,7 @@ A server that is already running over HTTP is configured with a `url` instead of
 }
 ```
 
-`transport` is optional; FastMCP infers it from the URL. A URL ending in `/sse` uses SSE, and anything else uses Streamable HTTP. `headers` is sent with every request. See [client transports](/clients/transports) for the full set of options, including `auth` and per-server timeouts.
+`transport` is optional; FastMCP infers it from the URL. A URL ending in `/sse` uses SSE, and anything else uses Streamable HTTP. Clients such as Claude Code and VS Code name the transport in a `type` field instead (`"type": "sse"`), which FastMCP reads when `transport` is not set. `headers` is sent with every request. See [client transports](/clients/transports) for the full set of options, including `auth` and per-server timeouts.
 
 ### Client Adoption
 
