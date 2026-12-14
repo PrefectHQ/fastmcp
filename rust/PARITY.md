@@ -48,7 +48,7 @@ for what landed.
 | 25 | Sessions | landed fe11418 | `UserSession`, per-user visibility |
 | 26 | Named auth providers | partial | Eight remote providers, proxy groups remain |
 | 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
-| 28 | Response caching middleware | implemented, review pending | Six methods on the store |
+| 28 | Response caching middleware | landed | Six methods on the store |
 | 29 | OpenAPI | not started | `fastmcp-rs-openapi` |
 
 ## Remaining scope
@@ -426,14 +426,14 @@ not spin; `maxAgeMs: 0` is expressible; HTTP 400 on header mismatch is
 correct (Python's client retries). A busy principal keeps its subscription
 and cursor. The next delivery pass retries admission when a slot is free.
 
-### 28. Response caching middleware (implemented, review pending)
+### 28. Response caching middleware (landed)
 
 [ResponseCachingMiddleware](docs/builtin-middleware.md#cache-responses) caches
 the six Python methods. Caller, version and registry revision partition
 responses. The cache bypasses dynamic dispatch, caller rules and live reads.
 Authorization checks, session access, request data injected by middleware
 and nested calls prevent storage. Live skill catalogs are always refreshed.
-See `tests/response_cache.rs` for coverage. Independent review pending.
+See `tests/response_cache.rs` for coverage.
 
 ### 29. OpenAPI (not started)
 
