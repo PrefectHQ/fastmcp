@@ -452,8 +452,10 @@ rounds of a call that asks for input, use `fastmcp.SetState`, as
 ## Errors
 
 When your function returns an error, the client gets a tool result with
-`isError` set and the error's message as its text. The model reads that
-message, so write it for the model. `fastmcp.Errorf` formats such an error.
+`isError` set. For an ordinary error, the text includes the tool name, as
+in `Error calling tool 'lookup_note': connection refused`. The model reads
+that text. Use `fastmcp.Errorf` to send a message written for the caller
+without the prefix.
 
 ```go
 type LookupNoteArgs struct {

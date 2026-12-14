@@ -234,7 +234,7 @@ func TestAToolErrorCompletesTheTaskWithAnErrorResult(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got.Status != "completed" || !got.Result.IsError || text(t, got.Result) != "the build broke" {
+	if got.Status != "completed" || !got.Result.IsError || text(t, got.Result) != "Error calling tool 'boom': the build broke" {
 		t.Fatalf("got %+v", got)
 	}
 }

@@ -84,11 +84,11 @@ var requestCalls = []struct {
 	{"resource handler not found", func(ctx context.Context, c *client.Client) error {
 		_, err := c.ReadResource(ctx, "fail://gone")
 		return err
-	}, jsonrpc.CodeInvalidParams, "Resource not found"},
+	}, jsonrpc.CodeInvalidParams, "Resource not found: 'fail://gone'"},
 	{"unknown resource", func(ctx context.Context, c *client.Client) error {
 		_, err := c.ReadResource(ctx, "fail://unknown")
 		return err
-	}, jsonrpc.CodeInvalidParams, "Resource not found"},
+	}, jsonrpc.CodeInvalidParams, "Resource not found: 'fail://unknown'"},
 	{"bad prompt argument", func(ctx context.Context, c *client.Client) error {
 		_, err := c.GetPrompt(ctx, "count", map[string]string{"count": "many"})
 		return err

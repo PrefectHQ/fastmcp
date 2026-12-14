@@ -21,6 +21,11 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- Plain tool errors name the tool, including tools backed by OpenAPI.
+  OpenAPI read failures name the resource. A missing resource reports its
+  URI in both the message and `data.uri`. Mounted servers that mask handler
+  errors use their own component names, as Python FastMCP does.
+
 - When a renamed tool takes another tool's name, listings show the tool
   that answers calls. Set its task mode under the name before the server's
   transforms. Manifest hints follow the listed version through renames.

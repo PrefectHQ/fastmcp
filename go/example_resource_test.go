@@ -206,5 +206,5 @@ func ExampleErrNotFound() {
 	_, err = c.ReadResource(ctx, "config://language")
 	fmt.Println(err)
 	_ = c.Close()
-	// Output: calling "resources/read": Resource not found
+	// Output: calling "resources/read": Resource not found: 'config://language'
 }

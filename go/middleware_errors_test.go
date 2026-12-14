@@ -71,7 +71,7 @@ func TestErrorsFromMiddlewareReachTheClientAsPythonSendsThem(t *testing.T) {
 		{"a JSON-RPC error goes out as it is", &jsonrpc.Error{Code: -32042, Message: "custom"}, true, callTool, "-32042 custom"},
 		{"any other error is an internal error", errors.New("boom"), false, callTool, "-32603 boom"},
 		{"masking hides any other error", errors.New("boom"), true, callTool, "-32603 Internal server error"},
-		{"ErrNotFound on a read is resource not found", fmt.Errorf("gone: %w", fastmcp.ErrNotFound), false, readResource, "-32602 Resource not found"},
+		{"ErrNotFound on a read is resource not found", fmt.Errorf("gone: %w", fastmcp.ErrNotFound), false, readResource, "-32602 Resource not found: 'file:///readme'"},
 		{"a prompt's *Error is an internal error with its message", denied, true, getPrompt, "-32603 denied"},
 		{"a panic is an internal error", nil, false, getPrompt, "-32603 fastmcp: the request panicked: kaboom"},
 		{"masking hides a panic", nil, true, getPrompt, "-32603 Internal server error"},
@@ -251,7 +251,7 @@ func TestErrorsFromProvidersAreTranslatedWithoutMiddleware(t *testing.T) {
 		{"an *Error is a tool error", fastmcp.Errorf("upstream refused"), false, callTool, "isError=true upstream refused"},
 		{"any other error shows its message", errors.New("upstream down"), false, callTool, "-32603 upstream down"},
 		{"masking hides any other error", errors.New("upstream down"), true, callTool, "-32603 Internal server error"},
-		{"ErrNotFound is resource not found", fastmcp.ErrNotFound, true, readResource, "-32602 Resource not found"},
+		{"ErrNotFound is resource not found", fastmcp.ErrNotFound, true, readResource, "-32602 Resource not found: 'remote://doc'"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -418,7 +418,7 @@ func TestTransformToolErrors(t *testing.T) {
 		tool      string
 		want      string
 	}{
-		"its own error is a tool error":        {erring{err: errors.New("boom")}, false, "fail", "boom"},
+		"its own error is a tool error":        {erring{err: errors.New("boom")}, false, "fail", "Error calling tool 'fail': boom"},
 		"masking hides its own error":          {erring{err: errors.New("boom")}, true, "fail", "Error calling tool 'fail'"},
 		"masking shows an Errorf":              {erring{err: fastmcp.Errorf("shown")}, true, "fail", "shown"},
 		"an error from below passes on":        {erring{}, false, "below", "invalid arguments"},

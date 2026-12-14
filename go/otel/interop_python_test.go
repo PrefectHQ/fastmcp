@@ -188,39 +188,6 @@ var departures = []string{"mcp.session.id"}
 // errors have no class and the event has no stack trace.
 var eventDepartures = []string{"exception.type", "exception.stacktrace", "exception.escaped"}
 
-// rootMessages maps the text a Go server sends a client for each failure
-// of the test requests to the text Python FastMCP 4.2.8 sends. Both ports'
-// spans record the text their client receives, so the texts differ only
-// as the root package's messages do: Python prefixes an unmasked tool
-// error with "Error calling tool 'name': ", names the URI of a missing
-// resource, and names a masked mounted tool by its own name, where Go
-// names it as the client called it.
-var rootMessages = map[string]string{
-	"Something went wrong":              "Error calling tool 'failing_tool': Something went wrong",
-	"Resource not found":                "Resource not found: 'missing://x'",
-	"Error calling tool 'vault_unlock'": "Error calling tool 'unlock'",
-}
-
-// asPython returns Go server spans with rootMessages applied to their
-// status descriptions and exception messages.
-func asPython(spans []recordedSpan) []recordedSpan {
-	out := make([]recordedSpan, 0, len(spans))
-	for _, s := range spans {
-		if text, ok := rootMessages[s.Description]; ok && s.Kind == "server" {
-			s.Description = text
-			events := make([]recordedEvent, 0, len(s.Events))
-			for _, e := range s.Events {
-				e.Attributes = maps.Clone(e.Attributes)
-				e.Attributes["exception.message"] = text
-				events = append(events, e)
-			}
-			s.Events = events
-		}
-		out = append(out, s)
-	}
-	return out
-}
-
 // searchSpan is the INTERNAL span Python records when a read of a URI
 // that no resource serves lists a mounted server's templates to search
 // them, which docs/telemetry.md lists as a departure: Go records no span
@@ -314,7 +281,6 @@ func TestGoAndPythonServersRecordTheSameSpans(t *testing.T) {
 		goSpans = append(goSpans, describe(s))
 	}
 	python := readSpans(t, pythonSpans)
-	goSpans = asPython(goSpans)
 	got := append(comparableSpans(goSpans, "server"), comparableSpans(goSpans, "internal")...)
 	want := append(comparableSpans(python, "server"), comparableSpans(python, "internal")...)
 

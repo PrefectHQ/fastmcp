@@ -156,7 +156,7 @@ func TestClientSpansRecordFailures(t *testing.T) {
 			name:        "tool error result",
 			call:        callTool("failing_tool"),
 			span:        "tools/call failing_tool",
-			description: "Something went wrong",
+			description: "Error calling tool 'failing_tool': Something went wrong",
 			want:        map[string]any{"error.type": "tool_error"},
 		},
 		{
@@ -166,7 +166,7 @@ func TestClientSpansRecordFailures(t *testing.T) {
 				return err
 			},
 			span:        "resources/read",
-			description: "Resource not found",
+			description: "Resource not found: 'missing://x'",
 			want:        map[string]any{"error.type": "-32602", "rpc.response.status_code": "-32602"},
 		},
 	}

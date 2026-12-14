@@ -38,3 +38,21 @@ func TestErrorResponseMasksWithoutLogging(t *testing.T) {
 		t.Fatalf("response %+v, %v; server logged %q", res, rpcErr, logs.String())
 	}
 }
+
+func TestErrorNamesUsePythonQuoting(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{
+		"雪":                    "'雪'",
+		"it's":                 "\"it's\"",
+		"it's \"cold\"":        "'it\\'s \"cold\"'",
+		"\\\n\r\t":             "'\\\\\\n\\r\\t'",
+		"\x07\u200b\U000e0001": "'\\x07\\u200b\\U000e0001'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := errorName(name); got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
+	}
+}

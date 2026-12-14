@@ -83,7 +83,7 @@ func TestTemplateRefusesTraversal(t *testing.T) {
 
 			got := readError(t, templateServer(), uri)
 
-			if got.Code != jsonrpc.CodeInvalidParams || got.Message != "Resource not found" {
+			if got.Code != jsonrpc.CodeInvalidParams || got.Message != "Resource not found: '"+uri+"'" {
 				t.Fatalf("got %d %q", got.Code, got.Message)
 			}
 		})

@@ -198,13 +198,6 @@ components to resolve the one the request reaches.
 - On a client span, `error.type` of an error that is not a JSON-RPC error
   is its Go type as `%T` formats it, where Python records the
   exception's class name.
-- A span's status description is the text the client receives, as in
-  Python, so it differs where the two servers send different text. An
-  unmasked tool error is the error's own text, where Python prefixes
-  `Error calling tool 'name': `; a missing resource is `Resource not
-  found`, where Python adds the URI; and a masked error of a mounted
-  tool names the tool as the client called it, where Python uses the
-  mounted server's name for it.
 - No span has `mcp.session.id`. A 2026-07-28 request has no session, and
   Python records a new random ID for each request.
 - The `delegate` span covers the mounted server's routing after its

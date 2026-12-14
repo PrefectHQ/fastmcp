@@ -149,10 +149,7 @@ skips invalid external references with a warning. The default tool title
 differs from Python's root component listing.
 
 Wire parity:
-- Error text: an unmasked tool error lacks Python's `Error calling tool 'x': `
-  prefix; a missing resource lacks `: '<uri>'`; masked text through a mount
-  names the prefixed name where Python names the child's (Rust does).  The
-  context log wire shape is a flat map where Python sends `{msg, extra}`.
+- The context log wire shape is a flat map where Python sends `{msg, extra}`.
 - When a transform serves one component under two names, disabling either
   hides both. Python keeps the other name. See `docs/transforms.md` and
   `TestAnAmbiguousTransformHidesAToolAnyRuleHides`.

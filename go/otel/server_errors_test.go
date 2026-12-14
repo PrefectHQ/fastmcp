@@ -42,7 +42,7 @@ func TestFailedSpans(t *testing.T) {
 			call:        callTool("failing_tool"),
 			span:        "tools/call failing_tool",
 			status:      codes.Error,
-			description: "Something went wrong",
+			description: "Error calling tool 'failing_tool': Something went wrong",
 			want:        map[string]any{"error.type": "tool_error"},
 		},
 		{
@@ -70,7 +70,7 @@ func TestFailedSpans(t *testing.T) {
 			},
 			span:        "resources/read",
 			status:      codes.Error,
-			description: "Resource not found",
+			description: "Resource not found: 'missing://x'",
 			want:        map[string]any{"error.type": "-32602", "rpc.response.status_code": "-32602", "fastmcp.component.key": "missing://x"},
 		},
 		{
@@ -150,7 +150,7 @@ func TestExceptionEventCarriesTheErrorTypeAndTheClientsMessage(t *testing.T) {
 
 	span := r.named(t, "tools/call failing_tool")
 
-	want := map[string]any{"exception.type": "tool_error", "exception.message": "Something went wrong"}
+	want := map[string]any{"exception.type": "tool_error", "exception.message": "Error calling tool 'failing_tool': Something went wrong"}
 	if got := attrs(span.Events[0].Attributes); span.Events[0].Name != "exception" || !maps.Equal(got, want) {
 		t.Errorf("event %q = %v, want exception %v", span.Events[0].Name, got, want)
 	}

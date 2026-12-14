@@ -92,7 +92,7 @@ func TestTelemetryRoutesAMountedServerWithTheParentsTelemetry(t *testing.T) {
 	want := []string{
 		"route child tools/call err=the disk is full",
 		"route parent tools/call err=the disk is full",
-		"request parent tools/call err=the disk is full sent=a tool error: the disk is full",
+		"request parent tools/call err=the disk is full sent=a tool error: Error calling tool 'fail': the disk is full",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("journal = %q, want %q", got, want)

@@ -61,6 +61,7 @@ transport negotiates response compression. It forwards other eligible headers by
 default. `WithForwardedHeaders`
 takes an allowlist and `WithoutForwardedHeaders` disables forwarding.
 For an authenticated upstream, configure the HTTP client's transport.
-Upstream HTTP errors may include the response body. Pass
+Failed calls and reads name the tool or resource. Upstream HTTP errors
+may include the response body. Pass
 `openapi.WithServerOptions(fastmcp.WithMaskErrorDetails())` to hide these
 details. Timeouts and rate limits retain their retry messages.

@@ -241,12 +241,12 @@ one with an RFC 6570 operator, matches every URI.
 Errors follow Python FastMCP's server. A JSON-RPC error from the backend
 on a read or a prompt passes through with its code and message, whether
 or not the front server masks errors. On a call it becomes a tool error,
-which the front server masks as `WithMaskErrorDetails` says: the client
-sees "Error calling tool 'x'" or the backend's message, and the server
-logs the details. The protocol's missing-capability error, -32021,
-passes through on a call too, since the client must see its code. A
-backend the proxy cannot reach is the proxy's own failure, masked on
-every method.
+which the front server masks with `WithMaskErrorDetails`. The client
+sees `Error calling tool 'x'` when masked. Otherwise the message starts
+with that text and adds the backend's message. The protocol's
+missing-capability error, -32021, passes through on a call too, since
+the client must see its code. A backend the proxy cannot reach is the
+proxy's own failure, masked on every method.
 
 A list that fails is left out, and the server logs a warning, as for any
 provider. A name the backend does not list goes on to the next provider,

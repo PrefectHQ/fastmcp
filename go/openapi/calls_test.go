@@ -143,15 +143,12 @@ func (c callCase) run(t *testing.T, doc []byte) ([]recordedRequest, any) {
 	return rt.sent, out
 }
 
-// pythonPrefixes are what Python FastMCP adds to an error's message that
-// fastmcp-go does not: the call it failed, when errors are not masked, and
-// the Python exception's type; and what the Go client adds to a JSON-RPC
-// error: the method.
-var pythonPrefixes = regexp.MustCompile(`Error (calling tool|reading resource) '[^']*': |ValueError: |calling "[^"]*": `)
+// Keep the failing tool or resource in the comparison. Only the Python
+// exception class differs for request construction errors.
+var requestValueError = regexp.MustCompile(`^(Error calling tool '[^']*': Error building request for .*?: )ValueError: `)
 
-// normalizedResult removes what differs between the two implementations
-// for reasons outside this package: the newer protocol fields that Python
-// FastMCP sends, a false isError, and the error prefixes above.
+// normalizedResult ignores protocol fields a server can omit, the Go
+// client's method prefix and Python's exception class.
 func normalizedResult(v any) any {
 	fields, ok := v.(map[string]any)
 	if !ok {
@@ -170,9 +167,9 @@ func normalizedResult(v any) any {
 		delete(fields, "isError")
 	}
 	if msg, ok := fields["error"].(string); ok {
-		msg = pythonPrefixes.ReplaceAllString(msg, "")
+		msg = strings.TrimPrefix(msg, `calling "resources/read": `)
 		// encoding/json adds context to this syntax error in newer Go versions.
-		if strings.HasPrefix(msg, "the API's response is not valid JSON: ") {
+		if strings.HasPrefix(msg, "Error reading resource 'resource://loose': the API's response is not valid JSON: ") {
 			msg = strings.TrimSuffix(msg, " looking for beginning of value")
 		}
 		fields["error"] = msg
@@ -181,7 +178,7 @@ func normalizedResult(v any) any {
 		for _, item := range content {
 			if c, ok := item.(map[string]any); ok {
 				if text, ok := c["text"].(string); ok {
-					c["text"] = pythonPrefixes.ReplaceAllString(text, "")
+					c["text"] = requestValueError.ReplaceAllString(text, "$1")
 				}
 			}
 		}
@@ -220,9 +217,9 @@ var callDepartures = map[string]goldenCall{
 	"null whole body":          refused(`invalid arguments: "v" must be an integer, not null`),
 	// httpx's mock transport takes a header with a line break, which a
 	// real transport refuses; fastmcp-go refuses it before sending.
-	"header line break": refused("Error building request for GET /flags/{flag}/{when}: Header parameter 'X-Line' contains a line break"),
+	"header line break": refused("Error calling tool 'flags': Error building request for GET /flags/{flag}/{when}: Header parameter 'X-Line' contains a line break"),
 	// Python names its codec in the message.
-	"latin-1 body outside latin-1": refused(`Error building request for PUT /latin: the body has '☃', which iso-8859-1 cannot encode`),
+	"latin-1 body outside latin-1": refused(`Error calling tool 'latin': Error building request for PUT /latin: the body has '☃', which iso-8859-1 cannot encode`),
 	// Python writes a list in a multipart field as its repr; fastmcp-go
 	// writes it as JSON.
 	"multipart non-default encoding": {
@@ -245,13 +242,10 @@ var callDepartures = map[string]goldenCall{
 			"structuredContent": map[string]any{"q": "\"\\\n\r\t\b\f\u0001 é 😀", "t": true, "f": false, "z": nil, "n": -1e-7},
 		},
 	},
-	// The messages of a read that fails differ: the root package's for a
-	// URI no resource matches, and Go's JSON decoder's for a body that is
-	// not JSON.
-	"read unknown template": {Requests: []recordedRequest{}, Result: map[string]any{"error": "Resource not found"}},
+	// Go's JSON decoder reports invalid response bodies differently.
 	"read invalid json resource": {
 		Requests: []recordedRequest{{Method: "GET", URL: "http://api.test/v1/loose", Headers: map[string]string{}}},
-		Result:   map[string]any{"error": "the API's response is not valid JSON: invalid character 'o'"},
+		Result:   map[string]any{"error": "Error reading resource 'resource://loose': the API's response is not valid JSON: invalid character 'o'"},
 	},
 }
 

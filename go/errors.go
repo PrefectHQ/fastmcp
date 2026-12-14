@@ -1,10 +1,15 @@
 package fastmcp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+
+	"github.com/prefectlabs/fastmcp-go/internal/must"
 )
 
 // An Error is a handler error whose message the client always sees, even
@@ -45,7 +50,8 @@ func (f *failure) Error() string { return f.err.Error() }
 func (f *failure) Unwrap() error { return f.err }
 
 // visible returns the error a client may see for err, which wraps f when a
-// handler failed and is nil when it did not. With masking off, that is err.
+// handler failed and is nil when it did not. With masking off, plain tool
+// errors include the tool name. Timeouts already identify the tool.
 // With masking on, it is the [*Error] that err wraps, so a message added by
 // wrapping it is hidden too, or else a message that names only the call,
 // or "Internal server error" when there is no call to name; the server
@@ -53,6 +59,9 @@ func (f *failure) Unwrap() error { return f.err }
 // lost.
 func (s *Server) visible(f *failure, err error, logHidden bool) error {
 	if !s.cfg.maskErrors {
+		if _, shown := errors.AsType[*Error](err); !shown && f != nil && f.call.Method == "tools/call" && !errors.Is(err, ErrToolTimeout) {
+			return fmt.Errorf("%s: %w", maskedError(f.call).Error(), err)
+		}
 		return err
 	}
 	if shown, ok := errors.AsType[*Error](err); ok {
@@ -76,9 +85,50 @@ func (s *Server) visible(f *failure, err error, logHidden bool) error {
 func maskedError(b binding) error {
 	switch b.Method {
 	case "resources/read":
-		return fmt.Errorf("Error reading resource '%s'", b.Name)
+		return fmt.Errorf("Error reading resource %s", errorName(b.Name))
 	case "prompts/get":
-		return fmt.Errorf("Error rendering prompt '%s'", b.Name)
+		return fmt.Errorf("Error rendering prompt %s", errorName(b.Name))
 	}
-	return fmt.Errorf("Error calling tool '%s'", b.Name)
+	return fmt.Errorf("Error calling tool %s", errorName(b.Name))
+}
+
+func missingResource(uri string) error {
+	return &jsonrpc.Error{
+		Code:    jsonrpc.CodeInvalidParams,
+		Message: "Resource not found: " + errorName(uri),
+		Data:    must.Value(json.Marshal(map[string]string{"uri": uri})),
+	}
+}
+
+// Python FastMCP uses repr for the name in a client-visible error.
+func errorName(name string) string {
+	quote := '\''
+	if strings.ContainsRune(name, '\'') && !strings.ContainsRune(name, '"') {
+		quote = '"'
+	}
+	var b strings.Builder
+	b.WriteRune(quote)
+	for _, r := range name {
+		switch {
+		case r == quote || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString("\\n")
+		case r == '\t':
+			b.WriteString("\\t")
+		case r == '\r':
+			b.WriteString("\\r")
+		case r <= 0xff:
+			fmt.Fprintf(&b, "\\x%02x", r)
+		case r <= 0xffff:
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			fmt.Fprintf(&b, "\\U%08x", r)
+		}
+	}
+	b.WriteRune(quote)
+	return b.String()
 }

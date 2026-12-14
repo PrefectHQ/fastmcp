@@ -76,8 +76,9 @@ middleware. There:
     component handler failed with it. That keeps the SDK's own refusals,
     which it wraps with `%w` (a prompt's missing argument is -32602), and
     an error that middleware built for the client.
-  - On `resources/read`, an error that wraps `ErrNotFound` becomes
-    `mcp.ResourceNotFoundError`.
+  - On `resources/read`, the SDK's resource-not-found error and an error
+    that wraps `ErrNotFound` both become an invalid-params error with the
+    requested URI in the message and `data.uri`.
   - On `tools/call`, a tool's failure, or any error that wraps `*Error`,
     becomes a tool error (`isError`), as Python returns a `ToolError` as
     an error result.

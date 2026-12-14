@@ -72,7 +72,7 @@ func TestPromptsAsTools(t *testing.T) {
 		},
 		"get an image":  {"get_prompt", map[string]any{"name": "picture"}, `"type": "image"`},
 		"get a missing": {"get_prompt", map[string]any{"name": "missing"}, `error: unknown prompt "missing"`},
-		"get a broken":  {"get_prompt", map[string]any{"name": "broken"}, "error: prompt failed"},
+		"get a broken":  {"get_prompt", map[string]any{"name": "broken"}, "error: Error calling tool 'get_prompt': prompt failed"},
 	}
 	for name, c2 := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -122,7 +122,7 @@ func TestResourcesAsTools(t *testing.T) {
 		"read a page":   {"read_resource", map[string]any{"uri": "data://pages/2"}, "page 2"},
 		"read a blob":   {"read_resource", map[string]any{"uri": "data://logo"}, "cG5n"},
 		"read missing":  {"read_resource", map[string]any{"uri": "data://missing"}, `error: unknown resource "data://missing"`},
-		"read a broken": {"read_resource", map[string]any{"uri": "data://broken"}, "error: read failed"},
+		"read a broken": {"read_resource", map[string]any{"uri": "data://broken"}, "error: Error calling tool 'read_resource': read failed"},
 	}
 	for name, c2 := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestCatalogToolsFailWhenTheirListFails(t *testing.T) {
 
 			got := call(t, cl, c.tool, c.args)
 
-			if !strings.HasPrefix(got, "error: refused "+c.method) {
+			if !strings.HasPrefix(got, "error: Error calling tool '"+c.tool+"': refused "+c.method) {
 				t.Fatalf("got %q", got)
 			}
 		})

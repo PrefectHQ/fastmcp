@@ -345,7 +345,7 @@ func ExampleAddResourceTemplate_path() {
 	// Output:
 	// files://{path*}
 	// contents of guides/getting started.md
-	// calling "resources/read": Resource not found
+	// calling "resources/read": Resource not found: 'files://guides/../../etc/passwd'
 }
 ```
 
@@ -525,8 +525,10 @@ files at any depth, and a subdirectory that cannot be read is skipped. The patte
 ## Errors
 
 A function that returns an error wrapping `fastmcp.ErrNotFound` answers the
-read with the protocol's resource-not-found error. Use it when the URI is
-well formed but names nothing.
+read with the protocol's resource-not-found error. As with an unknown or
+hidden resource, the message names the requested URI and `data.uri`
+contains that same URI. Use it when the URI is well formed but names
+nothing.
 
 ```go
 type ConfigKey struct {
@@ -555,7 +557,7 @@ func ExampleErrNotFound() {
 	_, err = c.ReadResource(ctx, "config://language")
 	fmt.Println(err)
 	_ = c.Close()
-	// Output: calling "resources/read": Resource not found
+	// Output: calling "resources/read": Resource not found: 'config://language'
 }
 ```
 

@@ -38,12 +38,10 @@ Errors translate once, at the parent's boundary. `maskForParent` applies
 the child's `WithMaskErrorDetails` before the error leaves the child, and
 keeps a component failure a `failure`, so the parent's boundary still
 makes a tool error of it. A child that does not mask leaves masking to the
-parent. The outermost mount records the client's call (`withClientCall`,
-from the parent's chain state), and `maskForParent` wraps a failure of
-that call in one that carries the client's name, so a masked message
-names `ch_gr_tool` or `data://ch/gr/r`, not the name inside the child.
-The handler's own binding keeps the child's name, because request state
-is sealed with it.
+parent. A masking child uses its own name for the component. If only
+the parent masks, it uses the name in the parent's request, including
+the namespace. The handler's own binding keeps the child's name, because
+request state is sealed with it.
 
 `mountedServer` reports `served == false` when the child answers with
 go-sdk's own unknown-tool, "Resource not found", or unknown-prompt error,

@@ -63,7 +63,7 @@ func TestHandlerErrorsAreToolErrors(t *testing.T) {
 		kind string
 		want string
 	}{
-		{"plain error, unmasked", unmasked, "plain", "disk on fire"},
+		{"plain error, unmasked", unmasked, "plain", "Error calling tool 'fail': disk on fire"},
 		{"plain error, masked", masked, "plain", "Error calling tool 'fail'"},
 		{"fastmcp error, unmasked", unmasked, "shown", "query must not be empty"},
 		{"fastmcp error, masked", masked, "shown", "query must not be empty"},
@@ -120,7 +120,7 @@ func TestWrappedJSONRPCErrorIsAToolError(t *testing.T) {
 		},
 		{
 			"unmasked", nil,
-			fmt.Errorf("listing users: %w", errUpstream), `listing users: pq: password authentication failed for user "admin"`,
+			fmt.Errorf("listing users: %w", errUpstream), `Error calling tool 'rpc': listing users: pq: password authentication failed for user "admin"`,
 		},
 	}
 	for _, tt := range tests {
@@ -164,7 +164,7 @@ func TestOutputThatDoesNotMarshalIsAToolError(t *testing.T) {
 
 	res := callTool(t, cs, "nan", nil)
 
-	if got := errorText(t, res); got != "json: unsupported value: NaN" {
+	if got := errorText(t, res); got != "Error calling tool 'nan': json: unsupported value: NaN" {
 		t.Fatalf("got %q", got)
 	}
 }

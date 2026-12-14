@@ -25,9 +25,9 @@ func TestTheMaskVariableDecidesWhetherErrorDetailsReachTheClient(t *testing.T) {
 		opts []fastmcp.ServerOption
 		want string
 	}{
-		"unset":                {[]fastmcp.ServerOption{env(nil)}, "disk on fire"},
+		"unset":                {[]fastmcp.ServerOption{env(nil)}, "Error calling tool 'fail': disk on fire"},
 		"true":                 {[]fastmcp.ServerOption{env(map[string]string{"FASTMCP_MASK_ERROR_DETAILS": "yes"})}, "Error calling tool 'fail'"},
-		"false":                {[]fastmcp.ServerOption{env(map[string]string{"FASTMCP_MASK_ERROR_DETAILS": "OFF"})}, "disk on fire"},
+		"false":                {[]fastmcp.ServerOption{env(map[string]string{"FASTMCP_MASK_ERROR_DETAILS": "OFF"})}, "Error calling tool 'fail': disk on fire"},
 		"unreadable, but set":  {[]fastmcp.ServerOption{env(map[string]string{"FASTMCP_MASK_ERROR_DETAILS": "maybe"}), fastmcp.WithMaskErrorDetails()}, "Error calling tool 'fail'"},
 		"option over variable": {[]fastmcp.ServerOption{env(map[string]string{"FASTMCP_MASK_ERROR_DETAILS": "false"}), fastmcp.WithMaskErrorDetails()}, "Error calling tool 'fail'"},
 	}

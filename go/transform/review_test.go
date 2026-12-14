@@ -179,7 +179,7 @@ func TestASerializerErrorFailsTheSearch(t *testing.T) {
 	failing := func([]*mcp.Tool) (string, error) { return "", errors.New("cannot write") }
 	c := serve(t, searchable(), transform.RegexSearch(transform.SearchOptions{Serialize: failing}))
 
-	if got := call(t, c, "search_tools", map[string]any{"pattern": "x"}); got != "error: cannot write" {
+	if got := call(t, c, "search_tools", map[string]any{"pattern": "x"}); got != "error: Error calling tool 'search_tools': cannot write" {
 		t.Fatalf("got %q", got)
 	}
 }

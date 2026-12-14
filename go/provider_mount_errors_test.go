@@ -175,12 +175,17 @@ func TestNamesNoMountedChildServesGetTheUsualErrors(t *testing.T) {
 	}
 }
 
-func TestAMaskedErrorNamesWhatTheClientCalled(t *testing.T) {
+func TestAMaskedErrorNamesTheComponentAtTheServerThatMasks(t *testing.T) {
 	t.Parallel()
 	masked := []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()}
-	cases := map[string]struct{ parent, child []fastmcp.ServerOption }{
-		"the child masks":  {nil, masked},
-		"the parent masks": {masked, nil},
+	cases := map[string]struct {
+		parent, child  []fastmcp.ServerOption
+		tool, resource string
+	}{
+		"the child masks":  {nil, masked, "Error calling tool 'fail'", "Error reading resource 'data://broken'"},
+		"both mask":        {masked, masked, "Error calling tool 'fail'", "Error reading resource 'data://broken'"},
+		"the parent masks": {masked, nil, "Error calling tool 'w_fail'", "Error reading resource 'data://w/broken'"},
+		"neither masks":    {nil, nil, "Error calling tool 'fail': disk on fire", "disk on fire"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -196,8 +201,8 @@ func TestAMaskedErrorNamesWhatTheClientCalled(t *testing.T) {
 			_, readErr := cs.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "data://w/broken"})
 
 			text, _ := res.Content[0].(*mcp.TextContent)
-			if text.Text != "Error calling tool 'w_fail'" || readErr == nil ||
-				!strings.Contains(readErr.Error(), "Error reading resource 'data://w/broken'") {
+			if text.Text != c.tool || readErr == nil ||
+				!strings.Contains(readErr.Error(), c.resource) {
 				t.Fatalf("tool %q, read %v", text.Text, readErr)
 			}
 		})
