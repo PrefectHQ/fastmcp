@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 use super::Operation;
 use crate::{
     CancellationToken, Context, FastMCP, ProtocolError, RequestSnapshot, ServerHandle,
-    client::Client,
+    client::{Client, ClientError},
     extension::{Method, ServerExtension},
     prompts::serve::ListPrompts,
     prompts::{Arguments, Message, Prompt},
@@ -16,6 +16,7 @@ use crate::{
         Params, Resource,
         serve::{ListResourceTemplates, ListResources},
     },
+    store::{AnyStore, MemoryStore, Store, Ttl},
     tools::{Tool, serve::ListTools},
 };
 
@@ -284,6 +285,34 @@ async fn a_request_state_key_that_cannot_be_used_is_an_internal_error() {
 
     let message = called.unwrap_err().to_string();
     assert!(message.contains("-32603"), "{message}");
+}
+
+#[tokio::test]
+async fn corrupt_visibility_rules_in_a_mount_fail_the_call_with_a_protocol_error() {
+    let store = AnyStore::new(MemoryStore::new());
+    let child = FastMCP::new("child")
+        .tool(tool("read", "note"))
+        .session_store(store.clone());
+    let parent = FastMCP::new("parent").mount(&child, Some("notes"));
+    let client = Client::connect(&parent).await.unwrap();
+    store
+        .put(
+            "fastmcp_state",
+            "process:_visibility_rules",
+            JsonObject::from_iter([("value".into(), json!("private"))]),
+            Ttl::Never,
+        )
+        .await
+        .unwrap();
+
+    let result = client.call_tool_raw("notes_read", json!({})).await;
+    client.close().await.unwrap();
+
+    assert!(matches!(
+        result,
+        Err(ClientError::Protocol(error))
+            if error == ProtocolError::internal("Session storage unavailable.")
+    ));
 }
 
 struct CheckRegistry {
