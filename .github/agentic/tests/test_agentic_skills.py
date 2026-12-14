@@ -142,6 +142,27 @@ def test_missing_or_invalid_required_skill_stops_setup(repository, failure):
     assert path in result.stderr
 
 
+def test_optional_skill_missing_at_an_older_base_is_skipped(repository, tmp_path):
+    repo, _ = repository
+    optional = subprocess.check_output(
+        ["jq", "-r", ".optional[]", str(MANIFEST)], text=True
+    ).splitlines()
+    assert optional
+    for path in optional:
+        (repo / path).unlink()
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "Before the optional skill existed")
+    result = load(repo, "main")
+    assert result.returncode == 0, result.stderr
+    bundle = tmp_path / "bundle.json"
+    bundle.write_text(result.stdout)
+    loaded = subprocess.check_output(
+        ["jq", "-r", "[.[].files | keys[]] | unique[]", str(bundle)], text=True
+    ).splitlines()
+    assert not set(optional) & set(loaded)
+    assert ".agents/skills/python-tests/SKILL.md" in loaded
+
+
 def test_invalid_revision_stops_before_fetch(repository):
     repo, _ = repository
     result = load(repo, "--upload-pack=bad")
