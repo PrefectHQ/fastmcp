@@ -21,6 +21,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- HTTP requests naming an older protocol version now receive JSON-RPC
+  error -32022 with the requested version, whether the client sent it in
+  the header or in an `initialize` request.
+
 - A mounted template with the same URI pattern and version can answer
   reads and receive updates in place of a disabled template. Completion
   uses the visible local version's function.

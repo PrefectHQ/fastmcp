@@ -69,7 +69,7 @@ func ExampleServer_Handler_olderClient() {
 	fmt.Println(body)
 	// Output:
 	// 400 Bad Request
-	// {"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"legacy protocol version requests are not supported by this server","data":{"supported":["2026-07-28"],"requested":""}}}
+	// {"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28"],"requested":"2025-11-25"}}}
 }
 
 func ExampleServer_Handler_olderClientHeader() {
@@ -81,7 +81,7 @@ func ExampleServer_Handler_olderClientHeader() {
 	fmt.Println(body)
 	// Output:
 	// 400 Bad Request
-	// Bad Request: Unsupported protocol version (supported versions: 2026-07-28)
+	// {"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28"],"requested":"2025-11-25"}}}
 }
 
 // originStatus posts to url as a browser page served from origin would,
