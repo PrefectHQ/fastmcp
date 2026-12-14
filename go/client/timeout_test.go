@@ -3,6 +3,8 @@ package client_test
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,7 +13,6 @@ import (
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
 	"github.com/prefectlabs/fastmcp-go/client"
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
 )
 
 // patientServer serves "hang", which returns only when its call is
@@ -45,54 +46,55 @@ func TestWithTimeoutCancelsARequestTheServerDoesNotAnswer(t *testing.T) {
 	})
 }
 
+// Network I/O keeps synctest's clock from advancing. Pass the HTTP
+// transport's requests straight to the server inside the same bubble.
+type timeoutHTTP struct{ http.Handler }
+
+func (h timeoutHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		defer func() { _ = req.Body.Close() }()
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Result(), nil
+}
+
 func TestWithTimeoutBoundsEachRoundOfAnInputRequest(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name      string
-		transport func(*fastmcp.Server) mcp.Transport
-		want      error
+		transport func(*testing.T, *fastmcp.Server) mcp.Transport
+		want      string
+		wantErr   error
 	}{
-		{"per round", func(s *fastmcp.Server) mcp.Transport { return s.InMemory() }, nil},
-		{"whole request over an opaque transport", func(s *fastmcp.Server) mcp.Transport { return opaque{s.InMemory()} }, client.ErrTimeout},
+		{"memory", func(_ *testing.T, s *fastmcp.Server) mcp.Transport { return s.InMemory() }, "accept true", nil},
+		{"stdio", func(t *testing.T, s *fastmcp.Server) mcp.Transport {
+			t.Helper()
+			return pipeTransport(t, s.MCP())
+		}, "accept true", nil},
+		{"http", func(_ *testing.T, s *fastmcp.Server) mcp.Transport {
+			hc := &http.Client{Transport: timeoutHTTP{s.Handler()}}
+			return client.HTTP("http://localhost/mcp", client.WithHTTPClient(hc))
+		}, "accept true", nil},
+		{"opaque", func(_ *testing.T, s *fastmcp.Server) mcp.Transport { return opaque{s.InMemory()} }, "", client.ErrTimeout},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				c, err := client.Connect(t.Context(), tc.transport(patientServer()),
+				c, err := client.Connect(t.Context(), tc.transport(t, patientServer()),
 					client.WithTimeout(time.Second), client.WithElicitationHandler(slowYes))
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer func() { _ = c.Close() }()
 
-				_, err = c.CallTool(t.Context(), "delete", nil)
+				got, err := client.CallToolAs[string](t.Context(), c, "delete", nil)
 
-				if !errors.Is(err, tc.want) {
-					t.Fatalf("got %v, want %v", err, tc.want)
+				if got != tc.want || !errors.Is(err, tc.wantErr) {
+					t.Fatalf("got %q, %v, want %q, %v", got, err, tc.want, tc.wantErr)
 				}
 			})
-		})
-	}
-}
-
-func TestWithTimeoutBoundsEachRoundOnEveryTransport(t *testing.T) {
-	t.Parallel()
-	// The handler takes twice the limit, which counts against no round.
-	// The limit leaves the server time to answer under a loaded race
-	// detector.
-	slow := func(ctx context.Context, message string, params *mcp.ElicitParams) (*mcp.ElicitResult, error) {
-		time.Sleep(2 * time.Second)
-		return acceptYes(ctx, message, params)
-	}
-	for _, tr := range fastmcptest.Transports() {
-		t.Run(tr.Name, func(t *testing.T) {
-			t.Parallel()
-			c := tr.Connect(t, patientServer(), client.WithTimeout(time.Second), client.WithElicitationHandler(slow))
-
-			if _, err := c.CallTool(t.Context(), "delete", nil); err != nil {
-				t.Fatal(err)
-			}
 		})
 	}
 }
