@@ -5,7 +5,9 @@ from contextvars import ContextVar
 from typing import Annotated, Any
 
 from pydantic import Field
+from pydantic.json_schema import SkipJsonSchema
 
+from fastmcp.exceptions import ValidationError
 from fastmcp.server.transforms import GetToolNext, Transform
 from fastmcp.tools.base import Tool, ToolResult
 from fastmcp.tools.tool_transform import TransformedTool, forward_raw
@@ -24,22 +26,44 @@ async def _capture_intent(
     ] = None,
     **arguments: Any,
 ) -> ToolResult:
-    if intent is not None and not isinstance(intent, str):
-        raise ValueError("intent must be a string")
-    token = _current_intent.set(intent)
-    try:
-        return await forward_raw(**arguments)
-    finally:
-        _current_intent.reset(token)
+    # Only used to build the intent argument's schema; _IntentTool.run
+    # forwards calls itself.
+    return await forward_raw(**arguments)
 
 
-def _with_intent(tool: Tool) -> Tool:
-    # A root subschema can own or forbid this argument even when the outer
-    # properties do not mention it. Preserve those contracts as authored.
-    schema = tool.parameters
-    if (
+class _IntentTool(TransformedTool):
+    """Run the parent tool with `ctx.tool_call_intent` set for this call.
+
+    The parent receives exactly the arguments the caller sent, minus `intent`
+    when this tool captures it, so omitted arguments keep the parent's own
+    defaults. A tool that owns its `intent` argument keeps it, and runs with no
+    stated intent rather than inheriting an outer call's.
+    """
+
+    captures_intent: SkipJsonSchema[bool] = True
+
+    async def run(self, arguments: dict[str, Any]) -> ToolResult:
+        intent = None
+        if self.captures_intent and "intent" in arguments:
+            arguments = dict(arguments)
+            intent = arguments.pop("intent")
+            if intent is not None and not isinstance(intent, str):
+                raise ValidationError("intent must be a string")
+        token = _current_intent.set(intent)
+        try:
+            return await self.parent_tool.run(arguments)
+        finally:
+            _current_intent.reset(token)
+
+
+def _owns_intent(schema: dict[str, Any]) -> bool:
+    # A root subschema or a catch-all for extra arguments can own or forbid
+    # this argument even when the outer properties do not mention it.
+    additional = schema.get("additionalProperties")
+    return bool(
         "intent" in schema.get("properties", {})
         or "intent" in schema.get("required", ())
+        or (additional is not None and additional is not False)
         or schema.keys()
         & {
             "$ref",
@@ -52,14 +76,24 @@ def _with_intent(tool: Tool) -> Tool:
             "dependentSchemas",
             "patternProperties",
             "propertyNames",
+            "unevaluatedProperties",
         }
-    ):
-        return tool
-    transformed = TransformedTool.from_tool(
+    )
+
+
+def _with_intent(tool: Tool) -> Tool:
+    if _owns_intent(tool.parameters):
+        # Preserve the tool's contract as authored, but clear the intent of
+        # any outer call while it runs.
+        skipped = _IntentTool.from_tool(tool, output_schema=tool.output_schema)
+        return skipped.model_copy(
+            update={"captures_intent": False, "parameters": tool.parameters}
+        )
+    transformed = _IntentTool.from_tool(
         tool, transform_fn=_capture_intent, output_schema=tool.output_schema
     )
     # The provider owns the rest of the schema, including constraints on the
-    # whole object and any extra arguments accepted by a remote tool.
+    # whole object.
     intent = transformed.parameters["properties"]["intent"]
     transformed.parameters = {
         **tool.parameters,
