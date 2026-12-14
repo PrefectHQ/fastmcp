@@ -370,20 +370,31 @@ async fn an_unexpected_failure_is_masked_when_the_server_masks(
 
 #[tokio::test]
 async fn a_prompt_that_calls_its_own_tool_stops_at_the_nesting_limit() {
-    let again = Prompt::new("again", |ctx: Context, _: Arguments| async move {
-        let params = CallToolRequestParams::new("get_prompt")
-            .with_arguments(serde_json::from_value(json!({ "name": "again" })).unwrap());
-        let called = ctx.server().call_tool(params, ctx.clone()).await;
-        let limit = "in-process calls nest too deeply (more than 32)";
-        assert!(format!("{called:?}").contains(limit));
-        Ok::<_, PromptError>(limit)
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let again = Prompt::new("again", move |ctx: Context, _: Arguments| {
+        seen.fetch_add(1, Ordering::Relaxed);
+        async move {
+            tokio::task::yield_now().await;
+            let params = CallToolRequestParams::new("get_prompt")
+                .with_arguments(serde_json::from_value(json!({ "name": "again" })).unwrap());
+            let called = ctx.server().call_tool(params, ctx.clone()).await;
+            let limit = "in-process calls nest too deeply (more than 32)";
+            assert!(format!("{called:?}").contains(limit));
+            Ok::<_, PromptError>(limit)
+        }
     });
     let server = FastMCP::new("s")
         .prompt(again)
         .add_transform(PromptsAsTools::new());
 
     let outcome = called(&server, "get_prompt", json!({ "name": "again" })).await;
-
+    assert_eq!(calls.load(Ordering::Relaxed), 32);
     assert!(
         outcome["text"]
             .as_str()

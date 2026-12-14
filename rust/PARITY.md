@@ -37,7 +37,7 @@ for what landed.
 | 15 | Auth checks | landed bfa3e96 | `require_scopes`, `require_roles`, `restrict_tag`, `AuthMiddleware` |
 | 16 | Telemetry | landed dc5728a | Spans, `fastmcp-rs-otel`, usage histogram |
 | 17 | Built-in middleware, tool timeout | landed 1d3383b | Logging, timing, retry, rate limit, tool timeouts |
-| 18 | Context surface | landed 5adaa7b | Request context, in-process calls, redaction |
+| 18 | Context surface | landed 5adaa7b | Request context, redaction, in-process calls bounded at 32 even through `PromptsAsTools` |
 | 19 | Manifest | landed 191a305 | `Server::manifest` (inspect JSON) |
 | 20a | `OAuthProxy`, `OidcProxyBuilder` | landed a09198a | Token swap, refresh, revocation |
 | 20b | Consent and `Store::put_if_absent` | landed 0b083b3 | Consent page, identity assertion (SEP-990), atomic create-only store op |

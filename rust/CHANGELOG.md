@@ -14,7 +14,7 @@ and serves and speaks only MCP 2026-07-28, statelessly;
 servers see.  The minimum supported Rust version is 1.99.  Its direct
 dependencies are rmcp, tokio, tokio-util, schemars, serde, serde_json,
 thiserror, futures, tracing, sha2, hmac, base64, yaml_serde, regex, unicode-normalization,
-rand, and uuid,
+rand, stacker, and uuid,
 with axum, http, http-body-util, bytes, and tower-service for the
 `http-server` feature, http for the `http-client` feature, reqwest for
 the `client-auth` feature, and governor for the `rate-limit` feature.

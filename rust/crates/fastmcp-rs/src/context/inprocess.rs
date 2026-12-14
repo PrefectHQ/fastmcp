@@ -162,9 +162,15 @@ impl Context {
         }
         let nested = self.for_nested_call(operation.incoming(), inner.depth + 1);
         let scope = crate::sessions::Scope::nested(&inner.server, &nested).await?;
-        scope
-            .run(middleware::run(&inner.server, operation, nested))
-            .await
+        // Boxing a future keeps its state off the stack, but each poll still
+        // walks the whole chain of nested handlers. Leave room for another
+        // dispatch on each poll, preserving task-local scopes and cancellation.
+        let mut request =
+            std::pin::pin!(scope.run(middleware::run(&inner.server, operation, nested)));
+        std::future::poll_fn(|cx| {
+            stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || request.as_mut().poll(cx))
+        })
+        .await
     }
 }
 
