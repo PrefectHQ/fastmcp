@@ -70,8 +70,8 @@ func WithHTTPClient(c *http.Client) HTTPOption {
 // any value the request already has for name. It sends the header only to
 // the origin of the URL given to [HTTP], so a redirect to another origin
 // does not carry it. It refuses the headers the protocol and the SDK set,
-// Accept, Content-Type, and every name that starts with Mcp-: the
-// transport's Connect then returns an error that wraps [ErrReservedHeader].
+// including Accept, Content-Type, Last-Event-ID, and every name that
+// starts with Mcp-. Connect then returns an error that wraps [ErrReservedHeader].
 func WithHeader(name, value string) HTTPOption {
 	return func(cfg *httpConfig) {
 		if !reserved(name) {
@@ -87,7 +87,7 @@ func WithHeader(name, value string) HTTPOption {
 // reserved reports whether name is a header the SDK sets for the protocol.
 func reserved(name string) bool {
 	name = http.CanonicalHeaderKey(name)
-	return name == "Accept" || name == "Content-Type" || strings.HasPrefix(name, "Mcp-")
+	return name == "Accept" || name == "Content-Type" || name == "Last-Event-Id" || strings.HasPrefix(name, "Mcp-")
 }
 
 // WithBearerToken sends "Authorization: Bearer token" with every request

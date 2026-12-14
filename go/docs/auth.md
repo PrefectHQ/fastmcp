@@ -3,7 +3,7 @@ title: Authorization
 description: Require bearer tokens on HTTP, verify JWTs and opaque tokens, and tell clients where to get a token.
 ---
 
-An MCP server on HTTP can require a bearer token on every request, as the
+An MCP server on HTTP can require a bearer token, as the
 authorization section of the MCP spec describes. The server is the OAuth 2.1 resource server: it verifies the
 tokens that an authorization server, such as your identity provider,
 issues. It does not issue tokens itself; for a server that does, see
@@ -23,10 +23,13 @@ with a valid token may see and use, see [Auth checks](auth-checks.md).
 ## Requiring a token
 
 Give the server a provider with `fastmcp.WithAuth`, as Python FastMCP's
-`FastMCP(auth=...)` does. Both `Handler` and `Run` then require a token. A
-request without a valid one gets 401, and the handler never sees it. In a
-handler, `fastmcp.AccessToken` returns what the provider learned from the
-token:
+`FastMCP(auth=...)` does. Both `Handler` and `Run` check tokens on POST and
+DELETE at the MCP endpoint. Other methods get 405 before the token check.
+A POST or DELETE without a valid token gets 401. Even with a valid token,
+DELETE gets 405 because the server has no session to end.
+
+In a handler, `fastmcp.AccessToken` returns what the provider learned from
+the token.
 
 ```go
 // bearer is an HTTP transport that sends a bearer token with each request.

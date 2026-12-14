@@ -112,7 +112,7 @@ func HostOriginProtection(enabled bool) HandlerOption {
 	}
 }
 
-// Auth makes the handler require a bearer token on every request, which
+// Auth makes the handler require a bearer token on POST and DELETE, which
 // provider verifies, as Python FastMCP's auth= does. A request without one
 // gets 401 with a WWW-Authenticate challenge that names the scopes to ask
 // for and, when provider serves protected resource metadata, its URL; an
@@ -260,8 +260,9 @@ func (c handlerConfig) mcpPath() string {
 // https, so list your own https origin with [AllowedOrigins].
 // [HostOriginProtection] with false turns every check off.
 //
-// With [WithAuth] or [Auth], the handler also requires a bearer token,
-// after the Host and Origin checks.
+// After the Host and Origin checks, the handler answers methods other
+// than POST and DELETE with 405. With [WithAuth] or [Auth], it then
+// requires a bearer token for POST and DELETE.
 //
 // When the server has a random request state secret, Handler logs a
 // warning, because another replica behind the same URL could not unseal the

@@ -87,9 +87,10 @@ the requests of the `*http.Client` you give, in either order, and leave that
 client unchanged. They are sent only to the origin of the URL you pass to
 `client.HTTP`, so a redirect to another origin does not carry a token.
 `Connect` returns an error that wraps `client.ErrReservedHeader` when
-`WithHeader` names `Accept`, `Content-Type`, or an `Mcp-` header, which the
-protocol and the SDK set. A gateway in front of the server, in these examples, answers
-401 to a request without the token:
+`WithHeader` names `Accept`, `Content-Type`, `Last-Event-ID`, or any `Mcp-`
+header. The SDK sets `Last-Event-ID` when it resumes an event stream.
+In these examples, a gateway in front of the server answers 401 to a
+request without the token.
 
 ```go
 // newGateway serves s at its root, and answers 401 to a request whose

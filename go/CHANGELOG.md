@@ -331,7 +331,7 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   methods and middleware on the SDK client, and `WithMiddleware`.
 - Client details: `WithHeader` and `WithBearerToken` send only to the
   server's origin, and `Connect` returns `ErrReservedHeader` when
-  `WithHeader` names `Accept`, `Content-Type`, or an `Mcp-` header;
+  `WithHeader` names `Accept`, `Content-Type`, `Last-Event-ID`, or an `Mcp-` header;
   the roots capability has no list-changed flag, because 2026-07-28 has no
   such notification; `Subscribe` returns `ErrSubscribeUnsupported` when the
   server does not advertise `resources.subscribe`; and a handler option
