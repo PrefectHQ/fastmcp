@@ -1,0 +1,11 @@
+# Ports that live in their own repositories until they are imported into this
+# tree. See parity/README.md. fastmcp-rs and fastmcp-go are private for now.
+[submodule "rs"]
+	path = rs
+	url = https://github.com/prefectlabs/fastmcp-rs.git
+[submodule "go"]
+	path = go
+	url = https://github.com/prefectlabs/fastmcp-go.git
+[submodule "zig"]
+	path = zig
+	url = https://tangled.org/zzstoatzz.io/fastmzp
