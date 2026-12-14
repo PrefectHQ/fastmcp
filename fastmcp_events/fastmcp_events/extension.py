@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, cast
 
 import anyio
+import anyio.abc
 import anyio.lowlevel
 import mcp_types
 from mcp.server.context import ServerRequestContext
@@ -36,6 +37,7 @@ try:
     from fastmcp.server.sessions import current_principal
 except ImportError as exc:  # pragma: no cover - exercised by wheel installs
     raise ImportError(_install_hints.SERVER_SUPPORT) from exc
+from fastmcp.utilities.async_utils import is_coroutine_function
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.pagination import paginate_request
 from fastmcp_events._constants import (
@@ -63,6 +65,7 @@ from fastmcp_events.models import (
 if TYPE_CHECKING:
     from fastmcp_events.log import EventLog
     from fastmcp_events.registration import EventRegistration
+    from fastmcp_events.source import Source
     from fastmcp_events.webhook_delivery import WebhookDelivery
 
 logger = get_logger(__name__)
@@ -120,6 +123,7 @@ class EventPoll:
 
 EventReader: TypeAlias = Callable[[EventPoll], EventBatch | Awaitable[EventBatch]]
 EventReaderT = TypeVar("EventReaderT", bound=EventReader)
+SourceT = TypeVar("SourceT", bound="Source")
 ModelT = TypeVar("ModelT", bound=type[BaseModel])
 
 
@@ -132,19 +136,21 @@ class EventsExtension(ServerExtension):
     Each event type is a Pydantic model: its fields are the payload, its
     docstring the description, and the keyword parameters of its optional
     `for_subscription` method the subscription arguments. Its events come
-    from `emit()`, kept in a log that poll and push read from, or from a
-    reader that reads an upstream's history from a cursor. `events/poll`
-    answers each request on its own, so the server keeps no subscription
-    state; `events/stream` holds the request open and sends events as they
-    arrive. Pass `push=False` on a host that cannot keep a response stream
-    open, and `webhooks=WebhookDelivery(...)` to also POST events to
-    clients that subscribe with a callback URL.
+    from a reader that reads an upstream's history from a cursor, or are
+    logged by a source (a long-lived listener on an outside stream that the
+    extension runs) or by `emit()`. Sources and `emit()` append to a log that poll, push and
+    webhook delivery read from. `events/poll` answers each request on its
+    own, so the server keeps no subscription state; `events/stream` holds the
+    request open and sends events as they arrive. Pass `push=False` on a host
+    that cannot keep a response stream open, `sources=False` on a host that
+    cannot run work between requests, and `webhooks=WebhookDelivery(...)` to
+    also POST events to clients that subscribe with a callback URL.
 
     ```python
     from pydantic import BaseModel
 
     from fastmcp import FastMCP
-    from fastmcp_events import EventsExtension
+    from fastmcp_events import EventFeed, EventsExtension
 
     mcp = FastMCP("ci")
     events = EventsExtension()
@@ -162,8 +168,12 @@ class EventsExtension(ServerExtension):
             return self if repo is None or self.repo == repo else None
 
 
-    async def on_build_done(repo: str, status: str) -> None:
-        await events.emit(BuildFinished(repo=repo, status=status))
+    @events.source
+    async def builds(feed: EventFeed) -> None:
+        async for build in ci_client.watch(after=feed.position):
+            finished = BuildFinished(repo=build.repo, status=build.status)
+            await events.emit(finished, event_id=build.id)
+            await feed.save_position(build.id)
     ```
     """
 
@@ -177,6 +187,7 @@ class EventsExtension(ServerExtension):
         emit_buffer: int = 1_000,
         log: EventLog | None = None,
         webhooks: WebhookDelivery | None = None,
+        sources: bool = True,
     ) -> None:
         """
         Args:
@@ -186,10 +197,13 @@ class EventsExtension(ServerExtension):
             emit_buffer: How many emitted events per type the default
                 in-memory log keeps. Ignored when `log` is given.
             log: Where emitted events are kept. Defaults to an
-                `InMemoryEventLog`; pass a `DocketEventLog` to keep them in
+                `InMemoryEventLog`; pass a `RedisEventLog` to keep them in
                 Redis, shared across replicas and restarts.
             webhooks: Offer webhook delivery (`events/subscribe`), keeping
                 subscriptions in the delivery's store.
+            sources: Whether this process runs the sources with the server.
+                Set it to `False` where sources run elsewhere, with
+                `run_sources()`, against the same shared log.
         """
         from fastmcp_events.log import InMemoryEventLog
 
@@ -199,6 +213,8 @@ class EventsExtension(ServerExtension):
         self._push = push
         self._log = log if log is not None else InMemoryEventLog(emit_buffer)
         self._webhooks = webhooks
+        self._run_sources = sources
+        self._sources: dict[str, Source] = {}
         self._registrations: dict[str, EventRegistration] = {}
         self._models: dict[type[BaseModel], EventRegistration] = {}
 
@@ -218,8 +234,8 @@ class EventsExtension(ServerExtension):
         subscription, and returns the event as is, a changed copy, or `None`
         to skip it.
 
-        Emit instances with `emit()`, or register a `reader()` to serve the
-        type from an upstream's history instead.
+        Register a `reader()` to serve the type from an upstream's history,
+        or log its events from a `source()` or with `emit()`.
 
         Args:
             name: Event type name clients subscribe to.
@@ -274,6 +290,49 @@ class EventsExtension(ServerExtension):
 
         return register
 
+    def source(self, source: SourceT) -> SourceT:
+        """Run an async function that listens to an outside stream and logs it.
+
+        For an upstream that pushes and keeps no history you can read from a
+        cursor (a firehose, a queue, a websocket); an upstream that does keeps
+        no server state with a `reader()` instead. The function receives an
+        `EventFeed`. It connects upstream, resuming from `feed.position` when
+        it has one, calls `emit()` with an instance of a registered model for
+        each event it sees, so one connection can feed several event types,
+        and saves its upstream position with `feed.save_position()`. Every subscriber, in every delivery mode, reads what it logs.
+
+        The extension runs each source once, not once per subscriber, for the
+        server's lifespan, and restarts it with a backoff whenever it raises
+        or returns. Replicas that share a log take turns through it: one runs
+        a source at a time, and another takes over if that one goes away.
+        """
+        name = getattr(source, "__name__", None)
+        if not name or name == "<lambda>":
+            raise ValueError("events.source() decorates a named async function")
+        if name in self._sources:
+            raise ValueError(f"A source named {name!r} is already registered.")
+        if not is_coroutine_function(source):
+            raise TypeError(f"Source {name!r} must be an async function")
+        self._sources[name] = source
+        return source
+
+    async def run_sources(self) -> None:
+        """Run every source until cancelled, outside the server's lifespan.
+
+        For a worker process that feeds a shared log while replicas that run
+        no work between requests, such as serverless functions, serve clients
+        with `sources=False`. Opens the log itself, so do not call it from a
+        process that is also serving with this extension.
+        """
+        async with self._log.lifespan(), anyio.create_task_group() as tg:
+            self._start_sources(tg)
+
+    def _start_sources(self, tg: anyio.abc.TaskGroup) -> None:
+        from fastmcp_events.source import supervise
+
+        for name, source in self._sources.items():
+            tg.start_soon(supervise, self, name, source)
+
     async def emit(
         self,
         payload: BaseModel,
@@ -283,6 +342,9 @@ class EventsExtension(ServerExtension):
         meta: dict[str, Any] | None = None,
     ) -> None:
         """Record that an event happened, for every subscription that wants it.
+
+        Call it from what hears about the event: a `source()` listening to
+        an outside stream, or a route that receives an upstream's webhooks.
 
         `payload` is an instance of a model registered with `event()`. Pass the
         upstream's stable identifier as `event_id` when there is one, so a
@@ -327,17 +389,16 @@ class EventsExtension(ServerExtension):
 
     @asynccontextmanager
     async def _lifespan(self) -> AsyncGenerator[None]:
-        async with self._log.lifespan():
+        async with self._log.lifespan(), anyio.create_task_group() as tg:
             webhooks = self._webhooks
-            if webhooks is None or not webhooks.sender:
-                yield
-                return
-            async with anyio.create_task_group() as tg:
+            if webhooks is not None and webhooks.sender:
                 tg.start_soon(webhooks.run, lambda: self._registrations)
-                try:
-                    yield
-                finally:
-                    tg.cancel_scope.cancel()
+            if self._run_sources:
+                self._start_sources(tg)
+            try:
+                yield
+            finally:
+                tg.cancel_scope.cancel()
 
     def methods(self) -> Sequence[MethodBinding]:
         webhook_methods: tuple[MethodBinding, ...] = ()

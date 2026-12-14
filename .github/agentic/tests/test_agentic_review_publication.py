@@ -540,13 +540,17 @@ def test_human_changes_to_posted_bot_review_are_not_hidden(change):
     )
 
 
-def test_existing_review_with_different_feedback_is_not_adopted(endpoint):
+def test_existing_review_with_different_feedback_is_kept_not_adopted(endpoint):
+    # The PR reviewer and issue triage can both review one head; the second
+    # used to fail delivery, and follow-through re-ran triage until it gave up.
     state, url, _ = endpoint
     client = GitHub("test-installation", url)
-    post_review(client, 7, HEAD, BASE, BOT, body(), lambda: None)
+    first = post_review(client, 7, HEAD, BASE, BOT, body(), lambda: None)
     different = body().replace("now survives rendering", "is still dropped")
-    with pytest.raises(ValueError, match="different review already exists"):
-        post_review(client, 7, HEAD, BASE, BOT, different, lambda: None)
+    result = post_review(client, 7, HEAD, BASE, BOT, different, lambda: None)
+    assert result["status"] == "kept_existing_review"
+    assert result["previous_review"]["review_id"] == first["review_id"]
+    assert "review_id" not in result and "head_sha" not in result
     assert len(state["reviews"]) == 1
 
 

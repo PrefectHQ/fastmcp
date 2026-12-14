@@ -107,7 +107,7 @@ If you're mounting an authenticated server under a path prefix, see [Mounting Au
 
 ### Host and Origin Protection
 
-FastMCP can validate `Host` and browser `Origin` headers before requests reach MCP session handling. The same settings apply to Streamable HTTP and to the legacy SSE transport. This request guard protects localhost-bound servers from DNS rebinding attacks, and it stays opt-in to preserve compatibility with existing ASGI, serverless, and reverse-proxy deployments.
+FastMCP can validate `Host` and browser `Origin` headers before requests reach MCP session handling. The same settings apply to Streamable HTTP and to the legacy SSE transport. This request guard protects localhost-bound servers from DNS rebinding attacks. It is on by default for servers started with `run()` on a loopback host, and stays off by default for `http_app()` and other hosts to preserve compatibility with existing ASGI, serverless, and reverse-proxy deployments.
 
 Think of this as a request guard rather than CORS middleware. It decides whether a request can reach MCP session handling. CORS remains a separate browser response-header policy; configure CORS middleware separately when browser JavaScript must read cross-origin responses.
 
@@ -151,7 +151,7 @@ export FASTMCP_HTTP_ALLOWED_HOSTS='["mcp.example.com"]'
 export FASTMCP_HTTP_ALLOWED_ORIGINS='["https://app.example.com"]'
 ```
 
-Use `host_origin_protection="auto"` to protect localhost-bound direct servers while allowing ASGI, serverless, and reverse-proxy deployments to keep their existing Host handling unless they configure explicit trust rules. The default `host_origin_protection=False` disables the request guard: FastMCP then provides no Host/Origin validation or DNS-rebinding protection for this endpoint. This reduces protection compared with `True`; if you rely on a reverse proxy for these checks, you must configure and enforce them there. Authentication and CORS serve separate purposes and do not replace Host/Origin validation.
+Use `host_origin_protection="auto"` to protect localhost-bound direct servers while allowing ASGI, serverless, and reverse-proxy deployments to keep their existing Host handling unless they configure explicit trust rules. When neither the argument nor `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION` is set, `run()` on a loopback host (the default `127.0.0.1`, `localhost` or `::1`) uses `"auto"`, so a page in the user's browser cannot reach the local server through DNS rebinding; `run()` on any other host, and `http_app()`, use `False`. A loopback-bound server behind a reverse proxy that forwards its public `Host` header should set `allowed_hosts`, or `host_origin_protection=False` to keep the old behavior. `host_origin_protection=False` disables the request guard: FastMCP then provides no Host/Origin validation or DNS-rebinding protection for this endpoint. This reduces protection compared with `True`; if you rely on a reverse proxy for these checks, you must configure and enforce them there. Authentication and CORS serve separate purposes and do not replace Host/Origin validation.
 
 ### Request Body Size
 

@@ -253,6 +253,59 @@ class TestParseToolArguments:
         )
         assert result == {"query": "hello", "limit": 20}
 
+    def test_local_ref_parsed_as_json(self):
+        """A ``$ref`` param is coerced by its definition, here an object."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "tree": {"$ref": "#/$defs/Node"},
+                "extra": {"anyOf": [{"$ref": "#/$defs/Node"}, {"type": "null"}]},
+                "label": {"$ref": "#/$defs/Label"},
+            },
+            "$defs": {
+                "Node": {"type": "object", "properties": {"name": {"type": "string"}}},
+                "Label": {"type": "string"},
+            },
+        }
+
+        result = parse_tool_arguments(
+            ('tree={"name": "a"}', 'extra={"name": "b"}', 'label={"x": 1}'),
+            None,
+            schema,
+        )
+
+        assert result == {
+            "tree": {"name": "a"},
+            "extra": {"name": "b"},
+            "label": '{"x": 1}',
+        }
+
+    def test_local_refs_resolve_against_the_whole_input_schema(self):
+        """Refs are resolved before nullability and union checks, through union
+        branches, and for pointers outside ``$defs``."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "count": {"anyOf": [{"$ref": "#/$defs/Count"}, {"type": "null"}]},
+                "pet": {"$ref": "#/$defs/Pet"},
+                "template": {"type": "object"},
+                "copy": {"$ref": "#/properties/template"},
+            },
+            "$defs": {
+                "Count": {"type": "integer"},
+                "Pet": {"oneOf": [{"$ref": "#/$defs/Cat"}, {"$ref": "#/$defs/Dog"}]},
+                "Cat": {"type": "object", "properties": {"lives": {"type": "integer"}}},
+                "Dog": {"type": "object", "properties": {"good": {"type": "boolean"}}},
+            },
+        }
+
+        result = parse_tool_arguments(
+            ("count=null", 'pet={"good": true}', 'copy={"a": 1}'), None, schema
+        )
+
+        assert result == {"count": None, "pet": {"good": True}, "copy": {"a": 1}}
+        assert parse_tool_arguments(("count=3",), None, schema) == {"count": 3}
+
     def test_value_containing_equals(self):
         result = parse_tool_arguments(("query=a=b=c",), None, self.SCHEMA)
         assert result == {"query": "a=b=c"}
@@ -369,6 +422,19 @@ class TestFormatToolSignature:
         )
         assert format_tool_signature(tool) == "my_tool(q: str) -> dict"
 
+    def test_wrapped_output_schema_shows_result_type(self):
+        tool = self._make_tool(
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "result": {"type": "array", "items": {"type": "integer"}}
+                },
+                "required": ["result"],
+                "x-fastmcp-wrap-result": True,
+            },
+        )
+        assert format_tool_signature(tool) == "my_tool() -> list"
+
     def test_anyof_type(self):
         tool = self._make_tool(
             properties={"value": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
@@ -401,6 +467,35 @@ class TestResolveServerSpec:
         assert isinstance(result, StdioTransport)
         assert result.command == "fastmcp"
         assert result.args == ["run", str(py_file.resolve()), "--no-banner"]
+
+    def test_python_file_with_server_object(self, tmp_path: Path):
+        py_file = tmp_path / "server.py"
+        py_file.write_text("# empty")
+        result = resolve_server_spec(f"{py_file}:weather")
+        assert isinstance(result, StdioTransport)
+        assert result.command == "fastmcp"
+        assert result.args == ["run", f"{py_file.resolve()}:weather", "--no-banner"]
+
+    def test_relative_python_file_with_server_object(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        (tmp_path / "server.py").write_text("# empty")
+        monkeypatch.chdir(tmp_path)
+        result = resolve_server_spec("server.py:weather")
+        assert isinstance(result, StdioTransport)
+        assert result.args == [
+            "run",
+            f"{(tmp_path / 'server.py').resolve()}:weather",
+            "--no-banner",
+        ]
+
+    def test_source_qualified_name_still_resolves_by_name(self):
+        sentinel = "http://localhost:9000/mcp"
+        with patch.object(
+            client_module, "resolve_name", return_value=sentinel
+        ) as resolve:
+            assert resolve_server_spec("cursor:weather") == sentinel
+        resolve.assert_called_once_with("cursor:weather")
 
     def test_js_file_builds_client_without_deprecation_warning(self, tmp_path: Path):
         js_file = tmp_path / "server.js"
@@ -781,6 +876,11 @@ class Dog(BaseModel):
     good: bool = True
 
 
+class Node(BaseModel):
+    name: str = ""
+    children: list["Node"] = []
+
+
 def _build_test_server() -> FastMCP:
     """Create a minimal FastMCP server for integration tests."""
     server = FastMCP("TestServer")
@@ -809,6 +909,15 @@ def _build_test_server() -> FastMCP:
     def maybe(n: int | None = 5) -> str:
         """Return repr of an optional int."""
         return repr(n)
+
+    @server.tool
+    def count_nodes(tree: Node, extra: Node | None = None) -> int:
+        """Count the nodes of a recursive tree, which keeps a ``$ref`` schema."""
+
+        def count(node: Node) -> int:
+            return 1 + sum(count(child) for child in node.children)
+
+        return count(tree) + (count(extra) if extra else 0)
 
     @server.tool
     def describe(pet: Annotated[Cat | Dog, Field(discriminator="kind")]) -> str:
@@ -854,6 +963,83 @@ class TestListCommandCLI:
         captured = capsys.readouterr()
         assert "greet" in captured.out
         assert "add" in captured.out
+
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_list_shows_return_type_of_wrapped_results(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        await list_command("fake://server")
+        captured = capsys.readouterr()
+        assert "greet(name: str) -> str" in captured.out
+        assert "add(a: int, b: int) -> int" in captured.out
+
+    async def test_list_wrapped_results_with_refs_and_boolean_schemas(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        class Item(BaseModel):
+            sku: str
+
+        server = FastMCP("RefServer", dereference_schemas=False)
+
+        @server.tool
+        def find(sku: str) -> Item | None:
+            return Item(sku=sku)
+
+        @server.tool(
+            output_schema={
+                "type": "object",
+                "properties": {"result": {"anyOf": [True, {"type": "null"}]}},
+                "x-fastmcp-wrap-result": True,
+            }
+        )
+        def anything() -> Any:
+            return None
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server")
+
+        captured = capsys.readouterr()
+        assert "find(sku: str) -> dict | None" in captured.out
+        assert "anything() -> any | None" in captured.out
+
+    @pytest.mark.parametrize("dereference_schemas", [True, False])
+    async def test_list_wrapped_recursive_model_return(
+        self, dereference_schemas: bool, capsys: pytest.CaptureFixture[str]
+    ):
+        server = FastMCP("TreeServer", dereference_schemas=dereference_schemas)
+
+        @server.tool
+        def tree() -> Node | None:
+            return Node()
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server")
+
+        assert "tree() -> dict | None" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("dereference_schemas", [True, False])
+    async def test_list_recursive_model_params(
+        self, dereference_schemas: bool, capsys: pytest.CaptureFixture[str]
+    ):
+        server = FastMCP("TreeServer", dereference_schemas=dereference_schemas)
+
+        @server.tool
+        def walk(root: Node, parent: Node | None) -> int:
+            return len(root.children)
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server")
+
+        assert "walk(root: dict, parent: dict | None) -> int" in capsys.readouterr().out
 
     @pytest.mark.usefixtures("_patch_client")
     async def test_list_json(self, capsys: pytest.CaptureFixture[str]):
@@ -977,6 +1163,22 @@ class TestCallCommandCLI:
         data = json.loads(capsys.readouterr().out)
         assert data["is_error"] is False
         assert data["structured_content"] == {"result": "None"}
+
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_call_recursive_model_object(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        """A JSON object reaches a ``$ref`` model param, optional or not, as a dict."""
+        await call_command(
+            "fake://server",
+            "count_nodes",
+            'tree={"name": "a", "children": [{"name": "b"}]}',
+            'extra={"name": "c"}',
+            json_output=True,
+        )
+        data = json.loads(capsys.readouterr().out)
+        assert data["is_error"] is False
+        assert data["structured_content"] == {"result": 3}
 
     @pytest.mark.usefixtures("_patch_client")
     async def test_call_discriminated_union_object(

@@ -227,8 +227,15 @@ class Provider:
                 return await self._get_tool(n, version)
             if version is None or version.matches(found.version):
                 return await self._check_hashed_target(found)
+            # A pinned version is the same tool only if it shares the
+            # identity and is itself callable by apps.
+            identity = tool_identity(found)
             other = await self._get_tool(n, version)
-            if other is not None and tool_identity(other) == tool_identity(found):
+            if (
+                other is not None
+                and identity is not None
+                and is_app_tool_with_identity(other, identity)
+            ):
                 return other
             return None
 
@@ -267,7 +274,12 @@ class Provider:
                 return tool
         return None
 
-    async def get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
+    async def get_tool_by_hash(
+        self,
+        tool_hash: str,
+        tool_name: str,
+        version: VersionSpec | None = None,
+    ) -> Tool | None:
         """Get an app-visible tool by its identity hash, through `get_tool()`.
 
         The identity hash survives renaming, so `_get_tool_by_hash()` finds
@@ -290,6 +302,8 @@ class Provider:
         Args:
             tool_hash: The identity hash from a `__<hash>_<local_name>` name.
             tool_name: The local tool name from the same name.
+            version: Optional version filter, as for `get_tool()`. A pinned
+                version must be app-visible and carry the same identity.
 
         Returns:
             The tool if found and not hidden (may be marked disabled), else None.
@@ -308,7 +322,7 @@ class Provider:
         state = _HashedLookup(provider=self, tool=found)
         token = _hashed_lookup.set(state)
         try:
-            tool = await self.get_tool(name)
+            tool = await self.get_tool(name, version=version)
         finally:
             state.active = False
             _hashed_lookup.reset(token)
@@ -334,13 +348,22 @@ class Provider:
 
         Matches on ``meta["fastmcp"]["tool_hash"]`` and requires ``"app"`` in
         the tool's visibility. The default looks the tool up by its local name
-        via `_get_tool()`. Providers whose tools can be renamed beneath them
-        override this to search by identity instead.
+        via `_get_tool()`. When the highest version of that name is not the
+        app tool, such as a model-only newer version, the highest app-visible
+        version carrying the identity answers instead. Providers whose tools
+        can be renamed beneath them override this to search by identity.
         """
         tool = await self._get_tool(tool_name)
-        if tool is not None and is_app_tool_with_identity(tool, tool_hash):
+        if tool is None:
+            return None
+        if is_app_tool_with_identity(tool, tool_hash):
             return tool
-        return None
+        candidates = [
+            t
+            for t in await self._list_tools()
+            if t.name == tool_name and is_app_tool_with_identity(t, tool_hash)
+        ]
+        return max(candidates, key=version_sort_key) if candidates else None
 
     async def list_resources(self) -> Sequence[Resource]:
         """List resources with all transforms applied.

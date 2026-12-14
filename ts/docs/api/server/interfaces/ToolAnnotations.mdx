@@ -1,0 +1,70 @@
+---
+title: "ToolAnnotations"
+---
+
+Defined in: [server/FastMCP.ts:302](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L302)
+
+Behavioral hints for a tool (MCP 2025-03-26). Advisory only — clients may use
+them for UI/UX and safety decisions (e.g. auto-approving a read-only call); the
+server does not enforce them. Per the MCP spec, annotations from an untrusted
+server should not be relied upon.
+
+## Properties
+
+### destructiveHint?
+
+```ts
+destructiveHint?: boolean;
+```
+
+Defined in: [server/FastMCP.ts:308](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L308)
+
+The tool may perform destructive updates. Only meaningful when readOnlyHint is false. Default: true.
+
+***
+
+### idempotentHint?
+
+```ts
+idempotentHint?: boolean;
+```
+
+Defined in: [server/FastMCP.ts:310](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L310)
+
+Repeated calls with the same arguments have no additional effect. Only meaningful when readOnlyHint is false. Default: false.
+
+***
+
+### openWorldHint?
+
+```ts
+openWorldHint?: boolean;
+```
+
+Defined in: [server/FastMCP.ts:312](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L312)
+
+The tool may interact with an open world of external entities. Default: true.
+
+***
+
+### readOnlyHint?
+
+```ts
+readOnlyHint?: boolean;
+```
+
+Defined in: [server/FastMCP.ts:306](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L306)
+
+The tool does not modify its environment. Default: false.
+
+***
+
+### title?
+
+```ts
+title?: string;
+```
+
+Defined in: [server/FastMCP.ts:304](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L304)
+
+Human-readable title for display.

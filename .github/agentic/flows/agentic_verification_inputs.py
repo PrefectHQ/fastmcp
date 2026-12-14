@@ -7,11 +7,19 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Python's bytecode caches. The runner turns them off, but a subprocess started
+# with a clean environment (an MCP stdio server, say) writes them anyway, into the
+# checkout and into installed packages. They're derived from sources the manifest
+# already hashes, so a new one says nothing about changed inputs (#644).
+BYTECODE_CACHE = "__pycache__"
+
 
 def manifest(root: Path, *, source: bool) -> dict[str, tuple[int, str]]:
     files = {}
     for directory, names, leaves in os.walk(root, followlinks=False):
         parent = Path(directory)
+        if BYTECODE_CACHE in names:
+            names.remove(BYTECODE_CACHE)
         files[parent.relative_to(root).as_posix() + "/"] = (
             parent.stat().st_mode,
             "directory",

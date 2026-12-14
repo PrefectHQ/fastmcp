@@ -14,19 +14,19 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P1W"
 
 [options.exclude-newer-package]
-mcp-types = false
-prefab-ui = false
-pydocket = false
-pydantic-monty-runtime = false
-pydantic-monty-client = false
-uncalled-for = false
 authlib = false
 certifi = false
 fastmcp = false
-mcp = false
 fastmcp-remote = false
-pydantic-monty = false
 fastmcp-slim = false
+mcp = false
+mcp-types = false
+prefab-ui = false
+pydantic-monty = false
+pydantic-monty-client = false
+pydantic-monty-runtime = false
+pydocket = false
+uncalled-for = false
 
 [manifest]
 members = [
@@ -825,7 +825,7 @@ dev = [
     { name = "dirty-equals" },
     { name = "fastapi" },
     { name = "fastmcp", extra = ["anthropic", "apps", "azure", "code-mode", "events", "gemini", "jev", "openai", "tasks"] },
-    { name = "fastmcp-events", extra = ["docket"] },
+    { name = "fastmcp-events", extra = ["redis"] },
     { name = "fastmcp-remote" },
     { name = "httpx" },
     { name = "hypothesis" },
@@ -874,7 +874,7 @@ dev = [
     { name = "dirty-equals", specifier = ">=0.9.0" },
     { name = "fastapi", specifier = ">=0.115.12" },
     { name = "fastmcp", extras = ["anthropic", "apps", "azure", "code-mode", "events", "gemini", "jev", "openai", "tasks"], editable = "." },
-    { name = "fastmcp-events", extras = ["docket"], editable = "fastmcp_events" },
+    { name = "fastmcp-events", extras = ["redis"], editable = "fastmcp_events" },
     { name = "fastmcp-remote", editable = "fastmcp_remote" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "hypothesis", specifier = ">=6.170.15" },
@@ -911,7 +911,7 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-docket = [
+redis = [
     { name = "pydocket" },
     { name = "redis" },
 ]
@@ -919,10 +919,10 @@ docket = [
 [package.metadata]
 requires-dist = [
     { name = "fastmcp-slim", extras = ["mcp"], editable = "fastmcp_slim" },
-    { name = "pydocket", marker = "extra == 'docket'", specifier = ">=0.29.1" },
-    { name = "redis", marker = "extra == 'docket'", specifier = "!=8.1.0" },
+    { name = "pydocket", marker = "extra == 'redis'", specifier = ">=0.29.1" },
+    { name = "redis", marker = "extra == 'redis'", specifier = "!=8.1.0" },
 ]
-provides-extras = ["docket"]
+provides-extras = ["redis"]
 
 [[package]]
 name = "fastmcp-remote"
@@ -967,6 +967,7 @@ client = [
     { name = "mcp" },
     { name = "opentelemetry-api" },
     { name = "py-key-value-aio", extra = ["filetree", "memory"] },
+    { name = "pyyaml" },
     { name = "starlette" },
 ]
 code-mode = [
@@ -985,6 +986,7 @@ mcp = [
     { name = "httpx2" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
+    { name = "pyyaml" },
     { name = "starlette" },
 ]
 openai = [
@@ -1063,6 +1065,8 @@ requires-dist = [
     { name = "pyperclip", marker = "extra == 'server'", specifier = ">=1.9.0" },
     { name = "python-dotenv", specifier = ">=1.1.0" },
     { name = "python-multipart", marker = "extra == 'server'", specifier = ">=0.0.26" },
+    { name = "pyyaml", marker = "extra == 'client'", specifier = ">=6.0,<7.0" },
+    { name = "pyyaml", marker = "extra == 'mcp'", specifier = ">=6.0,<7.0" },
     { name = "pyyaml", marker = "extra == 'server'", specifier = ">=6.0,<7.0" },
     { name = "rich", specifier = ">=13.9.4" },
     { name = "starlette", marker = "extra == 'client'", specifier = ">=1.0.1" },

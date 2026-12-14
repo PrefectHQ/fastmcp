@@ -1,0 +1,180 @@
+---
+title: "EnterpriseManagedOptions"
+---
+
+Defined in: [client/auth.ts:877](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L877)
+
+Configuration for [EnterpriseManagedAuth](/api/client/classes/EnterpriseManagedAuth) (SEP-990, Enterprise-Managed
+Authorization / Cross-App Access).
+
+The flow is two hops, both stable RFCs:
+ 1. **Token exchange** (RFC 8693) at the enterprise IdP: exchange the user's
+    OpenID Connect ID token for an *identity assertion JWT authorization
+    grant* (ID-JAG) scoped to the target MCP server.
+ 2. **JWT-bearer grant** (RFC 7523) at the MCP server's authorization server:
+    present the ID-JAG under `grant_type=jwt-bearer` to obtain the access
+    token.
+
+## Properties
+
+### audience
+
+```ts
+audience: string;
+```
+
+Defined in: [client/auth.ts:890](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L890)
+
+The ID-JAG audience — the target authorization server's identifier. The
+authorization server verifies the ID-JAG `aud` against this.
+
+***
+
+### authMethod?
+
+```ts
+authMethod?: ClientAuthMethod;
+```
+
+Defined in: [client/auth.ts:885](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L885)
+
+Client-authentication method for step 2. Default: `client_secret_basic`.
+
+***
+
+### clientId
+
+```ts
+clientId: string;
+```
+
+Defined in: [client/auth.ts:881](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L881)
+
+The MCP client identifier registered with the authorization server.
+
+***
+
+### clientSecret?
+
+```ts
+clientSecret?: string;
+```
+
+Defined in: [client/auth.ts:883](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L883)
+
+The MCP client secret (default client auth is `client_secret_basic`).
+
+***
+
+### idpClientId
+
+```ts
+idpClientId: string;
+```
+
+Defined in: [client/auth.ts:899](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L899)
+
+The client identifier registered with the IdP for token exchange.
+
+***
+
+### idpClientSecret?
+
+```ts
+idpClientSecret?: string;
+```
+
+Defined in: [client/auth.ts:901](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L901)
+
+The client secret for the IdP token exchange, if the IdP requires one.
+
+***
+
+### idpTokenEndpoint
+
+```ts
+idpTokenEndpoint: string;
+```
+
+Defined in: [client/auth.ts:897](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L897)
+
+The enterprise IdP's token endpoint (step 1).
+
+***
+
+### idToken
+
+```ts
+idToken: AssertionSource;
+```
+
+Defined in: [client/auth.ts:906](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L906)
+
+The user's OpenID Connect ID token (the `subject_token` of the exchange).
+Pass a string, or a callback to read a fresh one each fetch.
+
+***
+
+### refreshBufferSeconds?
+
+```ts
+refreshBufferSeconds?: number;
+```
+
+Defined in: [client/auth.ts:919](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L919)
+
+How many seconds before expiry to proactively re-fetch. Default: 60.
+
+***
+
+### resource
+
+```ts
+resource: string;
+```
+
+Defined in: [client/auth.ts:895](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L895)
+
+The protected-resource identifier of the target MCP server (RFC 9728). The
+authorization server verifies the ID-JAG `resource` against this.
+
+***
+
+### scope?
+
+```ts
+scope?: string;
+```
+
+Defined in: [client/auth.ts:908](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L908)
+
+Requested scopes (space-separated).
+
+***
+
+### store?
+
+```ts
+store?: KeyValueStore;
+```
+
+Defined in: [client/auth.ts:917](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L917)
+
+Persistent token store. Default: in-memory. The cache key is derived from
+`tokenEndpoint` alone, with no client identity in it — use one store per
+credential identity. Do not share a persistent `store` across two
+`EnterpriseManagedAuth` instances that have different `clientId`/`idToken`
+but the same `tokenEndpoint`; they will read and overwrite each other's
+cached tokens.
+
+***
+
+### tokenEndpoint
+
+```ts
+tokenEndpoint: string;
+```
+
+Defined in: [client/auth.ts:879](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L879)
+
+The MCP server's authorization-server token endpoint (step 2).

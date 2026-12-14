@@ -64,9 +64,11 @@ def gh_api(endpoint: str, environment: dict[str, str], timeout: int) -> Any:
     return run_json(["gh", "api", endpoint], environment, timeout)
 
 
+# GitHub's release downloads have 504'd for longer than a few seconds (12-10),
+# failing a whole intake over a tool fetch; back off for about two minutes.
 @task(
-    retries=3,
-    retry_delay_seconds=[2, 5, 10],
+    retries=4,
+    retry_delay_seconds=[5, 15, 30, 60],
     retry_jitter_factor=1,
     persist_result=False,
 )
@@ -309,6 +311,16 @@ def with_related(projected: dict, issue: dict) -> dict:
     return {**projected, "related": found}
 
 
+def run_key(owner: UUID, key: str, parameters: dict) -> str:
+    """Idempotency key for one agent run: one per owner, key and inputs.
+
+    The owner is the flow run that asks. Without it a failed agent run is
+    returned again to every later caller with the same inputs, so a PR review
+    that hit a transient model error could never be retried on that head.
+    """
+    return f"{key}-{digest(parameters)}-{owner}"
+
+
 def judge(
     role: str,
     plan: AgentPlan,
@@ -363,8 +375,8 @@ def judge(
                 continue
             run_id = str(candidate_id)
             candidate_run = api("GET", f"/flow_runs/{run_id}")
-            reused = candidate_run.get("idempotency_key") != key + "-" + digest(
-                parameters
+            reused = candidate_run.get("idempotency_key") != run_key(
+                owner, key, parameters
             )
             admission = {
                 "role": role,
@@ -397,7 +409,7 @@ def judge(
         {
             "name": key,
             "parameters": parameters,
-            "idempotency_key": key + "-" + digest(parameters),
+            "idempotency_key": run_key(owner, key, parameters),
         },
     )
     run_id = created["id"]

@@ -16,6 +16,7 @@ __all__ = [
     "Event",
     "EventBacklogFullError",
     "EventBatch",
+    "EventFeed",
     "EventOccurrence",
     "EventPoll",
     "EventSubscription",
@@ -40,6 +41,7 @@ _LAZY = {
     "Event": "fastmcp_events.extension",
     "EventBacklogFullError": "fastmcp_events.subscription",
     "EventBatch": "fastmcp_events.extension",
+    "EventFeed": "fastmcp_events.source",
     "EventPoll": "fastmcp_events.extension",
     "EventsExtension": "fastmcp_events.extension",
     "EventsClientExtension": "fastmcp_events.client",
@@ -78,6 +80,7 @@ if TYPE_CHECKING:
     )
     from fastmcp_events.extension import Event as Event
     from fastmcp_events.extension import EventBatch as EventBatch
+    from fastmcp_events.source import EventFeed as EventFeed
     from fastmcp_events.extension import EventPoll as EventPoll
     from fastmcp_events.extension import EventsExtension as EventsExtension
     from fastmcp_events.subscription import (

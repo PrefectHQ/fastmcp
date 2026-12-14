@@ -156,11 +156,17 @@ class TestPingLoop:
         session_id = id(mock_session)
         middleware._active_sessions.add(session_id)
 
-        # Run ping loop for a short time then cancel
-        with anyio.move_on_after(0.35):
+        # Run ping loop for a short time then cancel. A generous 1s window
+        # keeps the >=2-ping assertion robust against CI runner stalls: at a
+        # 50ms interval ~18 pings are expected, so even a multi-hundred-ms
+        # starvation pause leaves ample headroom. The old 0.35s window left
+        # only ~250ms of slack and flaked on loaded runners (Python 3.14
+        # lane on main, actions run 47227306245: the second ping landed after
+        # the deadline and only 1 ping was counted).
+        with anyio.move_on_after(1.0):
             await middleware._ping_loop(mock_session, session_id)
 
-        # Should have sent at least 2 pings in 350ms with 50ms interval
+        # Should have sent at least 2 pings in 1s with 50ms interval
         assert mock_session.send_ping.call_count >= 2
 
     async def test_ping_loop_cleans_up_on_cancellation(self):

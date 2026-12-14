@@ -214,6 +214,9 @@ class LifespanMixin:
         # lifespan holds across its yield (e.g. an anyio task group), and
         # exiting that inner scope would then fail with "Attempted to exit a
         # cancel scope that isn't the current task's current cancel scope".
+        # Pay for imports the first list request would otherwise run on the
+        # event loop, stalling every other request while they load.
+        self._warm_request_imports()
         with anyio.CancelScope() as teardown_scope:
             stack = AsyncExitStack()
             try:

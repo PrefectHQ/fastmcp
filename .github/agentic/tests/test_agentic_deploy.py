@@ -23,6 +23,8 @@ if args[0] == "deploy":
     sys.exit(0)
 method, path = args[1], args[2]
 body = json.loads(pathlib.Path(args[4][1:]).read_text()) if len(args) > 4 else None
+with (state / "calls.jsonl").open("a") as calls:
+    calls.write(json.dumps({"method": method, "path": path, "body": body}) + "\\n")
 if path == "/execution-plans/validate":
     print(json.dumps({"valid": True}))
 elif path == "/automations/filter":
@@ -30,6 +32,26 @@ elif path == "/automations/filter":
 elif path == "/flow_runs/filter":
     (state / "active-filter.json").write_text(json.dumps(body))
     print(os.environ.get("ACTIVE_RUNS", "[]"))
+elif method == "POST" and path == "/flows/":
+    print(json.dumps({"id": "flow-" + body["name"]}))
+elif method == "POST" and path.endswith("/execution-plan/versions"):
+    print(json.dumps({"id": "version-1"}))
+elif path.endswith("/activate"):
+    print("{}")
+elif method == "GET" and path.endswith("/execution-plan/schedules"):
+    # Each flow already has one schedule the file keeps and one it dropped.
+    print(json.dumps({"schedules": [
+        {"id": "kept", "name": "morning" if "digest" in path else "daily"},
+        {"id": "stale", "name": "retired-schedule"},
+    ]}))
+elif "/execution-plan/schedules" in path:
+    print("{}")
+elif method == "GET" and path.startswith("/deployments/name/"):
+    if "digest" not in path:
+        sys.exit("404 Not Found")
+    print(json.dumps({"id": "old-digest-deployment"}))
+elif method == "DELETE" and path.startswith("/deployments/"):
+    print("")
 elif method == "PUT" and path.startswith("/automations/"):
     automation_id = path.rsplit("/", 1)[1]
     (state / f"put-{automation_id}.json").write_text(json.dumps(body))
@@ -97,6 +119,7 @@ def stack(tmp_path):
     # The checkout under deploy has no copy of the driver, like a rollback target
     # that predates it.
     shutil.copytree(ROOT / "workflows", agentic / "workflows")
+    shutil.copytree(ROOT / "code-plans", agentic / "code-plans")
     shutil.copy(ROOT / "prefect.yaml", agentic)
     git(repo, "init", "-q")
     git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "add", ".")
@@ -169,10 +192,9 @@ def test_deploy_registers_and_repins_both_automations(stack):
     assert set(names) == drained | {
         "cloud-triage-sweep",
         "cloud-triage-memory-sync",
-        "cloud-triage-digest",
         "cloud-triage-follow-through",
         "cloud-pr-review",
-        "cloud-triage-audit",
+        "cloud-triage-health",
         "contributor-vouch",
     }
     puts = sorted(state.glob("put-*.json"))
@@ -182,6 +204,79 @@ def test_deploy_registers_and_repins_both_automations(stack):
         assert body["actions"][0]["parameters"]["runtime"]["source_sha"] == revision
         assert "id" not in body and "workspace" not in body
         AutomationCore.model_validate(body)
+
+
+def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
+    commit, deploy, state, _ = stack
+    revision = commit("notes.txt", "code change\n")
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    calls = [
+        json.loads(line) for line in (state / "calls.jsonl").read_text().splitlines()
+    ]
+    published = {
+        call["path"]: call["body"]["plan"]
+        for call in calls
+        if call["path"].endswith("/execution-plan/versions")
+    }
+    assert set(published) == {
+        "/flows/flow-fastmcp-stack-digest/execution-plan/versions",
+        "/flows/flow-fastmcp-stack-audit/execution-plan/versions",
+    }
+    for plan in published.values():
+        scripts = [
+            node["script"]
+            for node in plan["nodes"].values()
+            if node["kind"] == "CodeNode"
+        ]
+        assert scripts and all(f'SOURCE_SHA = "{revision}"' in s for s in scripts)
+    schedules = [
+        (
+            call["method"],
+            call["path"].rsplit("/", 1)[1],
+            (call["body"] or {}).get("name"),
+        )
+        for call in calls
+        if "/execution-plan/schedules" in call["path"] and call["method"] != "GET"
+    ]
+    # The digest keeps "morning", gains "check"; the audit keeps "daily". The
+    # schedule neither file names is removed from both flows.
+    assert sorted(schedules) == sorted(
+        [
+            ("PATCH", "kept", "morning"),
+            ("POST", "schedules", "check"),
+            ("PATCH", "kept", "daily"),
+            ("DELETE", "stale", None),
+            ("DELETE", "stale", None),
+        ]
+    )
+    assert {
+        "method": "DELETE",
+        "path": "/deployments/old-digest-deployment",
+        "body": None,
+    } in calls
+    assert (
+        "removed deployment fastmcp-triage-digest/cloud-triage-digest" in result.stdout
+    )
+
+
+def test_deploy_without_code_plans_changes_nothing(stack):
+    commit, deploy, state, _ = stack
+    repo = state.parent / "repo"
+    git(repo, "rm", "-rq", ".github/agentic/code-plans")
+    commit("notes.txt", "code change\n")
+
+    result = deploy()
+
+    assert result.returncode != 0
+    assert "No code-node plans" in result.stderr
+    assert not list(state.glob("put-*.json"))
+    assert not (state / "calls.jsonl").exists() or not any(
+        "/execution-plan/" in line
+        for line in (state / "calls.jsonl").read_text().splitlines()
+    )
 
 
 def test_deploy_retry_finishes_a_partial_repin(stack):
@@ -207,6 +302,17 @@ def test_deploy_refuses_automations_on_several_other_commits(stack):
     assert result.returncode != 0
     assert "pinned to several commits" in result.stderr
     assert not (state / "deploy.json").exists()
+
+
+def test_deploy_proceeds_when_plan_modules_change_but_no_plan_does(stack):
+    # #7187 only touched an output validator in agentic_stack_plans.py.
+    commit, deploy, state, live = stack
+    revision = commit("flows/agentic_stack_plans.py", "# runtime-only change\n")
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    assert f"Deployed {revision} (was {live})" in result.stdout
 
 
 def test_deploy_is_a_no_op_for_the_live_commit(stack):
@@ -235,9 +341,8 @@ def test_deploy_waits_for_in_flight_runs(stack):
     "path",
     [
         "workflows/fastmcp-stack-assess.plan.json",
-        # Sources of the connected triage plan, which has no committed JSON.
-        "flows/agentic_triage_plan.py",
-        "flows/agentic_stack_plans.py",
+        "workflows/fastmcp-triage.plan.json",
+        "workflows/stack-models.json",
     ],
 )
 def test_deploy_refuses_changed_execution_plans(stack, path):

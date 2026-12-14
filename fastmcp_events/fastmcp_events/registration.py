@@ -6,9 +6,9 @@ The model's fields are the payload schema and its docstring the description.
 Its optional `for_subscription` method takes the subscription arguments as
 keyword parameters and decides, per subscription and per event, what that
 subscription receives: the event as is, a changed copy, or nothing. Events
-come from one of two sources: `EventsExtension.emit`, kept in an `EventLog`
-that poll and push read from, or a reader registered with
-`EventsExtension.reader` that reads an upstream's own history from a cursor.
+come from a reader registered with `EventsExtension.reader` that reads an
+upstream's own history from a cursor, or from an `EventLog` that poll and
+push read from, which sources and `EventsExtension.emit` append to.
 """
 
 from __future__ import annotations
@@ -105,6 +105,14 @@ class EventRegistration:
             meta=self.meta,
         )
 
+    def _serialize_payload(self, payload: BaseModel) -> dict[str, Any]:
+        data: Any = payload.model_dump(mode="json", by_alias=True)
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"Event {self.name!r} payload must serialize to a JSON object"
+            )
+        return data
+
     async def emit(
         self,
         payload: BaseModel,
@@ -114,10 +122,15 @@ class EventRegistration:
         meta: dict[str, Any] | None,
     ) -> None:
         event = Event(
-            data=payload.model_dump(mode="json", by_alias=True),
+            data=self._serialize_payload(payload),
             # Generated once here, so every poll and stream sees the same ID.
             event_id=event_id or uuid.uuid4().hex,
-            timestamp=timestamp or datetime.now(UTC),
+            # A naive timestamp is local time, as `datetime.now()` makes it.
+            # Fix its offset now, in the emitter's zone, so it is stored and
+            # sent with one and compares with the aware `maxAgeMs` floor.
+            timestamp=timestamp.astimezone(UTC)
+            if timestamp is not None and timestamp.tzinfo is None
+            else timestamp or datetime.now(UTC),
             meta=meta,
         )
         await self.log.append(self.name, event)
@@ -173,7 +186,7 @@ class EventRegistration:
                 f"{self.model.__name__}.for_subscription must return a "
                 f"{self.model.__name__} or None, not {type(result).__name__}"
             )
-        return replace(event, data=result.model_dump(mode="json", by_alias=True))
+        return replace(event, data=self._serialize_payload(result))
 
     async def poll(self, poll: EventPoll) -> EventBatch:
         # Checked on the first poll too, which reads nothing.

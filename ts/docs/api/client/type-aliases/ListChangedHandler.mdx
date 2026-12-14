@@ -1,0 +1,70 @@
+---
+title: "ListChangedHandler"
+---
+
+```ts
+type ListChangedHandler<T> = {
+  autoRefresh?: boolean;
+  debounceMs?: number;
+  onChanged: (error, items) => void | Promise<void>;
+};
+```
+
+Defined in: [client/handlers.ts:32](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/handlers.ts#L32)
+
+Config for receiving server-initiated list-change notifications.
+Set debounceMs: 0 in tests for instant delivery.
+
+## Type Parameters
+
+### T
+
+`T`
+
+## Properties
+
+### autoRefresh?
+
+```ts
+autoRefresh?: boolean;
+```
+
+Defined in: [client/handlers.ts:35](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/handlers.ts#L35)
+
+Whether to auto-fetch the updated list before calling onChanged. Default: true.
+
+***
+
+### debounceMs?
+
+```ts
+debounceMs?: number;
+```
+
+Defined in: [client/handlers.ts:37](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/handlers.ts#L37)
+
+Debounce window in ms. Default: 300. Set to 0 to disable.
+
+***
+
+### onChanged
+
+```ts
+onChanged: (error, items) => void | Promise<void>;
+```
+
+Defined in: [client/handlers.ts:33](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/handlers.ts#L33)
+
+#### Parameters
+
+##### error
+
+`Error` \| `null`
+
+##### items
+
+`T`[] \| `null`
+
+#### Returns
+
+`void` \| `Promise`&lt;`void`&gt;

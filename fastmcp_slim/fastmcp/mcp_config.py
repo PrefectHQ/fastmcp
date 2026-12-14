@@ -249,6 +249,10 @@ class RemoteMCPServer(BaseModel):
 
     # Transport configuration
     transport: Literal["http", "streamable-http", "sse"] | None = None
+    # Alternative transport field name, as Claude Code and VS Code write it.
+    # Any string is accepted so configs from other clients keep loading; a
+    # value FastMCP has no transport for is inferred from the URL instead.
+    type: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
 
     # Authentication
@@ -320,10 +324,12 @@ class RemoteMCPServer(BaseModel):
             StreamableHttpTransport,
         )
 
-        if self.transport is None:
-            transport = infer_transport_type_from_url(self.url)
-        else:
+        if self.transport is not None:
             transport = self.transport
+        elif self.type in ("http", "streamable-http", "sse"):
+            transport = self.type
+        else:
+            transport = infer_transport_type_from_url(self.url)
 
         if transport == "sse":
             return SSETransport(
@@ -446,6 +452,11 @@ def update_config_file(
         existing_dict = existing_server.model_dump()
 
         new_dict = server_config.model_dump(exclude_none=True)
+
+        # Environment variables merge key by key, so reinstalling with one new
+        # --env keeps the variables already configured for that server.
+        if isinstance(existing_dict.get("env"), dict) and "env" in new_dict:
+            new_dict["env"] = {**existing_dict["env"], **new_dict["env"]}
 
         # Merge, with new values taking precedence
         merged_config = server_config.model_validate({**existing_dict, **new_dict})

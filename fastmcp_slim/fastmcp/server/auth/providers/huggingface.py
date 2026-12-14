@@ -202,6 +202,7 @@ class HuggingFaceProvider(OAuthProxy):
         http_client: httpx2.AsyncClient | None = None,
         enable_cimd: bool = True,
         identity_assertion: IdentityAssertion | None = None,
+        client_registration_ttl_seconds: int | None = None,
     ):
         """Initialize Hugging Face OAuth provider.
 
@@ -221,6 +222,9 @@ class HuggingFaceProvider(OAuthProxy):
                 ``{"orgIds": "your-org-id"}`` for organization grants.
             identity_assertion: Beta. Optional SEP-990 ID-JAG configuration for
                 identity-bound token exchange. Disabled by default.
+            client_registration_ttl_seconds: How long a dynamically registered client is
+                kept before it expires. Defaults to None (never expires). See `OAuthProxy`
+                for details.
         """
         required_scopes_final = (
             parse_scopes(required_scopes)
@@ -268,6 +272,7 @@ class HuggingFaceProvider(OAuthProxy):
             valid_scopes=valid_scopes_final,
             enable_cimd=enable_cimd,
             identity_assertion=identity_assertion,
+            client_registration_ttl_seconds=client_registration_ttl_seconds,
         )
 
         logger.debug(

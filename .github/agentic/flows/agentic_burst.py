@@ -1,9 +1,12 @@
-"""Pause triage for an author who opens a burst of issues and pull requests.
+"""Slow triage down for an author who opens a burst of issues and pull requests.
 
 One person opening a dozen PRs in a few minutes would otherwise start a full
 triage run, and a failure alert, for each. Intake counts what the event's sender
-opened in the repository within `window_hours`; past `max_items` it skips the
-event. Slack gets one line, from the event that first crosses the limit.
+opened in the repository within `window_hours`; past `max_items` it doesn't
+assess the event's issues itself. It labels them `needs:triage` instead, and the
+hourly follow-through pass triages them a few at a time, so a burst queues up
+rather than dropping out of view. Slack gets one line, from the event that first
+crosses the limit.
 
 The limit lives in the Prefect Variable `fastmcp_triage_config` under `burst`,
 read on every run, so changing it needs no deploy.
@@ -82,6 +85,6 @@ def burst_line(found: dict) -> str:
     login = found["login"]
     return (
         f"*Triage paused for @{login}:* {found['count']} issues and PRs opened in "
-        f"{found['window_hours']}h, over the limit. Their new items skip triage until "
-        f"the window passes. <https://github.com/{REPOSITORY}/issues?q=author%3A{login}|their items>"
+        f"{found['window_hours']}h, over the limit. Their issues are labeled needs:triage "
+        f"and follow-through triages them a few an hour. <https://github.com/{REPOSITORY}/issues?q=author%3A{login}|their items>"
     )

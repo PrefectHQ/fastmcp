@@ -8,7 +8,7 @@ Horizon service-account key and the server itself has no auth of its own.
 
 Environment:
     TURBOPUFFER_API_KEY   turbopuffer key (server side only)
-    WORK_ATPROTO_PASSWORD  app password for prefect.io, where claims are kept
+    WORK_ATPROTO_PASSWORD  app password for fastmcp-triage.prefect.io, where claims are kept
                           (see flows/agentic_work.py); without it the claim
                           tools answer that claims are off
     GITHUB_TOKEN          optional, raises GitHub's rate limit for `read`

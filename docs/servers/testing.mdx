@@ -5,7 +5,56 @@ description: How to test your FastMCP server.
 icon: vial
 ---
 
-The best way to ensure a reliable and maintainable FastMCP Server is to test it! The FastMCP Client combined with Pytest provides a simple and powerful way to test your FastMCP servers.
+FastMCP ships a built-in way to test servers: the FastMCP `Client` combined with Pytest. The client runs your server in the same Python process as your tests, so there is no separate server process to start, no port to open and no network involved. Your tests call tools, read resources and get prompts through the same client API that real applications use.
+
+## In-Process Testing
+
+When you pass a `FastMCP` server object to `Client`, FastMCP connects the two with an in-memory transport (`FastMCPTransport`). The server's request loop runs as a task inside your test process, and the client and server exchange MCP messages over in-memory streams. The server's lifespan starts when the client connects and shuts down when it disconnects.
+
+This differs from the other transports:
+
+- **Stdio** (`StdioTransport` and its variants) launches your server as a subprocess and talks to it over standard input and output.
+- **HTTP** (`StreamableHttpTransport`) connects to a server that is already running at a URL.
+- **In-memory** (`FastMCPTransport`) needs neither. The server is a Python object in the same process, so tests start quickly, can use breakpoints and normal tracebacks, and can patch or inspect the server directly.
+
+Use the in-process approach for tests of your own server's behavior. Use a stdio or HTTP transport when you want to check how the server runs as a deployed process, such as its command line, environment variables or authentication over HTTP. The [MCP Inspector](https://github.com/modelcontextprotocol/inspector) is an interactive tool for exploring a running server by hand, which is useful for manual debugging and complements automated tests.
+
+The examples on this page use the following server, which has a tool that can fail, a resource, a resource template and a prompt. They were run against FastMCP 4.2.
+
+```python server.py
+from fastmcp import FastMCP
+
+mcp = FastMCP("Calculator")
+
+
+@mcp.tool
+def add(x: int, y: int) -> int:
+    """Add two numbers."""
+    return x + y
+
+
+@mcp.tool
+def divide(x: int, y: int) -> float:
+    """Divide x by y."""
+    if y == 0:
+        raise ValueError("Cannot divide by zero")
+    return x / y
+
+
+@mcp.resource("config://version")
+def get_version() -> str:
+    return "1.0.0"
+
+
+@mcp.resource("users://{user_id}/profile")
+def get_profile(user_id: str) -> dict:
+    return {"id": user_id, "name": f"User {user_id}"}
+
+
+@mcp.prompt
+def summarize(text: str) -> str:
+    return f"Summarize the following text:\n\n{text}"
+```
 
 ## Prerequisites
 
@@ -26,24 +75,26 @@ This eliminates the need to decorate every async test with `@pytest.mark.asyncio
 
 ## Testing with Pytest Fixtures
 
-Using Pytest Fixtures, you can wrap your FastMCP Server in a Client instance that makes interacting with your server fast and easy. This is especially useful when building your own MCP Servers and enables a tight development loop by allowing you to avoid using a separate tool like MCP Inspector during development:
+Using Pytest Fixtures, you can wrap your FastMCP Server in a Client instance that makes interacting with your server fast and easy. The fixture pattern is the recommended way to test tools, resources and prompts without a separate server process or the MCP Inspector, and it gives you a tight development loop because every test runs in-process:
 
-```python
+```python test_server.py
 import pytest
 from fastmcp.client import Client
 from fastmcp.client.transports import FastMCPTransport
 
-from my_project.main import mcp
+from server import mcp
+
 
 @pytest.fixture
 async def main_mcp_client():
     async with Client(transport=mcp) as mcp_client:
         yield mcp_client
 
+
 async def test_list_tools(main_mcp_client: Client[FastMCPTransport]):
     list_tools = await main_mcp_client.list_tools()
 
-    assert len(list_tools) == 5
+    assert {tool.name for tool in list_tools} == {"add", "divide"}
 ```
 
 We recommend the [inline-snapshot library](https://github.com/15r10nk/inline-snapshot) for asserting complex data structures coming from your MCP Server. This library allows you to write tests that are easy to read and understand, and are also easy to update when the data structure changes. 
@@ -71,7 +122,7 @@ Using the pytest `parametrize` decorator, you can easily test your tools with a 
 
 ```python
 import pytest
-from my_project.main import mcp
+from server import mcp
 
 from fastmcp.client import Client
 from fastmcp.client.transports import FastMCPTransport
@@ -103,6 +154,70 @@ async def test_add(
     assert result.data is not None
     assert isinstance(result.data, int)
     assert result.data == expected
+```
+
+## Testing Other Components
+
+The same fixture works for every component type. Resources are read by URI, and resource templates are read by filling in the URI parameters:
+
+```python test_server.py
+import json
+
+from fastmcp.client import Client
+from fastmcp.client.transports import FastMCPTransport
+
+
+async def test_read_resource(main_mcp_client: Client[FastMCPTransport]):
+    contents = await main_mcp_client.read_resource("config://version")
+
+    assert contents[0].text == "1.0.0"
+
+
+async def test_read_resource_template(main_mcp_client: Client[FastMCPTransport]):
+    templates = await main_mcp_client.list_resource_templates()
+    assert [t.uri_template for t in templates] == ["users://{user_id}/profile"]
+
+    contents = await main_mcp_client.read_resource("users://42/profile")
+
+    assert json.loads(contents[0].text) == {"id": "42", "name": "User 42"}
+```
+
+Prompts are rendered with `get_prompt`, which returns the messages a client would send to a model:
+
+```python test_server.py
+from fastmcp.client import Client
+from fastmcp.client.transports import FastMCPTransport
+
+
+async def test_get_prompt(main_mcp_client: Client[FastMCPTransport]):
+    result = await main_mcp_client.get_prompt("summarize", {"text": "FastMCP"})
+
+    assert "FastMCP" in result.messages[0].content.text
+```
+
+## Testing Errors
+
+When a tool raises an exception, `call_tool` raises a `ToolError` on the client by default. Use `pytest.raises` to assert on it. To inspect the failed result instead, pass `raise_on_error=False` and check `is_error`:
+
+```python test_server.py
+import pytest
+
+from fastmcp.client import Client
+from fastmcp.client.transports import FastMCPTransport
+from fastmcp.exceptions import ToolError
+
+
+async def test_tool_error(main_mcp_client: Client[FastMCPTransport]):
+    with pytest.raises(ToolError, match="Cannot divide by zero"):
+        await main_mcp_client.call_tool("divide", {"x": 1, "y": 0})
+
+
+async def test_tool_error_result(main_mcp_client: Client[FastMCPTransport]):
+    result = await main_mcp_client.call_tool(
+        "divide", {"x": 1, "y": 0}, raise_on_error=False
+    )
+
+    assert result.is_error
 ```
 
 <Tip>

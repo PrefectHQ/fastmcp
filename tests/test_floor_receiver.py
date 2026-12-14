@@ -66,7 +66,7 @@ def receiver(monkeypatch):
     pds = FakePds()
     monkeypatch.delenv("PREFECT_TOKEN", raising=False)
     monkeypatch.setenv("WEBHOOK_SECRET", "s3cret")
-    monkeypatch.setenv("ATPROTO_HANDLE", "prefect.io")
+    monkeypatch.setenv("ATPROTO_HANDLE", "fastmcp-triage.prefect.io")
     monkeypatch.setenv("ATPROTO_PASSWORD", "pw")
     monkeypatch.setenv("ATPROTO_PDS", f"http://127.0.0.1:{pds.server.server_port}")
     spec = importlib.util.spec_from_file_location("floor_receiver", ROOT)
@@ -123,7 +123,7 @@ def test_signed_event_is_written_at_once(receiver):
     post, pds = receiver
     assert post("pull_request", MERGED, delivery="ab-12") == (202, "merged #7")
     (put,) = pds.puts()
-    assert put["collection"] == "io.prefect.fastmcp.floor.event"
+    assert put["collection"] == "io.prefect.triage.floor.event"
     assert put["rkey"] == "whab12"
     assert put["record"]["kind"] == "merged" and put["record"]["number"] == 7
 
@@ -176,7 +176,7 @@ def test_ci_run_on_main_is_one_record_that_only_moves_forward(receiver):
     done = ci_run("completed", "2026-11-23T07:09:00Z")
     assert post("workflow_run", done, delivery="c1") == (202, "ci Tests completed")
     (put,) = pds.puts()
-    assert put["collection"] == "io.prefect.fastmcp.floor.ci"
+    assert put["collection"] == "io.prefect.triage.floor.ci"
     assert put["rkey"] == "0000000000000123"
     assert put["record"]["conclusion"] == "failure"
     assert put["record"]["title"] == "Fix the thing"
@@ -211,7 +211,7 @@ def test_finished_ci_on_a_pr_is_a_checks_event(receiver):
     )
     assert post("workflow_run", run, delivery="p1") == (202, "checks #42 failure")
     (put,) = pds.puts()
-    assert put["collection"] == "io.prefect.fastmcp.floor.event"
+    assert put["collection"] == "io.prefect.triage.floor.event"
     assert put["record"]["kind"] == "checks"
     assert put["record"]["workflow"] == "Tests"
     assert put["record"]["pr"] is True
@@ -246,13 +246,14 @@ def test_prefect_run_needs_the_token_and_publishes_only_safe_fields(
         "run fastmcp-triage-intake running",
     )
     (put,) = pds.puts()
-    assert put["collection"] == "io.prefect.fastmcp.floor.run"
+    assert put["collection"] == "io.prefect.triage.floor.run"
     assert put["rkey"] == "20261123T073512-0b6a8d2e"
     record = put["record"]
     assert record["numbers"] == [6712, 6713, 6714]
     assert record["at"] == "2026-11-23T07:35:20.123456Z"
     assert set(record) == {
         "$type",
+        "repo",
         "flow",
         "state",
         "numbers",
@@ -288,7 +289,7 @@ def test_triage_stage_outcome_is_a_stage_event_with_enum_fields_only(
     monkeypatch.setenv("PREFECT_TOKEN", "tok")
     assert post_prefect(post, STAGE, token="tok") == (202, "stage reproduce #6712")
     (put,) = pds.puts()
-    assert put["collection"] == "io.prefect.fastmcp.floor.event"
+    assert put["collection"] == "io.prefect.triage.floor.event"
     assert put["rkey"] == "st1c2d3e4f111142228333444455556666"
     record = put["record"]
     assert (record["kind"], record["outcome"], record["decision"]) == (
@@ -317,3 +318,39 @@ def test_state_changes_within_one_second_keep_their_order(receiver, monkeypatch)
     pds.stored = pds.puts()[0]["record"]
     late = {**RUN, "occurred": "2026-11-23T07:35:20.1+00:00"}
     assert post_prefect(post, late, token="tok")[1] == "older than what is stored"
+
+
+async def test_horizon_app_serves_the_same_routes(receiver, monkeypatch):
+    import httpx
+
+    _, pds = receiver
+    server_path = ROOT.parent / "server.py"
+    spec = importlib.util.spec_from_file_location("floor_receiver_server", server_path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    body = json.dumps(MERGED).encode()
+    digest = hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
+    transport = httpx.ASGITransport(app=module.mcp.http_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.get("/health")).status_code == 200
+        bad = await client.post(
+            "/github", content=body, headers={"X-Hub-Signature-256": "sha256=0"}
+        )
+        assert bad.status_code == 401
+        monkeypatch.setattr(module.receiver, "MAX_BODY", 10)
+        big = await client.post("/github", content=b"x" * 11)
+        assert big.status_code == 413
+        monkeypatch.setattr(module.receiver, "MAX_BODY", 5 * 1024 * 1024)
+        good = await client.post(
+            "/github",
+            content=body,
+            headers={
+                "X-GitHub-Event": "pull_request",
+                "X-GitHub-Delivery": "h-1",
+                "X-Hub-Signature-256": f"sha256={digest}",
+            },
+        )
+    assert (good.status_code, good.text) == (202, "merged #7")
+    (put,) = pds.puts()
+    assert put["rkey"] == "whh1"
