@@ -6,6 +6,18 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 3.4.15" description="December 12, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.15: Token Resistance"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.15"
+cta="Read the release notes"
+>
+**A 3.x proxy that authenticates its callers no longer forwards the client's `Authorization` header to the backend server.** If your backend relied on receiving that token, give it its own credentials by setting `auth` or `headers` on the proxy's backend transport. Proxies without authentication still forward the header.
+
+Thanks to our 2 contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.9" description="December 11, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.9: The Whole Nine Yards"

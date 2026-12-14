@@ -26,6 +26,16 @@ from prefect.states import Completed
 from prefect.variables import Variable
 
 from flows.agentic_artifacts import plain, published_reviews, retain_markdown
+from flows.agentic_assign import (
+    DECISION_TYPE,
+    apply_assignments,
+    decision_record,
+    plan_assignments,
+)
+from flows.agentic_assign import (
+    next_step as assignment_step,
+)
+from flows.agentic_assign import summary as assignment_summary
 from flows.agentic_backlog import (
     Intake,
     due,
@@ -563,7 +573,12 @@ def triage(
             break
         time.sleep(5)
     result = finish(plan, owner, config.scope(), run_id)
-    announce(owner, result)
+    assigned = (
+        write_assignments(owner, config.scope(), runtime, result["review"])
+        if result["review"]
+        else {}
+    )
+    announce(owner, result, assigned)
     if result["review"]:
         write_labels(
             owner,
@@ -586,17 +601,77 @@ def triage(
     return result
 
 
-def announce(owner: UUID, state: dict) -> None:
+def announce(owner: UUID, state: dict, assigned: dict[int, str] | None = None) -> None:
     """Record the next step for each issue now waiting on a maintainer.
 
-    Nothing is posted here: the digest agent reads these and decides what to say.
+    `assigned` overrides the step for issues whose contributor triage just
+    assigned, since GitHub may not show the reopened PR yet. Nothing is posted
+    here: the digest agent reads these and decides what to say.
     """
     if not state["review"]:
         return
-    for number, line in next_steps(
-        state["review"], state.get("issues", []), live_item
-    ).items():
+    steps = next_steps(state["review"], state.get("issues", []), live_item)
+    steps.update(assigned or {})
+    for number, line in steps.items():
         record_next_step(owner, number, line)
+
+
+def write_assignments(
+    owner: UUID, scope: str, runtime: Runtime, review: dict
+) -> dict[int, str]:
+    """Carry out the reviewer's checked proposals to assign a gate-closed PR's
+    author, as the triage GitHub App (see `flows.agentic_assign`).
+
+    Returns the next step for each issue it assigned. A failure here is reported
+    on the run but never fails the intake.
+    """
+    try:
+        config = Variable.get(CONFIG_VARIABLE, default={})
+        current_mode = mode(config, "assign")
+        if current_mode == "off":
+            return {}
+        lookup = load_standing()
+
+        def standing(login: str) -> str:
+            return lookup(login)["standing"] if lookup else "unknown"
+
+        ready, held = plan_assignments(
+            review, github, standing, burst_config(config), datetime.now(UTC)
+        )
+        made = ready
+        if ready and current_mode == "on":
+            app = runtime.reviewer_app
+            if app is None:
+                raise ValueError("Assignments require the triage GitHub App")
+            with review_client(
+                app, secret_sync(app.private_key_block), permissions=LABEL_PERMISSIONS
+            ) as client:
+                made = apply_assignments(ready, client.request, github)
+            now = datetime.now(UTC)
+            with get_client(sync_client=True) as prefect:
+                for entry in made:
+                    prefect.create_artifact(
+                        ArtifactCreate(
+                            key=f"{DECISION_TYPE}-{entry['issue_number']}",
+                            flow_run_id=owner,
+                            type=DECISION_TYPE,
+                            data=decision_record(
+                                entry, standing(entry["assignee"]), now
+                            ),
+                        )
+                    )
+        if made or held:
+            retain_markdown(
+                owner,
+                scope + "-assignments",
+                assignment_summary(made, held, current_mode),
+            )
+        if current_mode != "on":
+            return {}
+        return {entry["issue_number"]: assignment_step(entry) for entry in made}
+    except Exception as error:  # noqa: BLE001 - reported, never fatal to intake
+        get_run_logger().warning("Assignments failed: %s", error)
+        return {}
 
 
 def write_labels(
