@@ -174,9 +174,12 @@ def coerce_task_arguments(
         if component.parameters == component.parent_tool.parameters:
             # The transform advertises the parent's own argument contract, so
             # the parent decides what a valid submission is, including any
-            # schema composition or catch-all arguments it accepts.
-            coerce_task_arguments(component.parent_tool, arguments, strict=strict)
-            return arguments
+            # schema composition or catch-all arguments it accepts. Its
+            # validated call is what runs, so defaults and validators are
+            # evaluated once here rather than again in the worker.
+            return coerce_task_arguments(
+                component.parent_tool, arguments, strict=strict
+            )
         return _validate_transformed_arguments(component, arguments)
 
     if not isinstance(component, FunctionTool):

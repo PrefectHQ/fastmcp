@@ -9,9 +9,10 @@ as a task that only fails once a worker picks it up.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
+from pydantic import Field
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError, ValidationError
@@ -177,3 +178,55 @@ async def test_tool_call_intent_keeps_parent_task_validation():
         final = await run_task(mcp, "select", {"intent": 12})
     assert final.result is not None
     assert final.result["structuredContent"] == {"result": 12}
+
+
+_factory_calls: list[int] = []
+
+
+def _next_seq() -> int:
+    _factory_calls.append(len(_factory_calls) + 1)
+    return _factory_calls[-1]
+
+
+def _counting_tool_server(transform: ToolTransform | ToolCallIntent) -> FastMCP:
+    """A task tool whose omitted argument comes from a counting default factory.
+
+    It owns an `intent` argument, so `ToolCallIntent` wraps it with its schema
+    unchanged.
+    """
+    mcp = FastMCP("default-factory")
+    mcp.add_extension(TasksExtension())
+    _factory_calls.clear()
+
+    @mcp.tool(task=True)
+    async def stamp(
+        label: str,
+        seq: Annotated[int, Field(default_factory=_next_seq)],
+        intent: str = "",
+    ) -> str:
+        return f"{label}-{seq}"
+
+    mcp.add_transform(transform)
+    return mcp
+
+
+@pytest.mark.parametrize(
+    ("transform", "name"),
+    [
+        (ToolTransform({"stamp": ToolTransformConfig(name="stamp_v2")}), "stamp_v2"),
+        (ToolCallIntent(), "stamp"),
+    ],
+    ids=["rename-only", "skipped-intent"],
+)
+async def test_unchanged_schema_evaluates_omitted_default_factory_once(
+    transform: ToolTransform | ToolCallIntent, name: str
+):
+    """A wrapper that keeps its parent's schema runs each default factory once."""
+    mcp = _counting_tool_server(transform)
+
+    async with running_task_server(mcp):
+        final = await run_task(mcp, name, {"label": "run"})
+    assert final.status == "completed"
+    assert final.result is not None
+    assert final.result["structuredContent"] == {"result": "run-1"}
+    assert _factory_calls == [1]
