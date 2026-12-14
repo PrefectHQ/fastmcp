@@ -21,7 +21,7 @@ import { parseTemplate as expandTemplate } from 'url-template'
 import { randomUUID } from 'node:crypto'
 import type { Readable, Writable } from 'node:stream'
 import type { Server as HttpServer, IncomingMessage, ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { AuthorizationError } from './auth/types'
 import { writeVerifierError } from './auth/httpError'
 import type { TokenVerifier, AccessToken } from './auth/types'
@@ -476,6 +476,9 @@ async function runAuthCheck(check: AuthCheck, token: AccessToken | undefined): P
   }
 }
 
+/** How long close() lets already-ended HTTP responses flush before dropping them. */
+const HTTP_CLOSE_FLUSH_GRACE_MS = 2000
+
 export class FastMCP {
   readonly name: string
   readonly version: string
@@ -522,6 +525,8 @@ export class FastMCP {
   private _originGuard: ((req: IncomingMessage, res: ServerResponse) => boolean) | null = null
   private _primaryState = new Map<string, unknown>()
   private _httpServer: HttpServer | null = null
+  private readonly _openResponses = new Set<ServerResponse>()
+  private readonly _openSockets = new Set<Socket>()
   private _address: ServerAddress | null = null
   private _isRunning = false
   private _sessions = new Map<string, Session>()
@@ -2481,6 +2486,7 @@ export class FastMCP {
     )
 
     this._httpServer = httpServer
+    this._trackResponses(httpServer)
     this._address = { host: bound.address, port: bound.port, path }
     const url = `http://${bound.address}:${bound.port}${path}`
     this._logger.startupBanner({ name: this.name, version: this.version, transport: 'http', url })
@@ -2597,6 +2603,7 @@ export class FastMCP {
     })
 
     this._httpServer = httpServer
+    this._trackResponses(httpServer)
 
     await new Promise<void>((resolve, reject) => {
       httpServer.once('error', reject)
@@ -2642,12 +2649,44 @@ export class FastMCP {
     this._unregisterProtectedResourceRoute()
     if (this._httpServer) {
       await new Promise<void>((resolve, reject) => {
-        this._httpServer!.close((err) => (err != null ? reject(err) : resolve()))
+        // A connection whose last response we already ended can stay open while
+        // the peer is not reading the final bytes (a proxy's idle GET event
+        // stream, for one), and server.close() would wait on it forever. Give
+        // those a grace period to flush, then drop them. Connections still
+        // serving a request are left to finish.
+        const flushGrace = setTimeout(() => {
+          const busy = new Set<unknown>()
+          for (const res of this._openResponses) {
+            if (!res.writableEnded) busy.add(res.socket)
+          }
+          for (const socket of this._openSockets) {
+            if (!busy.has(socket)) socket.destroy()
+          }
+        }, HTTP_CLOSE_FLUSH_GRACE_MS)
+        flushGrace.unref()
+        this._httpServer!.close((err) => {
+          clearTimeout(flushGrace)
+          if (err != null) reject(err)
+          else resolve()
+        })
       })
       this._httpServer = null
+      this._openResponses.clear()
+      this._openSockets.clear()
     }
     this._address = null
     await this._primaryServer.close()
+  }
+
+  private _trackResponses(httpServer: HttpServer): void {
+    httpServer.on('request', (_req: IncomingMessage, res: ServerResponse) => {
+      this._openResponses.add(res)
+      res.once('close', () => this._openResponses.delete(res))
+    })
+    httpServer.on('connection', (socket: Socket) => {
+      this._openSockets.add(socket)
+      socket.once('close', () => this._openSockets.delete(socket))
+    })
   }
 
   private _unregisterProtectedResourceRoute(): void {

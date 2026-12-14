@@ -1,26 +1,8 @@
 name: TypeScript CI
 
+# Called by ci.yml when a change can affect the TypeScript package.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "ts/**"
-      - ".changeset/**"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/ts-ci.yml"
-  pull_request:
-    paths:
-      - "ts/**"
-      - ".changeset/**"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/ts-ci.yml"
-
-# Cancel in-progress runs for the same ref when a new commit is pushed.
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  workflow_call:
 
 # Do not grant jobs any permissions by default
 permissions: {}

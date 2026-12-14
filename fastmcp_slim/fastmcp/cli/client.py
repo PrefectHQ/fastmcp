@@ -3,6 +3,7 @@
 import difflib
 import hashlib
 import json
+import math
 import shlex
 import sys
 import warnings
@@ -34,7 +35,12 @@ from fastmcp.client.transports.sse import SSETransport
 from fastmcp.client.transports.stdio import NodeStdioTransport, StdioTransport
 from fastmcp.skills.client import SkillsClientExtension
 from fastmcp.skills.models import MCPSkill
-from fastmcp.utilities.json_schema import dereference_refs
+from fastmcp.utilities.json_schema import (
+    _MAX_ROOT_REF_HOPS,
+    _CannotInline,
+    _resolve_local_ref,
+    dereference_refs,
+)
 from fastmcp.utilities.logging import get_logger
 
 logger = get_logger("cli.client")
@@ -277,6 +283,7 @@ async def _terminal_elicitation_handler(
             continue
 
         result[field_name] = coerce_value(raw, field_schema)
+        _reject_nonfinite(result[field_name], field_name)
 
     return ElicitResult(action="accept", content=result)
 
@@ -433,8 +440,62 @@ def _schema_may_be_string(schema: dict[str, Any]) -> bool:
     return schema_type == "string"
 
 
-def coerce_value(raw: str, schema: dict[str, Any]) -> Any:
-    """Coerce a string CLI value according to a JSON-Schema type hint."""
+def _resolve_local_refs(
+    schema: dict[str, Any], root_schema: dict[str, Any], depth: int = 0
+) -> dict[str, Any]:
+    """Resolve a local ``$ref`` at the top of *schema*, and in its
+    ``anyOf``/``oneOf`` branches, against *root_schema*.
+
+    Any pointer into the input schema works (``#/$defs/Node``,
+    ``#/properties/x``, ``#``), alias chains are followed up to the same hop
+    limit the schema utilities use, and keywords beside a ``$ref`` take
+    precedence over its target's. A reference that can't be resolved is left
+    as it is.
+    """
+
+    for _ in range(_MAX_ROOT_REF_HOPS):
+        ref = schema.get("$ref")
+        if not isinstance(ref, str) or not ref.startswith("#"):
+            break
+        try:
+            target = _resolve_local_ref(root_schema, ref)
+        except _CannotInline:
+            return schema
+        if not isinstance(target, dict):
+            return schema
+        siblings = {key: value for key, value in schema.items() if key != "$ref"}
+        schema = {**target, **siblings}
+
+    if depth < _MAX_ROOT_REF_HOPS:
+        for key in ("anyOf", "oneOf"):
+            branches = schema.get(key)
+            if isinstance(branches, list):
+                schema = {
+                    **schema,
+                    key: [
+                        _resolve_local_refs(branch, root_schema, depth + 1)
+                        if isinstance(branch, dict)
+                        else branch
+                        for branch in branches
+                    ],
+                }
+    return schema
+
+
+def coerce_value(
+    raw: str, schema: dict[str, Any], root_schema: dict[str, Any] | None = None
+) -> Any:
+    """Coerce a string CLI value according to a JSON-Schema type hint.
+
+    *root_schema* is the tool's input schema, which local ``$ref``s in
+    *schema* (such as ``#/$defs/Node``) are resolved against.
+    """
+
+    # A local ``$ref`` (a model parameter, kept as a reference for recursive
+    # models) has no ``type`` of its own. Resolve it, and any union branches
+    # that are references, before anything below looks at the types.
+    if root_schema is not None:
+        schema = _resolve_local_refs(schema, root_schema)
 
     # ``null`` means None for nullable schemas, unless the value could also be
     # the literal string "null" (e.g. ``str | None``); use --input-json there.
@@ -490,6 +551,23 @@ def coerce_value(raw: str, schema: dict[str, Any]) -> Any:
     return raw
 
 
+def _reject_nonfinite(value: Any, name: str) -> None:
+    """Reject NaN/Infinity CLI inputs.
+
+    JSON cannot represent them, and the JSON-RPC layer serializes a non-finite
+    float to null, so the server would silently receive None instead of the
+    value that was typed. Mirrors the tool-result guard in tools/base.py.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"JSON cannot represent {value!r}")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _reject_nonfinite(item, f"{name}.{key}")
+    elif isinstance(value, list | tuple):
+        for index, item in enumerate(value):
+            _reject_nonfinite(item, f"{name}[{index}]")
+
+
 def parse_tool_arguments(
     raw_args: tuple[str, ...],
     input_json: str | None,
@@ -533,7 +611,16 @@ def parse_tool_arguments(
         key, value = arg.split("=", 1)
         prop_schema = properties.get(key, {})
         try:
-            result[key] = coerce_value(value, prop_schema)
+            result[key] = coerce_value(value, prop_schema, input_schema)
+        except ValueError as exc:
+            console.print(
+                f"[bold red]Error:[/bold red] Argument [cyan]{key}[/cyan]: {exc}"
+            )
+            sys.exit(1)
+
+    for key, value in result.items():
+        try:
+            _reject_nonfinite(value, key)
         except ValueError as exc:
             console.print(
                 f"[bold red]Error:[/bold red] Argument [cyan]{key}[/cyan]: {exc}"
@@ -580,9 +667,10 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
     schema = tool.input_schema
     properties = schema.get("properties", {})
     required = set(schema.get("required", []))
+    defs = schema.get("$defs")
 
     for prop_name, prop_schema in properties.items():
-        type_str = _json_schema_type_to_str(prop_schema)
+        type_str = _json_schema_type_to_str(prop_schema, defs)
         if prop_name in required:
             params.append(f"{prop_name}: {type_str}")
         else:

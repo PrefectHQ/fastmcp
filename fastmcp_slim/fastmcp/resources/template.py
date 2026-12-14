@@ -218,9 +218,31 @@ def build_regex(template: str) -> re.Pattern[str] | None:
     `template_param_key` so matched groups are usable and OpenAPI names
     like `{$top}` or `1id` still match instead of disabling the template.
 
+    A variable may appear more than once (RFC 6570 allows it); see
+    `_repeated_groups` for how its later occurrences match.
+
     Returns None if the template produces an invalid regex (e.g. two
-    parameter names that normalize to the same group).
+    different parameter names that normalize to the same group).
     """
+    return _build_path_pattern(template)[0]
+
+
+def _repeated_groups(template: str) -> dict[str, str]:
+    """Extra groups of `build_regex(template)`, mapped to their variable's group.
+
+    A later occurrence of a variable under the same modifier expands to the
+    same text, so it is a backreference. Under the other modifier the text
+    differs (`{t*}` keeps `a/b`, `{t}` encodes `a%2Fb`), so that occurrence
+    gets its own group, matched by its own rule, and `match_uri_template`
+    compares the decoded values.
+    """
+    return _build_path_pattern(template)[1]
+
+
+@functools.lru_cache(maxsize=4096)
+def _build_path_pattern(
+    template: str,
+) -> tuple[re.Pattern[str] | None, dict[str, str]]:
     # Remove query parameter syntax for path matching
     template_without_query = re.sub(r"\{[?&][^}]+\}", "", template)
 
@@ -232,15 +254,40 @@ def build_regex(template: str) -> re.Pattern[str] | None:
     # The literal between this variable and the previous one, if any.
     preceding = ""
     after_variable = False
+    # Group -> (variable name, is wildcard) of its first occurrence.
+    seen: dict[str, tuple[str, bool]] = {}
+    # Group names in use, so an extra group for a repeat avoids them.
+    taken = {
+        template_param_key(part[1:-1].removesuffix("*"))
+        for part in parts
+        if part.startswith("{")
+    }
+    repeated: dict[str, str] = {}
     for part in parts:
         if part.startswith("{") and part.endswith("}"):
-            name = part[1:-1]
-            if in_query:
-                group = template_param_key(name.removesuffix("*"))
-                pattern += f"(?P<{group}>[^&]*)"
-            elif name.endswith("*"):
-                name = name[:-1]
-                pattern += f"(?P<{template_param_key(name)}>.+)"
+            name = part[1:-1].removesuffix("*")
+            wildcard = part.endswith("*}")
+            group = template_param_key(name)
+            first = seen.get(group)
+            capture = group
+            if first is None:
+                seen[group] = (name, wildcard)
+            elif first[0] == name and first[1] != wildcard:
+                # A repeat under the other modifier gets its own group.
+                n = 2
+                while capture in taken:
+                    capture = f"{group}_{n}"
+                    n += 1
+                taken.add(capture)
+                repeated[capture] = group
+
+            if first == (name, wildcard):
+                # A repeat under the same modifier: a backreference.
+                pattern += f"(?P={group})"
+            elif in_query:
+                pattern += f"(?P<{capture}>[^&]*)"
+            elif wildcard:
+                pattern += f"(?P<{capture}>.+)"
             else:
                 # A value never holds the delimiter between it and the previous
                 # variable: a greedy match leaves it to the variable on the
@@ -250,7 +297,7 @@ def build_regex(template: str) -> re.Pattern[str] | None:
                 if delimiter.isalnum() or delimiter in "/%":
                     delimiter = ""
                 excluded = "/" + delimiter
-                pattern += f"(?P<{template_param_key(name)}>[^{re.escape(excluded)}]+)"
+                pattern += f"(?P<{capture}>[^{re.escape(excluded)}]+)"
             preceding = ""
             after_variable = True
         else:
@@ -259,9 +306,9 @@ def build_regex(template: str) -> re.Pattern[str] | None:
             preceding = part if after_variable else ""
             after_variable = False
     try:
-        return re.compile(f"^{pattern}$")
+        return re.compile(f"^{pattern}$"), repeated
     except re.error:
-        return None
+        return None, {}
 
 
 def match_uri_template(
@@ -312,6 +359,9 @@ def match_uri_template(
         return None
 
     params: dict[str, Any] = {k: unquote(v) for k, v in match.groupdict().items()}
+    for extra, group in _repeated_groups(uri_template).items():
+        if params.pop(extra) != params[group]:
+            return None
 
     # Extract query parameters if present in URI and template
     if query_string:

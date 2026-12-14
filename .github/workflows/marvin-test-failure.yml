@@ -2,11 +2,11 @@ name: Marvin Test Failure Analysis
 
 on:
   workflow_run:
-    workflows: ["Tests", "Run static analysis"]
+    workflows: ["CI"]
     types: [completed]
 
-# Serialize sibling completions and reruns without cancelling a diagnosis.
-# The script coalesces both workflows and skips an already-published CI state.
+# Serialize reruns without cancelling a diagnosis. The script skips an
+# already-published CI state.
 concurrency:
   group: marvin-ci-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
@@ -19,8 +19,7 @@ permissions:
 
 jobs:
   marvin-test-failure:
-    # A successful sibling completion can be the event that makes all failed
-    # jobs available. Classification happens before any model call.
+    # Only PR runs get a diagnosis. Classification happens before any model call.
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10

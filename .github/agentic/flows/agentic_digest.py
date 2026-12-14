@@ -311,7 +311,7 @@ def gather_context(mode: Literal["morning", "check"]) -> dict:
     }
 
 
-def deliver(decision: dict) -> dict:
+def deliver(decision: dict, context: dict | None = None) -> dict:
     """The deliver code node: post what the agent wrote, if it wrote anything."""
     result = Digest.model_validate(decision)
     posted = result.post and bool(result.text.strip())

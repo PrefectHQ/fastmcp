@@ -32,6 +32,7 @@ from typing import (
     overload,
 )
 
+import anyio
 import httpx2
 import mcp_types
 import pydantic_core
@@ -642,6 +643,8 @@ class FastMCP(
         self._shared_context_snapshot: dict[Any, Any] | None = None
         self._lifespan_ref_count: int = 0
         self._lifespan_lock: asyncio.Lock = asyncio.Lock()
+        # Set while the first entry starts the lifespan; others wait on it
+        self._lifespan_starting: anyio.Event | None = None
         self._started: asyncio.Event = asyncio.Event()
 
         # Generate random ID if no name provided

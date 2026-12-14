@@ -1,5 +1,6 @@
 """Tests for type constraints in JSON schema conversion."""
 
+import sys
 from dataclasses import Field
 from datetime import UTC, datetime
 
@@ -70,6 +71,15 @@ class TestStringConstraints:
         validator = TypeAdapter(email_string)
         with pytest.raises(ValidationError):
             validator.validate_python("not-an-email")
+
+    def test_email_without_email_validator_is_plain_text(self, monkeypatch):
+        """email-validator is optional in fastmcp-slim core (#6503)."""
+        monkeypatch.setitem(sys.modules, "email_validator", None)
+        email_type = json_schema_to_type(
+            {"type": "string", "format": "email", "description": "no validator"}
+        )
+        validator = TypeAdapter(email_type)
+        assert validator.validate_python("not-an-email") == "not-an-email"
 
 
 class TestNumberConstraints:
