@@ -466,6 +466,7 @@ and labels owned by other workflows. Nothing you return is acted on automaticall
     "reproduce": """Use the assessment and complete evidence in context. Fetch the pinned base
 and set up the library the assessment's languages name, as that library's testing skill in
 instructions.files says (uv sync at the root for Python; npm ci in ts/ for TypeScript).
+NODE_SETUP
 Inspect the causal code and nearby tests, and run a minimal real probe. Prefer an
 existing focused test when it directly demonstrates the report. Return reproduced only
 after observing the reported failure on unchanged source for the stated supported contract.
@@ -536,7 +537,8 @@ Pick the tier from review-pr: light, standard or heavy. Light work gets a short 
 the diff and its claim. Standard and heavy work gets real attacks: the claimed cause, the
 callers that share the changed path, the empty-configuration row, past regressions in the
 area (search triage_memory), and for heavy work a probe against the released package (PyPI
-for Python, npm for TypeScript) when you can install it in time. Run what you claim; never claim a check you did not execute.
+for Python, npm for TypeScript) when you can install it in time. NODE_SETUP Run what you claim;
+never claim a check you did not execute.
 
 Return:
 - attacked: what you tried to break, in plain words (one or two sentences)
@@ -662,6 +664,17 @@ and checks, then one line with context.decision_outcomes. Return post false with
 no reversals.""",
 }
 
+
+# Agent workspaces have no Node, so TypeScript work installs the same release the
+# isolated verifier uses (agentic_validate_patch.install_tools).
+NODE_SETUP = (
+    "If node or npm is missing, download"
+    " https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz, check it against"
+    " SHASUMS256.txt in the same directory, unpack it under /tmp and put its bin on PATH;"
+    " a missing Node is only an environment failure when that download fails."
+)
+for _role in ("reproduce", "pr_review"):
+    OBJECTIVES[_role] = OBJECTIVES[_role].replace("NODE_SETUP", NODE_SETUP)
 
 # The libraries an assessment can name, from .github/languages.json.
 OBJECTIVES["assess"] = OBJECTIVES["assess"].replace(
