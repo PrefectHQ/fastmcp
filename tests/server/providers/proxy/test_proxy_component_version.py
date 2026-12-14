@@ -28,6 +28,7 @@ from fastmcp.server.providers.proxy import (
     ProxyTool,
 )
 from fastmcp.server.transforms import VersionFilter
+from fastmcp.utilities.versions import VersionSpec
 
 
 def _wire_meta(version: str, tags: list[str] | None = None) -> dict[str, Any]:
@@ -328,6 +329,46 @@ class TestFilteredProxySchema:
         content = result.content[0]
         assert isinstance(content, mcp_types.TextContent)
         assert content.text == "xx"
+
+    async def test_explicit_older_version_routes_through_proxy(self):
+        backend = FastMCP("backend")
+
+        @backend.tool(name="pick", version="1.0")
+        def pick_v1() -> str:
+            return "one"
+
+        @backend.tool(name="pick", version="2.0")
+        def pick_v2() -> str:
+            return "two"
+
+        proxy = _proxy_of(backend)
+        tools = await proxy.list_tools()
+        assert [(t.name, t.version) for t in tools] == [("pick", "2.0")]
+        assert tools[0].meta is not None
+        assert tools[0].meta["fastmcp"]["versions"] == ["2.0", "1.0"]
+
+        async with Client(proxy) as client:
+            result = await client.call_tool("pick", {}, version="1.0")
+        content = result.content[0]
+        assert isinstance(content, mcp_types.TextContent)
+        assert content.text == "one"
+
+    async def test_in_process_older_version_call_pins_backend_version(self):
+        backend = FastMCP("backend")
+
+        @backend.tool(name="pick", version="1.0")
+        def pick_v1() -> str:
+            return "one"
+
+        @backend.tool(name="pick", version="2.0")
+        def pick_v2() -> str:
+            return "two"
+
+        proxy = _proxy_of(backend)
+        result = await proxy.call_tool("pick", version=VersionSpec(eq="1.0"))
+        content = result.content[0]
+        assert isinstance(content, mcp_types.TextContent)
+        assert content.text == "one"
 
 
 def _proxy_of(upstream: FastMCP, *, name: str = "proxy") -> FastMCP:
