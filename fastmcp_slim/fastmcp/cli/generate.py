@@ -36,8 +36,11 @@ console = Console()
 _SIMPLE_TYPES = {"string", "integer", "number", "boolean", "null"}
 
 
-def _is_simple_type(schema: dict[str, Any]) -> bool:
+def _is_simple_type(schema: Any) -> bool:
     """Check if a schema represents a simple (non-complex) type."""
+    if not isinstance(schema, dict):
+        # JSON Schema allows a boolean schema (`true` / `false`).
+        return False
     schema_type = schema.get("type")
     if isinstance(schema_type, list):
         # Union of types - simple only if all are simple
@@ -77,7 +80,7 @@ def _is_simple_array(schema: dict[str, Any]) -> tuple[bool, str | None]:
         return False, None
 
     items = schema.get("items", {})
-    if not _is_simple_type(items):
+    if not isinstance(items, dict) or not _is_simple_type(items):
         return False, None
 
     # Map JSON Schema type to Python type
