@@ -162,7 +162,8 @@ def coerce_task_arguments(
     observed. Only ``FunctionTool`` splats arguments into a typed Python callable
     and therefore mirrors the synchronous validation path; ``TransformedTool`` is
     checked against its own advertised schema (see
-    ``_validate_transformed_arguments``); every other component type is a no-op
+    ``_validate_transformed_arguments``), or by its parent when it advertises the
+    parent's schema unchanged; every other component type is a no-op
     passthrough.
 
     When ``strict`` is set (server-level ``strict_input_validation``), arguments
@@ -170,6 +171,12 @@ def coerce_task_arguments(
     string ``"1"`` into an ``int``) exactly as the synchronous call path does.
     """
     if isinstance(component, TransformedTool):
+        if component.parameters == component.parent_tool.parameters:
+            # The transform advertises the parent's own argument contract, so
+            # the parent decides what a valid submission is, including any
+            # schema composition or catch-all arguments it accepts.
+            coerce_task_arguments(component.parent_tool, arguments, strict=strict)
+            return arguments
         return _validate_transformed_arguments(component, arguments)
 
     if not isinstance(component, FunctionTool):
