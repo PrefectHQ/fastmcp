@@ -11,6 +11,7 @@ from flows.agentic_settled import (
     settled,
     settled_revision,
 )
+from flows.agentic_stack_policy import Item
 from flows.agentic_stack_runtime import AgentPlan, Runtime
 from flows.agentic_triage_review import REPAIR_PREFIX
 
@@ -136,21 +137,33 @@ def test_prompts_and_plans_change_the_settled_revision():
     }
     current = runtime()
     bundles = {"assess_instructions": {"base_sha": "c" * 40, "skill": "v1"}}
-    revision = settled_revision(item, bundles, current)
+    requested = Item(issue_number=6731)
+    revision = settled_revision(item, bundles, current, requested)
     assert revision is not None
     # The route's own revision hashes the baseline; it doesn't count.
     moved = {**item, "route": {**item["route"], "revision": "y"}}
-    assert settled_revision(moved, bundles, current) == revision
+    assert settled_revision(moved, bundles, current, requested) == revision
     rebased = {"assess_instructions": {"base_sha": "e" * 40, "skill": "v1"}}
-    assert settled_revision(item, rebased, current) == revision
+    assert settled_revision(item, rebased, current, requested) == revision
     edited = {"assess_instructions": {"base_sha": "c" * 40, "skill": "v2"}}
-    assert settled_revision(item, edited, current) != revision
-    assert settled_revision(item, bundles, runtime()) != revision
+    assert settled_revision(item, edited, current, requested) != revision
+    assert settled_revision(item, bundles, runtime(), requested) != revision
+    # A batch asking for different work (a mode, a probe) gets it done.
+    for asked in (
+        Item(issue_number=6731, mode="review"),
+        Item(
+            issue_number=6731,
+            verification_probes={
+                "tests/agentic_probes/test_probe.py": "def test_probe():\n    assert True\n"
+            },
+        ),
+    ):
+        assert settled_revision(item, bundles, current, asked) != revision
 
 
 def test_unreadable_evidence_never_reuses():
     item = {"evidence": {**evidence(), "complete": False}, "route": {"route": "triage"}}
-    assert settled_revision(item, {}, runtime()) is None
+    assert settled_revision(item, {}, runtime(), Item(issue_number=6731)) is None
 
 
 def outcome(**changes) -> dict:
@@ -193,7 +206,9 @@ def test_settled_outcome_is_found_only_on_its_revision():
             review_delivery={"posted": [{"review_id": 1}]},
             published_reviews=[{"review_id": 1}],
         )
-        retain_settled(owner, 6731, "rev-1", "existing_review", result, current, "b1")
+        retain_settled(
+            owner, 6731, "rev-1", "existing_review", result, current, "b1", "c" * 40
+        )
         assert find_settled(6731, "rev-2", current) is None
         found = find_settled(6731, "rev-1", current)
         assert found is not None and found["destination"] == "existing_review"
@@ -201,10 +216,13 @@ def test_settled_outcome_is_found_only_on_its_revision():
         assert again["reused_from"] == {
             "batch_id": "b1",
             "controller_run_id": str(owner),
+            "baseline_sha": "c" * 40,
         }
         # Delivery receipts stay with the run that posted them.
         assert "review_delivery" not in again and "published_reviews" not in again
         # An outcome that isn't settled is never recorded.
         other = client.create_flow_run(controller_stub, state=Running()).id
-        retain_settled(other, 6732, "rev-1", "operational", outcome(), current, "b2")
+        retain_settled(
+            other, 6732, "rev-1", "operational", outcome(), current, "b2", None
+        )
         assert find_settled(6732, "rev-1", current) is None

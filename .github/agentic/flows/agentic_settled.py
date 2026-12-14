@@ -43,7 +43,7 @@ from prefect.client.schemas.sorting import ArtifactSort
 
 from flows.agentic_labels import AREA_LABELS, TRIAGE_LABEL
 from flows.agentic_stack import digest
-from flows.agentic_stack_policy import review_revision
+from flows.agentic_stack_policy import Item, review_revision
 from flows.agentic_stack_runtime import Runtime, record
 from flows.agentic_triage_review import REPAIR_PREFIX
 
@@ -104,9 +104,17 @@ def evidence_revision(evidence: dict, reviewer: str | None) -> str:
 
 
 def settled_revision(
-    item: dict, bundles: dict, runtime: Runtime, evidence: dict | None = None
+    item: dict,
+    bundles: dict,
+    runtime: Runtime,
+    requested: Item,
+    evidence: dict | None = None,
 ) -> str | None:
-    """The revision a settled outcome is reused under, or None when it can't be read."""
+    """The revision a settled outcome is reused under, or None when it can't be read.
+
+    The requested item (its mode and any verification probes) is part of it: a
+    batch that asks for a reproduction or supplies a probe wants that work done.
+    """
     evidence = evidence if evidence is not None else item["evidence"]
     reviewer = f"{runtime.reviewer_app.slug}[bot]" if runtime.reviewer_app else None
     try:
@@ -126,6 +134,7 @@ def settled_revision(
         {
             "evidence": seen,
             "route": route,
+            "requested": requested.model_dump(mode="json"),
             "plans": plans,
             "instructions": digest(instructions),
             "publish_reviews": runtime.publish_reviews,
@@ -161,6 +170,7 @@ def retain_settled(
     result: dict,
     runtime: Runtime,
     batch_id: str,
+    baseline_sha: str | None,
 ) -> None:
     if revision is None or not settled(destination, result, runtime):
         return
@@ -180,6 +190,7 @@ def retain_settled(
             "result": kept,
             "batch_id": batch_id,
             "controller_run_id": str(owner),
+            "baseline_sha": baseline_sha,
         },
     )
 
@@ -208,10 +219,18 @@ def find_settled(number: int, revision: str | None, runtime: Runtime) -> dict | 
 
 
 def reused(previous: dict) -> dict:
+    """The settled outcome, saying which run and which `main` it was reached on.
+
+    A baseline-only move doesn't start a new look, the same as the follow-through
+    hand-off, so whoever acts on a reused reproduction or verification can see the
+    commit it ran against. A merge that fixes the issue closes or comments on it,
+    which changes the evidence.
+    """
     return {
         **previous["result"],
         "reused_from": {
             "batch_id": previous["batch_id"],
             "controller_run_id": previous["controller_run_id"],
+            "baseline_sha": previous.get("baseline_sha"),
         },
     }

@@ -179,7 +179,9 @@ def run_batch(batch: Batch, runtime: Runtime, claims: WorkClaims | None = None) 
                 # get that outcome back, whatever started this run (see
                 # flows.agentic_settled).
                 previous = find_settled(
-                    number, settled_revision(item, item_bundles, runtime), runtime
+                    number,
+                    settled_revision(item, item_bundles, runtime, requested),
+                    runtime,
                 )
                 if previous is not None:
                     bins[previous["destination"]].append(reused(previous))
@@ -294,11 +296,14 @@ def run_batch(batch: Batch, runtime: Runtime, claims: WorkClaims | None = None) 
                 retain_settled(
                     owner,
                     number,
-                    settled_revision(item, item_bundles, runtime, final_evidence),
+                    settled_revision(
+                        item, item_bundles, runtime, requested, final_evidence
+                    ),
                     destination,
                     result,
                     runtime,
                     batch.id,
+                    final_evidence.get("base_sha"),
                 )
                 bins[destination].append(result)
                 claims.release(number, destination)
