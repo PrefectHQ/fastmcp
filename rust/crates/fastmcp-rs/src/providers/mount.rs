@@ -23,7 +23,10 @@ use crate::{
     providers::Namespace,
     resources::serve::{ListResourceTemplates, ListResources, Listed, ReadResource},
     server::{Running, changes::Through},
-    tools::serve::{CallTool, ListTools},
+    tools::{
+        TaskConfig,
+        serve::{CallTool, ListTools},
+    },
 };
 
 /// Held from a mount's loop check until the mount is recorded, so that two
@@ -272,6 +275,21 @@ impl Provider for Mounted {
             .answering(params.input_responses.clone(), params.request_state.clone());
         let called = self.run(CallTool(params), &ctx, request, Subject::Tool);
         served(called.await, &unknown)
+    }
+
+    /// The task configuration of the tool the child would run for a call
+    /// of `name`, found as the child routes the call, so that the child's
+    /// tool decides whether the call runs as a task, as in Python, where
+    /// the server the client called runs it.
+    async fn tool_task_config(&self, name: &str, ctx: &Context) -> Option<TaskConfig> {
+        let child = self.child.handle();
+        let child_ctx = ctx
+            .for_server(&child, Incoming::method("tools/call"))
+            .ok()?;
+        child
+            .find_tool(name, &child_ctx)
+            .await
+            .map(|tool| tool.task)
     }
 
     async fn list_resources(&self, ctx: &Context) -> Result<Vec<Resource>, RequestError> {

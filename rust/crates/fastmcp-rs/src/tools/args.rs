@@ -33,6 +33,16 @@ pub(crate) fn parse<A: DeserializeOwned>(
     }
 }
 
+/// What is wrong with `arguments` for the input `schema`, in the words of
+/// the error a call with them gets, or `None` when the schema check finds
+/// nothing.  serde can still refuse arguments that pass it.
+pub(crate) fn mismatch(arguments: &Value, schema: &JsonObject) -> Option<String> {
+    match unknown(arguments, schema) {
+        Some(name) => Some(format!("{} is not in the schema", quoted(name))),
+        None => problem("", arguments, schema),
+    }
+}
+
 /// The first argument that a closed input `schema`, one with
 /// `additionalProperties: false`, does not name.
 fn unknown<'a>(arguments: &'a Value, schema: &JsonObject) -> Option<&'a str> {

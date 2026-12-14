@@ -28,6 +28,9 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   polling, push streams, and signed webhooks. Replicas can share event
   history and source leases with the `redis` feature. See
   [docs/events.md](docs/events.md).
+- [Background tasks](docs/tasks.md) on docket-rs. The `fastmcp-rs-tasks`
+  extension runs tools marked with `#[tool(task)]` and handles `tasks/get`,
+  `tasks/update`, and `tasks/cancel`.
 - Python FastMCP's built-in middleware, in `fastmcp::middleware`:
   `LoggingMiddleware` and `StructuredLoggingMiddleware`, `TimingMiddleware`
   and `DetailedTimingMiddleware`, `ErrorHandlingMiddleware`,

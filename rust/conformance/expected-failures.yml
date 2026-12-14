@@ -12,7 +12,8 @@
 # The suite also runs scenarios that 2026-07-28 does not score (the tasks
 # extension, json-schema-2020-12, and http-custom-header-server-validation).
 # Their results are reported but cannot fail the run, so they are not
-# listed.
+# listed.  The script scores the tasks scenarios separately against
+# tasks-expected-failures.yml.
 
 server:
   # The scenario warns that a SKILL.md resource's name SHOULD be the

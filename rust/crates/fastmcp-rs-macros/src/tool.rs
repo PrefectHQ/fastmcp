@@ -16,7 +16,7 @@ use crate::params::{self, Param, ParamKind};
 
 const UNKNOWN_ARGUMENT: &str = "unknown #[tool] argument; expected name, description, title, \
      tags, read_only, destructive, idempotent, open_world, ui, icons, output_schema, auth, \
-     timeout, blocking, or crate";
+     timeout, task, blocking, or crate";
 const NOT_A_PAGE: &str = "an app page must be a ui:// URI";
 const DUPLICATE_ARGUMENT: &str = "this #[tool] argument is given more than once";
 const FLAG_WITH_VALUE: &str =
@@ -100,6 +100,7 @@ struct Options {
     output_schema: Option<syn::Expr>,
     auth: Option<syn::Expr>,
     timeout: Option<syn::Expr>,
+    task: Option<syn::Expr>,
     blocking: Option<()>,
     krate: Option<syn::LitStr>,
 }
@@ -133,6 +134,8 @@ impl Options {
             set(&mut self.auth, meta.value()?.parse()?, meta)
         } else if key.is_ident("timeout") {
             set(&mut self.timeout, meta.value()?.parse()?, meta)
+        } else if key.is_ident("task") {
+            set(&mut self.task, task(meta)?, meta)
         } else if key.is_ident("blocking") {
             set(&mut self.blocking, flag(meta)?, meta)
         } else if key.is_ident("crate") {
@@ -152,6 +155,16 @@ fn page(meta: &ParseNestedMeta<'_>) -> syn::Result<syn::LitStr> {
         return Err(syn::Error::new(uri.span(), NOT_A_PAGE));
     }
     Ok(uri)
+}
+
+/// Parses `task`, which is `task = true`, or `task = EXPR`, any value that
+/// converts into a `TaskConfig`.
+fn task(meta: &ParseNestedMeta<'_>) -> syn::Result<syn::Expr> {
+    if meta.input.peek(syn::Token![=]) {
+        return meta.value()?.parse();
+    }
+    flag(meta)?;
+    Ok(syn::parse_quote!(true))
 }
 
 /// Checks that a flag such as `read_only` is written alone, without a
@@ -276,9 +289,10 @@ fn builder(options: &Options, description: Option<&str>, params: &[Param]) -> To
         .timeout
         .as_ref()
         .map(|limit| quote!(.timeout(#limit)));
+    let task = options.task.as_ref().map(|task| quote!(.task(#task)));
     quote! {
         #description #state #title #read_only #destructive #idempotent #open_world #tags #ui
-        #icons #output_schema #auth #timeout
+        #icons #output_schema #auth #timeout #task
     }
 }
 
@@ -570,6 +584,45 @@ mod tests {
                 .timeout(Duration::from_secs(5))
             )
             .to_string()
+        );
+    }
+
+    #[test]
+    fn task_alone_makes_calls_optional_tasks() {
+        assert_eq!(
+            builder_calls(
+                quote!(task),
+                quote!(
+                    fn add() {}
+                )
+            ),
+            quote!(.task(true)).to_string()
+        );
+    }
+
+    #[test]
+    fn task_takes_a_config() {
+        assert_eq!(
+            builder_calls(
+                quote!(task = TaskConfig::required()),
+                quote!(
+                    fn add() {}
+                )
+            ),
+            quote!(.task(TaskConfig::required())).to_string()
+        );
+    }
+
+    #[test]
+    fn task_takes_no_parenthesized_value() {
+        assert_eq!(
+            error(
+                quote!(task(required)),
+                quote!(
+                    fn add() {}
+                )
+            ),
+            "this #[tool] argument is a flag and takes no value; write it alone to turn it on"
         );
     }
 

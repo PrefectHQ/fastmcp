@@ -20,7 +20,7 @@ mod validate;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{MutexGuard, PoisonError},
+    sync::{Arc, MutexGuard, PoisonError},
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -203,6 +203,19 @@ fn missing_capability(name: &str, required: &Value) -> Result<(), ProtocolError>
     Err(rmcp::ErrorData::new(code, message, Some(data)).into())
 }
 
+/// When a background task received all the answers to a signed round.
+/// A worker can [insert](Context::insert) this into its detached context
+/// so queue delay does not count against the round's deadline. Both fields
+/// must come from the server's task record, never from the client.
+#[derive(Clone, Debug)]
+pub struct TaskAnswer {
+    /// The exact signed state of the answered round. Other calls sharing
+    /// this context still check their own state against the current time.
+    pub request_state: Arc<str>,
+    /// When the server recorded the last answer, in Unix milliseconds.
+    pub received_at_ms: u64,
+}
+
 /// The round a request starts: this request's responses, and the answers
 /// and state from its sealed `requestState`.
 ///
@@ -222,7 +235,11 @@ fn begin(ctx: &Context) -> Result<Round, ProtocolError> {
             state: None,
         });
     };
-    let opened = ctx.codec().open(sealed, &binding(ctx), state::now());
+    let received = ctx
+        .get::<TaskAnswer>()
+        .filter(|answer| answer.request_state.as_ref() == sealed)
+        .map_or_else(state::now, |answer| answer.received_at_ms);
+    let opened = ctx.codec().open(sealed, &binding(ctx), received);
     let envelope = opened.ok_or_else(invalid_state)?;
     answers.extend(envelope.answers);
     Ok(Round {

@@ -62,6 +62,9 @@ pub struct Context {
     /// The URI template selected for a provider read, in the provider's
     /// namespace. A mount can report it without running auth checks again.
     pub(crate) provider_template: Option<String>,
+    /// A task leg must check the mode of the tool it actually dispatches.
+    /// Mounts and retries keep the flag. A handler's own calls start fresh.
+    pub(crate) task_leg: bool,
     /// Cancelled when a time limit ends the call this context runs.  It is
     /// not part of `inner` because each attempt of a call, such as one a
     /// retry starts, has a limit of its own.
@@ -221,6 +224,7 @@ impl Context {
         Self {
             expired: CancellationToken::new(),
             provider_template: None,
+            task_leg: false,
             inner: Arc::new(Inner {
                 source,
                 server: parts.server,
@@ -312,6 +316,7 @@ impl Context {
         };
         let mut ctx = Self::build(inner.source.clone(), parts, request);
         ctx.expired = self.expired.child_token();
+        ctx.task_leg = self.task_leg;
         Ok(ctx)
     }
 
@@ -517,7 +522,11 @@ impl Context {
     }
 
     pub(crate) fn request_state_ttl(&self) -> Duration {
-        self.inner.server.read().options.request_state_ttl
+        let sink = match &self.inner.source {
+            Source::Detached { sink, .. } => sink.request_state_ttl(),
+            Source::Live(_) => None,
+        };
+        sink.unwrap_or_else(|| self.inner.server.read().options.request_state_ttl)
     }
 
     /// Whether the server hides the text of unexpected errors from

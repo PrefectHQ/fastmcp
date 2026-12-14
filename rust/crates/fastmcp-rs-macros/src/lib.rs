@@ -52,6 +52,10 @@ mod uri_template;
 ///   `timeout = EXPR` pass the expression to the `Tool` builder method of
 ///   the same name, such as `icons = [Icon::new("https://..")]` or
 ///   `output_schema = json!({ "type": "object" })`.
+/// - `task` runs the tool's calls as background tasks when the client asks,
+///   and `task = EXPR` takes any value that converts into
+///   `fastmcp::tools::TaskConfig`, such as `TaskConfig::required()`.  The
+///   server needs the tasks extension from the `fastmcp-rs-tasks` crate.
 /// - `blocking` runs a synchronous function on tokio's blocking thread pool.
 /// - `crate = ".."` names the path to the `fastmcp` crate, when the macro
 ///   cannot find it in `Cargo.toml`, such as when it comes through another
