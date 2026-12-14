@@ -296,7 +296,11 @@ class OpenAPITool(Tool):
         try:
             base_url = str(self._client.base_url) or "http://localhost"
             directed_request = self._director.build(
-                self._route, arguments, base_url, client_cookies=self._client.cookies
+                self._route,
+                arguments,
+                base_url,
+                client_cookies=self._client.cookies,
+                client=self._client,
             )
 
             # Rebuild through the configured client so its default headers are
@@ -399,7 +403,11 @@ class OpenAPIResource(Resource):
         """Fetch the resource data by making an HTTP request."""
         base_url = str(self._client.base_url) or "http://localhost"
         directed_request = self._director.build(
-            self._route, self._arguments, base_url, client_cookies=self._client.cookies
+            self._route,
+            self._arguments,
+            base_url,
+            client_cookies=self._client.cookies,
+            client=self._client,
         )
         # Build through the configured client so its defaults are applied.
         request = self._client.build_request(

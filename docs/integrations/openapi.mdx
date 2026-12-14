@@ -472,6 +472,13 @@ await client.call_tool("search_products", {
 # The HTTP request will be: GET /products?category=electronics&min_price=100&brand=
 ```
 
+A query parameter declared as an object sends each of its keys as a separate parameter by default, and so does an object cookie parameter. FastMCP rejects a call when a key that the object's schema doesn't list:
+
+- is forbidden by the schema, with `additionalProperties: false`
+- would replace or repeat another parameter of the operation, or a query parameter or cookie you set on the HTTP client
+
+To keep a value such as a tenant ID out of callers' hands, set it with `params`, `cookies` or `headers` on the HTTP client, and leave it out of the spec you pass to FastMCP. A parameter or object property that the spec declares is the caller's to set, and it replaces the client's value.
+
 ### Path Parameters
 
 Path parameters are typically required by REST APIs. FastMCP:
