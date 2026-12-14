@@ -17,8 +17,10 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize cloud-triage-sweep cloud-triage-memory-sync cloud-triage-digest cloud-triage-follow-through cloud-triage-audit cloud-triage-health contributor-vouch cloud-pr-review)
-# Runs that must finish before a deploy. The sweep, memory sync, digest, audit and health check are short and
+DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize cloud-triage-sweep cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-vouch cloud-pr-review)
+# Deployments replaced by scheduled code-node plans; deploy removes them.
+RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit)
+# Runs that must finish before a deploy. The sweep, memory sync and health check are short and
 # always have a scheduled run queued, so they are registered but never waited on.
 DRAIN=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize)
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
@@ -49,6 +51,58 @@ register() {
     --prefect-file prefect.yaml "${args[@]}"
 }
 
+# Check every scheduled code-node plan (code-plans/*.json) before anything is
+# registered, so a missing or invalid plan stops a deploy before it changes anything.
+validate_code_plans() {
+  local work file files=(code-plans/*.json)
+  [[ -f ${files[0]} ]] || { echo 'No code-node plans in code-plans/' >&2; exit 1; }
+  work=$(mktemp -d)
+  for file in "${files[@]}"; do
+    jq '{plan: .plan}' "$file" > "$work/validate.json"
+    api POST /execution-plans/validate --data "@$work/validate.json" | jq -e '.valid == true' >/dev/null || {
+      echo "$file is not a valid plan" >&2; exit 1;
+    }
+  done
+}
+
+# Publish each scheduled code-node plan with its code nodes loading `revision`,
+# activate it, and make its schedules match. Schedules start whichever version is
+# active when they fire, so there is nothing to repin.
+publish_code_plans() {
+  local revision=$1 work file flow version schedule name existing
+  validate_code_plans
+  work=$(mktemp -d)
+  for file in code-plans/*.json; do
+    jq '{name: .flow}' "$file" > "$work/flow.json"
+    flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
+    jq --arg sha "$revision" '{plan: (.plan | tojson | gsub("__FASTMCP_SOURCE_SHA__"; $sha) | fromjson)}' "$file" > "$work/plan.json"
+    version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
+    api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
+    api GET "/flows/$flow/execution-plan/schedules" > "$work/existing.json"
+    while read -r schedule; do
+      name=$(jq -r .name <<<"$schedule")
+      jq '. + {active: true}' <<<"$schedule" > "$work/schedule.json"
+      existing=$(jq -r --arg name "$name" '.schedules[] | select(.name == $name) | .id' "$work/existing.json")
+      if [[ -n $existing ]]; then
+        api PATCH "/flows/$flow/execution-plan/schedules/$existing" --data "@$work/schedule.json" >/dev/null
+      else
+        api POST "/flows/$flow/execution-plan/schedules" --data "@$work/schedule.json" >/dev/null
+      fi
+    done < <(jq -c '.schedules[]' "$file")
+    # A schedule no longer in the file would keep starting runs.
+    jq -r --slurpfile file "$file" '.schedules[] | select(.name | IN($file[0].schedules[].name) | not) | .id' "$work/existing.json" \
+      | while read -r stale; do api DELETE "/flows/$flow/execution-plan/schedules/$stale" >/dev/null; done
+    echo "published $file to $(jq -r .flow "$file") as $version"
+  done
+  for name in "${RETIRED[@]}"; do
+    if api GET "/deployments/name/$name" > "$work/retired.json" 2>/dev/null; then
+      api DELETE "/deployments/$(jq -er .id "$work/retired.json")" >/dev/null
+      echo "removed deployment $name"
+    fi
+  done
+  rm -rf "$work"
+}
+
 # Distinct source_sha values pinned by the two triage automations, as a JSON list.
 live_sources() {
   jq -ec --argjson names "$(json_list "${TRIGGERS[@]}")" '
@@ -65,6 +119,9 @@ case "${1:-}" in
     ;;
   register)
     register
+    ;;
+  code-plans)
+    publish_code_plans "$(git rev-parse HEAD)"
     ;;
   deploy)
     scratch=$(mktemp -d)
@@ -90,6 +147,7 @@ case "${1:-}" in
       echo "Execution plans changed since $current; publish them and update the automations' plan versions by hand" >&2; exit 1;
     }
     validate
+    validate_code_plans
     jq -n --argjson names "$(json_list "${DRAIN[@]}")" \
       '{deployments:{name:{any_:$names}},flow_runs:{state:{type:{any_:["SCHEDULED","PENDING","RUNNING","PAUSED","CANCELLING"]}}},limit:10}' \
       > "$scratch/active.json"
@@ -100,6 +158,7 @@ case "${1:-}" in
       exit 1
     }
     register
+    publish_code_plans "$revision"
     # Flows refuse to run while their deployment version differs from the pinned
     # source_sha, so repin both automations immediately after registration.
     for name in "${TRIGGERS[@]}"; do
@@ -258,7 +317,7 @@ case "${1:-}" in
     echo "automation alert $(upsert automations "$scratch/automation-alert.json")"
     ;;
   *)
-    echo 'Usage: agentic_stack.sh validate | register | deploy | intake CONFIG RUNTIME CONTROLLER DEPLOYMENT OPERATION | run BATCH RUNTIME DEPLOYMENT | results RUN | events RUNTIME CONTROLLER DEPLOYMENT [NOTIFY_BLOCK] | alerts RUNTIME NOTIFY_BLOCK' >&2
+    echo 'Usage: agentic_stack.sh validate | register | code-plans | deploy | intake CONFIG RUNTIME CONTROLLER DEPLOYMENT OPERATION | run BATCH RUNTIME DEPLOYMENT | results RUN | events RUNTIME CONTROLLER DEPLOYMENT [NOTIFY_BLOCK] | alerts RUNTIME NOTIFY_BLOCK' >&2
     exit 2
     ;;
 esac

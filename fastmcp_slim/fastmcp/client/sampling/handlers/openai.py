@@ -456,7 +456,8 @@ class OpenAISamplingHandler:
         tool_choice: ToolChoice,
     ) -> ChatCompletionToolChoiceOptionParam:
         """Convert MCP tool_choice to OpenAI format."""
-        if tool_choice.mode == "auto":
+        # `mode` is optional in the MCP schema; an omitted mode means "auto".
+        if tool_choice.mode in ("auto", None):
             return "auto"
         elif tool_choice.mode == "required":
             return "required"
