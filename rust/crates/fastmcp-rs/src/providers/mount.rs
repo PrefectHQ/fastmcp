@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use super::{Provider, dispatch, mount_loop, namespace, renamed};
+use super::{Provider, mount_loop, namespace, renamed};
 use crate::{
     Context, Error, FastMCP, ProtocolError, ServerHandle,
     auth::{Access, Listing, Touched},
@@ -230,11 +230,8 @@ impl Mounted {
     /// caller see, else its providers', with no middleware at any depth.
     async fn serving(&self, uri: &str, ctx: &Context) -> Result<Option<Listed>, RequestError> {
         let child = self.child.handle();
-        if let Some(listed) = crate::resources::serve::answering(&child, &Access::of(ctx), uri) {
-            return Ok(Some(listed));
-        }
         let child_ctx = ctx.for_server(&child, Incoming::method("resources/read"))?;
-        Ok(dispatch::found_resource(&child, uri, &child_ctx).await)
+        Ok(crate::resources::serve::served(&child_ctx, &Access::of(ctx), uri).await)
     }
 }
 
@@ -250,16 +247,22 @@ impl Provider for Mounted {
     /// The child's own tool, when its own checks let the caller see it,
     /// else its providers', with no middleware at any depth, so the lookup
     /// shows no server a list the client never asked for.  The child's
-    /// `AuthMiddleware` refuses the call itself, with its own text, as
-    /// Python's does.
+    /// `AuthMiddleware` normally refuses the call itself, with its own
+    /// text. A parent transform or header check needs that decision at
+    /// lookup because the call may never reach the child.
     async fn get_tool(&self, name: &str, ctx: &Context) -> Result<Option<Tool>, RequestError> {
         let child = self.child.handle();
-        let access = Access::of(ctx);
-        if let Some(tool) = crate::tools::serve::visible(&child, &access, name) {
-            return Ok(Some(tool));
-        }
         let child_ctx = ctx.for_server(&child, Incoming::method("tools/call"))?;
-        Ok(dispatch::found_tool(&child, name, &child_ctx).await)
+        // A parent transform can replace a handler without ever calling
+        // the child. Its lookup must enforce the child's middleware now.
+        let check_layers = crate::transforms::checks::collecting();
+        #[cfg(feature = "http-server")]
+        let check_layers = check_layers || ctx.get::<super::headers::HeaderLookup>().is_some();
+        if check_layers {
+            let tool = child.served_tool(name, &child_ctx).await?;
+            return Ok(tool.map(|tool| tool.definition().clone()));
+        }
+        Ok(crate::tools::serve::served(&child_ctx, &Access::of(ctx), name).await)
     }
 
     async fn call_tool(
@@ -362,12 +365,8 @@ impl Provider for Mounted {
     /// else its providers', with no middleware at any depth, as for a tool.
     async fn get_prompt(&self, name: &str, ctx: &Context) -> Result<Option<Prompt>, RequestError> {
         let child = self.child.handle();
-        let access = Access::of(ctx);
-        if let Some(prompt) = crate::prompts::serve::visible(&child, &access, name) {
-            return Ok(Some(prompt));
-        }
         let child_ctx = ctx.for_server(&child, Incoming::method("prompts/get"))?;
-        Ok(dispatch::found_prompt(&child, name, &child_ctx).await)
+        Ok(crate::prompts::serve::served(&child_ctx, &Access::of(ctx), name).await)
     }
 
     /// Renders through the child's middleware.  The server asks only after

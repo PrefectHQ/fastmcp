@@ -450,6 +450,17 @@ call, read, or get it does not serve. The server's own components come
 first, then providers in the order added. `on_duplicate(OnDuplicate::Error)`
 refuses a second component with a taken name. Read `docs/composition.md`.
 
+## Transforms
+
+`FastMCP::add_transform(t)` changes what the server serves without changing
+its registrations: `providers::Namespace::new("ns")` prefixes names and
+URIs, `transforms::ToolTransform` renames tools and their arguments,
+`PromptsAsTools` and `ResourcesAsTools` add tools that read prompts and
+resources, and `RegexSearch` and `Bm25Search` list `search_tools` and
+`call_tool` in place of the tools. Auth checks still hide a component under
+every name a transform gives it. `transforms::Transformed::new(provider)`
+gives one provider its own transforms. Read `docs/transforms.md`.
+
 ## Running
 
 `FastMCP::run` serves stdio, or Streamable HTTP when `FASTMCP_TRANSPORT=http`,

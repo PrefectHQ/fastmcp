@@ -150,7 +150,7 @@ impl Context {
 
     /// Runs `operation` through this server's middleware as a nested
     /// request of this one.
-    async fn call<O: Hooked>(&self, operation: O) -> Result<O::Output, RequestError> {
+    pub(crate) async fn call<O: Hooked>(&self, operation: O) -> Result<O::Output, RequestError> {
         let inner = &self.inner;
         if inner.server.stopped() || inner.shutdown.is_cancelled() {
             return Err(RequestError::new("the server has shut down"));

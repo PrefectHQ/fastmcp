@@ -69,7 +69,10 @@ hmac.workspace = true
 url.workspace = true
 base64.workspace = true
 yaml_serde.workspace = true
-regex = { workspace = true }
+# Tool search matches patterns without regard to case across Unicode, as
+# the regex engine Python FastMCP's search uses does.
+regex = { workspace = true, features = ["unicode"] }
+unicode-normalization.workspace = true
 rand.workspace = true
 # Skill folders are read through a directory handle that a link cannot lead
 # out of, even when someone swaps a file for a link during the read.

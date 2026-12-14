@@ -13,7 +13,8 @@ and serves and speaks only MCP 2026-07-28, statelessly;
 [docs/protocol.md](docs/protocol.md) describes what older clients and
 servers see.  The minimum supported Rust version is 1.99.  Its direct
 dependencies are rmcp, tokio, tokio-util, schemars, serde, serde_json,
-thiserror, futures, tracing, sha2, hmac, base64, yaml_serde, regex, and rand,
+thiserror, futures, tracing, sha2, hmac, base64, yaml_serde, regex, unicode-normalization,
+and rand,
 with axum, http, http-body-util, bytes, and tower-service for the
 `http-server` feature, http for the `http-client` feature, reqwest for
 the `client-auth` feature, and governor for the `rate-limit` feature.
@@ -31,6 +32,19 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
 - [Background tasks](docs/tasks.md) on docket-rs. The `fastmcp-rs-tasks`
   extension runs tools marked with `#[tool(task)]` and handles `tasks/get`,
   `tasks/update`, and `tasks/cancel`.
+- Transforms, Python FastMCP's `add_transform`, in `fastmcp::transforms`:
+  `FastMCP::add_transform` and `ServerHandle::add_transform` apply a
+  `Transform` to every component a server serves, and `Transformed` gives
+  one provider transforms of its own.  `providers::Namespace` is a
+  transform, and the module has `ToolTransform`, `PromptsAsTools`,
+  `ResourcesAsTools`, `RegexSearch`, and `Bm25Search`.  Auth checks judge a
+  component as the transforms leave it as well as before, so a component
+  the caller may not use answers as an unknown one under every name.
+  `ServerHandle::served_tool` maps a name through the transforms to the
+  tool it reaches and the name it has below them.  The `Mcp-Param-*` header
+  check, completions, and `AuthMiddleware` look components up through the
+  transforms, and an unknown-tool error or a masked failure names the tool
+  as the client called it.  See [docs/transforms.md](docs/transforms.md).
 - Python FastMCP's built-in middleware, in `fastmcp::middleware`:
   `LoggingMiddleware` and `StructuredLoggingMiddleware`, `TimingMiddleware`
   and `DetailedTimingMiddleware`, `ErrorHandlingMiddleware`,

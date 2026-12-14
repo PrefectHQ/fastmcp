@@ -9,7 +9,9 @@ use fastmcp::{
     auth::require_scopes,
     client::Client,
     protocol::CallToolResponse,
+    providers::Namespace,
     tools::{TaskConfig, Tool},
+    transforms::{ToolTransform, ToolTransformConfig},
 };
 use fastmcp_tasks::TasksExtension;
 use harness::{call, connect, result_text, settle, start};
@@ -155,5 +157,25 @@ async fn a_default_mount_keeps_its_worker_and_records_separate() {
     assert_eq!(
         harness::get(&child_client, &id).await.unwrap_err(),
         (-32602, format!("Task {id} not found"))
+    );
+}
+
+#[tokio::test]
+async fn a_task_follows_a_child_rename_and_a_parent_namespace() {
+    let config = ToolTransformConfig::new().name("summary");
+    let child = FastMCP::new("child")
+        .tool(report(TaskConfig::required()))
+        .add_transform(ToolTransform::new([("report", config)]).unwrap());
+    let server = parent(&child).add_transform(Namespace::new("outer"));
+    let client = connect(&server).await;
+
+    let id = start(&client, "outer_ns_summary", json!({})).await;
+    let task = settle(&client, &id).await;
+
+    assert_eq!(task["status"], "completed");
+    assert_eq!(result_text(&task), "the report");
+    assert_eq!(
+        task["result"]["structuredContent"],
+        json!({"result": "the report"})
     );
 }

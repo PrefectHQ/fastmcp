@@ -44,6 +44,8 @@ pub(crate) struct Components {
     /// client that read it is not later answered with method-not-found.
     pub(crate) completion_declared: bool,
     pub(crate) providers: crate::providers::Providers,
+    /// The transforms of [`FastMCP::add_transform`](crate::FastMCP::add_transform).
+    pub(crate) transforms: crate::transforms::Transforms,
     pub(crate) state: StateMap,
     pub(crate) options: Options,
     pub(crate) extensions: Extensions,

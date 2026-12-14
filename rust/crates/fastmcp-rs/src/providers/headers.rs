@@ -22,8 +22,16 @@ use crate::{
     protocol::{ProtocolVersion, Tool},
 };
 
+/// Header validation cannot expose the schema of a tool the child's
+/// middleware would refuse. A normal call still receives that refusal.
+#[derive(Clone, Copy)]
+pub(super) struct HeaderLookup;
+
 /// The definition of the provider's tool that `body` calls, for a call
 /// whose headers rmcp checks and that the server's own tools do not serve.
+/// On a server with transforms, it is the definition of whatever tool the
+/// called name reaches through them, the server's own included, so that
+/// rmcp checks the headers against the tool as the client called it.
 /// The lookup gets a context with the request's headers and access token,
 /// as the call's own lookup does.
 pub(crate) async fn called_tool(
@@ -48,7 +56,19 @@ pub(crate) async fn called_tool(
         transport: Some(crate::context::TransportKind::StreamableHttp),
     };
     let ctx = Context::detached(server, snapshot, (), CancellationToken::new()).ok()?;
+    ctx.insert(HeaderLookup);
     let ctx = ctx.for_call(Incoming::method("tools/call").on(&name, None));
+    if crate::transforms::server::transformed(server) {
+        // The transforms decide which tool the name reaches and how it
+        // binds headers; one that fails leaves the call unchecked here and
+        // refused when it runs.
+        let found = crate::transforms::server::tool(server, &ctx, &name, Some(&access), true, None);
+        return found
+            .await
+            .ok()
+            .flatten()
+            .map(|tool| tool.definition().clone());
+    }
     let provided = own
         .is_none()
         .then(|| dispatch::found_tool(server, &name, &ctx));

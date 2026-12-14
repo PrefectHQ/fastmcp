@@ -40,6 +40,10 @@ tool belongs to a mounted server. Clients can discover the extension on
 the server. The `tools/list` response omits `execution.taskSupport`, so
 tell clients which tools require it.
 
+[Renaming a tool](transforms.md) keeps its task mode and poll interval.
+Submit the name and arguments that `tools/list` advertises. The worker
+applies the same transforms as a direct call.
+
 ## Follow a task
 
 The call returns a task ID. Poll `tasks/get` with that ID. The default

@@ -7,6 +7,11 @@
 //! passes the component's own [auth checks](crate::auth), as Python's
 //! `get_tool` does with the current token.  Outside any request, such as
 //! in a task a handler spawned, it finds every component.
+//!
+//! These lookups read the registry by the names and URIs components are
+//! registered under, below the server's [transforms](crate::transforms).
+//! [`ServerHandle::served_tool`] finds a tool by the name a client calls
+//! it, through the transforms.
 
 use super::ServerHandle;
 use crate::{auth::current_caller, prompts, protocol, resources, tools};

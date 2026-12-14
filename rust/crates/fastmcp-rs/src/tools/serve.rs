@@ -21,6 +21,7 @@ use crate::{
         dispatch::Operation,
         pagination::{page, paged},
     },
+    transforms::server as transforms,
 };
 
 /// A `tools/list` request.
@@ -49,14 +50,24 @@ impl Operation for ListTools {
     }
 
     async fn answer(self, ctx: Context) -> Result<ListToolsResult, RequestError> {
-        // Checks run user code, so they run on a copy, outside the lock.
-        let registry = ctx.server().read().tools.clone();
-        let access = Access::of(&ctx);
-        let visible = registry.iter().filter(|tool| tool.visible_to(&access));
-        let tools = visible.map(|tool| tool.definition().clone()).collect();
-        let tools = crate::providers::list_tools(&ctx, tools).await;
+        let tools = if transforms::transformed(ctx.server()) {
+            transforms::list_tools(&ctx).await?
+        } else {
+            listed(&ctx).await
+        };
         Ok(ListToolsResult::with_all_items(tools))
     }
+}
+
+/// The tools the caller of `ctx` may see, as the server lists them without
+/// its transforms: its own, then its providers'.
+pub(crate) async fn listed(ctx: &Context) -> Vec<protocol::Tool> {
+    // Checks run user code, so they run on a copy, outside the lock.
+    let registry = ctx.server().read().tools.clone();
+    let access = Access::of(ctx);
+    let visible = registry.iter().filter(|tool| tool.visible_to(&access));
+    let tools = visible.map(|tool| tool.definition().clone()).collect();
+    crate::providers::list_tools(ctx, tools).await
 }
 
 /// A `tools/call` request.
@@ -75,9 +86,17 @@ impl Operation for CallTool {
     /// replaced while the interceptors run, so
     /// [`ServerHandle::call_tool`] checks the one it runs again.
     async fn answer(self, ctx: Context) -> Result<CallToolResponse, RequestError> {
-        let selected = injected(&ctx, &self.0.name)
-            .or_else(|| ctx.server().read().tools.get(&self.0.name).cloned());
-        let hidden = selected.is_some_and(|tool| !tool.visible_to(&Access::of(&ctx)));
+        let access = Access::of(&ctx);
+        let hidden = if let Some(tool) = injected(&ctx, &self.0.name) {
+            !tool.visible_to(&access)
+        } else if transforms::transformed(ctx.server()) {
+            let found =
+                transforms::tool(ctx.server(), &ctx, &self.0.name, Some(&access), false, None);
+            found.await?.is_none()
+        } else {
+            let registered = ctx.server().read().tools.get(&self.0.name).cloned();
+            registered.is_some_and(|tool| !tool.visible_to(&access))
+        };
         if hidden {
             return Err(super::registry::unknown(&self.0.name).into());
         }
@@ -96,9 +115,10 @@ fn injected(ctx: &Context, name: &str) -> Option<Tool> {
 
 impl ServerHandle {
     /// Runs a tool the way a `tools/call` ends: looks `params.name` up in
-    /// the live registry and runs the tool's handler with `params`'s
-    /// arguments, ending the round with an input-required result when the
-    /// handler asks for input.  No middleware or interceptor of this
+    /// the live registry, through the server's
+    /// [transforms](crate::transforms) when it has any, and runs the tool's
+    /// handler with `params`'s arguments, ending the round with an
+    /// input-required result when the handler asks for input.  No middleware or interceptor of this
     /// server runs.  A tool this server serves through a mounted server
     /// runs that server's middleware and interceptors, as every request
     /// for a mounted component does.
@@ -120,12 +140,14 @@ impl ServerHandle {
     /// invalid-params error (-32602) for a tool the server does not have;
     /// and the call's own protocol errors, such as a `requestState` that
     /// does not open.
-    pub async fn call_tool(
+    pub fn call_tool(
         &self,
         params: CallToolRequestParams,
         ctx: Context,
-    ) -> Result<CallToolResponse, RequestError> {
-        self.run_tool(params, ctx, |_| {}).await
+    ) -> impl Future<Output = Result<CallToolResponse, RequestError>> + Send + '_ {
+        // A prompt can call its own synthetic tool. Box the dispatch
+        // future before polling it so the nesting check can stop the cycle.
+        Box::pin(self.run_tool(params, ctx, None))
     }
 
     /// The terminal call. Only the request's interceptor chain supplies a
@@ -134,36 +156,33 @@ impl ServerHandle {
         &self,
         params: CallToolRequestParams,
         ctx: Context,
-        resolved: fn(&str),
+        resolved: Option<fn(&str)>,
     ) -> Result<CallToolResponse, RequestError> {
-        let injected = injected(&ctx, &params.name);
-        let from_registry = injected.is_none();
-        let tool = injected.or_else(|| self.read().tools.get(&params.name).cloned());
-        let caller = crate::auth::current_caller();
-        let runnable = |tool: &Tool| caller.as_ref().is_none_or(|a| tool.runnable_by(self, a));
-        let Some(tool) = tool else {
-            return crate::providers::call_tool(self, params, ctx).await;
+        if injected(&ctx, &params.name).is_some() || !transforms::transformed(self) {
+            return call_below(self, params, ctx, None, resolved).await;
+        }
+        let access = crate::auth::current_caller();
+        let served =
+            transforms::tool(self, &ctx, &params.name, access.as_ref(), true, resolved).await?;
+        let Some(tool) = served else {
+            return Err(super::registry::unknown(&params.name).into());
         };
-        // The task can spend time queued or waiting for input. Check the
-        // same copy that runs, even if a mount or middleware changed it.
-        if ctx.task_leg && !tool.task_config().supports_tasks() {
+        // A transform may replace the whole handler without forwarding.
+        // Check its source before entering user code and again at dispatch.
+        if ctx.task_leg
+            && !tool
+                .task_config(self, &ctx)
+                .await
+                .is_some_and(|task| task.supports_tasks())
+        {
             return Err(super::registry::unknown(&params.name).into());
         }
-        if !runnable(&tool) {
-            if ctx.task_leg {
-                return Err(super::registry::unknown(&params.name).into());
-            }
-            return crate::providers::call_tool(self, params, ctx).await;
-        }
-        if from_registry {
-            resolved(tool.name());
-        }
-        let arguments = params.arguments.unwrap_or_default();
-        let request = Incoming::method(Cow::Borrowed("tools/call"))
-            .on(&params.name, Some(&arguments))
-            .answering(params.input_responses, params.request_state);
-        let ctx = ctx.for_call(request);
-        drive(&ctx, |ctx| tool.call(&ctx, arguments.clone())).await
+        // The tool runs under the name the client called, so a panic or a
+        // masked error names the tool the client knows.
+        let mut called =
+            ctx.for_call(Incoming::method(Cow::Borrowed("tools/call")).on(&params.name, None));
+        called.task_leg = ctx.task_leg;
+        tool.call(params, called).await
     }
 }
 
@@ -203,8 +222,27 @@ impl ServerHandle {
     /// The tasks extension reads it before it makes a task, so that a
     /// hidden tool answers a task call as an unknown one does.
     pub async fn find_tool(&self, name: &str, ctx: &Context) -> Option<FoundTool> {
+        if let Some(tool) = injected(ctx, name) {
+            return tool.runnable_by(self, &Access::of(ctx)).then(|| FoundTool {
+                definition: tool.definition().clone(),
+                task: tool.task_config(),
+            });
+        }
+        if !transforms::transformed(self) {
+            return self.find_below(name, ctx).await;
+        }
+        let served = self.served_tool(name, ctx).await.ok()??;
+        Some(FoundTool {
+            definition: served.definition().clone(),
+            task: served.task_config(self, ctx).await?,
+        })
+    }
+
+    /// Resolves the tool before server transforms, including the task
+    /// configuration of the first provider that serves the name.
+    pub(crate) async fn find_below(&self, name: &str, ctx: &Context) -> Option<FoundTool> {
         let access = Access::of(ctx);
-        let own = injected(ctx, name).or_else(|| self.read().tools.get(name).cloned());
+        let own = self.read().tools.get(name).cloned();
         if let Some(tool) = own {
             return tool.runnable_by(self, &access).then(|| FoundTool {
                 definition: tool.definition().clone(),
@@ -243,6 +281,69 @@ impl ServerHandle {
     }
 }
 
+/// Calls the tool `params` names as a server with no transforms does: its
+/// own tool when the caller may run it, else its first provider's.
+///
+/// The tool's context names it `called`, the name the client called it
+/// by, when a transform renamed it.
+pub(crate) async fn call_below(
+    server: &ServerHandle,
+    params: CallToolRequestParams,
+    ctx: Context,
+    called: Option<String>,
+    resolved: Option<fn(&str)>,
+) -> Result<CallToolResponse, RequestError> {
+    let injected = injected(&ctx, &params.name);
+    let from_registry = injected.is_none();
+    let tool = injected.or_else(|| server.read().tools.get(&params.name).cloned());
+    let access = crate::auth::current_caller();
+    let runnable = |tool: &Tool| access.as_ref().is_none_or(|a| tool.runnable_by(server, a));
+    let Some(tool) = tool else {
+        return crate::providers::call_tool(server, params, ctx).await;
+    };
+    // The task can spend time queued or waiting for input. Check the
+    // same copy that runs, even if a mount or middleware changed it.
+    if ctx.task_leg && !tool.task_config().supports_tasks() {
+        return Err(super::registry::unknown(&params.name).into());
+    }
+    if !runnable(&tool) {
+        if ctx.task_leg {
+            return Err(super::registry::unknown(&params.name).into());
+        }
+        return crate::providers::call_tool(server, params, ctx).await;
+    }
+    if from_registry && let Some(resolved) = resolved {
+        resolved(tool.name());
+    }
+    run_as(tool, params, ctx, called).await
+}
+
+/// Runs `tool`'s handler with `params`'s arguments, ending the round with
+/// an input-required result when the handler asks for input.
+pub(crate) async fn run(
+    tool: Tool,
+    params: CallToolRequestParams,
+    ctx: Context,
+) -> Result<CallToolResponse, RequestError> {
+    run_as(tool, params, ctx, None).await
+}
+
+/// [`run`], with the tool's context naming it `called` when it is given.
+async fn run_as(
+    tool: Tool,
+    params: CallToolRequestParams,
+    ctx: Context,
+    called: Option<String>,
+) -> Result<CallToolResponse, RequestError> {
+    let arguments = params.arguments.unwrap_or_default();
+    let name = called.as_deref().unwrap_or(&params.name);
+    let request = Incoming::method(Cow::Borrowed("tools/call"))
+        .on(name, Some(&arguments))
+        .answering(params.input_responses, params.request_state);
+    let ctx = ctx.for_call(request);
+    drive(&ctx, |ctx| tool.call(&ctx, arguments.clone())).await
+}
+
 /// The definition of the tool named `name`, when the caller of `access`
 /// may run it: its own checks and every `AuthMiddleware`'s allow it.
 pub(crate) fn runnable(
@@ -258,6 +359,11 @@ pub(crate) fn runnable(
 /// [`visible`], else the definition of the tool named `name` that the
 /// first of the server's providers whose lookup finds one serves.
 pub(crate) async fn served(ctx: &Context, access: &Access, name: &str) -> Option<protocol::Tool> {
+    if transforms::transformed(ctx.server()) {
+        // A transform that fails decides nothing, so the tool is not found.
+        let found = transforms::tool(ctx.server(), ctx, name, Some(access), false, None).await;
+        return found.ok().flatten().map(|tool| tool.definition().clone());
+    }
     match visible(ctx.server(), access, name) {
         Some(tool) => Some(tool),
         None => crate::providers::found_tool(ctx.server(), name, ctx).await,

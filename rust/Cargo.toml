@@ -48,6 +48,7 @@ sha2 = "0.11.3"
 base64 = "0.23.1"
 yaml_serde = "0.10.7"
 regex = { version = "1.13.2", default-features = false, features = ["std"] }
+unicode-normalization = "0.1.26"
 rand = "0.10.5"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 http = "1.6.0"
