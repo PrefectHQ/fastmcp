@@ -408,6 +408,68 @@ def test_parse_single_stdio_config():
     assert transport.args == ["hello"]
 
 
+def test_stdio_config_coerces_scalar_env_values_to_strings():
+    """Node-based clients stringify env values, so JSON scalars must load too."""
+    config = {
+        "mcpServers": {
+            "test_server": {
+                "command": "echo",
+                "env": {
+                    "PORT": 8080,
+                    "RATIO": 0.5,
+                    "DEBUG": True,
+                    "VERBOSE": False,
+                    "NAME": "value",
+                },
+            }
+        }
+    }
+    mcp_config = MCPConfig.from_dict(config)
+    server = mcp_config.mcpServers["test_server"]
+    assert isinstance(server, StdioMCPServer)
+    expected = {
+        "PORT": "8080",
+        "RATIO": "0.5",
+        "DEBUG": "true",
+        "VERBOSE": "false",
+        "NAME": "value",
+    }
+    assert server.env == expected
+    transport = server.to_transport()
+    assert isinstance(transport, StdioTransport)
+    assert transport.env == expected
+
+
+@pytest.mark.parametrize("value", [None, ["a"], {"nested": "value"}])
+def test_stdio_config_rejects_non_scalar_env_values(value: Any):
+    with pytest.raises(ValueError, match="env"):
+        StdioMCPServer(command="echo", env={"KEY": value})
+
+
+async def test_stdio_config_scalar_env_values_reach_subprocess():
+    script = (
+        "import os\n"
+        "from fastmcp import FastMCP\n"
+        "mcp = FastMCP('env')\n"
+        "@mcp.tool\n"
+        "def read_env() -> str:\n"
+        "    return os.environ['PORT'] + ' ' + os.environ['DEBUG']\n"
+        "mcp.run()\n"
+    )
+    config = {
+        "mcpServers": {
+            "env_server": {
+                "command": sys.executable,
+                "args": ["-c", script],
+                "env": {"PORT": 8080, "DEBUG": True},
+            }
+        }
+    }
+    async with Client(config) as client:
+        result = await client.call_tool("read_env")
+    assert result.data == "8080 true"
+
+
 def test_stdio_config_keep_alive_passthrough():
     """Test that keep_alive parameter is passed through from StdioMCPServer to StdioTransport."""
     # Test with keep_alive=False
