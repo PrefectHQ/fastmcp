@@ -410,7 +410,8 @@ class AnthropicSamplingHandler:
         Returns None for "none" mode, signaling that tools should be omitted
         from the request entirely (Anthropic doesn't have an explicit "none" option).
         """
-        if tool_choice.mode == "auto":
+        # `mode` is optional in the MCP schema; an omitted mode means "auto".
+        if tool_choice.mode in ("auto", None):
             return ToolChoiceAutoParam(type="auto")
         elif tool_choice.mode == "required":
             return ToolChoiceAnyParam(type="any")

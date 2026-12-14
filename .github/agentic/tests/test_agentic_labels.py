@@ -179,3 +179,19 @@ def test_admission_labels_mark_first_time_issues_before_any_outcome() -> None:
         cleared=lambda number: number == 5,
     )
     assert writes == [{"issue_number": 1, "label": TRIAGE_LABEL}]
+
+
+def test_assessor_must_say_who_offered_a_fix_but_old_assessments_validate() -> None:
+    from flows.agentic_stack_plans import Assessment
+
+    assert "fix_offered_by" in Assessment.model_json_schema()["required"]
+    old = Assessment.model_validate(
+        {
+            "decision": "maintainer",
+            "reason": "Retained before offers were recorded",
+            "contract": "",
+            "prior_art": [],
+            "question": "Accept the reporter's fix?",
+        }
+    )
+    assert old.fix_offered_by == ""
