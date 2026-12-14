@@ -21,6 +21,9 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- A session continues to count toward `WithMaxCallerSessions` when a
+  change extends its lifetime or its initial write takes time.
+
 - An update can no longer recreate an ended or expired session. Custom
   stores must implement the new atomic `store.Store.PutIfPresent` method.
   File stores require a local filesystem with file locking and atomic rename.
