@@ -1,7 +1,9 @@
 //! Use [`RemoteProvider`] when the issuer registers MCP clients directly.
-//! Use [`OidcProvider`] to proxy a registered application.
+//! Proxy a registered application with [`OidcProvider`] for discovery or
+//! [`OAuthProfile`] for providers that verify tokens through their APIs.
 
 mod descope;
+mod oauth;
 mod oidc;
 mod vendors;
 mod verifier;
@@ -15,6 +17,7 @@ use fastmcp_auth::{Algorithm, RemoteAuthProvider};
 use tokio::sync::watch;
 
 use descope::Discovery;
+pub use oauth::OAuthProfile;
 pub use oidc::{AwsCognitoTokenVerifier, OidcProvider};
 pub use vendors::IntrospectionOverrides;
 use verifier::{Check, Verifier};

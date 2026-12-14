@@ -41,6 +41,9 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   [OIDC proxies](docs/remote-providers.md#oidc-proxies) support registered
   Auth0, AWS Cognito and OCI applications. `OAuthProxyBuilder::map_verifier`
   lets a provider add claim checks after discovery.
+  [OAuth profiles](docs/remote-providers.md#oauth-proxies) configure GitHub,
+  Google, Discord, Hugging Face, Clerk and WorkOS. GitHub and Google can
+  cache successful checks with `fastmcp_auth::TokenCache`.
 
 - [Versioned components](docs/versions.md) let a server register multiple
   versions of a tool, prompt, resource or template. Clients can request one

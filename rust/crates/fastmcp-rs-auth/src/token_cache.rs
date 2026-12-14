@@ -31,7 +31,7 @@ type Key = [u8; 32];
 /// then the oldest.  A failure is never cached, so a passing outage does
 /// not keep refusing a good token.
 #[derive(Debug)]
-pub(crate) struct TokenCache {
+pub struct TokenCache {
     ttl: Duration,
     max_size: usize,
     state: Mutex<State>,
@@ -46,12 +46,17 @@ struct State {
 
 impl TokenCache {
     /// A cache that holds entries for `ttl`, at most `max_size` of them.
-    /// A `ttl` over [`MAX_TTL`] is cut to it, so that adding it to the
-    /// present cannot overflow.
-    pub(crate) fn new(ttl: Duration, max_size: usize) -> Self {
+    /// A zero size selects the default of 10,000 entries. The TTL is
+    /// capped at one year. Use one cache per verifier so that a cached
+    /// decision cannot cross between providers or scope policies.
+    pub fn new(ttl: Duration, max_size: usize) -> Self {
         Self {
             ttl: ttl.min(MAX_TTL),
-            max_size,
+            max_size: if max_size == 0 {
+                DEFAULT_MAX_SIZE
+            } else {
+                max_size
+            },
             state: Mutex::new(State {
                 entries: HashMap::new(),
                 order: VecDeque::new(),
@@ -69,7 +74,7 @@ impl TokenCache {
     }
 
     /// The cached verification of `token`.
-    pub(crate) fn get(&self, token: &str) -> Option<AccessToken> {
+    pub fn get(&self, token: &str) -> Option<AccessToken> {
         let key = key(token);
         let mut state = self.lock();
         let (cached, expires) = state.entries.get(&key)?;
@@ -78,6 +83,11 @@ impl TokenCache {
         }
         state.remove(&key);
         None
+    }
+
+    /// Remember a successful verification until the TTL or token expiry.
+    pub fn remember(&self, verified: &AccessToken) {
+        self.set(&verified.token, verified, crate::jwt::now());
     }
 
     /// Caches a successful verification of `token`, which `expires_at`, in
@@ -122,15 +132,8 @@ impl TokenCache {
 
 impl State {
     fn sweep(&mut self, now: Instant) {
-        let expired: Vec<Key> = self
-            .entries
-            .iter()
-            .filter(|(_, (_, expires))| *expires <= now)
-            .map(|(key, _)| *key)
-            .collect();
-        for key in expired {
-            self.remove(&key);
-        }
+        self.entries.retain(|_, (_, expires)| *expires > now);
+        self.order.retain(|key| self.entries.contains_key(key));
     }
 
     /// Removes an entry that is in the cache.
@@ -206,5 +209,22 @@ mod tests {
         cache.set("b", &token("b", None), NOW + 61.0);
         cache.set("b", &token("b", None), NOW + 61.0);
         assert_eq!(cache.lock().order.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sweep_keeps_the_order_of_live_entries() {
+        let cache = TokenCache::new(Duration::from_secs(60), 4);
+        cache.set("short", &token("short", Some(1_000_001)), NOW);
+        cache.set("old", &token("old", None), NOW);
+        cache.set("brief", &token("brief", Some(1_000_002)), NOW);
+        cache.set("new", &token("new", None), NOW);
+        tokio::time::advance(Duration::from_secs(3)).await;
+        cache.set("a", &token("a", None), NOW + 3.0);
+        cache.set("b", &token("b", None), NOW + 3.0);
+        assert!(cache.get("old").is_some());
+        cache.set("c", &token("c", None), NOW + 3.0);
+        let live =
+            ["short", "brief", "old", "new", "a", "b", "c"].map(|name| cache.get(name).is_some());
+        assert_eq!(live, [false, false, false, true, true, true, true]);
     }
 }

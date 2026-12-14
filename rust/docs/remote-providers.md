@@ -3,7 +3,8 @@ title: Remote identity providers
 description: Use a vendor's token verifier and protected resource metadata with a FastMCP server.
 ---
 
-For a registered application with fixed credentials, see [OIDC proxies](#oidc-proxies).
+For a registered application with fixed credentials, see [OIDC proxies](#oidc-proxies)
+or [OAuth proxies](#oauth-proxies).
 
 Use `fastmcp-rs-auth-providers` when a remote authorization server issues
 tokens directly to MCP clients. The library name is `fastmcp_auth_providers`.
@@ -102,3 +103,56 @@ set `discovery(DiscoveryOptions::new().skip_issuer_check(true))` only
 after confirming both addresses. The proxy omits scope from the upstream
 code exchange. An OCI IAM access token needs a separate exchange before
 a tool can use it for the OCI control plane.
+
+## OAuth proxies
+
+Use `OAuthProfile` when the application verifies upstream access tokens
+through a provider API. Register your server's `/auth/callback` with the
+provider. Pass the client ID, optional client secret and your server's
+public URL to `proxy`. The returned [OAuth proxy builder](oauth-proxy.md)
+configures storage, redirect URIs and consent.
+
+```rust,no_run
+use fastmcp::{FastMCP, store::MemoryStore};
+use fastmcp_auth_providers::OAuthProfile;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let secret = std::env::var("GOOGLE_CLIENT_SECRET")?;
+    let proxy = OAuthProfile::google()
+        .required_scopes(["openid", "email"])
+        .proxy("notes-client", Some(&secret), "https://mcp.example.com")?
+        .store(MemoryStore::new())
+        .build()?;
+    FastMCP::new("Notes").auth(proxy).run().await?;
+    Ok(())
+}
+```
+
+| Constructor | Default proxy scopes | Token checks |
+| --- | --- | --- |
+| `github()` | `user` | Fetches the user and reads the scope header on the repositories endpoint. A successful response with no scope header grants `user`. |
+| `google()` | `openid` | Checks the subject and app audience with the token info endpoint. Expands `email` and `profile` to Google's full scope URLs. Requests offline access and consent by default. |
+| `discord()` | `identify` | Checks the application's ID, granted scopes and expiry. |
+| `hugging_face()` | `openid profile` | Reads user info and supplements missing scopes with the account API. The proxy checks required scopes against the grant. |
+| `clerk(domain)?` | `openid email profile` | Introspects the token, checks its application, activity and scopes, and reads user info. Pass the client secret to `proxy` for confidential clients so both requests to the token and introspection endpoints use it. |
+| `workos(authkit_domain)?` | None | Reads user info and checks required scopes against the grant. |
+
+Set `required_scopes` to replace the defaults. Set `valid_scopes` to
+advertise additional scopes. Override Google authorization parameters
+with `extra_authorize_param` on the proxy builder. Each API request has
+a ten-second timeout by default, accepts at most 1 MiB and follows no
+redirects. Only supply trusted URLs to `endpoints` and
+`verification_endpoints`.
+
+For GitHub and Google, `cache(ttl, capacity)` enables a per-verifier
+cache of successful checks. Capacity zero selects 10,000 entries.
+Caching is off by default. A cached result may remain valid until its
+TTL or the reported token expiry, whichever comes first.
+
+Call `token_verifier(client_id, secret)` for a standalone verifier. Only
+explicitly configured scopes apply. GitHub, Hugging Face and WorkOS user
+endpoints cannot establish which application received the token. Use
+the proxy for application binding. For Google, supply the expected app
+ID or set `audiences`. An empty list permits any nonempty audience.
+A custom verifier supplied through `verifier` owns the upstream checks.

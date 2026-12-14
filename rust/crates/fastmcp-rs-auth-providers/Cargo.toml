@@ -14,6 +14,8 @@ categories.workspace = true
 name = "fastmcp_auth_providers"
 
 [dependencies]
+time.workspace = true
+url.workspace = true
 fastmcp-rs = { workspace = true, features = ["http-server"] }
 reqwest.workspace = true
 serde_json.workspace = true
