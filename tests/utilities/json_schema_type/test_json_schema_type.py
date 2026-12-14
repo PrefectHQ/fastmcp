@@ -15,7 +15,7 @@ from fastmcp.utilities.json_schema_type import (
 
 
 def get_dataclass_field(type: type, field_name: str) -> Field:
-    return type.__dataclass_fields__[field_name]  # ty: ignore[unresolved-attribute]
+    return type.__dataclass_fields__[field_name]  # ty: ignore[missing-attribute]
 
 
 class TestSimpleTypes:
@@ -237,6 +237,36 @@ class TestBooleanSchemas:
         result = validator.validate_python({})
         assert result.name is None  # type: ignore[attr-defined]
         assert result.count == 0  # type: ignore[attr-defined]
+
+    @pytest.mark.parametrize("default", [None, True, 0, "x", ["a"]])
+    @pytest.mark.parametrize("value", [{}, {"key": None}])
+    def test_non_object_default_on_object_property(self, default, value):
+        """A non-object default on an object property does not break validation.
+
+        `default` is an annotation, so a provided object validates whatever
+        the default holds; there is nothing to merge into it.
+        """
+        schema = {
+            "type": "object",
+            "properties": {"meta": {"type": "object", "default": default}},
+        }
+        validator = TypeAdapter(json_schema_to_type(schema))
+        result = validator.validate_python({"meta": value})
+        assert result.meta == value  # type: ignore[attr-defined]
+
+    def test_object_default_still_merges_into_provided_object(self):
+        """The fix above leaves fastmcp's existing object-default merge unchanged."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "meta": {"type": "object", "default": {"region": "us", "tier": 1}}
+            },
+        }
+        validator = TypeAdapter(json_schema_to_type(schema))
+        result = validator.validate_python({"meta": {}})
+        assert result.meta == {"region": "us", "tier": 1}  # type: ignore[attr-defined]
+        result = validator.validate_python({"meta": {"tier": 2}})
+        assert result.meta == {"region": "us", "tier": 2}  # type: ignore[attr-defined]
 
 
 class TestConstrainedTypes:
@@ -791,7 +821,7 @@ class TestAllOfOneOf:
         assert issubclass(T, BaseModel)
         ta = TypeAdapter(T)
         result = ta.validate_python({"name": "Alice", "extra_key": 42})
-        assert result.name == "Alice"  # ty: ignore[unresolved-attribute]
+        assert result.name == "Alice"  # ty: ignore[missing-attribute]
 
     def test_property_declared_twice_must_satisfy_both(self):
         """A property declared by the parent and an allOf child must satisfy both."""
@@ -921,7 +951,7 @@ class TestAllOfOneOf:
         assert issubclass(T, BaseModel)
         ta = TypeAdapter(T)
         result = ta.validate_python({"name": "Alice", "extra": "kept"})
-        assert result.name == "Alice"  # ty: ignore[unresolved-attribute]
+        assert result.name == "Alice"  # ty: ignore[missing-attribute]
 
     def test_typed_object_allof_enforces_members(self):
         """{"type": "object", "allOf": [...]} at the root merges its members."""

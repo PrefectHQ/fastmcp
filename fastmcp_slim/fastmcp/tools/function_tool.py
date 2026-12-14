@@ -37,12 +37,14 @@ from fastmcp.tools.base import (
     Tool,
     ToolResult,
 )
-from fastmcp.tools.function_parsing import ParsedFunction, _is_object_schema
+from fastmcp.tools.function_parsing import ParsedFunction
 from fastmcp.utilities.async_utils import (
     call_sync_fn_in_threadpool,
     is_coroutine_function,
 )
 from fastmcp.utilities.authorization import AuthCheck
+from fastmcp.utilities.components import apply_enabled_visibility
+from fastmcp.utilities.json_schema import is_object_schema
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.tasks import TaskConfig
 from fastmcp.utilities.types import (
@@ -393,7 +395,7 @@ class FunctionTool(Tool):
             final_output_schema = metadata.output_schema
 
         if final_output_schema is not None and isinstance(final_output_schema, dict):
-            if not _is_object_schema(final_output_schema):
+            if not is_object_schema(final_output_schema):
                 raise ValueError(
                     f"Output schemas must represent object types due to MCP spec limitations. "
                     f"Received: {final_output_schema!r}"
@@ -413,7 +415,7 @@ class FunctionTool(Tool):
             output_schema=final_output_schema,
             annotations=metadata.annotations,
             tags=metadata.tags or set(),
-            meta=metadata.meta,
+            meta=apply_enabled_visibility(metadata.meta, metadata.enabled),
             task_config=task_config,
             timeout=metadata.timeout,
             auth=metadata.auth,

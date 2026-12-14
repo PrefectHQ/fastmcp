@@ -1,0 +1,141 @@
+---
+title: "IResourcesClient"
+---
+
+Defined in: [client/interfaces.ts:36](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L36)
+
+## Extended by
+
+- [`IClient`](/api/client/interfaces/IClient)
+
+## Methods
+
+### listResources()
+
+```ts
+listResources(options?): Promise<{
+}[]>;
+```
+
+Defined in: [client/interfaces.ts:37](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L37)
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\}[]&gt;
+
+***
+
+### listResourceTemplates()
+
+```ts
+listResourceTemplates(options?): Promise<{
+}[]>;
+```
+
+Defined in: [client/interfaces.ts:38](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L38)
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\}[]&gt;
+
+***
+
+### readResource()
+
+```ts
+readResource(uri, options?): Promise<(
+  | {
+}
+  | {
+})[]>;
+```
+
+Defined in: [client/interfaces.ts:39](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L39)
+
+#### Parameters
+
+##### uri
+
+`string`
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;(
+  \| \{
+\}
+  \| \{
+\})[]&gt;
+
+***
+
+### subscribeResource()
+
+```ts
+subscribeResource(
+   uri, 
+   handler, 
+   options?
+): Promise<void>;
+```
+
+Defined in: [client/interfaces.ts:40](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L40)
+
+#### Parameters
+
+##### uri
+
+`string`
+
+##### handler
+
+[`ResourceUpdateHandler`](/api/client/type-aliases/ResourceUpdateHandler)
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+***
+
+### unsubscribeResource()
+
+```ts
+unsubscribeResource(uri, options?): Promise<void>;
+```
+
+Defined in: [client/interfaces.ts:41](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L41)
+
+#### Parameters
+
+##### uri
+
+`string`
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;`void`&gt;

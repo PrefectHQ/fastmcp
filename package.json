@@ -1,0 +1,8 @@
+{
+  "name": "fastmcp-workspace",
+  "private": true,
+  "description": "npm workspace root for the TypeScript packages in this repository. The Python packages are managed by uv in pyproject.toml.",
+  "workspaces": [
+    "ts"
+  ]
+}

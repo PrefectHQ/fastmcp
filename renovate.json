@@ -3,8 +3,32 @@
   "extends": [
     "github>PrefectHQ/renovate-config",
     "github>PrefectHQ/renovate-config:python",
+    "github>PrefectHQ/renovate-config:node",
     "helpers:pinGitHubActionDigests"
   ],
   "prConcurrentLimit": 5,
-  "prHourlyLimit": 5
+  "prHourlyLimit": 5,
+  "packageRules": [
+    {
+      "description": "The MCP SDK packages for TypeScript release together under one version. Update them in one PR so they never mix versions.",
+      "matchPackageNames": [
+        "@modelcontextprotocol/client",
+        "@modelcontextprotocol/core",
+        "@modelcontextprotocol/node",
+        "@modelcontextprotocol/server",
+        "@modelcontextprotocol/server-legacy"
+      ],
+      "groupName": "mcp sdk"
+    },
+    {
+      "description": "The TypeScript CI test matrix runs Node 22.22, the engines floor in ts/package.json, and on later lines. Change them by hand together with engines.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepNames": [
+        "node"
+      ],
+      "enabled": false
+    }
+  ]
 }

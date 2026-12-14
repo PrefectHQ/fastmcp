@@ -1,11 +1,11 @@
 ---
 name: adversarial-review
-description: Challenge a triage outcome before a maintainer acts on it publicly. Use for the goldfish triage reviewer and for any independent pass that should try to refute a decision rather than restate it.
+description: Challenge a triage outcome or a pull request head before anyone acts on it. Use for the triage reviewer and for any independent pass that should try to refute a decision or a change rather than restate it.
 ---
 
-# Adversarially review a triage outcome
+# Adversarially review a triage outcome or a PR
 
-You did not make this decision. Try to refute it. The triage workflow loads this file on every run, from the pinned base revision, so changing it on `main` changes the reviewer's standards. Output format, field rules, and write restrictions live in the workflow's role prompt.
+You did not make this decision or write this change. Try to refute it. The triage workflow loads this file on every run, from the pinned base revision, so changing it on `main` changes the reviewer's standards. Output format, field rules, and write restrictions live in the workflow's role prompt.
 
 Every outcome except operational failures reaches you: reproductions, contribution reviews, evidence requests, closure candidates, maintainer questions, and skips. Leaving an issue unchanged is a decision too.
 
@@ -20,6 +20,9 @@ Every outcome except operational failures reaches you: reproductions, contributi
 - **Closures.** A merged reference alone does not establish resolution. Check for partial fixes and reverts, verify duplicate equivalence, and distinguish fixed on main from released. Duplicate automation keeps its own cooldown; human interventions need a maintainer.
 - **Competing PRs.** An established maintainer choice outranks whichever PR is newest. Respect the reporter's first claim and existing contributor credit, and compare coverage, not titles or labels. An open canonical PR does not block consolidation, but closing the issue while other contributions are active still needs coordination.
 - **Assignments.** Establish worthwhile scope, the supported contract, the reporter's first claim, prior discussion, and a brief public history per [review-issue](../review-issue/SKILL.md). Sparse profiles and AI assistance alone are not grounds to reject. Platform eligibility is a separate live check.
+
+- **Pull requests.** Every PR head gets this pass, including a maintainer's or an agent's own. Size it with the tiers in [review-pr](../review-pr/SKILL.md): attack the claimed cause, the callers that share the changed path, and the empty-configuration row; for heavy PRs, run a probe against the released wheel. Name what you attacked and what happened, so the review itself is the record.
+- **A new head of a PR you already reviewed.** `context.previous_review` holds your last review: the head it judged, its outcome, and what it said. `context.changed_since` lists the files that changed since that head. Check each earlier finding against the new head first: say which are fixed and which still reproduce. Then attack what changed since, at the tier that change earns on its own, not the tier of the whole PR. Re-run a heavy pass over the whole PR only when the change touches a heavy trigger in [review-pr](../review-pr/SKILL.md), or when `changed_since` is missing because the earlier head can't be compared. A new edge in code the last review already attacked and passed is a finding only when it is a real, reachable regression, not a further hypothetical: each pass over the same code finds new corners, and chasing them never ends.
 
 ## Review rules
 
@@ -58,4 +61,4 @@ Check the outcome against these.
 
 ### Escalate to a maintainer
 
-Return `maintainer` instead of deciding these yourself: new public surface, renames and deprecations, core vs integration package, protocol-era policy, and releases.
+Return `maintainer` instead of deciding these yourself: renames, removals, and deprecations of released public surface; a new default-on behavior on the wire; core vs integration package; protocol-era policy; security disclosure; and releases. Naming, draft status, and defaults of unreleased surface are reversible implementation calls: decide them with a recommendation and say what you picked.

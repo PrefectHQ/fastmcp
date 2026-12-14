@@ -102,6 +102,32 @@ def _resolve_local_ref(
     return node
 
 
+def ref_target_name(
+    ref: str, roots: Sequence[Sequence[str]] = (("$defs",),)
+) -> str | None:
+    """Return the definition name a local JSON Pointer ``$ref`` addresses.
+
+    The name is the first pointer segment after one of *roots* (``$defs`` by
+    default, ``components/schemas`` for raw OpenAPI documents), decoded the
+    way `_resolve_local_ref` decodes pointers: the fragment is percent-decoded
+    before it is split, and ``~1``/``~0`` are unescaped per RFC 6901. A
+    pointer may continue past the name into the definition's own contents, so
+    ``#/$defs/Container/properties/value`` still names ``Container``.
+
+    Returns ``None`` when the pointer does not name a definition under one of
+    *roots*. Reference collectors must use this instead of reading the raw
+    pointer text: a definition called ``a/b`` is referenced as ``a~1b``, one
+    called ``Alias One`` as ``Alias%20One``, and neither decoded name appears
+    in the raw text.
+    """
+    parts = unquote(ref[1:].lstrip("/")).split("/")
+    for root in roots:
+        depth = len(root)
+        if parts[:depth] == list(root) and len(parts) > depth and parts[depth]:
+            return parts[depth].replace("~1", "/").replace("~0", "~")
+    return None
+
+
 def _within_inline_limits(root: dict[str, Any], *, follow_refs: bool) -> bool:
     """Check the node count and depth of *root* once fully expanded.
 
@@ -314,6 +340,73 @@ def _needs_ref_merge(schema: dict[str, Any]) -> bool:
     return False
 
 
+def _has_literal_ref(schema: dict[str, Any]) -> bool:
+    """Check whether literal data, such as a `default`, contains a `$ref` key."""
+    stack: list[tuple[Any, bool]] = [(schema, False)]
+    while stack:
+        node, literal = stack.pop()
+        if isinstance(node, list):
+            stack.extend((item, literal) for item in node)
+        elif isinstance(node, dict):
+            if literal and isinstance(node.get("$ref"), str):
+                return True
+            for key, value in node.items():
+                if (
+                    not literal
+                    and key in _SUBSCHEMA_MAP_KEYS
+                    and isinstance(value, dict)
+                ):
+                    value = list(value.values())
+                stack.append((value, literal or key in _LITERAL_KEYWORDS))
+    return False
+
+
+_HIDDEN_REF_KEY = "\x00fastmcp-literal-$ref"
+
+
+def _rename_ref_keys(
+    node: Any, old: str, new: str, *, literal_only: bool
+) -> tuple[Any, bool]:
+    """Copy *node*, renaming `old` keys to `new`, only inside literal data if `literal_only`.
+
+    Also returns whether a key was renamed outside literal data.
+    """
+    root: list[Any] = [None]
+    renamed_in_schema = False
+    stack: list[tuple[Any, bool, Any, Any]] = [(node, False, root, 0)]
+    while stack:
+        value, literal, parent, slot = stack.pop()
+        if isinstance(value, list):
+            items: list[Any] = [None] * len(value)
+            parent[slot] = items
+            stack.extend((item, literal, items, i) for i, item in enumerate(value))
+        elif isinstance(value, dict):
+            result: dict[str, Any] = {}
+            parent[slot] = result
+            for key, child in value.items():
+                if key == old and (literal or not literal_only):
+                    key = new
+                    renamed_in_schema = renamed_in_schema or not literal
+                result[key] = None
+                if (
+                    not literal
+                    and key in _SUBSCHEMA_MAP_KEYS
+                    and isinstance(child, dict)
+                ):
+                    subschemas = dict.fromkeys(child)
+                    result[key] = subschemas
+                    stack.extend(
+                        (sub, False, subschemas, name) for name, sub in child.items()
+                    )
+                else:
+                    stack.append(
+                        (child, literal or key in _LITERAL_KEYWORDS, result, key)
+                    )
+        else:
+            parent[slot] = value
+    return root[0], renamed_in_schema
+
+
 def dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
     """Resolve all $ref references in a JSON schema by inlining definitions.
 
@@ -348,6 +441,26 @@ def dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         >>> resolved = dereference_refs(schema)
         >>> # Result: {"properties": {"cat": {"enum": ["a", "b"], "type": "string", "default": "a"}}}
     """
+    # Both the remote $ref strip and jsonref would rewrite a literal $ref, so
+    # hide those keys while the schema is processed and put them back after.
+    if _has_literal_ref(schema):
+        hidden, _ = _rename_ref_keys(schema, "$ref", _HIDDEN_REF_KEY, literal_only=True)
+        result, leaked = _rename_ref_keys(
+            _dereference_refs(hidden), _HIDDEN_REF_KEY, "$ref", literal_only=False
+        )
+        if leaked:
+            # A reference into literal data copied a hidden key into a schema.
+            result, _ = _rename_ref_keys(
+                resolve_root_ref(_strip_remote_refs(hidden)),
+                _HIDDEN_REF_KEY,
+                "$ref",
+                literal_only=False,
+            )
+        return result
+    return _dereference_refs(schema)
+
+
+def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
     # Strip any remote $ref values before processing to prevent SSRF / LFI.
     schema = _strip_remote_refs(schema)
 
@@ -758,13 +871,17 @@ def _single_pass_optimize(
             if prune_defs:
                 ref = node.get("$ref")
                 if isinstance(ref, str) and ref.startswith("#/$defs/"):
-                    referenced_def = ref.split("/")[-1]
-                    if current_def_name:
-                        # We're inside a $def, so this is a def->def reference
-                        def_dependencies[referenced_def].append(current_def_name)
-                    else:
-                        # We're in the main schema, so this is a root reference
-                        root_refs.add(referenced_def)
+                    # Decode the pointer: escaped, percent-encoded, and
+                    # sub-pointer references resolve to a definition whose
+                    # name is not the raw text of the segment.
+                    referenced_def = ref_target_name(ref)
+                    if referenced_def is not None:
+                        if current_def_name:
+                            # We're inside a $def, so this is a def->def reference
+                            def_dependencies[referenced_def].append(current_def_name)
+                        else:
+                            # We're in the main schema, so this is a root reference
+                            root_refs.add(referenced_def)
 
             # Cleanups only run when we know this node is a schema, never on
             # user extension payloads (`json_schema_extra={"x-ui": {...}}`).
@@ -958,3 +1075,59 @@ def compress_schema(
     )
 
     return schema
+
+
+def is_object_schema(
+    schema: dict[str, Any],
+    *,
+    _root_schema: dict[str, Any] | None = None,
+    _seen_refs: set[str] | None = None,
+) -> bool:
+    """Check if a JSON schema represents an object type."""
+    root_schema = _root_schema or schema
+    seen_refs = _seen_refs or set()
+
+    # An explicit type takes precedence over properties, which only constrain
+    # objects and do not exclude other allowed types. A null alternative maps
+    # to absent structured content, so ["object", "null"] still describes an
+    # object result.
+    schema_type = schema.get("type")
+    if isinstance(schema_type, list):
+        return [t for t in schema_type if t != "null"] == ["object"]
+    if "type" in schema:
+        return schema_type == "object"
+
+    # Schema with properties but no explicit type is treated as object
+    if "properties" in schema:
+        return True
+
+    # Resolve local $ref definitions and recurse into the target schema.
+    ref = schema.get("$ref")
+    if not isinstance(ref, str) or not ref.startswith("#/"):
+        return False
+
+    # Each hop adds one ref, so this also bounds long acyclic alias chains,
+    # matching the limit `resolve_root_ref` uses.
+    if ref in seen_refs or len(seen_refs) >= _MAX_ROOT_REF_HOPS:
+        return False
+
+    # Walk the JSON Pointer path from the root schema, unescaping each
+    # token per RFC 6901 (~1 → /, ~0 → ~).
+    pointer = ref.removeprefix("#/")
+    segments = pointer.split("/")
+    target: Any = root_schema
+    for segment in segments:
+        unescaped = segment.replace("~1", "/").replace("~0", "~")
+        if not isinstance(target, dict) or unescaped not in target:
+            return False
+        target = target[unescaped]
+
+    target_schema = target
+    if not isinstance(target_schema, dict):
+        return False
+
+    return is_object_schema(
+        target_schema,
+        _root_schema=root_schema,
+        _seen_refs=seen_refs | {ref},
+    )

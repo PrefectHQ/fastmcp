@@ -19,6 +19,7 @@ from fastmcp.experimental.transforms.code_mode import (
     _ensure_async,
 )
 from fastmcp.server.context import Context
+from fastmcp.server.transforms.namespace import Namespace
 from fastmcp.tools.base import Tool, ToolResult
 
 requires_monty = pytest.mark.skipif(
@@ -595,6 +596,113 @@ async def test_code_mode_shadows_colliding_tool_names() -> None:
     assert _unwrap_result(result) == {"result": "pong"}
 
 
+@pytest.mark.parametrize(
+    ("name", "params"),
+    [
+        ("search", {"query": "invoices"}),
+        ("get_schema", {"tools": ["search"]}),
+        ("execute", {"sql": "SELECT 1"}),
+    ],
+)
+async def test_code_mode_call_tool_names_meta_tool_clash(
+    name: str, params: dict[str, Any]
+) -> None:
+    """call_tool on a backend tool shadowed by a meta-tool names the clash."""
+    mcp = FastMCP("CodeMode Clash")
+
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    def get_schema(tools: list[str]) -> str:
+        return f"schemas:{tools}"
+
+    def execute(sql: str) -> str:
+        return f"rows:{sql}"
+
+    backends = {"search": search, "get_schema": get_schema, "execute": execute}
+    mcp.tool(backends[name])
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+
+    code = f"return await call_tool({name!r}, {params!r})"
+    with pytest.raises(
+        ToolError, match=rf"CodeMode's own '{name}' tool uses that name"
+    ):
+        await _run_tool(mcp, "execute", {"code": code})
+
+
+async def test_code_mode_call_tool_reaches_backend_after_meta_tool_rename() -> None:
+    """Renaming CodeMode's tools frees the name for the backend tool."""
+    mcp = FastMCP("CodeMode Renamed")
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    @mcp.tool
+    def execute(sql: str) -> str:
+        return f"rows:{sql}"
+
+    mcp.add_transform(
+        CodeMode(
+            sandbox_provider=_UnsafeTestSandboxProvider(),
+            discovery_tools=[Search(name="find_tools"), GetSchemas()],
+            execute_tool_name="run_code",
+        )
+    )
+
+    code = (
+        "docs = await call_tool('search', {'query': 'invoices'})\n"
+        "rows = await call_tool('execute', {'sql': 'SELECT 1'})\n"
+        "return [docs, rows]"
+    )
+    result = await _run_tool(mcp, "run_code", {"code": code})
+    assert _unwrap_result(result) == [
+        {"result": "docs:invoices"},
+        {"result": "rows:SELECT 1"},
+    ]
+
+
+async def test_code_mode_call_tool_compares_names_below_a_namespace() -> None:
+    """A renamed meta-tool under a namespace doesn't shadow a backend tool.
+
+    The discovery tool is published as `api_api_search`, so the backend
+    `search`, published as `api_search`, stays reachable.
+    """
+    mcp = FastMCP("CodeMode Namespaced")
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    mcp.add_transform(
+        CodeMode(
+            sandbox_provider=_UnsafeTestSandboxProvider(),
+            discovery_tools=[Search(name="api_search"), GetSchemas()],
+        )
+    )
+    mcp.add_transform(Namespace("api"))
+
+    code = "return await call_tool('api_search', {'query': 'invoices'})"
+    result = await _run_tool(mcp, "api_execute", {"code": code})
+    assert _unwrap_result(result) == {"result": "docs:invoices"}
+
+
+async def test_code_mode_call_tool_names_clash_below_a_namespace() -> None:
+    """A clash still raises when a namespace renames both tools alike."""
+    mcp = FastMCP("CodeMode Namespaced Clash")
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+    mcp.add_transform(Namespace("api"))
+
+    code = "return await call_tool('api_search', {'query': 'invoices'})"
+    with pytest.raises(ToolError, match="CodeMode's own 'search' tool uses that name"):
+        await _run_tool(mcp, "api_execute", {"code": code})
+
+
 # ---------------------------------------------------------------------------
 # get_tool pass-through
 # ---------------------------------------------------------------------------
@@ -1006,6 +1114,51 @@ async def test_code_mode_max_tool_calls_none_is_unlimited() -> None:
     )
     result = await _run_tool(mcp, "execute", {"code": code})
     assert _unwrap_result(result) == 60
+
+
+async def test_code_mode_wall_clock_timeout_raises_tool_error() -> None:
+    """A tool call outlasting the wall-clock limit fails the execute call."""
+    mcp = FastMCP("CodeMode Timeout")
+
+    @mcp.tool
+    async def slow_tool() -> str:
+        await asyncio.sleep(5)
+        return "done"
+
+    mcp.add_transform(
+        CodeMode(
+            sandbox_provider=_UnsafeTestSandboxProvider(),
+            wall_clock_timeout_secs=0.05,
+        )
+    )
+
+    code = "await call_tool('slow_tool', {})\nreturn 1"
+    with pytest.raises(ToolError, match="wall-clock limit of 0.05 seconds"):
+        await _run_tool(mcp, "execute", {"code": code})
+
+
+@requires_monty
+async def test_code_mode_wall_clock_timeout_bounds_monty_callbacks() -> None:
+    """Monty's duration limits skip callback time; the wall clock does not."""
+    mcp = FastMCP("CodeMode Monty Timeout")
+    callback_cancelled = asyncio.Event()
+
+    @mcp.tool
+    async def hang() -> str:
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            callback_cancelled.set()
+            raise
+        return "done"
+
+    mcp.add_transform(CodeMode(wall_clock_timeout_secs=1))
+
+    code = "await call_tool('hang', {})\nreturn 1"
+    with pytest.raises(ToolError, match="wall-clock limit"):
+        await _run_tool(mcp, "execute", {"code": code})
+
+    assert callback_cancelled.is_set()
 
 
 async def test_monty_provider_cancels_future_when_task_cancelled() -> None:
