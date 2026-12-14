@@ -4,7 +4,7 @@
 use super::Resource;
 use crate::{
     Context, ProtocolError, ServerHandle,
-    auth::{Access, Component, Guarded, Listing},
+    auth::{Access, AuthChecks, Component, Guarded, Listing},
     context::Incoming,
     middleware::RequestError,
     protocol::{
@@ -17,6 +17,7 @@ use crate::{
         pagination::{hints, page, paged},
     },
     skills,
+    transforms::server as transforms,
 };
 
 /// A `resources/list` request.
@@ -48,18 +49,28 @@ impl Operation for ListResources {
     /// they were added.  A resource at a skill
     /// file's URI is never read, so only the skill's file is listed.
     async fn answer(self, ctx: Context) -> Result<ListResourcesResult, RequestError> {
-        let catalog = skills::request_catalog(&ctx).await;
-        let access = Access::of(&ctx);
-        let listed = listed(ctx.server(), &access);
-        let mut resources: Vec<_> = listed.into_iter().filter_map(Listed::resource).collect();
-        resources.retain(|resource| !catalog.serves(&resource.uri));
-        let skills = (
-            ctx.server().read().skills.providers_before(),
-            catalog.resources(),
-        );
-        let resources = crate::providers::list_resources(&ctx, resources, skills).await;
+        let resources = if transforms::transformed(ctx.server()) {
+            transforms::list_resources(&ctx).await?
+        } else {
+            listed_resources(&ctx).await
+        };
         Ok(ListResourcesResult::with_all_items(resources))
     }
+}
+
+/// The fixed resources the caller of `ctx` may see, as the server lists
+/// them without its transforms.
+pub(crate) async fn listed_resources(ctx: &Context) -> Vec<protocol::Resource> {
+    let catalog = skills::request_catalog(ctx).await;
+    let access = Access::of(ctx);
+    let listed = listed(ctx.server(), &access);
+    let mut resources: Vec<_> = listed.into_iter().filter_map(Listed::resource).collect();
+    resources.retain(|resource| !catalog.serves(&resource.uri));
+    let skills = (
+        ctx.server().read().skills.providers_before(),
+        catalog.resources(),
+    );
+    crate::providers::list_resources(ctx, resources, skills).await
 }
 
 /// A `resources/templates/list` request.
@@ -93,12 +104,22 @@ impl Operation for ListResourceTemplates {
     }
 
     async fn answer(self, ctx: Context) -> Result<ListResourceTemplatesResult, RequestError> {
-        let access = Access::of(&ctx);
-        let templates = listed(ctx.server(), &access);
-        let templates = templates.into_iter().filter_map(Listed::template).collect();
-        let templates = crate::providers::list_resource_templates(&ctx, templates).await;
+        let templates = if transforms::transformed(ctx.server()) {
+            transforms::list_resource_templates(&ctx).await?
+        } else {
+            listed_templates(&ctx).await
+        };
         Ok(ListResourceTemplatesResult::with_all_items(templates))
     }
+}
+
+/// The resource templates the caller of `ctx` may see, as the server lists
+/// them without its transforms.
+pub(crate) async fn listed_templates(ctx: &Context) -> Vec<protocol::ResourceTemplate> {
+    let access = Access::of(ctx);
+    let templates = listed(ctx.server(), &access);
+    let templates = templates.into_iter().filter_map(Listed::template).collect();
+    crate::providers::list_resource_templates(ctx, templates).await
 }
 
 /// A `resources/read` request.
@@ -117,36 +138,15 @@ impl Operation for ReadResource {
     /// the read fails with the source's error, since the file may be in
     /// what failed.
     async fn answer(self, ctx: Context) -> Result<ReadResourceResponse, RequestError> {
-        let catalog = if self.0.uri.starts_with("skill://") {
-            Some(skills::request_catalog(&ctx).await)
+        let hints = hints(&ctx.server().read().options);
+        let result = if transforms::transformed(ctx.server()) {
+            let found = transforms::resource(&ctx, &self.0.uri, &Access::of(&ctx)).await?;
+            match found {
+                Some(reached) => reached.read(self.0, ctx).await,
+                None => Err(super::registry::unknown(&self.0.uri).into()),
+            }
         } else {
-            None
-        };
-        let skill = catalog
-            .as_ref()
-            .and_then(|catalog| catalog.read(&self.0.uri));
-        let (registry, hints) = {
-            let components = ctx.server().read();
-            (components.resources.clone(), hints(&components.options))
-        };
-        // Checks run user code, so they run on the copy, outside the lock.
-        let access = Access::of(&ctx);
-        let found = registry.find(&self.0.uri, |r| r.visible_to(&access));
-        let result = match (skill, found) {
-            (Some(result), _) => Ok(ReadResourceResponse::Complete(result)),
-            (None, Ok((resource, params))) => {
-                let kind = if resource.template.is_some() {
-                    "resource_template"
-                } else {
-                    "resource"
-                };
-                crate::telemetry::local_component(kind, &resource.uri);
-                resource.read(&self.0.uri, params, ctx).await
-            }
-            (None, Err(error)) => {
-                let unserved = catalog.and_then(|catalog| catalog.failure(&ctx));
-                crate::providers::read_resource(self.0, ctx, unserved.unwrap_or(error)).await
-            }
+            read_below(self.0, ctx).await
         };
         // Only a finished read carries cache hints; a request for input is
         // not cacheable.  A hint that the resource or its handler set stays,
@@ -159,6 +159,45 @@ impl Operation for ReadResource {
             }
             other => other,
         })
+    }
+}
+
+/// Reads the URI `params` names as a server with no transforms does: a
+/// skill's file or manifest, else the first resource that serves the URI.
+/// When a skill source failed and nothing serves a `skill://` URI, the
+/// read fails with the source's error, since the file may be in what
+/// failed.
+pub(crate) async fn read_below(
+    params: ReadResourceRequestParams,
+    ctx: Context,
+) -> Result<ReadResourceResponse, RequestError> {
+    let catalog = if params.uri.starts_with("skill://") {
+        Some(skills::request_catalog(&ctx).await)
+    } else {
+        None
+    };
+    let skill = catalog
+        .as_ref()
+        .and_then(|catalog| catalog.read(&params.uri));
+    let registry = ctx.server().read().resources.clone();
+    // Checks run user code, so they run on the copy, outside the lock.
+    let access = Access::of(&ctx);
+    let found = registry.find(&params.uri, |r| r.visible_to(&access));
+    match (skill, found) {
+        (Some(result), _) => Ok(ReadResourceResponse::Complete(result)),
+        (None, Ok((resource, matched))) => {
+            let kind = if resource.template.is_some() {
+                "resource_template"
+            } else {
+                "resource"
+            };
+            crate::telemetry::local_component(kind, &resource.uri);
+            resource.read(&params.uri, matched, ctx).await
+        }
+        (None, Err(error)) => {
+            let unserved = catalog.and_then(|catalog| catalog.failure(&ctx));
+            crate::providers::read_resource(params, ctx, unserved.unwrap_or(error)).await
+        }
     }
 }
 
@@ -204,10 +243,41 @@ fn listed(server: &ServerHandle, access: &Access) -> Vec<Listed> {
 /// [`answering`], else the resource or template at `uri` that the first of
 /// the server's providers whose lookup finds one serves.
 pub(crate) async fn served(ctx: &Context, access: &Access, uri: &str) -> Option<Listed> {
+    if transforms::transformed(ctx.server()) {
+        // A transform that fails decides nothing, so nothing is found.
+        let found = transforms::resource(ctx, uri, access).await;
+        return found.ok().flatten().map(|reached| reached.listed());
+    }
+    served_below(ctx, access, uri).await
+}
+
+/// What a read of `uri` reaches on a server with no transforms: a skill's
+/// file, else [`answering`], else the resource or template at `uri` that
+/// the first of the server's providers whose lookup finds one serves.
+pub(crate) async fn served_below(ctx: &Context, access: &Access, uri: &str) -> Option<Listed> {
+    if uri.starts_with("skill://") {
+        let catalog = skills::request_catalog(ctx).await;
+        let mut files = catalog.resources().into_iter();
+        if let Some(file) = files.find(|file| file.uri == uri) {
+            return Some(Listed::Resource(file));
+        }
+    }
     match answering(ctx.server(), access, uri) {
         Some(listed) => Some(listed),
         None => crate::providers::found_resource(ctx.server(), uri, ctx).await,
     }
+}
+
+/// The auth checks of the server's own resource at `key`, or its template
+/// whose URI template is `key`, or none.
+pub(crate) fn own_auth(server: &ServerHandle, key: &str, template: bool) -> AuthChecks {
+    let registry = server.read().resources.clone();
+    let mut own = registry.iter().filter(|r| r.template.is_some() == template);
+    let found = own.find(|r| match r.listed() {
+        Listed::Resource(resource) => resource.uri == key,
+        Listed::Template(template) => template.uri_template == key,
+    });
+    found.map_or_default(|r| r.auth.clone())
 }
 
 /// The resource or template that answers a read of `uri` for the caller of

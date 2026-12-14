@@ -18,6 +18,7 @@ use crate::{
     },
     resources::serve::Listed,
     tools::FoundTool,
+    transforms::checks,
 };
 
 /// A provider's list method, as a function the merge can call on each.
@@ -47,17 +48,25 @@ async fn merged_with<T>(
     let lists = providers
         .list()
         .iter()
-        .map(|entry| list(&*entry.provider, ctx));
+        .map(|entry| checks::provider(list(&*entry.provider, ctx)));
     let lists = join_all(lists).await;
     let mut items = own;
     let mut seen: HashSet<String> = items.iter().map(|item| key(item).to_owned()).collect();
-    for (index, (entry, listed)) in providers.list().iter().zip(lists).enumerate() {
+    for (index, (entry, (listed, mut inherited))) in providers.list().iter().zip(lists).enumerate()
+    {
         if index == position {
             keep_new(&mut items, &mut seen, key, extra.take());
         }
         match listed {
             Ok(listed) => {
+                let start = items.len();
                 keep_new(&mut items, &mut seen, key, Some(listed));
+                for item in &items[start..] {
+                    let id = key(item);
+                    if let Some(auth) = inherited.remove(id) {
+                        checks::remember(id, auth);
+                    }
+                }
             }
             Err(error) => {
                 tracing::warn!(provider = entry.name(), %error, "a provider failed to list, so its components are left out");

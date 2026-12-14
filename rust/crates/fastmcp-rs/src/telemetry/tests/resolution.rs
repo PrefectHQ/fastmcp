@@ -88,3 +88,39 @@ async fn an_injected_tool_is_not_attributed_to_the_local_registry() {
         ""
     );
 }
+
+#[tokio::test]
+async fn transformed_components_keep_their_local_registry_keys() {
+    let (spans, _guard) = Spans::capture();
+    let tool = Tool::new("send", |_: Context, _: JsonObject| async { "sent" });
+    let prompt = Prompt::new("ask", |_: Context, _: Arguments| async { "question" });
+    let resource = Resource::new("data://{id}", |_: Context, _: Params| async { "data" }).unwrap();
+    let mcp = FastMCP::new("s")
+        .tool(tool)
+        .prompt(prompt)
+        .resource(resource)
+        .add_transform(crate::providers::Namespace::new("ns"));
+    let client = Client::connect(&mcp).await.unwrap();
+
+    client.call_tool("ns_send", json!({})).await.unwrap();
+    client.get_prompt("ns_ask", json!({})).await.unwrap();
+    client.read_resource("data://ns/1").await.unwrap();
+    client.close().await.unwrap();
+
+    assert_eq!(
+        spans
+            .named("tools/call ns_send")
+            .get("fastmcp.component.key"),
+        "tool:send@"
+    );
+    assert_eq!(
+        spans
+            .named("prompts/get ns_ask")
+            .get("fastmcp.component.key"),
+        "prompt:ask@"
+    );
+    assert_eq!(
+        spans.named("resources/read").get("fastmcp.component.key"),
+        "template:data://{id}@"
+    );
+}

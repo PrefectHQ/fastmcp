@@ -73,6 +73,9 @@ impl Renamed {
 impl Provider for Renamed {
     async fn list_tools(&self, ctx: &Context) -> Result<Vec<Tool>, RequestError> {
         let tools = self.inner.list_tools(ctx).await?;
+        crate::transforms::checks::rename(|key| {
+            self.new.get(key).cloned().unwrap_or_else(|| key.to_owned())
+        });
         Ok(tools.into_iter().map(|tool| self.outer(tool)).collect())
     }
 
@@ -81,6 +84,9 @@ impl Provider for Renamed {
             return Ok(None);
         };
         let tool = self.inner.get_tool(inner, ctx).await?;
+        crate::transforms::checks::rename(|key| {
+            self.new.get(key).cloned().unwrap_or_else(|| key.to_owned())
+        });
         Ok(tool.map(|tool| self.outer(tool)))
     }
 

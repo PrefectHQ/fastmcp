@@ -14,6 +14,7 @@ use crate::{
         dispatch::Operation,
         pagination::{page, paged},
     },
+    transforms::server as transforms,
 };
 
 /// A `prompts/list` request.
@@ -42,14 +43,24 @@ impl Operation for ListPrompts {
     }
 
     async fn answer(self, ctx: Context) -> Result<ListPromptsResult, RequestError> {
-        // Checks run user code, so they run on a copy, outside the lock.
-        let registry = ctx.server().read().prompts.clone();
-        let access = Access::of(&ctx);
-        let visible = registry.iter().filter(|p| p.visible_to(&access));
-        let prompts = visible.map(|prompt| prompt.definition.clone()).collect();
-        let prompts = crate::providers::list_prompts(&ctx, prompts).await;
+        let prompts = if transforms::transformed(ctx.server()) {
+            transforms::list_prompts(&ctx).await?
+        } else {
+            listed(&ctx).await
+        };
         Ok(ListPromptsResult::with_all_items(prompts))
     }
+}
+
+/// The prompts the caller of `ctx` may see, as the server lists them
+/// without its transforms: its own, then its providers'.
+pub(crate) async fn listed(ctx: &Context) -> Vec<protocol::Prompt> {
+    // Checks run user code, so they run on a copy, outside the lock.
+    let registry = ctx.server().read().prompts.clone();
+    let access = Access::of(ctx);
+    let visible = registry.iter().filter(|p| p.visible_to(&access));
+    let prompts = visible.map(|prompt| prompt.definition.clone()).collect();
+    crate::providers::list_prompts(ctx, prompts).await
 }
 
 /// A `prompts/get` request.
@@ -64,20 +75,53 @@ impl Operation for GetPrompt {
     }
 
     async fn answer(self, ctx: Context) -> Result<GetPromptResponse, RequestError> {
-        let prompt = ctx.server().read().prompts.get(&self.0.name);
-        let prompt = prompt.filter(|prompt| prompt.visible_to(&Access::of(&ctx)));
-        let Some(prompt) = prompt else {
-            let unknown = super::registry::unknown(&self.0.name);
-            return crate::providers::render_prompt(self.0, ctx, unknown).await;
-        };
-        crate::telemetry::local_component("prompt", &self.0.name);
-        prompt.get(self.0.arguments, ctx).await
+        if !transforms::transformed(ctx.server()) {
+            return render_below(self.0, ctx).await;
+        }
+        let found = transforms::prompt(&ctx, &self.0.name, &Access::of(&ctx)).await?;
+        match found {
+            Some(prompt) => prompt.call(self.0, ctx).await,
+            None => Err(super::registry::unknown(&self.0.name).into()),
+        }
     }
+}
+
+/// Renders the prompt `params` names as a server with no transforms does:
+/// its own prompt when the caller may see it, else its first provider's.
+pub(crate) async fn render_below(
+    params: GetPromptRequestParams,
+    ctx: Context,
+) -> Result<GetPromptResponse, RequestError> {
+    let prompt = ctx.server().read().prompts.get(&params.name);
+    let prompt = prompt.filter(|prompt| prompt.visible_to(&Access::of(&ctx)));
+    let Some(prompt) = prompt else {
+        let unknown = super::registry::unknown(&params.name);
+        return crate::providers::render_prompt(params, ctx, unknown).await;
+    };
+    crate::telemetry::local_component("prompt", &params.name);
+    prompt.get(params.arguments, ctx).await
 }
 
 /// [`visible`], else the prompt named `name` that the first of the
 /// server's providers whose lookup finds one serves.
 pub(crate) async fn served(ctx: &Context, access: &Access, name: &str) -> Option<protocol::Prompt> {
+    if transforms::transformed(ctx.server()) {
+        // A transform that fails decides nothing, so the prompt is not found.
+        let found = transforms::prompt(ctx, name, access).await;
+        return found
+            .ok()
+            .flatten()
+            .map(|prompt| prompt.definition().clone());
+    }
+    served_below(ctx, access, name).await
+}
+
+/// [`served`] on a server with no transforms.
+pub(crate) async fn served_below(
+    ctx: &Context,
+    access: &Access,
+    name: &str,
+) -> Option<protocol::Prompt> {
     match visible(ctx.server(), access, name) {
         Some(prompt) => Some(prompt),
         None => crate::providers::found_prompt(ctx.server(), name, ctx).await,

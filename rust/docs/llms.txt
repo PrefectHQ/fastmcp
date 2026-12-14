@@ -21,6 +21,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Middleware](middleware.md): Run code around every request a server answers, to log it, check it, change its arguments or result, retry it, or turn its errors into others.
 - [Built-in middleware](builtin-middleware.md): Log, time, rate limit, retry, and limit the size of requests with the middleware that ships with fastmcp-rs, the ports of Python FastMCP's own.
 - [Composition](composition.md): Mount one server on another, serve components from a provider, give them a namespace, and choose what happens to duplicate names.
+- [Transforms](transforms.md): Rename, namespace, reshape, or hide components, serve prompts and resources through tools, and list a search tool in place of many tools, the way Python FastMCP's transforms do.
 - [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own axum application.
 - [Server Cards](server-cards.md): Publish a JSON document at `<endpoint>/server-card` that tells a client or registry where the server is and which protocol versions it speaks, before any connection.
 - [Manifest](manifest.md): Describe a server as JSON, in the shape of Python FastMCP's `fastmcp inspect --format fastmcp`, to review what it offers or to compare it with its Python twin.

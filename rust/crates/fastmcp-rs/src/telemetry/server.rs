@@ -358,7 +358,9 @@ pub(crate) async fn route<O: Hooked>(
     let routed = Routed::enter(&server, &ctx, &request, request_span);
     let route = routed.route(&request);
     drop(request);
-    let answer = operation.answer(ctx).instrument(routed.span());
+    // Handlers may nest a request through several layers of transforms.
+    // Keep the answer off the stack as each tracing layer wraps it.
+    let answer = Box::pin(operation.answer(ctx)).instrument(routed.span());
     let answer = ROUTE.scope(route, answer);
     let outcome = match AssertUnwindSafe(answer).catch_unwind().await {
         Ok(outcome) => outcome,

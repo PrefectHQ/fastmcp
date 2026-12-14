@@ -4,7 +4,7 @@
 //! macros through [`Tool::new`], and register it with
 //! [`FastMCP::tools`](crate::FastMCP::tools).
 
-mod args;
+pub(crate) mod args;
 pub(crate) mod attempts;
 mod content;
 pub(crate) mod error;

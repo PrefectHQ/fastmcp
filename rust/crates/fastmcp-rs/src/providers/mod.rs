@@ -23,7 +23,7 @@ mod duplicate;
 mod headers;
 mod lifespan;
 mod mount;
-mod namespace;
+pub(crate) mod namespace;
 mod renamed;
 mod skills;
 #[cfg(test)]

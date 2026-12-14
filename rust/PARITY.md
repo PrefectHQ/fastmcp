@@ -41,10 +41,10 @@ for what landed.
 | 19 | Manifest | landed 191a305 | `Server::manifest` (inspect JSON) |
 | 20a | `OAuthProxy`, `OidcProxyBuilder` | landed a09198a | Token swap, refresh, revocation |
 | 20b | Consent and `Store::put_if_absent` | landed 0b083b3 | Consent page, identity assertion (SEP-990), atomic create-only store op |
-| 21 | Transforms | in progress, branch `transforms` | `add_transform`, tool transforms, search, as-tools |
+| 21 | Transforms | implemented, conformance and workspace coverage pending | `add_transform`, tool transforms, search, as-tools |
 | 22 | Visibility and versioning | not started | enable/disable, versions |
 | 23 | Proxy | not started | `create_proxy`, feature `proxy` |
-| 24 | Background tasks on docket-rs | implemented, conformance and coverage pending | `fastmcp-rs-tasks` |
+| 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-rs-tasks` |
 | 25 | Sessions | not started | `UserSession`, per-user visibility |
 | 26 | Named auth providers | not started (wave 4b) | `fastmcp-rs-auth-providers` |
 | 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
@@ -61,7 +61,7 @@ progress.
 
 | Branch | Workstream | State at handoff |
 | --- | --- | --- |
-| `transforms` | 21 transforms | Does not compile (19 errors after the last edits).  Core lookup was tested before them. |
+| `transforms` | 21 transforms | Integrated with background tasks, telemetry, and result wrapping in `transforms-integrated`. |
 | `tasks` | 24 tasks on docket-rs | Integrated with telemetry, consent, result wrapping, and events in `tasks-integrated`. See the remaining checks and listing difference below. |
 
 ## Remaining scope
@@ -139,15 +139,24 @@ security review by an agent that did not write it (passed on `consent-ready`).
 
 ### 21. Transforms
 
+[Transforms](docs/transforms.md) apply to the whole server or one provider.
+`ServerHandle::served_tool` tracks the name before transforms. Background
+tasks validate the arguments the client sees and follow the served tool
+through renames, namespaces, and mounts to recover its mode. A worker
+checks the mode again before each call. Local spans record the original
+component key, and masked tool errors use the name the client called.
+
+`RegexSearch` and `Bm25Search` ship with the core crate. The BM25 scorer
+uses Python's tokenization and NFKC normalization. List change notifications
+still use the registered component's permissions. Visibility and version
+selection remain in workstream 22.
+
 Python: `S/server/transforms/` (`tool_transform.py`, `prompts_as_tools.py`,
 `resources_as_tools.py`, `search/{base,regex,bm25}.py`, `namespace.py`,
 `catalog.py`).  Go: `transform.go`, `transform_owner.go`,
 `transform_provider.go`, `transform_served.go`, `transform_server.go`,
 `transform/{tools,forward,prompts,resources,search,bm25,schema_order}.go`,
-`docs/transforms.md`.  Build `ToolTransform` (`Tool.from_tool`,
-`ArgTransform`, `forward()`), `PromptsAsTools`, `ResourcesAsTools`,
-`RegexSearchTransform`, `BM25SearchTransform` (the `bm25` crate behind the
-`search` feature) and `add_transform`.  Checklist from the two Go reviews:
+`docs/transforms.md`. Checklist from the two Go reviews follows.
 - `AuthMiddleware` must resolve a tool through the transform's `get_tool`
   so a search-hidden tool is callable by `call_tool` and directly.
 - Regex search needs a time budget (Python: 1.0 s, returns matches so far)

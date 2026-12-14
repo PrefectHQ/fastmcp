@@ -43,6 +43,9 @@ struct BuiltinMiddleware;
 #[doc = include_str!("../../../docs/composition.md")]
 struct Composition;
 
+#[doc = include_str!("../../../docs/transforms.md")]
+struct Transforms;
+
 #[doc = include_str!("../../../docs/running.md")]
 struct Running;
 

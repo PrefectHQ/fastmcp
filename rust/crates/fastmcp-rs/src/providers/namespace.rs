@@ -64,13 +64,13 @@ impl Namespace {
 
     /// The name a namespaced `name` had, or `None` when it is not in the
     /// namespace.
-    fn inner_name<'a>(&self, name: &'a str) -> Option<&'a str> {
+    pub(crate) fn inner_name<'a>(&self, name: &'a str) -> Option<&'a str> {
         name.strip_prefix(&self.0)?.strip_prefix('_')
     }
 
     /// The URI a namespaced `uri` had, or `None` when it is not in the
     /// namespace.  A URI without `://` was not changed, so it is its own.
-    fn inner_uri(&self, uri: &str) -> Option<String> {
+    pub(crate) fn inner_uri(&self, uri: &str) -> Option<String> {
         if self.uri(uri) == uri {
             return Some(uri.to_owned());
         }
@@ -81,7 +81,7 @@ impl Namespace {
 
     /// Rewrites the URI of each resource link in `content` into the
     /// namespace.
-    fn links_in(&self, content: &mut [ContentBlock]) {
+    pub(crate) fn links_in(&self, content: &mut [ContentBlock]) {
         for block in content {
             if let ContentBlock::ResourceLink(link) = block {
                 link.uri = self.uri(&link.uri);
@@ -124,6 +124,7 @@ impl Namespaced {
 impl Provider for Namespaced {
     async fn list_tools(&self, ctx: &Context) -> Result<Vec<Tool>, RequestError> {
         let mut tools = self.inner.list_tools(ctx).await?;
+        crate::transforms::checks::rename(|key| self.namespace.name(key));
         for tool in &mut tools {
             tool.name = Cow::Owned(self.namespace.name(&tool.name));
         }
@@ -135,6 +136,7 @@ impl Provider for Namespaced {
             return Ok(None);
         };
         let tool = self.inner.get_tool(inner, ctx).await?;
+        crate::transforms::checks::rename(|key| self.namespace.name(key));
         Ok(tool.map(|mut tool| {
             tool.name = Cow::Owned(name.to_owned());
             tool
@@ -168,6 +170,7 @@ impl Provider for Namespaced {
 
     async fn list_resources(&self, ctx: &Context) -> Result<Vec<Resource>, RequestError> {
         let mut resources = self.inner.list_resources(ctx).await?;
+        crate::transforms::checks::rename(|key| self.namespace.uri(key));
         for resource in &mut resources {
             resource.uri = self.namespace.uri(&resource.uri);
         }
@@ -179,6 +182,7 @@ impl Provider for Namespaced {
         ctx: &Context,
     ) -> Result<Vec<ResourceTemplate>, RequestError> {
         let mut templates = self.inner.list_resource_templates(ctx).await?;
+        crate::transforms::checks::rename(|key| self.namespace.uri(key));
         for template in &mut templates {
             template.uri_template = self.namespace.uri(&template.uri_template);
         }
@@ -195,6 +199,7 @@ impl Provider for Namespaced {
             .as_deref()
             .map(|inner| self.inner.get_resource(inner, ctx));
         let found = OptionFuture::from(found).await.transpose()?.flatten();
+        crate::transforms::checks::rename(|key| self.namespace.uri(key));
         Ok(found.map(|mut resource| {
             uri.clone_into(&mut resource.uri);
             resource
@@ -209,6 +214,7 @@ impl Provider for Namespaced {
         let inner = self.namespace.inner_uri(uri);
         let found = (inner.as_deref()).map(|inner| self.inner.get_resource_template(inner, ctx));
         let found = OptionFuture::from(found).await.transpose()?.flatten();
+        crate::transforms::checks::rename(|key| self.namespace.uri(key));
         Ok(found.map(|mut template| {
             template.uri_template = self.namespace.uri(&template.uri_template);
             template
@@ -250,6 +256,7 @@ impl Provider for Namespaced {
         let inner = self.namespace.inner_name(name);
         let found = inner.map(|inner| self.inner.get_prompt(inner, ctx));
         let found = OptionFuture::from(found).await.transpose()?.flatten();
+        crate::transforms::checks::rename(|key| self.namespace.name(key));
         Ok(found.map(|mut prompt| {
             name.clone_into(&mut prompt.name);
             prompt
@@ -258,6 +265,7 @@ impl Provider for Namespaced {
 
     async fn list_prompts(&self, ctx: &Context) -> Result<Vec<Prompt>, RequestError> {
         let mut prompts = self.inner.list_prompts(ctx).await?;
+        crate::transforms::checks::rename(|key| self.namespace.name(key));
         for prompt in &mut prompts {
             prompt.name = self.namespace.name(&prompt.name);
         }
@@ -300,7 +308,7 @@ impl Provider for Namespaced {
 
 /// Gives contents read at `inner` the URI the client read, `outer`.
 /// Contents at any other URI keep theirs.
-fn rename_contents(contents: &mut ResourceContents, inner: &str, outer: &str) {
+pub(crate) fn rename_contents(contents: &mut ResourceContents, inner: &str, outer: &str) {
     if let ResourceContents::TextResourceContents { uri, .. }
     | ResourceContents::BlobResourceContents { uri, .. } = contents
         && uri == inner

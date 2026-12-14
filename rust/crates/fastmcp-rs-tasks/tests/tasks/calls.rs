@@ -279,3 +279,81 @@ async fn a_server_with_task_tools_and_no_extension_does_not_serve() {
         "it runs as a background task, which needs the io.modelcontextprotocol/tasks extension"
     ));
 }
+
+#[tokio::test]
+async fn task_submission_validates_the_arguments_the_transform_advertises() {
+    use fastmcp::transforms::{ArgTransform, ToolTransform, ToolTransformConfig};
+
+    let config = ToolTransformConfig::new()
+        .name("hello")
+        .argument("name", ArgTransform::new().name("who"));
+    let mcp = server([greet("greet", true)])
+        .add_transform(ToolTransform::new([("greet", config)]).unwrap());
+    let client = connect(&mcp).await;
+
+    let id = start(&client, "hello", json!({"who": "Ada"})).await;
+    let task = settle(&client, &id).await;
+
+    assert_eq!(result_text(&task), "Hello, Ada!");
+    assert_eq!(
+        task["result"]["structuredContent"],
+        json!({"result": "Hello, Ada!"})
+    );
+}
+
+#[tokio::test]
+async fn a_rename_does_not_inherit_the_task_mode_of_a_shadowed_tool() {
+    use fastmcp::transforms::{ToolTransform, ToolTransformConfig};
+
+    let config = ToolTransformConfig::new().name("hello");
+    let mcp = server([
+        greet("hello", TaskConfig::required()),
+        greet("greet", false),
+    ])
+    .add_transform(ToolTransform::new([("greet", config)]).unwrap());
+    let client = connect(&mcp).await;
+
+    let response = call(&client, "hello", json!({"name": "Ada"}))
+        .await
+        .unwrap();
+
+    assert_eq!(kind(&response), "Hello, Ada!");
+}
+
+#[tokio::test]
+async fn a_task_respects_a_non_object_output_override() {
+    use fastmcp::transforms::{ToolTransform, ToolTransformConfig};
+
+    let schema = serde_json::from_value(json!({"type": "string"})).unwrap();
+    let config = ToolTransformConfig::new().output_schema(schema);
+    let mcp = server([greet("greet", true)])
+        .add_transform(ToolTransform::new([("greet", config)]).unwrap());
+    let client = connect(&mcp).await;
+
+    let id = start(&client, "greet", json!({"name": "Ada"})).await;
+    let task = settle(&client, &id).await;
+
+    assert_eq!(result_text(&task), "Hello, Ada!");
+    assert_eq!(task["result"]["structuredContent"], Value::Null);
+    assert_eq!(task["result"]["_meta"]["fastmcp"]["wrap_result"], true);
+}
+
+#[tokio::test]
+async fn a_required_task_cannot_run_inline_with_an_invalid_transformed_argument() {
+    use fastmcp::transforms::{ArgTransform, ToolTransform, ToolTransformConfig};
+
+    let schema = serde_json::from_value(json!({"type":"integer"})).unwrap();
+    let config = ToolTransformConfig::new().argument("name", ArgTransform::new().schema(schema));
+    let mcp = server([greet("greet", TaskConfig::required())])
+        .add_transform(ToolTransform::new([("greet", config)]).unwrap());
+    let client = connect(&mcp).await;
+    let result = error(&client, "greet", json!({"name":"Ada"})).await;
+
+    assert_eq!(
+        result,
+        json!([
+            "result",
+            "invalid arguments: \"name\" must be an integer, not a string"
+        ])
+    );
+}

@@ -117,6 +117,7 @@ pub mod store;
 mod subscriptions;
 pub mod telemetry;
 pub mod tools;
+pub mod transforms;
 pub mod transport;
 
 #[cfg(doctest)]
