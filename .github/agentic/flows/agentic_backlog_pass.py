@@ -33,8 +33,10 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import re
 import subprocess
+import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -223,6 +225,14 @@ def checks(read: Read, head: str) -> dict:
     return {"counts": counts, "failing": failing[:15]}
 
 
+MAX_FIX_PULLS = 3
+# prefect-technologies/fastmcp-oss, for local dry runs only.
+LOCAL_PREFECT_API = (
+    "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab"
+    "/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581"
+)
+
+
 def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
     pull = read(f"{ROOT}/pulls/{number}")
     if not isinstance(pull, dict):
@@ -281,6 +291,19 @@ def bundle(
     }
     if is_pr(item):
         evidence["pull"] = pull_evidence(read, pages, number)
+    else:
+        # An issue's fix PRs decide ASSIGN, TAKEOVER and superseded closes, and the
+        # issue-link gate closes most of them, so read the newest few in full.
+        fixes = [
+            other
+            for other in evidence["linked"]
+            if other.get("kind") == "pr" and not other.get("merged")
+        ]
+        fixes.sort(key=lambda other: other.get("updated_at") or "", reverse=True)
+        evidence["fix_pulls"] = {
+            str(other["number"]): pull_evidence(read, pages, other["number"])
+            for other in fixes[:MAX_FIX_PULLS]
+        }
     return evidence
 
 
@@ -893,13 +916,28 @@ def main() -> None:
     arguments.out.mkdir(parents=True, exist_ok=True)
 
     def next_steps(number: int) -> str | None:
+        # Read the workspace's artifacts over REST: a local run has no Prefect
+        # profile, and the key alone identifies the record.
         try:
-            from flows.agentic_digest import artifacts, next_key
+            from flows.agentic_digest import next_key
 
-            found = artifacts(next_key(number), 1)
-        except Exception:  # noqa: BLE001 - next steps are optional locally
+            request = urllib.request.Request(
+                f"{LOCAL_PREFECT_API}/artifacts/latest/filter",
+                data=json.dumps(
+                    {"artifacts": {"key": {"any_": [next_key(number)]}}, "limit": 1}
+                ).encode(),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {os.environ.get('PREFECT_API_KEY', '')}",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=60) as response:
+                found = json.loads(response.read())
+        except (OSError, ValueError):
             return None
-        return found[0].get("line") if found else None
+        data = found[0].get("data") if found else None
+        return data.get("line") if isinstance(data, dict) else None
 
     now = datetime.now(UTC)
     for number in arguments.numbers:

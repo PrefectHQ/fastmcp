@@ -559,11 +559,14 @@ Pick exactly one verdict per item:
   reopened by assigning its author. Name the pull request and its author, and why it beats
   any competing pull request.
 - FIX: a real, reproducible bug with no usable pull request. Say the shape of the fix.
-- DECIDE: needs the maintainer's call on product or API direction. Ask one yes/no
-  question and give your recommended answer and the fact that decides it. Don't use
-  DECIDE for doubt you could settle by reading more.
+- DECIDE: needs the maintainer's call on product or API direction, including a fix that
+  changes a default users rely on and a do-not-merge hold nothing in context explains.
+  Ask one yes/no question and give your recommended answer and the fact that decides it.
+  Don't use DECIDE for doubt you could settle by reading more.
 - DEFER: a breaking change the maintainer keeps off main for now; it stays open.
-- WAIT: nothing to do yet (the author pushed in the last few days); say what unblocks it.
+- WAIT: nothing to do yet: the author pushed in the last few days, a dependency hasn't
+  released its fix, or the report needs a reproduction only the reporter can give. Say
+  what unblocks it.
 
 The maintainer's standing rules: when unsure, close rather than merge. Breaking changes
 stay open and deferred. A contributor who is engaged but not serious gets assigned and
