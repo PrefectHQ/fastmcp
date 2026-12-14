@@ -5,7 +5,8 @@
 // A [Store] holds JSON objects under a collection and a key, with an
 // optional time to live. It is the Go form of the py-key-value interface
 // that Python FastMCP uses: Get, Put with a TTL, and a Delete that reports
-// whether this call removed the key. Other packages hold the other
+// whether this call removed the key. Go also requires atomic writes
+// conditioned on a key's absence or presence. Other packages hold the other
 // backends: store/file keeps entries in a directory tree, store/redis
 // (a separate module) keeps them in Redis, and store/encrypted wraps any
 // store to encrypt each value with Fernet. store/storetest checks that an
@@ -49,6 +50,11 @@ type Store interface {
 	// treat the key as claimed, such as an assertion ID that must be
 	// accepted once. Python's stores have no such operation.
 	PutIfAbsent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error)
+	// PutIfPresent stores value as Put does only if the key still holds
+	// a live entry. The check and write must be atomic so that a write
+	// racing with Delete cannot recreate an entry. It reports whether
+	// it stored the value.
+	PutIfPresent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error)
 }
 
 // ErrInvalidValue is returned by Put when the value is not a JSON object.

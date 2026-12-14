@@ -61,3 +61,9 @@ func ExampleStore_PutIfAbsent() {
 	recorded, err := s.PutIfAbsent(context.Background(), "jtis", "j1", json.RawMessage(`{}`), 5*time.Minute)
 	fmt.Println(recorded, err)
 }
+
+func ExampleStore_PutIfPresent() {
+	s := redis.New(goredis.NewClient(&goredis.Options{Addr: "localhost:6379"}))
+	replaced, err := s.PutIfPresent(context.Background(), "sessions", "a", json.RawMessage(`{"count":1}`), time.Hour)
+	fmt.Println(replaced, err)
+}

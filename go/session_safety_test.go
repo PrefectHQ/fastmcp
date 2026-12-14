@@ -49,6 +49,13 @@ func (c *countingStore) Put(ctx context.Context, collection, key string, value j
 	return c.Store.Put(ctx, collection, key, value, ttl)
 }
 
+func (c *countingStore) PutIfPresent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	c.mu.Lock()
+	c.ttls[key] = ttl
+	c.mu.Unlock()
+	return c.Store.PutIfPresent(ctx, collection, key, value, ttl)
+}
+
 func (c *countingStore) ttlOf(key string) time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()

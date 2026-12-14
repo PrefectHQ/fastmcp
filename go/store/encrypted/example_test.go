@@ -125,6 +125,15 @@ func ExampleStore_PutIfAbsent() {
 	// Output: true false
 }
 
+func ExampleStore_PutIfPresent() {
+	ctx := context.Background()
+	s, _ := encrypted.New(store.NewMemory(), key)
+	_ = s.Put(ctx, "sessions", "a", json.RawMessage(`{}`), store.NoExpiry)
+	replaced, _ := s.PutIfPresent(ctx, "sessions", "a", json.RawMessage(`{"count":1}`), store.NoExpiry)
+	fmt.Println(replaced)
+	// Output: true
+}
+
 func ExampleKeyFromSecret() {
 	signing, _ := encrypted.KeyFromSecret("upstream-client-secret-value", "fastmcp-jwt-signing-key")
 	fmt.Println(signing)

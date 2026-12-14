@@ -181,6 +181,15 @@ func (s *Store) PutIfAbsent(ctx context.Context, collection, key string, value j
 	return s.inner.PutIfAbsent(ctx, collection, key, envelope, ttl)
 }
 
+// PutIfPresent encrypts value and replaces the envelope only while it is live.
+func (s *Store) PutIfPresent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	envelope, err := s.seal(value)
+	if err != nil {
+		return false, err
+	}
+	return s.inner.PutIfPresent(ctx, collection, key, envelope, ttl)
+}
+
 // seal returns the envelope that holds value encrypted with the store's
 // key.
 func (s *Store) seal(value json.RawMessage) (json.RawMessage, error) {

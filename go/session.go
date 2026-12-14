@@ -39,7 +39,8 @@ var ErrSessionAuth error = &Error{err: sessionError("fastmcp.UserSession require
 	"on unauthenticated connections.")}
 
 // ErrInvalidSession is the error [GetSession] and [EndSession] return for
-// an ID that does not name a session the caller created. The message,
+// an ID that does not name a session the caller created. A write to a
+// session that ended or expired also returns this error. The message,
 // Python FastMCP's, is the same whether no session has the ID or another
 // caller's does, so a caller cannot probe for other callers' sessions. It
 // is an [*Error], so the caller sees its message even when the server
@@ -83,7 +84,7 @@ const userSessionID = "_user"
 // A session holds at most the state [WithMaxSessionSize] allows. One that
 // [CreateSession] made expires after the time [WithSessionTTL] sets,
 // counted from when it was made or last changed; a [UserSession] does not
-// expire.
+// expire. A write cannot recreate a session after [EndSession] or expiry.
 type SessionState struct {
 	store store.Store
 	key   string
@@ -139,7 +140,17 @@ func (s *SessionState) save(ctx context.Context, object map[string]json.RawMessa
 	if s.maxSize > 0 && len(raw) > s.maxSize {
 		return fmt.Errorf("fastmcp: the session's state would take %d bytes, more than the %d the server allows (see WithMaxSessionSize)", len(raw), s.maxSize)
 	}
-	return s.store.Put(ctx, stateCollection, s.key, raw, s.ttl)
+	// Only GetSession sets id. Creation and the implicit user bucket
+	// can write new keys. A resolved handle must never recreate one
+	// that expired or was deleted after the read.
+	if s.id == "" {
+		return s.store.Put(ctx, stateCollection, s.key, raw, s.ttl)
+	}
+	stored, err := s.store.PutIfPresent(ctx, stateCollection, s.key, raw, s.ttl)
+	if err == nil && !stored {
+		return ErrInvalidSession
+	}
+	return err
 }
 
 // state returns the user state in a stored object, empty when it has

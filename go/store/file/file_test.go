@@ -93,12 +93,12 @@ func TestStoreWritesTheFilesPythonWrites(t *testing.T) {
 	}
 }
 
-// files lists the paths of the regular files in fsys.
+// files lists the data files in fsys, excluding the root's advisory lock.
 func files(t *testing.T, fsys fs.FS) []string {
 	t.Helper()
 	var paths []string
 	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
-		if d.Type().IsRegular() {
+		if d.Type().IsRegular() && path != ".fastmcp-put-if-absent.lock" {
 			paths = append(paths, path)
 		}
 		return err
@@ -299,9 +299,9 @@ func filesAndEmptyDirs(t *testing.T, dir string) []string {
 	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
 		entries, _ := fs.ReadDir(fsys, path)
 		switch {
-		case d.Type().IsRegular():
+		case d.Type().IsRegular() && path != ".fastmcp-put-if-absent.lock":
 			paths = append(paths, path)
-		case path != "." && len(entries) == 0:
+		case d.IsDir() && path != "." && len(entries) == 0:
 			paths = append(paths, path+"/")
 		}
 		return err

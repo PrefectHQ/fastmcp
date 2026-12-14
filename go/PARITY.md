@@ -88,9 +88,10 @@ Chris decided (D-numbers are from the decisions record):
   toolchain (local 1.27.4 fails `govulncheck` with five stdlib advisories).
 - Store contract: `Delete` returns true only for a live entry this call
   removed; TTL of zero or less is an error (explicit `NoExpiry`); `Collection`
-  wraps non-object values as `{"items": ...}`; `PutIfAbsent` is atomic in every
-  backend.  Fernet envelope and key derivation match Python; sharing a live
-  OAuthProxy store with a Python server is not promised.
+  wraps non-object values as `{"items": ...}`. Both `PutIfAbsent` and
+  `PutIfPresent` are atomic in every backend. The latter prevents updates
+  from reviving ended sessions. Fernet envelope and key derivation match
+  Python. Sharing a live OAuthProxy store with a Python server is not promised.
 - Origin and Host: on a non-loopback bind with no settings, an `Origin` header
   must equal `Host` and Host is not checked; loopback Host checks apply on
   loopback binds, with allowlists, or with protection on.
@@ -177,9 +178,8 @@ Wire parity:
   stdin EOF. Both stdio and HTTP cancel handlers at the timeout but wait
   for them to return, so a handler that ignores cancellation can block
   `Run` indefinitely (see `run.go`).
-- `end_session` overlapping a `Set` can bring the session back, and an unreadable
-  stored rules record blocks that caller until expiry (same as Python); the
-  session-count cap is approximate across replicas.
+- An unreadable stored rules record blocks that caller until expiry (same
+  as Python). The session-count cap is approximate across replicas.
 - Automatic list-changed re-runs each listener's list through middleware per
   change (O(listeners x middleware)); revisit if listen counts grow.
 - Windows: with a real socket, a stalled client's events stream ends by request

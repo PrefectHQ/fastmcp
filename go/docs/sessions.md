@@ -130,10 +130,14 @@ return fmt.Sprint(cart, found), err
 ```
 
 A session is stored as one value, so two requests that change one session
-at the same moment can lose one change, as in Python. For the same reason
-an `end_session` that overlaps a change can be undone: the change writes
-the session back after `end_session` deleted it. Session state is small,
-and one agent usually drives it one call at a time.
+at the same moment can lose one change, as in Python.
+
+For a session created with `create_session`, the store checks that the
+session is still live as part of each write. If `end_session` or expiry
+wins between the read and the write, `Set`, `Delete`, or `Clear` returns
+`fastmcp.ErrInvalidSession` and the session stays gone. This guarantee
+requires every writer to use conditional updates. Python FastMCP does
+not perform this check.
 
 ## Isolation
 

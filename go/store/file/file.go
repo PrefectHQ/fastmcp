@@ -1,6 +1,8 @@
 // Package file stores key-value entries as files in a directory tree, in
 // the layout Python FastMCP's file store uses, so either can read a tree
-// the other wrote.
+// the other wrote. Go writers coordinate through .fastmcp-put-if-absent.lock in the
+// root. Use a local filesystem with atomic renames and file locks, and
+// keep Python writers off the tree while Go is writing.
 //
 // A [Store] keeps each collection in a directory under its root and each
 // key in a JSON file in that directory:
@@ -111,20 +113,55 @@ func (s *Store) Get(_ context.Context, collection, key string) (json.RawMessage,
 // temporary file in the same directory, syncs it, and renames it over the
 // old one, so a reader sees the old entry or the new one, never part of
 // either.
-func (s *Store) Put(_ context.Context, collection, key string, value json.RawMessage, ttl time.Duration) error {
+func (s *Store) Put(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) error {
+	_, err := s.put(ctx, collection, key, value, ttl, always)
+	return err
+}
+
+// PutIfAbsent writes value only when the key is missing or expired.
+func (s *Store) PutIfAbsent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	return s.put(ctx, collection, key, value, ttl, ifAbsent)
+}
+
+// PutIfPresent writes value only while the key is live.
+func (s *Store) PutIfPresent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	return s.put(ctx, collection, key, value, ttl, ifPresent)
+}
+
+type condition int
+
+const (
+	always condition = iota
+	ifAbsent
+	ifPresent
+)
+
+func (s *Store) put(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration, when condition) (bool, error) {
 	p, err := s.path(collection, key)
 	if err != nil {
-		return err
+		return false, err
 	}
+	lock, err := s.lock(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = lock.Close() }()
 	e, err := store.NewEntry(value, ttl)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if when != always {
+		_, live, readErr := s.Get(ctx, collection, key)
+		if readErr != nil || live != (when == ifPresent) {
+			return false, readErr
+		}
 	}
 	data, _ := json.Marshal(e) // An Entry from NewEntry always encodes.
-	if err := s.root.MkdirAll(path.Dir(p), 0o700); err != nil {
-		return fmt.Errorf("store/file: %w", err)
+	if err = s.root.MkdirAll(path.Dir(p), 0o700); err != nil {
+		return false, wrapError(err)
 	}
-	return wrapError(s.writeAtomic(p, data))
+	err = s.writeAtomic(p, data)
+	return err == nil, wrapError(err)
 }
 
 // wrapError prefixes err with the package name, and returns nil for nil.
@@ -161,47 +198,6 @@ func (s *Store) writeAtomic(name string, data []byte) error {
 	return err
 }
 
-// PutIfAbsent writes value to the file for collection and key unless an
-// entry that has not expired is there. It writes a temporary file and
-// hard-links it to the key's name, which fails when a file is there, so of
-// several callers at once only one links its file. A file whose entry has
-// expired is first taken away as Delete takes it, and the link tried
-// again.
-func (s *Store) PutIfAbsent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
-	p, err := s.path(collection, key)
-	if err != nil {
-		return false, err
-	}
-	e, err := store.NewEntry(value, ttl)
-	if err != nil {
-		return false, err
-	}
-	data, _ := json.Marshal(e) // An Entry from NewEntry always encodes.
-	if err := s.root.MkdirAll(path.Dir(p), 0o700); err != nil {
-		return false, fmt.Errorf("store/file: %w", err)
-	}
-	tmp := tempName(p)
-	if err := s.root.WriteFile(tmp, data, 0o600); err != nil {
-		return false, fmt.Errorf("store/file: %w", err)
-	}
-	defer func() { _ = s.root.Remove(tmp) }()
-	for {
-		err := s.root.Link(tmp, p)
-		if !errors.Is(err, fs.ErrExist) {
-			return err == nil, wrapError(err)
-		}
-		// Something is there. A live entry wins; an expired one is taken
-		// away, by one caller only, and the link tried again.
-		_, live, err := s.Get(ctx, collection, key)
-		if err == nil && !live {
-			_, err = s.Delete(ctx, collection, key)
-		}
-		if err != nil || live {
-			return false, err
-		}
-	}
-}
-
 // Delete removes the file for collection and key, and reports whether
 // this call removed an entry that had not expired. It first renames the
 // file to a name of its own, so of several callers deleting at once only
@@ -214,11 +210,16 @@ func (s *Store) PutIfAbsent(ctx context.Context, collection, key string, value j
 // as the memory and Redis stores do. A file that does not hold an entry
 // document is removed and counts as expired. Something under the key that
 // cannot be read, such as a directory, is renamed back and is an error.
-func (s *Store) Delete(_ context.Context, collection, key string) (bool, error) {
+func (s *Store) Delete(ctx context.Context, collection, key string) (bool, error) {
 	p, err := s.path(collection, key)
 	if err != nil {
 		return false, err
 	}
+	lock, err := s.lock(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = lock.Close() }()
 	claimed := tempName(p)
 	err = s.root.Rename(p, claimed)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -256,7 +257,7 @@ func (s *Store) Cull(ctx context.Context) error {
 		files, _ := fs.ReadDir(fsys, dir.Name())
 		for _, f := range files {
 			if path.Ext(f.Name()) == ".json" {
-				s.cullFile(path.Join(dir.Name(), f.Name()))
+				s.cullFile(ctx, path.Join(dir.Name(), f.Name()))
 			}
 		}
 	}
@@ -268,7 +269,7 @@ func (s *Store) Cull(ctx context.Context) error {
 // is its inode on Unix and its file ID on Windows, and its modification
 // time: a Put replaces the file with a new one, which can have the same
 // size and, within one clock tick, the same modification time.
-func (s *Store) cullFile(name string) {
+func (s *Store) cullFile(ctx context.Context, name string) {
 	before, err := s.root.Stat(name)
 	if err != nil {
 		return
@@ -281,6 +282,11 @@ func (s *Store) cullFile(name string) {
 	if json.Unmarshal(data, &e) != nil || !e.Expired(time.Now()) {
 		return
 	}
+	lock, err := s.lock(ctx)
+	if err != nil {
+		return
+	}
+	defer func() { _ = lock.Close() }()
 	after, err := s.root.Stat(name)
 	if err == nil && unchanged(before, after) {
 		_ = s.root.Remove(name)

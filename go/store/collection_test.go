@@ -80,6 +80,9 @@ func TestCollectionPutFailsOnAValueThatDoesNotEncode(t *testing.T) {
 	if stored, err := funcs.PutIfAbsent(t.Context(), "f", func() {}, store.NoExpiry); stored || err == nil {
 		t.Errorf("PutIfAbsent = %v, %v for a func", stored, err)
 	}
+	if stored, err := funcs.PutIfPresent(t.Context(), "f", func() {}, store.NoExpiry); stored || err == nil {
+		t.Errorf("PutIfPresent = %v, %v for a func", stored, err)
+	}
 }
 
 // pythonCollection is testdata/python-collection.json: the JSON object
