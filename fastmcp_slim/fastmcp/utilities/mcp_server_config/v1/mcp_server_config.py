@@ -241,7 +241,7 @@ class MCPServerConfig(BaseModel):
         if not file_path.exists():
             raise FileNotFoundError(f"Configuration file not found: {file_path}")
 
-        with file_path.open("r", encoding="utf-8") as f:
+        with file_path.open("r", encoding="utf-8-sig") as f:
             data = json.load(f)
 
         config = cls.model_validate(data)

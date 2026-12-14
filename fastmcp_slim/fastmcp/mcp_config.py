@@ -408,7 +408,7 @@ class MCPConfig(BaseModel):
     def from_file(cls, file_path: Path) -> Self:
         """Load configuration from JSON file."""
         if file_path.exists() and (
-            content := file_path.read_text(encoding="utf-8").strip()
+            content := file_path.read_text(encoding="utf-8-sig").strip()
         ):
             return cls.model_validate_json(content)
 
@@ -440,7 +440,7 @@ def update_config_file(
     This is used for updating the mcpServer configurations of third-party tools so we do not
     worry about transforming server objects here. A missing or empty file is treated as a
     config with no servers, so it is created on write."""
-    if file_path.exists() and file_path.read_text(encoding="utf-8").strip():
+    if file_path.exists() and file_path.read_text(encoding="utf-8-sig").strip():
         config = MCPConfig.from_file(file_path)
     else:
         config = MCPConfig()

@@ -196,7 +196,7 @@ def _resolve_json_spec(path: Path) -> str | dict[str, Any]:
         sys.exit(1)
 
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         console.print(
             f"[bold red]Error:[/bold red] Invalid JSON in {escape_rich_markup(str(path))}: {exc}"
