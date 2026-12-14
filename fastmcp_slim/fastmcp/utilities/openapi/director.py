@@ -182,9 +182,10 @@ def _prepare_parameter_map(
 class RequestDirector:
     """Builds httpx.Request objects from HTTPRoute and arguments using openapi-core."""
 
-    def __init__(self, spec: SchemaPath):
+    def __init__(self, spec: SchemaPath, *, allow_path_slashes: bool = False):
         """Initialize with a parsed SchemaPath object."""
         self._spec = spec
+        self._allow_path_slashes = allow_path_slashes
 
     def build(
         self,
@@ -499,7 +500,9 @@ class RequestDirector:
             Complete URL with path parameters substituted
         """
         # Substitute path parameters with URL-encoding to prevent
-        # path traversal and SSRF via crafted parameter values
+        # path traversal and SSRF via crafted parameter values. Servers often
+        # decode the path before they route it, so anything that could move the
+        # request to another route is rejected at every encoding layer.
         url_path = path_template
         for param_name, param_value in path_params.items():
             placeholder = f"{{{param_name}}}"
@@ -512,6 +515,13 @@ class RequestDirector:
                     ):
                         raise ValueError(
                             f"Path parameter '{param_name}' cannot contain dot segments"
+                        )
+                    if not self._allow_path_slashes and (
+                        "/" in decoded or "\\" in decoded
+                    ):
+                        raise ValueError(
+                            f"Path parameter '{param_name}' cannot contain slashes. "
+                            "If the API needs them, set allow_path_slashes=True"
                         )
                     expanded = unquote(decoded)
                     if expanded == decoded:

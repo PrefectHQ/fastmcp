@@ -79,6 +79,7 @@ class OpenAPIProvider(Provider):
         mcp_names: dict[str, str] | None = None,
         tags: set[str] | None = None,
         validate_output: bool = True,
+        allow_path_slashes: bool = False,
     ):
         """Initialize provider by parsing OpenAPI spec and creating components.
 
@@ -97,6 +98,11 @@ class OpenAPIProvider(Provider):
                 extracted from the OpenAPI spec for response validation. If
                 False, a permissive schema is used instead, allowing any
                 response structure while still returning structured JSON.
+            allow_path_slashes: Whether path parameter values may contain slashes.
+                False (default) rejects them. Many servers decode %2F before
+                routing, so a value like "1/admin" could reach an endpoint the
+                spec doesn't declare. Set True for APIs that need slashes in path
+                values, such as GitLab project paths.
         """
         super().__init__()
 
@@ -123,7 +129,9 @@ class OpenAPIProvider(Provider):
         # Create openapi-core Spec and RequestDirector
         try:
             self._spec = SchemaPath.from_dict(cast(Any, openapi_spec))
-            self._director = RequestDirector(self._spec)
+            self._director = RequestDirector(
+                self._spec, allow_path_slashes=allow_path_slashes
+            )
         except Exception as e:
             logger.exception("Failed to initialize RequestDirector")
             raise ValueError(f"Invalid OpenAPI specification: {e}") from e
