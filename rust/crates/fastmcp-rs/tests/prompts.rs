@@ -119,7 +119,12 @@ async fn prompts_list_their_arguments_from_the_signature() {
             "name": "language",
             "required": false
           }
-        ]
+        ],
+        "_meta": {
+          "fastmcp": {
+            "tags": []
+          }
+        }
       },
       {
         "name": "total",
@@ -129,7 +134,12 @@ async fn prompts_list_their_arguments_from_the_signature() {
             "description": "Provide a value matching the following JSON schema: {\"items\":{\"format\":\"int64\",\"type\":\"integer\"},\"type\":\"array\"}. Encode non-string values as JSON.",
             "required": true
           }
-        ]
+        ],
+        "_meta": {
+          "fastmcp": {
+            "tags": []
+          }
+        }
       }
     ]
     "#);

@@ -111,7 +111,10 @@ async fn the_tool_links_to_its_resource() {
 
     assert_eq!(
         json!(tools[0].meta),
-        json!({ "ui": { "resourceUri": "ui://weather/dashboard" } })
+        json!({
+            "fastmcp": { "tags": [] },
+            "ui": { "resourceUri": "ui://weather/dashboard" }
+        })
     );
     client.close().await.unwrap();
 }

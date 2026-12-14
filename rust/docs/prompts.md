@@ -41,6 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_value(&listed)?,
         json!([{
             "name": "review_code",
+            "_meta": { "fastmcp": { "tags": [] } },
             "description": "Ask for a code review.",
             "arguments": [
                 { "name": "code", "description": "The code to review.", "required": true },
@@ -301,9 +302,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 and read it in the closure with `arguments.get::<T>(name)`, which returns
 the same invalid-params error as the attribute. Builder methods set
 `description`, `title`, `tags`, `icons`, and `meta`. `meta` merges its keys
-into the prompt's `_meta`, as `Tool::meta` does. The tags are added when
-the prompt is listed, so they survive any `meta` call, and they replace a
-`fastmcp.tags` key that `meta` set, as in fastmcp for Python.
+into the prompt's `_meta`, as `Tool::meta` does. Explicit tags take
+precedence over tags from `meta`. Prompts list `_meta.fastmcp.tags` as `[]`
+when neither source supplies tags.
 
 ```rust
 use fastmcp::{

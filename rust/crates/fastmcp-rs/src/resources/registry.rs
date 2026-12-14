@@ -20,14 +20,14 @@ impl Entry for Resource {
         &self.uri
     }
     fn version_id(&self) -> Option<&str> {
-        self.meta.as_ref()?.get("fastmcp")?.get("version")?.as_str()
+        self.meta.get("fastmcp")?.get("version")?.as_str()
     }
     fn guarded_entry(&self) -> crate::auth::Guarded {
         self.guarded()
     }
     fn set_versions(&mut self, versions: Vec<String>) {
         let patch = crate::versions::metadata("versions", serde_json::json!(versions));
-        self.meta = Some(super::merge(self.meta.take().unwrap_or_default(), patch));
+        self.meta = super::merge(std::mem::take(&mut self.meta), patch);
     }
 }
 

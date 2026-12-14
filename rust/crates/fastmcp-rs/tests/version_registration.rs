@@ -72,7 +72,7 @@ async fn lists_only_versions_the_caller_can_use() {
     assert_eq!(tools.len(), 1);
     assert_eq!(
         json!(tools[0].meta)["fastmcp"],
-        json!({"version":"1.10", "versions":["1.10", "1.9"]})
+        json!({"tags":[],"version":"1.10", "versions":["1.10", "1.9"]})
     );
 }
 
@@ -160,7 +160,7 @@ async fn prompts_and_both_kinds_of_resources_select_by_version(
     let fixed = client.read_resource("cfg://text").await.unwrap();
     let template = client.read_resource("cfg://city").await.unwrap();
     client.close().await.unwrap();
-    let meta = json!({"version":"2","versions":["2","1.9"]});
+    let meta = json!({"tags":[],"version":"2","versions":["2","1.9"]});
     assert_eq!(json!(prompts[0].meta)["fastmcp"], meta);
     assert_eq!(json!(resources[0].meta)["fastmcp"], meta);
     assert_eq!(json!(templates[0].meta)["fastmcp"], meta);
@@ -363,7 +363,7 @@ async fn visibility_selects_before_listing_and_lookup_for_every_kind() {
         .disable(after_first());
     let client = Client::connect(&server).await.unwrap();
     let tools = client.list_tools().await.unwrap();
-    let meta = json!({"version":"1.9","versions":["1.9"]});
+    let meta = json!({"tags":[],"version":"1.9","versions":["1.9"]});
     assert_eq!(tools.len(), 2);
     assert_eq!(json!(tools[0].meta)["fastmcp"], meta);
     assert_eq!(tools[1].name, "plain");

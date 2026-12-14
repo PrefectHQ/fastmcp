@@ -17,7 +17,6 @@ mod uri_template;
 use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
 use futures::{FutureExt, future::BoxFuture};
-use serde_json::json;
 
 pub(crate) use self::registry::Registry;
 use self::template::Template;
@@ -37,7 +36,7 @@ use crate::{
     middleware::{RequestError, Subject},
     protocol::{self, JsonObject},
     server::{changes::Changed, state::StateRequirement},
-    tools::merge,
+    tools::{component_meta, merge, tagged},
 };
 
 /// The variable names of the URI template `source`, in order, or none when
@@ -90,7 +89,7 @@ pub struct Resource {
     description: Option<String>,
     mime_type: Option<String>,
     tags: Vec<String>,
-    meta: Option<JsonObject>,
+    meta: JsonObject,
     icons: Option<Vec<protocol::Icon>>,
     annotations: Option<protocol::Annotations>,
     size: Option<u64>,
@@ -158,7 +157,7 @@ impl Resource {
             description: None,
             mime_type: mime_type.map(str::to_owned),
             tags: Vec::new(),
-            meta: None,
+            meta: component_meta(),
             icons: None,
             annotations: None,
             size: None,
@@ -212,7 +211,8 @@ impl Resource {
         ))
     }
 
-    /// Tags, sent in `_meta.fastmcp.tags`.
+    /// Replaces the explicit tags in `_meta.fastmcp.tags`. An empty
+    /// collection restores the tags supplied by `meta` or an empty list.
     #[must_use]
     pub fn tags<S: Into<String>>(mut self, tags: impl IntoIterator<Item = S>) -> Resource {
         self.tags = tags.into_iter().map(Into::into).collect();
@@ -224,7 +224,7 @@ impl Resource {
     /// so tags and a `fastmcp` key set here are both kept.
     #[must_use]
     pub fn meta(mut self, meta: JsonObject) -> Resource {
-        self.meta = Some(merge(self.meta.take().unwrap_or_default(), meta));
+        self.meta = merge(self.meta, meta);
         self
     }
 
@@ -304,14 +304,8 @@ impl Resource {
         self
     }
 
-    fn listed_meta(&self) -> Option<protocol::MetaObject> {
-        let meta = self.meta.clone();
-        if self.tags.is_empty() {
-            return meta.map(protocol::MetaObject);
-        }
-        let mut tags = JsonObject::new();
-        tags.insert("fastmcp".to_owned(), json!({ "tags": self.tags }));
-        Some(protocol::MetaObject(merge(meta.unwrap_or_default(), tags)))
+    fn listed_meta(&self) -> protocol::MetaObject {
+        protocol::MetaObject(tagged(self.meta.clone(), &self.tags))
     }
 
     fn definition(&self) -> protocol::Resource {
@@ -319,7 +313,7 @@ impl Resource {
         definition.title.clone_from(&self.title);
         definition.description.clone_from(&self.description);
         definition.mime_type.clone_from(&self.mime_type);
-        definition.meta = self.listed_meta();
+        definition.meta = Some(self.listed_meta());
         definition.icons.clone_from(&self.icons);
         definition.annotations.clone_from(&self.annotations);
         definition.size = self.size;
@@ -331,7 +325,7 @@ impl Resource {
         definition.title.clone_from(&self.title);
         definition.description.clone_from(&self.description);
         definition.mime_type.clone_from(&self.mime_type);
-        definition.meta = self.listed_meta();
+        definition.meta = Some(self.listed_meta());
         definition.icons.clone_from(&self.icons);
         definition.annotations.clone_from(&self.annotations);
         definition
@@ -545,10 +539,14 @@ mod tests {
                     "uri": "a://fixed", "name": "a://fixed", "mimeType": "text/plain", "size": 42,
                     "icons": [{ "src": "https://a.example/r.png" }],
                     "annotations": { "audience": ["user"], "priority": 0.5 },
-                    "_meta": { "ui": { "csp": { "connectDomains": ["https://api.example"] } } },
+                    "_meta": {
+                        "fastmcp": { "tags": [] },
+                        "ui": { "csp": { "connectDomains": ["https://api.example"] } },
+                    },
                 }]),
                 json!([{
                     "uriTemplate": "a://{x}", "name": "a://{x}", "mimeType": "text/plain",
+                    "_meta": { "fastmcp": { "tags": [] } },
                     "icons": [{ "src": "https://a.example/r.png" }],
                     "annotations": { "audience": ["user"], "priority": 0.5 },
                 }]),

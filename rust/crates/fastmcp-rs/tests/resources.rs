@@ -120,7 +120,10 @@ async fn fixed_resources_are_listed() {
                 "mimeType": "application/json",
                 "_meta": { "fastmcp": { "tags": ["ops"] } }
             },
-            { "uri": "region://current", "name": "region", "mimeType": "text/plain" }
+            {
+                "uri": "region://current", "name": "region", "mimeType": "text/plain",
+                "_meta": { "fastmcp": { "tags": [] } }
+            }
         ])
     );
     client.close().await.unwrap();
@@ -287,7 +290,11 @@ async fn a_macro_free_resource_reads_its_params() {
     assert_eq!(
         (template, json!(contents)),
         (
-            json!([{ "uriTemplate": "items://{id}", "name": "item", "title": "Item", "description": "One item.", "mimeType": "text/plain" }]),
+            json!([{
+                "uriTemplate": "items://{id}", "name": "item", "title": "Item",
+                "description": "One item.", "mimeType": "text/plain",
+                "_meta": { "fastmcp": { "tags": [] } }
+            }]),
             text("items://3", "text/plain", "item 3")
         )
     );

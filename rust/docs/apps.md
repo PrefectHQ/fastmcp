@@ -69,7 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tools = client.list_tools().await?;
     assert_eq!(
         json!(tools[0].meta),
-        json!({ "ui": { "resourceUri": "ui://sales/chart" } })
+        json!({ "fastmcp": { "tags": [] }, "ui": { "resourceUri": "ui://sales/chart" } })
     );
 
     let page = client.read_resource("ui://sales/chart").await?;
@@ -146,7 +146,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listed = client.list_resources().await?;
     assert_eq!(
         json!(listed[0].meta),
-        json!({ "ui": {
+        json!({ "fastmcp": { "tags": [] }, "ui": {
             "csp": { "connectDomains": ["https://api.example.com"] },
             "permissions": { "clipboardWrite": {} },
             "prefersBorder": false,

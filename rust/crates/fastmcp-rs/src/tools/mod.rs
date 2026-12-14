@@ -77,9 +77,7 @@ pub struct Tool {
     timeout: Option<Duration>,
     task: TaskConfig,
     pub(crate) auth: crate::auth::AuthChecks,
-    /// The tags, which every change to `_meta` writes back into
-    /// `_meta.fastmcp.tags`.
-    tags: Vec<String>,
+    tags: ComponentTags,
     /// Why the last [`Tool::output_schema`] could not be used, which
     /// registering reports.
     invalid_output_schema: Option<String>,
@@ -99,6 +97,7 @@ impl Tool {
         let name = name.into();
         let input_schema = Arc::new(schema::input_schema::<A>(&name));
         let mut definition = protocol::Tool::new_with_raw(name, None, Arc::clone(&input_schema));
+        definition.meta = Some(protocol::MetaObject(component_meta()));
         definition.output_schema = R::output_schema().map(Arc::new);
         let handler = Arc::new(handler);
         let handler: Handler = Arc::new(move |ctx: Context, arguments| {
@@ -119,7 +118,7 @@ impl Tool {
             timeout: None,
             task: TaskConfig::forbidden(),
             auth: crate::auth::AuthChecks::default(),
-            tags: Vec::new(),
+            tags: ComponentTags::default(),
             invalid_output_schema: None,
         }
     }
@@ -145,11 +144,13 @@ impl Tool {
         self.meta(json!({ "fastmcp": { "version": version.into() } }))
     }
 
-    /// Tags, sent in `_meta.fastmcp.tags`.
+    /// Replaces the explicit tags in `_meta.fastmcp.tags`. An empty
+    /// collection restores the tags supplied by `meta` or an empty list.
     #[must_use]
     pub fn tags<S: Into<String>>(mut self, tags: impl IntoIterator<Item = S>) -> Tool {
-        self.tags = tags.into_iter().map(Into::into).collect();
-        self.meta(json!({}))
+        let tags = tags.into_iter().map(Into::into).collect();
+        self.tags.replace(&mut self.definition.meta, tags);
+        self
     }
 
     /// Hints that the tool does not change its environment.
@@ -254,9 +255,7 @@ impl Tool {
             );
             return self;
         };
-        let current = self.definition.meta.take().unwrap_or_default();
-        let meta = tagged(merge(current.0, meta), &self.tags);
-        self.definition.meta = Some(protocol::MetaObject(meta));
+        self.tags.merge_into(&mut self.definition.meta, meta);
         self
     }
 
@@ -422,6 +421,57 @@ impl std::fmt::Debug for Tool {
     }
 }
 
+/// Tools and prompts expose their definitions directly. Keep the tags
+/// supplied by metadata so that clearing an explicit override restores
+/// the tags that visibility rules would otherwise see.
+#[derive(Clone, Default)]
+pub(crate) struct ComponentTags {
+    explicit: Vec<String>,
+    from_meta: Option<Value>,
+}
+
+impl ComponentTags {
+    pub(crate) fn replace(&mut self, meta: &mut Option<protocol::MetaObject>, tags: Vec<String>) {
+        self.explicit = tags;
+        let listed = if self.explicit.is_empty() {
+            self.from_meta.clone().unwrap_or_else(|| json!([]))
+        } else {
+            json!(self.explicit)
+        };
+        let current = meta.take().unwrap_or_default();
+        *meta = Some(protocol::MetaObject(merge(
+            current.0,
+            crate::versions::metadata("tags", listed),
+        )));
+    }
+
+    pub(crate) fn merge_into(
+        &mut self,
+        meta: &mut Option<protocol::MetaObject>,
+        patch: protocol::JsonObject,
+    ) {
+        if let Some(fields) = patch.get("fastmcp") {
+            if let Some(tags) = fields.get("tags") {
+                self.from_meta = Some(tags.clone());
+            } else if !fields.is_object() {
+                self.from_meta = None;
+            }
+        }
+        let current = meta.take().unwrap_or_default();
+        *meta = Some(protocol::MetaObject(tagged(
+            merge(current.0, patch),
+            &self.explicit,
+        )));
+    }
+}
+
+/// Python lists an empty tag array even for untagged components. Set the
+/// default before merging user metadata so tags used by visibility rules
+/// survive when they only appear in `meta`.
+pub(crate) fn component_meta() -> protocol::JsonObject {
+    crate::versions::metadata("tags", json!([]))
+}
+
 /// `meta` with `tags` in `_meta.fastmcp.tags`, replacing any tags there
 /// and a `fastmcp` value that is not an object, so that a component's own
 /// tags always win, as in fastmcp for Python.  With no tags, `meta` is
@@ -563,7 +613,10 @@ mod tests {
             .app(AppConfig::new().domain("t.example"))
             .visibility([AppVisibility::App]),
         "_meta",
-        json!({ "ui": { "resourceUri": "ui://t/page", "domain": "t.example", "visibility": ["app"] } })
+        json!({
+            "fastmcp": { "tags": [] },
+            "ui": { "resourceUri": "ui://t/page", "domain": "t.example", "visibility": ["app"] }
+        })
     )]
     #[tokio::test]
     async fn clients_list_the_tools_metadata(
@@ -618,6 +671,20 @@ mod tests {
         assert_eq!(json!(tool.definition.meta), expected);
     }
 
+    #[rstest]
+    #[case::removed(json!(null), json!([]))]
+    #[case::replaced(json!("new"), json!([]))]
+    #[case::merged(json!({"version": "2"}), json!(["private"]))]
+    fn clearing_tags_uses_the_latest_metadata(#[case] namespace: Value, #[case] expected: Value) {
+        let tool = plain()
+            .meta(json!({"fastmcp": {"tags": ["private"]}}))
+            .tags(["temporary"])
+            .meta(json!({"fastmcp": namespace}))
+            .tags::<String>([]);
+
+        assert_eq!(json!(tool.definition.meta)["fastmcp"]["tags"], expected);
+    }
+
     #[test]
     fn meta_that_is_not_an_object_is_ignored_with_a_warning() {
         let (logs, _guard) = Logs::capture();
@@ -632,7 +699,7 @@ mod tests {
                 logs.messages().first().map(String::as_str)
             ),
             (
-                json!({ "a": 1 }),
+                json!({ "a": 1, "fastmcp": { "tags": [] } }),
                 Some("ignoring _meta that is not a JSON object")
             )
         );
