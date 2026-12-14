@@ -517,3 +517,68 @@ async fn an_in_process_call_refuses_a_mounted_tool_the_callers_auth_middleware_d
         Some("unknown tool: t (-32602)".to_owned())
     );
 }
+
+fn deploy() -> Tool {
+    Tool::new("deploy", |_: Context, _: JsonObject| async { "deployed" })
+}
+
+fn admin(server: &FastMCP) -> Context {
+    let mut request = snapshot(None);
+    request.access_token = Some(crate::AccessToken::new(
+        "admin",
+        "client",
+        ["admin".to_owned()],
+    ));
+    Context::detached(&server.handle(), request, (), CancellationToken::new()).unwrap()
+}
+
+#[rstest]
+#[case::local(FastMCP::new("s").tool(deploy().task(true)))]
+#[case::mounted(FastMCP::new("s").mount(&FastMCP::new("child").tool(deploy().task(true)), None))]
+#[tokio::test]
+async fn task_lookup_and_execution_enforce_the_servers_auth_middleware(#[case] server: FastMCP) {
+    let checks = crate::auth::require_scopes(["admin"]);
+    let server = server.middleware(crate::auth::AuthMiddleware::new(checks));
+    let handle = server.handle();
+    let admin = admin(&server);
+    let anonymous = detached(&server, None);
+    let params = CallToolRequestParams::new("deploy");
+
+    let found = handle.find_tool("deploy", &admin).await.unwrap();
+    let allowed = handle
+        .answer_task_call(params.clone(), admin)
+        .await
+        .unwrap();
+    let hidden = handle.find_tool("deploy", &anonymous).await;
+    let missing = handle.find_tool("missing", &anonymous).await;
+    let denied = handle
+        .answer_task_call(params, anonymous)
+        .await
+        .unwrap_err();
+
+    assert!(found.task.supports_tasks());
+    let CallToolResponse::Complete(result) = allowed else {
+        panic!("input requested")
+    };
+    assert_eq!(result.content[0].as_text().unwrap().text, "deployed");
+    assert!(hidden.is_none());
+    assert!(missing.is_none());
+    assert_eq!(denied.message(), "unknown tool: deploy");
+}
+
+#[rstest]
+#[case::local(FastMCP::new("s").tool(deploy()))]
+#[case::mounted(FastMCP::new("s").mount(&FastMCP::new("child").tool(deploy()), None))]
+#[tokio::test]
+async fn a_worker_cannot_run_a_direct_only_tool(#[case] server: FastMCP) {
+    let params = CallToolRequestParams::new("deploy");
+    let ctx = detached(&server, None);
+
+    let denied = server
+        .handle()
+        .answer_task_call(params, ctx)
+        .await
+        .unwrap_err();
+
+    assert_eq!(denied.message(), "unknown tool: deploy");
+}

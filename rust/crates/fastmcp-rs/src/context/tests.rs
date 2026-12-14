@@ -119,6 +119,16 @@ fn detached(sink: impl ContextSink, cancel: CancellationToken) -> Context {
     Context::detached(&FastMCP::new("s").handle(), snapshot(), sink, cancel).unwrap()
 }
 
+#[test]
+fn a_detached_sink_without_its_own_deadline_uses_the_servers_request_state_ttl() {
+    let ttl = std::time::Duration::from_secs(37);
+    let server = FastMCP::new("s").request_state_ttl(ttl);
+    let ctx =
+        Context::detached(&server.handle(), snapshot(), (), CancellationToken::new()).unwrap();
+
+    assert_eq!(ctx.request_state_ttl(), ttl);
+}
+
 #[tokio::test]
 async fn a_detached_context_logs_and_reports_progress_through_its_sink() {
     let (events, mut received) = mpsc::unbounded_channel();
