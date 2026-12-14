@@ -14,9 +14,11 @@ use crate::{
     Context, FastMCP, ServerHandle,
     auth::{AuthChecks, AuthMiddleware, checks::tests::Stdio, require_scopes, restrict_tag},
     client::{Client, ConnectTarget},
+    middleware::RequestError,
     prompts::{Arguments, Message, Prompt},
     resources::{Params, Resource},
     tools::Tool,
+    transforms::{ServedPrompt, ServedTool, Transform},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -486,8 +488,7 @@ impl crate::providers::Provider for LivePrompts {
     fn list_prompts(
         &self,
         _: &Context,
-    ) -> impl Future<Output = Result<Vec<crate::protocol::Prompt>, crate::middleware::RequestError>>
-    {
+    ) -> impl Future<Output = Result<Vec<crate::protocol::Prompt>, RequestError>> {
         self.0.send(()).unwrap();
         std::future::ready(Ok(Vec::new()))
     }
@@ -507,5 +508,74 @@ async fn a_mounted_tool_change_leaves_live_prompt_sources_alone() {
 
     assert_eq!(changes.recv().await.as_deref(), Some("tools"));
     assert_eq!(rx.len(), 0);
+    client.close().await.unwrap();
+}
+
+/// A transform can consult other lists while deciding which tools to
+/// expose. A registration replay must leave those lists intact.
+struct ToolDependencies(mpsc::UnboundedSender<[usize; 3]>);
+
+impl Transform for ToolDependencies {
+    async fn list_tools(
+        &self,
+        tools: Vec<ServedTool>,
+        ctx: &Context,
+    ) -> Result<Vec<ServedTool>, RequestError> {
+        let counts = [
+            ctx.list_prompts().await?.len(),
+            ctx.list_resources().await?.len(),
+            ctx.list_resource_templates().await?.len(),
+        ];
+        self.0.send(counts).unwrap();
+        Ok(tools)
+    }
+}
+
+#[tokio::test]
+async fn replaying_a_tool_preserves_the_other_lists_its_transform_reads() {
+    let (tx, mut counts) = mpsc::unbounded_channel();
+    let server = FastMCP::new("notes")
+        .prompt(prompt("summary"))
+        .resource(resource("notes://index"))
+        .resource(resource("notes://{id}"))
+        .add_transform(ToolDependencies(tx));
+    let (client, mut changes) = listening(&server).await;
+
+    server.handle().add_tool(tool("read")).unwrap();
+    server.handle().notify_prompts_changed();
+
+    assert_eq!(changes.recv().await.as_deref(), Some("tools"));
+    assert_eq!(counts.try_recv().unwrap(), [1, 1, 1]);
+    assert_eq!(counts.try_recv().unwrap(), [1, 1, 1]);
+    client.close().await.unwrap();
+}
+
+struct PromptDependencies(mpsc::UnboundedSender<usize>);
+
+impl Transform for PromptDependencies {
+    async fn list_prompts(
+        &self,
+        prompts: Vec<ServedPrompt>,
+        ctx: &Context,
+    ) -> Result<Vec<ServedPrompt>, RequestError> {
+        self.0.send(ctx.list_tools().await?.len()).unwrap();
+        Ok(prompts)
+    }
+}
+
+#[tokio::test]
+async fn replaying_a_prompt_preserves_the_tools_its_transform_reads() {
+    let (tx, mut counts) = mpsc::unbounded_channel();
+    let server = FastMCP::new("notes")
+        .tool(tool("read"))
+        .add_transform(PromptDependencies(tx));
+    let (client, mut changes) = listening(&server).await;
+
+    server.handle().add_prompt(prompt("summary")).unwrap();
+    server.handle().notify_tools_changed();
+
+    assert_eq!(changes.recv().await.as_deref(), Some("prompts"));
+    assert_eq!(counts.try_recv().unwrap(), 1);
+    assert_eq!(counts.try_recv().unwrap(), 1);
     client.close().await.unwrap();
 }
