@@ -187,12 +187,10 @@ func TestBearerTokenIsNotSentToAnotherOrigin(t *testing.T) {
 
 func TestConnectRefusesAHeaderTheProtocolSets(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"Mcp-Protocol-Version", "mcp-method", "Content-Type", "accept"} {
+	for _, name := range []string{"Mcp-Protocol-Version", "mcp-method", "Content-Type", "accept", "Last-Event-ID"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ts := headerEcho(t)
-
-			_, err := client.Connect(t.Context(), client.HTTP(ts.URL, client.WithHeader(name, "nope")))
+			_, err := client.Connect(t.Context(), client.HTTP("http://127.0.0.1:1/mcp", client.WithHeader(name, "nope")))
 
 			if !errors.Is(err, client.ErrReservedHeader) || !strings.Contains(err.Error(), name) {
 				t.Fatalf("got %v", err)

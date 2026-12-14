@@ -159,12 +159,9 @@ Wire parity:
   transport: Bad Request` prefix; go-sdk answers an old `MCP-Protocol-Version`
   with a plain-text 400 and omits `requested` in -32022 data (SDK behaviour, no
   upstream issues per decision).
-- Methods other than POST and DELETE without a token get 401; Python and Rust
-  answer 405 first.  Align (`handler.go`).
-- Client reserved headers: Rust errors at connect, Go silently ignores; align
-  to error.  Client: timeout spanning local handler time across input rounds,
-  URL-mode elicitation declaration, roots `file://` validation, a list-changed
-  stream ending silently, the bearer token re-sent on a cross-origin redirect.
+- Client: timeout spanning local handler time across input rounds, URL-mode
+  elicitation declaration, roots `file://` validation, a list-changed stream
+  ending silently.
 - Nested in-process calls share the caller's value map.
 - Tools added through `Server.MCP()` keep go-sdk header bindings; a narrowed
   screen covers disabled ones; the header-check screen recognises only a
