@@ -987,7 +987,9 @@ export function assertHttpAuthorizationUrl(url: URL): void {
 async function openBrowser(url: string): Promise<void> {
   const { spawn } = await import('child_process')
   if (process.platform === 'win32') {
-    spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' })
+    // Not `cmd /c start`: cmd.exe treats `&` and `%` in the URL as shell syntax.
+    const rundll32 = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\rundll32.exe`
+    spawn(rundll32, ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore' })
   } else if (process.platform === 'darwin') {
     spawn('open', [url], { detached: true, stdio: 'ignore' })
   } else {
