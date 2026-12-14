@@ -47,7 +47,7 @@ for what landed.
 | 24 | Background tasks on docket-rs | in progress, branch `tasks` | `fastmcp-rs-tasks` |
 | 25 | Sessions | not started | `UserSession`, per-user visibility |
 | 26 | Named auth providers | not started (wave 4b) | `fastmcp-rs-auth-providers` |
-| 27 | Events extension | in progress, branch `events`, with helper branches `events-redis` and `events-webhooks` | `fastmcp-rs-events` |
+| 27 | Events extension | implemented | `fastmcp-rs-events`, Redis log, signed webhooks |
 | 28 | Response caching middleware | not started | On the store |
 | 29 | OpenAPI | not started | `fastmcp-rs-openapi` |
 
@@ -63,7 +63,6 @@ progress.
 | --- | --- | --- |
 | `transforms` | 21 transforms | Does not compile (19 errors after the last edits).  Core lookup was tested before them. |
 | `tasks` | 24 tasks on docket-rs | The crate's tests pass; coverage, conformance fixtures and docs left.  Does not advertise `execution.taskSupport` yet: resolve before landing. |
-| `events` | 27 events | Core extension and Redis log merged, Python interop passes, 97.9% lines.  Webhooks not merged yet. |
 | `events-redis` | 27 Redis event log | Merged into `events`. |
 | `events-webhooks` | 27 webhook delivery | 111 of 114 tests pass; merge into `events`. |
 
@@ -339,8 +338,8 @@ Needs 3, 4, 7 (landed).  Python: `fastmcp_events/fastmcp_events/` (`extension.py
 `events/poll` (cursors, `truncated`, `hasMore`, `nextPollMs`), `events/stream`
 push with `notifications/events/{active,event,error,terminated,heartbeat}`
 tagged with the subscription ID (through the request's peer, which lands on
-the POST's stream), heartbeat 1 to 60 s, a bounded queue of 1,000 per
-subscriber that terminates on overflow, webhooks (`events/subscribe`,
+the POST's stream), heartbeat 1 to 60 s, batches of at most 500 events per
+subscriber with a 10-second write deadline, webhooks (`events/subscribe`,
 `unsubscribe`, TTL, Standard Webhooks signatures, signed challenge before
 the first delivery, HTTPS only, the auth crate's SSRF fetcher with the
 connection pinned to the checked address, no redirects, an authenticated

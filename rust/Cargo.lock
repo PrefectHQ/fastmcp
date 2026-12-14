@@ -964,11 +964,34 @@ dependencies = [
 name = "fastmcp-rs-events"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.23.1",
  "fastmcp-rs",
+ "fastmcp-rs-auth",
+ "futures",
  "hmac 0.13.0",
+ "http",
+ "http-body-util",
+ "rand 0.10.5",
+ "rcgen",
  "redis",
  "reqwest",
+ "rmcp",
+ "rstest",
+ "schemars",
+ "serde",
+ "serde_json",
  "sha2 0.11.3",
+ "subtle",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
@@ -3634,6 +3657,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",

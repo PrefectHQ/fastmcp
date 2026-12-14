@@ -3,6 +3,7 @@
 # interop/ip_vectors.py, and interop/oauth_vectors.py: base64url tokens,
 # keys, and IPv6 addresses, not prose.
 extend-exclude = [
+    "crates/fastmcp-rs-events/tests/testdata/webhook_vectors.json",
     "crates/fastmcp-rs-auth/tests/golden/",
     "crates/fastmcp-rs-oauth/tests/golden/",
 ]

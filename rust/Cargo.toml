@@ -104,6 +104,9 @@ tracing-opentelemetry = "0.34.0"
 # JSON object fastmcp-rs writes, so it stays off.
 oas3 = { version = "0.22.0", default-features = false }
 
+# Event timestamps in RFC 3339, as the events extension sends and stores them.
+time = { version = "0.3.55", default-features = false, features = ["std", "formatting", "parsing"] }
+
 # Dev dependencies.
 rstest = "0.29.1"
 insta = { version = "1.49.0", features = ["json"] }

@@ -1,0 +1,268 @@
+{
+  "signatures": [
+    {
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+      "timestamp": 1614265330,
+      "body": "{\"test\": 2432232314}",
+      "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+    },
+    {
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "id": "msg_verification_00",
+      "timestamp": 1765400000,
+      "body": "{\"type\":\"verification\",\"challenge\":\"abc\"}",
+      "signature": "v1,hTgatjr97G81nHH8bygbXk5dESSGz3BKJnceq5dRWWI="
+    },
+    {
+      "secret": "whsec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa==",
+      "id": "msg_é",
+      "timestamp": 0,
+      "body": "{\"data\":{\"name\":\"café 😀\"}}",
+      "signature": "v1,/K99MWRUhcQok2vP8kK706FKkZMSnsCdtsnD8RAy03M="
+    },
+    {
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "id": "msg_empty",
+      "timestamp": 1765400000,
+      "body": "",
+      "signature": "v1,G/Q8ZsHS7Lxo3JPuujh+KbeCzs2bGPvzBEocrW2L2fo="
+    }
+  ],
+  "ids": [
+    {
+      "client_id": "client",
+      "issuer": null,
+      "subject": null,
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{}",
+      "principal": "[\"client\",null,null]",
+      "subscription": "sub_c99685cfa755f1fa236f4725",
+      "client_index": "client-a20b8e5b22c34947fe04c8f771fb290c",
+      "verified": "verified-16496b3200279c7e87cf0f460da01b64"
+    },
+    {
+      "client_id": "client",
+      "issuer": null,
+      "subject": null,
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"repo\": \"api\"}",
+      "principal": "[\"client\",null,null]",
+      "subscription": "sub_c0f599efa1b0db3f06deb85b",
+      "client_index": "client-a20b8e5b22c34947fe04c8f771fb290c",
+      "verified": "verified-16496b3200279c7e87cf0f460da01b64"
+    },
+    {
+      "client_id": "client",
+      "issuer": null,
+      "subject": null,
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"z\": 1, \"a\": [1.0, 0.1, -0.0, 1e+16, 1000000000000000.0, 0.0001, 1e-05, 123456789012345678901234567890]}",
+      "principal": "[\"client\",null,null]",
+      "subscription": "sub_4092cdbafc0a3d9a468ff347",
+      "client_index": "client-a20b8e5b22c34947fe04c8f771fb290c",
+      "verified": "verified-16496b3200279c7e87cf0f460da01b64"
+    },
+    {
+      "client_id": "client",
+      "issuer": null,
+      "subject": null,
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"nested\": {\"b\": null, \"a\": true, \"c\": false}, \"\\u00e9\": \"\\ud83d\\ude00\", \"big\": 2.5e-300}",
+      "principal": "[\"client\",null,null]",
+      "subscription": "sub_099cbb9542cfbe9f586ba1fa",
+      "client_index": "client-a20b8e5b22c34947fe04c8f771fb290c",
+      "verified": "verified-16496b3200279c7e87cf0f460da01b64"
+    },
+    {
+      "client_id": "client",
+      "issuer": "https://issuer.example",
+      "subject": "user-1",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{}",
+      "principal": "[\"client\",\"https://issuer.example\",\"user-1\"]",
+      "subscription": "sub_15c73a490fe4fdd14e6bbe36",
+      "client_index": "client-0e400f70cc8ef0e801fb2aa83a16c07d",
+      "verified": "verified-78571b60afc249f3c37547c30aaf6d8b"
+    },
+    {
+      "client_id": "client",
+      "issuer": "https://issuer.example",
+      "subject": "user-1",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"repo\": \"api\"}",
+      "principal": "[\"client\",\"https://issuer.example\",\"user-1\"]",
+      "subscription": "sub_612c4ced14dc25b157032046",
+      "client_index": "client-0e400f70cc8ef0e801fb2aa83a16c07d",
+      "verified": "verified-78571b60afc249f3c37547c30aaf6d8b"
+    },
+    {
+      "client_id": "client",
+      "issuer": "https://issuer.example",
+      "subject": "user-1",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"z\": 1, \"a\": [1.0, 0.1, -0.0, 1e+16, 1000000000000000.0, 0.0001, 1e-05, 123456789012345678901234567890]}",
+      "principal": "[\"client\",\"https://issuer.example\",\"user-1\"]",
+      "subscription": "sub_53019b92ff99999270f68e07",
+      "client_index": "client-0e400f70cc8ef0e801fb2aa83a16c07d",
+      "verified": "verified-78571b60afc249f3c37547c30aaf6d8b"
+    },
+    {
+      "client_id": "client",
+      "issuer": "https://issuer.example",
+      "subject": "user-1",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"nested\": {\"b\": null, \"a\": true, \"c\": false}, \"\\u00e9\": \"\\ud83d\\ude00\", \"big\": 2.5e-300}",
+      "principal": "[\"client\",\"https://issuer.example\",\"user-1\"]",
+      "subscription": "sub_1dc36bca89069e13137ad66e",
+      "client_index": "client-0e400f70cc8ef0e801fb2aa83a16c07d",
+      "verified": "verified-78571b60afc249f3c37547c30aaf6d8b"
+    },
+    {
+      "client_id": "clïent",
+      "issuer": "https://issuer.example/ü",
+      "subject": "用户😀",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{}",
+      "principal": "[\"cl\\u00efent\",\"https://issuer.example/\\u00fc\",\"\\u7528\\u6237\\ud83d\\ude00\"]",
+      "subscription": "sub_b43b9e30a60e5a5d51822f86",
+      "client_index": "client-629ad5936693d63718873e5e2a886774",
+      "verified": "verified-86293d2e05a85f91637f83bf59f7eccb"
+    },
+    {
+      "client_id": "clïent",
+      "issuer": "https://issuer.example/ü",
+      "subject": "用户😀",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"repo\": \"api\"}",
+      "principal": "[\"cl\\u00efent\",\"https://issuer.example/\\u00fc\",\"\\u7528\\u6237\\ud83d\\ude00\"]",
+      "subscription": "sub_d13b1e1f0b03569920023c73",
+      "client_index": "client-629ad5936693d63718873e5e2a886774",
+      "verified": "verified-86293d2e05a85f91637f83bf59f7eccb"
+    },
+    {
+      "client_id": "clïent",
+      "issuer": "https://issuer.example/ü",
+      "subject": "用户😀",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"z\": 1, \"a\": [1.0, 0.1, -0.0, 1e+16, 1000000000000000.0, 0.0001, 1e-05, 123456789012345678901234567890]}",
+      "principal": "[\"cl\\u00efent\",\"https://issuer.example/\\u00fc\",\"\\u7528\\u6237\\ud83d\\ude00\"]",
+      "subscription": "sub_d3e65950d4a380f034d5d5d2",
+      "client_index": "client-629ad5936693d63718873e5e2a886774",
+      "verified": "verified-86293d2e05a85f91637f83bf59f7eccb"
+    },
+    {
+      "client_id": "clïent",
+      "issuer": "https://issuer.example/ü",
+      "subject": "用户😀",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"nested\": {\"b\": null, \"a\": true, \"c\": false}, \"\\u00e9\": \"\\ud83d\\ude00\", \"big\": 2.5e-300}",
+      "principal": "[\"cl\\u00efent\",\"https://issuer.example/\\u00fc\",\"\\u7528\\u6237\\ud83d\\ude00\"]",
+      "subscription": "sub_8194d2cb414742a09b7ed8cc",
+      "client_index": "client-629ad5936693d63718873e5e2a886774",
+      "verified": "verified-86293d2e05a85f91637f83bf59f7eccb"
+    },
+    {
+      "client_id": "a\"b\\c\n\t<>& \u0001\b\f",
+      "issuer": null,
+      "subject": "s",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{}",
+      "principal": "[\"a\\\"b\\\\c\\n\\t<>&\\u2028\\u007f\\u0001\\b\\f\",null,\"s\"]",
+      "subscription": "sub_797d387c2e0d5397321f7ba6",
+      "client_index": "client-1af9efd96a0c9a17743e9a13ce9b721e",
+      "verified": "verified-56be3def0c4ac49facb80bc5d974771d"
+    },
+    {
+      "client_id": "a\"b\\c\n\t<>& \u0001\b\f",
+      "issuer": null,
+      "subject": "s",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"repo\": \"api\"}",
+      "principal": "[\"a\\\"b\\\\c\\n\\t<>&\\u2028\\u007f\\u0001\\b\\f\",null,\"s\"]",
+      "subscription": "sub_5c07549cf45030e7bd79fdba",
+      "client_index": "client-1af9efd96a0c9a17743e9a13ce9b721e",
+      "verified": "verified-56be3def0c4ac49facb80bc5d974771d"
+    },
+    {
+      "client_id": "a\"b\\c\n\t<>& \u0001\b\f",
+      "issuer": null,
+      "subject": "s",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"z\": 1, \"a\": [1.0, 0.1, -0.0, 1e+16, 1000000000000000.0, 0.0001, 1e-05, 123456789012345678901234567890]}",
+      "principal": "[\"a\\\"b\\\\c\\n\\t<>&\\u2028\\u007f\\u0001\\b\\f\",null,\"s\"]",
+      "subscription": "sub_a6d8bbc5257619e6ca40093a",
+      "client_index": "client-1af9efd96a0c9a17743e9a13ce9b721e",
+      "verified": "verified-56be3def0c4ac49facb80bc5d974771d"
+    },
+    {
+      "client_id": "a\"b\\c\n\t<>& \u0001\b\f",
+      "issuer": null,
+      "subject": "s",
+      "url": "https://hooks.example/é?x=1",
+      "name": "build.finished",
+      "arguments": "{\"nested\": {\"b\": null, \"a\": true, \"c\": false}, \"\\u00e9\": \"\\ud83d\\ude00\", \"big\": 2.5e-300}",
+      "principal": "[\"a\\\"b\\\\c\\n\\t<>&\\u2028\\u007f\\u0001\\b\\f\",null,\"s\"]",
+      "subscription": "sub_4fc4b159862b8c18ac80a578",
+      "client_index": "client-1af9efd96a0c9a17743e9a13ce9b721e",
+      "verified": "verified-56be3def0c4ac49facb80bc5d974771d"
+    }
+  ],
+  "messages": [
+    {
+      "subscription": "sub_abc",
+      "previous": "c-1",
+      "timestamp": "2026-12-11T06:00:00.123456Z",
+      "data": "{\"repo\": \"api\", \"n\": 1.5}",
+      "identity": "6d78f20fb18e87b3aed4f8bf6d76d2afe0d43bd3d66bc1c46b276013fd781492",
+      "message": "msg_1ef9422d982d9c1806a0dcfe5e07b64e"
+    },
+    {
+      "subscription": "sub_abc",
+      "previous": "c-1",
+      "timestamp": null,
+      "data": "{\"\\u00e9\": [\"\\ud83d\\ude00\", 2]}",
+      "identity": "a6952ed513716cfe125d130712058816232c18331adcbe53de09ba0b3b959334",
+      "message": "msg_4abc9db78fb734bd7ada308d77810942"
+    }
+  ],
+  "controls": [
+    {
+      "kind": "gap",
+      "subscription": "sub_abc",
+      "at": "c-9",
+      "id": "msg_gap_a4687d44d7b943de5ba4dfa8"
+    },
+    {
+      "kind": "terminated",
+      "subscription": "sub_abc",
+      "at": null,
+      "id": "msg_terminated_a7462b0abf11d3831c80722f"
+    }
+  ],
+  "hosts": [
+    {
+      "host": "hooks.example",
+      "key": "verifying-5d013bbc8bf8575ae4e94e94c506e332"
+    },
+    {
+      "host": "xn--caf-dma.example",
+      "key": "verifying-dabc6b9483fb645dcc36ea73c3068235"
+    }
+  ]
+}
