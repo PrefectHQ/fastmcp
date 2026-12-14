@@ -1,0 +1,35 @@
+name: Windows open-browser check (temporary)
+on:
+  push:
+    branches: [win-open-browser-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22"
+      - name: Build the TS package
+        shell: bash
+        run: npm ci && cd ts && npm run build
+      - name: Install a canary command and a recording URL handler
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'canarybin'
+          New-Item -ItemType Directory -Force $bin | Out-Null
+          Set-Content -Path (Join-Path $bin 'fmcpcanary.bat') -Value "@echo ran> `"%RUNNER_TEMP%\fmcp-canary.txt`""
+          Add-Content $env:GITHUB_PATH $bin
+          $node = (Get-Command node).Source
+          $rec = (Resolve-Path .github/win-check/rec.cjs).Path
+          reg add 'HKCU\Software\Classes\fmcptest' /ve /d 'URL:fmcptest' /f | Out-Null
+          reg add 'HKCU\Software\Classes\fmcptest' /v 'URL Protocol' /d '' /f | Out-Null
+          reg add 'HKCU\Software\Classes\fmcptest\shell\open\command' /ve /d "`"$node`" `"$rec`" `"%1`"" /f | Out-Null
+          reg query 'HKCU\Software\Classes\fmcptest\shell\open\command'
+      - name: Run the check
+        run: node .github/win-check/check.mjs
