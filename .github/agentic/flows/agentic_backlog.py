@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
 from flows.agentic_intake import directly_addresses
 from flows.agentic_labels import AREA_LABELS as TRIAGE_AREAS
-from flows.agentic_labels import TRIAGE_LABEL
+from flows.agentic_labels import LANGUAGE_LABELS, TRIAGE_LABEL
 from flows.agentic_stack import digest
 
 
@@ -176,7 +176,7 @@ def handoff_revision(issue: dict, pulls: list[dict]) -> str:
     makes its own issue look changed.
     """
     number = issue["number"]
-    own = {TRIAGE_LABEL, *TRIAGE_AREAS}
+    own = {TRIAGE_LABEL, *TRIAGE_AREAS, *LANGUAGE_LABELS}
     return digest(
         {
             "number": number,

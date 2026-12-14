@@ -41,13 +41,14 @@ from prefect.client.orchestration import get_client
 from prefect.client.schemas.filters import ArtifactFilter
 from prefect.client.schemas.sorting import ArtifactSort
 
-from flows.agentic_labels import AREA_LABELS, TRIAGE_LABEL
+from flows.agentic_labels import AREA_LABELS, LANGUAGE_LABELS, TRIAGE_LABEL
 from flows.agentic_stack import digest
 from flows.agentic_stack_policy import Item, review_revision
 from flows.agentic_stack_runtime import Runtime, record
 from flows.agentic_triage_review import REPAIR_PREFIX
 
-OWN_LABELS = {TRIAGE_LABEL, *AREA_LABELS}
+# Labels automation writes (triage, and the `lang:` labelers), which never move a verdict.
+OWN_LABELS = {TRIAGE_LABEL, *AREA_LABELS, *LANGUAGE_LABELS}
 UNSETTLED_STATUSES = {"baseline_changed", "stale", "environment_failure"}
 FAILED_DELIVERIES = {"failed", "superseded"}
 

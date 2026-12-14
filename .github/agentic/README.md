@@ -8,7 +8,7 @@ project (Prefect is not a FastMCP dependency). Cloud workers fetch an immutable
 
 | Job | Starts on | Uses a model | Writes to GitHub |
 |---|---|---|---|
-| `cloud-triage-intake` and `cloud-stack-batch` | an issue or ready PR event from someone without write access | yes (assess, reproduce, triage review) | area and `needs:triage` labels, review-app comments, assigns authors of gate-closed PRs the reviewer cleared |
+| `cloud-triage-intake` and `cloud-stack-batch` | an issue or ready PR event from someone without write access | yes (assess, reproduce, triage review) | area, `lang:` and `needs:triage` labels, review-app comments, assigns authors of gate-closed PRs the reviewer cleared |
 | `cloud-pr-review` | each new head of a ready maintainer PR | yes | a comment-only review naming the head it judged |
 | `cloud-triage-follow-through` | hourly | no | nothing; it restarts intake and reviews that were dropped |
 | `cloud-triage-health` | hourly | no | nothing; Slack on weekdays |
@@ -199,9 +199,25 @@ uv run pytest -q
 
 `agentic-checks.yml` runs the same checks in CI.
 
+## Languages
+
+The repository ships more than one library (Python at the root, TypeScript in `ts/`).
+`.github/languages.json` lists each one: the paths it owns, its test files and its testing
+skill. CI's change detection, the `lang:` labelers in `label-pr-type.yml` and
+`label-issue-type.yml`, and triage all read it (`flows/agentic_languages.py`). The
+assessor names the libraries an issue is about, triage labels the issue `lang:<key>` when
+nothing else has, the skills loader gives every testing skill to the roles that run tests,
+and contribution verification runs the changed tests of the PR's language. Adding a
+language means an entry there, a CI job, a testing skill, and a runner in
+`flows/agentic_pr_verification.py`; tests fail until each exists.
+
 ## Contribution verification
 
-Changed author tests run on baseline and head. A module that only collects on
+Changed author tests run on baseline and head, with the runner for their language: pytest
+under uv for Python, Vitest in `ts/` for TypeScript (after `npm ci` and a build, since the
+suite's global setup runs the built CLI). When a PR changes tests in more than one
+language, the first language with changed tests runs and the result says the others were
+left to CI. Probes are Python tests. A module that only collects on
 head is retained as `baseline_collection_incompatible`, with its collection
 errors and output in the review summary. Without a standalone behavior probe,
 verification returns `evidence_needed`; do not retry unchanged tests as an
