@@ -108,6 +108,8 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   type and must describe an object by Python's `is_object_schema` rule;
   `annotations` and `size` on resources; and `meta` on prompts.  A tool's
   or prompt's tags stay in `_meta.fastmcp.tags` whatever `meta` sets.
+  Local tools, prompts, resources and templates list `[]` there when
+  neither the component nor its metadata supplies tags.
 - Cache hints per resource with `Resource::cache(ttl, scope)`, and per read
   with `ResourceResult::ttl` and `ResourceResult::cache_scope`.  Each field
   comes from the read, else the resource, else `FastMCP::cache`, where

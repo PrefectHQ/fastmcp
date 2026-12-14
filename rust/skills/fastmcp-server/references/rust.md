@@ -486,7 +486,9 @@ expiry and shared stores.
 Use `disable`, `enable`, and `enable_only` on `FastMCP` or its live handle
 with a `fastmcp::visibility::Match` selector. Combine `names`, `keys`, `tags`,
 `version` and `components` to narrow a rule. A disabled component behaves like an
-unknown one. Read `docs/visibility.md`.
+unknown one. Local components list `_meta.fastmcp.tags` as `[]` by default.
+When no explicit tags are set, visibility rules can match tags from `meta`.
+Read `docs/visibility.md`.
 
 ## Running
 

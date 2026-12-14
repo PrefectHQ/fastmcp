@@ -133,6 +133,11 @@ async fn add_lists_its_description_and_argument_descriptions() {
 
     insta::assert_json_snapshot!(tool, @r#"
     {
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      },
       "description": "Add two numbers.",
       "inputSchema": {
         "additionalProperties": false,
@@ -274,7 +279,10 @@ async fn dashboard_carries_its_ui_resource() {
 
     assert_eq!(
         tool["_meta"],
-        json!({ "ui": { "resourceUri": "ui://weather/dashboard" } })
+        json!({
+            "fastmcp": { "tags": [] },
+            "ui": { "resourceUri": "ui://weather/dashboard" }
+        })
     );
 }
 

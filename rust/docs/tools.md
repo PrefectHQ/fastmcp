@@ -781,16 +781,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::connect(&FastMCP::new("Calculator").tool(tool)).await?;
 
     let tools = client.list_tools().await?;
-    assert_eq!(serde_json::to_value(&tools[0].meta)?, json!({ "owner": "billing" }));
+    assert_eq!(
+        serde_json::to_value(&tools[0].meta)?,
+        json!({ "owner": "billing", "fastmcp": { "tags": [] } })
+    );
     client.close().await?;
     Ok(())
 }
 ```
 
 `meta` merges its keys into the tool's `_meta`, so it keeps the tags and the
-`ui` link that other settings put there. The tags stay in
-`_meta.fastmcp.tags` even when a later `meta` sets that key, as in Python. `_meta` must be a JSON object, so a
-value that is not one is ignored, with a warning through `tracing`.
+`ui` link that other settings put there. Tags set with `tags` take
+precedence over `_meta.fastmcp.tags` in a later `meta` call. Use
+`.tags::<String>([])` to clear that override. Without explicit tags, Rust
+keeps tags from `meta` because visibility rules can use them.
+Python replaces those tags with `[]`. Both list `[]` when neither source
+supplies tags. A tool ignores a non-object `_meta` and logs a warning
+through `tracing`.
 
 ## A feedback tool
 

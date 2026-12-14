@@ -509,8 +509,9 @@ server. Builder methods set `name`, `title`, `description`, `mime_type`,
 `tags`, `meta`, `icons`, `annotations`, `size`, `cache`, `app` for an
 [MCP Apps](apps.md) page, and `allow_traversal`. `meta` merges its keys into the
 resource's `_meta`, as `Tool::meta` does, and tags are merged into the
-`fastmcp` key beside anything else it holds. Without `name`, the resource is
-named after its URI.
+`fastmcp` key beside anything else it holds. Resources and templates list
+`_meta.fastmcp.tags` as `[]` when neither `tags` nor `meta` supplies tags.
+Without `name`, the resource is named after its URI.
 
 ```rust
 use fastmcp::{
@@ -534,6 +535,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_value(&templates)?,
         json!([{
             "uriTemplate": "items://{id}",
+            "_meta": { "fastmcp": { "tags": [] } },
             "name": "item",
             "description": "One item.",
             "mimeType": "text/plain"

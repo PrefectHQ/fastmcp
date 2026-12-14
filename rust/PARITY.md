@@ -512,12 +512,19 @@ Chris decided (D-numbers are from the decisions record):
 - Event, task and session limits: see 24, 25 and 27 above.
 - `notifications/tasks` dropped (Python sends none).
 
+## Component tags
+
+Local tools, prompts, resources and templates list `_meta.fastmcp.tags`
+even when empty. Explicit component tags win over tags from `meta`.
+Without explicit tags, Rust and Go keep metadata tags because visibility
+rules can depend on them. Python 4.2.8 replaces them with `[]`. Custom
+providers control their own metadata.
+
 ## Open bugs and follow-ups
 
 Wire and parity:
 - A missing resource answers -32002 here; Python answers -32602.  Check
   against the spec, then align.
-- `Tool::tags` can be dropped by a later `meta(..)`, as prompt tags were.
 - Mounted children's skills are not forwarded to the parent's `skills/list`;
   Python's `tool_names` renaming is missing; a provider tool's `Mcp-Param`
   mismatch answers 200 (rmcp: 400); masked text should name the component.

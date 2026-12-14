@@ -505,7 +505,7 @@ async fn a_client_listing_never_sees_the_mounted_mark() {
     let tools = client.list_tools().await.unwrap();
     client.close().await.unwrap();
 
-    assert!(tools[0].meta.is_none());
+    assert_eq!(json!(tools[0].meta), json!({"fastmcp": {"tags": []}}));
 }
 
 /// Fails every list.
