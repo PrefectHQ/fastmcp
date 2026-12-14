@@ -21,7 +21,7 @@ Python FastMCP uses.
 
 ## The interface
 
-A store has three methods. `Get` reports false when a key is missing or its
+A store has five methods. `Get` reports false when a key is missing or its
 value has expired. `Put` takes a JSON object and a time to live, which must
 be positive. `store.NoExpiry` keeps the value until it is deleted; it is
 the Go form of Python's `ttl=None`. A time to live of zero or less returns
@@ -54,7 +54,12 @@ and reports whether it stored it. Of several callers at once, in every
 store, at most one sees true, so a caller that sees true has claimed the
 key. The OAuth proxy records each identity assertion's `jti` this way, so
 an assertion presented to several replicas at once is accepted once.
-Python's stores have no such operation.
+
+`PutIfPresent` replaces a live value and starts its new time to live.
+It returns false for a missing or expired key. A session update uses it
+so that an in-flight change cannot recreate a session that ended.
+Custom stores must make both conditional writes atomic across all writers.
+Python's stores do not provide these operations.
 
 There is no way to list keys; Python FastMCP never needs one, and it is slow
 or unsafe in most backends.
@@ -108,6 +113,15 @@ outside it. A write goes to a temporary file that is renamed into place, so
 a reader never sees half of a value. A delete first renames the file to a
 name of its own, so only one deleter gets it, and then reads it to check
 that the entry had not expired.
+
+Go writers coordinate across processes using one `.fastmcp-put-if-absent.lock` file
+in the root, outside the collection directories. Leave that file in
+place. Writers wait up to ten seconds for the lock, or less if the
+context ends sooner. Use a local filesystem with atomic rename and
+reliable file locks (`flock` on Linux, macOS, the BSDs and Solaris,
+or `LockFileEx` on Windows). On other platforms writes return an error
+wrapping `errors.ErrUnsupported`. Python does not take this lock, so
+never write to the same tree concurrently from Python and Go.
 
 Python's file store differs here: its delete reports true for any file it
 unlinks, including an expired entry whose file is still there. This store
@@ -175,8 +189,8 @@ Each value is the Redis key `<collection>::<key>`, so replicas that share a
 database share the store. `Delete` is one `GETDEL`, which needs Redis 6.2
 or later: of several replicas that redeem one code, at most one gets the
 value back, and it checks the value's expiry time before it reports true.
-`PutIfAbsent` reads the key under `WATCH` and sets it in `MULTI`, so a
-write by another replica in between makes it read again.
+`PutIfAbsent` and `PutIfPresent` read the key under `WATCH` and set it in
+`MULTI`, so a write by another replica in between makes them read again.
 
 A value with a time to live is set with `SET ... EX` and the seconds Python
 sets: the whole seconds left when the entry is written, at least one. A
@@ -245,8 +259,8 @@ Python's field names, but nothing keeps the two in step as either changes.
 
 ## Writing a store
 
-Any type with the three methods is a store. The `store/storetest` package
-checks that it behaves as the others do, including the concurrent delete.
+Any type with the five methods is a store. The `store/storetest` package
+checks its behavior, including concurrent deletes and conditional writes.
 Call `Run` from a test function, with a function that returns a new store:
 
 ```go

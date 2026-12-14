@@ -92,6 +92,52 @@ var checks = []struct {
 	{"PutIfAbsentRejectsWhatPutRejects", putIfAbsentRejectsWhatPutRejects, false},
 	{"PutIfAbsentReplacesAnExpiredValue", putIfAbsentReplacesAnExpiredValue, true},
 	{"ConcurrentPutIfAbsentHasOneWinner", concurrentPutIfAbsentHasOneWinner, false},
+	{"PutIfPresentRefreshesOnlyLiveValues", putIfPresentRefreshesOnlyLiveValues, true},
+	{"PutIfPresentRejectsWhatPutRejects", putIfPresentRejectsWhatPutRejects, false},
+	{"DeleteWinsOverPutIfPresent", deleteWinsOverPutIfPresent, false},
+}
+
+func putIfPresentRefreshesOnlyLiveValues(c checker) {
+	coll := collection("refresh")
+	value := json.RawMessage(`{"v":2}`)
+	ok, err := c.s.PutIfPresent(c.ctx, coll, "k", value, time.Minute)
+	c.must(err)
+	c.expect(!ok, "PutIfPresent created an entry")
+	c.must(c.s.Put(c.ctx, coll, "k", json.RawMessage(`{}`), time.Second))
+	ok, err = c.s.PutIfPresent(c.ctx, coll, "k", value, time.Minute)
+	c.must(err)
+	c.expect(ok, "PutIfPresent rejected a live entry")
+	time.Sleep(time.Second)
+	got, ok, err := c.s.Get(c.ctx, coll, "k")
+	c.must(err)
+	c.expect(ok && sameJSON(got, string(value)), "after replacement Get returned %s, %v", got, ok)
+	time.Sleep(time.Minute)
+	ok, err = c.s.PutIfPresent(c.ctx, coll, "k", value, store.NoExpiry)
+	c.must(err)
+	c.expect(!ok, "PutIfPresent refreshed an expired entry")
+}
+
+func putIfPresentRejectsWhatPutRejects(c checker) {
+	coll := collection("invalid_replace")
+	_, badValue := c.s.PutIfPresent(c.ctx, coll, "k", json.RawMessage(`[]`), store.NoExpiry)
+	_, badTTL := c.s.PutIfPresent(c.ctx, coll, "k", json.RawMessage(`{}`), 0)
+	c.expect(errors.Is(badValue, store.ErrInvalidValue) && errors.Is(badTTL, store.ErrInvalidTTL), "PutIfPresent returned %v and %v", badValue, badTTL)
+}
+
+func deleteWinsOverPutIfPresent(c checker) {
+	coll := collection("delete_and_replace")
+	value := json.RawMessage(`{}`)
+	c.must(c.s.Put(c.ctx, coll, "k", value, store.NoExpiry))
+	result := make(chan error, 1)
+	go func() {
+		_, err := c.s.PutIfPresent(c.ctx, coll, "k", value, store.NoExpiry)
+		result <- err
+	}()
+	deleted, err := c.s.Delete(c.ctx, coll, "k")
+	c.must(errors.Join(err, <-result))
+	_, ok, err := c.s.Get(c.ctx, coll, "k")
+	c.must(err)
+	c.expect(deleted && !ok, "Delete returned %v, then Get found the entry: %v", deleted, ok)
 }
 
 // collection returns a collection name no other check or run uses.

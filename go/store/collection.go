@@ -104,6 +104,15 @@ func (c Collection[T]) PutIfAbsent(ctx context.Context, key string, value T, ttl
 	return c.store.PutIfAbsent(ctx, c.name, key, data, ttl)
 }
 
+// PutIfPresent replaces the value under key only while it is live.
+func (c Collection[T]) PutIfPresent(ctx context.Context, key string, value T, ttl time.Duration) (bool, error) {
+	data, err := c.encode(key, value)
+	if err != nil {
+		return false, err
+	}
+	return c.store.PutIfPresent(ctx, c.name, key, data, ttl)
+}
+
 // encode returns value's JSON as the collection stores it.
 func (c Collection[T]) encode(key string, value T) ([]byte, error) {
 	var data []byte

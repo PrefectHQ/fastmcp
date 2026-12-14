@@ -97,6 +97,16 @@ func ExampleStore_PutIfAbsent() {
 	// Output: true false
 }
 
+func ExampleStore_PutIfPresent() {
+	ctx := context.Background()
+	s, cleanup := tempStore()
+	defer cleanup()
+	_ = s.Put(ctx, "sessions", "a", json.RawMessage(`{}`), time.Hour)
+	replaced, _ := s.PutIfPresent(ctx, "sessions", "a", json.RawMessage(`{"count":1}`), time.Hour)
+	fmt.Println(replaced)
+	// Output: true
+}
+
 // Cull belongs on a schedule, because expired files otherwise stay on disk
 // until something reads them.
 func ExampleStore_Cull() {

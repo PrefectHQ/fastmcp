@@ -176,6 +176,13 @@ func (f *faultyStore) Put(ctx context.Context, collection, key string, value jso
 	return f.Memory.Put(ctx, collection, key, value, ttl)
 }
 
+func (f *faultyStore) PutIfPresent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	if f.failPut {
+		return false, errStore
+	}
+	return f.Memory.PutIfPresent(ctx, collection, key, value, ttl)
+}
+
 func (f *faultyStore) Delete(ctx context.Context, collection, key string) (bool, error) {
 	if f.failDelete {
 		return false, errStore
@@ -211,6 +218,7 @@ func TestSessionsReportStoreFailures(t *testing.T) {
 		"value":            {failGet, func(ctx context.Context, _ SessionID) error { return userSessionCall(ctx, valueFact) }},
 		"set, reading":     {failGet, func(ctx context.Context, _ SessionID) error { return userSessionCall(ctx, setFact) }},
 		"set, writing":     {failPut, func(ctx context.Context, _ SessionID) error { return userSessionCall(ctx, setFact) }},
+		"set, replacing":   {failPut, func(ctx context.Context, id SessionID) error { return setFact(ctx, must.Value(GetSession(ctx, id))) }},
 		"delete":           {failGet, func(ctx context.Context, _ SessionID) error { return userSessionCall(ctx, deleteFact) }},
 		"clear":            {failGet, func(ctx context.Context, _ SessionID) error { return userSessionCall(ctx, clearAll) }},
 		"enable, reading":  {failGet, func(ctx context.Context, _ SessionID) error { return EnableComponents(ctx, Match{All: true}) }},

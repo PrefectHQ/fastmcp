@@ -21,6 +21,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- An update can no longer recreate an ended or expired session. Custom
+  stores must implement the new atomic `store.Store.PutIfPresent` method.
+  File stores require a local filesystem with file locking and atomic rename.
+
 - `Logger` and `LoggerNamed` send the message in `data.msg` and attributes
   in `data.extra`, matching Python FastMCP. With no attributes, `extra` is
   null. An attribute named `msg` no longer replaces the message.

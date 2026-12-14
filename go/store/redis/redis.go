@@ -116,6 +116,16 @@ func document(collection, key string, value json.RawMessage, ttl time.Duration) 
 // likely holds a live entry and the next read returns. It goes by the document's expiry time, as Get
 // does, not by whether Redis still holds the key.
 func (s *Store) PutIfAbsent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	return s.putIf(ctx, collection, key, value, ttl, false)
+}
+
+// PutIfPresent replaces a live entry under WATCH so that a concurrent
+// Delete or expiry wins over a late write.
+func (s *Store) PutIfPresent(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	return s.putIf(ctx, collection, key, value, ttl, true)
+}
+
+func (s *Store) putIf(ctx context.Context, collection, key string, value json.RawMessage, ttl time.Duration, present bool) (bool, error) {
 	doc, expiry, err := document(collection, key, value, ttl)
 	if err != nil {
 		return false, err
@@ -128,7 +138,7 @@ func (s *Store) PutIfAbsent(ctx context.Context, collection, key string, value j
 			if err != nil && !errors.Is(err, goredis.Nil) {
 				return err
 			}
-			if _, live := liveEntry(data); err == nil && live {
+			if _, live := liveEntry(data); live != present {
 				return nil
 			}
 			_, err = tx.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {

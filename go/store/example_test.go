@@ -152,6 +152,15 @@ func ExampleMemory_PutIfAbsent() {
 	// Output: true false
 }
 
+func ExampleMemory_PutIfPresent() {
+	ctx := context.Background()
+	m := store.NewMemory()
+	_ = m.Put(ctx, "sessions", "a", json.RawMessage(`{}`), time.Hour)
+	replaced, _ := m.PutIfPresent(ctx, "sessions", "a", json.RawMessage(`{"count":1}`), time.Hour)
+	fmt.Println(replaced)
+	// Output: true
+}
+
 // Client is a record that a Collection stores as JSON.
 type Client struct {
 	ID           string   `json:"client_id"`
@@ -221,4 +230,13 @@ func ExampleCollection_PutIfAbsent() {
 	second, _ := clients.PutIfAbsent(ctx, "app", Client{ID: "other"}, store.NoExpiry)
 	fmt.Println(first, second)
 	// Output: true false
+}
+
+func ExampleCollection_PutIfPresent() {
+	ctx := context.Background()
+	clients := store.NewCollection[Client](store.NewMemory(), "clients")
+	_ = clients.Put(ctx, "app", Client{ID: "app"}, time.Minute)
+	replaced, _ := clients.PutIfPresent(ctx, "app", Client{ID: "app"}, time.Hour)
+	fmt.Println(replaced)
+	// Output: true
 }

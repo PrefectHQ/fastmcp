@@ -59,6 +59,15 @@ func (m *Memory) Put(_ context.Context, collection, key string, value json.RawMe
 // PutIfAbsent stores value under collection and key unless a value that
 // has not expired is there.
 func (m *Memory) PutIfAbsent(_ context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	return m.putIf(collection, key, value, ttl, false)
+}
+
+// PutIfPresent replaces the entry under collection and key only while it is live.
+func (m *Memory) PutIfPresent(_ context.Context, collection, key string, value json.RawMessage, ttl time.Duration) (bool, error) {
+	return m.putIf(collection, key, value, ttl, true)
+}
+
+func (m *Memory) putIf(collection, key string, value json.RawMessage, ttl time.Duration, present bool) (bool, error) {
 	e, err := NewEntry(value, ttl)
 	if err != nil {
 		return false, err
@@ -66,7 +75,7 @@ func (m *Memory) PutIfAbsent(_ context.Context, collection, key string, value js
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := compoundKey{collection, key}
-	if _, ok := m.live(k); ok {
+	if _, ok := m.live(k); ok != present {
 		return false, nil
 	}
 	m.entries[k] = e
