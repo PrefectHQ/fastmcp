@@ -117,9 +117,11 @@ def test_people_and_code_change_the_revision():
         lambda v: v["issue"].update(assignees=[{"login": "contributor"}]),
         lambda v: v["issue"]["labels"].append("bug"),
         lambda v: v["prs"][0].update(state="closed"),
-        lambda v: own_review(v, 2)
-        or v["prs"][0]["reviews"][-1].update(
-            user={"login": "chrisguidry", "type": "User"}
+        lambda v: (
+            own_review(v, 2)
+            or v["prs"][0]["reviews"][-1].update(
+                user={"login": "chrisguidry", "type": "User"}
+            )
         ),
     ):
         changed = deepcopy(base)
