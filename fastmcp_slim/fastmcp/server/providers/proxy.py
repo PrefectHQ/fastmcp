@@ -1745,7 +1745,13 @@ class FastMCPProxy(FastMCP):
                     # front's ping as a backend `ping` returns -32601. Probe the
                     # backend with that era's own request instead, so a broken
                     # backend still surfaces, and answer the front's ping here.
-                    await client.session.send_discover(client.protocol_version)
+                    # Await through _await_with_session_monitoring, as
+                    # Client.ping() does, so an HTTP backend failure during the
+                    # probe is raised here instead of hanging in the background
+                    # session task.
+                    await client._await_with_session_monitoring(
+                        client.session.send_discover(client.protocol_version)
+                    )
                 else:
                     await client.ping()
             return mcp_types.EmptyResult()
