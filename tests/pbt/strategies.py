@@ -56,7 +56,7 @@ def uri_templates(draw: st.DrawFn, *, names: st.SearchStrategy[str] | None = Non
     """A template in fastmcp's RFC 6570 subset, with values for its variables.
 
     At most one `{name*}` wildcard, since two are ambiguous by construction;
-    a path variable may be repeated, which adds no new value.
+    a path variable may be repeated, under either modifier.
     A query is either `{?..}`/`{&..}` expressions or a literal `?k={v}` run,
     never both.
     """
@@ -83,11 +83,15 @@ def uri_templates(draw: st.DrawFn, *, names: st.SearchStrategy[str] | None = Non
             t.text += f"{{{name}}}"
             t.vars.append(Var(name, "simple", draw(any_value(min_size=1))))
 
-    # RFC 6570 lets a variable appear more than once; every occurrence expands
-    # to the same text, so a match must agree on it.
+    # RFC 6570 lets a variable appear more than once, under either modifier,
+    # and a match must agree on its value. Only one occurrence of anything may
+    # be a fresh wildcard.
     if draw(st.integers(0, 3)) == 0:
         repeated = draw(st.sampled_from(t.vars))
-        star = "*" if repeated.kind == "wildcard" else ""
+        if repeated.kind == "wildcard" or not wildcard_used:
+            star = draw(st.sampled_from(["", "*"]))
+        else:
+            star = ""
         t.text += draw(st.sampled_from(SEPARATORS)) + f"{{{repeated.name}{star}}}"
 
     query = draw(st.sampled_from(["none", "expr", "literal"]))
