@@ -21,6 +21,9 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- Disabling one alias of a transformed component leaves the other aliases
+  available. Prompt and template aliases keep their argument completers.
+
 - A session continues to count toward `WithMaxCallerSessions` when a
   change extends its lifetime or its initial write takes time.
 

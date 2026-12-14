@@ -411,41 +411,55 @@ func (a ambiguous) GetTool(ctx context.Context, name string, next fastmcp.GetToo
 	return tool, ok
 }
 
-func TestAToolHiddenBelowItsTransformIsUnknownByTheCalledName(t *testing.T) {
+func TestToolAliasesHaveIndependentVisibility(t *testing.T) {
 	t.Parallel()
-	s := fastmcp.New("ambiguous")
-	fastmcp.AddTool(s, "deploy", func(context.Context, noArgs) (string, error) { return "deployed", nil })
-	s.Disable(fastmcp.Match{Names: []string{"a"}})
-
-	got := call(t, serve(t, s, ambiguous{from: "deploy", to: []string{"a", "b"}}), "b", nil)
-
-	if want := `protocol: calling "tools/call": unknown tool "b"`; got != want {
-		t.Errorf("call = %q, want %q", got, want)
+	for name, c := range map[string]struct {
+		disabled []string
+		listed   []string
+		a, b     string
+	}{
+		"first":  {[]string{"a"}, []string{"b"}, `protocol: calling "tools/call": unknown tool "a"`, "deployed"},
+		"second": {[]string{"b"}, []string{"a"}, "deployed", `protocol: calling "tools/call": unknown tool "b"`},
+		"source": {[]string{"deploy"}, []string{"a", "b"}, "deployed", "deployed"},
+		"both":   {[]string{"a", "b"}, nil, `protocol: calling "tools/call": unknown tool "a"`, `protocol: calling "tools/call": unknown tool "b"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("aliases")
+			fastmcp.AddTool(s, "deploy", func(context.Context, noArgs) (string, error) { return "deployed", nil })
+			s.Disable(fastmcp.Match{Names: c.disabled})
+			cl := serve(t, s, ambiguous{from: "deploy", to: []string{"a", "b"}})
+			if got := toolNames(t, cl); !slices.Equal(got, c.listed) {
+				t.Errorf("tools = %v, want %v", got, c.listed)
+			}
+			if got := call(t, cl, "a", nil); got != c.a {
+				t.Errorf("call a = %q, want %q", got, c.a)
+			}
+			if got := call(t, cl, "b", nil); got != c.b {
+				t.Errorf("call b = %q, want %q", got, c.b)
+			}
+		})
 	}
 }
 
-func TestAnAmbiguousTransformHidesAToolAnyRuleHides(t *testing.T) {
+func TestAnUnknownTransformedFormIsHidden(t *testing.T) {
 	t.Parallel()
-	twoForms := ambiguous{from: "deploy", to: []string{"a", "b"}}
-	cases := map[string]struct {
-		transform ambiguous
-		disabled  string
-	}{
-		"two forms, the first disabled":  {twoForms, "a"},
-		"two forms, the second disabled": {twoForms, "b"},
-		"two forms, the own name":        {twoForms, "deploy"},
-		"a failing transform":            {ambiguous{from: "deploy", to: []string{"ship"}, fail: true}, "deploy"},
-		"a panicking transform":          {ambiguous{from: "deploy", to: []string{"ship"}, panic: true}, "deploy"},
-	}
-	for name, c := range cases {
+	for name, tr := range map[string]ambiguous{
+		"failure": {from: "deploy", to: []string{"ship"}, fail: true},
+		"panic":   {from: "deploy", to: []string{"ship"}, panic: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s := fastmcp.New("ambiguous")
 			fastmcp.AddTool(s, "deploy", func(context.Context, noArgs) (string, error) { return "deployed", nil })
 			fastmcp.AddTool(s, "other", func(context.Context, noArgs) (string, error) { return "", nil })
-			s.Disable(fastmcp.Match{Names: []string{c.disabled}})
-			if got := toolNames(t, serve(t, s, c.transform)); !slices.Equal(got, []string{"other"}) {
+			s.Disable(fastmcp.Match{Names: []string{"deploy"}})
+			cl := serve(t, s, tr)
+			if got := toolNames(t, cl); !slices.Equal(got, []string{"other"}) {
 				t.Errorf("tools = %v, want [other]", got)
+			}
+			if got := call(t, cl, "ship", nil); got != `protocol: calling "tools/call": unknown tool "ship"` {
+				t.Errorf("call ship = %q, want unknown tool", got)
 			}
 		})
 	}

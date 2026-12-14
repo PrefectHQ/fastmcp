@@ -283,13 +283,19 @@ type lister[P mcp.Params, R mcp.Result, T any] struct {
 
 // list returns the SDK's list merged with every provider's, whole.
 func (l lister[P, R, T]) list(ctx context.Context, s *Server, req *mcp.ServerRequest[P], next mcp.MethodHandler) (mcp.Result, error) {
+	return l.listFrom(ctx, s, req, next, s.currentProviders())
+}
+
+// listFrom lets skill visibility checks reuse the same provider lists
+// before and after applying the server's transforms.
+func (l lister[P, R, T]) listFrom(ctx context.Context, s *Server, req *mcp.ServerRequest[P], next mcp.MethodHandler, providers []Provider) (mcp.Result, error) {
 	res, err := next(ctx, l.method, req)
 	if err != nil {
 		return nil, err
 	}
 	list, _ := res.(R)
 	lists := [][]T{*l.items(list)}
-	for _, p := range s.currentProviders() {
+	for _, p := range providers {
 		items, listErr := l.provided(ctx, p)
 		if listErr != nil {
 			responsecache.PreventStorage(ctx)

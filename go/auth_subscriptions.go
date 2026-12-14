@@ -48,7 +48,7 @@ func (s *Server) endSubscription(ctx context.Context, req *mcp.UnsubscribeReques
 
 // notifySubscribers sends a resource-updated notification for uri to each
 // session subscribed to it whose every listen on uri may read it, as
-// [Server.mayRead] decides with the context of the listen. The checks run
+// [Server.readCheck] decides with the context of the listen. The checks run
 // at each notification, so a component's checks apply as they stand then.
 func (s *Server) notifySubscribers(ctx context.Context, uri string) error {
 	s.mu.Lock()
@@ -63,7 +63,8 @@ func (s *Server) notifySubscribers(ctx context.Context, uri string) error {
 	for session, contexts := range listens {
 		allowed := true
 		for _, listen := range contexts {
-			allowed = allowed && s.mayRead(listen, uri)
+			mayRead := s.readCheck(listen, s.currentProviders())
+			allowed = allowed && mayRead(uri)
 		}
 		if allowed {
 			errs = append(errs, session.NotifyResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: uri}))

@@ -3,6 +3,7 @@ package fastmcp
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -33,31 +34,46 @@ func (s *Server) servedPromptHidden(ctx context.Context, ts []Transform, req *mc
 	return s.hiddenAsServed(ctx, prompt)
 }
 
-// servedResourceHidden reports whether the visibility rules hide what req
-// reads, as ts list it among the server's resources, or else the first
-// template they list that matches its URI, or else the URI alone.
-func (s *Server) servedResourceHidden(ctx context.Context, ts []Transform, req *mcp.ReadResourceRequest, next mcp.MethodHandler) bool {
-	if len(s.visibilityRules(ctx)) == 0 {
-		return false
+// servedResourceCheck returns a predicate that checks the first resource
+// or template the transforms list for a URI, or the URI alone if neither
+// matches. A catalog checks many files, so list each kind on first use.
+func (s *Server) servedResourceCheck(ctx context.Context, ts []Transform, req *mcp.ReadResourceRequest, next mcp.MethodHandler, providers []Provider) func(string) bool {
+	if len(ts) == 0 || len(s.visibilityRules(ctx)) == 0 {
+		return func(string) bool { return false }
 	}
-	uri := req.Params.URI
-	res, _ := resourceLister.list(ctx, s, &mcp.ListResourcesRequest{Session: req.Session, Extra: req.Extra, Params: &mcp.ListResourcesParams{}}, next)
-	resources, err := listSafely(ctx, ts, listedItems(resourceLister, res), Transform.ListResources)
-	if err != nil {
-		return true
+	session := s.sessionOr(req.Session)
+	resources := sync.OnceValues(func() (map[string]*mcp.Resource, error) {
+		res, _ := resourceLister.listFrom(ctx, s, &mcp.ListResourcesRequest{Session: session, Extra: req.Extra, Params: &mcp.ListResourcesParams{}}, next, providers)
+		list, err := listSafely(ctx, ts, listedItems(resourceLister, res), Transform.ListResources)
+		byURI := make(map[string]*mcp.Resource, len(list))
+		for _, r := range list {
+			if byURI[r.URI] == nil {
+				byURI[r.URI] = r
+			}
+		}
+		return byURI, err
+	})
+	templates := sync.OnceValues(func() ([]*mcp.ResourceTemplate, error) {
+		res, _ := templateLister.listFrom(ctx, s, &mcp.ListResourceTemplatesRequest{Session: session, Extra: req.Extra, Params: &mcp.ListResourceTemplatesParams{}}, s.advertiseTemplates(next), providers)
+		return listSafely(ctx, ts, listedItems(templateLister, res), Transform.ListResourceTemplates)
+	})
+	return func(uri string) bool {
+		fixed, err := resources()
+		if err != nil {
+			return true
+		}
+		if r := fixed[uri]; r != nil {
+			return s.hiddenAsServed(ctx, r)
+		}
+		patterns, err := templates()
+		if err != nil {
+			return true
+		}
+		if t, found := first(patterns, func(t *mcp.ResourceTemplate) bool { return templateMatches(t.URITemplate, uri) }); found {
+			return s.hiddenAsServed(ctx, t)
+		}
+		return s.hiddenAsServed(ctx, &mcp.Resource{URI: uri})
 	}
-	if r, found := first(resources, func(r *mcp.Resource) bool { return r.URI == uri }); found {
-		return s.hiddenAsServed(ctx, r)
-	}
-	res, _ = templateLister.list(ctx, s, &mcp.ListResourceTemplatesRequest{Session: req.Session, Extra: req.Extra, Params: &mcp.ListResourceTemplatesParams{}}, s.advertiseTemplates(next))
-	templates, err := listSafely(ctx, ts, listedItems(templateLister, res), Transform.ListResourceTemplates)
-	if err != nil {
-		return true
-	}
-	if t, found := first(templates, func(t *mcp.ResourceTemplate) bool { return templateMatches(t.URITemplate, uri) }); found {
-		return s.hiddenAsServed(ctx, t)
-	}
-	return s.hiddenAsServed(ctx, &mcp.Resource{URI: uri})
 }
 
 // listedItems returns the items of res, a list result of l's method, or

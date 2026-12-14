@@ -40,7 +40,7 @@ The `git log --oneline origin/main` of this repository is the ground truth.
 | 20a | `OAuthProxy`, `OIDCProxy` | landed b0cee08 | Token swap, refresh |
 | 20b | Consent, identity assertion | landed fed9fb0 | Consent page, SEP-990, store `PutIfAbsent` |
 | 21 | Transforms | landed 5f580b9 | `transform` package |
-| 22 | Visibility and versioning | landed 3dc9062 | enable/disable, versions |
+| 22 | Visibility and versioning | landed 3dc9062 | enable/disable, independent alias visibility, versions |
 | 23 | Proxy | landed e15f2d7 | `NewProxy`, `NewProxyProvider`, caller isolation for cached skill lists and files |
 | 24 | Background tasks | landed 0d7e280 | `tasks` package |
 | 25 | Sessions | landed ebf682a | `UserSession`, per-caller visibility |
@@ -150,9 +150,9 @@ skips invalid external references with a warning. The default tool title
 differs from Python's root component listing.
 
 Wire parity:
-- When a transform serves one component under two names, disabling either
-  hides both. Python keeps the other name. See `docs/transforms.md` and
-  `TestAnAmbiguousTransformHidesAToolAnyRuleHides`.
+- A versioned component with several aliases uses the newest version
+  visible under any alias. When a rule hides that version under only one
+  alias, that alias cannot fall back to an older version independently.
 - Regex search checks its one-second budget between tools. A single match
   can run past it. `transform/search.go` limits the pattern length and text
   size but has no separate limit on the compiled program.

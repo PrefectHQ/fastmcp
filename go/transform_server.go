@@ -186,7 +186,8 @@ func (s *Server) readTransformed(ctx context.Context, req *mcp.ReadResourceReque
 	if len(ts) == 0 {
 		return read(ctx, req)
 	}
-	if s.servedResourceHidden(ctx, ts, req, next) {
+	hidden := s.servedResourceCheck(ctx, ts, req, next, s.currentProviders())
+	if hidden(req.Params.URI) {
 		return nil, mcp.ResourceNotFoundError(req.Params.URI)
 	}
 	res, served, err := readChain(ts, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, bool, error) {

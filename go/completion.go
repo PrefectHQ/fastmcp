@@ -256,7 +256,7 @@ func referenceBelow[T any](ctx context.Context, s *Server, ts []Transform, items
 		return "", false
 	}
 	for _, c := range items {
-		if views, known := s.transformedViews(ctx, c); known && len(views) == 1 && views[0].address == asked {
+		if slices.ContainsFunc(s.transformedViews(ctx, c), func(v componentView) bool { return v.address == asked }) {
 			return address(c), true
 		}
 	}

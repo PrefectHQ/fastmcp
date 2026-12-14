@@ -177,14 +177,14 @@ func (m Match) matches(c componentView) bool {
 // disabled reports whether the request in ctx may not use item, a
 // component as the server's routing finds it, below its transforms: the
 // version filters refuse its version, or the visibility rules disable it
-// in a form the transforms serve it in (see transformedViews), as Python
-// FastMCP filters enabled components after all transforms. When a rule
-// applies and the transforms fail to show that form, it is disabled.
+// in every form the transforms serve it in (see transformedViews). The
+// routing needs the underlying component for any enabled alias. It checks
+// each served form separately with hiddenAsServed.
 func (s *Server) disabled(ctx context.Context, item any) bool {
 	if rules := s.visibilityRules(ctx); len(rules) > 0 {
 		// A component whose transformed form is unknown is disabled.
-		views, known := s.transformedViews(ctx, item)
-		if !known || slices.ContainsFunc(views, func(v componentView) bool { return rulesHide(rules, v) }) {
+		views := s.transformedViews(ctx, item)
+		if !slices.ContainsFunc(views, func(v componentView) bool { return !rulesHide(rules, v) }) {
 			return true
 		}
 	}
@@ -347,9 +347,9 @@ func (s *Server) sdkReadDisabled(ctx context.Context, uri string) bool {
 
 // readDisabled reports whether a read of uri by the request in ctx would
 // reach a component that is disabled for it, wherever the read would go.
-// mayRead uses it, so that skills and resource-updated notifications
+// readCheck uses it, so that skills and resource-updated notifications
 // leave such a resource out.
-func (s *Server) readDisabled(ctx context.Context, uri string) bool {
+func (s *Server) readDisabled(ctx context.Context, uri string, providers []Provider) bool {
 	if !s.filtersComponents(ctx) {
 		return false
 	}
@@ -360,7 +360,7 @@ func (s *Server) readDisabled(ctx context.Context, uri string) bool {
 	if s.sdkReadDisabled(ctx, uri) {
 		return true
 	}
-	for _, p := range s.currentProviders() {
+	for _, p := range providers {
 		if s.providerReadDisabled(ctx, p, uri) {
 			return true
 		}
