@@ -11,7 +11,7 @@ import pytest
 
 from fastmcp import FastMCP
 from fastmcp.cli import generate as generate_module
-from fastmcp.cli.client import Client
+from fastmcp.cli.client import Client, resolve_server_spec
 from fastmcp.cli.generate import (
     _derive_server_name,
     _param_to_cli_flag,
@@ -128,6 +128,24 @@ class TestSerializeTransport:
         assert "command='fastmcp'" in code
         assert "args=['run', 'server.py']" in code
         assert "from fastmcp.client.transports import StdioTransport" in imports
+
+    def test_py_spec_does_not_pin_the_generating_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        venv_bin = tmp_path / "bin"
+        venv_bin.mkdir()
+        (venv_bin / "python").write_text("")
+        (venv_bin / "fastmcp").write_text("")
+        monkeypatch.setattr(sys, "executable", str(venv_bin / "python"))
+        server = tmp_path / "server.py"
+        server.write_text("")
+
+        transport = resolve_server_spec(str(server))
+        assert isinstance(transport, StdioTransport)
+        assert transport.command == str(venv_bin / "fastmcp")
+
+        code, _ = serialize_transport(transport)
+        assert "command='fastmcp'" in code
 
     def test_stdio_transport_with_env(self):
         transport = StdioTransport(

@@ -17,7 +17,12 @@ import pydantic_core
 from mcp import MCPError
 from rich.console import Console
 
-from fastmcp.cli.client import _build_client, _split_file_object, resolve_server_spec
+from fastmcp.cli.client import (
+    _build_client,
+    _fastmcp_executable,
+    _split_file_object,
+    resolve_server_spec,
+)
 from fastmcp.client.auth.bearer import BearerAuth
 from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.transports.base import ClientTransport
@@ -179,7 +184,12 @@ def serialize_transport(
         return repr(resolved), set()
 
     if isinstance(resolved, StdioTransport):
-        parts = [f"command={resolved.command!r}", f"args={resolved.args!r}"]
+        command = resolved.command
+        # A `.py` spec spawns the fastmcp beside this interpreter. The generated
+        # script outlives this environment, so it looks fastmcp up on PATH.
+        if command == _fastmcp_executable():
+            command = "fastmcp"
+        parts = [f"command={command!r}", f"args={resolved.args!r}"]
         if resolved.env:
             parts.append(f"env={resolved.env!r}")
         if resolved.cwd:

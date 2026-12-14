@@ -412,7 +412,7 @@ class TestResolveServerSpec:
         py_file.write_text("# empty")
         result = resolve_server_spec(str(py_file))
         assert isinstance(result, StdioTransport)
-        assert result.command == "fastmcp"
+        assert result.command == client_module._fastmcp_executable()
         assert result.args == ["run", str(py_file.resolve()), "--no-banner"]
 
     def test_python_file_with_server_object(self, tmp_path: Path):
@@ -420,7 +420,7 @@ class TestResolveServerSpec:
         py_file.write_text("# empty")
         result = resolve_server_spec(f"{py_file}:weather")
         assert isinstance(result, StdioTransport)
-        assert result.command == "fastmcp"
+        assert result.command == client_module._fastmcp_executable()
         assert result.args == ["run", f"{py_file.resolve()}:weather", "--no-banner"]
 
     def test_relative_python_file_with_server_object(
