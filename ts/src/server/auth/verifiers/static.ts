@@ -5,7 +5,7 @@ export function staticTokenVerifier(
 ): TokenVerifier {
   return {
     async verify(token: string): Promise<AccessToken> {
-      const entry = map[token]
+      const entry = Object.hasOwn(map, token) ? map[token] : undefined
       if (!entry) {
         throw new Error('Unknown token')
       }
