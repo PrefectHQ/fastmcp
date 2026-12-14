@@ -470,6 +470,7 @@ def generate_cli_script(
     lines.append("import cyclopts")
     lines.append("import mcp_types")
     lines.append("from rich.console import Console")
+    lines.append("from rich.markup import escape")
     lines.append("")
     lines.append("from fastmcp import Client")
     lines.extend(sorted(extra_imports))
@@ -516,13 +517,23 @@ def generate_cli_script(
             return schema_type if isinstance(schema_type, str) else "any"
 
 
+        def _safe(value) -> str:
+            \"\"\"Escape Rich markup and encode control characters in server text.\"\"\"
+            return "".join(
+                ch
+                if ch in {"\\n", "\\t"} or (0x20 <= ord(ch) < 0x7F) or ord(ch) > 0x9F
+                else f"\\\\x{ord(ch):02x}"
+                for ch in escape(str(value))
+            )
+
+
         def _print_tool_result(result):
             if result.is_error:
                 for block in result.content:
                     if isinstance(block, mcp_types.TextContent):
-                        console.print(f"[bold red]Error:[/bold red] {block.text}")
+                        console.print(f"[bold red]Error:[/bold red] {_safe(block.text)}")
                     else:
-                        console.print(f"[bold red]Error:[/bold red] {block}")
+                        console.print(f"[bold red]Error:[/bold red] {_safe(block)}")
                 sys.exit(1)
 
             if result.structured_content is not None:
@@ -531,7 +542,7 @@ def generate_cli_script(
 
             for block in result.content:
                 if isinstance(block, mcp_types.TextContent):
-                    console.print(block.text)
+                    console.print(_safe(block.text))
                 elif isinstance(block, mcp_types.ImageContent):
                     size = len(block.data) * 3 // 4
                     console.print(f"[dim][Image: {block.mime_type}, ~{size} bytes][/dim]")
@@ -588,9 +599,9 @@ def generate_cli_script(
                         else:
                             sig_parts.append(f"{pname}: {ptype} = ...")
                     sig = f"{tool.name}({', '.join(sig_parts)})"
-                    console.print(f"  [cyan]{sig}[/cyan]")
+                    console.print(f"  [cyan]{_safe(sig)}[/cyan]")
                     if tool.description:
-                        console.print(f"    {tool.description}")
+                        console.print(f"    {_safe(tool.description)}")
                     console.print()
 
 
@@ -603,11 +614,11 @@ def generate_cli_script(
                     console.print("[dim]No resources found.[/dim]")
                     return
                 for r in resources:
-                    console.print(f"  [cyan]{r.uri}[/cyan]")
+                    console.print(f"  [cyan]{_safe(r.uri)}[/cyan]")
                     desc_parts = [r.name or "", r.description or ""]
                     desc = " — ".join(p for p in desc_parts if p)
                     if desc:
-                        console.print(f"    {desc}")
+                        console.print(f"    {_safe(desc)}")
                 console.print()
 
 
@@ -618,7 +629,7 @@ def generate_cli_script(
                 contents = await client.read_resource(uri)
                 for block in contents:
                     if isinstance(block, mcp_types.TextResourceContents):
-                        console.print(block.text)
+                        console.print(_safe(block.text))
                     elif isinstance(block, mcp_types.BlobResourceContents):
                         size = len(block.blob) * 3 // 4
                         console.print(f"[dim][Blob: {block.mime_type}, ~{size} bytes][/dim]")
@@ -637,9 +648,9 @@ def generate_cli_script(
                     if p.arguments:
                         parts = [a.name for a in p.arguments]
                         args_str = f"({', '.join(parts)})"
-                    console.print(f"  [cyan]{p.name}{args_str}[/cyan]")
+                    console.print(f"  [cyan]{_safe(p.name + args_str)}[/cyan]")
                     if p.description:
-                        console.print(f"    {p.description}")
+                        console.print(f"    {_safe(p.description)}")
                 console.print()
 
 
@@ -652,7 +663,7 @@ def generate_cli_script(
             parsed: dict[str, str] = {}
             for arg in arguments:
                 if "=" not in arg:
-                    console.print(f"[bold red]Error:[/bold red] Invalid argument {arg!r} — expected key=value")
+                    console.print(f"[bold red]Error:[/bold red] Invalid argument {_safe(repr(arg))} — expected key=value")
                     sys.exit(1)
                 key, value = arg.split("=", 1)
                 parsed[key] = value
@@ -660,14 +671,14 @@ def generate_cli_script(
             async with Client(CLIENT_SPEC) as client:
                 result = await client.get_prompt(name, parsed or None)
                 for msg in result.messages:
-                    console.print(f"[bold]{msg.role}:[/bold]")
+                    console.print(f"[bold]{_safe(msg.role)}:[/bold]")
                     if isinstance(msg.content, mcp_types.TextContent):
-                        console.print(f"  {msg.content.text}")
+                        console.print(f"  {_safe(msg.content.text)}")
                     elif isinstance(msg.content, mcp_types.ImageContent):
                         size = len(msg.content.data) * 3 // 4
                         console.print(f"  [dim][Image: {msg.content.mime_type}, ~{size} bytes][/dim]")
                     else:
-                        console.print(f"  {msg.content}")
+                        console.print(f"  {_safe(msg.content)}")
                     console.print()""")
     )
     lines.append("")

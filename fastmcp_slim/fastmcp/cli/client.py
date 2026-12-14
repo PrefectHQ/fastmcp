@@ -165,7 +165,7 @@ def resolve_server_spec(
             )
             return resolve_name(spec)
     except ValueError as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
+        console.print(f"[bold red]Error:[/bold red] {escape_rich_markup(str(exc))}")
         sys.exit(1)
 
 
@@ -174,7 +174,9 @@ def _build_stdio_from_command(command_str: str) -> StdioTransport:
     try:
         parts = shlex.split(command_str)
     except ValueError as exc:
-        console.print(f"[bold red]Error:[/bold red] Invalid command: {exc}")
+        console.print(
+            f"[bold red]Error:[/bold red] Invalid command: {escape_rich_markup(str(exc))}"
+        )
         sys.exit(1)
 
     if not parts:
@@ -189,14 +191,16 @@ def _resolve_json_spec(path: Path) -> str | dict[str, Any]:
 
     if not path.exists():
         console.print(
-            f"[bold red]Error:[/bold red] File not found: [cyan]{path}[/cyan]"
+            f"[bold red]Error:[/bold red] File not found: [cyan]{escape_rich_markup(str(path))}[/cyan]"
         )
         sys.exit(1)
 
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        console.print(f"[bold red]Error:[/bold red] Invalid JSON in {path}: {exc}")
+        console.print(
+            f"[bold red]Error:[/bold red] Invalid JSON in {escape_rich_markup(str(path))}: {exc}"
+        )
         sys.exit(1)
 
     if isinstance(data, dict) and "mcpServers" in data:
@@ -204,9 +208,9 @@ def _resolve_json_spec(path: Path) -> str | dict[str, Any]:
 
     # Likely a fastmcp.json (MCPServerConfig) — not directly usable as a client target.
     console.print(
-        f"[bold red]Error:[/bold red] [cyan]{path}[/cyan] is a FastMCP server config, not an MCPConfig.\n"
+        f"[bold red]Error:[/bold red] [cyan]{escape_rich_markup(str(path))}[/cyan] is a FastMCP server config, not an MCPConfig.\n"
         f"Start the server first, then query it:\n\n"
-        f"  fastmcp run {path}\n"
+        f"  fastmcp run {escape_rich_markup(str(path))}\n"
         f"  fastmcp list http://localhost:8000/mcp\n"
     )
     sys.exit(1)
@@ -605,7 +609,7 @@ def parse_tool_arguments(
     for arg in raw_args:
         if "=" not in arg:
             console.print(
-                f"[bold red]Error:[/bold red] Invalid argument [cyan]{arg}[/cyan] — expected key=value"
+                f"[bold red]Error:[/bold red] Invalid argument [cyan]{escape_rich_markup(arg)}[/cyan] — expected key=value"
             )
             sys.exit(1)
         key, value = arg.split("=", 1)
@@ -614,7 +618,7 @@ def parse_tool_arguments(
             result[key] = coerce_value(value, prop_schema, input_schema)
         except ValueError as exc:
             console.print(
-                f"[bold red]Error:[/bold red] Argument [cyan]{key}[/cyan]: {exc}"
+                f"[bold red]Error:[/bold red] Argument [cyan]{escape_rich_markup(key)}[/cyan]: {escape_rich_markup(str(exc))}"
             )
             sys.exit(1)
 
@@ -623,7 +627,7 @@ def parse_tool_arguments(
             _reject_nonfinite(value, key)
         except ValueError as exc:
             console.print(
-                f"[bold red]Error:[/bold red] Argument [cyan]{key}[/cyan]: {exc}"
+                f"[bold red]Error:[/bold red] Argument [cyan]{escape_rich_markup(key)}[/cyan]: {escape_rich_markup(str(exc))}"
             )
             sys.exit(1)
 
@@ -798,9 +802,11 @@ async def _handle_tool_call(
         close_matches = difflib.get_close_matches(
             tool_name, tool_map.keys(), n=3, cutoff=0.5
         )
-        msg = f"Tool [cyan]{tool_name}[/cyan] not found."
+        msg = f"Tool [cyan]{escape_rich_markup(tool_name)}[/cyan] not found."
         if close_matches:
-            suggestions = ", ".join(f"[cyan]{m}[/cyan]" for m in close_matches)
+            suggestions = ", ".join(
+                f"[cyan]{escape_rich_markup(m)}[/cyan]" for m in close_matches
+            )
             msg += f" Did you mean: {suggestions}?"
         console.print(f"[bold red]Error:[/bold red] {msg}")
         sys.exit(1)
@@ -812,13 +818,15 @@ async def _handle_tool_call(
     provided = set(parsed_args.keys())
     missing = required - provided
     if missing:
-        missing_str = ", ".join(f"[cyan]{m}[/cyan]" for m in sorted(missing))
+        missing_str = ", ".join(
+            f"[cyan]{escape_rich_markup(m)}[/cyan]" for m in sorted(missing)
+        )
         console.print(
             f"[bold red]Error:[/bold red] Missing required arguments: {missing_str}"
         )
         console.print()
         sig = format_tool_signature(tool)
-        console.print(f"  [dim]{sig}[/dim]")
+        console.print(f"  [dim]{_sanitize_untrusted_text(sig)}[/dim]")
         sys.exit(1)
 
     result = await client.call_tool(tool_name, parsed_args, raise_on_error=False)
@@ -890,9 +898,11 @@ async def _handle_prompt(
         close_matches = difflib.get_close_matches(
             prompt_name, prompt_map.keys(), n=3, cutoff=0.5
         )
-        msg = f"Prompt [cyan]{prompt_name}[/cyan] not found."
+        msg = f"Prompt [cyan]{escape_rich_markup(prompt_name)}[/cyan] not found."
         if close_matches:
-            suggestions = ", ".join(f"[cyan]{m}[/cyan]" for m in close_matches)
+            suggestions = ", ".join(
+                f"[cyan]{escape_rich_markup(m)}[/cyan]" for m in close_matches
+            )
             msg += f" Did you mean: {suggestions}?"
         console.print(f"[bold red]Error:[/bold red] {msg}")
         sys.exit(1)
@@ -1142,7 +1152,7 @@ async def list_command(
                 console.print()
 
     except Exception as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
+        console.print(f"[bold red]Error:[/bold red] {escape_rich_markup(str(exc))}")
         sys.exit(1)
 
 
@@ -1253,7 +1263,7 @@ async def call_command(
                 )
 
     except Exception as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
+        console.print(f"[bold red]Error:[/bold red] {escape_rich_markup(str(exc))}")
         sys.exit(1)
 
 
