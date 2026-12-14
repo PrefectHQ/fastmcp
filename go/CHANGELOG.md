@@ -12,6 +12,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Security
 
+- Printing a `RequestSnapshot` redacts headers containing `subscription-key`,
+  `functions-key`, or `dpop` and treats underscores as hyphens. Printing a
+  `VerifiedToken` also redacts credentials in nested claims.
+
 - `ProxyProvider.Skills` isolates cached skill lists and files by the
   caller's transport, verified token, and headers eligible for forwarding.
 

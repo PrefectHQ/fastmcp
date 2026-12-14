@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -29,10 +30,16 @@ func snapshotWithCredentials() fastmcp.RequestSnapshot {
 		Method: "tools/call",
 		Meta:   map[string]any{"trace": "abc"},
 		Header: http.Header{
-			"Authorization":       {secretBearer},
-			"cookie":              {secretCookie},
-			"Proxy-Authorization": {"Basic s3cret-proxy"},
-			"X-Trace":             {"trace-1"},
+			"Authorization":             {secretBearer},
+			"cookie":                    {secretCookie},
+			"Proxy-Authorization":       {"Basic s3cret-proxy"},
+			"Ocp-Apim-Subscription-Key": {"s3cret-subscription"},
+			"X-Functions-Key":           {"s3cret-functions"},
+			"DPoP":                      {"s3cret-proof"},
+			"x-api_key":                 {"s3cret-api", "s3cret-second"},
+			"X_SUBSCRIPTION_KEY":        {"s3cret-mixed"},
+			"x-functions_key":           {"s3cret-underscore"},
+			"X-Trace":                   {"trace-1"},
 		},
 		AccessToken: &fastmcp.VerifiedToken{
 			Token: secretToken, ClientID: "client-1", Scopes: []string{"read"}, Subject: "ada",
@@ -70,10 +77,8 @@ func TestPrintingASnapshotLeavesOutItsCredentials(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			for _, secret := range []string{"s3cret-bearer", "s3cret-cookie", "s3cret-proxy", secretToken} {
-				if strings.Contains(got, secret) {
-					t.Fatalf("output has %q: %s", secret, got)
-				}
+			if strings.Contains(got, "s3cret") {
+				t.Fatalf("output contains credentials: %s", got)
 			}
 			if !strings.Contains(got, "trace-1") || !strings.Contains(got, "client-1") {
 				t.Fatalf("output lost the harmless fields: %s", got)
@@ -124,7 +129,7 @@ func TestASnapshotStillMarshalsItsCredentialsToJSON(t *testing.T) {
 	decodeErr := json.Unmarshal(data, &back)
 
 	if err != nil || decodeErr != nil || back.AccessToken.Token != secretToken || back.Header.Get("Authorization") != secretBearer ||
-		back.Method != "tools/call" || back.Meta["trace"] != "abc" {
+		!reflect.DeepEqual(back.Header, snap.Header) || back.Method != "tools/call" || back.Meta["trace"] != "abc" {
 		t.Fatalf("got %+v, %v, %v", back, err, decodeErr)
 	}
 }

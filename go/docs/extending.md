@@ -521,9 +521,19 @@ state that `Elicit` and `NeedInput` seal in a detached context lasts for
 the sink's `StateTTL`, or the server's `WithStateTTL` when it is zero, so
 a background task can wait for answers as long as it keeps the task. The
 snapshot's headers and access token are credentials, so store it as
-carefully as the request's own credentials. Printing a snapshot is safe:
-`fmt` with any verb, `String`, and a `slog` attribute replace the
-credential headers (`Authorization`, `Cookie`, `Proxy-Authorization`, and
-any header named like `X-Api-Key` or `X-Auth-Token`), the bearer token, and
-claims that hold it with `<redacted>`. Only JSON encoding keeps them, because a stored
-snapshot needs them.
+carefully as the request's own credentials. When you print a snapshot with
+`fmt`, `String`, or `slog`, FastMCP replaces credential header values and
+the bearer token with `<redacted>`. Header matching ignores case and treats
+`_` as `-`. It covers names containing `api-key`, `apikey`, `subscription-key`,
+`functions-key`, `dpop`, `token`, `secret`, `password`, `session`, `auth`,
+`cookie`, or `credential`.
+
+`fmt` and `String` omit claims whose names contain the bearer token and
+redact scalar values whose printed form contains it. They also redact
+values named `token`, `access_token`, `refresh_token`, `id_token`, or
+`client_secret`, even inside arrays and objects. To bound work for cyclic
+claims from custom verifiers, FastMCP copies at most 1,024 claim entries
+for printing. It hides containers that exceed the remaining limit and
+values outside the JSON types described by `VerifiedToken.Claims`.
+`slog` omits claims entirely. JSON encoding for storage keeps the original
+credentials.
