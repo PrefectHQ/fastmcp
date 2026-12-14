@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-14T15:32:46+00:00",
- "source_commit": "2900806cd799a37a15b386a07949e99800f9d1fc",
+ "generated_at": "2026-12-14T16:45:09+00:00",
+ "source_commit": "cb56e2166bbe1b84e8a98ccbf3039468f207f006",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -150,7 +150,7 @@
    "module": "fastmcp.apps.config",
    "path": "fastmcp_slim/fastmcp/apps/config.py",
    "public": true,
-   "statements": 43,
+   "statements": 33,
    "hit": 0,
    "functions": 4,
    "functions_hit": 0,
@@ -164,7 +164,7 @@
     {
      "name": "PrefabAppConfig",
      "kind": "class",
-     "statements": 23,
+     "statements": 13,
      "hit": 0
     },
     {
@@ -3646,7 +3646,7 @@
    "module": "fastmcp.server.providers.prefab_synthesis",
    "path": "fastmcp_slim/fastmcp/server/providers/prefab_synthesis.py",
    "public": false,
-   "statements": 158,
+   "statements": 152,
    "hit": 26,
    "functions": 11,
    "functions_hit": 4,
