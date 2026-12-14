@@ -7,7 +7,10 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
 from fastmcp import Client, FastMCP
 from fastmcp.resources import Resource
-from fastmcp.server.auth import AccessToken, require_scopes
+from fastmcp.server import create_proxy
+from fastmcp.server.auth import AccessToken, require_scopes, restrict_tag
+from fastmcp.server.middleware import Middleware
+from fastmcp.server.middleware.authorization import AuthMiddleware
 from fastmcp.server.providers.proxy import ProxyProvider
 from fastmcp.server.transforms import GetResourceNext, Transform
 from fastmcp.utilities.versions import VersionSpec
@@ -90,5 +93,167 @@ async def test_concrete_resource_auth_shadows_template(
                     await client.read_resource(uri)
             result = await client.read_resource(other_uri)
             assert result[0].text == "PUBLIC other"
+    finally:
+        auth_context_var.reset(context_token)
+
+
+def _gateway_with_report_backend(placement: str, gate: str) -> tuple[FastMCP, str]:
+    backend = FastMCP()
+
+    @backend.resource("docs://reports/board-minutes", tags={"admin"})
+    def board_minutes() -> str:
+        return "SECRET"
+
+    @backend.resource("docs://reports/{name}")
+    def report(name: str) -> str:
+        return f"PUBLIC {name}"
+
+    prefix = "docs://reports/"
+    if placement == "proxy":
+        gateway = create_proxy(backend)
+    else:
+        gateway = FastMCP()
+        if placement == "namespaced":
+            gateway.mount(backend, namespace="b")
+            prefix = "docs://b/reports/"
+        else:
+            gateway.mount(backend)
+
+    if gate == "middleware":
+        gateway.add_middleware(
+            AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"]))
+        )
+    else:
+        gateway.disable(tags={"admin"})
+    return gateway, prefix
+
+
+@pytest.mark.parametrize("placement", ["mounted", "namespaced", "proxy"])
+@pytest.mark.parametrize("gate", ["middleware", "disable"])
+@pytest.mark.parametrize(
+    "spelling",
+    ["board-minute%73", "board%2Dminutes", "board%2dminutes", "board-minutes#x"]
+    + ["board-minutes?"],
+)
+async def test_respelled_uri_does_not_bypass_concrete_resource_gate(
+    placement: str, gate: str, spelling: str
+) -> None:
+    gateway, prefix = _gateway_with_report_backend(placement, gate)
+
+    token = AccessToken(token="test", client_id="test", scopes=[])
+    context_token = auth_context_var.set(AuthenticatedUser(token))
+    try:
+        async with Client(gateway) as client:
+            with pytest.raises(MCPError):
+                await client.read_resource(prefix + spelling)
+            result = await client.read_resource(prefix + "other")
+            assert result[0].text == "PUBLIC other"
+    finally:
+        auth_context_var.reset(context_token)
+
+
+async def test_respelled_uri_reads_concrete_resource_when_authorized() -> None:
+    gateway, prefix = _gateway_with_report_backend("mounted", "middleware")
+
+    token = AccessToken(token="test", client_id="test", scopes=["admin"])
+    context_token = auth_context_var.set(AuthenticatedUser(token))
+    try:
+        async with Client(gateway) as client:
+            result = await client.read_resource(prefix + "board-minute%73")
+            assert result[0].text == "SECRET"
+    finally:
+        auth_context_var.reset(context_token)
+
+
+async def test_middleware_sees_concrete_uri_for_respelled_read() -> None:
+    seen: list[str] = []
+
+    class RecordUri(Middleware):
+        async def on_read_resource(self, context, call_next):
+            seen.append(str(context.message.uri))
+            return await call_next(context)
+
+    gateway, prefix = _gateway_with_report_backend("mounted", "middleware")
+    gateway.middleware.clear()
+    gateway.add_middleware(RecordUri())
+
+    async with Client(gateway) as client:
+        await client.read_resource(prefix + "board-minute%73")
+    assert seen == [prefix + "board-minutes"]
+
+
+@pytest.mark.parametrize("placement", ["mounted", "proxy"])
+@pytest.mark.parametrize("gate", ["middleware", "disable"])
+async def test_respelled_uri_does_not_bypass_narrower_template_gate(
+    placement: str, gate: str
+) -> None:
+    backend = FastMCP()
+
+    @backend.resource("docs://admin/{id}", tags={"admin"})
+    def admin_doc(id: str) -> str:
+        return f"SECRET {id}"
+
+    @backend.resource("docs://{section}/{id}")
+    def doc(section: str, id: str) -> str:
+        return f"PUBLIC {section} {id}"
+
+    if placement == "proxy":
+        gateway = create_proxy(backend)
+    else:
+        gateway = FastMCP()
+        gateway.mount(backend)
+    if gate == "middleware":
+        gateway.add_middleware(
+            AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"]))
+        )
+    else:
+        gateway.disable(tags={"admin"})
+
+    token = AccessToken(token="test", client_id="test", scopes=[])
+    context_token = auth_context_var.set(AuthenticatedUser(token))
+    try:
+        async with Client(gateway) as client:
+            with pytest.raises(MCPError):
+                await client.read_resource("docs://%61dmin/5")
+            result = await client.read_resource("docs://public/5")
+            assert result[0].text == "PUBLIC public 5"
+    finally:
+        auth_context_var.reset(context_token)
+
+
+@pytest.mark.parametrize(
+    "uri",
+    ["docs://%61dmin/a%2Fb", "docs://%61dmin/5?q=x"],
+)
+async def test_middleware_authorizes_final_target_of_respelled_read(uri: str) -> None:
+    server = FastMCP()
+
+    @server.resource("docs://admin/{id*}")
+    def admin_path(id: str) -> str:
+        return f"PUBLIC admin {id}"
+
+    @server.resource("docs://{section}/{id}{?q}")
+    def doc(section: str, id: str, q: str = "") -> str:
+        return f"PUBLIC {section} {id}"
+
+    @server.resource("docs://admin/a/b", tags={"admin"})
+    def admin_ab() -> str:
+        return "SECRET"
+
+    @server.resource("docs://admin/5", tags={"admin"})
+    def admin_5() -> str:
+        return "SECRET"
+
+    server.add_middleware(AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"])))
+
+    token = AccessToken(token="test", client_id="test", scopes=[])
+    context_token = auth_context_var.set(AuthenticatedUser(token))
+    try:
+        async with Client(server) as client:
+            try:
+                result = await client.read_resource(uri)
+            except MCPError:
+                return
+            assert result[0].text != "SECRET"
     finally:
         auth_context_var.reset(context_token)

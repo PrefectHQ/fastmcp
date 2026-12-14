@@ -12,15 +12,26 @@ from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
 from jsonschema_path import SchemaPath
 
+from fastmcp.exceptions import ValidationError
 from fastmcp.utilities.logging import get_logger
 
 from .models import HTTPRoute, ParameterInfo
-from .schemas import _combine_schemas_and_map_params, _ref_is_mergeable_object
+from .schemas import (
+    _combine_schemas_and_map_params,
+    _json_body_accepts_extra_properties,
+    _ref_is_mergeable_object,
+)
 
 logger = get_logger(__name__)
 
 _MAX_PATH_DECODINGS = 32
 _PATH_TEMPLATE_PARAM = re.compile(r"\{([^{}]+)\}")
+# RFC 6265 cookie-octets left as-is in a cookie value (`%` is not, so the
+# encoding stays unambiguous). Everything else is percent-encoded.
+_COOKIE_SAFE = "!#$&'()*+-./:<=>?@[]^_`{|}~"
+# None denotes an absent body internally. Keep an explicitly supplied JSON
+# null distinct until serialization, since httpx's json=None also means absent.
+_JSON_NULL = object()
 
 
 def _query_scalar_to_str(value: Any) -> str:
@@ -110,6 +121,33 @@ def _schema_is_object(
         ):
             return True
     return False
+
+
+def _schema_admits_object(
+    schema: Any,
+    definitions: dict[str, Any],
+    active_refs: frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether a schema accepts an object value, untyped schemas included."""
+    if not isinstance(schema, dict):
+        return schema is True
+    has_ref = isinstance(schema.get("$ref"), str)
+    schema, active_refs = _resolve_schema_ref(schema, definitions, active_refs)
+    if not schema:
+        return not has_ref
+    if "type" in schema:
+        return _schema_type_includes(schema, "object")
+    if "properties" in schema or "additionalProperties" in schema:
+        return True
+    for keyword, combine in (("anyOf", any), ("oneOf", any), ("allOf", all)):
+        members = schema.get(keyword)
+        if isinstance(members, list) and members:
+            if not combine(
+                _schema_admits_object(member, definitions, active_refs)
+                for member in members
+            ):
+                return False
+    return True
 
 
 def _schema_is_array_of_objects(
@@ -276,6 +314,34 @@ def _prepare_parameter_map(
     return prepared, parameter_map
 
 
+def _missing_path_arguments(
+    route: HTTPRoute,
+    parameter_map: dict[str, dict[str, str]],
+    arguments: dict[str, Any],
+) -> list[str]:
+    """Name the arguments for declared path parameters that have no value.
+
+    A path parameter is satisfied when any argument mapped to it is present and
+    not None; `build` drops None path values, so null counts as missing. Only
+    parameters that appear in the path template and that the caller can supply
+    through the parameter map are checked. A template placeholder with no
+    declared parameter is a spec fault, which `build` still reports.
+    """
+    template_names = set(_PATH_TEMPLATE_PARAM.findall(route.path))
+    aliases: dict[str, list[str]] = {}
+    for arg_name, mapping in parameter_map.items():
+        if mapping["location"] == "path":
+            aliases.setdefault(mapping["openapi_name"], []).append(arg_name)
+    missing = []
+    for param in route.parameters:
+        if param.location != "path" or param.name not in template_names:
+            continue
+        names = aliases.get(param.name)
+        if names and all(arguments.get(name) is None for name in names):
+            missing.append(names[0])
+    return missing
+
+
 class RequestDirector:
     """Builds httpx2.Request objects from HTTPRoute and arguments using openapi-core."""
 
@@ -288,6 +354,8 @@ class RequestDirector:
         route: HTTPRoute,
         flat_args: dict[str, Any],
         base_url: str = "http://localhost",
+        *,
+        client_cookies: httpx2.Cookies | None = None,
     ) -> httpx2.Request:
         """
         Constructs a final httpx2.Request object, handling all OpenAPI serialization.
@@ -296,6 +364,7 @@ class RequestDirector:
             route: HTTPRoute containing OpenAPI operation details
             flat_args: Flattened arguments from LLM (may include suffixed parameters)
             base_url: Base URL for the request
+            client_cookies: Client cookies to merge with declared cookie parameters
 
         Returns:
             httpx2.Request: Properly formatted HTTP request
@@ -325,6 +394,11 @@ class RequestDirector:
                 p.name: bool(p.explode)
                 for p in route.parameters
                 if p.location == "path"
+            },
+            path_style={
+                p.name: p.style
+                for p in route.parameters
+                if p.location == "path" and p.style
             },
         )
 
@@ -361,20 +435,16 @@ class RequestDirector:
             raw_content_type = next(iter(route.request_body.content_schema))
             declared_content_type = raw_content_type.split(";")[0].strip().lower()
 
-        # httpx requires cookie values to be strings; use OpenAPI-style
-        # serialization (e.g. true/false for booleans, not True/False)
-        cookies = (
-            {k: _query_scalar_to_str(v) for k, v in cookie_params.items()}
-            if cookie_params
-            else None
-        )
-
         # Step 6: Handle request body — dispatch on declared content type.
         # httpx body kwargs (json, content, data, files) are mutually exclusive
         # but all accept None, so we set exactly one and pass all to Request().
         files: list[tuple[str, Any]] | None = None
         data: dict[str, Any] | None = None
-        if body is not None:
+        if body is _JSON_NULL:
+            content = b"null"
+            headers = dict(headers) if headers else {}
+            headers["Content-Type"] = raw_content_type or "application/json"
+        elif body is not None:
             if declared_content_type == "multipart/form-data" and isinstance(
                 body, dict
             ):
@@ -466,7 +536,7 @@ class RequestDirector:
                         )
 
         # Step 7: Create httpx2.Request
-        return httpx2.Request(
+        request = httpx2.Request(
             method=method,
             url=url,
             params=params,
@@ -475,8 +545,26 @@ class RequestDirector:
             content=content,
             data=data,
             files=files,
-            cookies=cookies,
         )
+
+        cookie_pairs = self._serialize_cookie_params(route, cookie_params)
+        if cookie_pairs:
+            if client_cookies and "cookie" not in request.headers:
+                # Request cookies replace only jar entries with the same name,
+                # empty domain and root path, matching httpx2.build_request.
+                names = {name for name, _ in cookie_pairs}
+                defaults = httpx2.Cookies()
+                for cookie in client_cookies.jar:
+                    if cookie.domain or cookie.path != "/" or cookie.name not in names:
+                        defaults.jar.set_cookie(cookie)
+                defaults.set_cookie_header(request)
+
+            # Exploded arrays may repeat names, which a cookie mapping loses.
+            values = [f"{name}={value}" for name, value in cookie_pairs]
+            if existing := request.headers.get("cookie"):
+                values.insert(0, existing)
+            request.headers["Cookie"] = "; ".join(values)
+        return request
 
     def _unflatten_arguments(
         self, route: HTTPRoute, flat_args: dict[str, Any]
@@ -484,9 +572,11 @@ class RequestDirector:
         """
         Maps flat arguments back to their OpenAPI locations using the parameter map.
 
-        The parameter map is the only source of argument locations. Arguments
-        that are not in the map are dropped, so a route that declares no
-        parameters and no request body sends none.
+        The parameter map is the source of argument locations. Arguments that
+        are not in the map are dropped, so a route that declares no parameters
+        and no request body sends none. The exception is a flattened JSON body
+        whose schema allows `additionalProperties`: unmapped arguments are sent
+        as extra fields of that body.
 
         Args:
             route: HTTPRoute with parameter_map containing location mappings
@@ -504,15 +594,21 @@ class RequestDirector:
         route, parameter_map = _prepare_parameter_map(route)
         null_validator: Validator | None = None
         null_properties: dict[str, Any] = {}
+        null_extra: Any = False
+        extra_body_fields = _json_body_accepts_extra_properties(route)
+        parameter_schemas = {(p.name, p.location): p.schema_ for p in route.parameters}
 
         for arg_name, value in flat_args.items():
-            if arg_name not in parameter_map:
+            if arg_name in parameter_map:
+                mapping = parameter_map[arg_name]
+            elif extra_body_fields:
+                mapping = {"location": "body", "openapi_name": arg_name}
+            else:
                 logger.warning(
                     f"Argument '{arg_name}' not found in parameter map for {route.operation_id}"
                 )
                 continue
 
-            mapping = parameter_map[arg_name]
             location = mapping["location"]
             openapi_name = mapping["openapi_name"]
 
@@ -534,9 +630,25 @@ class RequestDirector:
                         schema, _ = _combine_schemas_and_map_params(route)
                     null_validator = Draft202012Validator(schema)
                     null_properties = schema.get("properties", {})
-                property_schema = null_properties.get(arg_name, False)
+                    null_extra = schema.get("additionalProperties", False)
+                property_schema = null_properties.get(arg_name, null_extra)
                 if not null_validator.evolve(schema=property_schema).is_valid(None):
                     continue
+
+            # Query and cookie serialization expands an object into
+            # caller-chosen names, so only a schema that admits one may get one.
+            if (
+                location in {"path", "query", "header", "cookie"}
+                and isinstance(value, dict)
+                and not _schema_admits_object(
+                    parameter_schemas.get((openapi_name, location)),
+                    dict(route.request_schemas),
+                )
+            ):
+                raise ValidationError(
+                    f"Argument '{arg_name}' is an object, but {location} "
+                    f"parameter '{openapi_name}' does not accept one"
+                )
 
             if location == "path":
                 path_params[openapi_name] = value
@@ -576,6 +688,8 @@ class RequestDirector:
                     # Free-form objects, arrays, and primitives use a single
                     # argument containing the entire body.
                     body = next(iter(body_props.values()))
+                    if body is None:
+                        body = _JSON_NULL
                 else:
                     body = body_props
             else:
@@ -591,6 +705,97 @@ class RequestDirector:
         "spaceDelimited": " ",
         "pipeDelimited": "|",
     }
+
+    def _serialize_cookie_params(
+        self, route: HTTPRoute, cookie_params: dict[str, Any]
+    ) -> list[tuple[str, str]]:
+        """Serialize cookie parameter values per the OpenAPI form style.
+
+        Cookie parameters always use the form style, where `explode` defaults
+        to true. Exploded arrays repeat the parameter name and exploded
+        objects use each property name, while the non-exploded forms join with
+        commas. Empty collections are omitted.
+        """
+        if not cookie_params:
+            return []
+
+        param_lookup: dict[str, ParameterInfo] = {
+            p.name: p for p in route.parameters if p.location == "cookie"
+        }
+
+        pairs: list[tuple[str, str]] = []
+        for name, value in cookie_params.items():
+            param_info = param_lookup.get(name)
+            explode = (
+                param_info.explode
+                if param_info is not None and param_info.explode is not None
+                else True
+            )
+            if isinstance(value, dict):
+                if not value:
+                    continue
+                if explode:
+                    for key, item in value.items():
+                        pairs.append(
+                            (
+                                quote(
+                                    _query_scalar_to_str(key),
+                                    safe=_COOKIE_SAFE.replace("=", ""),
+                                ),
+                                self._cookie_scalar_to_str(name, item),
+                            )
+                        )
+                else:
+                    parts: list[str] = []
+                    for key, item in value.items():
+                        parts.append(self._cookie_joined_item(name, key))
+                        parts.append(self._cookie_joined_item(name, item))
+                    pairs.append((name, ",".join(parts)))
+            elif isinstance(value, list | tuple):
+                if not value:
+                    continue
+                if explode:
+                    pairs.extend(
+                        (name, self._cookie_scalar_to_str(name, item)) for item in value
+                    )
+                else:
+                    pairs.append(
+                        (
+                            name,
+                            ",".join(
+                                self._cookie_joined_item(name, item) for item in value
+                            ),
+                        )
+                    )
+            else:
+                pairs.append((name, self._cookie_scalar_to_str(name, value)))
+        return pairs
+
+    @staticmethod
+    def _cookie_scalar_to_str(param_name: str, value: Any) -> str:
+        """Serialize a cookie scalar, percent-encoding it for the Cookie header.
+
+        RFC 6265 cookie values exclude `;`, `,`, `"`, `\\`, whitespace, controls
+        and non-ASCII, and OpenAPI's form style percent-encodes them. Without
+        this, a `;` in a tool argument would split the header and add cookies
+        the operation never declared.
+        """
+        if isinstance(value, dict | list | tuple):
+            raise ValueError(
+                f"Cookie parameter '{param_name}' contains a nested "
+                f"{type(value).__name__}; cookie form serialization supports "
+                "only scalar values"
+            )
+        return quote(_query_scalar_to_str(value), safe=_COOKIE_SAFE)
+
+    @classmethod
+    def _cookie_joined_item(cls, param_name: str, value: Any) -> str:
+        """Encode a non-exploded cookie item; `,` and `=` also separate items."""
+        return (
+            cls._cookie_scalar_to_str(param_name, value)
+            .replace(",", "%2C")
+            .replace("=", "%3D")
+        )
 
     def _serialize_query_params(
         self,
@@ -748,12 +953,37 @@ class RequestDirector:
             return ",".join(parts)
         return self._encode_path_scalar(param_name, value)
 
+    @staticmethod
+    def _restyle_path_segment(
+        param_name: str, value: Any, segment: str, style: str, explode: bool
+    ) -> str:
+        """Turn a "simple" path segment into the OpenAPI "label" or "matrix" form.
+
+        Every item in `segment` is already percent-encoded, so each literal ","
+        is a delimiter and exploding just swaps it for the style's separator.
+        """
+        if style == "label":
+            segment = "." + (segment.replace(",", ".") if explode else segment)
+            if not segment.strip("."):
+                raise ValueError(
+                    f"Path parameter '{param_name}' cannot serialize to a dot segment"
+                )
+            return segment
+        # An exploded matrix object names each property instead of the parameter.
+        if explode and isinstance(value, dict):
+            return ";" + segment.replace(",", ";")
+        prefix = f";{quote(param_name, safe='')}="
+        if explode and isinstance(value, list | tuple):
+            return prefix + segment.replace(",", prefix)
+        return prefix + segment
+
     def _build_url(
         self,
         path_template: str,
         path_params: dict[str, Any],
         base_url: str,
         path_explode: dict[str, bool] | None = None,
+        path_style: dict[str, str] | None = None,
     ) -> str:
         """
         Build URL by substituting path parameters in the template.
@@ -764,6 +994,8 @@ class RequestDirector:
             base_url: Base URL to prepend
             path_explode: Per-parameter explode flags from the route's parameter
                 definitions; absent names default to the non-exploded form
+            path_style: Per-parameter styles from the route's parameter
+                definitions; absent names default to "simple"
 
         Returns:
             Complete URL with path parameters substituted
@@ -787,13 +1019,20 @@ class RequestDirector:
         # literal, so ids=["a", "b"] and ids=["a,b"] stay distinct on the
         # wire; dot-segment validation runs per serialized item.
         path_explode = path_explode or {}
+        path_style = path_style or {}
         url_path = path_template
         for param_name, param_value in path_params.items():
             placeholder = f"{{{param_name}}}"
             if placeholder in url_path:
+                explode = path_explode.get(param_name, False)
                 safe_value = self._simple_param_to_path_segment(
-                    param_name, param_value, path_explode.get(param_name, False)
+                    param_name, param_value, explode
                 )
+                style = path_style.get(param_name)
+                if style == "label" or style == "matrix":
+                    safe_value = self._restyle_path_segment(
+                        param_name, param_value, safe_value, style, explode
+                    )
                 url_path = url_path.replace(placeholder, safe_value)
 
         # Combine with base URL. Plain concatenation: urljoin would read a

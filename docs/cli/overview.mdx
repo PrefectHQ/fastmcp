@@ -5,8 +5,6 @@ description: The fastmcp command-line interface
 icon: terminal
 ---
 
-import { VersionBadge } from '/snippets/version-badge.mdx'
-
 The `fastmcp` CLI is installed automatically with FastMCP. It's the primary way to run, test, install, and interact with MCP servers from your terminal.
 
 ```bash
@@ -48,6 +46,7 @@ fastmcp call http://localhost:8000/mcp get_forecast city=London
 
 ```bash
 fastmcp list server.py
+fastmcp list server.py:my_custom_server
 fastmcp run server.py:my_custom_server
 ```
 

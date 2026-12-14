@@ -138,7 +138,7 @@ class _TransformingMCPServerMixin(BaseModel):
                 )
             ) from exc
 
-        transport = cast("ClientTransport", super().to_transport())  # ty: ignore[unresolved-attribute]
+        transport = cast("ClientTransport", super().to_transport())  # ty: ignore[missing-attribute]
         # The proxy that wraps this client forwards the initialize handshake and
         # server-initiated features, which require the legacy era.
         config = cast("MCPServerTypes", self)
@@ -446,6 +446,11 @@ def update_config_file(
         existing_dict = existing_server.model_dump()
 
         new_dict = server_config.model_dump(exclude_none=True)
+
+        # Environment variables merge key by key, so reinstalling with one new
+        # --env keeps the variables already configured for that server.
+        if isinstance(existing_dict.get("env"), dict) and "env" in new_dict:
+            new_dict["env"] = {**existing_dict["env"], **new_dict["env"]}
 
         # Merge, with new values taking precedence
         merged_config = server_config.model_validate({**existing_dict, **new_dict})

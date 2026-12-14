@@ -1,4 +1,4 @@
-"""Google GenAI sampling handler with tool support for FastMCP 3.0."""
+"""Google GenAI sampling handler for FastMCP."""
 
 import base64
 from collections.abc import Mapping, Sequence
@@ -298,7 +298,7 @@ def _sampling_content_to_google_genai_part(
 
         response_kwargs: dict[str, Any] = {
             "name": function_name,
-            "response": {"result": result_text},
+            "response": {"error" if content.is_error else "result": result_text},
         }
         if image_parts:
             response_kwargs["parts"] = image_parts

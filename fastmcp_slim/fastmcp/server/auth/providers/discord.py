@@ -1,7 +1,7 @@
 """Discord OAuth provider for FastMCP.
 
 This module provides a complete Discord OAuth integration that's ready to use
-with just a client ID and client secret. It handles all the complexity of
+with a client ID, client secret, and base URL. It handles all the complexity of
 Discord's OAuth flow, token validation, and user management.
 
 Example:
@@ -12,7 +12,8 @@ Example:
     # Simple Discord OAuth protection
     auth = DiscordProvider(
         client_id="your-discord-client-id",
-        client_secret="your-discord-client-secret"
+        client_secret="your-discord-client-secret",
+        base_url="https://my-server.com",
     )
 
     mcp = FastMCP("My Protected Server", auth=auth)
@@ -215,6 +216,7 @@ class DiscordProvider(OAuthProxy):
         http_client: httpx2.AsyncClient | None = None,
         enable_cimd: bool = True,
         identity_assertion: IdentityAssertion | None = None,
+        client_registration_ttl_seconds: int | None = None,
     ):
         """Initialize Discord OAuth provider.
 
@@ -263,8 +265,11 @@ class DiscordProvider(OAuthProxy):
                 refresh gracefully (e.g. `mcp-remote`). See `OAuthProxy` for details.
             token_expiry_threshold_seconds: Number of seconds before actual expiry to
                 treat a token as expired, refreshing early to avoid races. Defaults to 0.
-            identity_assertion: Optional SEP-990 ID-JAG configuration for
+            identity_assertion: Beta. Optional SEP-990 ID-JAG configuration for
                 identity-bound token exchange. Disabled by default.
+            client_registration_ttl_seconds: How long a dynamically registered client is
+                kept before it expires. Defaults to None (never expires). See `OAuthProxy`
+                for details.
         """
         # Parse scopes if provided as string
         required_scopes_final = (
@@ -303,6 +308,7 @@ class DiscordProvider(OAuthProxy):
             token_expiry_threshold_seconds=token_expiry_threshold_seconds,
             enable_cimd=enable_cimd,
             identity_assertion=identity_assertion,
+            client_registration_ttl_seconds=client_registration_ttl_seconds,
         )
 
         logger.debug(

@@ -193,5 +193,70 @@ def test_title_search_matches_do_not_block_an_issue_with_few_linked_prs():
     assert [row["number"] for row in kept] == [3, 13, 14, 15, 16, 17]
     assert evidence["omitted_search_matches"] == [11, 12]
 
-    with pytest.raises(ValueError, match="7 PRs link this issue"):
-        contributions([pr(n, True, 1) for n in range(7)], {})
+
+def test_many_linked_prs_are_bounded_instead_of_failing():
+    def pr(number, state, updated, merged=False):
+        return {
+            "number": number,
+            "state": state,
+            "merged": merged,
+            "updated_at": f"2026-11-0{updated}T00:00:00Z",
+        }
+
+    prs = [
+        pr(1, "closed", 1),
+        pr(2, "closed", 2),
+        pr(3, "closed", 3),
+        pr(4, "open", 1),
+        pr(5, "closed", 1, merged=True),
+        pr(6, "closed", 4),
+        pr(7, "closed", 5),
+        pr(8, "closed", 6),
+    ]
+    evidence = {}
+    kept = contributions(prs, evidence)
+    assert [row["number"] for row in kept] == [3, 4, 5, 6, 7, 8]
+    assert evidence["other_linked_prs"] == [
+        {"number": 1, "state": "closed", "merged": False},
+        {"number": 2, "state": "closed", "merged": False},
+    ]
+
+
+def test_contribution_moving_during_collection_is_a_requeued_change():
+    # Stale evidence is requeued quietly; it must not page as a skipped issue.
+    from flows.agentic_review_publication import EvidenceChanged
+    from flows.agentic_stack_context import revisions
+    from flows.agentic_triage import attention
+
+    def read(path):
+        if path.endswith("/pulls/7"):
+            return {"head": {"sha": "f" * 40}, "updated_at": "later"}
+        return {"status": "ahead", "files": [], "commits": [], "total_commits": 0}
+
+    pr = {"number": 7, "head_sha": "e" * 40, "base_sha": "d" * 40, "updated_at": "x"}
+    with pytest.raises(EvidenceChanged):
+        revisions(pr, read)
+    review = {"bins": {"operational": [{"issue_number": 1, "status": "stale"}]}}
+    assert attention(review, {1}) == []
+
+
+def test_fixing_and_canonical_prs_outrank_prs_that_only_mention_the_issue():
+    def pr(number, body="Related to #1", **extra):
+        return {
+            "number": number,
+            "state": "open",
+            "merged": False,
+            "body": body,
+            "updated_at": f"2026-11-0{number % 10}T00:00:00Z",
+            **extra,
+        }
+
+    prs = [pr(n) for n in range(11, 17)] + [
+        pr(2, state="closed", body="Fixes #1"),
+        pr(3, state="closed", body="", canonical_references=[{"source_pr": 2}]),
+    ]
+    prs[-2]["state"] = "closed"
+    evidence = {"issue": {"number": 1}}
+    kept = contributions(prs, evidence)
+    assert [row["number"] for row in kept] == [2, 3, 13, 14, 15, 16]
+    assert [row["number"] for row in evidence["other_linked_prs"]] == [11, 12]

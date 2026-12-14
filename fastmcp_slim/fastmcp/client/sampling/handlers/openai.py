@@ -104,11 +104,18 @@ def _audio_content_to_openai_part(
 
 
 def _tool_result_content_to_openai_text(content: Sequence[Any]) -> str:
-    """Convert text-only OpenAI tool output and reject images explicitly."""
+    """Convert text-only OpenAI tool output and reject unsupported media.
+
+    OpenAI tool messages carry text only, so images and audio nested in a tool
+    result are rejected instead of being silently dropped.
+    """
     result_texts: list[str] = []
     for item in content:
         if isinstance(item, ImageContent):
             msg = "ImageContent in tool results is not supported by OpenAI"
+            raise ValueError(msg)
+        if isinstance(item, AudioContent):
+            msg = "AudioContent in tool results is not supported by OpenAI"
             raise ValueError(msg)
         if isinstance(item, TextContent):
             result_texts.append(item.text)
@@ -449,7 +456,8 @@ class OpenAISamplingHandler:
         tool_choice: ToolChoice,
     ) -> ChatCompletionToolChoiceOptionParam:
         """Convert MCP tool_choice to OpenAI format."""
-        if tool_choice.mode == "auto":
+        # `mode` is optional in the MCP schema; an omitted mode means "auto".
+        if tool_choice.mode in ("auto", None):
             return "auto"
         elif tool_choice.mode == "required":
             return "required"
@@ -485,18 +493,18 @@ class OpenAISamplingHandler:
                 func = tool_call.function
                 # Parse the arguments JSON string
                 try:
-                    arguments = json.loads(func.arguments)  # type: ignore[union-attr]  # ty:ignore[unresolved-attribute]
+                    arguments = json.loads(func.arguments)  # type: ignore[union-attr]  # ty:ignore[missing-attribute]
                 except json.JSONDecodeError as e:
                     raise ValueError(
                         f"Invalid JSON in tool arguments for "
-                        f"'{func.name}': {func.arguments}"  # type: ignore[union-attr]  # ty:ignore[unresolved-attribute]
+                        f"'{func.name}': {func.arguments}"  # type: ignore[union-attr]  # ty:ignore[missing-attribute]
                     ) from e
 
                 content.append(
                     ToolUseContent(
                         type="tool_use",
                         id=tool_call.id,
-                        name=func.name,  # type: ignore[union-attr]  # ty:ignore[unresolved-attribute]
+                        name=func.name,  # type: ignore[union-attr]  # ty:ignore[missing-attribute]
                         input=arguments,
                     )
                 )

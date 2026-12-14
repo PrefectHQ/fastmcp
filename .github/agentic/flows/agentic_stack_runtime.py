@@ -20,13 +20,17 @@ from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter, FlowRunFilter
 from prefect.utilities.asyncutils import run_coro_as_sync
+from prefect.variables import Variable
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from flows.agentic_assessment_cache import assessment_candidates, assessment_key
+from flows.agentic_labels import CONFIG_VARIABLE
+from flows.agentic_memory import SECRET_BLOCK as MEMORY_SECRET
+from flows.agentic_memory import Index, memory_config, related
 from flows.agentic_review_app import ReviewApp
-from flows.agentic_stack import digest
+from flows.agentic_stack import digest, same_json
 from flows.agentic_stack_context import assessment_context as project_assessment
-from flows.agentic_stack_plans import OUTPUTS
+from flows.agentic_stack_plans import OUTPUTS, STANDALONE_ROLES
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,9 +64,11 @@ def gh_api(endpoint: str, environment: dict[str, str], timeout: int) -> Any:
     return run_json(["gh", "api", endpoint], environment, timeout)
 
 
+# GitHub's release downloads have 504'd for longer than a few seconds (12-10),
+# failing a whole intake over a tool fetch; back off for about two minutes.
 @task(
-    retries=3,
-    retry_delay_seconds=[2, 5, 10],
+    retries=4,
+    retry_delay_seconds=[5, 15, 30, 60],
     retry_jitter_factor=1,
     persist_result=False,
 )
@@ -130,7 +136,7 @@ class Runtime(BaseModel):
 
     @model_validator(mode="after")
     def check_roles(self) -> Runtime:
-        required = set(OUTPUTS) - {"triage_review"}
+        required = set(OUTPUTS) - {"triage_review"} - STANDALONE_ROLES
         if not required <= set(self.plans) <= set(OUTPUTS):
             raise ValueError("Expected every stack agent role")
         if self.publish_reviews and "triage_review" not in self.plans:
@@ -213,7 +219,7 @@ def record(owner: UUID, key: str, data: dict) -> str:
             limit=2,
         )
         if previous:
-            if len(previous) != 1 or previous[0].data != data:
+            if len(previous) != 1 or not same_json(previous[0].data, data):
                 raise ValueError("Conflicting durable controller record")
             return str(previous[0].id)
         artifact = client.create_artifact(
@@ -285,7 +291,34 @@ def assessment_context(item: dict) -> dict:
             cache[endpoint] = gh_api(endpoint, environment, 30)
         return cache[endpoint]
 
-    return project_assessment(item, read)
+    return with_related(project_assessment(item, read), item["evidence"]["issue"])
+
+
+def with_related(projected: dict, issue: dict) -> dict:
+    """Add `related` past issues and PRs to an assessment when memory is on.
+
+    Memory is a hint, so an outage must never stop triage: a failed lookup
+    records why and the assessment goes ahead without it.
+    """
+    config = memory_config(Variable.get(CONFIG_VARIABLE, default={}))
+    if config.mode == "off":
+        return projected
+    try:
+        index = Index(config, secret_sync(MEMORY_SECRET))
+        found = related(index.search, issue, config.top_k)
+    except Exception as error:  # any failure degrades to no hint
+        found = {"unavailable": f"{type(error).__name__}: {str(error)[:200]}"}
+    return {**projected, "related": found}
+
+
+def run_key(owner: UUID, key: str, parameters: dict) -> str:
+    """Idempotency key for one agent run: one per owner, key and inputs.
+
+    The owner is the flow run that asks. Without it a failed agent run is
+    returned again to every later caller with the same inputs, so a PR review
+    that hit a transient model error could never be retried on that head.
+    """
+    return f"{key}-{digest(parameters)}-{owner}"
 
 
 def judge(
@@ -324,9 +357,15 @@ def judge(
             plan.flow_id, plan.version_id, parameters
         ):
             candidate = api("GET", f"/flow_runs/{candidate_id}/execution-plan")
-            if candidate["status"] != "completed" or candidate["snapshot"][
-                "execution_plan_version_id"
-            ] != str(plan.version_id):
+            if (
+                candidate["status"] != "completed"
+                or candidate["snapshot"]["execution_plan_version_id"]
+                != str(plan.version_id)
+                or any(
+                    output["output"] == "result" and output["status"] != "available"
+                    for output in candidate.get("outputs", [])
+                )
+            ):
                 continue
             output = api(
                 "GET", f"/flow_runs/{candidate_id}/execution-plan/outputs/result"
@@ -336,8 +375,8 @@ def judge(
                 continue
             run_id = str(candidate_id)
             candidate_run = api("GET", f"/flow_runs/{run_id}")
-            reused = candidate_run.get("idempotency_key") != key + "-" + digest(
-                parameters
+            reused = candidate_run.get("idempotency_key") != run_key(
+                owner, key, parameters
             )
             admission = {
                 "role": role,
@@ -370,7 +409,7 @@ def judge(
         {
             "name": key,
             "parameters": parameters,
-            "idempotency_key": key + "-" + digest(parameters),
+            "idempotency_key": run_key(owner, key, parameters),
         },
     )
     run_id = created["id"]
@@ -390,11 +429,14 @@ def judge(
             "cancelled",
             "blocked",
         }
-        waiting_for_result = observation["status"] == "completed" and any(
-            output["output"] == "result" and output["status"] == "waiting"
+        # A completed run can still be materializing its result output, and
+        # Cloud reports that with more than one status ("waiting", "pending").
+        # Wait for the one status that means the output can be read.
+        result_unready = observation["status"] == "completed" and any(
+            output["output"] == "result" and output["status"] != "available"
             for output in observation.get("outputs", [])
         )
-        if terminal and not waiting_for_result:
+        if terminal and not result_unready:
             break
         time.sleep(5)
     if observation["status"] != "completed":

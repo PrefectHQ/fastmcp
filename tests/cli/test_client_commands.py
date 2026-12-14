@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from fastmcp import FastMCP
 from fastmcp.cli import client as client_module
+from fastmcp.cli.cli import app
 from fastmcp.cli.client import (
     Client,
     _build_client,
@@ -33,7 +34,7 @@ from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.client import CallToolResult
 from fastmcp.client.transports.http import StreamableHttpTransport
 from fastmcp.client.transports.sse import SSETransport
-from fastmcp.client.transports.stdio import StdioTransport
+from fastmcp.client.transports.stdio import NodeStdioTransport, StdioTransport
 from fastmcp.mcp_config import RemoteMCPServer
 from fastmcp.settings import Settings
 from fastmcp.utilities.tests import temporary_settings
@@ -368,6 +369,19 @@ class TestFormatToolSignature:
         )
         assert format_tool_signature(tool) == "my_tool(q: str) -> dict"
 
+    def test_wrapped_output_schema_shows_result_type(self):
+        tool = self._make_tool(
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "result": {"type": "array", "items": {"type": "integer"}}
+                },
+                "required": ["result"],
+                "x-fastmcp-wrap-result": True,
+            },
+        )
+        assert format_tool_signature(tool) == "my_tool() -> list"
+
     def test_anyof_type(self):
         tool = self._make_tool(
             properties={"value": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
@@ -400,6 +414,46 @@ class TestResolveServerSpec:
         assert isinstance(result, StdioTransport)
         assert result.command == "fastmcp"
         assert result.args == ["run", str(py_file.resolve()), "--no-banner"]
+
+    def test_python_file_with_server_object(self, tmp_path: Path):
+        py_file = tmp_path / "server.py"
+        py_file.write_text("# empty")
+        result = resolve_server_spec(f"{py_file}:weather")
+        assert isinstance(result, StdioTransport)
+        assert result.command == "fastmcp"
+        assert result.args == ["run", f"{py_file.resolve()}:weather", "--no-banner"]
+
+    def test_relative_python_file_with_server_object(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        (tmp_path / "server.py").write_text("# empty")
+        monkeypatch.chdir(tmp_path)
+        result = resolve_server_spec("server.py:weather")
+        assert isinstance(result, StdioTransport)
+        assert result.args == [
+            "run",
+            f"{(tmp_path / 'server.py').resolve()}:weather",
+            "--no-banner",
+        ]
+
+    def test_source_qualified_name_still_resolves_by_name(self):
+        sentinel = "http://localhost:9000/mcp"
+        with patch.object(
+            client_module, "resolve_name", return_value=sentinel
+        ) as resolve:
+            assert resolve_server_spec("cursor:weather") == sentinel
+        resolve.assert_called_once_with("cursor:weather")
+
+    def test_js_file_builds_client_without_deprecation_warning(self, tmp_path: Path):
+        js_file = tmp_path / "server.js"
+        js_file.write_text("// empty")
+        result = resolve_server_spec(str(js_file))
+        assert isinstance(result, NodeStdioTransport)
+        assert result.command == "node"
+        assert result.args == [str(js_file.resolve())]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            Client(result)
 
     def test_json_mcp_config(self, tmp_path: Path):
         config_file = tmp_path / "mcp.json"
@@ -599,12 +653,7 @@ class TestBuildClient:
             assert isinstance(other, OAuth)
             assert await other.token_storage_adapter.get_tokens() is None
 
-        # xdist worksteal can finalize a socket left by an earlier test inside
-        # this block; only warnings attributed to FastMCP source are ours.
-        package_root = str(
-            Path(__file__).resolve().parents[2] / "fastmcp_slim" / "fastmcp"
-        )
-        assert not [w for w in emitted if (w.filename or "").startswith(package_root)]
+        assert not _ignoring_gc_noise(emitted)
         files = [path for path in tmp_path.rglob("*") if path.is_file()]
         assert files
         for path in files:
@@ -634,7 +683,7 @@ class TestBuildClient:
                 warnings.simplefilter("always")
                 first = _build_client("https://example.com/mcp").transport.auth
                 second = _build_client("https://example.com/mcp").transport.auth
-            assert not emitted
+            assert not _ignoring_gc_noise(emitted)
             assert isinstance(first, OAuth) and isinstance(second, OAuth)
             await first.token_storage_adapter.set_tokens(
                 OAuthToken(access_token="ephemeral-token", token_type="Bearer")
@@ -727,6 +776,18 @@ async def test_invalid_oauth_key_is_a_cli_error(
     assert "Traceback" not in output.out + output.err
 
 
+def _ignoring_gc_noise(
+    emitted: list[warnings.WarningMessage],
+) -> list[warnings.WarningMessage]:
+    """Drop ResourceWarnings from sockets other tests leaked.
+
+    Garbage collection can finalize them at any allocation inside a
+    `catch_warnings` block, including while filters are being installed, so
+    they have to be removed after recording rather than filtered out.
+    """
+    return [w for w in emitted if not issubclass(w.category, ResourceWarning)]
+
+
 def test_named_oauth_server_is_quiet(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -744,7 +805,7 @@ def test_named_oauth_server_is_quiet(
         with warnings.catch_warnings(record=True) as emitted:
             warnings.simplefilter("always")
             _build_client(resolve_server_spec("weather"))
-    assert not emitted
+    assert not _ignoring_gc_noise(emitted)
 
 
 # ---------------------------------------------------------------------------
@@ -760,6 +821,10 @@ class Cat(BaseModel):
 class Dog(BaseModel):
     kind: Literal["dog"]
     good: bool = True
+
+
+class Node(BaseModel):
+    children: list["Node"] = []
 
 
 def _build_test_server() -> FastMCP:
@@ -835,6 +900,65 @@ class TestListCommandCLI:
         captured = capsys.readouterr()
         assert "greet" in captured.out
         assert "add" in captured.out
+
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_list_shows_return_type_of_wrapped_results(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        await list_command("fake://server")
+        captured = capsys.readouterr()
+        assert "greet(name: str) -> str" in captured.out
+        assert "add(a: int, b: int) -> int" in captured.out
+
+    async def test_list_wrapped_results_with_refs_and_boolean_schemas(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        class Item(BaseModel):
+            sku: str
+
+        server = FastMCP("RefServer", dereference_schemas=False)
+
+        @server.tool
+        def find(sku: str) -> Item | None:
+            return Item(sku=sku)
+
+        @server.tool(
+            output_schema={
+                "type": "object",
+                "properties": {"result": {"anyOf": [True, {"type": "null"}]}},
+                "x-fastmcp-wrap-result": True,
+            }
+        )
+        def anything() -> Any:
+            return None
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server")
+
+        captured = capsys.readouterr()
+        assert "find(sku: str) -> dict | None" in captured.out
+        assert "anything() -> any | None" in captured.out
+
+    @pytest.mark.parametrize("dereference_schemas", [True, False])
+    async def test_list_wrapped_recursive_model_return(
+        self, dereference_schemas: bool, capsys: pytest.CaptureFixture[str]
+    ):
+        server = FastMCP("TreeServer", dereference_schemas=dereference_schemas)
+
+        @server.tool
+        def tree() -> Node | None:
+            return Node()
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server")
+
+        assert "tree() -> dict | None" in capsys.readouterr().out
 
     @pytest.mark.usefixtures("_patch_client")
     async def test_list_json(self, capsys: pytest.CaptureFixture[str]):
@@ -973,6 +1097,125 @@ class TestCallCommandCLI:
         data = json.loads(capsys.readouterr().out)
         assert data["is_error"] is False
         assert data["structured_content"] == {"result": "Dog"}
+
+
+@pytest.fixture()
+def _resolved_targets():
+    """Serve the in-process test server and record what each CLI invocation
+    resolved its server to, so argument parsing and ``resolve_server_spec`` are
+    exercised for real."""
+    server = _build_test_server()
+    resolved: list[Any] = []
+
+    def fake_build_client(target: Any, **kwargs: Any) -> Client:
+        resolved.append(target)
+        return Client(server)
+
+    with patch.object(client_module, "_build_client", side_effect=fake_build_client):
+        yield resolved
+
+
+async def _run_call(*argv: str) -> None:
+    await app.run_async(
+        ["call", *argv], exit_on_error=False, result_action="return_value"
+    )
+
+
+@pytest.mark.usefixtures("_resolved_targets")
+class TestCallCommandParsing:
+    """`fastmcp call` driven through the real argument parser."""
+
+    STDIO_COMMAND = "npx -y @mcp/server"
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["--command", STDIO_COMMAND, "greet", "name=World"],
+            ["greet", "name=World", "--command", STDIO_COMMAND],
+        ],
+    )
+    async def test_command_replaces_server_spec(
+        self,
+        argv: list[str],
+        _resolved_targets: list[Any],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        await _run_call(*argv)
+
+        assert "Hello, World!" in capsys.readouterr().out
+        [transport] = _resolved_targets
+        assert isinstance(transport, StdioTransport)
+        assert transport.command == "npx"
+        assert transport.args == ["-y", "@mcp/server"]
+
+    @pytest.mark.parametrize(
+        ("target_and_arguments", "expected"),
+        [
+            (["total"], {"result": 0}),
+            (["add", "a=1", "b=2"], {"result": 3}),
+            (["add", '{"a": 1, "b": 2}'], {"result": 3}),
+        ],
+    )
+    async def test_command_tool_arguments(
+        self,
+        target_and_arguments: list[str],
+        expected: dict[str, int],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        await _run_call(
+            "--command", self.STDIO_COMMAND, *target_and_arguments, "--json"
+        )
+
+        data = json.loads(capsys.readouterr().out)
+        assert data["is_error"] is False
+        assert data["structured_content"] == expected
+
+    @pytest.mark.parametrize(
+        ("target_and_arguments", "expected"),
+        [
+            (["test://greeting"], "Hello from resource!"),
+            (["ask", "--prompt", "topic=Python"], "Tell me about Python"),
+        ],
+    )
+    async def test_command_resource_and_prompt(
+        self,
+        target_and_arguments: list[str],
+        expected: str,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        await _run_call("--command", self.STDIO_COMMAND, *target_and_arguments)
+
+        assert expected in capsys.readouterr().out
+
+    async def test_server_spec_is_unchanged_without_command(
+        self,
+        _resolved_targets: list[Any],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        url = "http://localhost:9/mcp"
+
+        await _run_call(url, "greet", "name=World")
+
+        assert "Hello, World!" in capsys.readouterr().out
+        assert _resolved_targets == [url]
+
+    async def test_server_spec_and_command_together_is_an_error(
+        self,
+        _resolved_targets: list[Any],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        with pytest.raises(SystemExit) as exc_info:
+            await _run_call(
+                "--command",
+                self.STDIO_COMMAND,
+                "http://localhost:9/mcp",
+                "greet",
+                "name=World",
+            )
+
+        assert exc_info.value.code == 1
+        assert "Cannot use both a server spec and --command" in capsys.readouterr().out
+        assert _resolved_targets == []
 
 
 # ---------------------------------------------------------------------------
