@@ -332,7 +332,7 @@ async fn version_selection_separates_calls_with_identical_arguments() {
 }
 
 #[tokio::test]
-async fn mounted_requests_do_not_share_a_childs_direct_cache() {
+async fn mounted_and_direct_requests_use_separate_caches() {
     let cache = ResponseCachingMiddleware::new();
     let child = FastMCP::new("child")
         .tool(counting_tool())
