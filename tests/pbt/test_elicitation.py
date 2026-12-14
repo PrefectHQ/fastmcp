@@ -350,14 +350,6 @@ def to_json(value: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _issue_6692_probe() -> bool:
-    """A choice of one option is sent as `const` (no spec shape), and a
-    multi-select of one option is refused when the server builds the form.
-    https://github.com/PrefectHQ/fastmcp/issues/6692"""
-    schema = parse_elicit_response_type(["a"]).schema
-    return spec_shape(schema["properties"]["value"]) is None
-
-
 def _issue_6693_probe() -> bool:
     """An integer `Literal` or `Enum` is sent as an integer enum, which no
     spec shape has (enums are strings), so a spec client drops the choices.
@@ -366,37 +358,20 @@ def _issue_6693_probe() -> bool:
     return spec_shape(schema["properties"]["value"]) is None
 
 
-ISSUE_6692_OPEN = still_open("#6692", _issue_6692_probe)
 ISSUE_6693_OPEN = still_open("#6693", _issue_6693_probe)
 INT_CHOICES = {"literal int", "int enum"}
 
 
 def known(s: Spec) -> str | None:
     """The open finding one field runs into, if any."""
-    if ISSUE_6692_OPEN and len(s.choices) == 1:
-        return "#6692"
     if ISSUE_6693_OPEN and s.kind in INT_CHOICES:
         return "#6693"
     return None
 
 
-def refused_for_known(form: Form, error: TypeError) -> str | None:
-    """The open finding behind a refused form: the field the error names."""
-    for name, s in form.fields.items():
-        if f"field '{name}'" in str(error) and known(s) == "#6692":
-            return "#6692"
-    return None
-
-
 @given(form=forms())
 def test_every_requested_schema_is_a_spec_form(form):
-    try:
-        config = parse_elicit_response_type(form.response_type)
-    except TypeError as e:
-        if refused_for_known(form, e):
-            event("known: #6692")
-            return
-        raise
+    config = parse_elicit_response_type(form.response_type)
     schema = config.schema
     note(json.dumps(schema))
     assert schema.get("type") == "object"
@@ -443,13 +418,6 @@ def test_the_server_gets_what_the_user_chose(data, form):
     answers = {k: to_json(v) for k, v in chosen.items()}
     note(f"answers {answers}")
     want = form.expected(chosen)
-    try:
-        parse_elicit_response_type(form.response_type)
-    except TypeError as e:
-        if refused_for_known(form, e):
-            event("known: #6692")
-            return
-        raise
     got = LOOP.run_until_complete(_elicit(form, answers))
     note(f"got {got!r}, want {want!r}")
     assert got == want

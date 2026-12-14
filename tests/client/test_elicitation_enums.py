@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import Literal
 
 import pytest
 from pydantic import BaseModel, Field, ValidationError
@@ -435,6 +436,46 @@ def test_choice_shorthand_rejects_values_not_offered(response_type, valid, inval
 
     with pytest.raises(ValidationError):
         handle_elicit_accept(config, {"value": invalid})
+
+
+@pytest.mark.parametrize(
+    "response_type, expected",
+    [
+        pytest.param(["a"], {"type": "string", "enum": ["a"]}, id="list-shorthand"),
+        pytest.param(Literal["a"], {"type": "string", "enum": ["a"]}, id="literal"),
+        pytest.param(
+            list[Literal["a"]],
+            {"type": "array", "items": {"type": "string", "enum": ["a"]}},
+            id="multi-select",
+        ),
+    ],
+)
+def test_one_option_choice_is_a_one_item_enum(response_type, expected):
+    """A single choice uses the enum shape, not `const`, which is no spec shape."""
+    value = parse_elicit_response_type(response_type).schema["properties"]["value"]
+
+    assert "const" not in value
+    assert {k: value[k] for k in expected} == expected
+
+
+async def test_one_option_multi_select_round_trip():
+    mcp = FastMCP("TestServer")
+
+    @mcp.tool
+    async def pick(ctx: Context) -> list[Literal["a"]]:
+        result = await ctx.elicit("Pick", response_type=list[Literal["a"]])
+        assert result.action == "accept"
+        return result.data
+
+    async def elicitation_handler(message, response_type, params, ctx):
+        assert params.requestedSchema["properties"]["value"]["items"]["enum"] == ["a"]
+        return ElicitResult(action="accept", content={"value": ["a"]})
+
+    async with Client(
+        mcp, mode="legacy", elicitation_handler=elicitation_handler
+    ) as client:
+        result = await client.call_tool("pick", {})
+        assert result.data == ["a"]
 
 
 async def test_validation_allows_enum_arrays():
