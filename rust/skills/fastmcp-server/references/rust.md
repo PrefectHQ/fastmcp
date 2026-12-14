@@ -625,7 +625,9 @@ audience and scope settings. For a registered application with Auth0,
 AWS Cognito or Oracle Cloud Infrastructure, call
 `fastmcp_auth_providers::OidcProvider`'s `auth0`, `aws_cognito` or `oci`
 constructor and then `.discover(client_id, base_url).await?` to configure
-the OAuth proxy.
+the OAuth proxy. For GitHub, Google, Discord, Hugging Face, Clerk or
+WorkOS, start with `fastmcp_auth_providers::OAuthProfile` and call
+`.proxy(client_id, Some(secret), base_url)?` before setting the store.
 
 A server that issues its own tokens uses the `fastmcp-rs-oauth` package,
 whose library is `fastmcp_oauth`: `AuthorizationServer::builder(provider,

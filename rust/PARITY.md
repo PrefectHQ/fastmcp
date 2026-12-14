@@ -46,7 +46,7 @@ for what landed.
 | 23 | Proxy | landed 03d0480 | `create_proxy`, feature `proxy` |
 | 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-rs-tasks` |
 | 25 | Sessions | landed fe11418 | `UserSession`, per-user visibility |
-| 26 | Named auth providers | partial | Eight remote providers and three OIDC proxies, seven OAuth proxies remain |
+| 26 | Named auth providers | partial | Eight remote providers, three OIDC proxies and six OAuth proxies. Azure remains |
 | 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
 | 28 | Response caching middleware | landed | Six methods on the store |
 | 29 | OpenAPI | landed | `fastmcp-rs-openapi` |
@@ -372,7 +372,10 @@ security review.
 below. Its tests replay the Go discovery fixtures and exercise Descope's
 five-second retry delay. `OidcProvider` covers Auth0, AWS Cognito and OCI.
 The tests replay their recorded documents with a local signing key set.
-The seven OAuth proxies and security review remain.
+`OAuthProfile` covers GitHub, Google, Discord, Hugging Face, Clerk and
+WorkOS. Its tests serve API responses locally, replay discovery endpoint
+fixtures and check grant scopes through the proxy. Azure and security
+review remain.
 
 Needs 20a (landed).  `RemoteAuthProvider` group needs only 3.  Python:
 `S/server/auth/providers/` (`auth0, authplane, aws, azure, clerk, descope,

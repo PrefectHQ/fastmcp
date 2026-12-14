@@ -68,6 +68,7 @@ pub use self::{
     multi::{MultiAuth, MultiAuthBuilder, source_id},
     remote::{RemoteAuthProvider, RemoteAuthProviderBuilder},
     static_tokens::{StaticToken, StaticTokenVerifier},
+    token_cache::TokenCache,
     url::resource_url,
 };
 
