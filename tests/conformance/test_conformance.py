@@ -79,7 +79,7 @@ def conformance_server(_require_npx):
 def test_mcp_conformance(conformance_server):
     """Run the full MCP conformance test suite against the server."""
     cmd = [
-        "npx",
+        shutil.which("npx") or "npx",
         "--yes",
         f"@modelcontextprotocol/conformance@{CONFORMANCE_VERSION}",
         "server",
