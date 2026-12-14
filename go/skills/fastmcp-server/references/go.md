@@ -165,7 +165,8 @@ Server identity is `WithTitle`, `WithDescription`, `WithWebsiteURL`, and
 `Size`, and `CacheHint` on resources. `App(fastmcp.AppConfig{...})` sets the
 typed `_meta.ui` (`CSP`, `Permissions`, `Domain`, `PrefersBorder`,
 `Visibility`); a tool's page must be a `ui://` URI, and `s.CheckAppLinks()`
-finds pages nobody serves. Read a component's tags with
+finds pages nobody serves. FastMCP lists `_meta.fastmcp.tags` as `[]` for
+untagged components. Read a component's tags with
 `fastmcp.ComponentTags(meta)` or `fastmcp.HasTag(meta, tag)`, never by
 asserting `[]string`, because tags decoded from JSON are a `[]any`.
 `Timeout(d)` limits a tool call: it answers at the limit and cancels the

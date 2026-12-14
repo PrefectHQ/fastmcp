@@ -70,7 +70,7 @@ func TestAppOnAResourceSendsItsDisplayFields(t *testing.T) {
 	}
 
 	got := wireJSON(t, []any{res.Resources[0].Meta, tmpl.ResourceTemplates[0].Meta})
-	if want := `[{"ui":{"prefersBorder":true}},{"ui":{"domain":"d"}}]`; got != want {
+	if want := `[{"fastmcp":{"tags":[]},"ui":{"prefersBorder":true}},{"fastmcp":{"tags":[]},"ui":{"domain":"d"}}]`; got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }

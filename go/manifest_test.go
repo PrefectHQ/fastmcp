@@ -335,3 +335,22 @@ func TestManifestForgetsTheHintsOfARemovedTool(t *testing.T) {
 		t.Errorf("read_only_hint is %v after the tool was replaced, want null", hint)
 	}
 }
+
+func TestManifestAddsEmptyTagsForMountedProviderResources(t *testing.T) {
+	t.Parallel()
+	child := fastmcp.New("child")
+	child.AddProvider(oddProvider{})
+	parent := fastmcp.New("parent")
+	parent.Mount(child)
+	raw, err := parent.Manifest(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct{ Resources []struct{ Meta mcp.Meta } }
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := wireJSON(t, doc.Resources[0].Meta); got != `{"fastmcp":{"tags":[]}}` {
+		t.Fatalf("got %s", got)
+	}
+}

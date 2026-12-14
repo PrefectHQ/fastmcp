@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -133,26 +134,25 @@ func customize(cfg config, r *route, c *Component) {
 	}
 }
 
-// wireMeta returns _meta with the tags in fastmcp.tags, sorted and without
-// repeats, as fastmcp-go sends a component's tags, or nil.
+// wireMeta lists the same sorted tags as native components, including [].
 func wireMeta(meta map[string]any, tags []string) mcp.Meta {
 	out := mcp.Meta{}
-	for k, v := range meta {
-		out[k] = v
+	maps.Copy(out, meta)
+	ns := map[string]any{}
+	switch existing := meta["fastmcp"].(type) {
+	case mcp.Meta:
+		maps.Copy(ns, existing)
+	case map[string]any:
+		maps.Copy(ns, existing)
 	}
-	if len(tags) > 0 {
-		ns := map[string]any{}
-		if existing, ok := out["fastmcp"].(map[string]any); ok {
-			for k, v := range existing {
-				ns[k] = v
-			}
-		}
-		ns["tags"] = slices.Compact(slices.Sorted(slices.Values(tags)))
-		out["fastmcp"] = ns
+	// Visibility and auth checks can depend on tags set through Meta.
+	if len(tags) == 0 {
+		tags = fastmcp.ComponentTags(meta)
 	}
-	if len(out) == 0 {
-		return nil
-	}
+	sorted := append([]string{}, tags...)
+	slices.Sort(sorted)
+	ns["tags"] = slices.Compact(sorted)
+	out["fastmcp"] = ns
 	return out
 }
 

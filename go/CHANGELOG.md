@@ -20,6 +20,9 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   caller's transport, verified token, and headers eligible for forwarding.
 
 ### Added
+- FastMCP and OpenAPI listings include `_meta.fastmcp.tags` even when a
+  component has no tags. Clients receive an empty array in that case.
+
 - Tool returns with a non-object data type now advertise an object output
   schema and send the value under `structuredContent.result`, with the
   FastMCP wrap markers. `client.CallToolAs` unwraps marked results.

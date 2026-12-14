@@ -127,7 +127,7 @@ func ExampleVersioned() {
 	callSearch(s, "1.0")
 	callSearch(s, "3.0")
 	// Output:
-	// map[version:2.0 versions:[2.0 1.0]]
+	// map[tags:[] version:2.0 versions:[2.0 1.0]]
 	// v2 results for go
 	// v1 results for go
 	// calling "tools/call": unknown tool "search"

@@ -133,26 +133,30 @@ structured content, object output schema, and FastMCP wrap markers.
 `client.CallToolAs` unwraps marked results. The Python interop test compares
 strings, numbers, booleans, arrays, null, and objects.
 
+## Component tags
+
+FastMCP and OpenAPI listings include `_meta.fastmcp.tags` even when empty,
+as Python FastMCP 4.2.8 does. When no component tags are set, Go keeps
+tags from `Meta` because visibility rules and `RestrictTag` can depend on
+them. Python overwrites those tags with `[]`. Raw SDK registrations and
+custom providers supply their own metadata.
+
 ## Open bugs and follow-ups
 
 OpenAPI: the parser accepts JSON documents only and does not construct a
 provider directly from a FastAPI app. External references are rejected; Python
-skips invalid external references with a warning. The default tool title and
-empty `_meta.fastmcp.tags` differ from Python's root component listing.
+skips invalid external references with a warning. The default tool title
+differs from Python's root component listing.
 
 Wire parity:
-- Python sends `_meta.fastmcp.tags` (even `[]`) on every listed component; Go
-  sends it only when tags exist (`wireMeta`).  Decide and align.
 - Error text: an unmasked tool error lacks Python's `Error calling tool 'x': `
   prefix; a missing resource lacks `: '<uri>'`; masked text through a mount
   names the prefixed name where Python names the child's (Rust does).  The
   context log wire shape is a flat map where Python sends `{msg, extra}`.
 - Transform/auth items still open from the transform reviews: see the
   checklist for 21 in the Rust ledger and verify each against `transform/`.
-- Skills results lack `resultType` "complete" (the SDK adds it only for its own
-  types); the Go client does not declare the skills extension capability; a
-  reloading skills directory provider does not call `NotifyResourcesChanged` when
-  files change; check skills providers for a panicking loader breaking all
+- A reloading skills directory provider does not call `NotifyResourcesChanged`
+  when files change. Check skills providers for a panicking loader breaking all
   requests, concurrent reload ordering, a symlink swap during a scan, a
   `_manifest` name collision and deep nesting.
 - Over HTTP, invalid params arrive as HTTP 400 with the go-sdk's `rejected by

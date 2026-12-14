@@ -557,7 +557,7 @@ only.
 | --- | --- |
 | `Description(text)` | The description that clients and models read. Say when to call the tool, what it changes, and what the result means. |
 | `Title(text)` | The human-readable name that clients show. |
-| `Tags(tags...)` | Tags, sent sorted and without duplicates in `_meta.fastmcp.tags`. |
+| `Tags(tags...)` | Lists sorted, unique tags in `_meta.fastmcp.tags`. If you supply no tags, the server uses tags from `Meta` or sends `[]`. |
 | `Meta(map)` | Entries added to `_meta`. A later entry with the same key replaces an earlier one. |
 | `Icons(icons...)` | Icons that clients show beside the tool, each an `mcp.Icon` with a URL or data URI. Works on resources, templates, and prompts too. |
 | `App(config)` | The typed `_meta.ui` of the Apps extension; see [Apps](apps.md). |

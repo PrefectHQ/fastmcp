@@ -164,10 +164,10 @@ func WithIcons(icons ...mcp.Icon) ServerOption {
 // []any. ComponentTags reads both, skips an entry that is not a string,
 // and returns nil when the component has no tags.
 func ComponentTags(meta mcp.Meta) []string {
-	ns, _ := meta["fastmcp"].(map[string]any)
+	ns := metaFields(meta["fastmcp"])
 	switch tags := ns["tags"].(type) {
 	case []string:
-		return slices.Clone(tags)
+		return append([]string(nil), tags...)
 	case []any:
 		var out []string
 		for _, tag := range tags {

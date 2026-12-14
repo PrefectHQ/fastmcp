@@ -431,7 +431,7 @@ func ExampleMeta() {
 	}
 	fmt.Println(tools[0].Meta)
 	_ = c.Close()
-	// Output: map[cost:high owner:docs-team]
+	// Output: map[cost:high fastmcp:map[tags:[]] owner:docs-team]
 }
 
 func ExampleText() {
