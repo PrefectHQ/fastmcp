@@ -92,6 +92,33 @@ async fn a_completion_names_a_prompt_as_the_transforms_serve_it(
     );
 }
 
+#[rstest]
+#[case::plain(std::convert::identity, "greet")]
+#[case::renamed(|s: FastMCP| s.add_transform(rename("greet", "hello")), "hello")]
+#[tokio::test]
+async fn the_parent_completes_a_mounted_prompt_under_its_served_name(
+    #[case] transform: fn(FastMCP) -> FastMCP,
+    #[case] name: &str,
+) {
+    let child = FastMCP::new("child").prompt(greeting("greet"));
+    let parent = transform(FastMCP::new("parent").mount(&child, None))
+        .completion(|_, _| async { vec!["parent".to_owned()] });
+    let client = Client::connect(&parent).await.unwrap();
+
+    let completed = client
+        .complete(
+            protocol::Reference::for_prompt(name),
+            "who",
+            "",
+            HashMap::default(),
+        )
+        .await
+        .unwrap();
+    client.close().await.unwrap();
+
+    assert_eq!(completed.values, ["parent"]);
+}
+
 #[tokio::test]
 async fn a_completion_of_a_template_follows_its_namespace() {
     let template = Resource::new("files://{id}", |_: Context, _: Params| async { "file" })

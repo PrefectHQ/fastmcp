@@ -266,6 +266,14 @@ impl<K: Kind> std::fmt::Debug for Served<K> {
     }
 }
 
+fn unknown(component: Component<'_>, target: &str) -> crate::ProtocolError {
+    match component {
+        Component::Tool(_) => crate::tools::registry::unknown(target),
+        Component::Prompt(_) => crate::prompts::registry::unknown(target),
+        _ => crate::resources::registry::unknown(target),
+    }
+}
+
 impl<K: Kind> Served<K> {
     /// A component of the transform's own, such as a search tool, that
     /// `handler` answers.  It has no auth checks.
@@ -311,11 +319,7 @@ impl<K: Kind> Served<K> {
             handler: Arc::new(move |params, mut ctx| {
                 let component = served.component();
                 if !ctx.server().visibility().allows(component) {
-                    let error = match component {
-                        Component::Tool(_) => crate::tools::registry::unknown(&target),
-                        Component::Prompt(_) => crate::prompts::registry::unknown(&target),
-                        _ => crate::resources::registry::unknown(&target),
-                    };
+                    let error = unknown(component, &target);
                     return std::future::ready(Err(error.into())).boxed();
                 }
                 ctx.dispatch.served = Some((served.clone(), target.clone()));

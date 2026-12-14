@@ -80,6 +80,33 @@ async fn a_source_serves_its_skills_at_their_paths() {
     client.close().await.unwrap();
 }
 
+#[rstest]
+#[case::skill_file("skill://ops/deploy/run.md", "from run.md")]
+#[case::ordinary_resource("skill://ops/custom/x", "other")]
+#[tokio::test]
+async fn a_namespaced_skill_uri_reads_at_the_address_the_server_lists(
+    #[case] uri: &str,
+    #[case] expected: &str,
+) {
+    let other = Resource::new("skill://custom/x", |_: Context, _: Params| async {
+        "other"
+    })
+    .unwrap();
+    let server = FastMCP::new("s")
+        .resource(other)
+        .skill(skill("deploy", &["run.md"]))
+        .add_transform(crate::providers::Namespace::new("ops"));
+    let client = connect(&server).await;
+
+    let listed = resource_uris(&client).await;
+    let file = client.read_resource(uri).await.unwrap();
+    client.close().await.unwrap();
+
+    assert!(listed.iter().any(|listed| listed == uri));
+    assert_eq!(text(&file), expected);
+    assert_eq!(json!(file.contents[0])["uri"], uri);
+}
+
 #[tokio::test]
 async fn a_source_skill_below_folders_reads_whole_through_the_client() {
     let deploy = skill("deploy", &["scripts/run.md"]);
