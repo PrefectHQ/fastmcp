@@ -23,7 +23,7 @@ jobs:
     name: TS release
     permissions:
       contents: write # push the git tag + create the GitHub Release
-      pull-requests: write # open/update the "Version Packages" PR
+      pull-requests: write # open/update the "Release fastmcp-ts" PR
       id-token: write # npm OIDC trusted publishing
     runs-on: ubuntu-latest
     steps:
@@ -58,8 +58,8 @@ jobs:
           # arguments. Keep the chain in a package.json script.
           version-script: npm run version-packages
           publish-script: npx changeset publish
-          pr-title: "Version Packages"
-          commit-message: "chore: version packages"
+          pr-title: "Release fastmcp-ts"
+          commit-message: "Release fastmcp-ts"
           create-github-releases: true
         # No github-token input: it defaults to the GitHub-provided token.
         # (v2 ignores a GITHUB_TOKEN env var; only the input configures it.)
