@@ -43,8 +43,7 @@ func listingServer(t *testing.T, ext *tasks.Extension) *fastmcp.Server {
 	return s
 }
 
-// rpc posts one JSON-RPC request and returns the result it answers with.
-func rpc(t *testing.T, url, method string, params map[string]any) map[string]any {
+func rpcRequest(t *testing.T, url, method string, params map[string]any) *http.Request {
 	t.Helper()
 	params["_meta"] = map[string]any{
 		"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
@@ -63,12 +62,23 @@ func rpc(t *testing.T, url, method string, params map[string]any) map[string]any
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	req.Header.Set("Mcp-Method", method)
-	resp, err := http.DefaultClient.Do(req)
+	return req
+}
+
+// rpc posts one JSON-RPC request and returns the result it answers with.
+func rpc(t *testing.T, url, method string, params map[string]any) map[string]any {
+	t.Helper()
+	resp, err := http.DefaultClient.Do(rpcRequest(t, url, method, params))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
+	return rpcResult(t, raw)
+}
+
+func rpcResult(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
 	// The answer comes as one server-sent event.
 	_, data, _ := strings.Cut(string(raw), "data: ")
 	var answer struct{ Result map[string]any }

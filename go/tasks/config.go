@@ -57,8 +57,8 @@ type toolConfig struct {
 // [Optional] or [Required] say, or at once, as [Forbidden] says. A tool
 // the extension has no Tool option for runs at once, unless a server
 // mounted on this one has a tasks extension with a Tool option for it.
-// The name is the one this extension's server serves: the tool's own
-// name on a mounted server, and the name with the namespace on the
+// The name is the one before this extension's server transforms it:
+// the tool's own name on a mounted server, and the namespaced name on the
 // server it is mounted on, where a Tool option wins over the mounted
 // server's. Python FastMCP declares this on the tool, as task=True or a
 // TaskConfig.

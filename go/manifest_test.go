@@ -13,6 +13,7 @@ import (
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
 	"github.com/prefectlabs/fastmcp-go/skills"
+	"github.com/prefectlabs/fastmcp-go/transform"
 )
 
 var updateManifest = flag.Bool("update-manifest", false, "rewrite testdata/manifest.golden.json from the server's manifest")
@@ -315,24 +316,90 @@ func (p inputSchemaProvider) ListTools(context.Context) ([]*mcp.Tool, error) {
 	return []*mcp.Tool{{Name: "odd", InputSchema: p.schema}}, nil
 }
 
+func manifestToolHints(t *testing.T, s *fastmcp.Server, name string) map[string]any {
+	t.Helper()
+	got, err := s.Manifest(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Tools []struct {
+			Name        string
+			Annotations map[string]any
+		}
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Tools) != 1 || doc.Tools[0].Name != name {
+		t.Fatalf("got %v, want one tool named %q", doc.Tools, name)
+	}
+	return doc.Tools[0].Annotations
+}
+
 func TestManifestForgetsTheHintsOfARemovedTool(t *testing.T) {
 	t.Parallel()
 	s := fastmcp.New("hints")
 	fastmcp.AddTool(s, "noop", noop, fastmcp.ReadOnlyHint(false))
 	s.RemoveTool("noop")
 	fastmcp.AddTool(s, "noop", noop, fastmcp.ToolAnnotations(mcp.ToolAnnotations{Title: "Noop"}))
-	got, err := s.Manifest(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc struct {
-		Tools []struct{ Annotations map[string]any }
-	}
-	if err := json.Unmarshal(got, &doc); err != nil {
-		t.Fatal(err)
-	}
-	if hint := doc.Tools[0].Annotations["read_only_hint"]; hint != nil {
+
+	if hint := manifestToolHints(t, s, "noop")["read_only_hint"]; hint != nil {
 		t.Errorf("read_only_hint is %v after the tool was replaced, want null", hint)
+	}
+}
+
+func TestManifestTracksTheAnnotationsOfTheServedTool(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		replace  *mcp.ToolAnnotations
+		readOnly any
+	}{
+		{"renamed", nil, false},
+		{"replaced annotations", &mcp.ToolAnnotations{Title: "new"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("hints")
+			fastmcp.AddTool(s, "ship", noop, fastmcp.ReadOnlyHint(false))
+			fastmcp.AddTool(s, "deliver", noop, fastmcp.IdempotentHint(false))
+			s.AddTransform(transform.Tools(map[string]transform.ToolConfig{"ship": {Name: "send"}}))
+			s.AddTransform(transform.Tools(map[string]transform.ToolConfig{"send": {Name: "deliver", Annotations: tc.replace}}))
+
+			hints := manifestToolHints(t, s, "deliver")
+			if hints["read_only_hint"] != tc.readOnly || hints["idempotent_hint"] != nil {
+				t.Errorf("got %v, want read_only_hint=%v and idempotent_hint=null", hints, tc.readOnly)
+			}
+		})
+	}
+}
+
+func TestManifestRestoresTheHintsOfTheShadowedTool(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("hints")
+	fastmcp.AddTool(s, "ship", noop, fastmcp.ReadOnlyHint(false))
+	fastmcp.AddTool(s, "deliver", noop, fastmcp.IdempotentHint(false))
+	s.AddTransform(transform.Tools(map[string]transform.ToolConfig{"ship": {Name: "deliver"}}))
+	s.RemoveTool("ship")
+
+	hints := manifestToolHints(t, s, "deliver")
+
+	if hints["read_only_hint"] != nil || hints["idempotent_hint"] != false {
+		t.Errorf("got %v, want read_only_hint=null and idempotent_hint=false", hints)
+	}
+}
+
+func TestManifestKeepsTheHintsOfTheListedVersionAfterARename(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("versions")
+	fastmcp.AddTool(s, "ship", noop, fastmcp.Versioned("2"), fastmcp.ReadOnlyHint(false))
+	fastmcp.AddTool(s, "ship", noop, fastmcp.Versioned("1"), fastmcp.IdempotentHint(false))
+	s.AddTransform(transform.Tools(map[string]transform.ToolConfig{"ship": {Name: "deliver"}}))
+
+	hints := manifestToolHints(t, s, "deliver")
+	if hints["read_only_hint"] != false || hints["idempotent_hint"] != nil {
+		t.Errorf("got %v, want read_only_hint=false and idempotent_hint=null", hints)
 	}
 }
 

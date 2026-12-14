@@ -21,6 +21,11 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- When a renamed tool takes another tool's name, listings show the tool
+  that answers calls. Set its task mode under the name before the server's
+  transforms. Manifest hints follow the listed version through renames.
+  Removing the renamed tool restores calls to the tool it shadowed.
+
 - When a custom extension already serves a skills method, `AddSkill`,
   `AddSkillsProvider`, and `Mount` of a server with skills panic without
   leaving the server locked or installing any skills methods.

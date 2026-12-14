@@ -159,9 +159,6 @@ Wire parity:
 - Regex search checks its one-second budget between tools. A single match
   can run past it. `transform/search.go` limits the pattern length and text
   size but has no separate limit on the compiled program.
-- Check renames that reuse a tool name. `tasks/advertise.go` looks up the
-  served name before the original name, and `manifest.go` looks up explicit
-  false hints only by the served name.
 - Check `skills/scan.go` for a symlink swap between resolving and opening
   a folder, and for deeply nested folders.
 - Over HTTP, invalid params arrive as HTTP 400 with the go-sdk's

@@ -33,6 +33,42 @@ func finder() *fastmcp.Server {
 	return s
 }
 
+func TestTheListedToolMatchesTheCalledToolWhenARenameShadowsAnEarlierName(t *testing.T) {
+	t.Parallel()
+	c := serve(t, finder(), transform.Tools(map[string]transform.ToolConfig{
+		"other": {Name: "find", Description: "replacement"},
+	}))
+
+	tools, err := c.ListTools(t.Context())
+	if err != nil || len(tools) != 1 || tools[0].Description != "replacement" {
+		t.Fatalf("got %v, %v", tools, err)
+	}
+	if got := call(t, c, "find", nil); got != "other" {
+		t.Fatalf("got %q, want other", got)
+	}
+}
+
+func TestAnUnavailableRenameSourceLeavesTheListedToolCallable(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"missing", "hidden"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			s := finder()
+			fastmcp.AddTool(s, "hidden", func(context.Context, struct{}) (string, error) {
+				return "private", nil
+			}, fastmcp.Authorize(fastmcp.RequireScopes("admin")))
+			c := serve(t, s, transform.Tools(map[string]transform.ToolConfig{source: {Name: "other"}}))
+
+			if names := toolNames(t, c); !slices.Equal(names, []string{"find", "other"}) {
+				t.Fatalf("listed %v", names)
+			}
+			if got := call(t, c, "other", nil); got != "other" {
+				t.Fatalf("got %q, want other", got)
+			}
+		})
+	}
+}
+
 func TestToolsChangeACall(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {

@@ -87,8 +87,9 @@ func (s *Server) Manifest(ctx context.Context) ([]byte, error) {
 		Resources:   mapList(resources, manifestResourceOf),
 		Templates:   mapList(templates, manifestTemplateOf),
 	}
+	hints := s.manifestHints()
 	for _, t := range tools {
-		info, err := s.manifestToolOf(t)
+		info, err := manifestToolOf(t, hints[t.Annotations])
 		if err != nil {
 			return nil, fmt.Errorf("fastmcp: manifest: tool %q: %w", t.Name, err)
 		}
@@ -271,32 +272,56 @@ type manifestPromptArgument struct {
 // this beside the tool for the manifest.
 type falseHints struct{ readOnly, idempotent bool }
 
+type toolHints struct {
+	annotations *mcp.ToolAnnotations
+	explicit    falseHints
+}
+
 // recordFalseHints remembers the hints of the tool name that were set to
 // false, and forgets any recorded for a tool it replaces.
-func (s *Server) recordFalseHints(name string, hints falseHints) {
+func (s *Server) recordFalseHints(tool *mcp.Tool, hints falseHints) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if hints == (falseHints{}) {
-		delete(s.falseHints, name)
+		delete(s.falseHints, tool.Name)
 		return
 	}
 	if s.falseHints == nil {
-		s.falseHints = map[string]falseHints{}
+		s.falseHints = map[string]toolHints{}
 	}
-	s.falseHints[name] = hints
+	s.falseHints[tool.Name] = toolHints{tool.Annotations, hints}
+}
+
+// Renames keep the annotations object. Replacing annotations or taking
+// another tool's name must not inherit the previous hints.
+func (s *Server) manifestHints() map[*mcp.ToolAnnotations]falseHints {
+	hints := make(map[*mcp.ToolAnnotations]falseHints)
+	s.mu.Lock()
+	for _, h := range s.falseHints {
+		hints[h.annotations] = h.explicit
+	}
+	s.mu.Unlock()
+	v := s.versioned
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, entries := range v.byKey {
+		for _, e := range entries {
+			if e.hints.annotations != nil {
+				hints[e.hints.annotations] = e.hints.explicit
+			}
+		}
+	}
+	return hints
 }
 
 // manifestToolOf describes a tool the server lists. Hints of a tool that
 // the server did not register itself, such as a mounted server's, show
 // false as null.
-func (s *Server) manifestToolOf(t *mcp.Tool) (manifestTool, error) {
+func manifestToolOf(t *mcp.Tool, explicit falseHints) (manifestTool, error) {
 	input, err := objectSchema(t.InputSchema)
 	if err != nil {
 		return manifestTool{}, err
 	}
-	s.mu.Lock()
-	explicit := s.falseHints[t.Name]
-	s.mu.Unlock()
 	var hints *manifestToolHints
 	if a := t.Annotations; a != nil {
 		hints = &manifestToolHints{
