@@ -29,7 +29,7 @@ from fastmcp.tools.base import Tool
 from fastmcp.tools.function_tool import FunctionTool
 from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.prefab import is_prefab_type, prefab_available
-from fastmcp.utilities.tasks import TaskConfig
+from fastmcp.utilities.tasks import TaskConfig, is_async_callable
 from fastmcp.utilities.types import AnyFunction, NotSet, NotSetT
 
 if TYPE_CHECKING:
@@ -108,19 +108,43 @@ class ToolDecoratorMixin:
     - Tool decorator (@provider.tool)
     """
 
-    def add_tool(self: LocalProvider, tool: Tool | Callable[..., Any]) -> Tool:
+    def add_tool(
+        self: LocalProvider,
+        tool: Tool | Callable[..., Any],
+        *,
+        default_task: bool | TaskConfig | None = None,
+    ) -> Tool:
         """Add a tool to this provider's storage.
 
         Accepts either a Tool object or a decorated function with __fastmcp__ metadata.
+
+        Args:
+            tool: The Tool instance or function to register.
+            default_task: Task config applied to an async function that
+                carries no explicit task setting (a plain function, or one
+                whose decorator left `task` unset). A sync function without
+                an explicit setting stays `forbidden` rather than raising.
+                `None` keeps the historical default of `False` (forbidden).
+                An already-constructed `Tool` instance keeps its
+                `task_config`, whether or not it was set explicitly (e.g.
+                `Tool.from_function(fn)` without `task=` is `forbidden`).
         """
         enabled = True
         if not isinstance(tool, Tool):
             from fastmcp.decorators import get_fastmcp_meta
             from fastmcp.tools.function_tool import ToolMeta
 
+            # The server-wide default only applies to functions that can run
+            # as background tasks; a sync function without an explicit task
+            # setting keeps registering as forbidden.
+            inherited_task: bool | TaskConfig = (
+                default_task
+                if default_task is not None and is_async_callable(tool)
+                else False
+            )
             fmeta = get_fastmcp_meta(tool)
             if fmeta is not None and isinstance(fmeta, ToolMeta):
-                resolved_task = fmeta.task if fmeta.task is not None else False
+                resolved_task = fmeta.task if fmeta.task is not None else inherited_task
                 enabled = fmeta.enabled
 
                 # Merge ToolMeta.app into the meta dict
@@ -151,7 +175,7 @@ class ToolDecoratorMixin:
                     run_in_thread=fmeta.run_in_thread,
                 )
             else:
-                tool = Tool.from_function(tool)
+                tool = Tool.from_function(tool, task=inherited_task)
         added = self._add_component(tool)
         if added is not tool:
             # on_duplicate="ignore" kept the existing tool; the new one was

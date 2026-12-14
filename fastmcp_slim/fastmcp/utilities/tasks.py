@@ -25,6 +25,28 @@ DEFAULT_POLL_INTERVAL_MS = int(DEFAULT_POLL_INTERVAL.total_seconds() * 1000)
 DEFAULT_TTL_MS = 60_000
 
 
+def is_async_callable(fn: Callable[..., Any]) -> bool:
+    """Whether `fn` runs asynchronously (a coroutine or async-generator function,
+    including callable objects whose `__call__` is one), as background tasks
+    require."""
+    fn_to_check = fn
+    if (
+        not inspect.isroutine(fn)
+        and not isinstance(fn, functools.partial)
+        and callable(fn)
+    ):
+        fn_to_check = fn.__call__
+    if isinstance(fn_to_check, staticmethod):
+        fn_to_check = fn_to_check.__func__
+
+    # Async generators are async even though is_coroutine_function
+    # returns False for them, exactly as the timeout check in
+    # FunctionTool.from_function already allows for. Nothing about
+    # them is sync: the generator's iteration has checkpoints, and its
+    # result is materialized into a single value before it is used.
+    return is_coroutine_function(fn_to_check) or inspect.isasyncgenfunction(fn_to_check)
+
+
 @dataclass
 class TaskMeta:
     """Metadata for task-augmented execution requests.
@@ -66,25 +88,7 @@ class TaskConfig:
         if not self.supports_tasks():
             return
 
-        fn_to_check = fn
-        if (
-            not inspect.isroutine(fn)
-            and not isinstance(fn, functools.partial)
-            and callable(fn)
-        ):
-            fn_to_check = fn.__call__
-        if isinstance(fn_to_check, staticmethod):
-            fn_to_check = fn_to_check.__func__
-
-        # Async generators are async even though is_coroutine_function
-        # returns False for them, exactly as the timeout check in
-        # FunctionTool.from_function already allows for. Nothing about
-        # them is sync: the generator's iteration has checkpoints, and its
-        # result is materialized into a single value before it is used.
-        if not (
-            is_coroutine_function(fn_to_check)
-            or inspect.isasyncgenfunction(fn_to_check)
-        ):
+        if not is_async_callable(fn):
             raise ValueError(
                 f"'{name}' uses a sync function but has task execution enabled. "
                 "Background tasks require async functions."
