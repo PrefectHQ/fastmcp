@@ -67,20 +67,22 @@ def _is_json_media_type(content_type: str | None) -> bool:
     return media_type == "application/json" or media_type.endswith("+json")
 
 
-def _multipart_json_part(
+def _multipart_json_parts(
     value: Any,
     prop_schema: Any,
     encoding: dict[str, Any],
     definitions: dict[str, Any],
-) -> tuple[None, str, str] | None:
-    """Return a JSON form part for an object-shaped multipart value, if one applies.
+) -> list[tuple[None, str, str]] | None:
+    """Return JSON form parts for an object-shaped multipart value, if they apply.
 
     Per the OAS Encoding Object, the default `contentType` of an object
     property, or of an array whose items are objects, is `application/json`.
-    The property's schema decides that, so an empty `[]` for an
-    `array<object>` property is still one JSON part. A dict, or a non-empty
-    list of dicts, is treated the same way when the schema doesn't say. An
-    explicit non-JSON `contentType` keeps the existing serialization.
+    A multipart array is sent as one same-named part per element, so a
+    non-empty array of objects becomes one JSON part per object. The
+    property's schema decides that an empty `[]` for an `array<object>`
+    property is still one JSON part. A dict, or a non-empty list of dicts, is
+    treated the same way when the schema doesn't say. An explicit non-JSON
+    `contentType` keeps the existing serialization.
     """
     if isinstance(value, dict):
         is_object_shaped = True
@@ -95,11 +97,12 @@ def _multipart_json_part(
     content_type = encoding.get("contentType")
     if content_type is not None and not _is_json_media_type(content_type):
         return None
-    return (
-        None,
-        _json.dumps(value, allow_nan=False),
-        content_type or "application/json",
-    )
+    content_type = content_type or "application/json"
+    elements = value if isinstance(value, list) and value else [value]
+    return [
+        (None, _json.dumps(element, allow_nan=False), content_type)
+        for element in elements
+    ]
 
 
 def _resolve_schema_ref(
@@ -521,10 +524,10 @@ class RequestDirector:
                         # httpx can transmit them as binary parts without
                         # stringifying to their Python repr.
                         files.append((k, (None, v)))
-                    elif json_part := _multipart_json_part(
+                    elif json_parts := _multipart_json_parts(
                         v, prop_schema, encoding.get(k, {}), definitions
                     ):
-                        files.append((k, json_part))
+                        files.extend((k, part) for part in json_parts)
                     else:
                         files.append((k, (None, _query_scalar_to_str(v))))
             elif (

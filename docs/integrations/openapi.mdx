@@ -532,7 +532,7 @@ For `multipart/form-data`, non-empty string arrays use one form field per elemen
 
 This applies when the property's `encoding` is omitted or explicitly uses the defaults: `style: form`, `explode: true`, `contentType: text/plain`, `allowReserved: false`, and no custom headers. Existing scalar fields and binary file parts keep their serialization.
 
-Object properties and arrays of objects are sent as one JSON part with `Content-Type: application/json`, or the JSON `contentType` the property's `encoding` declares. The property's schema decides this, so an empty array for an array-of-objects property is sent as the JSON part `[]`. An `encoding` with a non-JSON `contentType` keeps the field as a Python string.
+Object properties are sent as a JSON part with `Content-Type: application/json`, or the JSON `contentType` the property's `encoding` declares. Non-empty arrays of objects use one same-named JSON part per object. The property's schema decides this, so an empty array for an array-of-objects property is sent as the single JSON part `[]`. An `encoding` with a non-JSON `contentType` keeps the field as a Python string.
 
 Other arrays are sent as a single field holding the list's Python string representation. That covers other empty arrays (sent as `[]`), non-string arrays, and string arrays whose property declares a custom encoding such as `explode: false`, a JSON part, or a charset override.
 

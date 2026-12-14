@@ -12,13 +12,13 @@ from fastmcp.utilities.openapi.director import RequestDirector
 from fastmcp.utilities.openapi.models import HTTPRoute, RequestBodyInfo
 
 
-def _build_parts(
+def _build_part_list(
     properties: dict[str, Any],
     arguments: dict[str, Any],
     encoding: dict[str, Any] | None = None,
     request_schemas: dict[str, Any] | None = None,
-) -> dict[str, tuple[str, bytes]]:
-    """Build the request and return each part's (content type, payload) by name."""
+) -> list[tuple[str, str, bytes]]:
+    """Build the request and return each part's (name, content type, payload)."""
     route = HTTPRoute(
         path="/items",
         method="POST",
@@ -40,13 +40,24 @@ def _build_parts(
         f"Content-Type: {request.headers['content-type']}\r\n\r\n".encode()
         + request.read()
     )
-    parts: dict[str, tuple[str, bytes]] = {}
+    parts: list[tuple[str, str, bytes]] = []
     for part in message.iter_parts():
         name = str(part.get_param("name", header="content-disposition"))
         payload = part.get_payload(decode=True)
         assert isinstance(payload, bytes)
-        parts[name] = (part.get_content_type(), payload)
+        parts.append((name, part.get_content_type(), payload))
     return parts
+
+
+def _build_parts(
+    properties: dict[str, Any],
+    arguments: dict[str, Any],
+    encoding: dict[str, Any] | None = None,
+    request_schemas: dict[str, Any] | None = None,
+) -> dict[str, tuple[str, bytes]]:
+    """Build the request and return each part's (content type, payload) by name."""
+    parts = _build_part_list(properties, arguments, encoding, request_schemas)
+    return {name: (content_type, payload) for name, content_type, payload in parts}
 
 
 def test_object_property_is_sent_as_a_json_part() -> None:
@@ -57,14 +68,49 @@ def test_object_property_is_sent_as_a_json_part() -> None:
     assert json.loads(parts["meta"][1]) == value
 
 
-def test_array_of_objects_property_is_sent_as_a_json_part() -> None:
+def test_array_of_objects_property_is_sent_as_a_json_part_per_element() -> None:
+    """A multipart array is one same-named part per element, so each object
+    is its own JSON part."""
     value = [{"title": "a"}, {"title": "b"}]
-    parts = _build_parts(
-        {"items": {"type": "array", "items": {"type": "object"}}}, {"items": value}
+    parts = _build_part_list(
+        {
+            "items": {"type": "array", "items": {"type": "object"}},
+            "other": {"type": "string"},
+        },
+        {"items": value, "other": "x"},
     )
 
-    assert parts["items"][0] == "application/json"
-    assert json.loads(parts["items"][1]) == value
+    assert [(name, content_type) for name, content_type, _ in parts] == [
+        ("items", "application/json"),
+        ("items", "application/json"),
+        ("other", "text/plain"),
+    ]
+    assert [json.loads(payload) for _, _, payload in parts[:2]] == value
+
+
+def test_array_of_objects_with_json_encoding_uses_it_for_each_part() -> None:
+    value = [{"title": "a"}, {"title": "b"}]
+    parts = _build_part_list(
+        {"items": {"type": "array", "items": {"type": "object"}}},
+        {"items": value},
+        encoding={"items": {"contentType": "application/vnd.api+json"}},
+    )
+
+    assert [content_type for _, content_type, _ in parts] == [
+        "application/vnd.api+json",
+        "application/vnd.api+json",
+    ]
+    assert [json.loads(payload) for _, _, payload in parts] == value
+
+
+def test_array_of_objects_with_non_json_encoding_keeps_its_serialization() -> None:
+    parts = _build_part_list(
+        {"items": {"type": "array", "items": {"type": "object"}}},
+        {"items": [{"title": "a"}]},
+        encoding={"items": {"contentType": "text/plain"}},
+    )
+
+    assert parts == [("items", "text/plain", b"[{'title': 'a'}]")]
 
 
 def test_empty_array_of_objects_property_is_sent_as_a_json_part() -> None:
