@@ -429,6 +429,8 @@ Path parameters are typically required by REST APIs. FastMCP:
 - Validates that all required path parameters are provided
 - Raises clear errors for missing required parameters
 
+Path values must not contain slashes or `.` and `..` segments, encoded or not. Many servers decode `%2F` before routing, so a `user_id` of `1/admin` could reach `/users/1/admin`, an endpoint your spec doesn't declare. If your API needs slashes in path values, such as GitLab project paths, pass `allow_path_slashes=True` to `FastMCP.from_openapi`, `FastMCP.from_fastapi` or `OpenAPIProvider`.
+
 ```python
 # ✅ This works
 await client.call_tool("get_user", {"user_id": 123})
