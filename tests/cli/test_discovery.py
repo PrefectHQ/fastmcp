@@ -182,8 +182,8 @@ class TestParseMcpConfig:
         original_read_text = Path.read_text
 
         def _tracking_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
-            assert kwargs.get("encoding") == "utf-8", (
-                "path.read_text() must pass encoding='utf-8' explicitly"
+            assert kwargs.get("encoding") == "utf-8-sig", (
+                "path.read_text() must pass encoding='utf-8-sig' explicitly"
             )
             return original_read_text(self, *args, **kwargs)
 
