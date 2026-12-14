@@ -121,7 +121,9 @@ def settled_revision(
         seen = evidence_revision(evidence, reviewer)
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
-    route = {k: v for k, v in item["route"].items() if k != "revision"}
+    # The route is computed from the evidence (route_intake), so its label fields
+    # would bring back triage's own area label that evidence_revision drops.
+    policy = item["route"].get("policy_version")
     plans = {role: str(plan.version_id) for role, plan in runtime.plans.items()}
     if runtime.triage_plan is not None:
         plans["triage_plan"] = str(runtime.triage_plan.version_id)
@@ -133,7 +135,7 @@ def settled_revision(
     return digest(
         {
             "evidence": seen,
-            "route": route,
+            "policy_version": policy,
             "requested": requested.model_dump(mode="json"),
             "plans": plans,
             "instructions": digest(instructions),
