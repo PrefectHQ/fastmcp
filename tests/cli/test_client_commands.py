@@ -243,6 +243,26 @@ class TestParseToolArguments:
         result = parse_tool_arguments(("query=hello", "limit=10"), None, self.SCHEMA)
         assert result == {"query": "hello", "limit": 10}
 
+    @pytest.mark.parametrize(
+        ("raw", "types", "expected"),
+        [
+            ("[1]", ["array", "object"], [1]),
+            ('{"a": 1}', ["array", "object"], {"a": 1}),
+            ("[1]", ["integer", "array", "null"], [1]),
+            ("[1]", ["string", "array"], "[1]"),
+        ],
+    )
+    def test_type_list_matches_any_of(self, raw, types, expected):
+        """A ``type`` list is coerced like the same union spelled as ``anyOf``."""
+
+        def parse(prop: dict[str, Any]) -> Any:
+            schema = {"type": "object", "properties": {"v": prop}}
+            return parse_tool_arguments((f"v={raw}",), None, schema)["v"]
+
+        by_type = parse({"type": types})
+        by_any_of = parse({"anyOf": [{"type": t} for t in types]})
+        assert by_type == by_any_of == expected
+
     def test_input_json_only(self):
         result = parse_tool_arguments((), '{"query": "hello", "limit": 5}', self.SCHEMA)
         assert result == {"query": "hello", "limit": 5}
