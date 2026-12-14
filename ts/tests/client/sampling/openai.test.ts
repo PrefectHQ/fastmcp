@@ -295,4 +295,63 @@ describe('OpenAISamplingAdapter', () => {
       expect(tokens).toEqual(['hello ', 'world'])
     })
   })
+
+  describe('multipart assistant text and tool-call text', () => {
+    it('preserves multipart assistant text and text alongside tool_use / tool_calls', async () => {
+      const mock = makeMockClient(makeCompletion({
+        choices: [{
+          index: 0,
+          finish_reason: 'tool_calls',
+          logprobs: null,
+          message: {
+            role: 'assistant',
+            content: 'D',
+            refusal: null,
+            tool_calls: [
+              { id: 'c2', type: 'function', function: { name: 'lookup', arguments: '{}' } },
+            ],
+          },
+        }],
+      }))
+      const adapter = new OpenAISamplingAdapter(mock as unknown as OpenAI)
+      const result = await adapter.asHandler()(makeParams({
+        messages: [
+          { role: 'assistant', content: [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }] },
+          { role: 'user', content: { type: 'text', text: 'Go on' } },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'C' },
+              { type: 'tool_use', id: 'c1', name: 'lookup', input: {} },
+            ],
+          },
+          {
+            role: 'user',
+            content: [{ type: 'tool_result', toolUseId: 'c1', content: [{ type: 'text', text: 'OK' }] }],
+          },
+        ],
+      }))
+
+      const sentMessages = mock._stream.mock.calls[0][0].messages
+      expect(sentMessages).toEqual([
+        { role: 'assistant', content: [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }] },
+        { role: 'user', content: 'Go on' },
+        {
+          role: 'assistant',
+          content: 'C',
+          tool_calls: [{ id: 'c1', type: 'function', function: { name: 'lookup', arguments: '{}' } }],
+        },
+        { role: 'tool', tool_call_id: 'c1', content: 'OK' },
+      ])
+
+      expect(result).toMatchObject({
+        role: 'assistant',
+        stopReason: 'toolUse',
+        content: [
+          { type: 'text', text: 'D' },
+          { type: 'tool_use', id: 'c2', name: 'lookup', input: {} },
+        ],
+      })
+    })
+  })
 })

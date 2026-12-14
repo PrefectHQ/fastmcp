@@ -1,5 +1,5 @@
 import type OpenAI from 'openai'
-import type { CreateMessageRequestParams, SamplingMessage, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
+import type { CreateMessageRequestParams, SamplingMessage, TextContent, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
 import type { AnySamplingResult } from '../results.js'
 import type { SamplingHandler } from '../handlers.js'
 import type { SamplingAdapter, SamplingAdapterOptions } from './types.js'
@@ -31,6 +31,16 @@ function toContentParts(
   })
 }
 
+function toAssistantTextContent(
+  content: SamplingMessage['content'],
+): string | OpenAI.Chat.ChatCompletionContentPartText[] | undefined {
+  const items = Array.isArray(content) ? content : [content]
+  const textBlocks = items.filter((b): b is TextContent => b.type === 'text')
+  if (textBlocks.length === 0) return undefined
+  if (textBlocks.length === 1) return textBlocks[0].text
+  return textBlocks.map((b) => ({ type: 'text' as const, text: b.text }))
+}
+
 function toOpenAIMessages(
   messages: SamplingMessage[],
   systemPrompt: string | undefined,
@@ -44,19 +54,18 @@ function toOpenAIMessages(
   for (const m of messages) {
     const items = Array.isArray(m.content) ? m.content : [m.content]
 
-    // tool_use blocks → assistant message with tool_calls
-    const toolUseItems = items.filter((b) => b.type === 'tool_use')
+    // tool_use blocks → assistant message with tool_calls (and any accompanying text)
+    const toolUseItems = items.filter((b): b is ToolUseContent => b.type === 'tool_use')
     if (toolUseItems.length > 0) {
+      const textContent = toAssistantTextContent(m.content)
       out.push({
         role: 'assistant',
-        tool_calls: toolUseItems.map((b) => {
-          if (b.type !== 'tool_use') throw new Error('unreachable')
-          return {
-            id: b.id,
-            type: 'function' as const,
-            function: { name: b.name, arguments: JSON.stringify(b.input) },
-          }
-        }),
+        ...(textContent !== undefined ? { content: textContent } : {}),
+        tool_calls: toolUseItems.map((b) => ({
+          id: b.id,
+          type: 'function' as const,
+          function: { name: b.name, arguments: JSON.stringify(b.input) },
+        })),
       })
       continue
     }
@@ -76,11 +85,11 @@ function toOpenAIMessages(
     }
 
     const role = m.role as 'user' | 'assistant'
-    const content = toContentParts(m.content)
     if (role === 'user') {
+      const content = toContentParts(m.content)
       out.push({ role, content: content as OpenAI.Chat.ChatCompletionUserMessageParam['content'] })
     } else {
-      out.push({ role, content: typeof content === 'string' ? content : '' })
+      out.push({ role, content: toAssistantTextContent(m.content) ?? '' })
     }
   }
 
@@ -125,17 +134,21 @@ function buildResult(completion: OpenAI.Chat.ChatCompletion): AnySamplingResult 
 
   if (stopReason === 'toolUse') {
     const calls = choice.message.tool_calls ?? []
-    const content: ToolUseContent[] = calls.flatMap((tc) => {
+    const content: Array<TextContent | ToolUseContent> = []
+    if (choice.message.content) {
+      content.push({ type: 'text', text: choice.message.content })
+    }
+    for (const tc of calls) {
       // tc is ChatCompletionMessageToolCall (union); filter to function type
-      if (tc.type !== 'function') return []
+      if (tc.type !== 'function') continue
       const fn = (tc as { type: 'function'; id: string; function: { name: string; arguments: string } }).function
-      return [{
-        type: 'tool_use' as const,
+      content.push({
+        type: 'tool_use',
         id: tc.id,
         name: fn.name,
         input: JSON.parse(fn.arguments) as Record<string, unknown>,
-      }]
-    })
+      })
+    }
     return { role: 'assistant', model, stopReason, content }
   }
 
