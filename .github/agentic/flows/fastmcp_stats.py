@@ -163,9 +163,9 @@ def daily_rows(
         if date.fromisoformat(day) > through:
             continue
         counts = {**pypi.get(day, {}), TYPESCRIPT: npm.get(day, 0)}
-        row = {"day": day} | {column: counts.get(column, 0) for column in columns}
-        row["python + typescript"] = row[PYTHON] + row[TYPESCRIPT]
-        rows.append(row)
+        values = {column: counts.get(column, 0) for column in columns}
+        combined = values[PYTHON] + values[TYPESCRIPT]
+        rows.append({"day": day, **values, "python + typescript": combined})
     return rows
 
 
