@@ -185,6 +185,26 @@ class _TransformingMCPServerMixin(BaseModel):
         return transport
 
 
+def _stringify_env(env: dict[str, Any]) -> dict[str, str]:
+    """Convert scalar env values to strings the way Node-based clients do.
+
+    Process environments are strings, so `8080` becomes "8080", `True` becomes
+    "true", and `8080.0` becomes "8080" as JavaScript's `String()` renders it.
+    Other values are passed through unchanged, so the SDK still rejects them.
+    """
+    stringified: dict[str, str] = {}
+    for key, value in env.items():
+        if isinstance(value, bool):
+            stringified[key] = "true" if value else "false"
+        elif isinstance(value, float) and value.is_integer():
+            stringified[key] = str(int(value))
+        elif isinstance(value, int | float):
+            stringified[key] = str(value)
+        else:
+            stringified[key] = value
+    return stringified
+
+
 class StdioMCPServer(BaseModel):
     """MCP server configuration for stdio transport.
 
@@ -226,7 +246,7 @@ class StdioMCPServer(BaseModel):
         return StdioTransport(
             command=self.command,
             args=self.args,
-            env=self.env,
+            env=_stringify_env(self.env),
             cwd=self.cwd,
             keep_alive=self.keep_alive,
         )

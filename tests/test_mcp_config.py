@@ -1762,3 +1762,35 @@ async def test_single_server_transform_added_tags_filtering_in_memory():
         tool_names = {tool.name for tool in await client.list_tools()}
 
     assert tool_names == {"add"}
+
+
+async def test_stdio_env_scalars_reach_server_process():
+    """Numeric and boolean stdio env values are stringified before the server spawns."""
+    script = """
+import os
+from fastmcp import FastMCP
+
+mcp = FastMCP("env")
+
+@mcp.tool
+def read_env() -> str:
+    return "|".join([os.environ["PORT"], os.environ["DEBUG"], os.environ["WHOLE"]])
+
+mcp.run()
+"""
+    config = MCPConfig.model_validate(
+        {
+            "mcpServers": {
+                "env_server": {
+                    "command": sys.executable,
+                    "args": ["-c", script],
+                    "env": {"PORT": 8080, "DEBUG": True, "WHOLE": 8080.0},
+                }
+            }
+        }
+    )
+
+    async with Client(config) as client:
+        result = await client.call_tool("read_env")
+
+    assert result.data == "8080|true|8080"
