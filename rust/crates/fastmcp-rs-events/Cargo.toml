@@ -1,6 +1,6 @@
 [package]
 name = "fastmcp-rs-events"
-description = "The events extension for fastmcp-rs servers: an event log clients can poll and webhooks."
+description = "The events extension for fastmcp-rs servers: event types clients poll, stream, and subscribe to by webhook."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,6 @@ authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-# Unpublished until its workstream gives it code.
-publish = false
 
 [lib]
 name = "fastmcp_events"
@@ -20,11 +18,47 @@ name = "fastmcp_events"
 redis = ["dep:redis"]
 
 [dependencies]
-fastmcp-rs.workspace = true
+fastmcp-rs = { workspace = true, features = ["http-server"] }
+fastmcp-rs-auth.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 reqwest.workspace = true
-redis = { workspace = true, optional = true }
+redis = { workspace = true, optional = true, features = ["tokio-comp", "connection-manager", "streams"] }
+rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+futures.workspace = true
+time.workspace = true
+rand.workspace = true
+base64.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tokio-rustls.workspace = true
+subtle.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+fastmcp-rs = { workspace = true, features = ["http-server", "http-client"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "rt-multi-thread", "test-util"] }
+rstest.workspace = true
+rcgen.workspace = true
+tower.workspace = true
+axum.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+tracing-subscriber.workspace = true
+redis = { workspace = true, features = ["tokio-comp", "streams"] }
+
+[[test]]
+name = "redis_log"
+required-features = ["redis"]
+
+[[test]]
+name = "interop_redis_python"
+required-features = ["redis"]
 
 [lints]
 workspace = true

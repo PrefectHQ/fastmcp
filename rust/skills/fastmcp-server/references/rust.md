@@ -381,6 +381,17 @@ The first skill at a path wins, files and all.
 
 Read `docs/skills.md`.
 
+## Events
+
+Add `fastmcp-rs-events` from the same revision. Create a
+`fastmcp_events::EventsExtension`, register `event::<T>(name)` with an
+object payload and pass the extension to `FastMCP::extension`. Call
+`emit` on the event handle. Use `filtered_event` to check the caller's
+access for each event. Clients can poll or stream. For authenticated
+webhook subscriptions, enable `Webhooks` on the extension builder.
+Use the `redis` feature for shared history and configure a separate
+shared store for webhook records. Read `docs/events.md`.
+
 ## Storage
 
 `fastmcp::store::Store` is a key-value store of JSON objects in named

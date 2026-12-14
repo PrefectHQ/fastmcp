@@ -24,6 +24,10 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   and send `{"result": value}` with `_meta.fastmcp.wrap_result`. Without an
   output schema, only objects get automatic structured content, matching
   Python FastMCP.
+- The experimental `fastmcp-rs-events` package supports typed events,
+  polling, push streams, and signed webhooks. Replicas can share event
+  history and source leases with the `redis` feature. See
+  [docs/events.md](docs/events.md).
 - Python FastMCP's built-in middleware, in `fastmcp::middleware`:
   `LoggingMiddleware` and `StructuredLoggingMiddleware`, `TimingMiddleware`
   and `DetailedTimingMiddleware`, `ErrorHandlingMiddleware`,

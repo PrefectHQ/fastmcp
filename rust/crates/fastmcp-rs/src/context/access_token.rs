@@ -44,13 +44,21 @@ impl std::fmt::Debug for AccessToken {
             .field("expires_at", &self.expires_at)
             .field("resource", &self.resource)
             .field("subject", &self.subject)
-            .field("claims", &super::redact::claims(&self.claims, &self.token))
+            .field("claims", &self.redacted_claims())
             .field("original_client_id", &self.original_client_id)
             .finish()
     }
 }
 
 impl AccessToken {
+    /// A copy of the claims with credential fields and strings containing
+    /// the bearer token redacted, including inside nested objects and arrays.
+    /// Use this for a stored identity that does not need the credential.
+    #[must_use]
+    pub fn redacted_claims(&self) -> serde_json::Value {
+        super::redact::claims(&self.claims, &self.token)
+    }
+
     /// A token for `client_id` that grants `scopes`, with no expiry,
     /// resource, subject, or claims.
     pub fn new(
