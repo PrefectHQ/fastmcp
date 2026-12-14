@@ -1,6 +1,7 @@
 """Sessions, launches, and app frames in the `fastmcp dev apps` server."""
 
 import html
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock
@@ -93,6 +94,22 @@ class TestMessageLog:
         assert len(log._request_methods) == 2
         assert len(log._request_times) == 2
         assert set(log._request_times) == {3, 4}
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_body_is_replaced_with_a_marker(self, value: float):
+        """GH-7049: bare NaN/Infinity would make /api/logs unparsable."""
+        log = apps_dev._MessageLog()
+
+        log.log_request({"id": 1, "method": "tools/call"})
+        log.log_response({"id": 1, "result": {"score": value}})
+
+        entries = log.get_since()
+        assert entries[1]["body"] == {
+            "_fastmcp_log_truncated": True,
+            "reason": "not JSON serializable",
+        }
+        assert entries[1]["method"] == "tools/call"
+        json.dumps(entries, allow_nan=False)
 
 
 def create_launch(client: TestClient, tool: str = "ping") -> str:
@@ -535,6 +552,21 @@ class TestOrigin:
 
         assert "legitimate" in logged
         assert "legitimate" not in client.get("/api/logs").text
+
+    def test_log_endpoint_stays_strict_json_after_non_finite_body(self):
+        """GH-7049: the panel's JSON.parse rejects NaN, freezing its poll."""
+        message_log = apps_dev._MessageLog()
+        message_log.log_response({"id": 1, "result": {"score": float("nan")}})
+        message_log.log_bridge({"method": "after"})
+        client = build_client(session=True, log_panel=True, message_log=message_log)
+
+        response = client.get("/api/logs")
+
+        def reject(constant: str) -> None:
+            raise ValueError(f"non-standard {constant}")
+
+        entries = json.loads(response.text, parse_constant=reject)
+        assert [entry["direction"] for entry in entries] == ["response", "bridge"]
 
 
 class TestLaunch:

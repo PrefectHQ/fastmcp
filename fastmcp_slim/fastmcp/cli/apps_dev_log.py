@@ -63,10 +63,14 @@ class _MessageLog:
         return method[:64]
 
     def _bounded_body(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Copy JSON bodies and replace unusually large payloads with a marker."""
+        """Copy JSON bodies and replace unusually large payloads with a marker.
+
+        Non-finite numbers are rejected: Python would write them as bare
+        ``NaN``/``Infinity``, which the panel's ``JSON.parse`` cannot read.
+        """
         try:
             encoded = json.dumps(
-                body, ensure_ascii=False, separators=(",", ":")
+                body, ensure_ascii=False, separators=(",", ":"), allow_nan=False
             ).encode("utf-8")
         except (TypeError, ValueError, RecursionError, UnicodeEncodeError):
             return {"_fastmcp_log_truncated": True, "reason": "not JSON serializable"}
