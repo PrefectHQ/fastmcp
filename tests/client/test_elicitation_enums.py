@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import Literal
 
 import pytest
 from pydantic import BaseModel, Field, ValidationError
@@ -636,3 +637,116 @@ def test_scalar_elicitation_schema_omits_wrapper_title() -> None:
 
     assert "title" not in schema
     assert schema["properties"]["value"]["enum"] == ["yes", "no"]
+
+
+class Rating(Enum):
+    LOW = 1
+    HIGH = 2
+
+
+class Size(Enum):
+    HUGE = 3
+
+
+class TestIntegerChoices:
+    """Integer choices go out as a string enum, the only enum shape MCP has."""
+
+    @pytest.mark.parametrize(
+        "response_type, expected",
+        [
+            pytest.param(Literal[1, 2], {"type": "string", "enum": ["1", "2"]}),
+            pytest.param(Rating, {"type": "string", "enum": ["1", "2"]}),
+            pytest.param(
+                list[Literal[1, 2]],
+                {"type": "array", "items": {"type": "string", "enum": ["1", "2"]}},
+            ),
+            pytest.param(
+                list[Rating],
+                {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["1", "2"], "title": "Rating"},
+                },
+            ),
+        ],
+    )
+    def test_schema(self, response_type, expected):
+        value = parse_elicit_response_type(response_type).schema["properties"]["value"]
+
+        assert {k: value[k] for k in expected} == expected
+
+    def test_model_fields_defaults_and_unions(self):
+        class Form(BaseModel):
+            choice: Literal[1, 2] = Field(default=1, alias="Choice")
+            either: Rating | Size
+            tags: list[Literal[1, 2]] = [2]
+            mixed: Literal[1, "1"] = 1
+
+        config = parse_elicit_response_type(Form)
+        props = config.schema["properties"]
+
+        assert props["Choice"] == {
+            "type": "string",
+            "enum": ["1", "2"],
+            "default": "1",
+            "title": "Choice",
+        }
+        assert props["either"] == {
+            "type": "string",
+            "enum": ["1", "2", "3"],
+            "title": "Either",
+        }
+        assert props["tags"]["items"] == {"type": "string", "enum": ["1", "2"]}
+        assert props["tags"]["default"] == ["2"]
+        # Choices whose strings would collide are left as they are
+        assert props["mixed"]["enum"] == [1, "1"]
+
+        result = handle_elicit_accept(
+            config, {"Choice": "2", "either": "3", "tags": ["1", "2"], "mixed": "1"}
+        )
+        assert result.data == Form(Choice=2, either=Size.HUGE, tags=[1, 2], mixed="1")
+
+    def test_accept_restores_integers(self):
+        assert (
+            handle_elicit_accept(
+                parse_elicit_response_type(Literal[1, 2]), {"value": "2"}
+            ).data
+            == 2
+        )
+        assert (
+            handle_elicit_accept(
+                parse_elicit_response_type(Rating), {"value": "1"}
+            ).data
+            is Rating.LOW
+        )
+        assert handle_elicit_accept(
+            parse_elicit_response_type(list[Rating]), {"value": ["2", "1"]}
+        ).data == [Rating.HIGH, Rating.LOW]
+
+    @pytest.mark.parametrize("answer", ["3", "01", " 1"])
+    def test_accept_rejects_strings_not_offered(self, answer):
+        config = parse_elicit_response_type(Literal[1, 2])
+
+        with pytest.raises(ValidationError):
+            handle_elicit_accept(config, {"value": answer})
+
+    async def test_round_trip(self):
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        async def rate(ctx: Context) -> str:
+            result = await ctx.elicit("Rate", response_type=Rating)
+            assert result.action == "accept"
+            assert result.data is Rating.HIGH
+            return result.data.name
+
+        async def elicitation_handler(message, response_type, params, ctx):
+            value = params.requested_schema["properties"]["value"]
+            assert value["type"] == "string"
+            assert value["enum"] == ["1", "2"]
+            return ElicitResult(action="accept", content={"value": "2"})
+
+        async with Client(
+            mcp, mode="legacy", elicitation_handler=elicitation_handler
+        ) as client:
+            result = await client.call_tool("rate", {})
+            assert result.data == "HIGH"

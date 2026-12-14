@@ -345,6 +345,16 @@ def to_json(value: Any) -> Any:
     return json.loads(json.dumps(TypeAdapter(Any).dump_python(value, mode="json")))
 
 
+def wire(prop: dict[str, Any], value: Any) -> Any:
+    """What a spec client sends for a chosen value: it answers in the type the
+    form asks for, so an integer offered in a string enum comes back a string."""
+    answer = to_json(value)
+    asked = prop.get("items", prop).get("type")
+    if asked == "string" and isinstance(answer, int) and not isinstance(answer, bool):
+        return str(answer)
+    return answer
+
+
 # ---------------------------------------------------------------------------
 # properties
 # ---------------------------------------------------------------------------
@@ -358,25 +368,13 @@ def _issue_6692_probe() -> bool:
     return spec_shape(schema["properties"]["value"]) is None
 
 
-def _issue_6693_probe() -> bool:
-    """An integer `Literal` or `Enum` is sent as an integer enum, which no
-    spec shape has (enums are strings), so a spec client drops the choices.
-    https://github.com/PrefectHQ/fastmcp/issues/6693"""
-    schema = parse_elicit_response_type(Literal[1, 2]).schema
-    return spec_shape(schema["properties"]["value"]) is None
-
-
 ISSUE_6692_OPEN = still_open("#6692", _issue_6692_probe)
-ISSUE_6693_OPEN = still_open("#6693", _issue_6693_probe)
-INT_CHOICES = {"literal int", "int enum"}
 
 
 def known(s: Spec) -> str | None:
     """The open finding one field runs into, if any."""
     if ISSUE_6692_OPEN and len(s.choices) == 1:
         return "#6692"
-    if ISSUE_6693_OPEN and s.kind in INT_CHOICES:
-        return "#6693"
     return None
 
 
@@ -440,16 +438,17 @@ def test_the_server_gets_what_the_user_chose(data, form):
     for name, s in form.fields.items():
         if s.mode == "required" or data.draw(st.booleans(), label=f"fill {name}"):
             chosen[name] = data.draw(values(s), label=name)
-    answers = {k: to_json(v) for k, v in chosen.items()}
-    note(f"answers {answers}")
     want = form.expected(chosen)
     try:
-        parse_elicit_response_type(form.response_type)
+        config = parse_elicit_response_type(form.response_type)
     except TypeError as e:
         if refused_for_known(form, e):
             event("known: #6692")
             return
         raise
+    props = config.schema["properties"]
+    answers = {k: wire(props[k], v) for k, v in chosen.items()}
+    note(f"answers {answers}")
     got = LOOP.run_until_complete(_elicit(form, answers))
     note(f"got {got!r}, want {want!r}")
     assert got == want
