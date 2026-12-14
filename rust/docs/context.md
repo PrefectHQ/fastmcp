@@ -454,6 +454,8 @@ a message passes unchanged. A middleware or resource can also store values with
 replace the caller's values, and it reads the caller's. A middleware that calls
 one of them from the hook of the same method calls itself: calls nest at most
 32 deep, and a resource that reads itself fails with an error at that depth.
+This limit also applies when a prompt calls its own `get_prompt` tool through
+`PromptsAsTools`. The nested calls stay on the same task.
 A resource or prompt that asks the client for input fails the call, because
 an in-process call has no client to ask. Once the server's lifespan has
 stopped (its last `Running` or connection ended, until it starts again), every

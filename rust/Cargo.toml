@@ -42,6 +42,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 futures = "0.3.34"
+# Deeply nested in-process requests can exhaust the stack before the depth limit.
+stacker = "0.1.23"
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 sha2 = "0.11.3"
