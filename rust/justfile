@@ -84,6 +84,27 @@ _cov:
         --ignore-filename-regex "$ignore" \
         --fail-under-lines {{ coverage_min }} --show-missing-lines
 
+# Run one CI shard and save its LLVM profile and coverage mappings.
+[positional-arguments]
+cov-shard shard +targets:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export COVERAGE_SHARD=$1
+    shift
+    # Thousands of unit tests share a few binaries. Let LLVM merge their
+    # counters into four files per binary instead of writing one per test.
+    if [[ $COVERAGE_SHARD == unit ]]; then
+        export LLVM_PROFILE_FILE_NAME="${PWD##*/}-%4m.profraw"
+    fi
+    export LLVM_COV="$PWD/scripts/coverage-shard.sh"
+    export LLVM_PROFDATA="$(rustc --print target-libdir)/../bin/llvm-profdata"
+    bash scripts/with-redis.sh cargo llvm-cov nextest --workspace --all-features --locked "$@"
+
+# Merge all CI shards before checking line coverage.
+cov-report:
+    bash scripts/coverage-report.sh --ignore-filename-regex '{{ coverage_ignore }}' \
+        --fail-under-lines {{ coverage_min }} --show-missing-lines
+
 # Write an HTML coverage report to target/llvm-cov/html and open it.
 cov-html:
     bash scripts/with-redis.sh cargo llvm-cov nextest --workspace --all-features --locked \
