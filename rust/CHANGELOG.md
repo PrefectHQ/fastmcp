@@ -20,6 +20,10 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
 
 ### Added
 
+- Tools returning `String` or `&'static str` now list a wrapped output schema
+  and send `{"result": value}` with `_meta.fastmcp.wrap_result`. Without an
+  output schema, only objects get automatic structured content, matching
+  Python FastMCP.
 - Python FastMCP's built-in middleware, in `fastmcp::middleware`:
   `LoggingMiddleware` and `StructuredLoggingMiddleware`, `TimingMiddleware`
   and `DetailedTimingMiddleware`, `ErrorHandlingMiddleware`,

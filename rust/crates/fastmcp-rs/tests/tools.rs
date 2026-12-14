@@ -117,8 +117,8 @@ fn text(text: &str) -> Value {
 }
 
 #[rstest]
-#[case::string(returning("t", "text".to_owned()), text("text"), None)]
-#[case::str(returning("t", "static"), text("static"), None)]
+#[case::string(returning("t", "text".to_owned()), text("text"), Some(json!({ "result": "text" })))]
+#[case::str(returning("t", "static"), text("static"), Some(json!({ "result": "static" })))]
 #[case::unit(returning("t", ()), json!([]), None)]
 #[case::content(returning("t", ContentBlock::text("block")), text("block"), None)]
 #[case::image(
@@ -144,7 +144,7 @@ fn text(text: &str) -> Value {
 #[case::float(returning("t", 1.5_f64), text("1.5"), Some(json!({ "result": 1.5 })))]
 #[case::bool(returning("t", true), text("true"), Some(json!({ "result": true })))]
 #[case::list(returning("t", Json(vec![1, 2])), text("[1,2]"), Some(json!({ "result": [1, 2] })))]
-#[case::any(returning("t", Json(json!(3))), text("3"), Some(json!(3)))]
+#[case::any(returning("t", Json(json!(3))), text("3"), None)]
 #[case::tool_result(returning("t", full_result()), text("hi"), Some(json!([1])))]
 #[case::ok(returning("t", Ok::<_, Broken>(7_u8)), text("7"), Some(json!({ "result": 7 })))]
 #[tokio::test]
@@ -172,6 +172,75 @@ async fn a_full_result_keeps_its_meta() {
     assert_eq!(serde_json::to_value(result.meta).unwrap()["k"], "v");
 }
 
+#[rstest]
+#[case::string(returning("t", "text".to_owned()), json!("text"))]
+#[case::str(returning("t", "static"), json!("static"))]
+#[case::integer(returning("t", 5_i64), json!(5))]
+#[case::array(returning("t", Json(vec![1, 2])), json!([1, 2]))]
+#[tokio::test]
+async fn non_object_results_mark_the_wire_wrapper(#[case] tool: Tool, #[case] value: Value) {
+    let client = connect(&FastMCP::new("tools").tool(tool)).await;
+    let result = client.call_tool("t", json!({})).await.unwrap();
+
+    assert_eq!(
+        result.raw().structured_content,
+        Some(json!({ "result": value }))
+    );
+    assert_eq!(
+        serde_json::to_value(&result.raw().meta).unwrap()["fastmcp"]["wrap_result"],
+        true
+    );
+    assert_eq!(result.data::<Value>().unwrap(), value);
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn object_results_have_no_wire_wrapper() {
+    let result = call(returning("t", forecast())).await;
+
+    assert_eq!(
+        result.structured_content,
+        Some(json!({ "city": "Oslo", "high_c": 21.5 }))
+    );
+    assert_eq!(
+        result.meta.as_ref().and_then(|meta| meta.get("fastmcp")),
+        None
+    );
+}
+
+#[rstest]
+#[case::string(returning("t", "text".to_owned()), "text")]
+#[case::static_str(returning("t", "text"), "text")]
+#[case::integer(returning("t", 5_i64), "5")]
+#[case::boolean(returning("t", true), "true")]
+#[case::array(returning("t", Json(vec![1, 2])), "[1,2]")]
+#[case::value(returning("t", Json(json!(3))), "3")]
+#[tokio::test]
+async fn non_objects_without_a_schema_are_text_only(#[case] tool: Tool, #[case] expected: &str) {
+    let result = call(tool.output_schema(Value::Null)).await;
+
+    assert_eq!(result.content, vec![ContentBlock::text(expected)]);
+    assert_eq!(result.structured_content, None);
+    assert_eq!(
+        result.meta.as_ref().and_then(|meta| meta.get("fastmcp")),
+        None
+    );
+}
+
+#[rstest]
+#[case::object(returning("t", forecast()), json!({"city": "Oslo", "high_c": 21.5}))]
+#[case::value(returning("t", Json(json!({"x": 1}))), json!({"x": 1}))]
+#[case::explicit(returning("t", full_result()), json!([1]))]
+#[tokio::test]
+async fn objects_and_explicit_results_stay_structured_without_a_schema(
+    #[case] tool: Tool,
+    #[case] expected: Value,
+) {
+    let result = call(tool.output_schema(Value::Null)).await;
+
+    assert_eq!(result.structured_content, Some(expected));
+}
+
 /// The output schema of a tool that returns a value of `schema`.
 fn wrapping(schema: &Value) -> Value {
     json!({
@@ -194,7 +263,8 @@ enum Expr {
 }
 
 #[rstest]
-#[case::string(returning("t", String::new()), Value::Null)]
+#[case::string(returning("t", String::new()), wrapping(&json!({ "type": "string" })))]
+#[case::str(returning("t", "static"), wrapping(&json!({ "type": "string" })))]
 #[case::integer(returning("t", 1_i64), wrapping(&json!({ "type": "integer", "format": "int64" })))]
 #[case::result(returning("t", Ok::<_, Broken>(true)), wrapping(&json!({ "type": "boolean" })))]
 #[case::any(returning("t", Json(json!(1))), Value::Null)]

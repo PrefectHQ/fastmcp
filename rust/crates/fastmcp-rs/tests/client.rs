@@ -70,11 +70,25 @@ async fn a_result_gives_its_data_text_and_raw_form() {
     assert_eq!(
         (
             result.text(),
-            result.data::<String>().is_err(),
+            result.data::<String>().unwrap(),
             result.raw().is_error
         ),
-        (Some("hello"), true, Some(false))
+        (Some("hello"), "hello".to_owned(), Some(false))
     );
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_string_without_a_schema_has_text_but_no_decodable_string() {
+    let client = connect(&FastMCP::new("s").tool(hello().output_schema(Value::Null))).await;
+
+    let result = client.call_tool("hello", json!({})).await.unwrap();
+
+    assert_eq!(result.text(), Some("hello"));
+    assert!(matches!(
+        result.data::<String>(),
+        Err(ClientError::Decode(_))
+    ));
     client.close().await.unwrap();
 }
 

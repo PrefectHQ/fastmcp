@@ -98,12 +98,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-A tool that returns `Json<T>` gets an output schema from `T` and sends the
-value as `structuredContent`. A number, a bool, or a `Json<T>` whose `T` is
-not an object is structured content too, sent as `{"result": value}` as
-Python sends it, a `String` is one text block, and `ToolResult` builds any other result
-by hand. A bare struct or `Vec` does not compile as a result: wrap it in
-`Json`.
+Wrap a struct or `Vec` in `Json<T>` to return it from a tool. The tool derives
+an output schema from `T` and sends the value as text and `structuredContent`.
+For non-object schemas, including arrays, numbers, booleans, `String` and
+`&'static str`, the tool wraps structured content as `{"result": value}`.
+Without a schema, as with `Json<serde_json::Value>`, only objects get
+automatic structured content. Use `ToolResult` to set it explicitly.
 Arguments are deserialized before the function runs, and a call with a
 missing argument, an unknown enum value, or an argument the function does
 not take fails without running it, with a message that names the

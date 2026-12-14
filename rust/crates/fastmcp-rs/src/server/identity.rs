@@ -169,7 +169,9 @@ mod tests {
             json!(peer.get_skill(skill).await.unwrap().meta),
         ];
 
-        assert_eq!(metas, std::array::from_fn(|_| identity()));
+        let mut tool_meta = identity();
+        tool_meta["fastmcp"] = json!({ "wrap_result": true });
+        assert_eq!(metas, [tool_meta, identity(), identity(), identity()]);
         client.close().await.unwrap();
     }
 

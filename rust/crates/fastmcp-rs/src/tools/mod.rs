@@ -197,11 +197,11 @@ impl Tool {
     /// `"x-fastmcp-wrap-result": true`, and sent as the handler returns
     /// them otherwise.
     ///
-    /// The schema does not change what the handler returns.  A tool whose
-    /// return type sends no structured content, such as `String`, still
-    /// answers without it, and a client that checks results against the
-    /// listed schema refuses those answers.  Give such a tool a return type
-    /// with structured content, such as [`Json`].
+    /// With `Value::Null`, only objects get automatic structured content.
+    /// Other values keep their text blocks. [`ToolResult::structured`]
+    /// supplies structured content explicitly, even without a schema.
+    /// A tool that returns only a [`Content`] block still needs structured
+    /// content to satisfy a listed output schema.
     #[must_use]
     pub fn output_schema(mut self, schema: Value) -> Tool {
         self.invalid_output_schema = None;
@@ -345,19 +345,24 @@ impl Tool {
         ctx: &Context,
         arguments: protocol::JsonObject,
     ) -> BoxFuture<'static, Result<ToolResult, ToolError>> {
-        let wrap = self
-            .definition
-            .output_schema
-            .as_ref()
-            .and_then(|s| s.get(schema::WRAP_RESULT))
-            == Some(&Value::Bool(true));
+        let output_schema = self.definition.output_schema.as_ref();
+        let wrap =
+            output_schema.and_then(|s| s.get(schema::WRAP_RESULT)) == Some(&Value::Bool(true));
+        let without_schema = output_schema.is_none();
         let (ctx, expired) = ctx.with_limit();
         let handler = Arc::clone(&self.handler);
         let name = self.name().to_owned();
         let timeout = self.timeout;
         async move {
-            let call = handler(ctx.clone(), arguments)
-                .map_ok(move |result| if wrap { result.wrapped() } else { result });
+            let call = handler(ctx.clone(), arguments).map_ok(move |result| {
+                if wrap {
+                    result.wrapped()
+                } else if without_schema {
+                    result.without_output_schema()
+                } else {
+                    result
+                }
+            });
             let call = attempts::tracked(&ctx, call);
             let Some(limit) = timeout else {
                 return call.await;

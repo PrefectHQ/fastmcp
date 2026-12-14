@@ -313,7 +313,7 @@ of these, or a `Result` of one with an error type that converts into
 | --- | --- |
 | `Json<T>` | `T` as `structuredContent`, the same value as JSON text, and an output schema from `T` |
 | an integer, a float, or `bool` | the value as `{"result": value}` in `structuredContent`, the value as text, and an output schema |
-| `String` or `&'static str` | one text block |
+| `String` or `&'static str` | one text block, the value as `{"result": value}` in `structuredContent`, and an output schema |
 | `()` | no content |
 | `Image`, `Audio`, or `File` | one image, audio, or embedded resource block |
 | `Content` | that content block |
@@ -371,15 +371,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Structured content is a JSON object, so a value that is not one is sent
-inside one. An integer, a float, a `bool`, or a `Json<T>` whose `T` is not
-an object, such as a `Vec`, lists the output schema
+For a string, number, boolean, or `Json<T>` with a non-object schema
+(such as `Json<Vec<i32>>`), the tool lists the output schema
 `{"type": "object", "properties": {"result": ..}, "required": ["result"], "x-fastmcp-wrap-result": true}`
-and sends `{"result": 5}` with `_meta.fastmcp.wrap_result` set to `true`.
+and wraps the value in an object. For example, a tool returning `5` sends
+`{"result": 5}` with `_meta.fastmcp.wrap_result` set to `true`.
 These are the schema and result that fastmcp for Python sends for the same
 types, and the client's `data::<T>()` reads the value inside `result`.
-`Json<serde_json::Value>` can hold any value, so it has no output schema
-and sends the value as it is, as a Python tool that returns `Any` does.
+
+`Json<serde_json::Value>` has no output schema by default. Like a Python tool
+that returns `Any`, it sends objects as both text and structured content.
+Other values produce only text.
 
 ### Images, audio, and files
 
@@ -606,12 +608,14 @@ example `{"type": "object", "properties": {"result": {"type": "integer", "minimu
 the tool wraps its results while the listed schema has
 `"x-fastmcp-wrap-result": true`.
 
-The schema changes only what clients list, not what the tool returns. A tool
-whose return type sends no structured content, such as `String`, still
-answers without it, and a client that checks results against the listed
-schema refuses those answers, so give the tool a return type with structured
-content, such as `Json<T>`. fastmcp for Python lists such a schema too, and
-fails each call instead.
+With `Value::Null`, automatic conversion sends only text for non-object
+values. Objects and explicit `ToolResult::structured` values keep their
+structured content.
+
+A tool that returns only content blocks, such as `Content`, still answers
+without it when an output schema is supplied. A client that checks results
+against the listed schema refuses those answers, so use a return type with
+structured content, such as `Json<T>` or `ToolResult::structured`.
 
 ```rust
 use fastmcp::{FastMCP, Json, client::Client, protocol::Icon, tool, tools};

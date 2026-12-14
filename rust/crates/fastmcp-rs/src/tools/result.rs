@@ -17,6 +17,9 @@ pub struct ToolResult {
     content: Vec<Content>,
     structured_content: Option<Value>,
     meta: Option<JsonObject>,
+    // Only automatic conversions depend on the schema. A handler can
+    // always supply its own structured content with `structured`.
+    omit_structured_without_schema: bool,
 }
 
 impl ToolResult {
@@ -32,6 +35,7 @@ impl ToolResult {
     #[must_use]
     pub fn structured(mut self, value: Value) -> Self {
         self.structured_content = Some(value);
+        self.omit_structured_without_schema = false;
         self
     }
 
@@ -45,7 +49,26 @@ impl ToolResult {
     /// A result whose structured content is `value`, with the same value as
     /// a JSON text block for clients that read only text.
     fn json(value: Value) -> Self {
-        Self::new([Content::text(value.to_string())]).structured(value)
+        Self::automatic(Content::text(value.to_string()), value)
+    }
+
+    fn string(value: String) -> Self {
+        Self::automatic(Content::text(&value), Value::String(value))
+    }
+
+    fn automatic(text: Content, value: Value) -> Self {
+        Self {
+            omit_structured_without_schema: !value.is_object(),
+            structured_content: Some(value),
+            ..Self::new([text])
+        }
+    }
+
+    pub(crate) fn without_output_schema(mut self) -> Self {
+        if self.omit_structured_without_schema {
+            self.structured_content = None;
+        }
+        self
     }
 
     /// The result with its structured content sent as `{"result": value}`
@@ -74,8 +97,8 @@ impl ToolResult {
     }
 }
 
-/// A value that serializes to JSON: as a tool result it is sent as
-/// `structuredContent`, with an output schema generated from `T`.
+/// A tool result with an output schema generated from `T`. Without a
+/// schema, only JSON objects produce `structuredContent`.
 ///
 /// Return `Json(value)` for a struct; a bare struct is not a tool result.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,14 +131,22 @@ impl IntoToolResult for ToolResult {
 }
 
 impl IntoToolResult for String {
+    fn output_schema() -> Option<JsonObject> {
+        output_schema::<String>()
+    }
+
     fn into_tool_result(self) -> Result<ToolResult, ToolError> {
-        Ok(ToolResult::new([Content::text(self)]))
+        Ok(ToolResult::string(self))
     }
 }
 
 impl IntoToolResult for &'static str {
+    fn output_schema() -> Option<JsonObject> {
+        output_schema::<String>()
+    }
+
     fn into_tool_result(self) -> Result<ToolResult, ToolError> {
-        Ok(ToolResult::new([Content::text(self)]))
+        Ok(ToolResult::string(self.to_owned()))
     }
 }
 
