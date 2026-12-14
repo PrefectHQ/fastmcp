@@ -21,8 +21,10 @@ project (Prefect is not a FastMCP dependency). Cloud workers fetch an immutable
 The GitHub Actions side is separate: the issue-link gate (`require-issue-link.yml`) closes
 outside PRs without an assigned issue and reopens them on assignment. When intake's reviewer
 finds a gate-closed PR a sound fix and proposes assigning its author, intake assigns them
-itself (`flows/agentic_assign.py` lists the checks), and the gate reopens the PR; anything it
-holds stays a maintainer's next step. A PR the gate closes counts as a change to its issue, so
+itself (`flows/agentic_assign.py` lists the checks), and the gate reopens the PR. GitHub
+won't assign someone who never commented on the issue, so then intake reopens the PR with the
+gate's `bypass-issue-check` label, as a maintainer would. Anything it holds stays a
+maintainer's next step. A PR the gate closes counts as a change to its issue, so
 follow-through triages the issue again within the hour. The type labelers label
 new items, `approve-contributor-ci.yml` approves fork CI that doesn't touch `.github/`, and
 `triage-floor-feed.yml` publishes the floor.
@@ -82,8 +84,8 @@ decision triage carried out on its own in the last 30 days (each assignment is k
 `fastmcp-triage-decision` artifact with its evidence) to its outcome on GitHub: merged,
 reverted, abandoned, unassigned by a person, or still open. The agent rates each decision
 good, bad or unclear, so a maintainer can review them and tighten the guards when triage
-gets played. Its report goes to Slack and the `fastmcp-triage-audit` artifact; it writes
-nothing to GitHub.
+gets played. Its report goes to Slack and the `fastmcp-triage-audit` artifact, which keeps the
+verdicts next to the outcome counts and each decision's outcome; it writes nothing to GitHub.
 
 The backlog plan (`flows/agentic_backlog_pass.py`) works through the open backlog a few
 items an hour (`backlog.per_run`, default 4), longest-waiting first, skipping bots, security
