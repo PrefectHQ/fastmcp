@@ -154,6 +154,25 @@ describe('Server — Authentication', () => {
       await expect(verifier.verify('unknown')).rejects.toThrow()
     })
 
+    it.each(['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__'])(
+      'staticTokenVerifier rejects the inherited name %s',
+      async (token) => {
+        const mcp = new FastMCP({
+          name: 'test-server',
+          auth: staticTokenVerifier({ 'valid-token': { scopes: ['read'] } }),
+        })
+        const { url } = await startServer(mcp)
+        cleanup.push(() => mcp.close())
+
+        const res = await fetch(url.toString(), {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        expect(res.status).toBe(401)
+        expect(await res.json()).toEqual({ error: 'Unknown token' })
+      },
+    )
+
     it('staticTokenVerifier rejects a token whose expiresAt is in the past', async () => {
       const pastTimestamp = Math.floor(Date.now() / 1000) - 60
       const verifier = staticTokenVerifier({
