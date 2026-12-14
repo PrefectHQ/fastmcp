@@ -1,6 +1,7 @@
 package fastmcp_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -337,6 +338,45 @@ func TestAddSkillPanicsWhenAnotherExtensionHasTheSkillsIdentifier(t *testing.T) 
 
 	if !strings.Contains(got, "another extension") {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSkillsMethodConflictLeavesTheServerUsable(t *testing.T) {
+	t.Parallel()
+	get := fastmcp.CustomMethod("skills/get", func(_ context.Context, p *skills.GetParams) (*skills.GetResult, error) {
+		return &skills.GetResult{Skill: skills.Entry{URI: p.URI}}, nil
+	})
+	owner := recordingExtension{id: "com.example/catalog", methods: []fastmcp.Method{get}}
+	skill := newSkill(t, "alpha", nil)
+	child := skillsServer(t, "alpha")
+	cases := map[string]func(*fastmcp.Server){
+		"AddSkill": func(s *fastmcp.Server) { s.AddSkill(skill) },
+		"AddSkillsProvider": func(s *fastmcp.Server) {
+			s.AddSkillsProvider(fastmcp.NewSkillCatalogProvider(func(context.Context) (map[string]*skills.Skill, error) {
+				return nil, nil
+			}))
+		},
+		"Mount": func(s *fastmcp.Server) { s.Mount(child) },
+	}
+	for name, register := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := fastmcp.New("skills", fastmcp.WithExtension(owner))
+
+			msg := panicMessage(func() { register(s) })
+
+			if !strings.Contains(msg, `serves method "skills/get"`) {
+				t.Fatalf("panic %q", msg)
+			}
+			got, err := rawSkillGet(t, s, "skill://alpha/SKILL.md")
+			if err != nil || got.Skill.URI != "skill://alpha/SKILL.md" {
+				t.Fatalf("original skills/get returned %v, %v", got, err)
+			}
+			_, err = rawSkillsPage(t, s, "")
+			if rpc, ok := errors.AsType[*jsonrpc.Error](err); !ok || rpc.Code != jsonrpc.CodeMethodNotFound {
+				t.Fatalf("skills/list returned %v, want method not found", err)
+			}
+		})
 	}
 }
 

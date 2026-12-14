@@ -153,37 +153,40 @@ Wire parity:
   prefix; a missing resource lacks `: '<uri>'`; masked text through a mount
   names the prefixed name where Python names the child's (Rust does).  The
   context log wire shape is a flat map where Python sends `{msg, extra}`.
-- Transform/auth items still open from the transform reviews: see the
-  checklist for 21 in the Rust ledger and verify each against `transform/`.
-- A reloading skills directory provider does not call `NotifyResourcesChanged`
-  when files change. Check skills providers for a panicking loader breaking all
-  requests, concurrent reload ordering, a symlink swap during a scan, a
-  `_manifest` name collision and deep nesting.
-- Over HTTP, invalid params arrive as HTTP 400 with the go-sdk's `rejected by
-  transport: Bad Request` prefix; go-sdk answers an old `MCP-Protocol-Version`
-  with a plain-text 400 and omits `requested` in -32022 data (SDK behaviour, no
-  upstream issues per decision).
-- Client: timeout spanning local handler time across input rounds, URL-mode
-  elicitation declaration, roots `file://` validation, a list-changed stream
-  ending silently.
-- Nested in-process calls share the caller's value map.
-- Tools added through `Server.MCP()` keep go-sdk header bindings; a narrowed
-  screen covers disabled ones; the header-check screen recognises only a
-  top-level `*AuthMiddleware` and, if middleware renames a tool, uses the
-  client's original args.  Own disabled `secret@1.0` plus a mounted
-  `secret@1.0` answers unknown where Python lets the twin answer; template
-  twins are not handled.
-- A task-augmented call to a proxied tool creates a task that then fails;
-  refuse at creation (a provider hook in `tasks.InterceptToolCall`).
+- When a transform serves one component under two names, disabling either
+  hides both. Python keeps the other name. See `docs/transforms.md` and
+  `TestAnAmbiguousTransformHidesAToolAnyRuleHides`.
+- Regex search checks its one-second budget between tools. A single match
+  can run past it. `transform/search.go` limits the pattern length and text
+  size but has no separate limit on the compiled program.
+- Check renames that reuse a tool name. `tasks/advertise.go` looks up the
+  served name before the original name, and `manifest.go` looks up explicit
+  false hints only by the served name.
+- Check `skills/scan.go` for a symlink swap between resolving and opening
+  a folder, and for deeply nested folders.
+- Over HTTP, invalid params arrive as HTTP 400 with the go-sdk's
+  `rejected by transport: Bad Request` message. The SDK answers an old
+  `MCP-Protocol-Version` with a plain-text 400 and leaves `data.requested`
+  empty in the -32022 reply to a legacy initialize request
+  (see `docs/protocol.md`). Handle these in the port per D6/D7.
+- `client.WithTimeout` counts local handler time on opaque transports.
+  Transports that expose raw messages get a timeout per input round.
+- Check state isolation in nested middleware and providers. Typed handlers
+  get their own `SetState` values in `request.go`, but `serveInProcess`
+  enters the middleware chain with the caller's request.
+- Tools added through `Server.MCP()` keep go-sdk header bindings. The
+  header check in `visibility_headers.go` screens disabled tools and
+  recognises only a top-level `*AuthMiddleware`. When middleware renames
+  a tool, the check uses the client's original arguments.
+- Disabled resource templates lack the mounted fallback that tools, prompts
+  and fixed resources have in `visibility_twins.go`.
 - A stdio server waits up to `ShutdownTimeout` for open subscriptions after
-  stdin EOF; a stdio `Run` waits forever for a stream handler that ignores its
-  context after disconnect: bound it like HTTP.
+  stdin EOF. Both stdio and HTTP cancel handlers at the timeout but wait
+  for them to return, so a handler that ignores cancellation can block
+  `Run` indefinitely (see `run.go`).
 - The Redis event log is not built (needs `store/redis`); do it with the Rust
   counterpart (Rust branch `events-redis` has a design that interoperates with
   Python's `RedisEventLog`).
-- Azure multi-tenant discovery passes the issuer check but the default verifier
-  refuses real tenant tokens: docs should say multi-tenant needs
-  `NewTokenVerifier` with accepted tenants.
 - `end_session` overlapping a `Set` can bring the session back, and an unreadable
   stored rules record blocks that caller until expiry (same as Python); the
   session-count cap is approximate across replicas.
@@ -192,22 +195,13 @@ Wire parity:
 - Windows: with a real socket, a stalled client's events stream ends by request
   cancel, not the push timeout (cause unconfirmed; the test uses a stalled
   writer).  `x/sys` GO-2026-5024 (Windows only, not called): bump.
-- Provider tools skip go-sdk's `Mcp-Param-*` and input-schema validation, so
-  the port validates them itself; keep a test.  `AddSkill` panics under the
-  server lock if a user extension already serves `skills/list`.
 - Release: `build-pinned` and the release proxy step need `GOPRIVATE` and
   credentials while the repository is internal; `release.yml` examples/version
   and `skills/README.md` wording are stale follow-ups.  Publishing is deferred.
 
 Known flakes (make each deterministic or isolate it):
-- `auth/authtest/idp.go` Slow-fault branch covered only sometimes.
-- Root `TestWithAuthProtectsTheHandlerAndRun`: `http: CloseIdleConnections
-  called` from a shared `DefaultTransport`; use a transport per test.
-- `TestRunServesHTTPOnListenerUntilContextEnds` once under load; the
-  `client.TestWithTimeoutBoundsEachRoundOnEveryTransport` 1 s connect limit under
-  shuffle and race; `TestAToolTheTimeoutMiddlewareStopsFailsTheSpan` (span rename
-  races a 20 ms timeout); oauth race runs take 400 to 870 s, so use
-  `-timeout 30m` or speed them up; examples must not reach the network.
+- `client.TestWithTimeoutBoundsEachRoundOnEveryTransport` has a 1 s
+  connect limit that can expire under shuffle and race.
 - golangci-lint's lock is shared across sibling worktrees: parallel `make check`
   can fail with "parallel golangci-lint is running"; rerun.
 

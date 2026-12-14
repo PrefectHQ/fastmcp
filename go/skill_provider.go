@@ -51,17 +51,12 @@ type SkillsProvider interface {
 //
 // Like AddSkill, AddSkillsProvider panics when it would register the
 // extension after the server started serving, because that changes the
-// capabilities, and when another extension has the skills identifier. A
-// server that already has the extension, from AddSkill or an earlier
-// AddSkillsProvider, takes a provider at any time, as [Server.AddProvider]
-// does.
+// capabilities, and when another extension has the skills identifier or
+// serves one of its methods. A server that already has the extension
+// from AddSkill or an earlier AddSkillsProvider takes a provider at any
+// time, as [Server.AddProvider] does.
 func (s *Server) AddSkillsProvider(p SkillsProvider) {
-	s.mu.Lock()
-	if msg := s.installSkillsExtension("AddSkillsProvider", true); msg != "" {
-		s.mu.Unlock()
-		panic(msg)
-	}
-	s.mu.Unlock()
+	s.installSkillsExtension("AddSkillsProvider", nil)
 	if b, ok := p.(interface{ bindServer(*Server, SkillsProvider) }); ok {
 		b.bindServer(s, p)
 	}

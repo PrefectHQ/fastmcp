@@ -36,9 +36,9 @@ import (
 // When child serves skills, s registers the skills extension, and
 // skills/list on s lists child's skills, in the namespace: those child's
 // skills/list returns through child's middleware, less any that would nest
-// in a skill s already serves. That changes s's
-// capabilities, so Mount panics when s is serving without the skills
-// extension, as [Server.AddSkill] does. A skill added to child after
+// in a skill s already serves. Mount panics if s has started serving
+// without the skills extension or if another extension already has its
+// identifier or serves one of its methods. A skill added to child after
 // mounting is listed only when s has the skills extension.
 //
 // [Server.Start] on s starts child's extensions and providers, and
@@ -58,12 +58,7 @@ func (s *Server) Mount(child *Server, opts ...ProviderOption) {
 	_, childSkills := child.extension(skills.ExtensionID).(skillsExtension)
 	child.mu.Unlock()
 	if childSkills {
-		s.mu.Lock()
-		msg := s.installSkillsExtension("Mount", true)
-		s.mu.Unlock()
-		if msg != "" {
-			panic(msg)
-		}
+		s.installSkillsExtension("Mount", nil)
 	}
 	s.AddProvider(&mountedServer{child: child}, opts...)
 }

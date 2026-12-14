@@ -146,6 +146,12 @@ it changes the capabilities the server advertises, and the SDK reads those
 without a lock. Adding a skill under a name that is already served replaces
 the earlier one, and the server logs a warning.
 
+The skills extension serves `skills/list`, `skills/get`, and
+`resources/directory/read`. If another extension has its identifier or serves
+any of those methods, `AddSkill`, `AddSkillsProvider`, and `Mount` of a server
+with skills panic before installing any skills methods. If you recover,
+the server still serves the original extension.
+
 ## Serve a directory of skills
 
 A server that ships its skills inside the binary uses `AddSkill`. A server
