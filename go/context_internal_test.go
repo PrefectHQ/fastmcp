@@ -2,9 +2,13 @@ package fastmcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -52,7 +56,29 @@ func TestLoggerSendsRecordsAtTheRequestedLevel(t *testing.T) {
 	addRoundTool(s, "log", func(ctx context.Context, _ *request) (string, error) {
 		logger := Logger(ctx)
 		logger.Debug("below the level")
-		logger.With("note", "7").WithGroup("g").Warn("deleting", "why", "asked")
+		logger.With("note", "7").WithGroup("g").Warn("deleting", "why", "asked", "level", "high")
+		return "", nil
+	})
+	opts, logs := logRecorder()
+	cs := connectInternal(t, s, opts)
+
+	callAtLevel(t, cs, "log", "info")
+
+	got := <-logs
+	want := map[string]any{"msg": "deleting", "extra": map[string]any{
+		"note": "7", "g": map[string]any{"why": "asked", "level": "high"},
+	}}
+	if got.Level != "warning" || !reflect.DeepEqual(got.Data, want) {
+		t.Fatalf("got %s %v", got.Level, got.Data)
+	}
+}
+
+func TestLoggerKeepsExtraSeparateFromTheMessage(t *testing.T) {
+	t.Parallel()
+	s := New("s")
+	addRoundTool(s, "log", func(ctx context.Context, _ *request) (string, error) {
+		token := VerifiedToken{Token: "secret", ClientID: "worker"}
+		Logger(ctx).Info("answer", "msg", "attribute", "extra", 42, slog.Group("sender", "user", token))
 		return "", nil
 	})
 	opts, logs := logRecorder()
@@ -62,8 +88,56 @@ func TestLoggerSendsRecordsAtTheRequestedLevel(t *testing.T) {
 
 	got := <-logs
 	data, _ := got.Data.(map[string]any)
-	if got.Level != "warning" || data["msg"] != "deleting" || data["note"] != "7" {
-		t.Fatalf("got %s %v", got.Level, got.Data)
+	extra, _ := data["extra"].(map[string]any)
+	sender, _ := extra["sender"].(map[string]any)
+	user, _ := sender["user"].(map[string]any)
+	if len(data) != 2 || data["msg"] != "answer" || extra["msg"] != "attribute" ||
+		extra["extra"] != 42.0 || user["clientID"] != "worker" || user["Token"] != nil {
+		t.Fatalf("got %v", got.Data)
+	}
+}
+
+type loggingValue struct{ logger *slog.Logger }
+
+func (v loggingValue) LogValue() slog.Value {
+	v.logger.Info("inner")
+	return slog.StringValue("resolved")
+}
+
+func TestLoggerCanLogWhileResolvingAValue(t *testing.T) {
+	t.Parallel()
+	s := New("s")
+	addRoundTool(s, "log", func(ctx context.Context, _ *request) (string, error) {
+		logger := Logger(ctx).With("id", "7").WithGroup("group")
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			logger.Info("outer", "value", loggingValue{logger})
+		}()
+		select {
+		case <-done:
+			return "", nil
+		case <-time.After(5 * time.Second):
+			return "", errors.New("logger blocked while resolving its value")
+		}
+	})
+	opts, logs := logRecorder()
+	cs := connectInternal(t, s, opts)
+
+	callAtLevel(t, cs, "log", "debug")
+
+	for _, want := range []map[string]any{
+		{"msg": "inner", "extra": map[string]any{"id": "7"}},
+		{"msg": "outer", "extra": map[string]any{"id": "7", "group": map[string]any{"value": "resolved"}}},
+	} {
+		select {
+		case got := <-logs:
+			if !reflect.DeepEqual(got.Data, want) {
+				t.Fatalf("got %v, want %v", got.Data, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("missing log %v", want)
+		}
 	}
 }
 
@@ -87,7 +161,7 @@ func TestLoggerSendsNothingWithoutARequestedLevel(t *testing.T) {
 	callAtLevel(t, cs, "log at info", "info")
 
 	got := <-logs
-	if data, _ := got.Data.(map[string]any); data["msg"] != "asked" {
+	if !reflect.DeepEqual(got.Data, map[string]any{"msg": "asked", "extra": nil}) {
 		t.Fatalf("got %v", got.Data)
 	}
 }

@@ -191,7 +191,7 @@ func (l liveSource) logHandler(ctx context.Context, logger string) slog.Handler 
 		return nil
 	}
 	//nolint:staticcheck // SA1019: 2026-07-28 deprecates logging, but clients still read log notifications.
-	return requestLogHandler{ctx: ctx, next: mcp.NewLoggingHandler(ss, &mcp.LoggingHandlerOptions{LoggerName: logger})}
+	return newRequestLogHandler(ctx, mcp.NewLoggingHandler(ss, &mcp.LoggingHandlerOptions{LoggerName: logger}))
 }
 
 func (l liveSource) progress(ctx context.Context, progress, total float64, message string) {

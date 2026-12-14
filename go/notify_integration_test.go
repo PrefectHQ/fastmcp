@@ -2,6 +2,7 @@ package fastmcp_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	fastmcp "github.com/prefectlabs/fastmcp-go"
@@ -26,7 +27,7 @@ func checkReported(t *testing.T, r *fastmcptest.Recorder) {
 	if len(logs) != 1 || logs[0].Level != "info" {
 		t.Fatalf("logs %+v", logs)
 	}
-	if data, _ := logs[0].Data.(map[string]any); data["msg"] != "working" {
+	if !reflect.DeepEqual(logs[0].Data, map[string]any{"msg": "working", "extra": nil}) {
 		t.Fatalf("log data %v", logs[0].Data)
 	}
 	if len(progress) != 1 || progress[0].Progress != 1 || progress[0].Total != 2 || progress[0].Message != "half" {
