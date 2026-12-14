@@ -56,6 +56,16 @@ jobs:
           echo "Changed files vs $base:"
           echo "$changed"
           npm_visible=$(echo "$changed" | grep -E '^(ts/src/|ts/package\.json$|package-lock\.json$|ts/tsup\.config\.ts$|ts/tsconfig\.json$)' || true)
+          # A devDependencies-only bump (Renovate's test and build tooling
+          # updates) changes nothing a user installs: package.json minus
+          # devDependencies is unchanged. Its lockfile change goes with it.
+          # A lockfile change on its own still needs a changeset: the build
+          # embeds the installed MCP SDK version.
+          if echo "$npm_visible" | grep -qx 'ts/package\.json' &&
+            [ "$(git show "$base:ts/package.json" | jq -S 'del(.devDependencies)')" = "$(jq -S 'del(.devDependencies)' ts/package.json)" ]; then
+            echo "ts/package.json changes only devDependencies."
+            npm_visible=$(echo "$npm_visible" | grep -vxE 'ts/package\.json|package-lock\.json' || true)
+          fi
           if [ -z "$npm_visible" ]; then
             echo "No npm-visible changes; no changeset required."
             exit 0
