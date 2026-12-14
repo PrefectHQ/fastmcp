@@ -446,6 +446,7 @@ def test_stdio_config_rejects_non_scalar_env_values(value: Any):
         StdioMCPServer(command="echo", env={"KEY": value})
 
 
+@requires_subprocess
 async def test_stdio_config_scalar_env_values_reach_subprocess():
     script = (
         "import os\n"
