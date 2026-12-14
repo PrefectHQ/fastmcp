@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-14T14:23:47+00:00",
- "source_commit": "1953bc052a6f693e69e00d5beac6ee5076d3cc0c",
+ "generated_at": "2026-12-14T15:32:46+00:00",
+ "source_commit": "2900806cd799a37a15b386a07949e99800f9d1fc",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -1813,10 +1813,10 @@
    "module": "fastmcp.resources.template",
    "path": "fastmcp_slim/fastmcp/resources/template.py",
    "public": true,
-   "statements": 326,
-   "hit": 254,
-   "functions": 35,
-   "functions_hit": 27,
+   "statements": 347,
+   "hit": 271,
+   "functions": 37,
+   "functions_hit": 29,
    "symbols": [
     {
      "name": "ResourceTemplate",
@@ -3236,10 +3236,10 @@
    "module": "fastmcp.server.mixins.lifespan",
    "path": "fastmcp_slim/fastmcp/server/mixins/lifespan.py",
    "public": false,
-   "statements": 79,
-   "hit": 72,
-   "functions": 6,
-   "functions_hit": 5,
+   "statements": 90,
+   "hit": 82,
+   "functions": 7,
+   "functions_hit": 6,
    "symbols": [],
    "tests": 8,
    "test_ids": [
@@ -3804,16 +3804,16 @@
    "module": "fastmcp.server.server",
    "path": "fastmcp_slim/fastmcp/server/server.py",
    "public": true,
-   "statements": 690,
-   "hit": 432,
+   "statements": 691,
+   "hit": 433,
    "functions": 94,
    "functions_hit": 64,
    "symbols": [
     {
      "name": "FastMCP",
      "kind": "class",
-     "statements": 607,
-     "hit": 375
+     "statements": 608,
+     "hit": 376
     },
     {
      "name": "create_proxy",
