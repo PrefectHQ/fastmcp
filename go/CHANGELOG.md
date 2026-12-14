@@ -69,6 +69,9 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Added
 
+- [Runnable examples](examples/README.md) pair FastMCP for Python examples
+  with client tests, including tools, search, background tasks and authentication.
+
 - `redis.NewEventLog` shares events, cursors, source positions and leases
   across replicas, including Python FastMCP servers using `RedisEventLog`.
 

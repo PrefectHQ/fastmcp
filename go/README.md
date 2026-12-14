@@ -63,6 +63,9 @@ func newServer() *fastmcp.Server {
 [examples/kitchen-sink](examples/kitchen-sink/main.go) uses every feature in
 one server.
 
+[Browse the runnable examples](examples/README.md) to find a server by topic
+or by its Python FastMCP counterpart.
+
 ## What is in the module
 
 - `fastmcp`, the root package: the server, with tools, resources, resource
