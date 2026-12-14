@@ -56,6 +56,24 @@ jobs:
           echo "Changed files vs $base:"
           echo "$changed"
           npm_visible=$(echo "$changed" | grep -E '^(ts/src/|ts/package\.json$|package-lock\.json$|ts/tsup\.config\.ts$|ts/tsconfig\.json$)' || true)
+          # A devDependencies-only bump (Renovate's test and build tooling
+          # updates) changes nothing a user installs. ts/package.json counts
+          # only if it changed outside devDependencies, and package-lock.json
+          # only if a non-dev package entry changed: the build embeds the
+          # installed MCP SDK version, so runtime lockfile moves still need a
+          # changeset.
+          runtime_pkg='del(.devDependencies)'
+          runtime_lock='.packages | with_entries(select(.value.dev != true)) | map_values(del(.devDependencies))'
+          if echo "$npm_visible" | grep -qx 'ts/package\.json' &&
+            [ "$(git show "$base:ts/package.json" | jq -S "$runtime_pkg")" = "$(jq -S "$runtime_pkg" ts/package.json)" ]; then
+            echo "ts/package.json changes only devDependencies."
+            npm_visible=$(echo "$npm_visible" | grep -vx 'ts/package\.json' || true)
+          fi
+          if echo "$npm_visible" | grep -qx 'package-lock\.json' &&
+            [ "$(git show "$base:package-lock.json" | jq -S "$runtime_lock")" = "$(jq -S "$runtime_lock" package-lock.json)" ]; then
+            echo "package-lock.json changes only dev packages."
+            npm_visible=$(echo "$npm_visible" | grep -vx 'package-lock\.json' || true)
+          fi
           if [ -z "$npm_visible" ]; then
             echo "No npm-visible changes; no changeset required."
             exit 0
