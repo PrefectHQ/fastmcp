@@ -64,7 +64,7 @@ func ExampleToolAdvertiser() {
 	defer web.Close()
 
 	fmt.Println(listToolsJSON(web.URL))
-	// Output: [{"inputSchema":{"type":"object","additionalProperties":false},"name":"echo","outputSchema":{"type":"object","additionalProperties":false},"x-cost":4}]
+	// Output: [{"_meta":{"fastmcp":{"tags":[]}},"inputSchema":{"type":"object","additionalProperties":false},"name":"echo","outputSchema":{"type":"object","additionalProperties":false},"x-cost":4}]
 }
 
 func ExampleServer_Extension() {
