@@ -419,7 +419,7 @@ func ExampleWithMaxCallerRules() {
 		}
 		return "hidden", fastmcp.DisableComponents(ctx, fastmcp.Match{Tags: []string{"admin"}})
 	})
-	// Output: fastmcp: the caller has 1 visibility rules, the most the server allows (see WithMaxCallerRules)
+	// Output: Error calling tool 'run': fastmcp: the caller has 1 visibility rules, the most the server allows (see WithMaxCallerRules)
 }
 
 // newPremiumServer returns a server whose premium tool is disabled until

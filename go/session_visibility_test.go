@@ -101,7 +101,7 @@ func TestACallerRuleNeedsACaller(t *testing.T) {
 				t.Helper()
 				return connectAs(t, s, "")
 			},
-			"error: fastmcp: visibility rules for one caller need a caller",
+			"error: Error calling tool 'hide': fastmcp: visibility rules for one caller need a caller",
 		},
 		"in memory, where the client is the only one": {
 			func(t *testing.T, s *fastmcp.Server) *mcp.ClientSession {

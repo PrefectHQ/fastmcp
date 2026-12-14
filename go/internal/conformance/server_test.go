@@ -66,7 +66,7 @@ func TestToolsReturnWhatTheSuiteExpects(t *testing.T) {
 		"test_audio_content":          "audio audio/wav: " + audioBase64,
 		"test_embedded_resource":      "resource test://embedded-resource text/plain: This is an embedded resource",
 		"test_multiple_content_types": "text: This is text content\nimage image/png: " + imageBase64 + "\nresource test://embedded-in-multiple text/plain: This is an embedded resource",
-		"test_error_handling":         "error text: this tool intentionally returns an error for testing",
+		"test_error_handling":         "error text: Error calling tool 'test_error_handling': this tool intentionally returns an error for testing",
 		"test_tool_with_logging":      "text: Tool with logging executed successfully",
 		"test_tool_with_progress":     "text: Progress reported",
 		"test_streaming_elicitation":  "text: Streamed progress notifications",

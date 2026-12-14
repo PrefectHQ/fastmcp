@@ -66,7 +66,7 @@ func TestACallerWithoutATokenOnAConnectionTheServerDidNotMakeHasNoRules(t *testi
 	shown := sessionCall(t, connectHTTP(t, srv.URL), "show", struct{}{})
 	other := listed(t, connectHTTP(t, srv.URL))
 
-	if !strings.HasPrefix(shown, "error: fastmcp: visibility rules for one caller need a caller") || slicesContain(other, "tool secret") {
+	if !strings.HasPrefix(shown, "error: Error calling tool 'show': fastmcp: visibility rules for one caller need a caller") || slicesContain(other, "tool secret") {
 		t.Fatalf("show: %s\nanother caller lists %q", shown, other)
 	}
 }
@@ -238,7 +238,7 @@ var ruleLimits = map[string]struct {
 	opts []fastmcp.ServerOption
 	want string
 }{
-	"two":      {[]fastmcp.ServerOption{fastmcp.WithMaxCallerRules(2)}, "error: fastmcp: the caller has 2 visibility rules, the most the server allows (see WithMaxCallerRules)"},
+	"two":      {[]fastmcp.ServerOption{fastmcp.WithMaxCallerRules(2)}, "error: Error calling tool 'hide_tool': fastmcp: the caller has 2 visibility rules, the most the server allows (see WithMaxCallerRules)"},
 	"no limit": {[]fastmcp.ServerOption{fastmcp.WithMaxCallerRules(0)}, "done"},
 	"default":  {nil, "done"},
 }
@@ -274,7 +274,7 @@ var sizeLimits = map[string]struct {
 	opts []fastmcp.ServerOption
 	want string
 }{
-	"64 bytes": {[]fastmcp.ServerOption{fastmcp.WithMaxSessionSize(64)}, "error: fastmcp: the session's state would take 133 bytes, more than the 64 the server allows (see WithMaxSessionSize)"},
+	"64 bytes": {[]fastmcp.ServerOption{fastmcp.WithMaxSessionSize(64)}, "error: Error calling tool 'add_to_cart': fastmcp: the session's state would take 133 bytes, more than the 64 the server allows (see WithMaxSessionSize)"},
 	"no limit": {[]fastmcp.ServerOption{fastmcp.WithMaxSessionSize(0)}, "1"},
 	"default":  {nil, "1"},
 }
