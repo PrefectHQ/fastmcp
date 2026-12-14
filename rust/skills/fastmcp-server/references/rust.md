@@ -619,7 +619,11 @@ token. Read `docs/auth-checks.md`.
 For Auth0 MCP, AuthKit, Authplane, Descope, Keycloak, PropelAuth, Scalekit
 and Supabase, use `fastmcp_auth_providers::RemoteProvider` from
 `fastmcp-rs-auth-providers`. Read `docs/remote-providers.md` for the issuer,
-audience and scope settings.
+audience and scope settings. For a registered application with Auth0,
+AWS Cognito or Oracle Cloud Infrastructure, call
+`fastmcp_auth_providers::OidcProvider`'s `auth0`, `aws_cognito` or `oci`
+constructor and then `.discover(client_id, base_url).await?` to configure
+the OAuth proxy.
 
 A server that issues its own tokens uses the `fastmcp-rs-oauth` package,
 whose library is `fastmcp_oauth`: `AuthorizationServer::builder(provider,

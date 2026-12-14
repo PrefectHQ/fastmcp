@@ -1,7 +1,8 @@
-//! Resource servers with vendor defaults. Start with a constructor on
-//! [`RemoteProvider`] and supply the server's public URL before building.
+//! Use [`RemoteProvider`] when the issuer registers MCP clients directly.
+//! Use [`OidcProvider`] to proxy a registered application.
 
 mod descope;
+mod oidc;
 mod vendors;
 mod verifier;
 
@@ -14,6 +15,7 @@ use fastmcp_auth::{Algorithm, RemoteAuthProvider};
 use tokio::sync::watch;
 
 use descope::Discovery;
+pub use oidc::{AwsCognitoTokenVerifier, OidcProvider};
 pub use vendors::IntrospectionOverrides;
 use verifier::{Check, Verifier};
 

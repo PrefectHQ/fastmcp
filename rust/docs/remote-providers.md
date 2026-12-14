@@ -3,6 +3,8 @@ title: Remote identity providers
 description: Use a vendor's token verifier and protected resource metadata with a FastMCP server.
 ---
 
+For a registered application with fixed credentials, see [OIDC proxies](#oidc-proxies).
+
 Use `fastmcp-rs-auth-providers` when a remote authorization server issues
 tokens directly to MCP clients. The library name is `fastmcp_auth_providers`.
 Give the provider your server's public base URL, then pass it to
@@ -54,3 +56,49 @@ discovered scopes carry `Cache-Control: no-store`.
 A custom `verifier` replaces the vendor's token checks, including issuer,
 audience, proof binding and permission extraction. It must validate tokens
 for this resource. The HTTP layer still enforces explicit required scopes.
+
+## OIDC proxies
+
+Use `OidcProvider` when your server has a client ID and secret at Auth0,
+AWS Cognito or Oracle Cloud Infrastructure. Register your server's
+`/auth/callback` URL with the provider. Supply the application's client ID
+and the server's public URL to `discover`, then configure the
+[OAuth proxy](oauth-proxy.md). This example keeps state in memory for
+one process. Use a persistent store when grants must survive restarts.
+
+```rust,no_run
+use fastmcp::{FastMCP, store::MemoryStore};
+use fastmcp_auth_providers::OidcProvider;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let proxy = OidcProvider::auth0(
+        "https://tenant.us.auth0.com/.well-known/openid-configuration",
+        "https://notes.example.com",
+    )?
+    .required_scopes(["openid", "notes:read"])
+    .discover("notes-client", "https://mcp.example.com")
+    .await?
+    .upstream_client_secret(std::env::var("AUTH0_CLIENT_SECRET")?)
+    .store(MemoryStore::new())
+    .build()?;
+    FastMCP::new("Notes").auth(proxy).run().await?;
+    Ok(())
+}
+```
+
+All three profiles require `openid` by default. Set `required_scopes`
+to replace it. A custom `verifier` takes responsibility for all token
+checks, including scopes and the expected client.
+
+| Constructor | How the profile checks access tokens |
+| --- | --- |
+| `auth0(config_url, audience)` | The API audience is required. The proxy sends it to the authorization and token endpoints and checks it on access tokens. |
+| `aws_cognito(pool, Some("us-east-1"))` | The default region with `None` is `eu-central-1`. Use `aws_cognito_at(config_url)` for an explicit discovery URL. Cognito tokens must name the application in `client_id`. The verifier keeps only `sub`, `username` and `cognito:groups` as claims. |
+| `oci(config_url, audience)` | Pass `Some("notes")` to require that audience, or `None` to skip the audience check. Oracle-hosted domains under `identity.oraclecloud.com` share an issuer. Discovery accepts that difference over HTTPS, and verification still checks the issuer and the domain's signing keys. |
+
+For a custom Oracle domain whose issuer differs from the discovery host,
+set `discovery(DiscoveryOptions::new().skip_issuer_check(true))` only
+after confirming both addresses. The proxy omits scope from the upstream
+code exchange. An OCI IAM access token needs a separate exchange before
+a tool can use it for the OCI control plane.
