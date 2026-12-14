@@ -39,6 +39,7 @@ from .schemas import (
     _discriminator_target_name,
     _ref_component_name,
     _replace_ref_with_defs,
+    _with_implicit_discriminator_mappings,
 )
 
 logger = get_logger(__name__)
@@ -144,6 +145,9 @@ class OpenAPIParser(
         self.operation_cls = operation_cls
         self.path_item_cls = path_item_cls
         self.openapi_version = openapi_version
+        # Discriminators of component schemas whose implicit mapping was spelled
+        # out by parse(); applied to schemas inlined from a top-level $ref.
+        self._completed_discriminators: dict[str, dict[str, Any]] = {}
 
     def _convert_to_parameter_location(self, param_in: str) -> ParameterLocation:
         """Convert string parameter location to our ParameterLocation type."""
@@ -234,6 +238,17 @@ class OpenAPIParser(
             # Convert refs from OpenAPI format to JSON Schema format using recursive approach
 
             result = _replace_ref_with_defs(result)
+
+            # A top-level $ref is inlined, so the component's name is gone by
+            # the time its discriminator is flattened; carry over the mapping
+            # parse() spelled out for it.
+            if isinstance(schema_obj, self.reference_cls) and isinstance(
+                schema_obj.ref, str
+            ):
+                name = _ref_component_name(schema_obj.ref)
+                completed = self._completed_discriminators.get(name or "")
+                if completed is not None and "discriminator" in result:
+                    result = {**result, "discriminator": completed}
             return result
         except ValueError as e:
             # Re-raise ValueError for external reference errors and other validation issues
@@ -776,6 +791,13 @@ class OpenAPIParser(
             for name, schema in schema_definitions.items():
                 if isinstance(schema, dict):
                     schema_definitions[name] = _replace_ref_with_defs(schema)
+            completed = _with_implicit_discriminator_mappings(schema_definitions)
+            self._completed_discriminators = {
+                name: schema["discriminator"]
+                for name, schema in completed.items()
+                if schema is not schema_definitions[name]
+            }
+            schema_definitions = completed
 
         # Process paths and operations
         for path_str, path_item_obj in self.openapi.paths.items():

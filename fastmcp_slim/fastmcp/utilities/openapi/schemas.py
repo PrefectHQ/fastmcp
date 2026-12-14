@@ -452,6 +452,63 @@ def _discriminator_target_name(target: str) -> str | None:
     return target or None
 
 
+def _with_implicit_discriminator_mappings(
+    schema_defs: dict[str, Any],
+) -> dict[str, Any]:
+    """Spell out the implicit ``discriminator.mapping`` of each component schema.
+
+    ``mapping`` is optional: a component that composes a discriminated parent
+    through ``allOf`` is selected by its own schema name (``petType: Dog``
+    means ``#/components/schemas/Dog``). Writing those entries into the mapping
+    lets every later step treat implicit and explicit mappings alike. Explicit
+    entries win, and a schema an explicit entry already targets gets no second
+    implicit value.
+    """
+    children: dict[str, list[str]] = {}
+    for name, def_schema in schema_defs.items():
+        members = def_schema.get("allOf") if isinstance(def_schema, dict) else None
+        if not isinstance(members, list):
+            continue
+        for member in members:
+            ref = member.get("$ref") if isinstance(member, dict) else None
+            parent = _discriminator_target_name(ref) if isinstance(ref, str) else None
+            if parent and parent != name and name not in children.get(parent, []):
+                children.setdefault(parent, []).append(name)
+
+    completed = dict(schema_defs)
+    for parent, child_names in children.items():
+        parent_schema = schema_defs.get(parent)
+        if not isinstance(parent_schema, dict):
+            continue
+        discriminator = parent_schema.get("discriminator")
+        if not isinstance(discriminator, dict) or not isinstance(
+            discriminator.get("propertyName"), str
+        ):
+            continue
+        explicit = discriminator.get("mapping")
+        if explicit is None:
+            explicit = {}
+        elif not isinstance(explicit, dict):
+            continue
+        targeted = {
+            _discriminator_target_name(target)
+            for target in explicit.values()
+            if isinstance(target, str)
+        }
+        implicit = {
+            child: f"#/components/schemas/{child}"
+            for child in child_names
+            if child not in explicit and child not in targeted
+        }
+        if not implicit:
+            continue
+        completed[parent] = {
+            **parent_schema,
+            "discriminator": {**discriminator, "mapping": {**explicit, **implicit}},
+        }
+    return completed
+
+
 def _flatten_discriminator_subtypes(
     schema: dict[str, Any],
     schema_defs: dict[str, Any],
