@@ -1,5 +1,6 @@
 """Tests for argument transformation in tool transforms."""
 
+import re
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -10,7 +11,7 @@ from typing_extensions import TypedDict
 
 from fastmcp import FastMCP
 from fastmcp.client.client import Client
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import ToolError, ValidationError
 from fastmcp.tools import Tool, forward, forward_raw
 from fastmcp.tools.function_tool import FunctionTool
 from fastmcp.tools.tool_transform import (
@@ -597,3 +598,36 @@ class TestRenamedArgValidationErrors:
         assert await call_tool_error(find_tool, arguments) == await call_tool_error(
             search_tool, arguments
         )
+
+
+class TestInvalidArgumentErrors:
+    """A missing or unknown argument is the caller's mistake, not a server fault."""
+
+    @pytest.fixture
+    def find_tool(self) -> Tool:
+        return Tool.from_tool(
+            Tool.from_function(search),
+            name="find",
+            transform_args={"q": ArgTransform(name="query")},
+        )
+
+    @pytest.mark.parametrize(
+        ("arguments", "message"),
+        [
+            ({}, "Missing required argument(s): query"),
+            ({"query": "x", "zz": 1}, "Got unexpected keyword argument(s): zz"),
+        ],
+    )
+    async def test_reported_as_validation_error(
+        self, find_tool: Tool, arguments: dict[str, Any], message: str
+    ):
+        with pytest.raises(ValidationError, match=re.escape(message)):
+            await find_tool.run(arguments)
+
+    async def test_not_masked(self, find_tool: Tool):
+        mcp = FastMCP(mask_error_details=True)
+        mcp.add_tool(find_tool)
+        async with Client(mcp) as client:
+            result = await client.call_tool("find", {}, raise_on_error=False)
+        assert isinstance(result.content[0], TextContent)
+        assert result.content[0].text == "Missing required argument(s): query"
