@@ -52,6 +52,20 @@ with the version installed (pypistats.org keeps 180 days without versions).
 python scripts/pypi_downloads.py --output status-site/downloads.json
 ```
 
+## Lifetime downloads
+
+The lifetime chart reads `stats.json` (`fastmcp-stats/1`): daily downloads of
+`fastmcp` from PyPI and `@prefecthq/fastmcp-ts` from npm, plus the repository's
+GitHub counts. The daily `fastmcp-stats` flow in the fastmcp-oss Prefect Cloud
+workspace (`.github/agentic/flows/fastmcp_stats.py`) collects them and keeps
+them as artifacts; `pypi-downloads.yml` copies the latest into `stats.json`.
+`fastmcp-slim` and the other fastmcp packages are not added in, because
+installing `fastmcp` downloads them too.
+
+```sh
+PREFECT_API_KEY=... python scripts/fastmcp_stats_export.py --output status-site/stats.json
+```
+
 ## Property-based test coverage
 
 The landing page's last chart is a treemap of `fastmcp_slim/fastmcp`, one box

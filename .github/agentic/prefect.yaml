@@ -189,6 +189,24 @@ deployments:
           - fastapi==0.141.1
         compute_profile: small
         timeout: 300
+  - name: fastmcp-stats
+    version: "{{ $FASTMCP_AGENTIC_REF }}"
+    entrypoint: flows/fastmcp_stats.py:fastmcp_stats
+    concurrency_limit: 1
+    parameters: {}
+    schedules:
+      # Daily, after PyPI's and npm's counts for the previous day land. No model runs.
+      - cron: "15 10 * * *"
+        timezone: UTC
+    work_pool:
+      name: managed
+      job_variables:
+        image: prefecthq/prefect:3-python3.12
+        pip_packages:
+          - prefect==3.8.2
+          - fastapi==0.141.1
+        compute_profile: small
+        timeout: 600
   - name: cloud-triage-memory-sync
     version: "{{ $FASTMCP_AGENTIC_REF }}"
     entrypoint: flows/agentic_memory_sync.py:triage_memory_sync

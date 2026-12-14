@@ -188,8 +188,10 @@ def test_deploy_registers_and_repins_both_automations(stack):
     )
     # Scheduled flows always have a run queued, so deploys don't wait on them;
     # contributor-vouch is a one-record manual run; a PR review clones its own
-    # pinned revision, so a deploy doesn't need to wait for one either.
+    # pinned revision, so a deploy doesn't need to wait for one either; the
+    # stats flow never touches triage state.
     assert set(names) == drained | {
+        "fastmcp-stats",
         "cloud-triage-sweep",
         "cloud-triage-memory-sync",
         "cloud-triage-follow-through",
