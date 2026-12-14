@@ -64,6 +64,7 @@ from fastmcp_tasks.models import (
     GetTaskResult,
     UpdateTaskResult,
 )
+from fastmcp_tasks.runtime import get_docket
 
 if TYPE_CHECKING:
     from docket import Docket
@@ -284,7 +285,7 @@ def _inline_result(chain: list[Tool], raw_value: Any) -> dict[str, Any]:
 
 async def tasks_get(server: FastMCP, task_id: str) -> GetTaskResult:
     """Handle ``tasks/get``: the detailed task with its result/error/inputs inlined."""
-    docket = server._docket
+    docket = get_docket(server)
     if docket is None:
         raise _task_not_found(task_id)
 
@@ -383,7 +384,7 @@ async def tasks_update(
     re-entry is the whole mechanism. A stale or empty update is an idempotent
     no-op.
     """
-    docket = server._docket
+    docket = get_docket(server)
     if docket is None:
         raise _task_not_found(task_id)
 
@@ -500,7 +501,7 @@ async def tasks_cancel(server: FastMCP, task_id: str) -> CancelTaskResult:
     best-effort rather than hang. A task that already completed or failed is
     acknowledged but left as it is: terminal statuses are final.
     """
-    docket = server._docket
+    docket = get_docket(server)
     if docket is None:
         raise _task_not_found(task_id)
 

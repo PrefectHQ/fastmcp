@@ -8,8 +8,8 @@ using the uncalled-for DI engine. The docket-specific dependencies
 
 from __future__ import annotations
 
-import importlib.metadata
 import inspect
+import warnings
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
@@ -28,7 +28,6 @@ from mcp.server.auth.provider import (
 )
 from mcp.server.context import ServerRequestContext
 from mcp.server.session import ServerSession
-from packaging.version import Version
 from starlette.requests import Request
 from uncalled_for import (
     CycleError,
@@ -40,6 +39,7 @@ from uncalled_for import (
 )
 from uncalled_for.resolution import _Depends
 
+from fastmcp._warnings import FastMCPDeprecationWarning
 from fastmcp.exceptions import FastMCPError
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.http import _current_http_request
@@ -170,7 +170,6 @@ __all__ = [
     "get_http_request",
     "get_server",
     "get_session",
-    "is_docket_available",
     "resolve_dependencies",
     "transform_context_annotations",
     "without_injected_parameters",
@@ -221,6 +220,36 @@ def set_worker_server_resolver(
     """Install (or clear) the worker-server resolver used by ``get_server()``."""
     global _worker_server_resolver
     _worker_server_resolver = resolver
+
+
+#: Hooks installed by the tasks extension so progress reported from a background
+#: task reaches the task engine (visible through ``tasks/get``). Core has no task
+#: engine, so both are ``None`` unless the extension is active, and background
+#: progress is dropped as it was before any engine was installed.
+_background_progress_reporter: (
+    Callable[[float, float | None, str | None], Awaitable[None]] | None
+) = None
+_background_progress_resolver: Callable[[], ProgressLike | None] | None = None
+
+
+def set_background_progress_reporter(
+    reporter: Callable[[float, float | None, str | None], Awaitable[None]] | None,
+) -> None:
+    """Install (or clear) the hook behind `Context.report_progress` in a task."""
+    global _background_progress_reporter
+    _background_progress_reporter = reporter
+
+
+def set_background_progress_resolver(
+    resolver: Callable[[], ProgressLike | None] | None,
+) -> None:
+    """Install (or clear) the hook that backs the `Progress` dependency in a task.
+
+    The resolver returns the running task's progress tracker, or `None` outside
+    a task, in which case `Progress` falls back to an in-memory tracker.
+    """
+    global _background_progress_resolver
+    _background_progress_resolver = resolver
 
 
 #: Headers a background task carries from its originating request. A worker has
@@ -297,43 +326,6 @@ def _dispatching_tool_call() -> Generator[None, None, None]:
 def _is_client_tool_call() -> bool:
     """Whether the tool being dispatched is the one the client's ``tools/call`` named."""
     return _client_dispatch.get()
-
-
-# --- Docket availability check ---
-
-_DOCKET_AVAILABLE: bool | None = None
-
-
-_MIN_DOCKET_VERSION = Version("0.19.0")
-
-
-def is_docket_available() -> bool:
-    """Check if a compatible pydocket (>= 0.19.0) is installed and importable.
-
-    Three things have to be true for fastmcp's task features to work:
-      1. pydocket distribution metadata is discoverable
-      2. its version is at least ``_MIN_DOCKET_VERSION`` (older versions are
-         missing symbols like ``docket.dependencies.current_execution``,
-         which fastmcp imports on the request hot path)
-      3. the package actually imports — guards against broken/partial
-         installs where metadata exists but ``import docket`` blows up
-
-    Any of those failing means we treat docket as unavailable and fall back
-    to the no-tasks code paths instead of crashing deep inside a request.
-    """
-    global _DOCKET_AVAILABLE
-    if _DOCKET_AVAILABLE is None:
-        try:
-            installed = Version(importlib.metadata.version("pydocket"))
-            if installed < _MIN_DOCKET_VERSION:
-                _DOCKET_AVAILABLE = False
-            else:
-                import docket  # noqa: F401
-
-                _DOCKET_AVAILABLE = True
-        except (importlib.metadata.PackageNotFoundError, ImportError):
-            _DOCKET_AVAILABLE = False
-    return _DOCKET_AVAILABLE
 
 
 # --- Context utilities ---
@@ -1314,17 +1306,9 @@ class Progress(Provider["Progress"]):
             raise RuntimeError("Progress dependency requires a FastMCP server context.")
 
         instance = Progress()
-
-        if is_docket_available():
-            try:
-                from docket.dependencies import current_execution
-
-                instance._impl = current_execution.get().progress
-                return instance
-            except LookupError:
-                pass
-
-        instance._impl = InMemoryProgress()
+        resolver = _background_progress_resolver
+        background = resolver() if resolver is not None else None
+        instance._impl = background if background is not None else InMemoryProgress()
         return instance
 
     async def __aexit__(
@@ -1481,3 +1465,19 @@ def TokenClaim(name: str) -> str:
         ```
     """
     return cast(str, _TokenClaim(name))
+
+
+def __getattr__(name: str) -> Any:
+    if name == "is_docket_available":
+        warnings.warn(
+            "`fastmcp.server.dependencies.is_docket_available` is deprecated; "
+            "import it from `fastmcp_tasks.dependencies` instead.",
+            FastMCPDeprecationWarning,
+            stacklevel=2,
+        )
+        try:
+            from fastmcp_tasks.dependencies import is_docket_available
+        except ImportError:
+            return lambda: False
+        return is_docket_available
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

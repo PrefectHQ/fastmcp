@@ -25,6 +25,7 @@ from fastmcp_tasks.encryption import (
     snapshot_codec,
 )
 from fastmcp_tasks.keys import task_redis_prefix
+from fastmcp_tasks.runtime import get_docket
 from fastmcp_tasks.settings import TasksSettings, tasks_settings
 from pydantic import SecretStr
 
@@ -195,7 +196,7 @@ class TestSnapshotSerialization:
 
 async def _read_stored_snapshot(mcp: FastMCP, task_scope: str, task_id: str) -> str:
     """Return the raw stored value of a task's snapshot key."""
-    docket = mcp._docket
+    docket = get_docket(mcp)
     assert docket is not None
     key = docket.key(f"{task_redis_prefix(task_scope)}:{task_id}:snapshot")
     async with docket.redis() as redis:
@@ -208,7 +209,7 @@ async def _write_stored_snapshot(
     mcp: FastMCP, task_scope: str, task_id: str, payload: str
 ) -> None:
     """Overwrite a task's stored snapshot value."""
-    docket = mcp._docket
+    docket = get_docket(mcp)
     assert docket is not None
     key = docket.key(f"{task_redis_prefix(task_scope)}:{task_id}:snapshot")
     async with docket.redis() as redis:
@@ -217,7 +218,7 @@ async def _write_stored_snapshot(
 
 async def _delete_stored_snapshot(mcp: FastMCP, task_scope: str, task_id: str) -> None:
     """Remove a task's stored snapshot, as a TTL expiry would."""
-    docket = mcp._docket
+    docket = get_docket(mcp)
     assert docket is not None
     key = docket.key(f"{task_redis_prefix(task_scope)}:{task_id}:snapshot")
     async with docket.redis() as redis:

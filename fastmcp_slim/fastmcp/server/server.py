@@ -545,10 +545,6 @@ class FastMCP(
         # Resolve server default for background task support
         self._support_tasks_by_default: bool = tasks if tasks is not None else False
 
-        # Docket and Worker instances (set during lifespan for cross-task access)
-        self._docket = None
-        self._worker = None
-
         self._additional_http_routes: list[BaseRoute] = []
 
         # Session-scoped state store (shared across all requests)
