@@ -257,6 +257,26 @@ class TestParseToolArguments:
         result = parse_tool_arguments(("query=a=b=c",), None, self.SCHEMA)
         assert result == {"query": "a=b=c"}
 
+    @pytest.mark.parametrize(
+        ("arg", "expected"),
+        [
+            pytest.param(
+                "limit=[/x]", "Expected integer, got '[/x]'", id="closing_tag"
+            ),
+            pytest.param(
+                "limit=[bold]5", "Expected integer, got '[bold]5'", id="opening_tag"
+            ),
+            pytest.param("[/x]", "Invalid argument [/x]", id="missing_equals"),
+        ],
+    )
+    def test_bracketed_argument_errors_are_printed_literally(
+        self, arg: str, expected: str, capsys: pytest.CaptureFixture[str]
+    ):
+        with pytest.raises(SystemExit):
+            parse_tool_arguments((arg,), None, self.SCHEMA)
+
+        assert expected in capsys.readouterr().out
+
     def test_optional_array_parsed_as_json(self):
         schema: dict[str, Any] = {
             "type": "object",
@@ -472,6 +492,14 @@ class TestResolveServerSpec:
     def test_json_not_found_exits(self, tmp_path: Path):
         with pytest.raises(SystemExit):
             resolve_server_spec(str(tmp_path / "nonexistent.json"))
+
+    def test_json_not_found_keeps_brackets(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        with pytest.raises(SystemExit):
+            resolve_server_spec(str(tmp_path / "[bold]" / "mcp.json"))
+
+        assert "[bold]" in capsys.readouterr().out
 
     def test_directory_exits(self, tmp_path: Path):
         """Directories should not be treated as file paths."""
