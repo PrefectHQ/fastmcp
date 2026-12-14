@@ -562,9 +562,6 @@ Wire and parity:
   57 s alone and timed out at 125 s under load: speed it up or raise its timeout.
 - Skeleton crates are publishable; set `publish = false` on any that holds no
   code when releasing (release-plz is inert while `CARGO_REGISTRY_TOKEN` is unset).
-- `cargo nextest run -p fastmcp-rs` without `--all-features` fails to compile
-  (12 E0277 errors; the URL client needs `http-client` in tests): gate the
-  tests on features and add a per-package test build to CI.
 - `context/snapshot.rs` unused-self warning fails clippy only on the Windows target.
 - A skills test binds a Unix socket under `TMPDIR` and fails when the path
   exceeds the `sun_path` limit (108 bytes Linux, 104 macOS): bind under a short
@@ -595,10 +592,10 @@ Quality gates.  Run with `PATH=$HOME/.cargo/bin:$PATH`; the recipes are in
   (only `docs/` pages and the README are), and `CHANGELOG.md` need not list it.
 - Five repeats: `cargo nextest run` five times, shuffled.  No sleeps, no
   fixed ports; use tokio's paused time or fakes.
-- `just check` builds tests with all features.  When changing feature gates,
-  also compile the default-feature tests with
-  `cargo test --locked -p fastmcp-rs --no-run`; tests that call URL clients
-  require `http-client`.
+- `just features` checks the core tests with default features in CI.
+  `cargo nextest run --locked -p fastmcp-rs` runs them locally. Tests
+  that connect by URL require `http-client` (dfd339c). `just test` runs
+  the workspace suite with all features.
 - A change a user would notice updates the page in `docs/` (indexed by
   `docs/llms.txt`, and listed in `doc_examples.rs` for a new page),
   `skills/fastmcp-server/references/rust.md` and `CHANGELOG.md`.  Doc
