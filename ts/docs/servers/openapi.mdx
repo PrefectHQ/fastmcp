@@ -83,7 +83,7 @@ For decisions a declarative map cannot express, `routeMapFn` runs on every route
 
 ## Customizing components
 
-`componentFn` is the last word before registration. It receives the parsed route and the component about to be registered, and mutates it in place: rename a tool, rewrite a description for the model's benefit, adjust tags, set tool annotations, or tighten a schema.
+`componentFn` is the last word before registration. It receives the parsed route and the component about to be registered, and mutates it in place: rename a tool, give it a display title, rewrite a description for the model's benefit, adjust tags, set tool annotations, or tighten a schema.
 
 Generated tools have no [annotations](/servers/tools#configuration) by default. Set them here, for example from the HTTP method:
 
