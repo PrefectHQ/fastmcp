@@ -132,7 +132,14 @@ skills extension serves them too: `skills/list` and `skills/get` list
 them, and their files are read at `skill://{namespace}/{name}/...`.  The
 parent asks the child's `skills/list`, through the child's middleware, on
 each request, so a child that leaves a skill out of its own list leaves it
-out of the parent's.  Go's port forwards skills the same way.
+out of the parent's. Each request uses one catalog for the child's pages,
+access checks and files. The next request can see a new catalog.
+
+Namespaces stack. Mounting `review` under `team` and then `org` serves its
+instructions at `skill://org/team/review/SKILL.md` and its supporting files
+under `skill://org/team/review/`. A hidden file keeps its whole skill out
+of discovery. If two mounts serve the same skill path, Rust and Go use
+the first skill and its files. Python FastMCP 4.2.8 omits that skill.
 
 ### Order and names
 

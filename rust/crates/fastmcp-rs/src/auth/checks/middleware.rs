@@ -268,10 +268,9 @@ impl AuthMiddleware {
         // under another spelling than the one it lists is refused.
         if uri.starts_with("skill://") {
             let catalog = skills::request_catalog(ctx).await;
-            if catalog.serves(uri) {
-                let mut listed = catalog.resources().into_iter();
-                let file = listed.find(|resource| resource.uri == uri);
-                return self.authorize(ctx, access, name, file.as_ref().map(Component::Resource));
+            if let Some(file) = catalog.resource(uri) {
+                let listed = (file.uri == uri).then_some(Component::Resource(&file));
+                return self.authorize(ctx, access, name, listed);
             }
         }
         let found = resources::serve::served(ctx, access, uri).await;

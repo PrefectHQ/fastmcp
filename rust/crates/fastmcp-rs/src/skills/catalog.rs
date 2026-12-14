@@ -102,7 +102,12 @@ impl Catalog {
         reported: &Reported,
     ) -> Catalog {
         let mut catalog = Catalog::of(own);
-        let loaded = join_all(sources.iter().map(|source| load(source, ctx.clone()))).await;
+        if sources.is_empty() {
+            return catalog;
+        }
+        let mut loading = ctx.clone();
+        loading.source_catalog = Some(std::sync::Arc::new(Catalog::of(own)));
+        let loaded = join_all(sources.iter().map(|source| load(source, loading.clone()))).await;
         let mut problems = Vec::new();
         for result in loaded {
             let checked = result.and_then(|skills| {
@@ -124,9 +129,9 @@ impl Catalog {
     /// This catalog without the skills that have a file the caller of
     /// `ctx` may not read, as the middleware's access checks decide.  A
     /// caller sees such a skill nowhere, as if it were not served.
-    pub(crate) async fn readable(mut self, ctx: &Context) -> Catalog {
-        let mut denied = Vec::new();
-        for (path, skill) in &self.skills {
+    pub(crate) async fn readable(&self, ctx: &Context) -> Catalog {
+        let mut visible = Skills::new();
+        'skill: for (path, skill) in &self.skills {
             for resource in resources(path, skill) {
                 if !ctx
                     .server()
@@ -134,15 +139,15 @@ impl Catalog {
                     .allows(crate::auth::Component::Resource(&resource))
                     || !crate::middleware::may_read(ctx, &resource.uri).await
                 {
-                    denied.push(path.clone());
-                    break;
+                    continue 'skill;
                 }
             }
+            visible.insert(path.clone(), skill.clone());
         }
-        for path in denied {
-            self.skills.remove(&path);
+        Catalog {
+            skills: visible,
+            failures: self.failures.clone(),
         }
-        self
     }
 
     /// Adds the skills whose paths nothing earlier holds, and returns the
@@ -173,8 +178,8 @@ impl Catalog {
     }
 
     /// Every skill, by the path it is served at.
-    pub(crate) fn into_skills(self) -> Skills {
-        self.skills
+    pub(crate) fn skills(&self) -> &Skills {
+        &self.skills
     }
 
     /// Every skill's entry, sorted by URI as the Python port sorts them.
@@ -205,7 +210,16 @@ impl Catalog {
 
     /// Whether a skill serves `uri`, as one of its files or its manifest.
     pub(crate) fn serves(&self, uri: &str) -> bool {
-        self.contents(uri).is_some()
+        self.resource(uri).is_some()
+    }
+
+    /// The canonical definition for a file or manifest. Access checks
+    /// need the listed spelling even when the request used another one.
+    pub(crate) fn resource(&self, uri: &str) -> Option<protocol::Resource> {
+        let decoded = wire::unquote(uri.strip_prefix("skill://")?)?;
+        let (path, skill, file) = self.locate(&decoded)?;
+        (file == "_manifest" || skill.files().contains_key(file))
+            .then(|| resource(path, skill, file))
     }
 
     /// The file or manifest at `uri`, or `None` when no skill serves it.
@@ -213,14 +227,17 @@ impl Catalog {
         Some(protocol::ReadResourceResult::new(vec![self.contents(uri)?]))
     }
 
-    /// The contents at `uri`, found as Python's `_locate` finds them: the
-    /// decoded URI names a skill and then a file in it.
+    /// The decoded URI names a skill folder followed by a file in it.
+    fn locate<'a>(&self, decoded: &'a str) -> Option<(&'a str, &Skill, &'a str)> {
+        decoded.match_indices('/').find_map(|(index, _)| {
+            let path = &decoded[..index];
+            Some((path, self.skills.get(path)?, &decoded[index + 1..]))
+        })
+    }
+
     fn contents(&self, uri: &str) -> Option<protocol::ResourceContents> {
         let decoded = wire::unquote(uri.strip_prefix("skill://")?)?;
-        let (skill, file) = decoded.match_indices('/').find_map(|(index, _)| {
-            let skill = self.skills.get(&decoded[..index])?;
-            Some((skill, &decoded[index + 1..]))
-        })?;
+        let (_, skill, file) = self.locate(&decoded)?;
         if file == "_manifest" {
             return Some(text(
                 uri,
@@ -319,28 +336,22 @@ fn segments(uri: &str) -> Result<Vec<String>, ProtocolError> {
 /// The resources of one skill served at `path`: each file, then the
 /// manifest.
 fn resources(path: &str, skill: &Skill) -> Vec<protocol::Resource> {
-    let mut resources: Vec<protocol::Resource> = skill
+    skill
         .files()
         .keys()
-        .map(|file| {
-            let resource =
-                protocol::Resource::new(wire::file_uri(path, file), format!("{path}/{file}"))
-                    .with_mime_type(wire::mime_type(file));
-            match file.as_str() {
-                "SKILL.md" => resource.with_description(skill.description()),
-                _ => resource,
-            }
-        })
-        .collect();
-    resources.push(
-        protocol::Resource::new(
-            wire::file_uri(path, "_manifest"),
-            format!("{path}/_manifest"),
-        )
-        .with_description(format!("File listing for {}", skill.name()))
-        .with_mime_type(MANIFEST_MIME_TYPE),
-    );
-    resources
+        .map(String::as_str)
+        .chain(["_manifest"])
+        .map(|file| resource(path, skill, file))
+        .collect()
+}
+
+fn resource(path: &str, skill: &Skill, file: &str) -> protocol::Resource {
+    let name = format!("{path}/{file}");
+    let resource = file_child(&wire::file_uri(path, file), &name, file, skill);
+    match file {
+        "_manifest" => resource.with_description(format!("File listing for {}", skill.name())),
+        _ => resource,
+    }
 }
 
 /// A skill file is text when its MIME type is `text/*` and its bytes are

@@ -63,6 +63,9 @@ use crate::{
 #[derive(Clone)]
 pub struct Context {
     inner: Arc<Inner>,
+    /// A source can ask the server about a file while loading. It can
+    /// see local skills, without waiting on its own result.
+    pub(crate) source_catalog: Option<Arc<crate::skills::Catalog>>,
     pub(crate) dispatch: crate::visibility::Dispatch,
     // A mounted server dispatches by its own names. A continuation must
     // also belong to the public name used to reach the outermost mount.
@@ -110,6 +113,9 @@ struct Inner {
     /// has a layer of its own over its caller's.
     values: Arc<Values>,
     round: Mutex<Round>,
+    /// Values can cross a mount, but its catalog belongs to that server
+    /// alone. A fresh context for a child starts a fresh snapshot.
+    skills: crate::skills::RequestCatalog,
     /// The request's HTTP headers without credentials, filtered on the
     /// first call to [`Context::http_headers`].
     #[cfg(feature = "http-server")]
@@ -240,6 +246,7 @@ impl Context {
     fn build(source: Source, parts: Parts, request: Incoming<'_>) -> Self {
         let server_name = parts.server.name();
         Self {
+            source_catalog: None,
             expired: CancellationToken::new(),
             provider_template: None,
             dispatch: crate::visibility::Dispatch::default(),
@@ -264,6 +271,7 @@ impl Context {
                 depth: parts.depth,
                 values: parts.values,
                 round: Mutex::default(),
+                skills: crate::skills::RequestCatalog::new(),
                 #[cfg(feature = "http-server")]
                 http_headers: std::sync::OnceLock::new(),
                 #[cfg(feature = "http-server")]
@@ -413,6 +421,10 @@ impl Context {
             Source::Detached { snapshot, .. } => snapshot.meta.client_capabilities(),
         };
         capabilities.unwrap_or_default()
+    }
+
+    pub(crate) fn skill_catalog(&self) -> &crate::skills::RequestCatalog {
+        &self.inner.skills
     }
 
     /// The request's `_meta`.

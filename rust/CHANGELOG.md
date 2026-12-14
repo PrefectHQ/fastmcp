@@ -19,6 +19,11 @@ with axum, http, http-body-util, bytes, and tower-service for the
 `http-server` feature, http for the `http-client` feature, reqwest for
 the `client-auth` feature, and governor for the `rate-limit` feature.
 
+### Fixed
+
+- Mounted skill listings and access checks use the same catalog throughout
+  a request, even when a live source changes between pages.
+
 ### Added
 
 - [Response caching](docs/builtin-middleware.md#cache-responses) stores
