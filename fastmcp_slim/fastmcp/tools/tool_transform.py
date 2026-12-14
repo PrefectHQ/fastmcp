@@ -774,6 +774,7 @@ class TransformedTool(Tool):
             execution=tool.execution,
         )
         transformed_tool._result_transforms = tool._result_transforms
+        transformed_tool._local_tool_name_resolver = tool._local_tool_name_resolver
 
         return transformed_tool
 
