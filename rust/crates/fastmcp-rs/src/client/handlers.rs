@@ -46,6 +46,8 @@ pub(super) struct Sampling {
 /// or sends a notification.
 #[derive(Clone, Default)]
 pub(crate) struct Handlers {
+    #[cfg(feature = "proxy")]
+    pub(crate) relay: Arc<crate::proxy::Relay>,
     pub(super) elicitation: Option<Elicit>,
     pub(super) url_elicitation: Option<Elicit>,
     pub(super) sampling: Option<Sampling>,
@@ -145,7 +147,7 @@ impl std::fmt::Debug for Handlers {
             .field("resource_updated", &self.resource_updated.is_some())
             .field("extensions", &self.extensions.len())
             .field("telemetry", &self.telemetry)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -191,6 +193,8 @@ impl ClientHandler for Handlers {
         params: ProgressNotificationParam,
         _: NotificationContext<RoleClient>,
     ) -> impl Future<Output = ()> + Send + '_ {
+        #[cfg(feature = "proxy")]
+        self.relay.progress(&params);
         if let Some(progress) = &self.progress {
             progress(params);
         }
@@ -202,6 +206,8 @@ impl ClientHandler for Handlers {
         params: LoggingMessageNotificationParam,
         _: NotificationContext<RoleClient>,
     ) -> impl Future<Output = ()> + Send + '_ {
+        #[cfg(feature = "proxy")]
+        self.relay.log(&params);
         if let Some(log) = &self.log {
             log(params);
         }

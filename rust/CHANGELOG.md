@@ -31,6 +31,10 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   version or a range. Lists show the newest usable version and the versions
   each caller can access. Background tasks keep the original version.
 
+- [Proxy](docs/proxy.md) serves a backend over a connected client, a stdio
+  program or a URL. Enable `proxy` for `create_proxy` and `ProxyProvider`,
+  and `http-client` for URLs.
+
 - [Component version helpers](docs/versions.md) compare and select versions
   in Python FastMCP order. `VersionSpec` matches exact versions and ranges
   and combines constraints with `intersect`.

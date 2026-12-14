@@ -59,6 +59,9 @@ use crate::{
 pub struct Context {
     inner: Arc<Inner>,
     pub(crate) dispatch: crate::visibility::Dispatch,
+    // A mounted server dispatches by its own names. A continuation must
+    // also belong to the public name used to reach the outermost mount.
+    pub(crate) mounted_as: Option<Arc<str>>,
     /// The URI template selected for a provider read, in the provider's
     /// namespace. A mount can report it without running auth checks again.
     pub(crate) provider_template: Option<String>,
@@ -232,6 +235,7 @@ impl Context {
             expired: CancellationToken::new(),
             provider_template: None,
             dispatch: crate::visibility::Dispatch::default(),
+            mounted_as: None,
             task_leg: false,
             task_version: None,
             version_mount: None,
@@ -283,6 +287,7 @@ impl Context {
         let mut call = self.for_call_with(request, self.inner.depth, values);
         call.task_version.clone_from(&self.task_version);
         call.version_mount.clone_from(&self.version_mount);
+        call.mounted_as.clone_from(&self.mounted_as);
         call
     }
 
@@ -345,6 +350,11 @@ impl Context {
         };
         let mut ctx = Self::build(inner.source.clone(), parts, request);
         ctx.expired = self.expired.child_token();
+        ctx.mounted_as = Some(
+            self.mounted_as
+                .clone()
+                .unwrap_or_else(|| Arc::from(self.dispatch.name(self.component()))),
+        );
         ctx.task_leg = self.task_leg;
         ctx.task_version.clone_from(&self.task_version);
         Ok(ctx)
@@ -417,6 +427,11 @@ impl Context {
     /// same type replaces the first.
     pub fn insert<T: Send + Sync + 'static>(&self, value: T) {
         self.inner.values.insert(value);
+    }
+
+    #[cfg(all(feature = "proxy", feature = "http-client"))]
+    pub(crate) fn local<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        self.inner.values.local()
     }
 
     /// A clone of the value of type `T` stored with [`Context::insert`].

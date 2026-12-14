@@ -455,6 +455,12 @@ call, read, or get it does not serve. The server's own components come
 first, then providers in the order added. `on_duplicate(OnDuplicate::Error)`
 refuses a second component with a taken name. Read `docs/composition.md`.
 
+Enable `proxy` to serve another MCP server through `create_proxy(target)`.
+A target can be a connected `Client`, a `std::process::Command` or, with
+`http-client`, a URL. For a namespace, use `ProxyProvider::new(target)`
+with `add_provider`. Register it with `skill_source` too to include skills.
+Read `docs/proxy.md` for header forwarding and limits.
+
 ## Transforms
 
 `FastMCP::add_transform(t)` changes what the server serves without changing
