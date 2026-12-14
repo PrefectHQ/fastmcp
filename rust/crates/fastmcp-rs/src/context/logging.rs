@@ -134,6 +134,16 @@ impl Context {
         }
     }
 
+    #[cfg(feature = "proxy")]
+    pub(crate) async fn forward_log(&self, message: LoggingMessageNotificationParam) {
+        self.send_log(
+            LogLevel::from_protocol(message.level),
+            message.logger.as_deref(),
+            message.data,
+        )
+        .await;
+    }
+
     async fn send_log(&self, level: LogLevel, logger: Option<&str>, data: Value) {
         if !wanted(level, self.log_level().map(LogLevel::from_protocol)) {
             return;

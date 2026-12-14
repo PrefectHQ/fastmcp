@@ -237,6 +237,10 @@ fn prompt_of<P: Provider>(provider: &Arc<P>, prompt: Prompt) -> Served<PromptKin
 }
 
 impl<P: Provider> Provider for Transformed<P> {
+    fn registered(&self, server: &crate::ServerHandle, namespace: Option<&str>) {
+        self.provider.registered(server, namespace);
+    }
+
     async fn list_tools(&self, ctx: &Context) -> Result<Vec<Tool>, RequestError> {
         let mut listed = self.provider.list_tools(ctx).await?;
         let access = Access::of(ctx);

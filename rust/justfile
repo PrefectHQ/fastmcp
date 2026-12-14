@@ -134,6 +134,7 @@ conformance-authorization:
 # golden auth vectors, and the spans telemetry records. Needs uv and network
 # access for the pinned Python dependencies and a Redis server for the stores.
 interop:
+    cargo test -p fastmcp-rs-testserver --test proxy_python --locked -- --ignored
     cargo test -p fastmcp-rs-conformance --test tasks_python --locked -- --ignored
     cargo test --package fastmcp-rs --test interop_skills_python \
         --test interop_client_python --test interop_input_python \

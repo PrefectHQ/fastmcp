@@ -121,6 +121,13 @@ pub(crate) fn begin_round(ctx: &Context) -> Result<(), ProtocolError> {
     Ok(())
 }
 
+/// A proxy already has the encoded backend state. It stays opaque inside
+/// the envelope the front server seals for this round.
+#[cfg(feature = "proxy")]
+pub(crate) fn set_backend_state(ctx: &Context, state: Option<String>) {
+    round(ctx).state = state.map(Value::String);
+}
+
 /// Ends a round whose handler asked for input: the result that carries its
 /// requests and the sealed state, or the missing-capability error when the
 /// client cannot answer one of them.
@@ -311,7 +318,12 @@ fn binding(ctx: &Context) -> Vec<u8> {
         ctx.arguments_digest(),
         &principal(ctx),
     ];
-    parts.join("\n").into_bytes()
+    let mut binding = parts.join("\n");
+    if let Some(public) = &ctx.mounted_as {
+        binding.push('\n');
+        binding.push_str(public);
+    }
+    binding.into_bytes()
 }
 
 /// A digest of who the request is from: the token's client id, its issuer

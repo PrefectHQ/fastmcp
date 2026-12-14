@@ -43,6 +43,10 @@ struct BuiltinMiddleware;
 #[doc = include_str!("../../../docs/composition.md")]
 struct Composition;
 
+#[cfg(feature = "proxy")]
+#[doc = include_str!("../../../docs/proxy.md")]
+struct Proxy;
+
 #[doc = include_str!("../../../docs/versions.md")]
 struct Versions;
 

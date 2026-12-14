@@ -110,6 +110,10 @@ pub mod manifest;
 pub mod middleware;
 pub mod prompts;
 pub mod providers;
+#[cfg(feature = "proxy")]
+pub mod proxy;
+#[cfg(feature = "proxy")]
+pub use proxy::create_proxy;
 pub mod resources;
 mod server;
 pub mod sessions;

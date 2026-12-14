@@ -292,6 +292,35 @@ mod tests {
             .map(|(_, value)| value)
     }
 
+    #[cfg(feature = "proxy")]
+    #[tokio::test]
+    async fn proxy_url_uses_the_current_requests_headers_and_fixed_overrides() {
+        let backend = serve(echoing_headers()).await;
+        let target = crate::proxy::ProxyUrl::new(&backend.url).header("X-Team", "east");
+        let gateway = serve(crate::create_proxy(target)).await;
+        let alice = Client::builder()
+            .header("X-Team", "west")
+            .header("X-Tenant", "alice")
+            .connect(&*gateway.url)
+            .await
+            .unwrap();
+        let bob = Client::builder()
+            .header("X-Tenant", "bob")
+            .connect(&*gateway.url)
+            .await
+            .unwrap();
+        assert_eq!(header_seen(&alice, "x-team").await.as_deref(), Some("east"));
+        assert_eq!(header_seen(&bob, "x-tenant").await.as_deref(), Some("bob"));
+        assert_eq!(
+            header_seen(&alice, "x-tenant").await.as_deref(),
+            Some("alice")
+        );
+        alice.close().await.unwrap();
+        bob.close().await.unwrap();
+        gateway.stop().await;
+        backend.stop().await;
+    }
+
     #[tokio::test]
     async fn a_bearer_token_and_headers_go_with_every_request() {
         let served = serve(echoing_headers()).await;

@@ -134,7 +134,7 @@ impl Client {
 /// The entry's files by path within the skill, once the entry is checked
 /// against the URI it was asked for and the limits, before any file is
 /// read.
-fn checked_files<'a>(
+pub(crate) fn checked_files<'a>(
     uri: &str,
     entry: &'a protocol::Skill,
     limits: Limits,
@@ -179,7 +179,10 @@ fn checked_files<'a>(
 /// The bytes of a skill file, which a server sends as one text or blob.
 /// The contents are read through their JSON form, because rmcp may add
 /// kinds of contents and a match would need an arm no server reaches.
-fn file_bytes(uri: &str, contents: Vec<ResourceContents>) -> Result<Vec<u8>, SkillError> {
+pub(crate) fn file_bytes(
+    uri: &str,
+    contents: Vec<ResourceContents>,
+) -> Result<Vec<u8>, SkillError> {
     let [content] = <[ResourceContents; 1]>::try_from(contents).map_err(|contents| {
         SkillError::new(format!(
             "{uri} has {} contents; a skill file has 1",
@@ -197,7 +200,7 @@ fn file_bytes(uri: &str, contents: Vec<ResourceContents>) -> Result<Vec<u8>, Ski
 }
 
 /// The skill, when its frontmatter is the one the entry listed.
-fn matching(skill: Skill, entry: &protocol::Skill) -> Result<Skill, ClientError> {
+pub(crate) fn matching(skill: Skill, entry: &protocol::Skill) -> Result<Skill, ClientError> {
     let listed = serde_json::to_value(&entry.frontmatter)?;
     if Value::Object(skill.frontmatter().clone()) != listed {
         return Err(SkillError::new(format!(

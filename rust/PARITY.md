@@ -43,7 +43,7 @@ for what landed.
 | 20b | Consent and `Store::put_if_absent` | landed 0b083b3 | Consent page, identity assertion (SEP-990), atomic create-only store op |
 | 21 | Transforms | landed c9420a4 | `add_transform`, tool transforms, search, as-tools |
 | 22 | Visibility and versioning | landed 4f775ed and 63b4be6 | Local version registration, filters and server-wide visibility |
-| 23 | Proxy | not started | `create_proxy`, feature `proxy` |
+| 23 | Proxy | implemented | `create_proxy`, feature `proxy` |
 | 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-rs-tasks` |
 | 25 | Sessions | implemented, review findings fixed | `UserSession`, per-user visibility |
 | 26 | Named auth providers | not started (wave 4b) | `fastmcp-rs-auth-providers` |
@@ -212,36 +212,28 @@ tests cover these cases from the Go reviews.
   allow some mounted twins to answer. See the visibility guide.
 - The check and the call read the same registered copy.
 
-### 23. Proxy (not started)
+### 23. Proxy
 
 Needs 2, 14 (landed).  Python: `S/server/providers/proxy.py`,
 `docs/servers/providers/proxy.mdx`.  Go: `proxy.go`, `proxy_provider.go`,
 `proxy_command.go`, `proxy_forward.go`, `proxy_session.go`, `proxy_shared.go`,
 `proxy_state.go`, `proxy_changes.go`, `proxy_skills.go`, `docs/proxy.md`.
-Behind feature `proxy` (needs `client`; URL targets also `http-client`).
-`create_proxy(target)` from a URL, a command or a client.  One backend
-connection per front request for URL targets, so logs and headers
-correlate (rmcp delivers backend notifications without the request they
-belong to); for command targets logs forward correctly only when requests
-do not overlap (document it); progress matched by token; the backend's
-`requestState` passes through unchanged, skipping core's sealing; list
-caching.  Interop: a Python server behind the port's proxy and the reverse.
-Bug classes from the Go reviews:
-- A hung command program must not block every request and shutdown; backoff
-  must not block requests; shutdown must cancel a start a handler waits
-  on; the front's discovery must not wait for the program to start.
-- `requestState` passthrough skips the front's sealing, so a state sealed by
-  one namespace must not work in another.
-- Do not pass the whole environment to a command program (explicit env
-  option, entries validated).
-- Error masking on reads and prompts as on `tools/call`.
-- Bound backend response bytes (including a non-JSON error body) and
-  skills (total cap, no re-read of every file on each refresh).
-- List changes go only to clients that can see the changed component.
-- A task-augmented call to a proxied tool must be refused at creation, not
-  create a task that then fails (needs a provider hook in the tasks crate).
-- `x-mcp-header` tools cost a round trip per call (nit, accept).
-- Python 4.2.8 drops log messages from stdio backends; ours need not.
+Rust: [Proxy](docs/proxy.md), behind `proxy` (enables `client`, URL targets
+also need `http-client`). `create_proxy` and `ProxyProvider` accept a
+client, command or URL. Explicit lists refresh the backend. Lookups and
+verified skill files are cached for one caller at a time. URL connections
+are request-local. After initialization, pagination and skill downloads
+each have a 30-second deadline. Shared connections match progress by token
+and drop ambiguous logs during overlapping requests and refreshes.
+List changes reach wrapped providers and the gateway filters notifications
+for each listener. The provider task hook forbids background
+execution before a task is created.
+
+The backend gets its opaque `requestState` back unchanged. To send it to
+the front client, the proxy seals it inside the gateway's envelope, bound
+to the public name (including mount aliases), caller and arguments. This
+matches Python and the landed Go proxy. Both stdio directions run under
+`just interop` against Python FastMCP 4.2.8.
 
 ### 24. Background tasks on docket-rs
 

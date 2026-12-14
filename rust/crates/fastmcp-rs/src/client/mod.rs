@@ -16,10 +16,10 @@ mod mrtr;
 #[cfg(feature = "client-auth")]
 pub mod oauth;
 #[cfg(test)]
-mod probe;
+pub(crate) mod probe;
 mod result;
 mod roots;
-mod skills;
+pub(crate) mod skills;
 mod stdio;
 
 use rmcp::{
@@ -148,7 +148,7 @@ pub struct Connection {
     info: protocol::ServerPeerInfo,
     log_level: Option<protocol::LoggingLevel>,
     timeout: Option<Duration>,
-    handlers: Handlers,
+    pub(crate) handlers: Handlers,
     listeners: Listeners,
 }
 

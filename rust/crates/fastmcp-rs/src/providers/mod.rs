@@ -77,6 +77,11 @@ use crate::{
 /// as in Python, so one provider that is down does not hide or block every
 /// other component.
 pub trait Provider: Send + Sync + 'static {
+    /// Called when this provider is added. A provider that relays changes can
+    /// record the mount here. It must avoid retaining the server itself,
+    /// since that would keep the provider alive in a cycle.
+    fn registered(&self, _server: &ServerHandle, _namespace: Option<&str>) {}
+
     /// Every tool the provider serves.
     fn list_tools(
         &self,
@@ -443,6 +448,7 @@ impl ServerHandle {
     /// started, as in Python: add a provider that needs its
     /// [`start`](Provider::start) before the server serves.
     pub fn add_provider(&self, provider: impl Provider, namespace: Option<&str>) {
+        provider.registered(self, namespace);
         let name = std::any::type_name_of_val(&provider);
         self.add_entry(name, namespace::wrap(Arc::new(provider), namespace), None);
     }
