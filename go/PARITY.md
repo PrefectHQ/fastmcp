@@ -45,7 +45,7 @@ The `git log --oneline origin/main` of this repository is the ground truth.
 | 24 | Background tasks | landed 0d7e280 | `tasks` package |
 | 25 | Sessions | landed ebf682a | `UserSession`, per-caller visibility |
 | 26 | Named auth providers | landed ce5ce9c | `oauth/providers` |
-| 27 | Events | landed 3083b04 | `events` package |
+| 27 | Events | landed 3083b04 | `events` package and `store/redis.EventLog` |
 | 28 | Response caching middleware | landed | `middleware/caching*.go`, `changes_generation.go` |
 | 29 | OpenAPI | landed | `openapi` nested module, docs, Python fixtures and interop |
 | 30 | Client task results and push events | landed e13ba74 | `client/tasks.go`, `client/events.go` |
@@ -184,9 +184,6 @@ Wire parity:
   stdin EOF. Both stdio and HTTP cancel handlers at the timeout but wait
   for them to return, so a handler that ignores cancellation can block
   `Run` indefinitely (see `run.go`).
-- The Redis event log is not built (needs `store/redis`); do it with the Rust
-  counterpart (Rust branch `events-redis` has a design that interoperates with
-  Python's `RedisEventLog`).
 - `end_session` overlapping a `Set` can bring the session back, and an unreadable
   stored rules record blocks that caller until expiry (same as Python); the
   session-count cap is approximate across replicas.
