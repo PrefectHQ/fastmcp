@@ -218,8 +218,12 @@ def build_regex(template: str) -> re.Pattern[str] | None:
     `template_param_key` so matched groups are usable and OpenAPI names
     like `{$top}` or `1id` still match instead of disabling the template.
 
+    A variable may appear more than once (RFC 6570 allows it). Its later
+    occurrences become backreferences, so a URI matches only when every
+    occurrence holds the same text, and the value is captured once.
+
     Returns None if the template produces an invalid regex (e.g. two
-    parameter names that normalize to the same group).
+    different parameter names that normalize to the same group).
     """
     # Remove query parameter syntax for path matching
     template_without_query = re.sub(r"\{[?&][^}]+\}", "", template)
@@ -232,15 +236,19 @@ def build_regex(template: str) -> re.Pattern[str] | None:
     # The literal between this variable and the previous one, if any.
     preceding = ""
     after_variable = False
+    # Group key -> variable name of its first occurrence.
+    seen: dict[str, str] = {}
     for part in parts:
         if part.startswith("{") and part.endswith("}"):
             name = part[1:-1]
-            if in_query:
-                group = template_param_key(name.removesuffix("*"))
+            group = template_param_key(name.removesuffix("*"))
+            if seen.get(group) == name.removesuffix("*"):
+                # A repeated variable must equal its first occurrence.
+                pattern += f"(?P={group})"
+            elif in_query:
                 pattern += f"(?P<{group}>[^&]*)"
             elif name.endswith("*"):
-                name = name[:-1]
-                pattern += f"(?P<{template_param_key(name)}>.+)"
+                pattern += f"(?P<{group}>.+)"
             else:
                 # A value never holds the delimiter between it and the previous
                 # variable: a greedy match leaves it to the variable on the
@@ -250,7 +258,8 @@ def build_regex(template: str) -> re.Pattern[str] | None:
                 if delimiter.isalnum() or delimiter in "/%":
                     delimiter = ""
                 excluded = "/" + delimiter
-                pattern += f"(?P<{template_param_key(name)}>[^{re.escape(excluded)}]+)"
+                pattern += f"(?P<{group}>[^{re.escape(excluded)}]+)"
+            seen.setdefault(group, name.removesuffix("*"))
             preceding = ""
             after_variable = True
         else:
