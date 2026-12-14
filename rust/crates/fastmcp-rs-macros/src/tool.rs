@@ -14,7 +14,7 @@ use syn::spanned::Spanned;
 use crate::crate_path;
 use crate::params::{self, Param, ParamKind};
 
-const UNKNOWN_ARGUMENT: &str = "unknown #[tool] argument; expected name, description, title, \
+const UNKNOWN_ARGUMENT: &str = "unknown #[tool] argument; expected name, version, description, title, \
      tags, read_only, destructive, idempotent, open_world, ui, icons, output_schema, auth, \
      timeout, task, blocking, or crate";
 const NOT_A_PAGE: &str = "an app page must be a ui:// URI";
@@ -88,6 +88,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
 #[derive(Default)]
 struct Options {
     name: Option<syn::LitStr>,
+    version: Option<syn::LitStr>,
     description: Option<syn::LitStr>,
     title: Option<syn::LitStr>,
     tags: Option<Vec<syn::LitStr>>,
@@ -114,6 +115,8 @@ impl Options {
             set(&mut self.description, meta.value()?.parse()?, meta)
         } else if key.is_ident("title") {
             set(&mut self.title, meta.value()?.parse()?, meta)
+        } else if key.is_ident("version") {
+            set(&mut self.version, meta.value()?.parse()?, meta)
         } else if key.is_ident("tags") {
             set(&mut self.tags, tags(meta)?, meta)
         } else if key.is_ident("read_only") {
@@ -271,6 +274,10 @@ fn call(
 fn builder(options: &Options, description: Option<&str>, params: &[Param]) -> TokenStream {
     let description = description.map(|text| quote!(.description(#text)));
     let state = params::state_requirements(params);
+    let version = options
+        .version
+        .as_ref()
+        .map(|version| quote!(.version(#version)));
     let title = options.title.as_ref().map(|title| quote!(.title(#title)));
     let read_only = options.read_only.map(|()| quote!(.read_only(true)));
     let destructive = options.destructive.map(|()| quote!(.destructive(true)));
@@ -291,7 +298,7 @@ fn builder(options: &Options, description: Option<&str>, params: &[Param]) -> To
         .map(|limit| quote!(.timeout(#limit)));
     let task = options.task.as_ref().map(|task| quote!(.task(#task)));
     quote! {
-        #description #state #title #read_only #destructive #idempotent #open_world #tags #ui
+        #description #state #version #title #read_only #destructive #idempotent #open_world #tags #ui
         #icons #output_schema #auth #timeout #task
     }
 }
@@ -378,7 +385,7 @@ mod tests {
     fn an_async_function_with_injected_parameters_expands_to_a_tool_def() {
         assert_eq!(
             expanded(
-                quote!(title = "Forecast", read_only, tags = ["weather"]),
+                quote!(version = "1", title = "Forecast", read_only, tags = ["weather"]),
                 quote! {
                     pub async fn forecast(
                         ctx: Context,
@@ -428,7 +435,7 @@ mod tests {
                             )
                         })
                         .requires_state::<Db>()
-                        .title("Forecast")
+                        .version("1").title("Forecast")
                         .read_only(true)
                         .tags(["weather"])
                     }

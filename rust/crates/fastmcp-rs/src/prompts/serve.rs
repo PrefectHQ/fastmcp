@@ -56,8 +56,8 @@ impl Operation for ListPrompts {
 /// without its transforms: its own, then its providers'.
 pub(crate) async fn listed(ctx: &Context) -> Vec<protocol::Prompt> {
     // Checks run user code, so they run on a copy, outside the lock.
-    let registry = ctx.server().read().prompts.clone();
     let access = Access::of(ctx);
+    let registry = ctx.server().selected_prompts(Some(&access));
     let visible = registry.iter().filter(|p| p.visible_to(&access));
     let prompts = visible.map(|prompt| prompt.definition.clone()).collect();
     crate::providers::list_prompts(ctx, prompts).await
@@ -92,7 +92,9 @@ pub(crate) async fn render_below(
     params: GetPromptRequestParams,
     ctx: Context,
 ) -> Result<GetPromptResponse, RequestError> {
-    let prompt = ctx.server().read().prompts.get(&params.name);
+    let prompt = ctx
+        .server()
+        .selected_prompt(&params.name, Some(&Access::of(&ctx)));
     let prompt = prompt.filter(|prompt| prompt.visible_to(&Access::of(&ctx)));
     let Some(prompt) = prompt else {
         let unknown = super::registry::unknown(&params.name);
@@ -145,7 +147,7 @@ pub(crate) fn found(
     caller: Option<&Access>,
     name: &str,
 ) -> Option<protocol::Prompt> {
-    let prompt = server.read().prompts.get(name);
+    let prompt = server.selected_prompt(name, caller);
     let prompt = prompt.filter(|prompt| caller.is_none_or(|access| prompt.visible_to(access)));
     prompt.map(|prompt| prompt.definition)
 }

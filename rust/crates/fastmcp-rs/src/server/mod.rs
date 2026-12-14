@@ -135,6 +135,7 @@ impl FastMCP {
                 instructions: None,
                 version: None,
                 display: display::Display::default(),
+                version_filters: Vec::new(),
                 tools: crate::tools::Registry::default(),
                 resources: crate::resources::Registry::default(),
                 prompts: crate::prompts::Registry::default(),

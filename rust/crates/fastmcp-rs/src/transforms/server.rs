@@ -71,7 +71,7 @@ pub(crate) async fn list_tools(ctx: &Context) -> Result<Vec<protocol::Tool>, Req
     let server = ctx.server().clone();
     let access = Access::of(ctx);
     let (below, mut inherited) = checks::collect(ToolKind::PREFIX, tools::serve::listed(ctx)).await;
-    let own = server.read().tools.clone();
+    let own = server.selected_tools(Some(&access));
     let visible = below
         .into_iter()
         .filter(|tool| tools::serve::layers_allow(&server, &access, tool));
@@ -103,7 +103,7 @@ pub(crate) async fn tool(
         let server = below.clone();
         let caller = caller.clone();
         async move {
-            let own = server.read().tools.get(&name).cloned();
+            let own = server.selected_tool(&name, caller.as_ref());
             let usable = |tool: &tools::Tool| caller.as_ref().is_none_or(|a| tool.visible_to(a));
             let allowed = |tool: &protocol::Tool| {
                 caller
@@ -177,7 +177,7 @@ pub(crate) async fn list_prompts(ctx: &Context) -> Result<Vec<protocol::Prompt>,
     let access = Access::of(ctx);
     let (below, mut inherited) =
         checks::collect(PromptKind::PREFIX, prompts::serve::listed(ctx)).await;
-    let own = server.read().prompts.clone();
+    let own = server.selected_prompts(Some(&access));
     let items = below.into_iter().map(|prompt| {
         let auth = own.get(&prompt.name).map(|own| own.auth.clone());
         let auth = inherited.remove(&prompt.name).or(auth);
@@ -203,7 +203,7 @@ pub(crate) async fn prompt(
                 prompts::serve::served_below(&ctx, &caller, &name),
             )
             .await;
-            let own = ctx.server().read().prompts.get(&name);
+            let own = ctx.server().selected_prompt(&name, Some(&caller));
             let own = own.filter(|own| own.visible_to(&caller));
             let auth = inherited
                 .remove(&name)
@@ -241,7 +241,7 @@ pub(crate) async fn list_resources(ctx: &Context) -> Result<Vec<protocol::Resour
     let items = below.into_iter().map(|resource| {
         let auth = inherited
             .remove(&resource.uri)
-            .unwrap_or_else(|| resources::serve::own_auth(&server, &resource.uri, false));
+            .unwrap_or_else(|| resources::serve::own_auth(&server, &access, &resource.uri, false));
         resource_below(resource, auth)
     });
     let items = chain::listed(server.transforms().list(), items.collect(), ctx).await?;
@@ -260,9 +260,9 @@ pub(crate) async fn list_resource_templates(
     )
     .await;
     let items = below.into_iter().map(|template| {
-        let auth = inherited
-            .remove(&template.uri_template)
-            .unwrap_or_else(|| resources::serve::own_auth(&server, &template.uri_template, true));
+        let auth = inherited.remove(&template.uri_template).unwrap_or_else(|| {
+            resources::serve::own_auth(&server, &access, &template.uri_template, true)
+        });
         template_below(template, auth)
     });
     let items = chain::listed(server.transforms().list(), items.collect(), ctx).await?;
@@ -288,7 +288,7 @@ pub(crate) async fn resource(
             .await;
             let auth = inherited
                 .remove(&uri)
-                .unwrap_or_else(|| resources::serve::own_auth(ctx.server(), &uri, false));
+                .unwrap_or_else(|| resources::serve::own_auth(ctx.server(), &caller, &uri, false));
             Ok(found
                 .and_then(Listed::resource)
                 .map(|r| resource_below(r, auth)))
@@ -315,7 +315,10 @@ pub(crate) async fn template(
         let caller = caller.clone();
         async move {
             if completing {
-                let candidates = ctx.server().read().resources.completion_candidates(&uri);
+                let candidates = ctx
+                    .server()
+                    .selected_resources(Some(&uri), Some(&caller))
+                    .completion_candidates(&uri);
                 if let Some(own) = candidates
                     .into_iter()
                     .find(|resource| resource.visible_to(&caller))
@@ -332,7 +335,7 @@ pub(crate) async fn template(
             let found = found.and_then(Listed::template);
             Ok(found.map(|template| {
                 let auth = inherited.remove(&template.uri_template).unwrap_or_else(|| {
-                    resources::serve::own_auth(ctx.server(), &template.uri_template, true)
+                    resources::serve::own_auth(ctx.server(), &caller, &template.uri_template, true)
                 });
                 template_below(template, auth)
             }))

@@ -48,6 +48,16 @@ pub enum Error {
         /// The error its start returned.
         source: crate::extension::StartError,
     },
+    /// An invalid version or an attempt to mix versioned and unversioned entries.
+    #[error("{kind} {key}: {reason}")]
+    InvalidVersion {
+        /// The kind of component.
+        kind: &'static str,
+        /// The name or URI.
+        key: String,
+        /// Why registration failed.
+        reason: &'static str,
+    },
     /// A component has the name or URI of one already registered, and the
     /// server's [`OnDuplicate`](crate::providers::OnDuplicate) is `Error`.
     #[error("a {kind} named {key} is already registered")]

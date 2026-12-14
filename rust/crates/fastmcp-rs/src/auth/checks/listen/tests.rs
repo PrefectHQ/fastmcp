@@ -226,3 +226,22 @@ async fn an_update_to_a_skill_file_is_heard_when_auth_middleware_allows_it(
     assert_eq!(rx.recv().await.as_deref(), Some(heard));
     client.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn adding_or_removing_a_hidden_version_does_not_announce_a_visible_one() {
+    use crate::versions::{VersionFilter, VersionSpec};
+    let mcp = FastMCP::new("s")
+        .tool(tool("echo").version("1"))
+        .version_filter(VersionFilter::new(VersionSpec::default().lt("3")));
+    let (client, mut rx) = listening(&mcp).await;
+    let h = mcp.handle();
+
+    h.add_tool(tool("echo").version("2").auth(admin())).unwrap();
+    h.add_tool(tool("echo").version("3")).unwrap();
+    assert!(h.remove_tool_version("echo", "2"));
+    assert!(h.remove_tool_version("echo", "3"));
+    h.notify_prompts_changed();
+
+    assert_eq!(rx.recv().await.as_deref(), Some("prompts"));
+    client.close().await.unwrap();
+}

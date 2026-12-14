@@ -1,8 +1,77 @@
 # Component versions
 
 Use `fastmcp::versions` to compare component versions and combine a caller's
-requested version with a provider's supported range. These helpers operate
-on version strings. They do not change what a server registers or lists.
+requested version with a provider's supported range. A tool, prompt, resource
+or resource template can have several versions. Each has its own handler,
+schema and access checks.
+
+## Register versions
+
+Give each version the same tool or prompt name, or the same resource URI.
+Use `version = "..."` with any of the three macros, or `.version("...")` on a
+`Tool`, `Prompt` or `Resource`.
+
+```rust
+use fastmcp::{FastMCP, client::Client, tool, tools};
+use serde_json::json;
+
+#[tool(name = "greet", version = "1.9")]
+fn old() -> &'static str { "hi" }
+
+#[tool(name = "greet", version = "1.10")]
+fn current() -> &'static str { "hello" }
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let server = FastMCP::new("Greetings").tools(tools![old, current]);
+    let client = Client::connect(&server).await?;
+    let listed = client.list_tools().await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(json!(listed[0].meta)["fastmcp"]["versions"], json!(["1.10", "1.9"]));
+    assert!(server.handle().remove_tool_version("greet", "1.10"));
+    let result = client.call_tool_raw("greet", json!({})).await?;
+    assert_eq!(result.content[0].as_text().unwrap().text, "hi");
+    client.close().await?;
+    Ok(())
+}
+```
+
+Use a nonempty version without `@`. A name or URI can hold either one
+unversioned component or versioned components. Registering the same version
+spelling twice follows `OnDuplicate`. `remove_tool_version`,
+`remove_prompt_version` and `remove_resource_version` take an exact spelling.
+`remove_tool`, `remove_prompt` and `remove_resource` remove every version.
+
+## Request a version
+
+Lists include one entry per name or URI. Its `_meta.fastmcp.version` is the
+newest version the caller can use. Its `_meta.fastmcp.versions` contains every
+version that caller can use, newest first.
+
+A call, get or read selects the same version by default. Send
+`"_meta": {"fastmcp": {"version": "1.9"}}` in the request parameters to
+choose a version. As in Go, a client can also send a range object such as
+`{"gte": "1", "lt": "2"}` in place of the version string. Python FastMCP
+4.2.8 reads string pins on the wire. If the newest match for an explicit
+request is denied, the server answers as it would for an unknown component.
+
+A task keeps the exact spelling selected at submission. The worker checks
+that version on every round, and polling checks the current caller's access
+to that version before returning the result.
+
+## Limit registered versions
+
+A server filter restricts its own registrations. Multiple filters all apply.
+Use `ServerHandle::add_version_filter` to update a running server. The filter
+keeps unversioned components by default.
+
+```rust
+use fastmcp::{FastMCP, versions::{VersionFilter, VersionSpec}};
+
+let range = VersionSpec::default().gte("1").lt("2");
+let server = FastMCP::new("Greetings")
+    .version_filter(VersionFilter::new(range).exclude_unversioned());
+```
 
 ## Match a version
 

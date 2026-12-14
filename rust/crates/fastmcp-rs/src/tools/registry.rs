@@ -1,6 +1,7 @@
 //! The tools a server serves.
 
 use super::Tool;
+use crate::versions::Entry;
 use crate::{ProtocolError, providers::Duplicates, server::state::StateRequirement};
 
 /// The tools a server serves, in registration order.
@@ -12,39 +13,86 @@ pub(crate) struct Registry {
     pub(crate) duplicates: Duplicates,
 }
 
+impl Entry for Tool {
+    fn address(&self) -> &str {
+        self.name()
+    }
+    fn version_id(&self) -> Option<&str> {
+        self.definition
+            .meta
+            .as_ref()?
+            .0
+            .get("fastmcp")?
+            .get("version")?
+            .as_str()
+    }
+    fn guarded_entry(&self) -> crate::auth::Guarded {
+        self.guarded()
+    }
+    fn set_versions(&mut self, versions: Vec<String>) {
+        let patch = crate::versions::metadata("versions", serde_json::json!(versions));
+        let current = self.definition.meta.take().unwrap_or_default();
+        self.definition.meta = Some(crate::protocol::MetaObject(crate::tools::merge(
+            current.0, patch,
+        )));
+    }
+}
+
+impl crate::ServerHandle {
+    pub(crate) fn selected_tool(
+        &self,
+        name: &str,
+        caller: Option<&crate::auth::Access>,
+    ) -> Option<Tool> {
+        let matching = self
+            .read()
+            .tools
+            .iter()
+            .filter(|e| e.address() == name)
+            .cloned()
+            .collect();
+        crate::versions::selected(matching, self, caller).pop()
+    }
+
+    pub(crate) fn selected_tools(&self, caller: Option<&crate::auth::Access>) -> Registry {
+        let mut registry = self.read().tools.clone();
+        registry.tools = crate::versions::selected(registry.tools, self, caller);
+        registry
+    }
+}
+
 impl Registry {
     /// Adds `tool`, or does what the server's
     /// [`OnDuplicate`](crate::providers::OnDuplicate) says with one whose
     /// name is taken.
     pub(crate) fn add(&mut self, tool: Tool) {
-        let Some(index) = self.tools.iter().position(|t| t.name() == tool.name()) else {
-            self.tools.push(tool);
-            return;
-        };
-        if self.duplicates.replaces("tool", tool.name()) {
-            self.tools[index] = tool;
-        }
+        self.duplicates.insert("tool", &mut self.tools, tool);
     }
 
     /// Adds `tool` as [`add`](Self::add) does, unless its name is taken
     /// and the server refuses duplicates.
     pub(crate) fn try_add(&mut self, tool: Tool) -> Result<(), crate::Error> {
-        let taken = self.get(tool.name()).is_some();
-        self.duplicates.check("tool", tool.name(), taken)?;
+        self.duplicates.check("tool", &self.tools, &tool)?;
         self.add(tool);
         Ok(())
     }
 
-    /// Removes the tool named `name`, and says whether there was one.
-    pub(crate) fn remove(&mut self, name: &str) -> bool {
-        let before = self.tools.len();
-        self.tools.retain(|tool| tool.name() != name);
-        self.tools.len() != before
+    pub(crate) fn remove(
+        &mut self,
+        name: &str,
+        version: Option<&str>,
+    ) -> Option<crate::auth::Touched> {
+        crate::versions::remove(&mut self.tools, name, version)
     }
 
     /// The tool named `name` as clients list it, with its checks.
-    pub(crate) fn guarded(&self, name: &str) -> Option<crate::auth::Guarded> {
-        self.get(name).map(Tool::guarded)
+    pub(crate) fn guarded(&self, replacement: &Tool) -> Option<crate::auth::Guarded> {
+        self.tools
+            .iter()
+            .find(|e| {
+                e.address() == replacement.address() && e.version_id() == replacement.version_id()
+            })
+            .map(Tool::guarded)
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&Tool> {

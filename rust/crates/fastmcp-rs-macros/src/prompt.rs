@@ -13,7 +13,7 @@ use crate::crate_path;
 use crate::params::{self, Param, ParamKind};
 use crate::per_argument::{self, Entry};
 
-const UNKNOWN_ARGUMENT: &str = "unknown #[prompt] argument; expected name, description, title, tags, icons, auth, \
+const UNKNOWN_ARGUMENT: &str = "unknown #[prompt] argument; expected name, version, description, title, tags, icons, auth, \
      complete, argument_titles, or crate";
 const UNKNOWN_COMPLETED: &str = "complete names an argument that the prompt does not have";
 const UNKNOWN_TITLED: &str = "argument_titles names an argument that the prompt does not have";
@@ -74,6 +74,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
 #[derive(Default)]
 struct Options {
     name: Option<syn::LitStr>,
+    version: Option<syn::LitStr>,
     description: Option<syn::LitStr>,
     title: Option<syn::LitStr>,
     tags: Option<Vec<syn::LitStr>>,
@@ -93,6 +94,8 @@ impl Options {
             set(&mut self.description, meta.value()?.parse()?, meta)
         } else if key.is_ident("title") {
             set(&mut self.title, meta.value()?.parse()?, meta)
+        } else if key.is_ident("version") {
+            set(&mut self.version, meta.value()?.parse()?, meta)
         } else if key.is_ident("tags") {
             set(&mut self.tags, tags(meta)?, meta)
         } else if key.is_ident("icons") {
@@ -188,6 +191,10 @@ fn builder(options: &Options, description: Option<&str>, params: &[Param]) -> To
         .filter(|param| param.kind == ParamKind::Argument)
         .map(argument);
     let state = params::state_requirements(params);
+    let version = options
+        .version
+        .as_ref()
+        .map(|version| quote!(.version(#version)));
     let title = options.title.as_ref().map(|title| quote!(.title(#title)));
     let tags = options
         .tags
@@ -197,7 +204,7 @@ fn builder(options: &Options, description: Option<&str>, params: &[Param]) -> To
     let auth = options.auth.as_ref().map(|auth| quote!(.auth(#auth)));
     let complete = per_argument::calls("complete", &options.complete);
     let titles = per_argument::calls("argument_title", &options.argument_titles);
-    quote!(#description #(#arguments)* #state #title #tags #icons #auth #complete #titles)
+    quote!(#description #(#arguments)* #state #version #title #tags #icons #auth #complete #titles)
 }
 
 /// The `.argument::<T>(name, description)` call that declares a parameter.
@@ -341,7 +348,7 @@ mod tests {
     fn an_async_function_with_injected_parameters_binds_them_first() {
         assert_eq!(
             expanded(
-                quote!(title = "Review", tags = ["code", "review"]),
+                quote!(version = "1", title = "Review", tags = ["code", "review"]),
                 quote! {
                     pub async fn review(ctx: &Context, State(_db): State<Db>, r#type: String) -> String {
                         todo!()
@@ -373,7 +380,7 @@ mod tests {
                         })
                         .argument::<String>("type", ::core::option::Option::None)
                         .requires_state::<Db>()
-                        .title("Review")
+                        .version("1").title("Review")
                         .tags(["code", "review"])
                     }
                 }

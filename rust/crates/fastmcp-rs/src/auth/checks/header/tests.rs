@@ -31,7 +31,12 @@ fn provider() -> TableProvider {
 /// A call of `tool` by the holder of `token`, whose `Mcp-Param-Region`
 /// header says `us` while its body says `eu`.
 fn mismatched_call(tool: &str, token: &str) -> Request<Body> {
+    versioned_call(tool, token, &Value::Null)
+}
+
+fn versioned_call(tool: &str, token: &str, version: &Value) -> Request<Body> {
     let meta = json!({
+        "fastmcp":{"version":version},
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
         "io.modelcontextprotocol/clientCapabilities": {},
@@ -118,4 +123,34 @@ fn outside_any_request_the_lookup_is_for_a_caller_with_no_token() {
     let found = crate::auth::caller_tool(&mcp.handle(), "regional");
 
     assert_eq!(found, None);
+}
+
+#[rstest]
+#[case::old_bound("1", "reader", StatusCode::BAD_REQUEST)]
+#[case::new_unbound("2", "reader", StatusCode::OK)]
+#[case::unauthorized("3", "reader", StatusCode::OK)]
+#[case::admin("3", "admin", StatusCode::BAD_REQUEST)]
+#[case::unknown("4", "reader", StatusCode::OK)]
+#[tokio::test]
+async fn header_checks_use_the_selected_version(
+    #[case] version: &str,
+    #[case] token: &str,
+    #[case] expected: StatusCode,
+) {
+    let bound = Tool::new("regional", |_: Context, _: Regional| async { 0 });
+    let plain = Tool::new(
+        "regional",
+        |_: Context, _: crate::protocol::JsonObject| async { 2 },
+    );
+    let server = FastMCP::new("s")
+        .auth(provider())
+        .tool(bound.clone().version("1"))
+        .tool(plain.version("2"))
+        .tool(bound.version("3").auth(require_scopes(["admin"])));
+    let (status, _) = send(
+        server.http_service().unwrap(),
+        versioned_call("regional", token, &json!(version)),
+    )
+    .await;
+    assert_eq!(status, expected);
 }

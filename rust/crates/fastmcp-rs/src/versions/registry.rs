@@ -1,0 +1,155 @@
+//! Resolve a snapshot after releasing the registry lock. The caller's
+//! checks can themselves read or change the live registry.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use super::{VersionFilter, VersionSpec, version_sort_key};
+use crate::{
+    ServerHandle,
+    auth::{Access, Component, Guarded, Touched},
+    protocol::{JsonObject, RequestMetaObject},
+};
+
+pub(crate) fn metadata(key: &str, value: Value) -> JsonObject {
+    let fields = JsonObject::from_iter([(key.to_owned(), value)]);
+    JsonObject::from_iter([("fastmcp".to_owned(), Value::Object(fields))])
+}
+
+impl<'a> Component<'a> {
+    /// The component's version in `_meta.fastmcp.version`.
+    pub fn version(&self) -> Option<&'a str> {
+        self.meta()?.0.get("fastmcp")?.get("version")?.as_str()
+    }
+}
+
+impl VersionSpec {
+    pub(crate) fn requested(meta: &RequestMetaObject) -> Option<Self> {
+        let value = meta.get("fastmcp")?.get("version")?;
+        if let Some(version) = value.as_str() {
+            return Some(Self::exact(version));
+        }
+        let spec: Self = serde_json::from_value(value.clone()).ok()?;
+        (spec != Self::default()).then_some(spec)
+    }
+}
+
+pub(crate) trait Entry {
+    fn address(&self) -> &str;
+    fn version_id(&self) -> Option<&str>;
+    fn guarded_entry(&self) -> Guarded;
+    fn set_versions(&mut self, versions: Vec<String>);
+}
+
+/// Notify only listeners that could see a removed version.
+pub(crate) fn remove<T: Entry>(
+    entries: &mut Vec<T>,
+    address: &str,
+    version: Option<&str>,
+) -> Option<Touched> {
+    let before = entries.len();
+    let removed = entries.extract_if(.., |entry| {
+        entry.address() == address && version.is_none_or(|v| entry.version_id() == Some(v))
+    });
+    let touched = Touched::new(removed.map(|entry| Some(entry.guarded_entry())));
+    (entries.len() != before).then_some(touched)
+}
+
+struct Choice {
+    selected: usize,
+    versions: Vec<String>,
+}
+
+fn choose(
+    candidates: &[(usize, &dyn Entry)],
+    caller: Option<&Access>,
+    filters: &[VersionFilter],
+    layers: &[crate::auth::AuthChecks],
+) -> Option<Choice> {
+    let pinned = caller.and_then(|a| a.task_version.as_ref());
+    let wanted = caller
+        .filter(|a| a.task_version.is_none())
+        .and_then(|a| a.requested.as_ref());
+    let mut available = Vec::new();
+    for &(index, entry) in candidates {
+        let version = entry.version_id();
+        if pinned.is_some_and(|pin| pin.0.as_deref() != version) {
+            continue;
+        }
+        if !filters.iter().all(|f| f.allows(version)) {
+            continue;
+        }
+        let Some(version) = version else {
+            return Some(Choice {
+                selected: index,
+                versions: Vec::new(),
+            });
+        };
+        if wanted.is_some_and(|spec| !spec.matches(Some(version))) {
+            continue;
+        }
+        available.push((index, entry, version));
+    }
+    available.sort_by(|a, b| version_sort_key(Some(b.2)).cmp(&version_sort_key(Some(a.2))));
+    // An explicit pin must not silently fall back to a different handler
+    // when the newest matching version fails the caller's checks.
+    if wanted.is_some() {
+        available.truncate(1);
+    }
+    available.retain(|(_, entry, _)| {
+        caller.is_none_or(|a| entry.guarded_entry().allowed_version(a, layers))
+    });
+    let selected = available.first()?.0;
+    let versions = available
+        .into_iter()
+        .map(|(_, _, v)| v.to_owned())
+        .collect();
+    Some(Choice { selected, versions })
+}
+
+/// Keep each name in first registration order and use the same snapshot
+/// for the selected definition, checks, and handler.
+pub(crate) fn selected<T: Entry>(
+    entries: Vec<T>,
+    server: &ServerHandle,
+    caller: Option<&Access>,
+) -> Vec<T> {
+    let (filters, layers) = {
+        let components = server.read();
+        (
+            components.version_filters.clone(),
+            components.middleware.auth_checks(),
+        )
+    };
+    if filters.is_empty()
+        && caller.is_none_or(|a| a.task_version.is_none())
+        && entries.iter().all(|e| e.version_id().is_none())
+    {
+        return entries;
+    }
+    let mut groups: Vec<Vec<(usize, &dyn Entry)>> = Vec::new();
+    let mut slots = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let slot = slots.entry(entry.address()).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[*slot].push((index, entry));
+    }
+    let choices: Vec<_> = groups
+        .iter()
+        .filter_map(|group| choose(group, caller, &filters, &layers))
+        .collect();
+    let mut entries: Vec<_> = entries.into_iter().map(Some).collect();
+    choices
+        .into_iter()
+        .filter_map(|choice| {
+            let mut entry = entries[choice.selected].take()?;
+            if !choice.versions.is_empty() {
+                entry.set_versions(choice.versions);
+            }
+            Some(entry)
+        })
+        .collect()
+}

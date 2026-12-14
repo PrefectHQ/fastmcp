@@ -33,6 +33,7 @@ pub(crate) struct Components {
     pub(crate) instructions: Option<String>,
     pub(crate) version: Option<String>,
     pub(crate) display: super::display::Display,
+    pub(crate) version_filters: Vec<crate::versions::VersionFilter>,
     pub(crate) tools: crate::tools::Registry,
     pub(crate) resources: crate::resources::Registry,
     pub(crate) prompts: crate::prompts::Registry,
@@ -198,6 +199,8 @@ impl ServerHandle {
     ///
     /// # Errors
     ///
+    /// Returns [`Error::InvalidVersion`] for an empty version or one containing
+    /// `@`, or when mixing versioned and unversioned registrations.
     /// Returns [`Error::InvalidTool`] when the tool's `x-mcp-header`
     /// annotations are not valid, its output schema does not describe an
     /// object, or its app page is not a `ui://` URI;
@@ -209,7 +212,7 @@ impl ServerHandle {
         self.read().check_state(tool.required_state())?;
         self.add_unless_duplicate(Changed::TOOLS, |components| {
             let added = tool.guarded();
-            let touched = Touched::new([components.tools.guarded(added.key()), Some(added)]);
+            let touched = Touched::new([components.tools.guarded(&tool), Some(added)]);
             components.tools.try_add(tool)?;
             Ok(touched)
         })
@@ -222,6 +225,8 @@ impl ServerHandle {
     ///
     /// # Errors
     ///
+    /// Returns [`Error::InvalidVersion`] for an empty version or one containing
+    /// `@`, or when mixing versioned and unversioned registrations.
     /// Returns [`Error::MissingState`] when the resource needs a `State<T>`
     /// the server does not have, and [`Error::DuplicateComponent`] when the
     /// URI is taken and the server refuses duplicates.  The server is
@@ -230,7 +235,7 @@ impl ServerHandle {
         self.read().check_state(resource.required_state())?;
         self.add_unless_duplicate(Changed::RESOURCES, |components| {
             let added = resource.guarded();
-            let replaced = components.resources.guarded(added.key());
+            let replaced = components.resources.guarded(&resource);
             let touched = Touched::new([replaced, Some(added)]);
             components.resources.try_add(resource)?;
             Ok(touched)
@@ -243,6 +248,8 @@ impl ServerHandle {
     ///
     /// # Errors
     ///
+    /// Returns [`Error::InvalidVersion`] for an empty version or one containing
+    /// `@`, or when mixing versioned and unversioned registrations.
     /// Returns [`Error::MissingState`] when the prompt needs a `State<T>`
     /// the server does not have, and [`Error::DuplicateComponent`] when the
     /// name is taken and the server refuses duplicates.  The server is
@@ -251,7 +258,7 @@ impl ServerHandle {
         self.read().check_state(prompt.required_state())?;
         self.add_unless_duplicate(Changed::PROMPTS, |components| {
             let added = prompt.guarded();
-            let replaced = components.prompts.guarded(added.key());
+            let replaced = components.prompts.guarded(&prompt);
             let touched = Touched::new([replaced, Some(added)]);
             components.prompts.try_add(prompt)?;
             Ok(touched)

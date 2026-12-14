@@ -21,6 +21,11 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
 
 ### Added
 
+- [Versioned components](docs/versions.md) let a server register multiple
+  versions of a tool, prompt, resource or template. Clients can request one
+  version or a range. Lists show the newest usable version and the versions
+  each caller can access. Background tasks keep the original version.
+
 - [Component version helpers](docs/versions.md) compare and select versions
   in Python FastMCP order. `VersionSpec` matches exact versions and ranges
   and combines constraints with `intersect`.

@@ -132,6 +132,7 @@ async fn outcome(live: &Live, record: &Record, sink: Sink) -> Vec<(&'static str,
         let cancel = live.stop.child_token();
         let ctx = Context::detached(&live.server, record.snapshot.clone(), sink, cancel)
             .map_err(|error| ProtocolError::internal(error.to_string()))?;
+        let ctx = ctx.for_task_version(record.tool_version.clone());
         ctx.insert(Claimed(live.server.clone()));
         // Only the final answer moves a parked task to this running leg.
         // Polls refresh the record's TTL without changing that timestamp.

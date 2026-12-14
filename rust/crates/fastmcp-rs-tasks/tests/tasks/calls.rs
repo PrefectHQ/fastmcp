@@ -357,3 +357,43 @@ async fn a_required_task_cannot_run_inline_with_an_invalid_transformed_argument(
         ])
     );
 }
+
+#[tokio::test]
+async fn polling_rechecks_the_original_version_after_a_newer_one_arrives() {
+    let mcp = server([greet("greet", true).version("1")])
+        .add_transform(fastmcp::providers::Namespace::new("ns"));
+    let client = connect(&mcp).await;
+    let id = start(&client, "ns_greet", json!({"name":"Ada"})).await;
+    let completed = settle(&client, &id).await;
+    assert_eq!(completed["status"], "completed");
+
+    mcp.handle()
+        .add_tool(greet("greet", true).version("2"))
+        .unwrap();
+    mcp.handle().remove_tool_version("greet", "1");
+
+    assert_eq!(
+        harness::get(&client, &id).await.unwrap_err().1,
+        "Component not found for task: tool:ns_greet"
+    );
+}
+
+#[tokio::test]
+async fn a_pin_selects_the_required_task_even_when_the_default_is_direct() {
+    let mcp = server([
+        greet("greet", TaskConfig::required()).version("1"),
+        greet("greet", false).version("2"),
+    ])
+    .add_transform(fastmcp::providers::Namespace::new("ns"));
+    let client = connect(&mcp).await;
+    let mut params = fastmcp::protocol::CallToolRequestParams::new("ns_greet")
+        .with_arguments(serde_json::from_value(json!({"name":"Ada"})).unwrap());
+    params.meta = Some(serde_json::from_value(json!({"fastmcp":{"version":"1"}})).unwrap());
+    let result = client.peer().call_tool_once(params).await.unwrap();
+    let CallToolResponse::Task(task) = result else {
+        panic!("expected a task: {result:?}")
+    };
+    let completed = settle(&client, &task.task.task_id).await;
+
+    assert_eq!(result_text(&completed), "Hello, Ada!");
+}

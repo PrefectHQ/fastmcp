@@ -4,7 +4,12 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
+mod filter;
 mod pep440;
+mod registry;
+
+pub use filter::VersionFilter;
+pub(crate) use registry::{Entry, metadata, remove, selected};
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Key<'a> {

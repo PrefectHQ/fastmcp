@@ -159,9 +159,10 @@ impl HttpService {
         // the caller from here, and the definition of the tool when a
         // provider serves it, since a provider's lookup is asynchronous.
         let token = parts.extensions.get::<crate::AccessToken>().cloned();
-        let provided = crate::providers::called_tool(&self.frozen.server, &parts, &bytes).await;
+        let mut caller = crate::auth::Access::new(token, false);
+        let provided =
+            crate::providers::called_tool(&self.frozen.server, &parts, &bytes, &mut caller).await;
         let request = http::Request::from_parts(parts, Full::new(bytes));
-        let caller = crate::auth::Access::new(token, false);
         crate::auth::with_caller_calling(caller, provided, self.inner.handle(request)).await
     }
 }
