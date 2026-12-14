@@ -405,6 +405,15 @@ _HOST_HTML_TEMPLATE = """\
       const loaded = new Promise(r => {{ iframe.addEventListener("load", r, {{ once: true }}); }});
       iframe.src = frameUrl;
       await loaded;
+
+      // Whatever loads after the app must not inherit its bridge.
+      iframe.addEventListener("load", async () => {{
+        await bridge.close();
+        iframe.style.display = "none";
+        status.style.display = "flex";
+        status.textContent =
+          "The app left its page, so it was disconnected. Open external links with ui/open-link. Reload to relaunch.";
+      }}, {{ once: true }});
     }}
 
     main().catch(err => {{
