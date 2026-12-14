@@ -7,8 +7,9 @@ use std::sync::{Arc, Weak};
 use super::Rules;
 use crate::{
     Context, ServerHandle,
-    auth::{Guarded, Touched},
+    auth::{Guarded, Listing, Touched},
     context::Incoming,
+    resources::serve::Listed,
     server::{Changed, handle::Shared},
 };
 
@@ -88,12 +89,20 @@ impl Change {
     async fn compare(&self, ctx: &Context, item: Option<&Arc<Guarded>>) -> Changed {
         let before = self.listing(ctx, &self.before, item.map(|item| (item.clone(), false)));
         let after = self.listing(ctx, &self.after, item.map(|item| (item.clone(), true)));
+        // A registration changes only its own list. Consulting unrelated
+        // live providers can make their independent updates look like part
+        // of this change. A rule change can still affect every list.
+        let listing = item.map(|entry| &entry.listing);
         Changed {
-            tools: before.list_tools().await.ok() != after.list_tools().await.ok(),
-            prompts: before.list_prompts().await.ok() != after.list_prompts().await.ok(),
-            resources: before.list_resources().await.ok() != after.list_resources().await.ok()
-                || before.list_resource_templates().await.ok()
-                    != after.list_resource_templates().await.ok(),
+            tools: matches!(listing, None | Some(Listing::Tool(_)))
+                && before.list_tools().await.ok() != after.list_tools().await.ok(),
+            prompts: matches!(listing, None | Some(Listing::Prompt(_)))
+                && before.list_prompts().await.ok() != after.list_prompts().await.ok(),
+            resources: (matches!(listing, None | Some(Listing::Resource(Listed::Resource(_))))
+                && before.list_resources().await.ok() != after.list_resources().await.ok())
+                || (matches!(listing, None | Some(Listing::Resource(Listed::Template(_))))
+                    && before.list_resource_templates().await.ok()
+                        != after.list_resource_templates().await.ok()),
         }
     }
 }

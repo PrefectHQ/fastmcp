@@ -1,7 +1,7 @@
 //! The change bus: which of a server's lists changed, for whoever listens.
 
 use std::{
-    collections::VecDeque,
+    collections::HashSet,
     sync::{
         Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicU64, Ordering},
@@ -56,42 +56,13 @@ impl Changed {
     };
 }
 
-/// The id of the next change any bus publishes.
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-/// How many of the changes it sent last a bus remembers, so that a change
-/// that reaches it again by another path, while other changes reach it
-/// too, is still sent once.
-const REMEMBERED: usize = 64;
-
-/// What a relay does to the components a change touched, on their way to
-/// the bus of a server that mounts this one.
-pub(crate) type Through = Arc<dyn Fn(&Touched) -> Touched + Send + Sync>;
-
-/// The bus of a server that mounts this one, and what each of its mounts
-/// of this one does to a change's touched components.
-#[derive(Clone)]
-struct Relay {
-    bus: Weak<ChangeBus>,
-    through: Vec<Through>,
-}
-
-impl Relay {
-    /// `touched` as each of the relay's mounts passes it on.
-    fn touched(&self, touched: &Touched) -> Touched {
-        Touched::joined(self.through.iter().map(|through| through(touched)))
-    }
-}
-
 /// Sends each change to every [`Changes`] receiver, and on to each relay:
 /// the bus of each server that mounts this one.
 pub(crate) struct ChangeBus {
     instance: [u8; 16],
     generation: AtomicU64,
     sender: broadcast::Sender<Event>,
-    relays: Mutex<Vec<Relay>>,
-    /// The ids of the changes this bus sent last, newest first.
-    sent: Mutex<VecDeque<u64>>,
+    relays: Mutex<Vec<Weak<Self>>>,
 }
 
 impl std::fmt::Debug for ChangeBus {
@@ -107,7 +78,6 @@ impl Default for ChangeBus {
             generation: AtomicU64::default(),
             sender: broadcast::Sender::new(CAPACITY),
             relays: Mutex::default(),
-            sent: Mutex::default(),
         }
     }
 }
@@ -140,69 +110,61 @@ impl ChangeBus {
     /// `touched` components, so that a listener hears of it only when it
     /// may see one of them.
     pub(crate) fn publish_touched(&self, changed: Changed, touched: Touched) {
-        self.send(&Event::new(changed, Some(Arc::new(touched))));
+        self.broadcast(&Event::new(changed, Some(Arc::new(touched))));
     }
 
-    /// Sends `event` and relays it.  A change that reaches this bus by two
-    /// paths, as from a server mounted twice below it, is sent once, as
-    /// Go's subscription merges them, and a change relayed in a loop stops
-    /// where it started instead of recursing until the stack overflows.
-    /// The relays run on a copy of the list, so a relay into another bus
-    /// holds no lock of this one.
     fn send(&self, event: &Event) {
-        if event.changed == Changed::NONE || self.sent_before(event.id) {
+        if event.changed == Changed::NONE {
             return;
         }
+        self.broadcast(event);
+        self.visit_parents(&mut |parent| parent.broadcast(event));
+    }
+
+    // Every listener replays the same registration through its own mounts.
+    // Visiting a bus twice cannot add information, even on a different path.
+    fn visit_parents(&self, visit: &mut dyn FnMut(&Self)) {
+        let mut pending = self.live_relays();
+        if pending.is_empty() {
+            return;
+        }
+        let mut seen = HashSet::from([self.instance]);
+        while let Some(parent) = pending.pop() {
+            if seen.insert(parent.instance) {
+                visit(&parent);
+                pending.extend(parent.live_relays());
+            }
+        }
+    }
+
+    fn broadcast(&self, event: &Event) {
         self.invalidate();
         drop(self.sender.send(event.clone()));
-        for (bus, relay) in self.live_relays() {
-            let touched = event.touched.as_deref();
-            let touched = touched.map(|touched| Arc::new(relay.touched(touched)));
-            bus.send(&Event {
-                touched,
-                ..event.clone()
-            });
-        }
     }
 
-    /// Whether this bus sent the change `id` lately, noting that it sends
-    /// it now if not.
-    fn sent_before(&self, id: u64) -> bool {
-        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = sent.contains(&id);
-        if !before {
-            sent.truncate(REMEMBERED - 1);
-            sent.push_front(id);
-        }
-        before
-    }
-
-    /// Passes every later change on to `bus`, once however many times it
-    /// is relayed, with what `through` makes of its touched components.  A
-    /// server mounted twice on one parent relays once, with the components
-    /// as each mount makes them.
-    pub(crate) fn relay(&self, bus: Weak<Self>, through: Through) {
-        let mut relays = self.relays.lock().unwrap_or_else(PoisonError::into_inner);
-        relays.retain(|relay| relay.bus.strong_count() > 0);
-        match relays.iter_mut().find(|relay| relay.bus.ptr_eq(&bus)) {
-            Some(relay) => relay.through.push(through),
-            None => relays.push(Relay {
-                bus,
-                through: vec![through],
-            }),
-        }
-    }
-
-    /// The relays whose bus still exists, after dropping the others, so a
-    /// server mounted on many short-lived parents does not keep one relay
-    /// per parent.
-    fn live_relays(&self) -> Vec<(Arc<Self>, Relay)> {
-        let mut relays = self.relays.lock().unwrap_or_else(PoisonError::into_inner);
-        relays.retain(|relay| relay.bus.strong_count() > 0);
-        let live = relays
+    pub(crate) fn has_parents(&self) -> bool {
+        self.relays
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .map(|relay| Some((relay.bus.upgrade()?, relay.clone())));
-        live.flatten().collect()
+            .any(|relay| relay.strong_count() > 0)
+    }
+
+    /// One relay per parent, even if the parent mounts this server twice.
+    pub(crate) fn relay(&self, bus: Weak<Self>) {
+        let mut relays = self.relays.lock().unwrap_or_else(PoisonError::into_inner);
+        relays.retain(|relay| relay.strong_count() > 0);
+        if !relays.iter().any(|relay| relay.ptr_eq(&bus)) {
+            relays.push(bus);
+        }
+    }
+
+    /// A server mounted on many short-lived parents should not keep one
+    /// relay per parent. Release the lock before visiting the parents.
+    fn live_relays(&self) -> Vec<Arc<Self>> {
+        let mut relays = self.relays.lock().unwrap_or_else(PoisonError::into_inner);
+        relays.retain(|relay| relay.strong_count() > 0);
+        relays.iter().filter_map(Weak::upgrade).collect()
     }
 
     /// How many relays the bus keeps.
@@ -231,8 +193,6 @@ pub struct Changes {
 /// One change on the bus.
 #[derive(Clone, Debug)]
 pub(crate) struct Event {
-    /// Which change this is, the same on every bus it is relayed to.
-    id: u64,
     pub(crate) changed: Changed,
     /// The components the change added, replaced or removed, or `None`
     /// when the change is not to registered components, such as an
@@ -244,7 +204,6 @@ pub(crate) struct Event {
 impl Event {
     fn new(changed: Changed, touched: Option<Arc<Touched>>) -> Self {
         Self {
-            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             changed,
             touched,
             visibility: None,

@@ -110,33 +110,21 @@ relay's registration, so two servers mounted on each other from two
 threads cannot both pass (Go review C2).  The check walks every server
 below the child through `Entry::serves`.
 
-`ChangeBus` holds relays: `Weak` references to the buses of the servers
-that mount it, so a relay keeps no parent alive.  A mount registers the
-parent's bus on the child's, once however many times the child is
-mounted on that parent, with one `Through` per mount, and `relay` and
-`send` drop relays whose bus is
-gone, so a child mounted on many short-lived parents keeps none of
-theirs.  A change three servers down reaches every server above.
-`notify_resource_updated` is per resource and is not relayed, as in
-Python and Go.
+A child keeps a weak reference to each parent's `ChangeBus`, even if
+the parent mounts the child under several names. Each publication uses
+a worklist and visits each bus once, as Python's `_publish_list_changed`
+does with its seen set. No publisher holds one bus's lock while visiting
+another. The next relay registration or publication drops dead references.
+Resource updates for a specific URI stay local, as in Python and Go.
 
-Each change gets an id when it is first published, and keeps it as it is
-relayed.  A bus does not send again an id among the last 64 it sent, so a
-diamond delivers one change to the top bus even while other changes
-arrive between its two copies, where Go's subscription ORs the pending
-sets to the same end, and a loop the mount check cannot see stops where
-it started.
-
-The event keeps its `touched` components, and each mount's `Through`
-(`relay_through` in `providers/mount.rs`) passes them up: it records each
-component's listing and the child's `AuthMiddleware` layers, then renames
-it by the mount's namespace and tool names.  `Listener::hears` checks a
-component's own checks on its listing at the server it is registered on,
-each recorded server's layers on the listing that server lists, and the
-listened server's layers on the name it lists, so a listener hears of a
-child's change only when it may see one of the components, as a list it
-gets would show it.  A child mounted twice on one parent relays once,
-with the components as each mount names them.
+A registration change on a mounted server carries the originating
+registry and the component definitions affected by the change. Each
+listener compares the lists it would see with and without the registration
+through its own mounts, transforms, authorization checks and caller rules.
+That keeps a diamond to one event even when both paths are visible and
+still tells a listener who can see only the second path. A change on a
+standalone server without transforms or caller rules needs only a check
+against the touched components.
 
 The lifespan starts `lifespan_entries`: the extensions, then one
 `ProviderLifespan` per provider, an extension that serves nothing and

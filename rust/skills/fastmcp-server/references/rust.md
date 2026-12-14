@@ -450,6 +450,9 @@ applied to each request that reaches it; `None` keeps their names.
 `tool_names` does, and a child's skills are served by the parent's skills
 extension. The namespace prefixes every skill file URI. Each request
 sees one catalog across all pages it fetches from a child.
+When a change arrives over multiple mount paths, a listener
+hears it once if any path makes the component visible.
+
 A `Provider` (from `fastmcp::providers`) serves components from anywhere: add
 it with `add_provider(provider, namespace)`, and return `Ok(None)` from a
 call, read, or get it does not serve. The server's own components come

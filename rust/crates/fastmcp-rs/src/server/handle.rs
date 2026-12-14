@@ -412,7 +412,13 @@ impl ServerHandle {
                 let touched = touched.filtered(&components.version_filters);
                 // A caller can re-enable an entry hidden by a server rule.
                 // Defer that decision until we know which listener is asking.
-                if components.transforms.is_empty() && !components.sessions.may_have_rules() {
+                // A mounted component may be renamed or hidden along any
+                // path to a listener. Replay its registration through all
+                // those paths using the listener's scope.
+                if components.transforms.is_empty()
+                    && !components.sessions.may_have_rules()
+                    && !self.shared.changes.has_parents()
+                {
                     (changed, touched.visible(rules), None)
                 } else {
                     let change = crate::visibility::Change::registration(self, rules, touched);

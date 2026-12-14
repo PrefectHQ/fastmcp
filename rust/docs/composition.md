@@ -154,10 +154,11 @@ answers as an unknown tool, even when a provider serves a tool of that
 name, as in Python; a get or read of a hidden own prompt or resource
 goes on to the providers.
 
-A change to a server mounted below the parent by two paths, as in a
-diamond or a server mounted twice, is announced to the parent's
-listeners once, even while other changes arrive: each server remembers
-the last 64 changes it announced.
+When two mount paths lead to the same server, the parent announces a
+list change once. A listener hears about a changed component if it can
+see the component through either path. For example, if a shared server
+adds `echo` and the parent hides `left_echo`, a listener that can see
+`right_echo` still receives one tool list change.
 
 ### Lifespan
 

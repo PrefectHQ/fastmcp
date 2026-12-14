@@ -426,3 +426,86 @@ async fn version_filters_on_registration_notices_belong_to_the_origin(
     assert_eq!(rx.recv().await.as_deref(), Some(first));
     client.close().await.unwrap();
 }
+
+#[rstest]
+#[case::both_visible(&["other"], "tools")]
+#[case::only_first_visible(&["right_echo"], "tools")]
+#[case::only_second_visible(&["left_echo"], "tools")]
+#[case::neither_visible(&["left_echo", "right_echo"], "prompts")]
+#[tokio::test]
+async fn a_listener_hears_one_change_if_either_mount_path_is_visible(
+    #[case] hidden: &[&str],
+    #[case] first: &str,
+) {
+    use crate::visibility::Match;
+    let leaf = FastMCP::new("leaf");
+    let left = FastMCP::new("left").mount(&leaf, Some("left"));
+    let middle = FastMCP::new("middle").mount(&leaf, None);
+    let right = FastMCP::new("right").mount(&middle, Some("right"));
+    let parent = FastMCP::new("parent")
+        .mount(&left, None)
+        .mount(&right, None);
+    let root = FastMCP::new("root")
+        .mount(&parent, None)
+        .disable(Match::default().names(hidden.iter().copied()));
+    let (client, mut rx) = listening(&root).await;
+
+    leaf.handle().add_tool(tool("echo")).unwrap();
+    root.handle().notify_prompts_changed();
+    root.handle().notify_prompts_changed();
+
+    assert_eq!(rx.recv().await.as_deref(), Some(first));
+    assert_eq!(rx.recv().await.as_deref(), Some("prompts"));
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_diamond_change_hidden_on_both_intermediate_servers_is_silent() {
+    use crate::visibility::Match;
+    let leaf = FastMCP::new("leaf");
+    let left = FastMCP::new("left")
+        .mount(&leaf, Some("left"))
+        .disable(Match::default().names(["left_echo"]));
+    let right = FastMCP::new("right")
+        .mount(&leaf, Some("right"))
+        .disable(Match::default().names(["right_echo"]));
+    let root = FastMCP::new("root").mount(&left, None).mount(&right, None);
+    let (client, mut rx) = listening(&root).await;
+
+    leaf.handle().add_tool(tool("echo")).unwrap();
+    root.handle().notify_prompts_changed();
+
+    assert_eq!(client.list_tools().await.unwrap(), []);
+    assert_eq!(rx.recv().await.as_deref(), Some("prompts"));
+    client.close().await.unwrap();
+}
+
+struct LivePrompts(mpsc::UnboundedSender<()>);
+
+impl crate::providers::Provider for LivePrompts {
+    fn list_prompts(
+        &self,
+        _: &Context,
+    ) -> impl Future<Output = Result<Vec<crate::protocol::Prompt>, crate::middleware::RequestError>>
+    {
+        self.0.send(()).unwrap();
+        std::future::ready(Ok(Vec::new()))
+    }
+}
+
+#[tokio::test]
+async fn a_mounted_tool_change_leaves_live_prompt_sources_alone() {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let leaf = FastMCP::new("leaf");
+    let root = FastMCP::new("root")
+        .mount(&leaf, None)
+        .add_provider(LivePrompts(tx), None);
+    let (client, mut changes) = listening(&root).await;
+
+    leaf.handle().add_tool(tool("echo")).unwrap();
+    root.handle().notify_prompts_changed();
+
+    assert_eq!(changes.recv().await.as_deref(), Some("tools"));
+    assert_eq!(rx.len(), 0);
+    client.close().await.unwrap();
+}

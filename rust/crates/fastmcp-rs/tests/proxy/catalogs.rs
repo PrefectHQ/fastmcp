@@ -80,6 +80,7 @@ async fn a_proxy_can_supply_the_servers_skill_catalog() {
 
 #[rstest::rstest]
 #[case::direct(|p| FastMCP::new("gateway").add_provider(p, Some("east")))]
+#[case::mounted(|p| FastMCP::new("gateway").mount(&FastMCP::new("mid").add_provider(p, None), Some("east")))]
 #[case::wrapped(|p| FastMCP::new("gateway").add_provider(fastmcp::transforms::Transformed::new(p), Some("east")))]
 #[tokio::test]
 async fn a_backend_change_invalidates_the_cached_list_and_notifies_the_front(

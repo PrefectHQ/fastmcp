@@ -535,12 +535,9 @@ providers control their own metadata.
 ## Open bugs and follow-ups
 
 Wire and parity:
-- Diamond mounts: a listener can miss a change it may see, because the top
-  sends once, judged by the first path (R3-S1); 64 or more other changes
-  between a diamond's two paths cause a duplicate announce (R3-N1); a tool
-  falls through to the next provider when the finding provider returns
-  nothing, prompts and resources answer unknown (R3-N2).  Merge both paths'
-  components before deciding.
+- In a diamond mount, a tool falls through to the next provider when
+  the finding provider returns nothing. Prompts and resources answer
+  unknown (R3-N2).
 - `ServerHandle::get_tool` finds only registered tools; the HTTP `Mcp-Param`
   header check ignores injected tools.  Notifications and `call_tool` find
   `AuthMiddleware` only at the top of the stack. Skill-source updates are
