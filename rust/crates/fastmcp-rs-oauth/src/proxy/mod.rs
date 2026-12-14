@@ -170,6 +170,17 @@ impl std::fmt::Debug for OAuthProxyBuilder {
 }
 
 impl OAuthProxyBuilder {
+    /// Wrap the upstream verifier with additional token checks. A named
+    /// provider can use the issuer, keys and scopes discovered by
+    /// [`crate::OidcProxyBuilder`] and enforce provider-specific claims.
+    pub fn map_verifier<V: AuthProvider>(
+        mut self,
+        wrap: impl FnOnce(DynAuthProvider) -> V,
+    ) -> Self {
+        self.verifier = DynAuthProvider::new(wrap(self.verifier));
+        self
+    }
+
     /// The proxy's client secret at the upstream provider.  Without one the
     /// proxy is a public client there, and needs a
     /// [`jwt_signing_key`](Self::jwt_signing_key).

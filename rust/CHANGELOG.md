@@ -38,6 +38,9 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   metadata for Auth0 MCP, AuthKit, Authplane, Descope, Keycloak, PropelAuth,
   Scalekit and Supabase. `JwtVerifier` supports permission claims and
   audience checks that follow the mounted resource URL.
+  [OIDC proxies](docs/remote-providers.md#oidc-proxies) support registered
+  Auth0, AWS Cognito and OCI applications. `OAuthProxyBuilder::map_verifier`
+  lets a provider add claim checks after discovery.
 
 - [Versioned components](docs/versions.md) let a server register multiple
   versions of a tool, prompt, resource or template. Clients can request one
