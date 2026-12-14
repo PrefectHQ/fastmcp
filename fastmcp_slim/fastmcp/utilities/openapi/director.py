@@ -67,6 +67,41 @@ def _is_json_media_type(content_type: str | None) -> bool:
     return media_type == "application/json" or media_type.endswith("+json")
 
 
+def _multipart_json_part(
+    value: Any,
+    prop_schema: Any,
+    encoding: dict[str, Any],
+    definitions: dict[str, Any],
+) -> tuple[None, str, str] | None:
+    """Return a JSON form part for an object-shaped multipart value, if one applies.
+
+    Per the OAS Encoding Object, the default `contentType` of an object
+    property, or of an array whose items are objects, is `application/json`.
+    The property's schema decides that, so an empty `[]` for an
+    `array<object>` property is still one JSON part. A dict, or a non-empty
+    list of dicts, is treated the same way when the schema doesn't say. An
+    explicit non-JSON `contentType` keeps the existing serialization.
+    """
+    if isinstance(value, dict):
+        is_object_shaped = True
+    elif isinstance(value, list):
+        is_object_shaped = _schema_is_array_of_objects(
+            prop_schema, definitions, value
+        ) or (bool(value) and all(isinstance(item, dict) for item in value))
+    else:
+        is_object_shaped = False
+    if not is_object_shaped:
+        return None
+    content_type = encoding.get("contentType")
+    if content_type is not None and not _is_json_media_type(content_type):
+        return None
+    return (
+        None,
+        _json.dumps(value, allow_nan=False),
+        content_type or "application/json",
+    )
+
+
 def _resolve_schema_ref(
     schema: Any,
     definitions: dict[str, Any],
@@ -453,12 +488,25 @@ class RequestDirector:
                 # because httpx rejects non-string/bytes values in files=.
                 # Use _query_scalar_to_str for booleans (true/false, not True/False).
                 files = []
+                request_body = route.request_body
                 encoding = (
-                    route.request_body.encoding.get(raw_content_type, {})
-                    if route.request_body and raw_content_type is not None
+                    request_body.encoding.get(raw_content_type, {})
+                    if request_body and raw_content_type is not None
                     else {}
                 )
+                body_schema = (
+                    request_body.content_schema.get(raw_content_type, {})
+                    if request_body and raw_content_type is not None
+                    else {}
+                )
+                definitions = dict(route.request_schemas)
+                if isinstance(body_schema.get("$defs"), dict):
+                    definitions.update(body_schema["$defs"])
+                properties, additional_properties = _form_property_schemas(
+                    body_schema, definitions
+                )
                 for k, v in body.items():
+                    prop_schema = properties.get(k, additional_properties or {})
                     if (
                         isinstance(v, list)
                         and v
@@ -473,6 +521,10 @@ class RequestDirector:
                         # httpx can transmit them as binary parts without
                         # stringifying to their Python repr.
                         files.append((k, (None, v)))
+                    elif json_part := _multipart_json_part(
+                        v, prop_schema, encoding.get(k, {}), definitions
+                    ):
+                        files.append((k, json_part))
                     else:
                         files.append((k, (None, _query_scalar_to_str(v))))
             elif (
