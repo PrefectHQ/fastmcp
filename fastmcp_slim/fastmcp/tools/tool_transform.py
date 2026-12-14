@@ -23,7 +23,12 @@ from fastmcp.tools.base import (
     ToolResult,
 )
 from fastmcp.tools.function_parsing import ParsedFunction, _strip_input_required
-from fastmcp.tools.function_tool import FunctionTool, _ToolBodyError, _wrap_body_errors
+from fastmcp.tools.function_tool import (
+    FnCache,
+    FunctionTool,
+    _ToolBodyError,
+    _wrap_body_errors,
+)
 from fastmcp.utilities.async_utils import (
     call_sync_fn_in_threadpool,
     is_coroutine_function,
@@ -428,19 +433,17 @@ class TransformedTool(Tool):
 
     # The dependency-free wrapper around ``fn``. Kept on the tool so calling it
     # does not pin ``fn`` in a process-wide cache.
-    _prepared_fn: Callable[..., Any] | None = PrivateAttr(default=None)
+    _fn_cache: FnCache = PrivateAttr(default_factory=FnCache)
 
     def _prepare_fn(self) -> Callable[..., Any]:
-        prepared = self._prepared_fn
-        if prepared is not None:
-            return prepared
+        def build() -> Callable[..., Any]:
+            from fastmcp.server.dependencies import without_injected_parameters
 
-        from fastmcp.server.dependencies import without_injected_parameters
+            body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
+            return without_injected_parameters(body_fn)
 
-        body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
-        prepared = without_injected_parameters(body_fn)
-        self._prepared_fn = prepared
-        return prepared
+        self._fn_cache = self._fn_cache.for_key(self.fn)
+        return self._fn_cache.get("call", build)
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         """Run the tool with context set for forward() functions.

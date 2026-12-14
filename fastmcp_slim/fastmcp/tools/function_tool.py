@@ -193,6 +193,7 @@ def _validate_input(
 
 
 F = TypeVar("F", bound=Callable[..., Any])
+_T = TypeVar("_T")
 
 
 @runtime_checkable
@@ -275,6 +276,41 @@ def _call_shape_probe(fn: Callable[..., Any]) -> Callable[..., dict[str, Any]]:
     return probe
 
 
+class FnCache:
+    """Values a component derives from its callable, such as call wrappers.
+
+    ``model_copy()`` copies private attributes shallowly, so metadata-only
+    copies (for example the ones a ``Namespace`` makes on every lookup) share
+    one instance, and a value built while running a copy is reused by the
+    others. A copy whose callable or settings differ gets its own instance
+    from ``for_key``.
+    """
+
+    __slots__ = ("_key", "_values")
+
+    def __init__(self) -> None:
+        self._key: tuple[Any, ...] | None = None
+        self._values: dict[str, Any] = {}
+
+    def for_key(self, *key: Any) -> FnCache:
+        """Return this cache if it serves ``key`` (or is unused), else a new one."""
+        if self._key is None:
+            self._key = key
+            return self
+        if len(self._key) == len(key) and all(
+            a is b for a, b in zip(self._key, key, strict=True)
+        ):
+            return self
+        fresh = FnCache()
+        fresh._key = key
+        return fresh
+
+    def get(self, name: str, build: Callable[[], _T]) -> _T:
+        if name not in self._values:
+            self._values[name] = build()
+        return self._values[name]
+
+
 class FunctionTool(Tool):
     fn: SkipJsonSchema[Callable[..., Any]]
     run_in_thread: Annotated[
@@ -295,8 +331,7 @@ class FunctionTool(Tool):
 
     # Built once per tool. A process-wide cache keyed on ``fn`` would keep the
     # function, and any server its closure holds, alive for the process lifetime.
-    _prepared_call: tuple[TypeAdapter[Any], bool] | None = PrivateAttr(default=None)
-    _argument_adapter: TypeAdapter[Any] | None = PrivateAttr(default=None)
+    _fn_cache: FnCache = PrivateAttr(default_factory=FnCache)
 
     def _prepare_call(self) -> tuple[TypeAdapter[Any], bool]:
         """Return the call wrapper's adapter and whether the wrapper is async.
@@ -306,25 +341,24 @@ class FunctionTool(Tool):
         teardown. Body ``ValidationError``s are tagged so they stay distinct
         from argument-validation errors (see #4128).
         """
-        prepared = self._prepared_call
-        if prepared is not None:
-            return prepared
 
-        from fastmcp.server.dependencies import without_injected_parameters
+        def build() -> tuple[TypeAdapter[Any], bool]:
+            from fastmcp.server.dependencies import without_injected_parameters
 
-        body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
-        wrapper_fn = without_injected_parameters(
-            body_fn, run_in_thread=self.run_in_thread
-        )
-        # Tag pydantic errors raised by the body so they can be distinguished
-        # from argument-validation errors, which pydantic raises first.
-        exec_fn = _wrap_body_errors(wrapper_fn)
-        prepared = (
-            get_cached_typeadapter(exec_fn),
-            is_coroutine_function(wrapper_fn),
-        )
-        self._prepared_call = prepared
-        return prepared
+            body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
+            wrapper_fn = without_injected_parameters(
+                body_fn, run_in_thread=self.run_in_thread
+            )
+            # Tag pydantic errors raised by the body so they can be distinguished
+            # from argument-validation errors, which pydantic raises first.
+            exec_fn = _wrap_body_errors(wrapper_fn)
+            return (
+                get_cached_typeadapter(exec_fn),
+                is_coroutine_function(wrapper_fn),
+            )
+
+        self._fn_cache = self._fn_cache.for_key(self.fn, self.run_in_thread)
+        return self._fn_cache.get("call", build)
 
     def argument_adapter(self) -> TypeAdapter[Any]:
         """Validate a call into bound arguments without running the tool.
@@ -332,18 +366,17 @@ class FunctionTool(Tool):
         Task submission uses this so a bad call fails before any task state
         exists. The adapter stays on the tool.
         """
-        adapter = self._argument_adapter
-        if adapter is not None:
-            return adapter
 
-        from fastmcp.server.dependencies import without_injected_parameters
+        def build() -> TypeAdapter[Any]:
+            from fastmcp.server.dependencies import without_injected_parameters
 
-        wrapper_fn = without_injected_parameters(
-            self.fn, run_in_thread=self.run_in_thread
-        )
-        adapter = get_cached_typeadapter(_call_shape_probe(wrapper_fn))
-        self._argument_adapter = adapter
-        return adapter
+            wrapper_fn = without_injected_parameters(
+                self.fn, run_in_thread=self.run_in_thread
+            )
+            return get_cached_typeadapter(_call_shape_probe(wrapper_fn))
+
+        self._fn_cache = self._fn_cache.for_key(self.fn, self.run_in_thread)
+        return self._fn_cache.get("arguments", build)
 
     @classmethod
     def from_function(

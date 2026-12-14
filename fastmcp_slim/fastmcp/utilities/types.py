@@ -69,8 +69,15 @@ def get_cached_typeadapter(cls: Any) -> TypeAdapter[Any]:
 
 
 def _is_user_callable(cls: Any) -> bool:
-    """True when caching ``cls`` would pin a user callable rather than a type."""
-    return not isinstance(cls, type) and callable(cls)
+    """True when caching ``cls`` would pin a user callable rather than a type.
+
+    Parameterized type hints such as ``list[int]``, ``Literal[...]`` and
+    ``Annotated[...]`` are callable without being classes; they are type
+    expressions and stay cached.
+    """
+    if isinstance(cls, type) or get_origin(cls) is not None:
+        return False
+    return callable(cls)
 
 
 @lru_cache(maxsize=5000)
