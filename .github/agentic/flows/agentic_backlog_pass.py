@@ -441,7 +441,7 @@ def plan_writes(
     dispositions: Dispositions,
     challenges: Challenges,
     read: Read,
-    assign_refusal: Callable[[Disposition, dict], str | None],
+    assign_refusal: Callable[[Disposition, dict, int], str | None],
     held: set[int],
     now: datetime,
 ) -> list[dict]:
@@ -450,6 +450,7 @@ def plan_writes(
     evidence = {item["number"]: item for item in context.get("items") or []}
     plans = []
     writes = 0
+    assigned: dict[str, int] = {}
     for disposition in dispositions.items:
         number = disposition.number
         challenge = upheld.get(number)
@@ -487,8 +488,9 @@ def plan_writes(
             elif disposition.verdict == "CLOSE":
                 why = close_refusal(read, disposition, item, evidence[number], now)
             else:
+                login = str(disposition.assignee).lower()
                 why = assign_protected(item) or assign_refusal(
-                    disposition, evidence[number]
+                    disposition, evidence[number], assigned.get(login, 0)
                 )
         except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
             why = f"a lookup failed ({type(error).__name__})"
@@ -497,6 +499,9 @@ def plan_writes(
         else:
             entry["act"] = disposition.verdict.lower()
             writes += 1
+            if disposition.verdict == "ASSIGN":
+                login = str(disposition.assignee).lower()
+                assigned[login] = assigned.get(login, 0) + 1
     return plans
 
 
@@ -505,27 +510,18 @@ def assign_checker(
     standing: Callable[[str], str],
     burst_limits: BurstConfig,
     now: datetime,
-) -> Callable[[Disposition, dict], str | None]:
-    """intake's assignment checks, with the PR head the agents read."""
+) -> Callable[[Disposition, dict, int], str | None]:
+    """intake's assignment checks, against the PR head the agents read.
 
-    def check(disposition: Disposition, evidence: dict) -> str | None:
+    `pending` counts assignments to the same author this run already accepted.
+    """
+
+    def check(disposition: Disposition, evidence: dict, pending: int) -> str | None:
         if evidence.get("kind") != "issue":
             return "only issues are assigned"
-        pull = read(f"{ROOT}/pulls/{disposition.pr}")
-        head = (
-            ((pull or {}).get("head") or {}).get("sha")
-            if isinstance(pull, dict)
-            else None
-        )
-        seen = next(
-            (
-                linked_item
-                for linked_item in evidence.get("linked") or []
-                if linked_item.get("number") == disposition.pr
-            ),
-            None,
-        )
-        if not head or seen is None:
+        reviewed = (evidence.get("fix_pulls") or {}).get(str(disposition.pr)) or {}
+        head = reviewed.get("head_sha")
+        if not head:
             return "the PR wasn't in the evidence"
         return live_refusal(
             read,
@@ -536,6 +532,7 @@ def assign_checker(
             pr_number=int(disposition.pr or 0),
             login=str(disposition.assignee),
             head_sha=head,
+            pending=pending,
         )
 
     return check

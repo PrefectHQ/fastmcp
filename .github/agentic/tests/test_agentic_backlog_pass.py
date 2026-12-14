@@ -5,15 +5,19 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
+from flows import agentic_backlog_pass
+from flows.agentic_assign import GATE_LABEL
 from flows.agentic_audit import outcome
 from flows.agentic_backlog_pass import (
     MAX_WRITES,
     BacklogConfig,
+    assign_checker,
     deliver_plans,
     plan_writes,
     select,
     summary,
 )
+from flows.agentic_burst import BurstConfig
 from flows.agentic_code_nodes import AGENTIC_DIR, build_code_plans
 from flows.agentic_stack_plans import (
     CODE_PLAN_ROLES,
@@ -89,7 +93,7 @@ def reader(state: dict):
     return lambda path: state.get(path)
 
 
-def never_assign(disposition, evidence):
+def never_assign(disposition, evidence, pending):
     return "not used"
 
 
@@ -317,7 +321,7 @@ def test_assignments_use_intakes_checks():
     )
     seen = []
 
-    def check(d, evidence):
+    def check(d, evidence, pending):
         seen.append((d.pr, d.assignee))
         return None
 
@@ -407,7 +411,7 @@ def test_dropped_assignment_posts_nothing():
         ),
         challenges(10),
         reader(state),
-        lambda d, e: None,
+        lambda d, e, pending: None,
         set(),
         NOW,
     )
@@ -451,3 +455,105 @@ def test_audit_counts_a_reopened_close_as_overruled():
     assert outcome(reader(state), {**record, "closed": False}, NOW) == {
         "outcome": "not_closed"
     }
+
+
+def assign_proposal(number: int, pr: int, assignee: str = "dev") -> dict:
+    return disposition(
+        number,
+        verdict="ASSIGN",
+        close_reason=None,
+        canonical=None,
+        pr=pr,
+        assignee=assignee,
+        public_note=f"Assigned @{assignee}; their PR reopens for review.",
+    )
+
+
+def test_assignments_count_this_runs_earlier_assignments_to_the_same_author():
+    targets = [issue(n) for n in (10, 11, 12)]
+    state = {f"{ROOT}/issues/{t['number']}": t for t in targets}
+    seen = []
+
+    def check(d, evidence, pending):
+        seen.append((d.number, pending))
+        return None
+
+    plans = plan_writes(
+        context(*targets),
+        batch(
+            assign_proposal(10, 20, "Dev"),
+            assign_proposal(11, 21, "other"),
+            assign_proposal(12, 22, "dev"),
+        ),
+        challenges(10, 11, 12),
+        reader(state),
+        check,
+        set(),
+        NOW,
+    )
+    assert [p["act"] for p in plans] == ["assign"] * 3
+    assert seen == [(10, 0), (11, 0), (12, 1)]
+
+
+def gated_pull(number: int, head: str, login: str = "dev") -> dict:
+    return {
+        "number": number,
+        "state": "closed",
+        "merged_at": None,
+        "labels": [{"name": GATE_LABEL}],
+        "user": {"login": login, "type": "User"},
+        "head": {"sha": head},
+        "body": "Fixes #10",
+        "closed_at": OLD,
+    }
+
+
+def assign_state(head: str) -> dict:
+    return {
+        f"{ROOT}/issues/10": issue(10),
+        f"{ROOT}/pulls/20": gated_pull(20, head),
+    }
+
+
+def run_checker(state: dict, evidence: dict, pending: int = 0) -> str | None:
+    def read(path):
+        # The PR's files, comments and reviews are all empty lists.
+        return state.get(path, [])
+
+    check = assign_checker(read, lambda login: "vouched", BurstConfig(), NOW)
+    proposal = Disposition.model_validate(assign_proposal(10, 20))
+    return check(proposal, evidence, pending)
+
+
+def test_assignment_checks_the_head_the_agents_reviewed():
+    reviewed = {"kind": "issue", "fix_pulls": {"20": {"head_sha": "aaa"}}}
+    assert run_checker(assign_state("aaa"), reviewed) is None
+    assert run_checker(assign_state("bbb"), reviewed) == (
+        "the PR changed since the review"
+    )
+    unreviewed = {"kind": "issue", "fix_pulls": {}, "linked": [{"number": 20}]}
+    assert run_checker(assign_state("aaa"), unreviewed) == (
+        "the PR wasn't in the evidence"
+    )
+
+
+def test_assignment_checks_pass_this_runs_pending_count_to_intakes_checks(
+    monkeypatch,
+):
+    calls = []
+    monkeypatch.setattr(
+        agentic_backlog_pass,
+        "live_refusal",
+        lambda *args, **kwargs: calls.append(kwargs) or None,
+    )
+    reviewed = {"kind": "issue", "fix_pulls": {"20": {"head_sha": "aaa"}}}
+    assert run_checker({}, reviewed, pending=2) is None
+    assert calls[0]["pending"] == 2 and calls[0]["head_sha"] == "aaa"
+
+
+def test_backlog_code_nodes_install_the_client_work_claims_use():
+    plans = build_code_plans(AGENTIC_DIR / "workflows")
+    nodes = plans["backlog"]["plan"]["nodes"]
+    for name in ("gather", "deliver"):
+        assert '"fastmcp[events]>=4.2.6,<5"' in nodes[name]["script"]
+    assert "fastmcp[" not in plans["digest"]["plan"]["nodes"]["gather"]["script"]

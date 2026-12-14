@@ -40,6 +40,9 @@ ORCHESTRATION = {
     "limits": {"max_activations": 1, "max_concurrent": 1},
 }
 OBJECT = {"type": "object"}
+# Work claims and triage memory reach the triage MCP server with fastmcp's Client
+# (agentic_work.mcp_caller); the group that pins fastmcp for the server provides it.
+CLAIMS_CLIENT = ("memory-server",)
 
 LOADER = '''# /// script
 # requires-python = "==3.12.*"
@@ -78,10 +81,16 @@ def main({parameters}) -> Outputs:
 '''
 
 
-def dependencies() -> list[str]:
-    """The same packages the flows run with."""
+def dependencies(*groups: str) -> list[str]:
+    """The same packages the flows run with, plus the named dependency groups."""
     project = tomllib.loads((AGENTIC_DIR / "pyproject.toml").read_text())
-    return project["project"]["dependencies"]
+    extra = [
+        package
+        for group in groups
+        for package in project["dependency-groups"][group]
+        if isinstance(package, str)
+    ]
+    return project["project"]["dependencies"] + extra
 
 
 def code_node(
@@ -91,14 +100,16 @@ def code_node(
     outputs: dict[str, dict],
     settings: dict,
     timeout_seconds: int,
+    groups: tuple[str, ...] = (),
 ) -> dict:
     """A CodeNode that calls `entry` ("package.module:function") with its inputs.
 
-    The function returns a dict keyed by the outputs it selects.
+    The function returns a dict keyed by the outputs it selects. `groups` names
+    dependency groups the node needs beyond the flows' own packages.
     """
     module, function = entry.split(":")
     script = LOADER.format(
-        dependencies=json.dumps(dependencies()),
+        dependencies=json.dumps(dependencies(*groups)),
         module=module,
         function=function,
         sha=SOURCE_SHA,
@@ -239,6 +250,7 @@ def backlog_plan(settings: dict) -> dict:
             {"context": OBJECT},
             settings,
             900,
+            CLAIMS_CLIENT,
         ),
         "backlog": decide,
         "backlog_challenge": challenge,
@@ -253,6 +265,7 @@ def backlog_plan(settings: dict) -> dict:
             {"delivery": OBJECT},
             settings,
             600,
+            CLAIMS_CLIENT,
         ),
     }
     edges = [
