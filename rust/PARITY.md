@@ -42,7 +42,7 @@ for what landed.
 | 20a | `OAuthProxy`, `OidcProxyBuilder` | landed a09198a | Token swap, refresh, revocation |
 | 20b | Consent and `Store::put_if_absent` | landed 0b083b3 | Consent page, identity assertion (SEP-990), atomic create-only store op |
 | 21 | Transforms | implemented, conformance and workspace coverage pending | `add_transform`, tool transforms, search, as-tools |
-| 22 | Visibility and versioning | not started | enable/disable, versions |
+| 22 | Visibility and versioning | partial | Version comparisons and ranges. Registration, selection and visibility remain. |
 | 23 | Proxy | not started | `create_proxy`, feature `proxy` |
 | 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-rs-tasks` |
 | 25 | Sessions | not started | `UserSession`, per-user visibility |
@@ -186,7 +186,13 @@ Python: `S/server/transforms/` (`tool_transform.py`, `prompts_as_tools.py`,
 Departure to decide: Go makes `DereferenceRefsMiddleware` opt-in; schemars
 output carries `$ref` for nested types, so decide whether it is default-on.
 
-### 22. Visibility and versioning (not started)
+### 22. Visibility and versioning (partial)
+
+[`fastmcp::versions`](docs/versions.md) provides PEP 440 ordering,
+deterministic selection keys and `VersionSpec` matching and intersection.
+As in Go, disjoint specs exclude all versions, even a literal
+`__impossible__`. The registry, request metadata, visibility rules and
+version filters still need to use these helpers.
 
 Needs 7, 14, 15 (landed).  Python: `S/server/transforms/visibility.py`,
 `S/server/transforms/version_filter.py`, `S/utilities/versions.py`,

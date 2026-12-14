@@ -119,6 +119,7 @@ pub mod telemetry;
 pub mod tools;
 pub mod transforms;
 pub mod transport;
+pub mod versions;
 
 #[cfg(doctest)]
 mod doc_examples;
