@@ -582,7 +582,9 @@ class Tool(FastMCPComponent):
                 # success while breaking that contract.
                 bytes_hint = (
                     " To send bytes that aren't valid UTF-8 in structured "
-                    "output, annotate them as pydantic's Base64Bytes."
+                    "output, annotate dict values or list items as pydantic's "
+                    "Base64Bytes. A pydantic model field typed Base64Bytes "
+                    "expects input that is already base64-encoded."
                     if "utf-8" in str(e).lower()
                     else ""
                 )

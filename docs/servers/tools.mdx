@@ -467,7 +467,7 @@ The following sections explain each concept in detail.
 FastMCP automatically converts tool return values into appropriate MCP content blocks:
 
 - **`str`**: Sent as `TextContent`
-- **`bytes`**: Sent as `TextContent`, decoded as UTF-8 when possible and base64-encoded otherwise. Bytes nested in a `dict` or `list` get the same base64 fallback when the tool has no output schema; with an output schema, a `bytes` field must be valid UTF-8 (annotate it as pydantic's `Base64Bytes` to send arbitrary binary). To send binary data as an embedded resource with a MIME type, return a `File` instead
+- **`bytes`**: Sent as `TextContent`, decoded as UTF-8 when possible and base64-encoded otherwise. Bytes nested in a `dict` or `list` get the same base64 fallback when the tool has no output schema; with an output schema, a `bytes` field must be valid UTF-8. To send arbitrary binary in a `dict` or `list`, annotate the values or items as pydantic's `Base64Bytes`. A pydantic model field typed `Base64Bytes` expects input that is already base64-encoded: assigning raw bytes such as `b"\xff\xfe"` to it yields an empty string, not an error. To send binary data as an embedded resource with a MIME type, return a `File` instead
 - **`fastmcp.utilities.types.Image`**: Sent as `ImageContent`
 - **`fastmcp.utilities.types.Audio`**: Sent as `AudioContent`
 - **`fastmcp.utilities.types.File`**: Sent as base64-encoded `EmbeddedResource`
