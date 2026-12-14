@@ -8,17 +8,24 @@ project (Prefect is not a FastMCP dependency). Cloud workers fetch an immutable
 
 | Job | Starts on | Uses a model | Writes to GitHub |
 |---|---|---|---|
-| `cloud-triage-intake` and `cloud-stack-batch` | an issue or ready PR event from someone without write access | yes (assess, reproduce, triage review) | area and `needs:triage` labels, review-app comments |
+| `cloud-triage-intake` and `cloud-stack-batch` | an issue or ready PR event from someone without write access | yes (assess, reproduce, triage review) | area and `needs:triage` labels, review-app comments, assigns authors of gate-closed PRs the reviewer cleared |
 | `cloud-pr-review` | each new head of a ready maintainer PR | yes | a comment-only review naming the head it judged |
 | `cloud-triage-follow-through` | hourly | no | nothing; it restarts intake and reviews that were dropped |
 | `cloud-triage-health` | hourly | no | nothing; Slack on weekdays |
-| `cloud-triage-digest` | 8am Chicago, plus a check every three hours | yes | nothing; Slack |
-| `cloud-triage-audit` | 7am Chicago | yes | nothing; Slack |
+| digest plan (`fastmcp-stack-digest`) | 8am Chicago, plus a check every three hours | yes | nothing; Slack |
+| audit plan (`fastmcp-stack-audit`) | 7am Chicago | yes | nothing; Slack |
+| backlog plan (`fastmcp-stack-backlog`) | hourly | yes (decide, then challenge) | under `github_writes.backlog`: closes of duplicates, replaced or already-fixed items and idle unlinked PRs, and assignments, each upheld by the challenger; everything else is recorded for a maintainer |
 | `cloud-triage-sweep` | Mondays, and daily for closes | no | closes items a maintainer labeled `sweep:close` |
 | `cloud-triage-memory-sync` | every 30 minutes | no | nothing; the search index |
 
 The GitHub Actions side is separate: the issue-link gate (`require-issue-link.yml`) closes
-outside PRs without an assigned issue and reopens them on assignment, the type labelers label
+outside PRs without an assigned issue and reopens them on assignment. When intake's reviewer
+finds a gate-closed PR a sound fix and proposes assigning its author, intake assigns them
+itself (`flows/agentic_assign.py` lists the checks), and the gate reopens the PR. GitHub
+won't assign someone who never commented on the issue, so then intake reopens the PR with the
+gate's `bypass-issue-check` label, as a maintainer would. Anything it holds stays a
+maintainer's next step. A PR the gate closes counts as a change to its issue, so
+follow-through triages the issue again within the hour. The type labelers label
 new items, `approve-contributor-ci.yml` approves fork CI that doesn't touch `.github/`, and
 `triage-floor-feed.yml` publishes the floor.
 
@@ -69,11 +76,42 @@ in Slack every Monday and labels nothing. A maintainer adds `sweep:close` to the
 should go; a daily run closes them once the label has been on for 48 hours with no comment from
 a person.
 
-`cloud-triage-audit` (`flows/agentic_audit.py`) looks for triage's own mistakes every morning
+The audit plan (`flows/agentic_audit.py`) looks for triage's own mistakes every morning
 before the digest. It gathers the closing-clock labels and closures automation applied in the
 last day, every automated write a person undid since, and every open item whose clock is still
-running, and the `audit` agent judges each against the issue itself. Its report goes to Slack;
-it writes nothing to GitHub. The plan comes from `fastmcp_triage_config.audit`.
+running, and the `audit` agent judges each against the issue itself. It also follows every
+decision triage carried out on its own in the last 30 days (each assignment is kept as a
+`fastmcp-triage-decision` artifact with its evidence) to its outcome on GitHub: merged,
+reverted, abandoned, unassigned by a person, or still open. The agent rates each decision
+good, bad or unclear, so a maintainer can review them and tighten the guards when triage
+gets played. Its report goes to Slack and the `fastmcp-triage-audit` artifact, which keeps the
+verdicts next to the outcome counts and each decision's outcome; it writes nothing to GitHub.
+
+The backlog plan (`flows/agentic_backlog_pass.py`) works through the open backlog a few
+items an hour (`backlog.per_run`, default 4), longest-waiting first, skipping bots, security
+work and items someone has claimed. Intake only runs when something changes, and most of the
+backlog stopped changing long ago, so this is what brings old items to an end state. For each
+item `gather` collects the body, every comment and review, linked issues and PRs (closed ones
+too), CI on the head, the diff, triage's last next step and leads from triage memory. The
+`backlog` agent picks one verdict (merge, take over, guide, close, assign, fix, decide, defer
+or wait) under the maintainer's standing rules, and the `backlog_challenge` agent applies the
+adversarial-review skill and tries to refute it. `deliver` records every verdict as a
+`fastmcp-triage-disposition-<n>` artifact; an item comes up again when it changes or after
+`backlog.revisit_days` (default 14). Only upheld closes that point at something checkable (a
+duplicate, a replacement, a merged fix, or a draft or unlinked PR idle for 14 days) and
+upheld assignments (with intake's checks) are carried out, at most three a run, each checked
+against GitHub again right before it happens: the item hasn't changed since the evidence was
+gathered, nobody else claimed it, a maintainer or bot didn't open it, and it isn't security
+work, held back by its author, or labeled `breaking change`, `high-priority` or `proposal`.
+Each write is a `fastmcp-triage-decision` artifact the audit follows; a reopen counts as an
+overruled decision. Merges, takeovers, fixes and questions are never carried out: they're
+listed for the maintainer in the `fastmcp-triage-backlog` artifact. Writes follow
+`github_writes.backlog` and default to a dry run. To see what the agents would read for some
+items without writing anything:
+
+```sh
+uv run python -m flows.agentic_backlog_pass 6195 7283 --out /tmp/bundles
+```
 
 `cloud-triage-health` (`flows/agentic_health.py`, hourly, no model) checks that nothing has
 silently stopped or dropped out of view: every scheduled job ran, no triage run failed or ended
@@ -110,7 +148,7 @@ skips items someone else holds. The server needs `WORK_ATPROTO_PASSWORD`; withou
 answer that claims are off.
 
 The Prefect Variable `fastmcp_triage_config` holds `github_writes` ("off", "dry_run" or "on",
-or per feature: `{"labels": "on", "sweep": "dry_run"}`; default "dry_run"), the sweep
+or per feature: `{"labels": "on", "assign": "on", "sweep": "dry_run"}`; default "dry_run"), the sweep
 thresholds under `sweep`, `memory` (`{"mode": "on"}`; default off), and `work` (claims, `{"mode": "on"}`; default off). All are read on every run, so changing them needs no deploy.
 Writes go out as the triage GitHub App, which needs Issues: write. Under `burst`, `max_items` (default 5) and
 `window_hours` (default 24) slow triage down for anyone who opens more issues and PRs than that
@@ -134,6 +172,20 @@ bash scripts/agentic_stack.sh results CONTROLLER_RUN_ID
 Role instructions come from `workflows/stack-skills.json` and are loaded at the
 item's base revision by `scripts/load_fastmcp_skills.sh`. Agent roles get no
 GitHub write credential.
+
+### Scheduled plans with code nodes
+
+The digest and the audit are execution plans with no deployment behind them: a
+`gather` code node collects the state, the agent node decides what to say, and a
+`deliver` code node posts it. A code node runs one function from this directory
+(`gather_context`, `deliver`) in Prefect's sandbox, downloading the directory at
+the deployed commit first, so the logic stays here and is tested like the flows.
+`flows/agentic_code_nodes.py` builds the plans into `code-plans/*.json`, with their
+schedules. Code nodes get no workspace credentials of their own; they run with the
+`fastmcp-triage-code-nodes` service account's key from the
+`fastmcp-triage-prefect-api-key` Secret block. Each deploy publishes these plans
+with the deployed commit filled in and activates them, and a schedule always runs
+the version active when it fires, so there is nothing to repin.
 
 ## Local checks
 
@@ -194,7 +246,8 @@ bash scripts/agentic_stack.sh deploy
 ```
 
 `deploy` validates the role plans, waits for no triage runs to be scheduled or in
-flight, registers the deployments from `prefect.yaml`, and immediately repins
+flight, registers the deployments from `prefect.yaml`, publishes the scheduled
+plans in `code-plans/` (`code-plans` does only that), and immediately repins
 `source_sha` in both triage automations. Flows refuse to run when their deployment
 version differs from the pinned `source_sha`, so those two steps stay back to back.
 It is a no-op when the commit is already live.
@@ -206,9 +259,10 @@ Workflows tooling, run `agentic_stack.sh register`, and update `source_sha` and 
 plan versions in both automations right away. If the alert template changed, re-run
 `agentic_stack.sh alerts`.
 
-The connected triage plan has no committed JSON, so the guard also refuses when
-`flows/agentic_triage_plan.py` or `flows/agentic_stack_plans.py` changed. Rebuild it
-with `uv run python -m flows.agentic_triage_plan --output triage.plan.json` (add
+The connected triage plan is committed as `workflows/fastmcp-triage.plan.json`, so
+the same guard covers it; a test keeps that file in step with
+`flows/agentic_triage_plan.py`. When it changed, rebuild it with
+`uv run python -m flows.agentic_triage_plan --output triage.plan.json` (add
 `--tier` only if the live runtime uses one), diff it against the active version of
 the `runtime.triage_plan` flow, validate, publish it to that flow, and update
 `runtime.triage_plan.version_id` in both automations.

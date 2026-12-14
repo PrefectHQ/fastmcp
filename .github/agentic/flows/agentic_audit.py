@@ -2,14 +2,12 @@
 
 Triage holds whatever it isn't sure of, but a wrong write still costs a reporter
 their issue, and until now a wrong call was found only when someone happened to
-look. This flow gathers what automation did on GitHub lately (labels that start a
-closing clock, and items it closed), the automated writes a person later undid, and
-every open item whose clock is still running. It hands them to the `audit` agent
-role, which judges each against the issue itself and writes a short report. The
-flow posts the report to Slack. Nothing here writes to GitHub.
-
-The agent plan comes from `fastmcp_triage_config.audit` ({"flow_id", "version_id"});
-without it the flow does nothing.
+look. The audit plan's `gather` code node collects what automation did on GitHub
+lately (labels that start a closing clock, and items it closed), the automated
+writes a person later undid, and every open item whose clock is still running. It hands them to the `audit` agent
+role, which judges each against the issue itself and writes a short report, and the
+`deliver` code node keeps the report and posts it to Slack. Nothing here writes to
+GitHub. The plan is built in `agentic_code_nodes.py`.
 """
 
 from __future__ import annotations
@@ -17,18 +15,19 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
-from uuid import UUID
+from uuid import uuid4
 
-from prefect import flow, get_run_logger
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
-from prefect.context import FlowRunContext
+from prefect.client.schemas.filters import ArtifactFilter
+from prefect.client.schemas.sorting import ArtifactSort
 from prefect.events import emit_event
-from prefect.variables import Variable
 
+from flows.agentic_assign import DECISION_TYPE
 from flows.agentic_github import GitHub
-from flows.agentic_labels import CONFIG_VARIABLE, DUPLICATE_LABEL, MRE_LABEL
-from flows.agentic_stack_runtime import AgentPlan, judge, secret_sync
+from flows.agentic_labels import DUPLICATE_LABEL, MRE_LABEL
+from flows.agentic_stack_plans import Audit
+from flows.agentic_stack_runtime import secret_sync
 from flows.agentic_sweep import SWEEP_LABEL
 
 REPOSITORY = "PrefectHQ/fastmcp"
@@ -37,6 +36,9 @@ CLOCK_LABELS = (MRE_LABEL, DUPLICATE_LABEL, SWEEP_LABEL)
 REPORT_KEY = "fastmcp-triage-audit"
 MAX_ITEMS = 30
 MAX_EVENT_PAGES = 10
+# How long the audit follows an autonomous decision to its outcome.
+DECISION_WINDOW = timedelta(days=30)
+MAX_DECISIONS = 50
 
 Request = Callable[[str], object]
 
@@ -175,7 +177,122 @@ def subject(request: Request, pages: Callable[[str], list[dict]], number: int) -
     }
 
 
-def gather(read: GitHub, now: datetime, hours: int) -> dict:
+def decision_records(now: datetime) -> list[dict]:
+    """Triage's autonomous decisions within `DECISION_WINDOW`, latest per issue."""
+    with get_client(sync_client=True) as client:
+        found = client.read_artifacts(
+            artifact_filter=ArtifactFilter(type={"any_": [DECISION_TYPE]}),
+            sort=ArtifactSort.CREATED_DESC,
+            limit=MAX_DECISIONS * 2,
+        )
+    records: dict[int, dict] = {}
+    for artifact in found:
+        data = artifact.data
+        if not isinstance(data, dict) or not data.get("at"):
+            continue
+        if parse_time(data["at"]) < now - DECISION_WINDOW:
+            continue
+        records.setdefault(data["issue_number"], data)
+    return list(records.values())[:MAX_DECISIONS]
+
+
+def outcome(request: Request, record: dict, now: datetime) -> dict:
+    """Where one autonomous decision ended up, from GitHub as it is now.
+
+    reverted: a commit on main reverts the PR. merged: the PR landed. unassigned:
+    a person took the assignee off the issue, which overrules the decision.
+    abandoned: the PR closed without merging. open: still under way, with its age.
+    not_assigned: GitHub didn't take the assignment and the PR wasn't reopened
+    either, so there is nothing to follow. A PR reopened in place of a refused
+    assignment is followed like an assignment, without the unassigned case.
+    """
+    if record.get("action") == "close":
+        return close_outcome(request, record, now)
+    if not record.get("assigned") and not record.get("bypassed"):
+        # GitHub refused the write; nobody overruled anything.
+        return {"outcome": "not_assigned"}
+    issue = request(f"repos/{REPOSITORY}/issues/{record['issue_number']}")
+    pull = request(f"repos/{REPOSITORY}/pulls/{record['pr_number']}")
+    if not isinstance(issue, dict) or not isinstance(pull, dict):
+        return {"outcome": "unreadable"}
+    assignees = {str(a.get("login", "")).lower() for a in issue.get("assignees") or []}
+    days = (now - parse_time(record["at"])).days
+    if pull.get("merged_at"):
+        query = quote(f'repo:{REPOSITORY} "#{record["pr_number"]}" revert')
+        found = request(f"search/commits?q={query}&per_page=5")
+        items = found.get("items") if isinstance(found, dict) else None
+        reverted = any(
+            "revert" in str((item.get("commit") or {}).get("message", "")).lower()
+            for item in items or []
+        )
+        return {"outcome": "reverted" if reverted else "merged", "days": days}
+    if record.get("assigned") and str(record["assignee"]).lower() not in assignees:
+        return {"outcome": "unassigned", "days": days}
+    if pull.get("state") == "closed":
+        return {"outcome": "abandoned", "days": days}
+    return {"outcome": "open", "days": days}
+
+
+def close_outcome(request: Request, record: dict, now: datetime) -> dict:
+    """reopened: a person undid the close, which overrules it. closed: it stands.
+    not_closed: the write didn't take, so there is nothing to follow. A duplicate
+    handed to the duplicate lifecycle is flagged while it waits, vetoed once a
+    person stopped it."""
+    if not record.get("closed"):
+        return {"outcome": "not_closed"}
+    item = request(f"repos/{REPOSITORY}/issues/{record['issue_number']}")
+    if not isinstance(item, dict):
+        return {"outcome": "unreadable"}
+    days = (now - parse_time(record["at"])).days
+    if record.get("via") and item.get("state") != "closed":
+        # A flagged duplicate waits out its cooldown; a person removing the label
+        # (or commenting, which makes the lifecycle remove it) vetoes it.
+        flagged = record["via"] in {
+            label.get("name") for label in item.get("labels") or []
+        }
+        return {"outcome": "flagged" if flagged else "vetoed", "days": days}
+    return {
+        "outcome": "closed" if item.get("state") == "closed" else "reopened",
+        "days": days,
+    }
+
+
+def decisions(
+    request: Request,
+    pages: Callable[[str], list[dict]],
+    records: list[dict],
+    now: datetime,
+) -> list[dict]:
+    """Each autonomous decision with its evidence, outcome and the issue itself."""
+    found = []
+    for record in records:
+        if record.get("action") == "close":
+            found.append(
+                {
+                    **record,
+                    **outcome(request, record, now),
+                    "issue": subject(request, pages, record["issue_number"]),
+                }
+            )
+            continue
+        pull = request(f"repos/{REPOSITORY}/pulls/{record['pr_number']}")
+        found.append(
+            {
+                **record,
+                **outcome(request, record, now),
+                "issue": subject(request, pages, record["issue_number"]),
+                "pr_title": pull.get("title") if isinstance(pull, dict) else None,
+                "pr_body": (pull.get("body") or "")[:1500]
+                if isinstance(pull, dict)
+                else None,
+            }
+        )
+    return found
+
+
+def gather(
+    read: GitHub, now: datetime, hours: int, records: list[dict] | None = None
+) -> dict:
     events = recent_events(read.request, now - timedelta(hours=hours))
 
     def history(number: int) -> list[dict]:
@@ -191,8 +308,18 @@ def gather(read: GitHub, now: datetime, hours: int) -> dict:
             + [item["number"] for item in writes]
         )
     )
+    made = decisions(read.request, read.pages, records or [], now)
     return {
         "since": (now - timedelta(hours=hours)).isoformat(),
+        "decisions": made,
+        "decision_outcomes": dict(
+            sorted(
+                {
+                    name: sum(1 for d in made if d.get("outcome") == name)
+                    for name in {d.get("outcome") for d in made}
+                }.items()
+            )
+        ),
         "writes": writes,
         "reversals": undone,
         "clocks": running,
@@ -203,69 +330,72 @@ def gather(read: GitHub, now: datetime, hours: int) -> dict:
     }
 
 
-def post(text: str, owner: UUID) -> None:
+def post(text: str) -> None:
     emit_event(
         event="fastmcp.triage.outcome",
         # The Slack automation (fastmcp-triage-outcome) matches fastmcp.triage.intake.*
-        resource={"prefect.resource.id": f"fastmcp.triage.intake.audit-{owner}"},
+        resource={"prefect.resource.id": f"fastmcp.triage.intake.audit-{uuid4()}"},
         payload={"text": text},
     )
 
 
-def retain(report: dict, owner: UUID) -> None:
+def retain(report: dict) -> None:
     with get_client(sync_client=True) as client:
         client.create_artifact(
-            ArtifactCreate(
-                key=REPORT_KEY,
-                flow_run_id=owner,
-                type="fastmcp-triage-audit",
-                data=report,
-            )
+            ArtifactCreate(key=REPORT_KEY, type="fastmcp-triage-audit", data=report)
         )
 
 
-def audit_plan(raw: object) -> AgentPlan | None:
-    value = raw.get("audit") if isinstance(raw, dict) else None
-    return AgentPlan.model_validate(value) if isinstance(value, dict) else None
-
-
-@flow(name="fastmcp-triage-audit", timeout_seconds=900)
-def audit(hours: int = 26) -> dict:
-    logger = get_run_logger()
-    plan = audit_plan(Variable.get(CONFIG_VARIABLE, default={}))
-    if plan is None:
-        logger.info("No audit plan configured; nothing to do")
-        return {"posted": False, "why": "no audit plan configured"}
-    context = FlowRunContext.get()
-    assert context is not None and context.flow_run is not None
-    owner = context.flow_run.id
+def gather_context(hours: int) -> dict:
+    """The gather code node: the writes, reversals and clocks the auditor judges."""
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
-    state: dict = {"now": now.isoformat(), **gather(read, now, hours)}
-    result, run_id = judge(
-        "audit", plan, {}, state, owner, now + timedelta(minutes=12), f"audit-{owner}"
-    )
-    logger.info(
-        "Audit agent (%s): %d mistakes, post=%s; %s",
-        run_id,
-        len(result["mistakes"]),
-        result["post"],
-        result["why"],
-    )
+    return {
+        "context": {
+            "now": now.isoformat(),
+            **gather(read, now, hours, decision_records(now)),
+        }
+    }
+
+
+def deliver(decision: dict, context: dict | None = None) -> dict:
+    """The deliver code node: keep the report, and post it when the auditor says so.
+
+    The report keeps the gathered decision outcomes next to the auditor's verdicts,
+    so a reader sees what happened to each assignment, not only the judgment.
+    """
+    result = Audit.model_validate(decision)
+    gathered = (context or {}).get("context", context or {})
     retain(
         {
-            "at": now.isoformat(),
-            "mistakes": result["mistakes"],
-            "reversals": state["reversals"],
-            "why": result["why"],
-        },
-        owner,
+            "at": datetime.now(UTC).isoformat(),
+            "mistakes": [mistake.model_dump() for mistake in result.mistakes],
+            "decisions": [verdict.model_dump() for verdict in result.decisions],
+            "decision_outcomes": gathered.get("decision_outcomes", {}),
+            "decision_records": [
+                {
+                    key: record.get(key)
+                    for key in (
+                        "issue_number",
+                        "pr_number",
+                        "action",
+                        "assignee",
+                        "outcome",
+                        "days",
+                    )
+                }
+                for record in gathered.get("decisions", [])
+            ],
+            "why": result.why,
+        }
     )
-    if result["post"] and result["text"].strip():
-        post(result["text"], owner)
+    posted = result.post and bool(result.text.strip())
+    if posted:
+        post(result.text)
     return {
-        "posted": bool(result["post"]),
-        "mistakes": [mistake["number"] for mistake in result["mistakes"]],
-        "reversals": [item["number"] for item in state["reversals"]],
-        "why": result["why"],
+        "delivery": {
+            "posted": posted,
+            "mistakes": [mistake.number for mistake in result.mistakes],
+            "why": result.why,
+        }
     }

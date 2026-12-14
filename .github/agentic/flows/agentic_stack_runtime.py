@@ -64,9 +64,11 @@ def gh_api(endpoint: str, environment: dict[str, str], timeout: int) -> Any:
     return run_json(["gh", "api", endpoint], environment, timeout)
 
 
+# GitHub's release downloads have 504'd for longer than a few seconds (12-10),
+# failing a whole intake over a tool fetch; back off for about two minutes.
 @task(
-    retries=3,
-    retry_delay_seconds=[2, 5, 10],
+    retries=4,
+    retry_delay_seconds=[5, 15, 30, 60],
     retry_jitter_factor=1,
     persist_result=False,
 )

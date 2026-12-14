@@ -25,6 +25,11 @@ REVIEW_PERMISSIONS = {
 }
 # Comments and labels on issues; nothing else.
 LABEL_PERMISSIONS = {"issues": "write"}
+# Assignments, plus reopening a gate-closed PR when GitHub refuses the assignee.
+ASSIGN_PERMISSIONS = {"issues": "write", "pull_requests": "write"}
+# Re-running the issue-link gate's failed runs after such a reopen. Kept apart so
+# an installation without it still assigns; the re-run is cosmetic.
+RERUN_PERMISSIONS = {"actions": "write"}
 
 
 @contextmanager

@@ -81,6 +81,25 @@
           },
           "maxLength": 8
         },
+        "asg": {
+          "type": "array",
+          "description": "Logins the item is assigned to.",
+          "items": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "maxLength": 3
+        },
+        "links": {
+          "type": "array",
+          "description": "For a PR, the issues its body closes with an auto-close keyword.",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxLength": 5
+        },
         "created": {
           "type": "string",
           "format": "datetime"

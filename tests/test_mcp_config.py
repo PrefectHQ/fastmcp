@@ -631,6 +631,54 @@ def test_parse_remote_config_with_transport():
     assert transport.url == "http://localhost:8000"
 
 
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        ({"type": "sse", "url": "http://localhost:8000/events"}, SSETransport),
+        ({"type": "http", "url": "http://localhost:8000/sse"}, StreamableHttpTransport),
+        (
+            {"type": "streamable-http", "url": "http://localhost:8000/sse"},
+            StreamableHttpTransport,
+        ),
+    ],
+)
+def test_parse_remote_config_with_type(entry: dict[str, str], expected: type):
+    """`type` names the transport of a remote server, as Claude Code and VS Code write it."""
+    mcp_config = MCPConfig.from_dict({"mcpServers": {"test_server": entry}})
+    server = mcp_config.mcpServers["test_server"]
+    assert isinstance(server, RemoteMCPServer)
+    assert type(server.to_transport()) is expected
+
+
+def test_remote_config_transport_takes_precedence_over_type():
+    server = RemoteMCPServer(
+        url="http://localhost:8000/events", transport="http", type="sse"
+    )
+    assert isinstance(server.to_transport(), StreamableHttpTransport)
+
+
+def test_remote_config_unrecognized_type_falls_back_to_url_inference():
+    """A `type` FastMCP has no transport for keeps loading and is inferred from the URL."""
+    mcp_config = MCPConfig.from_dict(
+        {
+            "mcpServers": {
+                "http_server": {
+                    "type": "streamableHttp",
+                    "url": "http://localhost:8000/mcp",
+                },
+                "sse_server": {
+                    "type": "streamableHttp",
+                    "url": "http://localhost:8000/sse",
+                },
+            }
+        }
+    )
+    assert isinstance(
+        mcp_config.mcpServers["http_server"].to_transport(), StreamableHttpTransport
+    )
+    assert isinstance(mcp_config.mcpServers["sse_server"].to_transport(), SSETransport)
+
+
 def test_parse_remote_config_with_url_inference():
     config = {
         "mcpServers": {

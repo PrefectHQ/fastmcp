@@ -21,6 +21,7 @@ from flows.agentic_native_triage import run_native_triage
 from flows.agentic_reproduction_evidence import validate_reproduction_patch
 from flows.agentic_review_delivery import deliver_reviews
 from flows.agentic_review_publication import EvidenceChanged
+from flows.agentic_settled import find_settled, retain_settled, reused, settled_revision
 from flows.agentic_stack import digest
 from flows.agentic_stack_policy import Batch
 from flows.agentic_stack_runtime import (
@@ -174,6 +175,18 @@ def run_batch(batch: Batch, runtime: Runtime, claims: WorkClaims | None = None) 
                     bins[destination].append(policy_outcome(number, route))
                     claims.release(number, destination)
                     continue
+                # The same evidence, prompts and route as the last settled outcome
+                # get that outcome back, whatever started this run (see
+                # flows.agentic_settled).
+                previous = find_settled(
+                    number,
+                    settled_revision(item, item_bundles, runtime, requested),
+                    runtime,
+                )
+                if previous is not None:
+                    bins[previous["destination"]].append(reused(previous))
+                    claims.release(number, previous["destination"])
+                    continue
                 bundle = (
                     item_bundles["existing_instructions"]
                     if route["route"] == "review_existing"
@@ -280,6 +293,18 @@ def run_batch(batch: Batch, runtime: Runtime, claims: WorkClaims | None = None) 
                             )
                         result["review_delivery"] = delivery
                         result["published_reviews"] = delivery.get("posted", [])
+                retain_settled(
+                    owner,
+                    number,
+                    settled_revision(
+                        item, item_bundles, runtime, requested, final_evidence
+                    ),
+                    destination,
+                    result,
+                    runtime,
+                    batch.id,
+                    final_evidence.get("base_sha"),
+                )
                 bins[destination].append(result)
                 claims.release(number, destination)
             except (
