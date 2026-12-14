@@ -232,12 +232,13 @@ func overStdio(ctx context.Context) bool { return ctx.Value(stdioKey{}) != nil }
 // skills/get, and resources/directory/read, then answer as if a hidden
 // skill were not served.
 func (s *Server) readableSkills(ctx context.Context, catalog map[string]*skills.Skill) map[string]*skills.Skill {
+	mayRead := s.readCheck(ctx, s.catalogProviders(ctx))
 	maps.DeleteFunc(catalog, func(path string, skill *skills.Skill) bool {
-		if !s.mayRead(ctx, skills.FileURI(path, skills.ManifestFile)) {
+		if !mayRead(skills.FileURI(path, skills.ManifestFile)) {
 			return true
 		}
 		for file := range skill.Files() {
-			if !s.mayRead(ctx, skills.FileURI(path, file)) {
+			if !mayRead(skills.FileURI(path, file)) {
 				return true
 			}
 		}
@@ -246,16 +247,23 @@ func (s *Server) readableSkills(ctx context.Context, catalog map[string]*skills.
 	return catalog
 }
 
-// mayRead reports whether a read of uri would pass the server's own
-// checks and every middleware's [Middleware.CheckResourceAccess].
-func (s *Server) mayRead(ctx context.Context, uri string) bool {
-	if s.readHidden(ctx, uri) || s.versioned.readRefused(ctx, uri) || s.readDisabled(ctx, uri) {
-		return false
-	}
-	req := &mcp.ReadResourceRequest{Params: &mcp.ReadResourceParams{URI: uri}}
+// readCheck returns the checks a skill file or resource update must
+// pass for the caller in ctx.
+func (s *Server) readCheck(ctx context.Context, providers []Provider) func(string) bool {
+	var req mcp.ReadResourceRequest
 	if state, ok := ctx.Value(chainKey{}).(*chainState); ok {
 		req.Session, _ = state.req.GetSession().(*mcp.ServerSession)
 		req.Extra = state.req.GetExtra()
 	}
-	return s.checkResourceAccess(ctx, req) == nil
+	// A resource can still be available under another alias. Skills and
+	// subscriptions must check the URI they actually publish.
+	hidden := s.servedResourceCheck(ctx, s.currentTransforms(), &req, s.sdk, providers)
+	return func(uri string) bool {
+		if s.readHidden(ctx, uri) || s.versioned.readRefused(ctx, uri) || s.readDisabled(ctx, uri, providers) || hidden(uri) {
+			return false
+		}
+		read := req
+		read.Params = &mcp.ReadResourceParams{URI: uri}
+		return s.checkResourceAccess(ctx, &read) == nil
+	}
 }

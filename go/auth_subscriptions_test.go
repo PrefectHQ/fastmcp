@@ -59,6 +59,38 @@ func subscribeAs(t *testing.T, s *fastmcp.Server, token string, uris ...string) 
 	}
 }
 
+type resourceAliases struct{ fastmcp.BaseTransform }
+
+func (resourceAliases) ListResources(_ context.Context, items []*mcp.Resource) ([]*mcp.Resource, error) {
+	for _, r := range items {
+		if r.URI == "data://original" {
+			alias := *r
+			alias.URI = "data://alias"
+			return append(items, &alias), nil
+		}
+	}
+	return items, nil
+}
+
+func TestResourceNotificationsCheckTheSubscribedAlias(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("aliases", quiet(), withTestStateKey())
+	fastmcp.AddResource(s, "data://original", helloResource)
+	s.AddTransform(resourceAliases{})
+	s.Disable(fastmcp.Match{Keys: []string{"resource:data://original@"}})
+	sent := sentUpdates(s)
+	subscribeAs(t, s, "read", "data://original", "data://alias")
+	if err := s.NotifyResourceUpdated(t.Context(), "data://original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.NotifyResourceUpdated(t.Context(), "data://alias"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(); !slices.Equal(got, []string{"data://alias"}) {
+		t.Errorf("sent %q, want only data://alias", got)
+	}
+}
+
 // subscriptionServers are servers where data://secret is a resource the
 // caller with the read scope may not read, and data://public one it may.
 var subscriptionServers = map[string]func() *fastmcp.Server{

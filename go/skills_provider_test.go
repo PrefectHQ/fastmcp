@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -415,6 +416,34 @@ func TestSkillCatalogProviderServesWhatItsLoaderReturns(t *testing.T) {
 
 	if got := listedURIs(t, s); !slices.Equal(got, []string{"skill://ops/deploy/SKILL.md"}) {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSkillVisibilityListsTheProvidersResourcesOncePerCatalog(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("skills")
+	skill := mixedSkill(t)
+	var loads atomic.Int32
+	s.AddSkillsProvider(fastmcp.NewSkillCatalogProvider(func(context.Context) (map[string]*skills.Skill, error) {
+		loads.Add(1)
+		return map[string]*skills.Skill{"mixed": skill}, nil
+	}))
+	s.AddTransform(fastmcp.BaseTransform{})
+	s.Disable(fastmcp.Match{Names: []string{"skill://other/SKILL.md"}})
+
+	cl := fastmcptest.Connect(t, s)
+	loads.Store(0)
+	entries, err := cl.ListSkills(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("skills = %v, want mixed", entries)
+	}
+	// Once for the skill catalog and once for its resource definitions,
+	// regardless of how many files a skill contains.
+	if n := loads.Load(); n > 2 {
+		t.Errorf("loaded catalog %d times, want at most twice", n)
 	}
 }
 

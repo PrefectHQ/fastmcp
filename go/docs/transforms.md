@@ -63,18 +63,19 @@ To find a component's transformed form, the server lists that component
 alone through its transforms, and takes what they list beyond what they
 list for an empty list. A custom transform whose output for one
 component depends on the rest of the list is judged on that component
-alone. When a transform lists the component under several names, the
-component is judged under its own name and every name it is listed
-under, and a rule that hides any of them hides it. When a transform
-fails or panics on that one-component list, or on an empty one, and any
-rule applies, the component is disabled. A component a transform leaves
-out of the list, as a search transform does, is judged under its own
-name. A get or read also checks the prompt, resource, or template as the
-transforms list it among the server's full list, as a call checks the
-tool the transforms serve, so a transform whose one-component list
-disagrees with its full list cannot serve what a rule hides. A
-completion request names a prompt or template as the transforms list it,
-and reaches the completer of the component below them.
+alone. When a transform lists several aliases for the same component,
+the server checks each alias separately. Disabling one leaves the others
+available. The original name counts only if the transform lists it too.
+When a transform fails or panics on that one-component list, or on an
+empty one, and any rule applies, the component is disabled. A component
+a transform leaves out of the list, as a search transform does, is judged
+under its own name.
+
+A get or read also checks how the prompt, resource, or template appears
+in the full list. Skills and resource updates check the URI they publish.
+A call checks the tool the transforms serve. A completion request names
+a prompt or template as the transforms list it and reaches the completer
+of the component below them.
 
 `ToolProvider` and `Server.MountedTool` follow a tool through the
 server's transforms and a provider's or mounted server's, so a renamed
@@ -298,9 +299,10 @@ server with `fastmcp.CallTool`.
 
 ## What differs from Python FastMCP
 
-- A transform that lists one component under two names, as an alias,
-  has both names hidden by a rule that hides either one. Python judges
-  each listed form on its own and keeps the other.
+- The server selects a version before a transform lists aliases. If a
+  rule hides only the newest version of one alias, another alias can
+  keep that version visible. The first alias then disappears instead of
+  falling back to an older version.
 - `ToolConfig.Fn` takes the arguments as a map, checked against the
   transformed schema; Python builds the schema from the function's
   signature.

@@ -12,7 +12,7 @@ func TestAReadNoComponentAnswersIsNotDisabled(t *testing.T) {
 	s := New("s")
 	s.Disable(Match{Names: []string{"data://other"}})
 
-	if s.readDisabled(t.Context(), "data://nowhere") {
+	if s.readDisabled(t.Context(), "data://nowhere", s.currentProviders()) {
 		t.Fatal("disabled")
 	}
 }
@@ -56,7 +56,7 @@ func TestReadDisabledFollowsTheRead(t *testing.T) {
 		func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) { return nil, nil })
 	s.Disable(Match{Tags: []string{"internal"}})
 
-	if s.readDisabled(t.Context(), "own://1") || !s.readDisabled(t.Context(), "data://direct") {
+	if s.readDisabled(t.Context(), "own://1", s.currentProviders()) || !s.readDisabled(t.Context(), "data://direct", s.currentProviders()) {
 		t.Fatal("wrong")
 	}
 }
@@ -94,5 +94,14 @@ func TestACallOutsideDispatchIsCheckedAsItIs(t *testing.T) {
 
 	if got := sentRequest(t.Context(), req); got != req {
 		t.Fatalf("%v", got)
+	}
+}
+
+func TestCatalogListsPreserveTheToolOwner(t *testing.T) {
+	t.Parallel()
+	source := &listedResources{Provider: &versionedComponents{}}
+	var path toolPath
+	if !follow(t.Context(), source, "read", &path) || path.provider != nil {
+		t.Fatal("the catalog wrapper hid a server-owned tool")
 	}
 }

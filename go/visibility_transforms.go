@@ -16,17 +16,15 @@ import (
 // beyond what they list for an empty list, such as a search transform's
 // own tools.
 //
-// One form is the component's. None, as a search transform lists, leaves
-// the component under its own name, which is how Python's search transform
-// passes a call through. Several forms are ambiguous: the component is
-// judged under its own name and every form, and any rule that hides one
-// hides it. When a transform fails or panics, no form is known, and
-// transformedViews returns false, so that the component is disabled.
-func (s *Server) transformedViews(ctx context.Context, item any) ([]componentView, bool) {
+// A transform can list several aliases. The original name counts only
+// if it appears in the list or the transform lists no forms at all, as
+// when a search transform passes calls through. A failure or panic leaves
+// no forms, so the server disables the component.
+func (s *Server) transformedViews(ctx context.Context, item any) []componentView {
 	own := viewOf(item)
 	ts := s.currentTransforms()
 	if len(ts) == 0 {
-		return []componentView{own}, true
+		return []componentView{own}
 	}
 	var forms []componentView
 	var ok bool
@@ -41,15 +39,10 @@ func (s *Server) transformedViews(ctx context.Context, item any) ([]componentVie
 		t, _ := item.(*mcp.ResourceTemplate)
 		forms, ok = formsThrough(ctx, ts, t, Transform.ListResourceTemplates)
 	}
-	switch {
-	case !ok:
-		return nil, false
-	case len(forms) == 1:
-		return forms, true
-	case len(forms) == 0:
-		return []componentView{own}, true
+	if ok && len(forms) == 0 {
+		return []componentView{own}
 	}
-	return append([]componentView{own}, forms...), true
+	return forms
 }
 
 // formsThrough returns what ts list for item that they do not list for an

@@ -172,6 +172,45 @@ type colorArgs struct {
 	Color string `json:"color"`
 }
 
+type promptAlias struct{ listingOnly }
+
+func (promptAlias) ListPrompts(_ context.Context, ps []*mcp.Prompt) ([]*mcp.Prompt, error) {
+	for _, p := range ps {
+		if p.Name == "secret" {
+			alias := *p
+			alias.Name = "pub"
+			return append(ps, &alias), nil
+		}
+	}
+	return ps, nil
+}
+
+func TestPromptAliasKeepsItsCompleterWhenTheOriginalIsHidden(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("aliases")
+	fastmcp.AddPrompt(s, "secret", func(context.Context, struct {
+		Color string `json:"color,omitempty"`
+	},
+	) (string, error) {
+		return "visible", nil
+	}, fastmcp.Complete("color", startingWith))
+	s.EnableOnly(fastmcp.Match{Keys: []string{"prompt:pub@"}})
+	cl := serve(t, s, promptAlias{})
+	if got := getPrompt(t, cl, "secret"); got != `calling "prompts/get": unknown prompt "secret"` {
+		t.Errorf("get secret = %q, want unknown prompt", got)
+	}
+	if got := getPrompt(t, cl, "pub"); got != "visible" {
+		t.Errorf("get pub = %q, want visible", got)
+	}
+	res, err := cl.Complete(t.Context(), &mcp.CompleteReference{Type: "ref/prompt", Name: "pub"}, "color", "a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(res.Completion.Values, " "); got != "amber azure" {
+		t.Errorf("complete = %q, want amber azure", got)
+	}
+}
+
 func TestCompletionAnswersARenamedPromptByItsListedName(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
