@@ -24,7 +24,9 @@ Example:
 
 from __future__ import annotations
 
+import re
 from typing import Literal
+from urllib.parse import urlparse
 
 from key_value.aio.protocols import AsyncKeyValue
 from pydantic import AnyHttpUrl
@@ -40,6 +42,56 @@ from fastmcp.utilities.auth import parse_scopes
 from fastmcp.utilities.logging import get_logger
 
 logger = get_logger(__name__)
+
+_COGNITO_ORIGINAL_HOST_RE = re.compile(
+    r"^cognito-idp\.[a-z0-9]+(?:-[a-z0-9]+)+\.amazonaws\.com(?:\.cn)?$"
+)
+_COGNITO_UPDATED_HOST_RE = re.compile(
+    r"^issuer-cognito-idp\.[a-z0-9]+(?:-[a-z0-9]+)+\.amazonaws\.com(?:\.cn)?$"
+)
+
+
+def _cognito_expected_issuers(discovered_issuer: str) -> str | list[str]:
+    """Return the accepted Cognito issuer URLs for a discovered user pool issuer.
+
+    An AWS Cognito user pool can emit tokens with either the original issuer
+    (`https://cognito-idp.<region>.amazonaws.com/<pool_id>`) or the updated
+    issuer (`https://issuer-cognito-idp.<region>.amazonaws.com/<pool_id>`),
+    while OIDC discovery on `cognito-idp` advertises the original host. Both
+    issuers identify the same user pool and share the same signing keys, so
+    accepting both supports user pools on either issuer and zero-downtime
+    transitions between them.
+
+    Non-Cognito issuer URLs are returned unchanged.
+    """
+    parsed = urlparse(discovered_issuer)
+    pool_segment = parsed.path[1:] if parsed.path.startswith("/") else ""
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname is None
+        or parsed.port is not None
+        or parsed.username is not None
+        or parsed.password is not None
+        or not pool_segment
+        or pool_segment in {".", ".."}
+        or "/" in pool_segment
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
+        return discovered_issuer
+
+    if _COGNITO_ORIGINAL_HOST_RE.fullmatch(parsed.hostname):
+        updated_issuer = f"https://issuer-{parsed.hostname}{parsed.path}"
+        return [discovered_issuer, updated_issuer]
+
+    if _COGNITO_UPDATED_HOST_RE.fullmatch(parsed.hostname):
+        original_issuer = (
+            f"https://{parsed.hostname.removeprefix('issuer-')}{parsed.path}"
+        )
+        return [discovered_issuer, original_issuer]
+
+    return discovered_issuer
 
 
 class AWSCognitoTokenVerifier(JWTVerifier):
@@ -257,6 +309,9 @@ class AWSCognitoProvider(OIDCProxy):
     ) -> AWSCognitoTokenVerifier:
         """Creates a Cognito-specific token verifier with claim filtering.
 
+        Accepts both AWS Cognito's original (`cognito-idp`) and updated
+        (`issuer-cognito-idp`) issuer URLs for the discovered user pool.
+
         Args:
             algorithm: Optional token verifier algorithm
             audience: Optional token verifier audience
@@ -264,7 +319,7 @@ class AWSCognitoProvider(OIDCProxy):
             timeout_seconds: HTTP request timeout in seconds
         """
         return AWSCognitoTokenVerifier(
-            issuer=str(self.oidc_config.issuer),
+            issuer=_cognito_expected_issuers(str(self.oidc_config.issuer)),
             audience=audience or self.client_id,
             algorithm=algorithm,
             jwks_uri=str(self.oidc_config.jwks_uri),
