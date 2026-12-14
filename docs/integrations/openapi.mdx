@@ -438,6 +438,8 @@ mcp = FastMCP.from_openapi(
 
 Tool arguments map to the parameters and request body that the operation declares. By default, FastMCP logs a warning and drops any other arguments. With [strict input validation](/servers/tools#validation-modes) enabled, the call fails instead, with an error naming the unknown arguments and the accepted ones, and no request is sent.
 
+The exception is a JSON request body whose schema allows `additionalProperties`, such as a Pydantic model with `extra="allow"`. Its tool schema allows additional properties too, and any argument that is not a declared parameter or body property is sent as an extra field of the body, in both modes.
+
 A header parameter that the operation declares takes the value the tool call supplies. Otherwise, headers you configure on the HTTP client are sent with each request, except `Host`, which FastMCP takes from the request URL. When the MCP server runs over HTTP, FastMCP also forwards headers from the incoming MCP request. Only `Authorization`, `Cookie`, connection headers such as `Host`, and MCP transport headers (`Mcp-Session-Id`, `Mcp-Protocol-Version`, ...) are left out, so any other header the client sends, including a custom credential like `X-Api-Key`, reaches the API. Forwarded headers only fill in headers that the outgoing request does not already set.
 
 Set `forward_client_headers` on `FastMCP.from_openapi`, `FastMCP.from_fastapi` or `OpenAPIProvider` to narrow this: `False` forwards no client headers, and a list of names forwards only those.
@@ -537,6 +539,8 @@ If a backend depended on Python list strings for non-empty string arrays, adapt 
 ### JSON Request Bodies
 
 Dictionary bodies without named properties use one tool argument containing the entire dictionary. For a dictionary schema titled `Labels`, calling the tool with `{"labels": {"team": "infra"}}` sends `{"team": "infra"}` to the API. Schemas without a title use the argument name `body`.
+
+When a whole-body JSON schema accepts `null`, passing `{"body": null}` sends the JSON document `null` with the declared JSON Content-Type. Omitting an optional whole-body argument sends no request body.
 
 If a whole-body argument shares a name with a path, query, header, or cookie parameter, the HTTP parameter receives a location suffix. For example, an array body titled `Values` and a query parameter named `values` become `values` and `values__query`; calling with `{"values": [1, 2], "values__query": "active"}` sends `[1, 2]` as the body and `?values=active` in the URL.
 

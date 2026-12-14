@@ -1,29 +1,28 @@
-"""GitHub webhooks -> triage floor event records on prefect.io, as they happen.
+"""GitHub webhooks -> triage floor event records on fastmcp-triage.prefect.io, as they happen.
 
-GitHub posts each issue, PR, comment, review and release event here. The
+GitHub posts each issue, PR, comment, review, release and workflow run event
+here, and a Prefect Cloud automation posts each triage flow run's state
+changes to /prefect. The
 receiver checks GitHub's signature, turns the event into the same
-`io.prefect.fastmcp.floor.event` record the triage-floor-feed Action writes
+`io.prefect.triage.floor.event` record the triage-floor-feed Action writes
 (using that script's own `to_event`), and writes it to the PDS straight away.
 Viewers get it over Jetstream about a second after the event, instead of after
 an Actions runner boots.
 
-Stdlib only, so the image stays small and cold starts stay fast on Cloud Run.
+It runs on Horizon (server.py, which serves `handle` as HTTP routes) or, for
+local runs and tests, as a stdlib server (`python main.py`).
 
 Environment:
     WEBHOOK_SECRET    the secret configured on the GitHub webhook
-    ATPROTO_HANDLE    prefect.io
-    ATPROTO_PDS       https://witchesbutter.us-west.host.bsky.network
+    ATPROTO_HANDLE    fastmcp-triage.prefect.io
+    ATPROTO_PDS       https://pds.prefect.io
     ATPROTO_PASSWORD  an app password for that account
+    PREFECT_TOKEN     bearer token the Prefect Cloud automation sends to /prefect
     PORT              set by the host
-
-On App Engine the two secrets come from Secret Manager instead (see app.yaml):
-set SECRETS_PROJECT and the instance's service account reads
-floor-receiver-webhook-secret and floor-receiver-atproto-password at startup.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import json
@@ -34,14 +33,23 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Protocol
 
 # In the image the feed script sits next to this file; in the repo, one level up.
 sys.path.append(str(Path(__file__).resolve().parent.parent))
-from triage_floor_feed import NSID, REPO, to_event  # noqa: E402
+from triage_floor_feed import (  # noqa: E402
+    NSID,
+    REPO,
+    to_ci,
+    to_event,
+    to_run,
+    to_stage,
+)
 
 MAX_BODY = 5 * 1024 * 1024  # GitHub caps webhook payloads at 25MB; ours are small
 # GitHub event names the feed script knows how to turn into records
@@ -51,6 +59,7 @@ EVENTS = {
     "issue_comment",
     "pull_request_review",
     "release",
+    "workflow_run",
 }
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -153,32 +162,162 @@ def put(body: dict, token: str) -> None:
         xrpc("com.atproto.repo.putRecord", body, token)
 
 
-def publish(name: str, delivery: str, payload: dict) -> str:
-    """Write the record for one event. Returns what happened, for the log."""
-    if (payload.get("repository") or {}).get("full_name") != REPO:
-        return "other repository"
-    record = to_event(name, payload, datetime.now(UTC))
-    if record is None:
-        return "nothing to show"
+def expired(error: PdsError) -> bool:
+    return error.error in {"ExpiredToken", "InvalidToken"} or error.status == 401
+
+
+def get_record(collection: str, rkey: str, session: dict) -> dict | None:
+    request = urllib.request.Request(
+        f"{os.environ['ATPROTO_PDS'].rstrip('/')}/xrpc/com.atproto.repo.getRecord?"
+        + urllib.parse.urlencode(
+            {"repo": session["did"], "collection": collection, "rkey": rkey}
+        ),
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=4) as response:
+            return json.loads(response.read()).get("value")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 400:  # RecordNotFound
+            return None
+        raise PdsError("com.atproto.repo.getRecord", exc.code, None) from None
+
+
+NEWER_ONLY = threading.Lock()
+
+
+def write(collection: str, rkey: str, record: dict, newer_only: bool = False) -> bool:
+    """Put one record, logging in again once if the session went stale.
+
+    With newer_only, a record whose `at` is older than the stored one is
+    dropped: webhooks can arrive out of order, and a late "in progress" must
+    not overwrite "completed". Returns whether it was written.
+    """
+    if newer_only:
+        # one read-check-write at a time, so two overlapping deliveries for the
+        # same run can't both pass the check (the app runs one instance)
+        with NEWER_ONLY:
+            stored = get_record(collection, rkey, SESSION.get())
+            if stored and str(stored.get("at", "")) > str(record.get("at", "")):
+                return False
+            return write(collection, rkey, record)
     session = SESSION.get()
     body = {
         "repo": session["did"],
-        "collection": f"{NSID}.event",
-        "rkey": rkey_for(delivery),
+        "collection": collection,
+        "rkey": rkey,
         "record": record,
         "validate": False,
     }
     try:
         put(body, session["accessJwt"])
     except PdsError as error:
-        if error.error not in {"ExpiredToken", "InvalidToken"} and error.status != 401:
+        if not expired(error):
             raise
         session = SESSION.get(stale=session["accessJwt"])
         put(body, session["accessJwt"])
+    return True
+
+
+def publish(name: str, delivery: str, payload: dict) -> str:
+    """Write the record for one event. Returns what happened, for the log."""
+    if (payload.get("repository") or {}).get("full_name") != REPO:
+        return "other repository"
+    if name == "workflow_run":
+        ci = to_ci(payload)
+        if ci is None:
+            # a run on a PR branch becomes a "checks" event for that PR
+            event = to_event(name, payload, datetime.now(UTC))
+            if event is None:
+                return "nothing to show"
+            write(f"{NSID}.event", rkey_for(delivery), event)
+            return f"checks #{event.get('number', '')} {event.get('conclusion', '')}"
+        rkey, record = ci
+        if not write(f"{NSID}.ci", rkey, record, newer_only=True):
+            return "older than what is stored"
+        return f"ci {record['workflow']} {record['status']}"
+    record = to_event(name, payload, datetime.now(UTC))
+    if record is None:
+        return "nothing to show"
+    write(f"{NSID}.event", rkey_for(delivery), record)
     return f"{record['kind']} #{record.get('number', '')}"
 
 
+def publish_run(body: dict) -> str:
+    """Write the floor record for one Prefect call: a flow-run state change, or a
+    triage stage outcome."""
+    if body.get("event") == "fastmcp.triage.stage":
+        stage = to_stage(body)
+        if stage is None:
+            return "nothing to show"
+        rkey, record = stage
+        write(f"{NSID}.event", rkey, record)
+        return f"stage {record['stage']} #{record['number']}"
+    run = to_run(body)
+    if run is None:
+        return "nothing to show"
+    rkey, record = run
+    if not write(f"{NSID}.run", rkey, record, newer_only=True):
+        return "older than what is stored"
+    return f"run {record['flow']} {record['state']}"
+
+
+def prefect_token_ok(header: str | None) -> bool:
+    token = os.environ.get("PREFECT_TOKEN", "")
+    return bool(token) and hmac.compare_digest(f"Bearer {token}", header or "")
+
+
+class Headers(Protocol):
+    """Request headers, looked up case-insensitively (stdlib or Starlette)."""
+
+    def get(self, key: str, /) -> str | None: ...
+
+
+def handle(path: str, headers: Headers, body: bytes) -> tuple[int, str]:
+    """One POST to the receiver -> (HTTP status, short text for the log)."""
+    if path not in {"/github", "/prefect"}:
+        return 404, ""
+    if not body or len(body) > MAX_BODY:
+        return 413, ""
+    if path == "/prefect":
+        return handle_prefect(headers, body)
+    if not signed(body, headers.get("X-Hub-Signature-256")):
+        log.warning("rejected a delivery with a bad signature")
+        return 401, ""
+    name = headers.get("X-GitHub-Event", "")
+    delivery = headers.get("X-GitHub-Delivery", "")
+    if name == "ping":
+        return 200, "pong"
+    if name not in EVENTS or not delivery:
+        return 202, "ignored"
+    try:
+        outcome = publish(name, delivery, json.loads(body))
+    except (PdsError, OSError, ValueError, KeyError) as error:
+        log.error("delivery %s failed: %s", delivery, error)
+        # 502 marks it failed in the hook's delivery log, where it can be
+        # redelivered; the Action's snapshot still corrects the floor's state
+        return 502, ""
+    log.info("delivery %s %s: %s", delivery, name, outcome)
+    return 202, outcome
+
+
+def handle_prefect(headers: Headers, body: bytes) -> tuple[int, str]:
+    # a Prefect Cloud automation posts each triage flow run's state changes here
+    if not prefect_token_ok(headers.get("Authorization")):
+        log.warning("rejected a Prefect call with a bad token")
+        return 401, ""
+    try:
+        payload = json.loads(body)
+        outcome = publish_run(payload if isinstance(payload, dict) else {})
+    except (PdsError, OSError, ValueError, KeyError) as error:
+        log.error("prefect call failed: %s", error)
+        return 502, ""
+    log.info("prefect: %s", outcome)
+    return 202, outcome
+
+
 class Handler(BaseHTTPRequestHandler):
+    """The stdlib server, for running the receiver locally and in tests."""
+
     server_version = "floor-receiver"
 
     def log_message(self, format: str, *args: object) -> None:  # quiet access log
@@ -193,68 +332,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:
-        # not /healthz: App Engine reserves paths ending in "z"
         self._reply(200 if self.path == "/health" else 404, "ok")
 
     def do_POST(self) -> None:
-        if self.path != "/github":
-            return self._reply(404)
         length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > MAX_BODY:
+        if length > MAX_BODY:
             return self._reply(413)
-        body = self.rfile.read(length)
-        if not signed(body, self.headers.get("X-Hub-Signature-256")):
-            log.warning("rejected a delivery with a bad signature")
-            return self._reply(401)
-        name = self.headers.get("X-GitHub-Event", "")
-        delivery = self.headers.get("X-GitHub-Delivery", "")
-        if name == "ping":
-            return self._reply(200, "pong")
-        if name not in EVENTS or not delivery:
-            return self._reply(202, "ignored")
-        try:
-            outcome = publish(name, delivery, json.loads(body))
-        except (PdsError, OSError, ValueError, KeyError) as error:
-            log.error("delivery %s failed: %s", delivery, error)
-            # 502 marks it failed in the hook's delivery log, where it can be
-            # redelivered; the Action's snapshot still corrects the floor's state
-            return self._reply(502)
-        log.info("delivery %s %s: %s", delivery, name, outcome)
-        self._reply(202, outcome)
-
-
-SECRETS = {
-    "WEBHOOK_SECRET": "floor-receiver-webhook-secret",
-    "ATPROTO_PASSWORD": "floor-receiver-atproto-password",
-}
-METADATA = "http://metadata.google.internal/computeMetadata/v1"
-
-
-def load_secrets() -> None:
-    """Fill missing secret env vars from Secret Manager, as the instance's account."""
-    project = os.environ.get("SECRETS_PROJECT")
-    missing = [name for name in SECRETS if not os.environ.get(name)]
-    if not project or not missing:
-        return
-    token_request = urllib.request.Request(
-        f"{METADATA}/instance/service-accounts/default/token",
-        headers={"Metadata-Flavor": "Google"},
-    )
-    with urllib.request.urlopen(token_request, timeout=5) as response:
-        token = json.loads(response.read())["access_token"]
-    for name in missing:
-        request = urllib.request.Request(
-            "https://secretmanager.googleapis.com/v1/projects/"
-            f"{project}/secrets/{SECRETS[name]}/versions/latest:access",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        with urllib.request.urlopen(request, timeout=5) as response:
-            data = json.loads(response.read())["payload"]["data"]
-        os.environ[name] = base64.b64decode(data).decode().strip()
+        body = self.rfile.read(length) if length > 0 else b""
+        self._reply(*handle(self.path, self.headers, body))
 
 
 def main() -> None:
-    load_secrets()
     port = int(os.environ.get("PORT", "8080"))
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 

@@ -1,0 +1,88 @@
+{
+  "lexicon": 1,
+  "id": "io.prefect.triage.work.activity",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "An append-only log of claims: claimed, progress, released and expired.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": [
+          "repo",
+          "kind",
+          "createdAt"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "GitHub repository, owner/name."
+          },
+          "kind": {
+            "type": "string",
+            "knownValues": [
+              "claimed",
+              "progress",
+              "released",
+              "expired"
+            ],
+            "maxGraphemes": 20,
+            "maxLength": 200
+          },
+          "target": {
+            "type": "string",
+            "maxGraphemes": 60,
+            "maxLength": 600
+          },
+          "holder": {
+            "type": "string",
+            "maxGraphemes": 16,
+            "maxLength": 160
+          },
+          "agent": {
+            "type": "string",
+            "maxGraphemes": 20,
+            "maxLength": 200
+          },
+          "phase": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "fence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outcome": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "reason": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "usedRelated": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxLength": 20,
+            "description": "Related issue or PR numbers the worker used."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

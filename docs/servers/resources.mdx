@@ -214,6 +214,12 @@ return ResourceResult(b"\x00\x01\x02")         # binary content
 <ParamField body="meta" type="dict[str, Any] | None">
   Result-level metadata, included in the MCP response's `_meta` field.
 </ParamField>
+<ParamField body="ttl_ms" type="int | None">
+  Optional per-read cache freshness hint in milliseconds (`ttl_ms`). Overrides any server-wide `cache_ttl` (which is in seconds). Setting `ttl_ms=0` marks the response as immediately stale for clients. This is a client freshness hint only and does not affect server-side `ResponseCachingMiddleware`. Works even if the server has no `cache_ttl` configured.
+</ParamField>
+<ParamField body="cache_scope" type='"public" | "private" | None'>
+  Optional per-read cache scope (`"public"` or `"private"`). Dictates whether a cached response may be shared across authorization contexts (`"public"`) or only within the same context (`"private"`).
+</ParamField>
 </Card>
 
 <Card title="ResourceContent">
@@ -377,7 +383,7 @@ mcp.add_resource(page_resource)
 -   `TextResource`: For simple string content.
 -   `BinaryResource`: For raw `bytes` content.
 -   `FileResource`: Reads content from a local file path. Handles text/binary modes, encoding, and lazy reading.
--   `HttpResource`: Fetches content from an HTTP(S) URL on the server side when a client reads it (requires `httpx2`).
+-   `HttpResource`: Fetches content from an HTTP(S) URL on the server side when a client reads it (requires `httpx2`). Declared `text/*`, JSON, XML, `+json`, and `+xml` media types return text using the HTTP response charset. The default is `application/json`. Other declared media types, including `image/png` and `application/pdf`, return an MCP blob containing the downloaded bytes.
 -   `DirectoryResource`: Lists files in a local directory (returns JSON).
 -   (`FunctionResource`: Internal class used by `@mcp.resource`).
 

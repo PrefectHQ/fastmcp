@@ -196,8 +196,9 @@ class TestToolFunctionSource:
             },
         )
         source = _tool_function_source(tool)
-        assert "timeout: Annotated[int" in source
-        assert "= 30" in source
+        assert "timeout: Annotated[int | None" in source
+        assert "show_default=lambda _: '30'" in source
+        assert "= None" in source
 
     def test_no_params(self):
         tool = mcp_types.Tool(
@@ -355,15 +356,15 @@ class TestToolFunctionSource:
             },
         )
         source = _tool_function_source(tool)
-        # Default should be JSON string, not Python dict
-        # pydantic_core.to_json produces compact JSON
-        assert '= \'{"timeout":30,"retry":true}\'' in source
-        # Should parse safely even with default
+        # The default is shown in help only; omitted options are not sent.
+        assert 'show_default=lambda _: \'{"timeout":30,"retry":true}\'' in source
+        assert "= None" in source
         assert "isinstance(_arguments['options'], str)" in source
         compile(source, "<test>", "exec")
 
-    def test_name_collision_detection(self):
-        """Test that parameter name collisions are detected."""
+    def test_name_collision_disambiguation(self):
+        """Properties that sanitize to the same parameter name are disambiguated
+        like colliding flags are, instead of aborting the whole script."""
         tool = mcp_types.Tool(
             name="test",
             input_schema={
@@ -373,9 +374,13 @@ class TestToolFunctionSource:
                 },
             },
         )
-        # Should raise ValueError for collision
-        with pytest.raises(ValueError, match="both sanitize to 'content_type'"):
-            _tool_function_source(tool)
+        source = _tool_function_source(tool)
+        # Both properties survive under distinct parameter names, and the
+        # call dict keeps the original schema names.
+        assert "content_type_2" in source
+        assert "'content-type':" in source
+        assert "'content_type':" in source
+        compile(source, "<test>", "exec")
 
 
 # ---------------------------------------------------------------------------
@@ -1126,3 +1131,28 @@ class TestResolveToolParamFlags:
         assert "--userId <value>" in content
         assert "| `--user-id` |" in content
         assert "| `--userId` |" in content
+
+
+class TestSkillParameterTableRows:
+    def _rows(self, properties: dict) -> list[str]:
+        tool = mcp_types.Tool(
+            name="t", input_schema={"type": "object", "properties": properties}
+        )
+        content = generate_skill_content(
+            server_name="s", cli_filename="cli.py", tools=[tool]
+        )
+        return [line for line in content.splitlines() if line.startswith("| `--")]
+
+    def test_crlf_description_stays_on_one_row(self):
+        rows = self._rows({"city": {"type": "string", "description": "A.\r\nB.\rC."}})
+        assert rows == ["| `--city` | string | no | A. B. C. |"]
+
+    def test_newline_in_type_stays_on_one_row(self):
+        rows = self._rows({"units": {"type": "metric\nimperial"}})
+        assert len(rows) == 1
+        assert "\r" not in rows[0] and "metric imperial" in rows[0]
+
+    def test_non_string_type_does_not_crash(self):
+        rows = self._rows({"z": {"type": {"nested": "string"}}, "w": {"type": [{}]}})
+        assert len(rows) == 2
+        assert all("| any |" in row for row in rows)

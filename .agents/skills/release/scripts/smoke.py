@@ -79,6 +79,10 @@ SERVER = textwrap.dedent("""
                 requested_schema={"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"]}))})
         return f"{ctx.input_responses['n'].action}:{ctx.input_responses['n'].content['value']}"
     @mcp.tool
+    def whoami() -> str:
+        from fastmcp.server.dependencies import get_http_headers
+        return get_http_headers(include_all=True).get("authorization", "none")
+    @mcp.tool
     async def grow() -> str:
         @mcp.tool(name="grown")
         def _g() -> str: return "g"
@@ -89,6 +93,11 @@ SERVER = textwrap.dedent("""
         if len(sys.argv) > 1 and sys.argv[1] == "proxy":
             from fastmcp.server import create_proxy
             create_proxy(sys.argv[2]).run(transport="http", port=int(sys.argv[3]), show_banner=False, log_level="warning")
+        elif len(sys.argv) > 1 and sys.argv[1] == "authproxy":
+            from fastmcp.server import create_proxy
+            from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+            auth = StaticTokenVerifier(tokens={"proxy-token": {"client_id": "c", "scopes": []}})
+            create_proxy(sys.argv[2], auth=auth).run(transport="http", port=int(sys.argv[3]), show_banner=False, log_level="warning")
         elif len(sys.argv) > 1:
             mcp.run(transport="http", port=int(sys.argv[1]), show_banner=False, log_level="warning")
         else:
@@ -553,21 +562,22 @@ record("PROBE", "#6510 UsageMiddleware", usage)
 
 EVENTS_SERVER = textwrap.dedent("""
     import sys
+    from pydantic import BaseModel
     from fastmcp import FastMCP
-    from fastmcp.experimental.events import Event, EventBatch, EventPoll, EventsExtension
+    from fastmcp_events import EventsExtension
     mcp = FastMCP("events-smoke")
     events = EventsExtension(poll_interval_ms=200)
     mcp.add_extension(events)
-    ALERTS = []
-    @events.event(name="alert.fired", description="An alert fired")
-    def alert_fired(poll: EventPoll) -> EventBatch:
-        if poll.cursor is None:
-            return EventBatch(cursor=str(len(ALERTS)))
-        new = ALERTS[int(poll.cursor):]
-        return EventBatch(events=[Event(data=a, event_id=a["id"]) for a in new], cursor=str(len(ALERTS)))
+    @events.event("alert.fired")
+    class AlertFired(BaseModel):
+        "An alert fired"
+        n: int
+    FIRED = []
     @mcp.tool
-    def fire() -> str:
-        ALERTS.append({"id": str(len(ALERTS))}); return "fired"
+    async def fire() -> str:
+        FIRED.append(1)
+        await events.emit(AlertFired(n=len(FIRED)), event_id=str(len(FIRED)))
+        return "fired"
     mcp.run(transport="http", port=int(sys.argv[1]), show_banner=False, log_level="warning")
 """)
 (WORK / "events_server.py").write_text(EVENTS_SERVER)
@@ -575,7 +585,7 @@ EVENTS_SERVER = textwrap.dedent("""
 
 async def _events(url):
     from fastmcp import Client
-    from fastmcp.experimental.events import (
+    from fastmcp_events import (
         EventsClientExtension,
         list_events,
         subscribe_events,
@@ -817,6 +827,175 @@ record(
     lambda: (
         f"accepted, ttl={make_proxy(client_registration_ttl_seconds=60)._client_registration_ttl_seconds}"
     ),
+)
+
+
+# ---- PROBES added for 4.2.6 -------------------------------------------------
+def authlib_probe():
+    import importlib.util
+
+    from fastmcp.server.auth.oauth_proxy import OAuthProxy  # noqa: F401
+
+    found = importlib.util.find_spec("authlib") is not None
+    return f"authlib installed: {found}; OAuthProxy imports"
+
+
+record("PROBE", "#6794 authlib no longer a dependency", authlib_probe)
+
+
+# ---- PROBES added for 4.2.8 -------------------------------------------------
+def token_passthrough():
+    from fastmcp import Client
+
+    bport, pport = free_port(), free_port()
+    b = start(str(bport))
+    p = start("authproxy", f"http://127.0.0.1:{bport}/mcp", str(pport))
+
+    async def go():
+        async with Client(f"http://127.0.0.1:{pport}/mcp", auth="proxy-token") as c:
+            return (await c.call_tool("whoami", {})).data
+
+    try:
+        return f"backend saw authorization: {asyncio.run(go())}"
+    finally:
+        for proc in (p, b):
+            proc.terminate()
+            proc.wait(5)
+
+
+record("PROBE", "#7156 authenticated proxy forwards client token", token_passthrough)
+
+
+async def disabled_meta():
+    from fastmcp import Client, FastMCP
+    from fastmcp.tools.function_tool import FunctionTool
+
+    try:
+        from fastmcp.tools.function_tool import ToolMeta
+    except ImportError:
+        from fastmcp.tools import ToolMeta
+
+    def canary() -> str:
+        return "alive"
+
+    mcp = FastMCP("meta")
+    mcp.add_tool(
+        FunctionTool.from_function(
+            canary, metadata=ToolMeta(name="canary", enabled=False)
+        )
+    )
+    async with Client(mcp) as c:
+        names = [t.name for t in await c.list_tools()]
+    return f"listed: {names}"
+
+
+record("PROBE", "#7098 ToolMeta(enabled=False)", disabled_meta)
+
+
+async def auth_listed_version():
+    from fastmcp import Client, FastMCP
+    from fastmcp.server.auth import restrict_tag
+    from fastmcp.server.middleware import AuthMiddleware
+
+    mcp = FastMCP(
+        "versions",
+        middleware=[AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"]))],
+    )
+
+    @mcp.tool(name="calc", version="1")
+    def calc_v1() -> str:
+        return "v1"
+
+    @mcp.tool(name="calc", version="2", tags={"admin"})
+    def calc_v2() -> str:
+        return "v2"
+
+    async with Client(mcp) as c:
+        listed = [t.name for t in await c.list_tools()]
+        result = await c.call_tool("calc", {}, raise_on_error=False)
+        out = result.data if not result.is_error else f"error: {result.content[0].text}"
+    return f"listed: {listed}; unversioned call: {out}"
+
+
+record("PROBE", "#7139 AuthMiddleware hides highest version", auth_listed_version)
+
+
+def loopback_guard():
+    import httpx2 as httpx
+
+    def go(url):
+        r = httpx.post(
+            url,
+            json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+            headers={
+                "accept": "application/json, text/event-stream",
+                "host": "rebound.example:8000",
+                "origin": "http://rebound.example:8000",
+            },
+        )
+        return f"foreign Host on loopback run() -> {r.status_code}"
+
+    return with_http(go)
+
+
+record("PROBE", "#7193 loopback run() checks Host/Origin by default", loopback_guard)
+
+
+def openapi_object_param():
+    import httpx2 as httpx
+
+    from fastmcp import Client, FastMCP
+
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "t", "version": "1"},
+        "paths": {
+            "/items": {
+                "get": {
+                    "operationId": "list_items",
+                    "parameters": [
+                        {"name": "q", "in": "query", "schema": {"type": "string"}}
+                    ],
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+    sent = []
+
+    def upstream(request):
+        sent.append(request.url.query.decode())
+        return httpx.Response(200, json={})
+
+    async def go():
+        async with httpx.AsyncClient(
+            base_url="https://u.test", transport=httpx.MockTransport(upstream)
+        ) as http:
+            server = FastMCP.from_openapi(spec, client=http)
+            async with Client(server) as client:
+                r = await client.call_tool(
+                    "list_items", {"q": {"extra": "x"}}, raise_on_error=False
+                )
+        return f"object for string query param: error={r.is_error} sent={sent}"
+
+    return asyncio.run(go())
+
+
+record("PROBE", "#7259 object for a string OpenAPI parameter", openapi_object_param)
+
+
+def template_trailing_delimiter():
+    from fastmcp.resources.template import match_uri_template
+
+    return (
+        f"a.b. against {{name}}.{{ext}} -> "
+        f"{match_uri_template('file://a.b.', 'file://{name}.{ext}')}; "
+        f"my.file.txt -> {match_uri_template('file://my.file.txt', 'file://{name}.{ext}')}"
+    )
+
+
+record(
+    "PROBE", "#7255 template value ending in its delimiter", template_trailing_delimiter
 )
 
 print(f"fastmcp {FASTMCP_VERSION}")

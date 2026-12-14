@@ -236,9 +236,52 @@ def test_committed_plans_match_the_generator():
     import json
     from pathlib import Path
 
-    from flows.agentic_stack_plans import build_plans
+    from flows.agentic_stack_plans import CODE_PLAN_ROLES, build_plans
 
     directory = Path(__file__).resolve().parents[1] / "workflows"
     for role, plan in build_plans(directory).items():
+        if role in CODE_PLAN_ROLES:
+            assert not (directory / f"fastmcp-stack-{role}.plan.json").exists()
+            continue
         committed = directory / f"fastmcp-stack-{role}.plan.json"
         assert json.loads(committed.read_text()) == plan, role
+
+
+def test_committed_triage_plan_matches_the_generator():
+    # The deploy guard compares committed plans, so this file must track its builder.
+    import json
+    from pathlib import Path
+
+    from flows.agentic_stack_plans import tier_models
+    from flows.agentic_triage_plan import build_triage_plan
+
+    directory = Path(__file__).resolve().parents[1] / "workflows"
+    models = tier_models(
+        json.loads((directory / "stack-models.json").read_text()), None
+    )
+    committed = json.loads((directory / "fastmcp-triage.plan.json").read_text())
+    assert committed == build_triage_plan(models)
+
+
+def test_native_triage_plan_gives_the_assess_agent_memory_tools():
+    import json
+    from pathlib import Path
+
+    from flows.agentic_triage_plan import build_triage_plan
+
+    models = json.loads(
+        (
+            Path(__file__).resolve().parents[1] / "workflows/stack-models.json"
+        ).read_text()
+    )
+    plan = build_triage_plan(models)
+    assess = plan["nodes"]["assess"]
+    server = assess["mcp"]["mcpServers"]["triage_memory"]
+    assert server["url"] == models["memory_server"]["url"]
+    assert server["tools"] == ["search", "read"]
+    assert "triage_memory search" in assess["objective"]
+    others = [n for k, n in plan["nodes"].items() if k != "assess"]
+    assert all("mcp" not in node for node in others)
+
+    models.pop("memory_server")
+    assert "mcp" not in build_triage_plan(models)["nodes"]["assess"]

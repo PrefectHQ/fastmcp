@@ -8,9 +8,17 @@
       : new URL("pbt-coverage.json", window.location.href).href;
   const COMMIT_URL = "https://github.com/PrefectHQ/fastmcp/commit/";
   const SOURCE_URL = "https://github.com/PrefectHQ/fastmcp/blob/";
+  const RUNS_URL =
+    "https://github.com/PrefectHQ/fastmcp/actions/workflows/pbt-coverage.yml";
+  // Rebuilt on every relevant push and daily, so anything older than a day
+  // and a half means the rebuild is failing or not running.
+  const STALE_HOURS = 36;
+  // #pbt-coverage/fastmcp.server.proxy links to one module.
+  const SECTION = "pbt-coverage";
+  const moduleHash = (name) => `#${SECTION}/${name}`;
   const BINS = [
-    { min: 0, label: "Not reached", token: "--pbt-0" },
-    { min: 0.000001, label: "Under 10%", token: "--pbt-1" },
+    { min: 0, label: "not reached", token: "--pbt-0" },
+    { min: 0.000001, label: "under 10%", token: "--pbt-1" },
     { min: 0.1, label: "10–30%", token: "--pbt-2" },
     { min: 0.3, label: "30–60%", token: "--pbt-3" },
     { min: 0.6, label: "60% or more", token: "--pbt-4" },
@@ -135,17 +143,72 @@
     const touched = modules.filter((m) => m.hit > 0).length;
     const host = el("pbt-totals");
     host.replaceChildren();
-    const stat = (value, label) => {
+    const stat = (label, value, tip) => {
       const box = make("div", null, "total");
-      box.append(make("strong", value), make("small", label));
+      const name = make("span", label, "label");
+      name.title = tip;
+      box.append(name, make("strong", value));
       host.append(box);
     };
-    stat(pct(statements ? hit / statements : 0), "of function-body lines");
-    stat(`${touched}/${modules.length}`, "modules reached");
     stat(
-      report.suite.tests_reaching_fastmcp.toLocaleString(),
-      "property tests in the suite",
+      "lines covered",
+      pct(statements ? hit / statements : 0),
+      "Share of lines inside function bodies that ran during a property-based test. Lines that run on import never count.",
     );
+    stat(
+      "modules reached",
+      `${touched} of ${modules.length}`,
+      "Modules with at least one covered line.",
+    );
+    stat(
+      "property tests",
+      report.suite.tests_reaching_fastmcp.toLocaleString(),
+      "Tests in files that import hypothesis and reach fastmcp code.",
+    );
+  }
+
+  // The module a URL names, if any. A broken escape reads as raw text.
+  function linked() {
+    let hash = window.location.hash.slice(1);
+    try {
+      hash = decodeURIComponent(hash);
+    } catch {
+      // Keep the raw hash; it just won't name a module.
+    }
+    return hash.startsWith(`${SECTION}/`)
+      ? hash.slice(SECTION.length + 1)
+      : null;
+  }
+
+  function setScope(next) {
+    scope = next;
+    document
+      .querySelectorAll("[data-pbt-scope]")
+      .forEach((b) =>
+        b.setAttribute("aria-pressed", b.dataset.pbtScope === next),
+      );
+  }
+
+  // Select and draw the module the URL names, widening to all modules for
+  // an internal one. Returns false, drawing nothing, for an unknown name.
+  function follow() {
+    const name = linked();
+    const m = name && report?.modules.find((x) => x.module === name);
+    if (!m || !m.statements) return false;
+    if (!m.public) setScope("all");
+    selected = m.module;
+    draw();
+    return true;
+  }
+
+  // Keep the address bar pointing at the selected module without adding
+  // history entries or jumping the page.
+  function remember(name) {
+    try {
+      history.replaceState(null, "", moduleHash(name));
+    } catch {
+      // Some embedded viewers refuse history changes; selection still works.
+    }
   }
 
   function legend() {
@@ -166,15 +229,28 @@
     host.replaceChildren();
     if (!m) {
       host.textContent =
-        "Hover, tap, or use arrow keys to inspect a module. Each box is sized by its function-body lines.";
+        "Each box is a module, sized by its function-body lines. Tap one to see its functions.";
       return;
     }
     const head = make("div");
     const link = make("a", m.module);
     link.href = `${SOURCE_URL}${report.source_commit || "main"}/${m.path}`;
+    const anchor = make("a", "#", "anchor");
+    anchor.href = moduleHash(m.module);
+    anchor.setAttribute("aria-label", `Link to ${m.module}`);
+    anchor.title = "Link to this module";
+    anchor.addEventListener("click", (event) => {
+      event.preventDefault();
+      remember(m.module);
+      navigator.clipboard
+        ?.writeText(anchor.href)
+        .then(() => (anchor.textContent = "# copied"))
+        .catch(() => {});
+    });
     head.append(
       link,
-      ` · ${pct(share(m))} of ${m.statements.toLocaleString()} lines · ${m.functions_hit}/${m.functions} functions · ${m.tests} tests${m.public ? "" : " · internal"}`,
+      anchor,
+      ` · ${pct(share(m))} of ${m.statements.toLocaleString()} lines · ${m.functions_hit} of ${m.functions} functions · ${m.tests} tests${m.public ? "" : " · internal"}`,
     );
     host.append(head);
     if (m.symbols.length) {
@@ -309,6 +385,7 @@
       if (index < 0) return;
       selected = cells[index].module.module;
       cursor = order.indexOf(index);
+      remember(selected);
       show(index);
     });
     graph.addEventListener("focus", () => {
@@ -326,6 +403,7 @@
       if (event.key === "Home") cursor = 0;
       if (event.key === "End") cursor = order.length - 1;
       selected = cells[order[cursor]].module.module;
+      remember(selected);
       show(order[cursor]);
     });
     show(cells.findIndex((c) => c.module.module === selected));
@@ -344,11 +422,11 @@
     const t = make("table");
     const head = make("tr");
     for (const label of [
-      "Module",
-      "Lines reached",
-      "Functions",
-      "Tests",
-      "Scope",
+      "module",
+      "lines covered",
+      "functions",
+      "tests",
+      "scope",
     ])
       head.append(make("th", label));
     t.append(head);
@@ -356,8 +434,12 @@
       (a, b) => share(b) - share(a) || a.module.localeCompare(b.module),
     )) {
       const row = make("tr");
+      const name = make("td");
+      const link = make("a", m.module);
+      link.href = moduleHash(m.module);
+      name.append(link);
       row.append(
-        make("td", m.module),
+        name,
         make("td", `${pct(share(m))} (${m.hit}/${m.statements})`),
         make("td", `${m.functions_hit}/${m.functions}`),
         make("td", String(m.tests)),
@@ -377,23 +459,37 @@
       hour: "numeric",
       minute: "2-digit",
     });
-    status.replaceChildren(`Measured ${at} CT`);
+    status.replaceChildren(`measured ${at} CT`);
     if (report.source_commit) {
       const link = make("a", report.source_commit.slice(0, 9));
       link.href = COMMIT_URL + report.source_commit;
       status.append(" at ", link);
     }
     const files = report.suite.test_files.length;
-    status.append(
-      ` from ${files} property-based test file${files === 1 ? "" : "s"}.`,
-    );
+    status.append(` · ${files} test file${files === 1 ? "" : "s"}`);
     const notice = el("pbt-notice");
-    notice.hidden = report.suite.status === "passed";
+    const parts = [];
     if (report.suite.status === "no_suite")
-      notice.textContent =
-        "No test on this commit imports hypothesis yet, so nothing is reached. The map fills in when property-based tests land.";
+      parts.push(
+        "No test on this commit imports hypothesis yet, so nothing is reached. The map fills in when property-based tests land.",
+      );
     if (report.suite.status === "failed")
-      notice.textContent = `The property-based suite failed (pytest exit ${report.suite.pytest_exit_code}). Coverage below is from the run as far as it got.`;
+      parts.push(
+        `The property-based suite failed (pytest exit ${report.suite.pytest_exit_code}). Coverage below is from the run as far as it got.`,
+      );
+    const age = (Date.now() - Date.parse(report.generated_at)) / 3600000;
+    const stale = age > STALE_HOURS;
+    if (stale)
+      parts.push(
+        `This was measured ${age < 48 ? `${Math.floor(age)} hours` : `${Math.floor(age / 24)} days`} ago, but the map rebuilds daily, so its rebuild is failing or not running.`,
+      );
+    notice.replaceChildren(...parts.map((p) => `${p} `));
+    if (stale) {
+      const runs = make("a", "See the rebuild runs.");
+      runs.href = RUNS_URL;
+      notice.append(runs);
+    }
+    notice.hidden = !parts.length;
   }
 
   async function load() {
@@ -406,7 +502,7 @@
       report = next;
       try {
         freshness();
-        draw();
+        if (previous || !follow()) draw();
       } catch (error) {
         report = previous;
         throw error;
@@ -414,13 +510,11 @@
     } catch {
       if (!report) {
         el("pbt-freshness").textContent =
-          "Property-based coverage data is unavailable.";
+          "Coverage data is unavailable.";
         return;
       }
       freshness();
-      el("pbt-freshness").append(
-        " Refresh failed; showing the last loaded data.",
-      );
+      el("pbt-freshness").append(" · refresh failed");
     }
   }
   function valid(next) {
@@ -442,13 +536,11 @@
 
   document.querySelectorAll("[data-pbt-scope]").forEach((button) =>
     button.addEventListener("click", () => {
-      scope = button.dataset.pbtScope;
-      document
-        .querySelectorAll("[data-pbt-scope]")
-        .forEach((b) => b.setAttribute("aria-pressed", b === button));
+      setScope(button.dataset.pbtScope);
       if (report) draw();
     }),
   );
+  window.addEventListener("hashchange", () => linked() && follow());
   el("pbt-data").href = PBT_URL;
   legend();
   describe(null);

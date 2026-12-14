@@ -19,6 +19,8 @@ Tools in FastMCP transform regular Python functions into capabilities that LLMs 
 This allows LLMs to perform tasks like querying databases, calling APIs, making calculations, or accessing files—extending their capabilities beyond what's in their training data.
 
 
+An agent can also use a tool to tell you where it got stuck. Add [Agent Feedback](/servers/agent-feedback) to collect reports about missing capabilities and workarounds.
+
 ## The `@tool` Decorator
 
 Creating a tool is as simple as decorating a Python function with `@mcp.tool`:
@@ -515,6 +517,70 @@ Each helper class accepts either `path=` or `data=` (mutually exclusive):
 - **`format`**: Optional format override (e.g., "png", "wav", "pdf")
 - **`name`**: Optional name for `File` when using `data=`
 - **`annotations`**: Optional MCP annotations for the content
+
+#### Tables and Charts
+
+To return tabular data, return a list of records. FastMCP sends it as text and as `structuredContent`, so any client can read the rows:
+
+```python
+from fastmcp import FastMCP
+
+mcp = FastMCP("Orders")
+
+
+@mcp.tool
+def list_orders() -> list[dict]:
+    """Return recent orders as a list of records."""
+    return [
+        {"order_id": 1001, "customer": "Acme", "total": 249.50},
+        {"order_id": 1002, "customer": "Globex", "total": 80.00},
+    ]
+```
+
+To have the host show those rows as a sortable, searchable table, or show numbers as a chart, set `app=True` and return a [Prefab](https://prefab.prefect.io) component. This needs the `apps` extra (`pip install "fastmcp[apps]"`) and is an evolving feature; see [Rendering Forms and Charts with MCP Apps](#rendering-forms-and-charts-with-mcp-apps).
+
+```python
+from prefab_ui.components import DataTable, DataTableColumn
+from prefab_ui.components.charts import BarChart, ChartSeries
+
+from fastmcp import FastMCP
+
+mcp = FastMCP("Orders")
+
+@mcp.tool(app=True)
+def orders_table() -> DataTable:
+    """Show recent orders in a sortable, searchable table."""
+    orders = [
+        {"order_id": 1001, "customer": "Acme", "total": 249.50},
+        {"order_id": 1002, "customer": "Globex", "total": 80.00},
+    ]
+    return DataTable(
+        columns=[
+            DataTableColumn(key="order_id", header="Order", sortable=True),
+            DataTableColumn(key="customer", header="Customer", sortable=True),
+            DataTableColumn(key="total", header="Total", sortable=True),
+        ],
+        rows=orders,
+        search=True,
+    )
+
+@mcp.tool(app=True)
+def quarterly_revenue() -> BarChart:
+    """Show quarterly revenue as a bar chart."""
+    data = [
+        {"quarter": "Q1", "revenue": 42000},
+        {"quarter": "Q2", "revenue": 51000},
+        {"quarter": "Q3", "revenue": 47000},
+        {"quarter": "Q4", "revenue": 63000},
+    ]
+    return BarChart(
+        data=data,
+        series=[ChartSeries(data_key="revenue", label="Revenue")],
+        x_axis="quarter",
+    )
+```
+
+These tools return a Prefab component tree as `structuredContent` and the text `[Rendered Prefab UI]`. The host decides whether to render it.
 
 ### Structured Output
 
@@ -1054,6 +1120,33 @@ For tools that write to databases, send notifications, create/update/delete reso
 Client-specific behavior:
 - **ChatGPT**: Skips confirmation prompts for read-only tools in Chat mode (see [ChatGPT integration](/integrations/chatgpt))
 - **Claude**: Uses hints to understand tool safety profiles and make better execution decisions
+
+## Rendering Forms and Charts with MCP Apps
+
+Tools can return interactive forms, tables, and charts instead of text by using [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview), an extension to the core MCP specification. Set `app=True` on `@mcp.tool` and return a [Prefab](https://prefab.prefect.io) component for a table or chart, or add the built-in [`FormInput`](/apps/providers/form) provider to collect validated input from a Pydantic model:
+
+```python
+from typing import Literal
+
+from pydantic import BaseModel, Field
+from fastmcp import FastMCP
+from fastmcp.apps.form import FormInput
+
+class BugReport(BaseModel):
+    title: str = Field(description="Brief summary")
+    severity: Literal["low", "medium", "high", "critical"]
+
+mcp = FastMCP("My Server")
+mcp.add_provider(FormInput(model=BugReport))
+```
+
+This registers a `collect_bugreport` tool that returns the form and an app-only `submit_form` tool that validates the submission. Charts (`BarChart`, `LineChart`, `PieChart` and others) and `DataTable` follow the same `app=True` pattern shown in [Tables and Charts](#tables-and-charts).
+
+<Warning>
+MCP Apps is an extension to the MCP specification, and host support varies by client. The server sends the UI and the host decides whether to render it. Use `ctx.client_supports_extension` to fall back to text (see [Checking client support](/apps/low-level#checking-client-support)). Prefab is under active development with frequent breaking changes, so pin `prefab-ui` in your own dependencies and treat these features as evolving.
+</Warning>
+
+For the full workflow, see the [Apps overview](/apps/overview), the [Quickstart](/apps/quickstart), and [Interactive Tools](/apps/prefab). The `app` parameter is described in [Decorator Arguments](#decorator-arguments).
 
 ## Notifications
 

@@ -114,6 +114,7 @@ from .transports import (
     SDKServer,
     SessionKwargs,
     SSETransport,
+    StdioTransport,
     StreamableHttpTransport,
     infer_transport,
 )
@@ -359,6 +360,10 @@ class Client(
             extension's own claims. Rarely needed directly; prefer declaring claims on
             the extension itself. Claimed shapes are modern-only and inert on a legacy
             connection.
+        keep_alive: Whether a stdio transport keeps its subprocess running between
+            connections. Only stdio transports have this option, so passing it with
+            any other transport raises `ValueError`. `None` (the default) leaves the
+            transport's own setting in place, which is `True` for stdio.
 
     Examples:
         ```python
@@ -461,6 +466,7 @@ class Client(
         cache: CacheConfig | bool | None = None,
         extensions: Sequence[ClientExtension] | None = None,
         result_claims: Mapping[str, Sequence[ResultClaim[Any]]] | None = None,
+        keep_alive: bool | None = None,
     ) -> None:
         self.name = name or self.generate_name()
 
@@ -505,6 +511,14 @@ class Client(
             else:
                 raise ValueError(
                     "The 'verify' parameter is only supported for HTTP transports."
+                )
+
+        if keep_alive is not None:
+            if isinstance(self.transport, StdioTransport):
+                self.transport.keep_alive = keep_alive
+            else:
+                raise ValueError(
+                    "The 'keep_alive' parameter is only supported for stdio transports."
                 )
 
         if auth is not None:
@@ -760,7 +774,11 @@ class Client(
         return session.instructions if session is not None else None
 
     def set_roots(self, roots: RootsList | RootsHandler) -> None:
-        """Set the roots for the client. This does not automatically call `send_roots_list_changed`."""
+        """Set the roots for the client. This does not automatically call `send_roots_list_changed`.
+
+        A connected session that was opened with roots answers with the new roots
+        immediately; otherwise they apply from the next connection.
+        """
         self._session_kwargs["list_roots_callback"] = create_roots_callback(roots)
 
     def set_sampling_callback(
@@ -768,7 +786,12 @@ class Client(
         sampling_callback: SamplingHandler,
         sampling_capabilities: mcp_types.SamplingCapability | None = None,
     ) -> None:
-        """Set the sampling callback for the client."""
+        """Set the sampling callback for the client.
+
+        A connected session that was opened with a sampling handler uses the new
+        one immediately; otherwise, and for `sampling_capabilities`, the change
+        applies from the next connection.
+        """
         self._session_kwargs["sampling_callback"] = create_sampling_callback(
             sampling_callback
         )
@@ -781,13 +804,69 @@ class Client(
     def set_elicitation_callback(
         self, elicitation_callback: ElicitationHandler
     ) -> None:
-        """Set the elicitation callback for the client."""
+        """Set the elicitation callback for the client.
+
+        A connected session that was opened with an elicitation handler uses the
+        new one immediately; otherwise it applies from the next connection.
+        """
         self._elicitation_callback = create_elicitation_callback(elicitation_callback)
         self._session_kwargs["elicitation_callback"] = self._elicitation_callback
         # Rebuild internal extensions (e.g. the tasks extension) so a background
         # task's in-task input is answered through the newly-set handler, not the
         # one captured when the client was constructed.
         self._session_kwargs.update(self._build_extension_kwargs())
+
+    def _late_bound_session_kwargs(self) -> SessionKwargs:
+        """Session kwargs whose server-request callbacks look up the current handler.
+
+        The SDK session keeps the callbacks it was constructed with, so each one
+        configured at connect time is handed over as a stable trampoline that
+        reads `_session_kwargs` per request. `set_roots`,
+        `set_sampling_callback`, and `set_elicitation_callback` then reach a
+        live session. A callback absent at connect stays absent: the session's
+        negotiated capabilities do not change until the next connection.
+        """
+        kwargs: SessionKwargs = {**self._session_kwargs}
+
+        if (sampling := kwargs.get("sampling_callback")) is not None:
+
+            async def sampling_callback(
+                context: ClientRequestContext,
+                params: mcp_types.CreateMessageRequestParams,
+            ) -> (
+                mcp_types.CreateMessageResult
+                | mcp_types.CreateMessageResultWithTools
+                | mcp_types.ErrorData
+            ):
+                callback = self._session_kwargs.get("sampling_callback") or sampling
+                return await callback(context, params)
+
+            kwargs["sampling_callback"] = sampling_callback
+
+        if (elicitation := kwargs.get("elicitation_callback")) is not None:
+
+            async def elicitation_callback(
+                context: ClientRequestContext,
+                params: mcp_types.ElicitRequestParams,
+            ) -> mcp_types.ElicitResult | mcp_types.ErrorData:
+                callback = (
+                    self._session_kwargs.get("elicitation_callback") or elicitation
+                )
+                return await callback(context, params)
+
+            kwargs["elicitation_callback"] = elicitation_callback
+
+        if (roots := kwargs.get("list_roots_callback")) is not None:
+
+            async def list_roots_callback(
+                context: ClientRequestContext,
+            ) -> mcp_types.ListRootsResult | mcp_types.ErrorData:
+                callback = self._session_kwargs.get("list_roots_callback") or roots
+                return await callback(context)
+
+            kwargs["list_roots_callback"] = list_roots_callback
+
+        return kwargs
 
     def is_connected(self) -> bool:
         """Check if the client is currently connected."""
@@ -812,6 +891,7 @@ class Client(
             ```
         """
         new_client = copy.copy(self)
+        new_client.transport = self.transport._for_new_client()
 
         # Always reset session state so cloned clients start disconnected and do not
         # share lifecycle state with the original instance.
@@ -861,14 +941,15 @@ class Client(
                 backend_init_timeout=self._init_timeout or 0,
             )
 
+        session_kwargs = self._late_bound_session_kwargs()
         # Only passed when this client actually wants non-default settings, so an
         # ordinary client never sends an argument a transport might not accept.
         if transport_options is not None:
             connection = self.transport.connect_session(
-                transport_options=transport_options, **self._session_kwargs
+                transport_options=transport_options, **session_kwargs
             )
         else:
-            connection = self.transport.connect_session(**self._session_kwargs)
+            connection = self.transport.connect_session(**session_kwargs)
 
         with catch(get_catch_handlers()):
             async with connection as session:
