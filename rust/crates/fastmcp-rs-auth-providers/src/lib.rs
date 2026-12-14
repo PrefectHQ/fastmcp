@@ -2,6 +2,7 @@
 //! Proxy a registered application with [`OidcProvider`] for discovery or
 //! [`OAuthProfile`] for providers that verify tokens through their APIs.
 
+mod azure;
 mod descope;
 mod oauth;
 mod oidc;
@@ -16,6 +17,7 @@ use fastmcp::{
 use fastmcp_auth::{Algorithm, RemoteAuthProvider};
 use tokio::sync::watch;
 
+pub use azure::{AzureJwtVerifier, AzureObo, AzureOboError, AzureProvider};
 use descope::Discovery;
 pub use oauth::OAuthProfile;
 pub use oidc::{AwsCognitoTokenVerifier, OidcProvider};

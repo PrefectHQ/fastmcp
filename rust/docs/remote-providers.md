@@ -156,3 +156,51 @@ endpoints cannot establish which application received the token. Use
 the proxy for application binding. For Google, supply the expected app
 ID or set `audiences`. An empty list permits any nonempty audience.
 A custom verifier supplied through `verifier` owns the upstream checks.
+
+## Microsoft Entra ID and Azure AD B2C
+
+Use `AzureProvider::new(tenant, client_id, ["read"])` for a registered
+Entra app. Pass the short names from **Expose an API**. A proxy requires
+at least one API scope. Entra omits OpenID Connect scopes from its access tokens.
+The proxy adds the Application ID URI (`api://<client_id>` by default)
+to API scopes when requesting authorization and removes it from grants.
+Use `identifier_uri` for a custom URI and `authority` for a sovereign
+cloud or a custom B2C host.
+
+```rust,no_run
+use fastmcp::{FastMCP, store::MemoryStore};
+use fastmcp_auth_providers::AzureProvider;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app = AzureProvider::new("11111111-2222-3333-4444-555555555555", "notes-client", ["read"])?;
+    let proxy = app.proxy(&std::env::var("ENTRA_SECRET")?, "https://mcp.example.com")?
+        .store(MemoryStore::new())
+        .build()?;
+    FastMCP::new("Notes").auth(proxy).run().await?;
+    Ok(())
+}
+```
+
+For `common`, `organizations` or `consumers`, set `allowed_tenants` to
+the tenant IDs your app accepts or set `token_issuer` to an exact issuer.
+A B2C flow takes `AzureProvider::b2c(tenant, policy, issuer, client_id, scopes)`.
+Use the tenant's short name and the exact issuer in its tokens. B2C
+omits the account picker. Use `app.verifier()?` to check tokens directly
+and advertise fully qualified scopes without running a proxy. Direct
+verification enforces every configured scope, including OpenID Connect
+scopes. Pass `Vec::<String>::new()` to verify tokens without requiring
+any scope. Use the tenant GUID for the default issuer.
+
+For delegated API calls, register the downstream permissions and add them
+to `additional_authorize_scopes`. The proxy requests those permissions
+at consent. Code exchange and refresh request only the API's own scopes
+and OpenID Connect scopes. Build one `app.on_behalf_of(&secret)?` per
+application and reuse it in tools. Call
+`client.token(&ctx, &["https://graph.microsoft.com/User.Read"]).await?`
+with the authenticated tool context. The client sends a single JWT bearer
+request on a miss. It keeps up to 128 grants by user assertion and scope
+set, refreshes five minutes before expiry and caps lifetimes at one day.
+The client reports standard OAuth errors such as `invalid_grant` and
+`invalid_client` and discards upstream error descriptions. B2C does
+not support this exchange.

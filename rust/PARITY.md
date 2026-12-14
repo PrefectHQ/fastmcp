@@ -46,7 +46,7 @@ for what landed.
 | 23 | Proxy | landed 03d0480 | `create_proxy`, feature `proxy` |
 | 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-rs-tasks` |
 | 25 | Sessions | landed fe11418 | `UserSession`, per-user visibility |
-| 26 | Named auth providers | partial | Eight remote providers, three OIDC proxies and six OAuth proxies. Azure remains |
+| 26 | Named auth providers | landed | Eight remote providers, three OIDC proxies and seven OAuth proxies. Security review remains |
 | 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
 | 28 | Response caching middleware | landed | Six methods on the store |
 | 29 | OpenAPI | landed | `fastmcp-rs-openapi` |
@@ -366,7 +366,7 @@ change rules for every caller; an unreadable stored rules record must not
 lock the caller out beyond expiry (let the reset path clear it).  Acceptance:
 security review.
 
-### 26. Named auth providers (partial)
+### 26. Named auth providers
 
 `fastmcp_auth_providers::RemoteProvider` covers the eight remote providers
 below. Its tests replay the Go discovery fixtures and exercise Descope's
@@ -374,8 +374,9 @@ five-second retry delay. `OidcProvider` covers Auth0, AWS Cognito and OCI.
 The tests replay their recorded documents with a local signing key set.
 `OAuthProfile` covers GitHub, Google, Discord, Hugging Face, Clerk and
 WorkOS. Its tests serve API responses locally, replay discovery endpoint
-fixtures and check grant scopes through the proxy. Azure and security
-review remain.
+fixtures and check grant scopes through the proxy.
+`AzureProvider` covers Entra ID, B2C and delegated calls for Entra apps.
+Security review remains.
 
 Needs 20a (landed).  `RemoteAuthProvider` group needs only 3.  Python:
 `S/server/auth/providers/` (`auth0, authplane, aws, azure, clerk, descope,
@@ -390,9 +391,9 @@ Supabase, AuthKit.  Verifiers for each, plus Authplane's and Descope's
 private ones.  Tests against the fake IdP with each vendor's recorded
 discovery document.  From the Go review: Descope's metadata route must not
 make one upstream fetch per request while discovery fails (cache the failure
-briefly); Azure multi-tenant discovery passes the issuer check, but the
-default verifier refuses real tenant tokens, so docs say multi-tenant needs a
-verifier with accepted tenants.  Acceptance: security review.
+briefly). Azure multi-tenant authorities require accepted tenant IDs
+or an exact token issuer.
+Acceptance requires security review.
 
 ### 27. Events extension
 
