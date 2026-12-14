@@ -18,9 +18,10 @@ you have checked the same boundary there; check it, since the two often implemen
 
 The libraries version separately: Python releases are tagged `v4.x`/`v3.x`, TypeScript releases
 `@prefecthq/fastmcp-ts@1.x`. Derive affected and patched ranges from the affected package's own
-history, and reproduce against that package as published (PyPI or npm). An advisory lists each
-affected package under its own ecosystem (pip or npm) with its own ranges; when the same flaw is in
-both libraries, one advisory covers both packages.
+history, and reproduce against that package as published (PyPI or npm). Keep advisories to one
+language: an advisory lists only packages from the same library (for example `fastmcp` and
+`fastmcp-slim`), each with its own ranges. A flaw in both libraries gets two advisories, a pip one
+and an npm one. TypeScript advisory titles start with "fastmcp-ts:".
 
 ## Preserve the evidence
 
