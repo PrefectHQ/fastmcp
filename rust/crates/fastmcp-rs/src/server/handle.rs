@@ -47,6 +47,7 @@ pub(crate) struct Components {
     pub(crate) providers: crate::providers::Providers,
     /// The transforms of [`FastMCP::add_transform`](crate::FastMCP::add_transform).
     pub(crate) transforms: crate::transforms::Transforms,
+    pub(crate) visibility: crate::visibility::Rules,
     pub(crate) state: StateMap,
     pub(crate) options: Options,
     pub(crate) extensions: Extensions,
@@ -405,11 +406,24 @@ impl ServerHandle {
             let changed = change(&mut components);
             components.note_completion();
             components.generation += u64::from(changed.is_some());
-            changed
+            changed.map(|(changed, touched)| {
+                let rules = &components.visibility;
+                let touched = touched.filtered(&components.version_filters);
+                if components.transforms.is_empty() {
+                    (changed, touched.visible(rules), None)
+                } else {
+                    let change = crate::visibility::Change::registration(self, rules, touched);
+                    (changed, None, Some(change))
+                }
+            })
         };
-        changed
-            .map(|(changed, touched)| self.shared.changes.publish_touched(changed, touched))
-            .is_some()
+        let updated = changed.is_some();
+        match changed {
+            Some((kind, Some(touched), _)) => self.shared.changes.publish_touched(kind, touched),
+            Some((kind, _, Some(change))) => self.shared.changes.visibility_changed(kind, change),
+            _ => {}
+        }
+        updated
     }
 
     /// Tells subscribers that `changed` lists changed, though no component

@@ -350,3 +350,246 @@ fn versioned_removals_leave_other_resource_and_prompt_versions_available() {
         json!(["1.9"])
     );
 }
+
+fn after_first() -> fastmcp::visibility::Match {
+    fastmcp::visibility::Match::default()
+        .version(fastmcp::versions::VersionSpec::default().gte("1.10"))
+}
+
+#[tokio::test]
+async fn visibility_selects_before_listing_and_lookup_for_every_kind() {
+    let server = versions_with_new_resources_and_prompt()
+        .tool(plain("plain"))
+        .disable(after_first());
+    let client = Client::connect(&server).await.unwrap();
+    let tools = client.list_tools().await.unwrap();
+    let meta = json!({"version":"1.9","versions":["1.9"]});
+    assert_eq!(tools.len(), 2);
+    assert_eq!(json!(tools[0].meta)["fastmcp"], meta);
+    assert_eq!(tools[1].name, "plain");
+    let handle = server.handle();
+    assert_eq!(
+        json!(handle.get_tool("echo").unwrap().meta)["fastmcp"],
+        meta
+    );
+    assert_eq!(
+        json!(handle.get_prompt("say").unwrap().meta)["fastmcp"],
+        meta
+    );
+    assert_eq!(
+        json!(handle.get_resource("cfg://text").unwrap().meta)["fastmcp"],
+        meta
+    );
+    assert_eq!(
+        json!(handle.get_resource_template("cfg://city").unwrap().meta)["fastmcp"],
+        meta
+    );
+    let called = client.call_tool_raw("echo", json!({})).await.unwrap();
+    assert_eq!(called.content[0].as_text().unwrap().text, "old");
+    let prompt = client.get_prompt("say", json!({})).await.unwrap();
+    let fixed = client.read_resource("cfg://text").await.unwrap();
+    let template = client.read_resource("cfg://city").await.unwrap();
+    assert_eq!(json!(prompt)["messages"][0]["content"]["text"], "old");
+    assert_eq!(json!(fixed)["contents"][0]["text"], "old");
+    assert_eq!(json!(template)["contents"][0]["text"], "old city");
+    client.close().await.unwrap();
+}
+
+#[rstest]
+#[case::raw(after_first().names(["echo"]))]
+#[case::alias(after_first().names(["ns_echo"]))]
+#[case::exact_key(fastmcp::visibility::Match::default().keys(["tool:ns_echo@1.10"]))]
+#[tokio::test]
+async fn visibility_selects_an_older_version_for_the_alias(
+    #[case] rule: fastmcp::visibility::Match,
+) {
+    let server = versions().add_transform(Namespace::new("ns")).disable(rule);
+    let client = Client::connect(&server).await.unwrap();
+    let listed = client.list_tools().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(json!(listed[0].meta)["fastmcp"]["versions"], json!(["1.9"]));
+    let called = client.call_tool_raw("ns_echo", json!({})).await.unwrap();
+    assert_eq!(called.content[0].as_text().unwrap().text, "old");
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn visibility_does_not_expose_an_older_disabled_version_or_honor_its_pin() {
+    let server = versions().disable(
+        fastmcp::visibility::Match::default()
+            .version(fastmcp::versions::VersionSpec::exact("1.9.0")),
+    );
+    let client = Client::builder()
+        .extension(Pin(json!("1.9")))
+        .connect(&server)
+        .await
+        .unwrap();
+    let listed = client.list_tools().await.unwrap();
+    assert_eq!(
+        json!(listed[0].meta)["fastmcp"]["versions"],
+        json!(["1.10"])
+    );
+    let result = client.call_tool_raw("echo", json!({})).await.unwrap_err();
+    client.close().await.unwrap();
+    assert_eq!(result.to_string(), "unknown tool: echo (-32602)");
+}
+
+#[tokio::test]
+async fn version_visibility_checks_the_alias_after_both_renames() {
+    use fastmcp::transforms::{ToolTransform, ToolTransformConfig};
+    let rename = ToolTransform::new([("echo", ToolTransformConfig::new().name("say"))]).unwrap();
+    let server = versions()
+        .add_transform(rename)
+        .add_transform(Namespace::new("ns"))
+        .enable_only(
+            fastmcp::visibility::Match::default()
+                .names(["ns_say"])
+                .version(fastmcp::versions::VersionSpec::exact("1.9")),
+        );
+    let client = Client::connect(&server).await.unwrap();
+    let listed = client.list_tools().await.unwrap();
+    assert_eq!(json!(listed[0].meta)["fastmcp"]["versions"], json!(["1.9"]));
+    let called = client.call_tool_raw("ns_say", json!({})).await.unwrap();
+    assert_eq!(called.content[0].as_text().unwrap().text, "old");
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_version_hidden_by_visibility_blocks_a_mounted_twin() {
+    let child = FastMCP::new("child").tool(plain("echo"));
+    let server = FastMCP::new("s")
+        .tool(echo("2"))
+        .mount(&child, None)
+        .disable(after_first());
+    let client = Client::connect(&server).await.unwrap();
+    assert_eq!(client.list_tools().await.unwrap().len(), 0);
+    assert!(client.call_tool_raw("echo", json!({})).await.is_err());
+    client.close().await.unwrap();
+}
+
+struct Identity;
+impl fastmcp::transforms::Transform for Identity {}
+
+#[tokio::test]
+async fn a_version_rule_survives_unrelated_transforms() {
+    use fastmcp::transforms::{ToolTransform, ToolTransformConfig};
+    let rename = ToolTransform::new([("other", ToolTransformConfig::new().name("new"))]).unwrap();
+    let server = versions()
+        .add_transform(Identity)
+        .add_transform(rename)
+        .disable(after_first());
+    let client = Client::connect(&server).await.unwrap();
+    let tools = client.list_tools().await.unwrap();
+    assert_eq!(json!(tools[0].meta)["fastmcp"]["versions"], json!(["1.9"]));
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_parent_version_rule_hides_a_mounted_version_from_metadata() {
+    let child = FastMCP::new("child").tool(echo("1")).tool(echo("2"));
+    let server = FastMCP::new("s")
+        .mount(&child, Some("lib"))
+        .disable(fastmcp::visibility::Match::default().keys(["tool:lib_echo@1"]));
+    let client = Client::connect(&server).await.unwrap();
+    let tools = client.list_tools().await.unwrap();
+    assert_eq!(json!(tools[0].meta)["fastmcp"]["versions"], json!(["2"]));
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_parent_selects_an_older_version_through_nested_mounts_and_renames() {
+    let child = FastMCP::new("child").tool(echo("1")).tool(echo("2"));
+    let middle =
+        FastMCP::new("middle").mount_with_tool_names(&child, Some("lib"), [("echo", "read")]);
+    let server = FastMCP::new("s")
+        .mount(&middle, Some("m"))
+        .add_transform(Namespace::new("ns"))
+        .disable(fastmcp::visibility::Match::default().keys(["tool:ns_m_lib_read@2"]));
+    let client = Client::connect(&server).await.unwrap();
+    let tools = client.list_tools().await.unwrap();
+    assert_eq!(json!(tools[0].meta)["fastmcp"]["versions"], json!(["1"]));
+    let result = client
+        .call_tool_raw("ns_m_lib_read", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(result.content[0].as_text().unwrap().text, "1");
+    client.close().await.unwrap();
+}
+
+fn guarded_mount(hidden: &'static str, public: &'static str) -> FastMCP {
+    use fastmcp::auth::{AuthMiddleware, restrict_tag};
+    let child = FastMCP::new("child")
+        .tool(echo(hidden).tags(["secret"]))
+        .tool(echo(public));
+    FastMCP::new("parent")
+        .mount(&child, Some("lib"))
+        .middleware(AuthMiddleware::new(restrict_tag("secret", ["admin"])))
+}
+
+#[rstest]
+#[case::older_secret("1", "2")]
+#[case::newer_secret("2", "1")]
+#[tokio::test]
+async fn mounted_versions_obey_parent_middleware(
+    #[case] hidden: &'static str,
+    #[case] public: &'static str,
+) {
+    let server = guarded_mount(hidden, public);
+    let client = Client::connect(&server).await.unwrap();
+    let tools = client.list_tools().await.unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(json!(tools[0].meta)["fastmcp"]["versions"], json!([public]));
+    let result = client.call_tool_raw("lib_echo", json!({})).await.unwrap();
+    assert_eq!(result.content[0].as_text().unwrap().text, public);
+    client.close().await.unwrap();
+}
+
+#[rstest]
+#[case(json!("2"))]
+#[case(json!({"gte":"1"}))]
+#[tokio::test]
+async fn mounted_version_pins_do_not_fall_back_after_parent_denial(#[case] requested: Value) {
+    let server = guarded_mount("2", "1");
+    let client = Client::builder()
+        .extension(Pin(requested))
+        .connect(&server)
+        .await
+        .unwrap();
+    let result = client.call_tool_raw("lib_echo", json!({})).await.unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert_eq!(
+        result.content[0].as_text().unwrap().text,
+        "Authorization failed for tool 'lib_echo': not found or not authorized"
+    );
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn mounted_versions_obey_parent_middleware_before_and_after_renaming() {
+    use fastmcp::{
+        auth::{AuthMiddleware, restrict_tag},
+        transforms::{ToolTransform, ToolTransformConfig},
+    };
+    let child = FastMCP::new("child")
+        .tool(echo("1"))
+        .tool(echo("2").tags(["secret"]))
+        .add_transform(Namespace::new("v"));
+    let rename = ToolTransform::new([(
+        "lib_v_echo",
+        ToolTransformConfig::new().name("answer").tags(["public"]),
+    )])
+    .unwrap();
+    let parent = FastMCP::new("parent")
+        .mount(&child, Some("lib"))
+        .add_transform(rename)
+        .middleware(AuthMiddleware::new(restrict_tag("secret", ["admin"])));
+    let outer = FastMCP::new("outer")
+        .mount(&parent, Some("ns"))
+        .disable(fastmcp::visibility::Match::default().names(["other"]));
+    let client = Client::connect(&outer).await.unwrap();
+    let tools = client.list_tools().await.unwrap();
+    assert_eq!(json!(tools[0].meta)["fastmcp"]["versions"], json!(["1"]));
+    let called = client.call_tool_raw("ns_answer", json!({})).await.unwrap();
+    assert_eq!(called.content[0].as_text().unwrap().text, "1");
+    client.close().await.unwrap();
+}

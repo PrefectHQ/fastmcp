@@ -63,7 +63,14 @@ impl<'a, K: Kind> Next<'a, K> {
                 guarded(async move { K::get(&**top, target, ctx, below).await })
             }
         };
-        async move { Ok(lower.await?.map(|served| served.called_as(target))) }.boxed()
+        async move {
+            let found = lower.await?;
+            let rules = ctx.server().visibility();
+            Ok(found
+                .filter(|item| rules.allows_source(K::component(item.definition())))
+                .map(|served| served.called_as(target)))
+        }
+        .boxed()
     }
 }
 
@@ -74,8 +81,11 @@ pub(crate) async fn listed<K: Kind>(
     mut items: Vec<Served<K>>,
     ctx: &Context,
 ) -> Result<Vec<Served<K>>, RequestError> {
+    let rules = ctx.listing_visibility();
+    items.retain(|item| rules.allows_source(K::component(item.definition())));
     for transform in transforms {
         items = guarded(async { K::list(&**transform, items, ctx).await }).await?;
+        items.retain(|item| rules.allows_source(K::component(item.definition())));
     }
     Ok(items)
 }
@@ -104,6 +114,7 @@ pub(crate) type Items<'a, K> = BoxFuture<'a, Result<Vec<Served<K>>, RequestError
 /// The object-safe form of [`Transform`] that a server stores.
 #[doc(hidden)]
 pub trait DynTransform: Send + Sync {
+    fn project_version(&self, candidate: &mut super::VersionCandidate);
     fn list_tools<'a>(
         &'a self,
         items: Vec<Served<ToolKind>>,
@@ -151,6 +162,9 @@ pub trait DynTransform: Send + Sync {
 }
 
 impl<T: Transform> DynTransform for T {
+    fn project_version(&self, candidate: &mut super::VersionCandidate) {
+        Transform::project_version(self, candidate);
+    }
     fn list_tools<'a>(
         &'a self,
         items: Vec<Served<ToolKind>>,

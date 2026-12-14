@@ -252,6 +252,15 @@ impl ToolTransform {
 }
 
 impl Transform for ToolTransform {
+    fn project_version(&self, candidate: &mut super::VersionCandidate) {
+        if let crate::auth::Listing::Tool(tool) = &mut candidate.0
+            && let Some(config) = self.configs.get(tool.name.as_ref())
+            && let Ok(shape) = Shape::new(config, tool)
+        {
+            *tool = shape.definition;
+        }
+    }
+
     fn list_tools(
         &self,
         tools: Vec<ServedTool>,

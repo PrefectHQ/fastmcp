@@ -5,6 +5,8 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 mod filter;
+mod mount;
+pub(crate) use mount::Mount;
 mod pep440;
 mod registry;
 

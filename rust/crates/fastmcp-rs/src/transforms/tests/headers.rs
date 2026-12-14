@@ -221,3 +221,78 @@ async fn removing_a_restricted_tag_keeps_the_original_header_policy() {
     assert_eq!(hidden, absent);
     assert_eq!(allowed.1, "to eu");
 }
+
+#[rstest]
+#[case::renamed("ship")]
+#[case::original("deploy")]
+#[tokio::test]
+async fn a_disabled_tool_has_the_header_behavior_of_an_unknown_tool(#[case] disabled: &str) {
+    let server = FastMCP::new("s")
+        .tool(deploy())
+        .add_transform(rename("deploy", "ship"))
+        .disable(crate::visibility::Match::default().names([disabled]));
+    let service = regional(server.clone());
+    let hidden = answer(service.clone(), "ship", call("ship", "admin", "eu", "us")).await;
+    let missing = answer(service.clone(), "other", call("other", "admin", "eu", "us")).await;
+    server
+        .handle()
+        .enable(crate::visibility::Match::default().names([disabled]));
+    let visible = answer(service, "ship", call("ship", "admin", "eu", "us")).await;
+    assert_eq!(hidden, missing);
+    assert_eq!(visible.0, StatusCode::BAD_REQUEST);
+}
+
+async fn rewritten_call(tool: &str, rewrite: fn(String) -> String) -> Request<Body> {
+    let (parts, body) = call(tool, "admin", "eu", "us").into_parts();
+    let bytes = to_bytes(body, usize::MAX).await.unwrap();
+    let text = rewrite(String::from_utf8(bytes.to_vec()).unwrap());
+    Request::from_parts(parts, Body::from(text))
+}
+
+#[rstest]
+#[case::escaped(|text: String| text.replace("tools/call", r"tools\u002fcall"))]
+#[case::extra(|text| format!("{text} {{}}"))]
+#[tokio::test]
+async fn disabled_header_checks_match_unknown_calls_for_each_json_spelling(
+    #[case] rewrite: fn(String) -> String,
+) {
+    let service = regional(
+        FastMCP::new("s")
+            .tool(deploy())
+            .disable(crate::visibility::Match::default().names(["deploy"])),
+    );
+    let hidden = answer(
+        service.clone(),
+        "deploy",
+        rewritten_call("deploy", rewrite).await,
+    )
+    .await;
+    let absent = answer(service, "absent", rewritten_call("absent", rewrite).await).await;
+    assert_eq!(hidden, absent);
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CaseVariant {
+    #[schemars(extend("X-MCP-Header" = "Region"))]
+    region: String,
+}
+
+#[tokio::test]
+async fn a_case_variant_annotation_cannot_reveal_a_disabled_tool() {
+    let tool = Tool::new("deploy", |_: Context, args: CaseVariant| async move {
+        args.region
+    });
+    let service = regional(
+        FastMCP::new("s")
+            .tool(tool)
+            .disable(crate::visibility::Match::default().names(["deploy"])),
+    );
+    let hidden = answer(
+        service.clone(),
+        "deploy",
+        call("deploy", "admin", "eu", "us"),
+    )
+    .await;
+    let absent = answer(service, "absent", call("absent", "admin", "eu", "us")).await;
+    assert_eq!(hidden, absent);
+}

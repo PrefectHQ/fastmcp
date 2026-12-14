@@ -196,3 +196,23 @@ async fn an_absent_template_in_the_namespace_is_unknown() {
         "unknown resource template: files://ns/missing/{id} (-32602)"
     );
 }
+
+#[tokio::test]
+async fn a_disabled_prompt_cannot_complete_under_a_new_name() {
+    let server = renamed_server().disable(crate::visibility::Match::default().names(["public"]));
+    let client = Client::connect(&server).await.unwrap();
+
+    let completed = client
+        .complete(
+            protocol::Reference::for_prompt("public"),
+            "who",
+            "",
+            HashMap::default(),
+        )
+        .await;
+    client.close().await.unwrap();
+    assert_eq!(
+        completed.unwrap_err().to_string(),
+        "unknown prompt: public (-32602)"
+    );
+}

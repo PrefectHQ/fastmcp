@@ -242,3 +242,24 @@ async fn a_removed_tool_no_longer_exposes_a_failure() {
         )
     );
 }
+
+#[tokio::test]
+async fn a_disabled_task_stops_returning_results_until_enabled() {
+    use fastmcp::visibility::Match;
+    let mcp = server(Tool::new("quick", |_: Context, _: Empty| async { "quick" }).task(true));
+    let client = connect(&mcp).await;
+    let id = start(&client, "quick", json!({})).await;
+    settle(&client, &id).await;
+
+    mcp.handle().disable(Match::default().names(["quick"]));
+    let refused = get(&client, &id).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        (
+            -32603,
+            "Component not found for task: tool:quick".to_owned()
+        )
+    );
+    mcp.handle().enable(Match::default().names(["quick"]));
+    assert_eq!(get(&client, &id).await.unwrap()["status"], "completed");
+}

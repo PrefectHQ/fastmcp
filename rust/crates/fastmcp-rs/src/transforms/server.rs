@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
     Context, ServerHandle,
-    auth::{Access, AuthChecks},
+    auth::{Access, AuthChecks, Listing},
     middleware::RequestError,
     prompts, protocol, resources,
     resources::serve::Listed,
@@ -33,7 +33,8 @@ use crate::{
 /// A mounted child also packages its checks for a parent's transforms,
 /// even if the child has no transforms of its own.
 pub(crate) fn transformed(server: &ServerHandle) -> bool {
-    !server.read().transforms.is_empty() || checks::collecting()
+    let components = server.read();
+    components.visibility.active() || !components.transforms.is_empty() || checks::collecting()
 }
 
 /// `items` with the components `access`'s caller may not use as the
@@ -49,6 +50,17 @@ pub(super) fn admitted<K: Kind>(items: Vec<Served<K>>, access: &Access) -> Vec<K
         .collect()
 }
 
+/// Apply an allowlist to served names after every transform and namespace.
+fn served_list<K: Kind>(
+    ctx: &Context,
+    mut items: Vec<Served<K>>,
+    access: &Access,
+) -> Vec<K::Definition> {
+    let rules = ctx.listing_visibility();
+    items.retain(|item| rules.allows(K::component(item.definition())));
+    admitted(items, access)
+}
+
 /// The component the server's transforms serve as `target`, when the
 /// component's own checks let `access`'s caller use it as they leave it,
 /// or with no caller, whatever its checks.
@@ -61,15 +73,46 @@ async fn found<K: Kind>(
 ) -> Result<Option<Served<K>>, RequestError> {
     let transforms = server.transforms();
     let found = Next::new(transforms.list(), base).get(target, ctx).await?;
+    let rules = server.visibility();
     Ok(found
+        .filter(|item| rules.allows(K::component(item.definition())))
         .filter(|served| access.is_none_or(|access| served.allowed(access)))
-        .inspect(checks::record))
+        .inspect(checks::record)
+        .map(|served| served.checked(target)))
+}
+
+/// Reconstruct a registered definition at event time before running the
+/// transforms. An add and remove can both precede the listener waking up.
+fn registrations<K: Kind>(
+    ctx: &Context,
+    access: &Access,
+    items: impl Iterator<Item = Served<K>>,
+    restore: impl FnOnce(&Listing, AuthChecks) -> Option<Served<K>>,
+) -> Vec<Served<K>> {
+    let mut items: Vec<_> = items.collect();
+    if let Some((guarded, include)) = ctx.listing_registration() {
+        let component = guarded.listing.component();
+        // A lower version still changes the versions metadata of the
+        // winner. Compare this registration without the winner masking it.
+        let (kind, _, address) = component.identity();
+        items.retain(|item| {
+            let (other, _, registered) = K::component(item.definition()).identity();
+            kind != other || address != registered
+        });
+        if include
+            && access.allows(&guarded.auth, component)
+            && let Some(item) = restore(&guarded.listing, guarded.auth.clone())
+        {
+            items.push(item);
+        }
+    }
+    items
 }
 
 /// The server's tools as its transforms list them.
 pub(crate) async fn list_tools(ctx: &Context) -> Result<Vec<protocol::Tool>, RequestError> {
     let server = ctx.server().clone();
-    let access = Access::of(ctx);
+    let access = Access::listing(ctx);
     let (below, mut inherited) = checks::collect(ToolKind::PREFIX, tools::serve::listed(ctx)).await;
     let own = server.selected_tools(Some(&access));
     let visible = below
@@ -80,8 +123,15 @@ pub(crate) async fn list_tools(ctx: &Context) -> Result<Vec<protocol::Tool>, Req
         let auth = inherited.remove(tool.name.as_ref()).or(auth);
         tool_below(&server, tool, auth.unwrap_or_default(), None)
     });
-    let items = chain::listed(server.transforms().list(), items.collect(), ctx).await?;
-    Ok(admitted(items, &access))
+    let items = registrations(ctx, &access, items, |item, auth| {
+        let Listing::Tool(tool) = item else {
+            return None;
+        };
+        tools::serve::layers_allow(&server, &access, tool)
+            .then(|| tool_below(&server, tool.clone(), auth, None))
+    });
+    let items = chain::listed(server.transforms().list(), items, ctx).await?;
+    Ok(served_list(ctx, items, &access))
 }
 
 /// The tool a `tools/call` of `name` reaches through `server`'s
@@ -174,7 +224,7 @@ fn tool_below(
 /// The server's prompts as its transforms list them.
 pub(crate) async fn list_prompts(ctx: &Context) -> Result<Vec<protocol::Prompt>, RequestError> {
     let server = ctx.server().clone();
-    let access = Access::of(ctx);
+    let access = Access::listing(ctx);
     let (below, mut inherited) =
         checks::collect(PromptKind::PREFIX, prompts::serve::listed(ctx)).await;
     let own = server.selected_prompts(Some(&access));
@@ -183,8 +233,14 @@ pub(crate) async fn list_prompts(ctx: &Context) -> Result<Vec<protocol::Prompt>,
         let auth = inherited.remove(&prompt.name).or(auth);
         prompt_below(prompt, auth.unwrap_or_default())
     });
-    let items = chain::listed(server.transforms().list(), items.collect(), ctx).await?;
-    Ok(admitted(items, &access))
+    let items = registrations(ctx, &access, items, |item, auth| {
+        let Listing::Prompt(prompt) = item else {
+            return None;
+        };
+        Some(prompt_below(prompt.clone(), auth))
+    });
+    let items = chain::listed(server.transforms().list(), items, ctx).await?;
+    Ok(served_list(ctx, items, &access))
 }
 
 /// The prompt a `prompts/get` of `name` reaches through the server's
@@ -232,7 +288,7 @@ fn prompt_below(definition: protocol::Prompt, auth: AuthChecks) -> ServedPrompt 
 /// The server's fixed resources as its transforms list them.
 pub(crate) async fn list_resources(ctx: &Context) -> Result<Vec<protocol::Resource>, RequestError> {
     let server = ctx.server().clone();
-    let access = Access::of(ctx);
+    let access = Access::listing(ctx);
     let (below, mut inherited) = checks::collect(
         ResourceKind::PREFIX,
         resources::serve::listed_resources(ctx),
@@ -244,8 +300,14 @@ pub(crate) async fn list_resources(ctx: &Context) -> Result<Vec<protocol::Resour
             .unwrap_or_else(|| resources::serve::own_auth(&server, &access, &resource.uri, false));
         resource_below(resource, auth)
     });
-    let items = chain::listed(server.transforms().list(), items.collect(), ctx).await?;
-    Ok(admitted(items, &access))
+    let items = registrations(ctx, &access, items, |item, auth| {
+        let Listing::Resource(Listed::Resource(resource)) = item else {
+            return None;
+        };
+        Some(resource_below(resource.clone(), auth))
+    });
+    let items = chain::listed(server.transforms().list(), items, ctx).await?;
+    Ok(served_list(ctx, items, &access))
 }
 
 /// The server's resource templates as its transforms list them.
@@ -253,7 +315,7 @@ pub(crate) async fn list_resource_templates(
     ctx: &Context,
 ) -> Result<Vec<protocol::ResourceTemplate>, RequestError> {
     let server = ctx.server().clone();
-    let access = Access::of(ctx);
+    let access = Access::listing(ctx);
     let (below, mut inherited) = checks::collect(
         TemplateKind::PREFIX,
         resources::serve::listed_templates(ctx),
@@ -265,8 +327,14 @@ pub(crate) async fn list_resource_templates(
         });
         template_below(template, auth)
     });
-    let items = chain::listed(server.transforms().list(), items.collect(), ctx).await?;
-    Ok(admitted(items, &access))
+    let items = registrations(ctx, &access, items, |item, auth| {
+        let Listing::Resource(Listed::Template(template)) = item else {
+            return None;
+        };
+        Some(template_below(template.clone(), auth))
+    });
+    let items = chain::listed(server.transforms().list(), items, ctx).await?;
+    Ok(served_list(ctx, items, &access))
 }
 
 /// What a `resources/read` of `uri` reaches through the server's
@@ -418,7 +486,10 @@ impl ServerHandle {
         name: &str,
         ctx: &Context,
     ) -> Result<Option<ServedTool>, RequestError> {
-        let access = crate::auth::current_caller().unwrap_or_else(|| Access::of(ctx));
+        let mut access = Access::current(ctx).unwrap_or_else(|| Access::of(ctx));
+        // When a parent polls a task on a mount, the task's pin belongs to
+        // the child lookup. The live caller only carries the polling request.
+        access.task_version.clone_from(&ctx.task_version);
         tool(self, ctx, name, Some(&access), true, None).await
     }
 }

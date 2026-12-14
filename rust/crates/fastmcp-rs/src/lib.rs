@@ -120,6 +120,7 @@ pub mod tools;
 pub mod transforms;
 pub mod transport;
 pub mod versions;
+pub mod visibility;
 
 #[cfg(doctest)]
 mod doc_examples;

@@ -289,11 +289,39 @@ impl<K: Kind> Served<K> {
         below: &str,
         handler: Handler<K>,
     ) -> Self {
+        let source = K::component(&definition).listing();
         Self {
             definition,
-            handler,
+            handler: Arc::new(move |params, mut ctx| {
+                ctx.dispatch.source = Some(source.clone());
+                handler(params, ctx)
+            }),
             auth,
             origin: Origin::Below(below.to_owned()),
+        }
+    }
+
+    /// The outermost handler can answer without forwarding. Recheck its
+    /// visibility on every invocation, then keep its name for dispatch.
+    pub(super) fn checked(self, target: &str) -> Self {
+        let served = K::component(&self.definition).listing();
+        let target = Arc::<str>::from(target);
+        let handler = self.handler;
+        Self {
+            handler: Arc::new(move |params, mut ctx| {
+                let component = served.component();
+                if !ctx.server().visibility().allows(component) {
+                    let error = match component {
+                        Component::Tool(_) => crate::tools::registry::unknown(&target),
+                        Component::Prompt(_) => crate::prompts::registry::unknown(&target),
+                        _ => crate::resources::registry::unknown(&target),
+                    };
+                    return std::future::ready(Err(error.into())).boxed();
+                }
+                ctx.dispatch.served = Some((served.clone(), target.clone()));
+                handler(params, ctx)
+            }),
+            ..self
         }
     }
 
@@ -350,10 +378,7 @@ impl<K: Kind> Served<K> {
     /// `resource:data://info@2.0`, with the version from
     /// `_meta.fastmcp.version`: what visibility rules judge it by.
     pub fn key(&self) -> String {
-        let definition = serde_json::to_value(&self.definition).unwrap_or_default();
-        let version = &definition["_meta"]["fastmcp"]["version"];
-        let version = version.as_str().unwrap_or_default();
-        format!("{}:{}@{version}", K::PREFIX, K::identity(&self.definition))
+        K::component(&self.definition).key()
     }
 
     /// The name or URI the component has below the server's transforms,

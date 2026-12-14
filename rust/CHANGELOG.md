@@ -29,6 +29,10 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
 - [Component version helpers](docs/versions.md) compare and select versions
   in Python FastMCP order. `VersionSpec` matches exact versions and ranges
   and combines constraints with `intersect`.
+
+- [Visibility rules](docs/visibility.md) let servers enable or disable
+  components by name, URI, key, tag, kind or version while serving requests.
+
 - Tools returning `String` or `&'static str` now list a wrapped output schema
   and send `{"result": value}` with `_meta.fastmcp.wrap_result`. Without an
   output schema, only objects get automatic structured content, matching

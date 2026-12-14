@@ -116,6 +116,13 @@ impl ChangeBus {
         self.send(&Event::new(changed, None));
     }
 
+    /// Every kind may change. The listener compares its own lists before and after.
+    pub(crate) fn visibility_changed(&self, changed: Changed, change: crate::visibility::Change) {
+        let mut event = Event::new(changed, None);
+        event.visibility = Some(Arc::new(change));
+        self.send(&event);
+    }
+
     /// Sends `changed`, made by adding, replacing or removing the
     /// `touched` components, so that a listener hears of it only when it
     /// may see one of them.
@@ -137,7 +144,10 @@ impl ChangeBus {
         for (bus, relay) in self.live_relays() {
             let touched = event.touched.as_deref();
             let touched = touched.map(|touched| Arc::new(relay.touched(touched)));
-            bus.send(&Event { touched, ..*event });
+            bus.send(&Event {
+                touched,
+                ..event.clone()
+            });
         }
     }
 
@@ -214,6 +224,7 @@ pub(crate) struct Event {
     /// when the change is not to registered components, such as an
     /// announcement or a skill, and every listener hears of it.
     pub(crate) touched: Option<Arc<Touched>>,
+    pub(crate) visibility: Option<Arc<crate::visibility::Change>>,
 }
 
 impl Event {
@@ -222,6 +233,7 @@ impl Event {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             changed,
             touched,
+            visibility: None,
         }
     }
 }

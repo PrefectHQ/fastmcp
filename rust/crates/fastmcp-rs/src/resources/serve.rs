@@ -62,7 +62,7 @@ impl Operation for ListResources {
 /// them without its transforms.
 pub(crate) async fn listed_resources(ctx: &Context) -> Vec<protocol::Resource> {
     let catalog = skills::request_catalog(ctx).await;
-    let access = Access::of(ctx);
+    let access = Access::listing(ctx);
     let listed = listed(ctx.server(), &access);
     let mut resources: Vec<_> = listed.into_iter().filter_map(Listed::resource).collect();
     resources.retain(|resource| !catalog.serves(&resource.uri));
@@ -116,7 +116,7 @@ impl Operation for ListResourceTemplates {
 /// The resource templates the caller of `ctx` may see, as the server lists
 /// them without its transforms.
 pub(crate) async fn listed_templates(ctx: &Context) -> Vec<protocol::ResourceTemplate> {
-    let access = Access::of(ctx);
+    let access = Access::listing(ctx);
     let templates = listed(ctx.server(), &access);
     let templates = templates.into_iter().filter_map(Listed::template).collect();
     crate::providers::list_resource_templates(ctx, templates).await
@@ -188,6 +188,12 @@ pub(crate) async fn read_below(
     match (skill, found) {
         (Some(result), _) => Ok(ReadResourceResponse::Complete(result)),
         (None, Ok((resource, matched))) => {
+            if !ctx
+                .server()
+                .permits_dispatch(&ctx.dispatch, resource.listed().component())
+            {
+                return Err(super::registry::unknown(ctx.dispatch.name(&params.uri)).into());
+            }
             let kind = if resource.template.is_some() {
                 "resource_template"
             } else {

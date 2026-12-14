@@ -17,6 +17,8 @@ pub(crate) struct Access {
     stdio: bool,
     pub(crate) task_version: Option<crate::context::TaskVersion>,
     pub(crate) requested: Option<crate::versions::VersionSpec>,
+    pub(crate) version_mount: Option<std::sync::Arc<crate::versions::Mount>>,
+    pub(crate) listing_rules: Option<crate::visibility::Rules>,
 }
 
 impl Access {
@@ -25,6 +27,25 @@ impl Access {
         let mut caller = Self::new(ctx.access_token(), ctx.get::<OverStdio>().is_some());
         caller.requested = ctx.requested_version();
         caller.task_version.clone_from(&ctx.task_version);
+        caller.version_mount.clone_from(&ctx.version_mount);
+        caller
+    }
+
+    /// A live caller can span several mounts. Version selection depends
+    /// on the path to this server, which only the local context knows.
+    pub(crate) fn current(ctx: &Context) -> Option<Self> {
+        let mut access = super::current_caller();
+        if let Some(caller) = &mut access {
+            caller.version_mount.clone_from(&ctx.version_mount);
+        }
+        access
+    }
+
+    /// During a listener's before/after comparison, choose versions under
+    /// the same rules as the rest of the list. Calls always use live rules.
+    pub(crate) fn listing(ctx: &Context) -> Self {
+        let mut caller = Self::of(ctx);
+        caller.listing_rules = Some(ctx.listing_visibility());
         caller
     }
 
@@ -34,6 +55,8 @@ impl Access {
             token,
             stdio,
             requested: None,
+            listing_rules: None,
+            version_mount: None,
             task_version: None,
         }
     }

@@ -8,7 +8,8 @@ use fastmcp::{
     Context, FastMCP,
     auth::require_scopes,
     client::Client,
-    protocol::CallToolResponse,
+    middleware::RequestError,
+    protocol::{self, CallToolResponse},
     tools::{TaskConfig, Tool, ToolError},
 };
 use fastmcp_tasks::TasksExtension;
@@ -126,11 +127,7 @@ async fn a_new_task_is_working_with_the_tool_s_poll_interval() {
             created.task.poll_interval_ms,
             created.task.ttl_ms
         ),
-        (
-            fastmcp::protocol::TaskStatus::Working,
-            Some(250),
-            Some(900_000)
-        )
+        (protocol::TaskStatus::Working, Some(250), Some(900_000))
     );
 }
 
@@ -379,6 +376,88 @@ async fn polling_rechecks_the_original_version_after_a_newer_one_arrives() {
 }
 
 #[tokio::test]
+async fn polling_a_mounted_version_keeps_the_pin_through_parent_transforms() {
+    let child = FastMCP::new("child").tool(greet("greet", true).version("1"));
+    let mcp = server([])
+        .mount(&child, None)
+        .add_transform(fastmcp::providers::Namespace::new("ns"));
+    let client = connect(&mcp).await;
+    let id = start(&client, "ns_greet", json!({"name":"Ada"})).await;
+    settle(&client, &id).await;
+    child
+        .handle()
+        .add_tool(greet("greet", true).version("2"))
+        .unwrap();
+
+    let result = harness::get(&client, &id).await.unwrap();
+    assert_eq!(result_text(&result), "Hello, Ada!");
+}
+
+struct Fallback;
+
+impl fastmcp::providers::Provider for Fallback {
+    fn list_tools(
+        &self,
+        _: &Context,
+    ) -> impl Future<Output = Result<Vec<protocol::Tool>, RequestError>> + Send {
+        let tool = protocol::Tool::new("greet", "Fallback", std::sync::Arc::default());
+        std::future::ready(Ok(vec![tool]))
+    }
+
+    fn tool_task_config(
+        &self,
+        _: &str,
+        _: &Context,
+    ) -> impl Future<Output = Option<TaskConfig>> + Send {
+        std::future::ready(Some(TaskConfig::optional()))
+    }
+
+    fn call_tool(
+        &self,
+        _: protocol::CallToolRequestParams,
+        _: Context,
+    ) -> impl Future<Output = Result<Option<CallToolResponse>, RequestError>> + Send {
+        std::future::ready(Err(RequestError::new("called fallback")))
+    }
+}
+
+#[tokio::test]
+async fn a_provider_cannot_authorize_polling_a_removed_version() {
+    let mcp = server([greet("greet", true).version("1")]).add_provider(Fallback, None);
+    let client = connect(&mcp).await;
+    let id = start(&client, "greet", json!({"name":"Ada"})).await;
+    settle(&client, &id).await;
+    mcp.handle().remove_tool_version("greet", "1");
+
+    let result = harness::get(&client, &id).await;
+    assert_eq!(
+        result.unwrap_err().1,
+        "Component not found for task: tool:greet"
+    );
+}
+
+#[rstest]
+#[case::direct(server([]).add_provider(Fallback, None), "greet")]
+#[case::renamed(server([]).add_provider(Fallback, None).add_transform(fastmcp::providers::Namespace::new("ns")), "ns_greet")]
+#[tokio::test]
+async fn a_provider_cannot_execute_a_removed_version(#[case] mcp: FastMCP, #[case] name: &str) {
+    let server = mcp.handle();
+    let snapshot =
+        serde_json::from_value(json!({"requestId": 1, "method": "tools/call", "meta": {}}))
+            .unwrap();
+    let ctx = Context::detached(&server, snapshot, (), fastmcp::CancellationToken::new())
+        .unwrap()
+        .for_task_version(Some("1".to_owned()));
+    let params = protocol::CallToolRequestParams::new(name.to_owned());
+
+    let response = server.answer_task_call(params, ctx).await;
+    assert_eq!(
+        response.unwrap_err().message(),
+        format!("unknown tool: {name}")
+    );
+}
+
+#[tokio::test]
 async fn a_pin_selects_the_required_task_even_when_the_default_is_direct() {
     let mcp = server([
         greet("greet", TaskConfig::required()).version("1"),
@@ -386,7 +465,7 @@ async fn a_pin_selects_the_required_task_even_when_the_default_is_direct() {
     ])
     .add_transform(fastmcp::providers::Namespace::new("ns"));
     let client = connect(&mcp).await;
-    let mut params = fastmcp::protocol::CallToolRequestParams::new("ns_greet")
+    let mut params = protocol::CallToolRequestParams::new("ns_greet")
         .with_arguments(serde_json::from_value(json!({"name":"Ada"})).unwrap());
     params.meta = Some(serde_json::from_value(json!({"fastmcp":{"version":"1"}})).unwrap());
     let result = client.peer().call_tool_once(params).await.unwrap();
@@ -396,4 +475,41 @@ async fn a_pin_selects_the_required_task_even_when_the_default_is_direct() {
     let completed = settle(&client, &task.task.task_id).await;
 
     assert_eq!(result_text(&completed), "Hello, Ada!");
+}
+
+#[tokio::test]
+async fn a_disabled_required_task_answers_as_an_unknown_tool() {
+    let server = server([greet("hidden", TaskConfig::required())])
+        .disable(fastmcp::visibility::Match::default().names(["hidden"]));
+    let client = connect(&server).await;
+    let response = call(&client, "hidden", json!({"name": "Ada"})).await;
+    assert_eq!(
+        response.unwrap_err(),
+        (-32602, "unknown tool: hidden".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn disabling_a_pinned_task_version_hides_its_result_through_the_alias() {
+    let mcp = server([greet("greet", true).version("1")])
+        .add_transform(fastmcp::providers::Namespace::new("ns"));
+    let client = connect(&mcp).await;
+    let id = start(&client, "ns_greet", json!({"name":"Ada"})).await;
+    settle(&client, &id).await;
+    mcp.handle()
+        .add_tool(greet("greet", true).version("2"))
+        .unwrap();
+    let rule = fastmcp::visibility::Match::default()
+        .names(["ns_greet"])
+        .version(fastmcp::versions::VersionSpec::exact("1"));
+    mcp.handle().disable(rule.clone());
+    assert_eq!(
+        harness::get(&client, &id).await.unwrap_err().1,
+        "Component not found for task: tool:ns_greet"
+    );
+    mcp.handle().enable(rule);
+    assert_eq!(
+        harness::get(&client, &id).await.unwrap()["status"],
+        "completed"
+    );
 }

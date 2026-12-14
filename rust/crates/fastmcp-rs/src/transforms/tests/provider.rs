@@ -331,3 +331,98 @@ async fn a_provider_transform_rechecks_the_task_mode_before_dispatch() {
         "unknown tool: private (-32602)"
     );
 }
+
+fn local() -> FastMCP {
+    use crate::{
+        prompts::{Arguments, Prompt},
+        resources::{Params, Resource},
+    };
+
+    FastMCP::new("local")
+        .tool(echo("t"))
+        .prompt(Prompt::new("p", |_: Context, _: Arguments| async { "ok" }))
+        .resource(Resource::new("data://r", |_: Context, _: Params| async { "ok" }).unwrap())
+}
+
+#[rstest::rstest]
+#[case::provider(FastMCP::new("provided").add_provider(Each, None))]
+#[case::registered(local())]
+#[tokio::test]
+async fn disabled_during_lookup_prevents_dispatch(#[case] server: FastMCP) {
+    use super::lookup::detached;
+    use crate::{auth::Access, transforms::server as dispatch, visibility::Match};
+
+    let handle = server.handle();
+    let ctx = detached(&server);
+    let access = Access::of(&ctx);
+    let tool = handle.served_tool("t", &ctx).await.unwrap().unwrap();
+    let prompt = dispatch::prompt(&ctx, "p", &access).await.unwrap().unwrap();
+    let resource = dispatch::resource(&ctx, "data://r", &access)
+        .await
+        .unwrap()
+        .unwrap();
+
+    handle.disable(Match::all());
+
+    let call = tool
+        .call(CallToolRequestParams::new("t"), ctx.clone())
+        .await;
+    let render = prompt
+        .call(protocol::GetPromptRequestParams::new("p"), ctx.clone())
+        .await;
+    let read = resource
+        .read(protocol::ReadResourceRequestParams::new("data://r"), ctx)
+        .await;
+    assert_eq!(call.unwrap_err().to_string(), "unknown tool: t (-32602)");
+    assert_eq!(
+        render.unwrap_err().to_string(),
+        "unknown prompt: p (-32602)"
+    );
+    assert_eq!(
+        read.unwrap_err().to_string(),
+        "unknown resource: data://r (-32002)"
+    );
+}
+
+#[rstest::rstest]
+#[case::provider(FastMCP::new("provided").add_provider(Each, None))]
+#[case::registered(local())]
+#[tokio::test]
+async fn disabled_source_rejects_the_retained_alias(#[case] server: FastMCP) {
+    use super::lookup::detached;
+    use crate::{auth::Access, transforms::server as dispatch, visibility::Match};
+    let server = server.add_transform(Namespace::new("ns"));
+    let handle = server.handle();
+    let ctx = detached(&server);
+    let access = Access::of(&ctx);
+    let tool = handle.served_tool("ns_t", &ctx).await.unwrap().unwrap();
+    let prompt = dispatch::prompt(&ctx, "ns_p", &access)
+        .await
+        .unwrap()
+        .unwrap();
+    let resource = dispatch::resource(&ctx, "data://ns/r", &access)
+        .await
+        .unwrap()
+        .unwrap();
+
+    handle.disable(Match::default().keys(["tool:t@", "prompt:p@", "resource:data://r@"]));
+    let render = prompt
+        .call(protocol::GetPromptRequestParams::new("ns_p"), ctx.clone())
+        .await;
+    let read = resource
+        .read(
+            protocol::ReadResourceRequestParams::new("data://ns/r"),
+            ctx.clone(),
+        )
+        .await;
+    let call = tool.call(CallToolRequestParams::new("ns_t"), ctx).await;
+    assert_eq!(call.unwrap_err().to_string(), "unknown tool: ns_t (-32602)");
+    assert_eq!(
+        render.unwrap_err().to_string(),
+        "unknown prompt: ns_p (-32602)"
+    );
+    assert_eq!(
+        read.unwrap_err().to_string(),
+        "unknown resource: data://ns/r (-32002)"
+    );
+}

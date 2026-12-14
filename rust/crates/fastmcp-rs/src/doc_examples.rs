@@ -49,6 +49,9 @@ struct Versions;
 #[doc = include_str!("../../../docs/transforms.md")]
 struct Transforms;
 
+#[doc = include_str!("../../../docs/visibility.md")]
+struct Visibility;
+
 #[doc = include_str!("../../../docs/running.md")]
 struct Running;
 

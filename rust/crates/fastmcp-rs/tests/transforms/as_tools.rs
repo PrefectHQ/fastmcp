@@ -443,3 +443,23 @@ async fn masked_errors_name_the_synthetic_tool_the_client_called() {
 
     assert_eq!(result, refusal("Error calling tool 'ns_get_prompt'"));
 }
+
+#[tokio::test]
+async fn the_adapter_tools_cannot_reach_disabled_components() {
+    use fastmcp::visibility::Match;
+
+    let prompts = prompts().disable(Match::default().names(["plain"]));
+    let resources = resources().disable(Match::default().names(["docs://readme"]));
+
+    let prompt = called(&prompts, "get_prompt", json!({"name":"plain"})).await;
+    let file = called(&resources, "read_resource", json!({"uri":"docs://readme"})).await;
+
+    assert_eq!(
+        prompt,
+        refusal("Error calling tool 'get_prompt': Unknown prompt: 'plain'")
+    );
+    assert_eq!(
+        file,
+        refusal("Error calling tool 'read_resource': Unknown resource: 'docs://readme'")
+    );
+}

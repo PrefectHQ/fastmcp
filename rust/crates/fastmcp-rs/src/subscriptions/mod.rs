@@ -145,11 +145,11 @@ impl Frozen {
         context: SubscriptionContext,
     ) -> Result<(), ErrorData> {
         let mut stream = pending.take(&self.server, context.requested());
-        let listener = Listener::new(
-            self.server.clone(),
-            context.request_context(),
-            self.over_stdio(),
-        );
+        let request = self.request_context(
+            context.request_context().clone(),
+            crate::context::Incoming::method("subscriptions/listen"),
+        )?;
+        let listener = Listener::new(request);
         let sink = context.sink();
         // A stream that stops because a send failed did not end by the
         // client's cancellation or the server's shutdown, so it must not
@@ -209,10 +209,7 @@ async fn announce(
     event: Option<Event>,
 ) -> Result<(), SubscriptionSendError> {
     let event = event.ok_or(SubscriptionSendError::SubscriptionClosed)?;
-    if !listener.hears(&event) {
-        return Ok(());
-    }
-    let changed = event.changed;
+    let changed = listener.changes(&event).await;
     if changed.tools {
         tolerate_filter(sink.notify_tool_list_changed().await)?;
     }
@@ -238,8 +235,10 @@ async fn announce_update(
             .clone()
             .unwrap_or_default(),
     };
-    for uri in uris.into_iter().filter(|uri| listener.hears_update(uri)) {
-        tolerate_filter(sink.notify_resource_updated(uri).await)?;
+    for uri in uris {
+        if listener.hears_update(&uri).await {
+            tolerate_filter(sink.notify_resource_updated(uri).await)?;
+        }
     }
     Ok(())
 }

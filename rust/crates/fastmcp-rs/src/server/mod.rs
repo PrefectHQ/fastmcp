@@ -144,6 +144,7 @@ impl FastMCP {
                 completion_declared: false,
                 providers: crate::providers::Providers::default(),
                 transforms: crate::transforms::Transforms::default(),
+                visibility: crate::visibility::Rules::default(),
                 state: StateMap::default(),
                 options: Options {
                     mask_error_details: *mask.as_ref().unwrap_or(&false),
