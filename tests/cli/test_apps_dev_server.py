@@ -623,10 +623,26 @@ class TestPages:
         assert "sandbox allow-scripts allow-forms" in csp
         assert "allow-same-origin" not in csp
         assert "frame-ancestors 'self'" in csp
+        assert "frame-src" not in csp
 
     def test_host_pages_disallow_framing(self):
         response = build_client(session=True).get("/")
-        assert response.headers["content-security-policy"] == "frame-ancestors 'none'"
+        assert (
+            response.headers["content-security-policy"]
+            == "frame-ancestors 'none'; frame-src 'self'"
+        )
+
+    def test_launch_page_keeps_app_frame_on_its_page(self):
+        """The bridge follows the frame's window, so an external page in the
+        frame could otherwise call the local server's tools."""
+        client = build_client(session=True)
+        launch = client.post("/api/launch", json={"tool": "greet"}).json()
+        response = client.get(launch)
+        assert response.status_code == 200
+        assert "frame-src 'self'" in response.headers["content-security-policy"]
+        _, after_load = response.text.split("await loaded;")
+        assert 'iframe.addEventListener("load"' in after_load
+        assert "await bridge.close()" in after_load
 
     def test_launch_page_sandboxes_app_frame(self):
         client = build_client(session=True)
@@ -691,7 +707,8 @@ class TestPages:
         assert forwarded.isdisjoint({"cookie", "origin", "referer", "sec-fetch-site"})
         assert "set-cookie" not in response.headers
         assert response.headers["content-security-policy"] == (
-            "frame-ancestors 'none'; sandbox allow-scripts allow-forms"
+            "frame-ancestors 'none'; frame-src 'self'; "
+            "sandbox allow-scripts allow-forms"
         )
 
     def test_proxy_closes_client_when_send_fails(self, monkeypatch: pytest.MonkeyPatch):

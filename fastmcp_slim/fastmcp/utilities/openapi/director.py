@@ -394,9 +394,10 @@ def _missing_path_arguments(
 class RequestDirector:
     """Builds httpx2.Request objects from HTTPRoute and arguments using openapi-core."""
 
-    def __init__(self, spec: SchemaPath):
+    def __init__(self, spec: SchemaPath, *, allow_path_slashes: bool = False):
         """Initialize with a parsed SchemaPath object."""
         self._spec = spec
+        self._allow_path_slashes = allow_path_slashes
 
     def build(
         self,
@@ -980,7 +981,11 @@ class RequestDirector:
         return _query_scalar_to_str(value)
 
     def _encode_path_scalar(self, param_name: str, value: Any) -> str:
-        """Encode one scalar path item, rejecting dot segments at any encoding layer."""
+        """Encode one scalar path item.
+
+        Servers often decode the path before they route it, so anything that could
+        move the request to another route is rejected at every encoding layer.
+        """
         serialized = _query_scalar_to_str(value)
         decoded = serialized
         for _ in range(_MAX_PATH_DECODINGS):
@@ -989,6 +994,11 @@ class RequestDirector:
             ):
                 raise ValueError(
                     f"Path parameter '{param_name}' cannot contain dot segments"
+                )
+            if not self._allow_path_slashes and ("/" in decoded or "\\" in decoded):
+                raise ValueError(
+                    f"Path parameter '{param_name}' cannot contain slashes. If the "
+                    "API needs them, set allow_path_slashes=True"
                 )
             expanded = unquote(decoded)
             if expanded == decoded:

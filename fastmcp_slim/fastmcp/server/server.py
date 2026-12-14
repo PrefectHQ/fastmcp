@@ -2918,6 +2918,7 @@ class FastMCP(
         tags: set[str] | None = None,
         validate_output: bool = True,
         forward_client_headers: bool | Collection[str] = True,
+        allow_path_slashes: bool = False,
         **settings: Any,
     ) -> Self:
         """
@@ -2944,6 +2945,11 @@ class FastMCP(
                 are forwarded to the API. True (default) forwards all but
                 credential, connection and MCP transport headers; False
                 forwards none; a collection of names forwards only those.
+            allow_path_slashes: Whether path parameter values may contain slashes.
+                False (default) rejects them. Many servers decode %2F before
+                routing, so a value like "1/admin" could reach an endpoint the
+                spec doesn't declare. Set True for APIs that need slashes in path
+                values, such as GitLab project paths.
             **settings: Additional settings passed to FastMCP
 
         Returns:
@@ -2961,6 +2967,7 @@ class FastMCP(
             tags=tags,
             validate_output=validate_output,
             forward_client_headers=forward_client_headers,
+            allow_path_slashes=allow_path_slashes,
         )
         return cls(name=name, providers=[provider], **settings)
 
@@ -2976,6 +2983,7 @@ class FastMCP(
         httpx_client_kwargs: dict[str, Any] | None = None,
         tags: set[str] | None = None,
         forward_client_headers: bool | Collection[str] = True,
+        allow_path_slashes: bool = False,
         **settings: Any,
     ) -> Self:
         """
@@ -2995,6 +3003,11 @@ class FastMCP(
                 are forwarded to the API. True (default) forwards all but
                 credential, connection and MCP transport headers; False
                 forwards none; a collection of names forwards only those.
+            allow_path_slashes: Whether path parameter values may contain slashes.
+                False (default) rejects them. Many servers decode %2F before
+                routing, so a value like "1/admin" could reach an endpoint the
+                spec doesn't declare. Set True for APIs that need slashes in path
+                values, such as GitLab project paths.
             **settings: Additional settings passed to FastMCP
 
         Returns:
@@ -3022,6 +3035,7 @@ class FastMCP(
             mcp_names=mcp_names,
             tags=tags,
             forward_client_headers=forward_client_headers,
+            allow_path_slashes=allow_path_slashes,
         )
         return cls(name=server_name, providers=[provider], **settings)
 

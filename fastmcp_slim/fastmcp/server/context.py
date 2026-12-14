@@ -375,7 +375,9 @@ class Context:
         per-request context and reparses them as `InputResponseRequestParams`
         to recover the typed `input_responses` / `request_state`. The
         framework's request-state boundary has already unsealed `requestState`
-        into plaintext by the time a handler observes it. Returns `None`
+        into plaintext by the time a handler observes it. That boundary only
+        looks at wire names, so the params are parsed by alias alone: a
+        `request_state` key never passed through it. Returns `None`
         outside a wire request (e.g. a background task) or when the params are
         not a mapping.
         """
@@ -385,7 +387,9 @@ class Context:
         params = rc._srctx.params
         if not isinstance(params, Mapping):
             return None
-        return mcp_types.InputResponseRequestParams.model_validate(dict(params))
+        return mcp_types.InputResponseRequestParams.model_validate(
+            dict(params), by_name=False
+        )
 
     @property
     def input_responses(self) -> mcp_types.InputResponses | None:
