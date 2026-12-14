@@ -413,6 +413,29 @@ def _ref_is_mergeable_object(
     )
 
 
+def _json_body_accepts_extra_properties(route: HTTPRoute) -> bool:
+    """Whether arguments outside the parameter map belong in the JSON body.
+
+    True for a JSON body flattened into one argument per property whose own
+    schema allows `additionalProperties` (as `true` or as a schema). Extra
+    fields allowed only by a referenced or composed schema are not covered.
+    """
+    request_body = route.request_body
+    if request_body is None or not request_body.content_schema:
+        return False
+    content_type = next(iter(request_body.content_schema))
+    media_type = content_type.split(";")[0].strip().lower()
+    if media_type != "application/json" and not media_type.endswith("+json"):
+        return False
+    body_schema = request_body.content_schema[content_type]
+    if not isinstance(body_schema, dict) or not body_schema.get("properties"):
+        return False
+    if not _ref_is_mergeable_object(body_schema, route.request_schemas):
+        return False
+    extra = body_schema.get("additionalProperties")
+    return extra is True or isinstance(extra, dict)
+
+
 def _discriminator_target_name(target: str) -> str | None:
     """Resolve a ``discriminator.mapping`` value to a local schema name.
 
@@ -826,6 +849,10 @@ def _combine_schemas_and_map_params(
         "properties": properties,
         "required": required,
     }
+    # Arguments beyond the declared ones are sent as extra body fields when
+    # the flattened JSON body allows them, so the tool accepts them too.
+    if body_props and _json_body_accepts_extra_properties(route):
+        result["additionalProperties"] = body_schema["additionalProperties"]
     # Add schema definitions if available
     schema_defs = _flatten_discriminator_definitions(
         {**route.request_schemas, **body_defs}
@@ -857,8 +884,9 @@ def _combine_schemas_and_map_params(
                     for item in value:
                         find_refs_in_value(item)
 
-            # Find refs in properties
+            # Find refs in properties and in the extra body field schema
             find_refs_in_value(properties)
+            find_refs_in_value(result.get("additionalProperties"))
 
             # Collect transitive dependencies
             if used_refs:
@@ -930,6 +958,11 @@ def _convert_input_schema(
             if name not in body_property_names or name in body.get("required", [])
         ],
     }
+    additional_properties = schema.get("additionalProperties")
+    if isinstance(additional_properties, dict):
+        result["additionalProperties"] = convert(additional_properties)
+    elif additional_properties is not None:
+        result["additionalProperties"] = additional_properties
     if definitions is not None:
         result["$defs"] = {name: convert(d) for name, d in definitions.items()}
     return result

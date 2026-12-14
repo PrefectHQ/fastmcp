@@ -2,14 +2,16 @@
 
 Experimental: this API may change in any release without a deprecation period.
 
-An `EventLog` is an ordered, bounded log per event type. `emit()` appends to
-it, and poll and push read from a cursor in it. The default `InMemoryEventLog`
+An `EventLog` is an ordered, bounded log per event type. Sources and `emit()`
+append to it, and poll and push read from a cursor in it. It also keeps each
+source's upstream position, so a source resumes where it left off. The default `InMemoryEventLog`
 lives in one process; a shared store can keep the log instead, so cursors survive a restart and
 every replica serves the same events.
 """
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections import deque
 from collections.abc import Sequence
@@ -69,6 +71,22 @@ class EventLog:
         """
         raise NotImplementedError
 
+    async def source_position(self, source: str) -> str | None:
+        """The upstream position `source` last saved, if any."""
+        raise NotImplementedError
+
+    async def save_source_position(self, source: str, position: str) -> None:
+        """Remember `source`'s upstream position."""
+        raise NotImplementedError
+
+    async def hold_source(self, source: str, holder: str, ttl: float) -> bool:
+        """Take or renew the lease to run `source` for `ttl` seconds.
+
+        Returns whether `holder` has it, so that of the processes sharing
+        this log, one at a time runs each source.
+        """
+        raise NotImplementedError
+
 
 @dataclass
 class _Buffer:
@@ -91,6 +109,8 @@ class InMemoryEventLog(EventLog):
             raise ValueError("max_events must be at least 1")
         self.max_events = max_events
         self._buffers: dict[str, _Buffer] = {}
+        self._positions: dict[str, str] = {}
+        self._leases: dict[str, tuple[str, float]] = {}
 
     def _buffer(self, name: str) -> _Buffer:
         buffer = self._buffers.get(name)
@@ -150,3 +170,17 @@ class InMemoryEventLog(EventLog):
         with anyio.move_on_after(timeout):
             await changed.wait()
         return changed.is_set()
+
+    async def source_position(self, source: str) -> str | None:
+        return self._positions.get(source)
+
+    async def save_source_position(self, source: str, position: str) -> None:
+        self._positions[source] = position
+
+    async def hold_source(self, source: str, holder: str, ttl: float) -> bool:
+        now = time.monotonic()
+        current = self._leases.get(source)
+        if current is not None and current[0] != holder and current[1] > now:
+            return False
+        self._leases[source] = (holder, now + ttl)
+        return True

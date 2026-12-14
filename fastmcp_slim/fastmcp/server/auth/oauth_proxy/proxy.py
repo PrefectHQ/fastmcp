@@ -2445,13 +2445,18 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                     logger.info("Rejected revoked ID-JAG access token jti=%s", jti[:16])
                     return None
                 scope = payload.get("scope", "")
+                # `sub` is unique only per asserting IdP, and the principal is
+                # derived from `iss`, so report that IdP rather than ourselves.
+                claims = dict(payload)
+                if payload.get("assertion_iss"):
+                    claims["iss"] = str(payload["assertion_iss"])
                 return AccessToken(
                     token=token,
                     client_id=str(payload.get("client_id", "")),
                     scopes=scope.split() if scope else [],
                     expires_at=int(payload["exp"]) if payload.get("exp") else None,
                     subject=str(payload["sub"]) if payload.get("sub") else None,
-                    claims=payload,
+                    claims=claims,
                 )
 
             # 2. Look up upstream token via JTI mapping

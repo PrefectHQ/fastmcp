@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Contributor graph</title>
+<style>
+:root {
+  --paper: #f6f2e9; --ink: #1f1d1a; --muted: #6b655c; --line: #d8d0c2; --panel: #fffdf8;
+  --vouch: #2f6f4f; --temp: #c27c1a; --denounce: #b23a32; --lapsed: #9a948a;
+  --maint: #2d4a7a; --triage: #6b5aa6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #16150f; --ink: #ece6da; --muted: #a39b8d; --line: #3a362e; --panel: #201e18;
+    --vouch: #6fbf8f; --temp: #e3a548; --denounce: #e3766c; --lapsed: #7d776d;
+    --maint: #8eaee6; --triage: #b3a3ec;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+a { color: inherit; }
+html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink);
+  font: 16px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+#graph { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.top { position: fixed; left: 16px; top: 12px; right: 16px; display: flex; gap: 12px;
+  align-items: baseline; flex-wrap: wrap; pointer-events: none; }
+.top > * { pointer-events: auto; }
+.label { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.stats { display: flex; gap: 18px; flex-wrap: wrap; }
+.stat b { font-size: 26px; font-weight: 650; display: block; line-height: 1.1; }
+.legend { position: fixed; left: 16px; bottom: calc(16px + env(safe-area-inset-bottom));
+  display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 15px; max-width: calc(100% - 200px);
+  background: color-mix(in srgb, var(--paper) 88%, transparent); border-radius: 10px; padding: 4px 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
+.sq { border-radius: 3px; }
+.fab { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom));
+  font: inherit; font-weight: 600; font-size: 17px; padding: 14px 20px; border-radius: 999px;
+  border: 0; background: var(--ink); color: var(--paper); cursor: pointer; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--muted);
+  text-decoration: underline; cursor: pointer; }
+svg text { font: 13px ui-sans-serif, system-ui, sans-serif; fill: var(--ink);
+  paint-order: stroke; stroke: var(--paper); stroke-width: 4px; stroke-linejoin: round; }
+svg text.hub { font-weight: 700; font-size: 15px; }
+.panel { position: fixed; z-index: 5; background: var(--panel); border: 1px solid var(--line);
+  overflow-y: auto; padding: 18px 18px calc(24px + env(safe-area-inset-bottom));
+  right: 0; top: 0; bottom: 0; width: min(440px, 100%); box-shadow: -8px 0 30px rgba(0,0,0,.08); }
+@media (max-width: 700px) {
+  .panel { top: auto; left: 0; width: 100%; max-height: 82vh; border-radius: 16px 16px 0 0;
+    box-shadow: 0 -8px 30px rgba(0,0,0,.15); }
+  .legend { max-width: calc(100% - 32px); bottom: calc(80px + env(safe-area-inset-bottom)); font-size: 13px; gap: 4px 12px; }
+  .sw { width: 11px; height: 11px; }
+  .stats { gap: 14px; }
+  .stat b { font-size: 21px; }
+  .stat .label, .stat .linkish { font-size: 11px; }
+}
+.panel[hidden] { display: none; }
+.panel h2 { margin: 0 0 4px; font-size: 24px; }
+.panel h2 a { color: inherit; }
+.close { float: right; font: inherit; font-size: 15px; border: 1px solid var(--line);
+  background: none; color: var(--ink); border-radius: 999px; padding: 6px 14px; cursor: pointer; }
+.say { font-size: 18px; margin: 10px 0 16px; }
+.edge { border-top: 1px solid var(--line); padding: 10px 0; }
+.edge .who { font-weight: 600; }
+.muted { color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.chip { font: inherit; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: none; color: var(--ink); cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+input[type=text] { font: inherit; width: 100%; padding: 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--paper); color: var(--ink); margin: 6px 0; }
+.go { font: inherit; font-weight: 600; width: 100%; padding: 14px; border-radius: 12px; border: 0;
+  background: var(--vouch); color: #fff; margin-top: 8px; cursor: pointer; }
+.go.warn { background: var(--denounce); }
+.go.plain { background: none; color: var(--ink); border: 1px solid var(--line); }
+.err { color: var(--denounce); min-height: 1.4em; }
+.center { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; }
+.card { max-width: 30rem; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 16px; padding: 22px; font-size: 17px; }
+.card a.go { display: block; text-align: center; text-decoration: none; }
+details summary { cursor: pointer; color: var(--muted); margin-top: 18px; }
+ul.held { list-style: none; padding: 0; margin: 0; }
+ul.held li { border-top: 1px solid var(--line); padding: 8px 0; }
+ul.held button { font: inherit; background: none; border: 0; padding: 0; color: var(--ink);
+  font-weight: 600; cursor: pointer; text-decoration: underline; }
+</style>
+</head>
+<body>
+<svg id="graph" aria-label="Who vouches for whom"></svg>
+<div class="top" id="top" hidden>
+  <div>
+    <div class="label">fastmcp contributor graph</div>
+    <div class="stats" id="stats"></div>
+  </div>
+</div>
+<div class="legend" id="legend" hidden>
+  <span><i class="sw sq" style="background:var(--maint)"></i>maintainer</span>
+  <span><i class="sw sq" style="background:var(--triage)"></i>triage</span>
+  <span><i class="sw" style="background:var(--vouch)"></i>vouched for</span>
+  <span><i class="sw" style="background:var(--temp)"></i>vouched for a while</span>
+  <span><i class="sw" style="background:var(--denounce)"></i>denounced</span>
+  <span><i class="sw" style="background:var(--lapsed)"></i>vouch ran out</span>
+</div>
+<button class="fab" id="add" hidden>Vouch for someone</button>
+<div class="center" id="gate" hidden><div class="card" id="gatecard"></div></div>
+<aside class="panel" id="panel" hidden></aside>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.2/d3.min.js" integrity="sha512-YjIZebu2Da42ahpFnphuC1sqi+UEcWP1UNOVKosYGeqPnXK9GqNBpKS7BMctZQ6fgmQk+I+gi9EqMv95OiO1DA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const DURATIONS = [[1, "one day"], [7, "one week"], [30, "a month"], [90, "three months"], [null, "no end date"]];
+let me = null, data = null, sim = null;
+
+function when(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+}
+function list(names) {
+  if (names.length < 2) return names.join("");
+  return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+}
+function color(p) {
+  if (p.standing === "denounced") return css("--denounce");
+  if (p.standing === "vouched") return p.until ? css("--temp") : css("--vouch");
+  return css("--lapsed");
+}
+
+async function api(path, body) {
+  const opts = body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Graph": "1" }, body: JSON.stringify(body) } : {};
+  const r = await fetch(path, { credentials: "same-origin", ...opts });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(out.error || `HTTP ${r.status}`); e.status = r.status; e.body = out; throw e; }
+  return out;
+}
+
+// ---------- who's shown ----------
+
+function shown(people) {
+  // Everyone with an edge that counts now, plus vouches that ran out in the last 30 days.
+  const cutoff = Date.now() - 30 * 86400e3;
+  return people.filter((p) => p.current.length || p.edges.some((e) => e.state === "lapsed" && new Date(e.expiresAt) > cutoff));
+}
+
+function stats() {
+  const ps = data.people;
+  const n = (f) => ps.filter(f).length;
+  const rows = [
+    [n((p) => p.standing === "vouched" && !p.until), "vouched for"],
+    [n((p) => p.standing === "vouched" && p.until), "for a while"],
+    [n((p) => p.standing === "denounced"), "denounced"],
+    [n((p) => p.edges.some((e) => e.by === "triage" && e.state === "hold") && p.standing === "unknown"), "held by triage"],
+  ];
+  $("stats").innerHTML = rows.map(([v, l], i) =>
+    i === 3 ? `<div class="stat"><b>${v}</b><button class="linkish" onclick="location.hash='#/held'">${l}</button></div>`
+            : `<div class="stat"><b>${v}</b><span class="label">${l}</span></div>`).join("");
+}
+
+// ---------- the picture ----------
+
+function draw() {
+  const svg = d3.select("#graph");
+  svg.selectAll("*").remove();
+  const W = innerWidth, H = innerHeight;
+  const people = shown(data.people);
+  const hubs = new Map();
+  const nodes = [], links = [];
+  const byLogin = new Map();
+  for (const p of people) {
+    const node = { id: "p:" + p.id, person: p, r: 9 };
+    nodes.push(node); byLogin.set(p.login.toLowerCase(), node);
+  }
+  for (const p of people) {
+    for (const e of p.edges) {
+      if (!["vouch", "denounce", "lapsed"].includes(e.state)) continue;
+      const key = e.by.toLowerCase();
+      // A maintainer who is also in the graph is drawn as one node.
+      let hub = hubs.get(key) || byLogin.get(key);
+      if (!hub) { hub = { id: "h:" + key, hub: key, r: key === "triage" ? 22 : 15 }; nodes.push(hub); }
+      hub.isHub = true; hub.hubName = e.by;
+      if (!hub.r || hub.r < 15) hub.r = 15;
+      hubs.set(key, hub);
+      links.push({ source: hub.id, target: "p:" + p.id, state: e.state, temp: !!e.expiresAt });
+    }
+  }
+  const g = svg.append("g");
+  const link = g.append("g").selectAll("line").data(links).join("line")
+    .attr("stroke", (l) => l.state === "denounce" ? css("--denounce") : l.state === "lapsed" ? css("--lapsed") : l.temp ? css("--temp") : css("--line"))
+    .attr("stroke-width", (l) => l.state === "denounce" ? 2.5 : 1.5)
+    .attr("stroke-dasharray", (l) => l.state === "lapsed" ? "4 4" : l.temp ? "7 4" : null);
+  const node = g.append("g").selectAll("g").data(nodes).join("g").style("cursor", "pointer")
+    .on("click", (ev, d) => { if (d.person) location.hash = "#/id/" + d.person.id; else if (d.hubName !== "triage") location.hash = "#/p/" + encodeURIComponent(d.hubName); });
+  node.each(function (d) {
+    const s = d3.select(this);
+    if (d.isHub) {
+      s.append("rect").attr("x", -d.r).attr("y", -d.r).attr("width", d.r * 2).attr("height", d.r * 2).attr("rx", 4)
+        .attr("fill", d.hub === "triage" ? css("--triage") : css("--maint"));
+    } else {
+      s.append("circle").attr("r", d.r).attr("fill", color(d.person));
+    }
+    s.append("text").attr("class", d.isHub ? "hub" : null).attr("x", d.r + 5).attr("y", 4.5)
+      .text(d.isHub ? d.hubName : d.person.login);
+  });
+  const big = Math.min(W, H);
+  const zoom = d3.zoom().scaleExtent([0.3, 4]).on("zoom", (ev) => g.attr("transform", ev.transform));
+  svg.call(zoom);
+  sim = d3.forceSimulation(nodes)
+    .force("link", d3.forceLink(links).id((d) => d.id).distance((l) => l.source.hub === "triage" ? big * 0.32 : big * 0.22).strength(0.25))
+    .force("charge", d3.forceManyBody().strength((d) => d.isHub ? -900 : -160))
+    .force("collide", d3.forceCollide().radius((d) => d.r + 30))
+    .force("x", d3.forceX(W / 2).strength(0.04))
+    .force("y", d3.forceY(H / 2 + 10).strength(0.06))
+    .stop();
+  const paint = () => {
+    link.attr("x1", (l) => l.source.x).attr("y1", (l) => l.source.y).attr("x2", (l) => l.target.x).attr("y2", (l) => l.target.y);
+    node.attr("transform", (d) => `translate(${d.x},${d.y})`);
+  };
+  for (let i = 0; i < 300; i++) sim.tick();
+  paint();
+  sim.on("tick", paint);
+  if (nodes.length) {
+    // Frame the settled picture between the header and the legend.
+    const top = $("top").getBoundingClientRect().bottom + 12;
+    const bottom = $("legend").getBoundingClientRect().top - 12;
+    const xs = nodes.map((d) => d.x), ys = nodes.map((d) => d.y);
+    const x0 = Math.min(...xs) - 20, x1 = Math.max(...xs) + 110, y0 = Math.min(...ys) - 20, y1 = Math.max(...ys) + 20;
+    const k = Math.min(4, (W - 32) / (x1 - x0), (bottom - top) / (y1 - y0));
+    const t = d3.zoomIdentity.translate(16 + (W - 32 - k * (x1 - x0)) / 2 - k * x0, top + (bottom - top - k * (y1 - y0)) / 2 - k * y0).scale(k);
+    svg.call(zoom.transform, t);
+  }
+  node.call(d3.drag()
+    .on("start", (ev, d) => { if (!ev.active) sim.alphaTarget(0.2).restart(); d.fx = d.x; d.fy = d.y; })
+    .on("drag", (ev, d) => { d.fx = ev.x; d.fy = ev.y; })
+    .on("end", (ev, d) => { if (!ev.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
+  if (!nodes.length) {
+    svg.append("text").attr("x", W / 2).attr("y", H / 2).attr("text-anchor", "middle").text("Nobody is vouched for yet.");
+  }
+}
+
+// ---------- panels (each has its own URL; Back closes it) ----------
+
+// A login can be renamed and reused, so known people are found by GitHub account id.
+function find(login) { return data.people.find((p) => p.login.toLowerCase() === login.toLowerCase()); }
+function findId(id) { return data.people.find((p) => String(p.id) === String(id)); }
+
+function sentence(p) {
+  if (!p) return "Nobody has vouched for them yet.";
+  const vs = p.edges.filter((e) => e.state === "vouch");
+  const ds = p.edges.filter((e) => e.state === "denounce");
+  if (ds.length) return `${list(ds.map((e) => esc(e.by)))} denounced ${esc(p.login)}. The gate and triage treat them as untrusted, whatever else anyone says.`;
+  if (vs.length) {
+    const why = (e) => e.by === "triage" ? `triage vouches for ${esc(p.login)} (${esc(e.reason)})`
+      : `${esc(e.by)} vouches for ${esc(p.login)}${e.expiresAt ? ` until ${when(e.expiresAt)}` : ""}`;
+    const said = vs.length === 1 ? why(vs[0]) : `${list(vs.map((e) => esc(e.by)))} vouch for ${esc(p.login)}`;
+    return `${said}. The issue-link gate lets their PRs through${p.until ? ` until ${when(p.until)}` : ""}.`;
+  }
+  const lapsedE = p.edges.find((e) => e.state === "lapsed");
+  if (lapsedE) return `${esc(lapsedE.by)}'s vouch for ${esc(p.login)} ran out on ${when(lapsedE.expiresAt)}. Nobody vouches for them right now.`;
+  const hold = p.edges.find((e) => e.state === "hold");
+  if (hold) return `Triage looked at ${esc(p.login)} and held off: ${esc(hold.reason.replace(/^held: /, ""))}. That isn't a mark against them, just not a vouch.`;
+  return `Nobody vouches for ${esc(p.login)} right now.`;
+}
+
+function edgeRow(e) {
+  const what = { vouch: "vouched", denounce: "denounced", lapsed: "vouched (ran out)", retract: "took back their vouch", hold: "held off" }[e.state] || e.state;
+  const ev = (e.evidence || []).slice(-6).map((n) => `<a href="https://github.com/PrefectHQ/fastmcp/issues/${n}">#${n}</a>`).join(" ");
+  return `<div class="edge"><span class="who">${esc(e.by)}</span> ${what} on ${when(e.createdAt)}${e.expiresAt ? `, until ${when(e.expiresAt)}` : ""}.
+    ${e.reason ? `<div class="muted">${esc(e.reason)}</div>` : ""}${ev ? `<div>${ev}</div>` : ""}</div>`;
+}
+
+function vouchForm(login, fixed) {
+  return `
+    ${fixed ? "" : `<label class="label" for="who">GitHub username</label><input type="text" id="who" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="someone" value="${esc(login || "")}">`}
+    <div class="label" style="margin-top:12px">How long</div>
+    <div class="chips" id="dur">${DURATIONS.map(([d, l], i) => `<button class="chip" data-d="${d ?? ""}" aria-pressed="${i === 1}">${l}</button>`).join("")}</div>
+    <label class="label" for="why">Why (optional)</label>
+    <input type="text" id="why" maxlength="256" placeholder="docs fix in #6940">
+    <div class="err" id="err"></div>
+    <button class="go" id="do-vouch">Vouch</button>`;
+}
+
+function wireVouch(getLogin, id) {
+  document.querySelectorAll("#dur .chip").forEach((b) => b.onclick = () => {
+    document.querySelectorAll("#dur .chip").forEach((x) => x.setAttribute("aria-pressed", "false"));
+    b.setAttribute("aria-pressed", "true");
+  });
+  $("do-vouch").onclick = async () => {
+    const chosen = document.querySelector('#dur .chip[aria-pressed="true"]').dataset.d;
+    await act({ login: getLogin(), id, kind: "vouch", days: chosen ? Number(chosen) : null, reason: $("why").value });
+  };
+}
+
+async function act(body) {
+  $("err").textContent = "";
+  document.querySelectorAll(".panel .go").forEach((b) => b.disabled = true);
+  try {
+    const out = await api("/api/vouch", body);
+    data = out.graph; stats(); draw();
+    location.hash = out.person ? "#/id/" + out.person.id : "#/p/" + encodeURIComponent(body.login);
+    route();
+  } catch (e) {
+    $("err").textContent = e.message;
+  } finally {
+    document.querySelectorAll(".panel .go").forEach((b) => b.disabled = false);
+  }
+}
+
+function personPanel(login, p) {
+  const name = p ? p.login : login;
+  const mine = p && p.edges.find((e) => e.by.toLowerCase() === me.toLowerCase());
+  const myVouch = mine && mine.state === "vouch";
+  const myDenounce = mine && mine.state === "denounce";
+  const closed = `https://github.com/PrefectHQ/fastmcp/pulls?q=${encodeURIComponent(`is:pr author:${name} label:missing-issue-link`)}`;
+  $("panel").innerHTML = `
+    <button class="close" onclick="history.back()">Back</button>
+    <h2><a href="https://github.com/${esc(name)}">${esc(name)}</a></h2>
+    ${p && p.orgs.length ? `<div class="muted">GitHub orgs: ${esc(p.orgs.join(", "))}</div>` : ""}
+    <p class="say">${sentence(p)}</p>
+    <p class="muted">PRs the gate closed before a vouch reopen the next time the author edits them, or when a maintainer reopens them. <a href="${closed}">${esc(name)}'s gated PRs</a></p>
+    ${myVouch ? `
+      <p>You vouch for ${esc(name)}${mine.expiresAt ? ` until ${when(mine.expiresAt)}` : ""}.</p>
+      <div class="err" id="err"></div>
+      <button class="go plain" id="do-retract">Take back my vouch</button>
+      <details><summary>Change how long</summary>${vouchForm(name, true)}</details>`
+    : myDenounce ? `
+      <div class="err" id="err"></div>
+      <button class="go plain" id="do-retract">Take back my denounce</button>`
+    : `<div class="label" style="margin-top:8px">Vouch for ${esc(name)}</div>${vouchForm(name, true)}`}
+    ${myDenounce ? "" : `<details><summary>Denounce ${esc(name)}</summary>
+      <p class="muted">A denounce outweighs every vouch. Triage never denounces anyone; only maintainers do.</p>
+      <input type="text" id="why-d" maxlength="256" placeholder="why">
+      <button class="go warn" id="do-denounce">Denounce</button></details>`}
+    ${p ? `<div style="margin-top:18px" class="label">History</div>${p.edges.map(edgeRow).join("")}` : ""}`;
+  const id = p ? p.id : undefined;
+  if ($("do-vouch")) wireVouch(() => name, id);
+  if ($("do-retract")) $("do-retract").onclick = () => act({ login: name, id, kind: "retract" });
+  if ($("do-denounce")) $("do-denounce").onclick = () => act({ login: name, id, kind: "denounce", reason: $("why-d").value });
+}
+
+function addPanel() {
+  $("panel").innerHTML = `<button class="close" onclick="history.back()">Back</button>
+    <h2>Vouch for someone</h2>
+    <p class="muted">A vouch lets their PRs past the issue-link gate and past triage's burst check. Pick an end date for one-off trust, like a single PR.</p>
+    ${vouchForm("", false)}`;
+  wireVouch(() => $("who").value.trim().replace(/^@/, ""));
+  setTimeout(() => $("who").focus(), 50);
+}
+
+function heldPanel() {
+  const held = data.people.filter((p) => p.standing === "unknown" && p.edges.some((e) => e.by === "triage" && e.state === "hold"));
+  $("panel").innerHTML = `<button class="close" onclick="history.back()">Back</button>
+    <h2>Held by triage</h2>
+    <p class="muted">Triage looked at these ${held.length} people after a merged PR and didn't vouch, for the reasons shown. Tap someone to vouch for them yourself.</p>
+    <ul class="held">${held.map((p) => `<li><button data-l="${p.id}">${esc(p.login)}</button>
+      <span class="muted">${esc((p.edges.find((e) => e.state === "hold") || {}).reason || "").replace(/^held: /, "")}</span></li>`).join("")}</ul>`;
+  $("panel").querySelectorAll("button[data-l]").forEach((b) => b.onclick = () => location.hash = "#/id/" + b.dataset.l);
+}
+
+function route() {
+  const h = location.hash;
+  if (!data) return;
+  if (h.startsWith("#/id/")) { const p = findId(h.slice(5)); if (!p) { $("panel").hidden = true; return; } personPanel(p.login, p); }
+  else if (h.startsWith("#/p/")) { const login = decodeURIComponent(h.slice(4)); personPanel(login, find(login)); }
+  else if (h === "#/add") addPanel();
+  else if (h === "#/held") heldPanel();
+  else { $("panel").hidden = true; return; }
+  $("panel").hidden = false;
+  $("panel").scrollTop = 0;
+}
+
+// ---------- start ----------
+
+async function start() {
+  try {
+    me = (await api("/api/me")).login;
+    data = await api("/api/graph");
+  } catch (e) {
+    const ready = e.body && e.body.sign_in_ready;
+    $("gatecard").innerHTML = ready
+      ? `<p>This is the fastmcp contributor graph: who maintainers and triage vouch for. Sign in with GitHub to see it. Only people with write access to PrefectHQ/fastmcp can.</p><a class="go" href="/auth/login">Sign in with GitHub</a>`
+      : `<p>GitHub sign-in for this page isn't set up yet.</p>`;
+    $("gate").hidden = false;
+    return;
+  }
+  for (const id of ["top", "legend", "add"]) $(id).hidden = false;
+  $("add").onclick = () => location.hash = "#/add";
+  stats(); draw(); route();
+  addEventListener("hashchange", route);
+  let t; addEventListener("resize", () => { clearTimeout(t); t = setTimeout(draw, 200); });
+}
+start();
+</script>
+</body>
+</html>

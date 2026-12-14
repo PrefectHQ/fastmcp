@@ -13,6 +13,7 @@ from mcp_types import (
     SamplingMessage,
     TextContent,
     TextResourceContents,
+    ToolChoice,
     ToolResultContent,
     ToolUseContent,
 )
@@ -233,6 +234,41 @@ def test_convert_tool_result_rejects_unsupported_images(
         )
 
 
+@pytest.mark.parametrize(
+    "result_content",
+    [
+        pytest.param(
+            [AudioContent(type="audio", data="YWJj", mime_type="audio/wav")],
+            id="audio-only",
+        ),
+        pytest.param(
+            [
+                TextContent(type="text", text="caption"),
+                AudioContent(type="audio", data="YWJj", mime_type="audio/wav"),
+            ],
+            id="text-and-audio",
+        ),
+    ],
+)
+@pytest.mark.parametrize("as_block_list", [False, True], ids=["single", "list"])
+def test_convert_tool_result_rejects_audio(
+    as_block_list: bool, result_content: list[TextContent | AudioContent]
+):
+    """Audio nested in a tool result must fail loudly instead of being dropped."""
+    tool_result = ToolResultContent(
+        type="tool_result", tool_use_id="call_1", content=result_content
+    )
+    message_content = [tool_result] if as_block_list else tool_result
+
+    with pytest.raises(
+        ValueError, match="AudioContent in tool results is not supported by OpenAI"
+    ):
+        OpenAISamplingHandler._convert_to_openai_messages(
+            system_prompt=None,
+            messages=[SamplingMessage(role="user", content=message_content)],
+        )
+
+
 def test_convert_image_in_assistant_message_raises():
     with pytest.raises(ValueError, match="ImageContent is only supported in user"):
         OpenAISamplingHandler._convert_to_openai_messages(
@@ -407,6 +443,21 @@ def test_chat_completion_to_create_message_result_maps_stop_reason(
     )
 
     assert result.stop_reason == expected
+
+
+@pytest.mark.parametrize(
+    ("tool_choice", "expected"),
+    [
+        (ToolChoice(mode="auto"), "auto"),
+        (ToolChoice(mode="required"), "required"),
+        (ToolChoice(mode="none"), "none"),
+        # `mode` is optional in the MCP schema; leaving it out means auto.
+        (ToolChoice(), "auto"),
+    ],
+    ids=["auto", "required", "none", "omitted"],
+)
+def test_convert_tool_choice_to_openai(tool_choice: ToolChoice, expected: str):
+    assert OpenAISamplingHandler._convert_tool_choice_to_openai(tool_choice) == expected
 
 
 def test_convert_messages_raises_on_unsupported_content_type():

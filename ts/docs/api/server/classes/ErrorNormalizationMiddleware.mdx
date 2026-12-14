@@ -1,0 +1,87 @@
+---
+title: "ErrorNormalizationMiddleware"
+---
+
+Defined in: [server/middleware.ts:342](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L342)
+
+Normalises errors thrown by handlers to proper MCP shapes:
+- tools/call plain errors → \{ isError: true, content: [...] \}  (per MCP spec)
+- tools/call McpError     → re-thrown as a protocol-level error
+- all other methods       → McpError(InternalError, message)
+
+Re-throwing McpError from onCallTool ensures that middleware-level errors
+(e.g. from RateLimitingMiddleware or SizeLimitingMiddleware stacked before
+this middleware) always propagate as protocol errors and are never silently
+converted to isError:true tool responses.
+
+## Implements
+
+- [`Middleware`](/api/server/interfaces/Middleware)
+
+## Constructors
+
+### Constructor
+
+```ts
+new ErrorNormalizationMiddleware(): ErrorNormalizationMiddleware;
+```
+
+#### Returns
+
+`ErrorNormalizationMiddleware`
+
+## Methods
+
+### onCallTool()
+
+```ts
+onCallTool(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:343](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L343)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+#### Implementation of
+
+[`Middleware`](/api/server/interfaces/Middleware).[`onCallTool`](/api/server/interfaces/Middleware#oncalltool)
+
+***
+
+### onRequest()
+
+```ts
+onRequest(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:352](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L352)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+#### Implementation of
+
+[`Middleware`](/api/server/interfaces/Middleware).[`onRequest`](/api/server/interfaces/Middleware#onrequest)

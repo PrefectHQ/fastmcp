@@ -53,11 +53,14 @@ class FastMCPStreamableHTTPSessionManager(StreamableHTTPSessionManager):
         security_settings: TransportSecuritySettings | None = None,
         retry_interval: int | None = None,
         session_idle_timeout: float | Literal["auto"] | None = "auto",
+        max_request_body_size: int | None = None,
     ) -> None:
         self._shared_event_store: EventStore | None = None
         session_options: dict[str, Any] = {}
         if session_idle_timeout != "auto":
             session_options["session_idle_timeout"] = session_idle_timeout
+        if max_request_body_size is not None:
+            session_options["max_request_body_size"] = max_request_body_size
         super().__init__(
             app=app,
             event_store=event_store,
@@ -244,6 +247,7 @@ class HostOriginGuardMiddleware:
         self.mode = mode
         self.has_explicit_allowed_hosts = allowed_hosts is not None
         self.has_explicit_allowed_origins = allowed_origins is not None
+        self._warned_rejected_host = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -257,6 +261,7 @@ class HostOriginGuardMiddleware:
             host,
             self._allowed_hosts_for_scope(scope),
         ):
+            self._log_rejected_host(host)
             response = Response("Misdirected Request", status_code=421)
             await response(scope, receive, send)
             return
@@ -281,6 +286,22 @@ class HostOriginGuardMiddleware:
             return
 
         await self.app(scope, receive, send)
+
+    def _log_rejected_host(self, host: str) -> None:
+        # A tunnel or reverse proxy that forwards its public Host header gets a
+        # bare 421, so tell the operator once how to allow it.
+        if self._warned_rejected_host:
+            logger.debug("Rejected request with Host header %r", host)
+            return
+        self._warned_rejected_host = True
+        logger.warning(
+            "Rejected a request with Host header %r (421 Misdirected Request). "
+            "If this server is reached through a tunnel or reverse proxy, add "
+            "that hostname with allowed_hosts (FASTMCP_HTTP_ALLOWED_HOSTS), or "
+            "set host_origin_protection=False to turn off the Host and Origin "
+            "guard.",
+            host,
+        )
 
     def _should_validate_host(self, scope: Scope) -> bool:
         if self.mode == "strict" or self.has_explicit_allowed_hosts:
@@ -644,6 +665,7 @@ def create_streamable_http_app(
     allowed_hosts: Sequence[str] | None = None,
     allowed_origins: Sequence[str] | None = None,
     session_idle_timeout: float | Literal["auto"] | None = "auto",
+    max_request_body_size: int | None = None,
 ) -> StarletteWithLifespan:
     """Return an instance of the StreamableHTTP server app.
 
@@ -673,6 +695,9 @@ def create_streamable_http_app(
             request. Defaults to "auto", which uses the MCP SDK's default
             (1800 seconds as of SDK 2.2). When None, sessions never expire
             from inactivity. Only applies to stateful HTTP sessions.
+        max_request_body_size: Maximum size in bytes of a request body. Larger
+            requests receive a 413 response. When None, uses the MCP SDK's
+            default (4 MiB).
 
     Returns:
         A Starlette application with StreamableHTTP support
@@ -754,6 +779,7 @@ def create_streamable_http_app(
             json_response=json_response,
             stateless=stateless_http,
             session_idle_timeout=session_idle_timeout,
+            max_request_body_size=max_request_body_size,
             # FastMCP owns DNS-rebinding protection via HostOriginGuardMiddleware,
             # which is more expressive and already the documented surface. Always
             # disable the SDK's own protection so the two layers don't
