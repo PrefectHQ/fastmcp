@@ -435,6 +435,20 @@ async fn middleware_that_hides_a_tool_hides_it_from_the_manifest() {
     assert_eq!(manifest["tools"].as_array().unwrap().len(), 1);
 }
 
+#[test]
+fn a_mounted_provider_without_fastmcp_metadata_gets_empty_tags() {
+    let mut meta = protocol::MetaObject::default();
+    meta.0.insert(super::meta::MOUNTED_KEY.into(), json!(true));
+    meta.0.insert("vendor".into(), json!("blue"));
+
+    let public = super::meta::public(Some(&meta));
+
+    assert_eq!(
+        json!(public),
+        json!({"vendor": "blue", "fastmcp": {"tags": []}})
+    );
+}
+
 /// Marks every tool as mounted, as a mounted server's listing does.
 struct Mounts;
 
