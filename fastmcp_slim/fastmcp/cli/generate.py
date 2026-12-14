@@ -535,6 +535,8 @@ def generate_cli_script(
                 elif isinstance(block, mcp_types.AudioContent):
                     size = len(block.data) * 3 // 4
                     console.print(f"[dim][Audio: {block.mime_type}, ~{size} bytes][/dim]")
+                else:
+                    console.print(str(block), markup=False)
 
 
         async def _call_tool(tool_name: str, arguments: dict) -> None:
