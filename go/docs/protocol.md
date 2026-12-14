@@ -38,9 +38,10 @@ A few other parts of the revision show up in this library:
 ## An older client
 
 A client that speaks only an older revision starts with `initialize`, and
-the server refuses it with the JSON-RPC error code -32022, whose data lists
-the versions the server supports. Over HTTP the response status is 400 Bad
-Request. This helper sends such a request:
+the server refuses it with JSON-RPC error code -32022. Over HTTP, the
+response status is 400 Bad Request. The error names the version the client
+sent in `params.protocolVersion` as `data.requested` and lists the versions
+the server supports in `data.supported`. This helper sends such a request.
 
 ```go
 // postInitialize sends url the initialize request that a client of
@@ -81,29 +82,17 @@ func ExampleServer_Handler_olderClient() {
 	fmt.Println(body)
 	// Output:
 	// 400 Bad Request
-	// {"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"legacy protocol version requests are not supported by this server","data":{"supported":["2026-07-28"],"requested":""}}}
+	// {"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28"],"requested":"2025-11-25"}}}
 }
 ```
 
-Over stdio, the client gets the same JSON-RPC error in reply to its
-`initialize` request. Either way the client cannot connect, and how it
-reports that is up to the client.
+Over stdio, the SDK returns the same error code and supported versions,
+but leaves `data.requested` empty for a legacy handshake.
 
-The Go SDK v1.9.1 writes both refusals on this page, and FastMCP for Go
-passes them through unchanged. Each differs from the 2026-07-28
-specification:
-
-- `data.requested` is empty. The specification describes it as the
-  version the client asked for. The SDK fills it only from the request's
-  `io.modelcontextprotocol/protocolVersion` metadata, which an older
-  client does not send, and ignores the `2025-11-25` in the `initialize`
-  request's `params.protocolVersion`.
-- A request with an `MCP-Protocol-Version` header that names an older
-  version, which a 2025 client sends on every request after
-  `initialize`, gets a plain-text body. The specification says the server
-  answers such a request with 400 Bad Request and the -32022 error. The
-  status is 400, but a 2025 client that reconnects with the version it
-  used before gets text where it may expect JSON-RPC:
+An older client may also send `MCP-Protocol-Version` on subsequent HTTP
+requests. The server reports that version in `data.requested`. The header
+takes precedence over the version in an `initialize` request. The JSON-RPC
+response echoes the request ID, or uses `null` when no ID is available.
 
 ```go
 func ExampleServer_Handler_olderClientHeader() {
@@ -115,7 +104,7 @@ func ExampleServer_Handler_olderClientHeader() {
 	fmt.Println(body)
 	// Output:
 	// 400 Bad Request
-	// Bad Request: Unsupported protocol version (supported versions: 2026-07-28)
+	// {"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28"],"requested":"2025-11-25"}}}
 }
 ```
 

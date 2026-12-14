@@ -44,7 +44,10 @@ func (s *Server) posted(h http.Handler, limit int64) http.Handler {
 		if isNote {
 			ctx = context.WithValue(ctx, deliveredKey{}, true)
 		}
-		sw := &statusWriter{ResponseWriter: w, slot: slot, note: isNote, id: requestID(body)}
+		sw := &statusWriter{
+			ResponseWriter: w, slot: slot, note: isNote, id: requestID(body),
+			legacy: legacyVersion(r.Header.Get(protocolVersionHeader), body),
+		}
 		h.ServeHTTP(sw, r.WithContext(ctx))
 		if isNote && sw.status == http.StatusAccepted {
 			// The client has its answer once go-sdk accepts the
@@ -73,8 +76,10 @@ type statusWriter struct {
 	id json.RawMessage
 	// status is the first status written, or 0.
 	status int
-	// held is set while the SDK's 200 is held back, until the first event
-	// shows whether the slot's status replaces it.
+	// legacy is the requested version for a possible protocol refusal.
+	legacy string
+	// held delays the SDK's headers until the first write identifies
+	// a version refusal or an SSE event carrying a refusal from the slot.
 	held bool
 }
 
@@ -90,7 +95,7 @@ func (w *statusWriter) WriteHeader(code int) {
 		// which would end the context of the hooks still running.
 		w.Header().Set("Content-Length", "0")
 	}
-	if code == http.StatusOK && w.slot.get() != 0 {
+	if code == http.StatusOK && w.slot.get() != 0 || code == http.StatusBadRequest && w.legacy != "" {
 		w.held = true
 		return
 	}
@@ -105,6 +110,9 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 		return w.ResponseWriter.Write(b)
 	}
 	w.held = false
+	if w.status == http.StatusBadRequest {
+		return w.writeLegacyError(b)
+	}
 	// go-sdk writes each SSE event with one Write call, so b is a whole
 	// event.
 	data := sseData(b)

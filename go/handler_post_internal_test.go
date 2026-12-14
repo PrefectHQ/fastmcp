@@ -189,6 +189,20 @@ func TestAFailedWriteOfTheReplacedErrorIsReported(t *testing.T) {
 	}
 }
 
+func TestAFailedWriteOfALegacyVersionErrorIsReported(t *testing.T) {
+	t.Parallel()
+	w, _ := slotted(t, 0)
+	w.legacy = "2025-11-25"
+	w.ResponseWriter = failingWriter{httptest.NewRecorder()}
+	w.WriteHeader(http.StatusBadRequest)
+
+	n, err := w.Write([]byte(`{"id":7,"error":{"code":-32022}}`))
+
+	if n != 0 || err == nil {
+		t.Fatalf("got %d, %v", n, err)
+	}
+}
+
 func TestSSEDataJoinsTheDataLines(t *testing.T) {
 	t.Parallel()
 

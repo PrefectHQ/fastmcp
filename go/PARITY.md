@@ -159,10 +159,9 @@ Wire parity:
 - Check `skills/scan.go` for a symlink swap between resolving and opening
   a folder, and for deeply nested folders.
 - Over HTTP, invalid params arrive as HTTP 400 with the go-sdk's
-  `rejected by transport: Bad Request` message. The SDK answers an old
-  `MCP-Protocol-Version` with a plain-text 400 and leaves `data.requested`
-  empty in the -32022 reply to a legacy initialize request
-  (see `docs/protocol.md`). Handle these in the port per D6/D7.
+  `rejected by transport: Bad Request` message. Handle this in the port
+  per D6/D7. Legacy HTTP version errors now include the requested version.
+  The SDK leaves `data.requested` empty on a legacy stdio handshake.
 - `client.WithTimeout` counts local handler time on opaque transports.
   Transports that expose raw messages get a timeout per input round.
 - Tools added through `Server.MCP()` keep go-sdk header bindings. The
