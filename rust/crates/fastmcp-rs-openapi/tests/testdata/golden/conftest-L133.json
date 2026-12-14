@@ -1,0 +1,62 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /search",
+    "mimeType": "application/json",
+    "name": "search",
+    "uri": "resource://search"
+   }
+  ],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /search",
+    "inputSchema": {
+     "properties": {
+      "filter": {
+       "properties": {
+        "category": {
+         "type": "string"
+        },
+        "price": {
+         "properties": {
+          "max": {
+           "type": "number"
+          },
+          "min": {
+           "type": "number"
+          }
+         },
+         "type": "object"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "search",
+    "title": "Search"
+   }
+  ]
+ }
+}

@@ -1,0 +1,44 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "OpenAPI 3.1 Test",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/items/{id}": {
+   "get": {
+    "operationId": "get_item_31",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Item details",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

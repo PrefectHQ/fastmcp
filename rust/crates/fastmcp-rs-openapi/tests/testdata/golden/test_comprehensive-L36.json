@@ -1,0 +1,610 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Get user by ID",
+    "mimeType": "application/json",
+    "name": "get_user",
+    "uriTemplate": "resource://get_user/{id}"
+   }
+  ],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "List all users",
+    "mimeType": "application/json",
+    "name": "list_users",
+    "uri": "resource://list_users"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Search users with complex filters",
+    "mimeType": "application/json",
+    "name": "search_users",
+    "uri": "resource://search_users"
+   }
+  ],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Create a new user",
+    "inputSchema": {
+     "properties": {
+      "age": {
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "format": "email",
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "name": "create_user",
+    "outputSchema": {
+     "properties": {
+      "age": {
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "format": "email",
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "User"
+    },
+    "title": "Create User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Update user",
+    "inputSchema": {
+     "properties": {
+      "age": {
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "format": "email",
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "id__path": {
+       "description": "User identifier (Path parameter)",
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id__path",
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "name": "update_user",
+    "outputSchema": {
+     "properties": {
+      "age": {
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "format": "email",
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "User"
+    },
+    "title": "Update User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Test parameter collision handling",
+    "inputSchema": {
+     "properties": {
+      "data": {
+       "type": "object"
+      },
+      "id": {
+       "description": "Internal ID",
+       "type": "integer"
+      },
+      "id__path": {
+       "description": "Resource ID (Path parameter)",
+       "type": "string"
+      },
+      "version": {
+       "description": "Data version",
+       "type": "string"
+      },
+      "version__header": {
+       "description": "(Header parameter)",
+       "type": "string"
+      },
+      "version__query": {
+       "default": 1,
+       "description": "(Query parameter)",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id__path"
+     ],
+     "type": "object"
+    },
+    "name": "collision_test",
+    "title": "Collision Test"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "List all users",
+    "inputSchema": {
+     "properties": {
+      "limit": {
+       "default": 10,
+       "description": "Number of users to return",
+       "maximum": 100.0,
+       "minimum": 1.0,
+       "type": "integer"
+      },
+      "offset": {
+       "default": 0,
+       "description": "Number of users to skip",
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "sort": {
+       "description": "Sort field",
+       "enum": [
+        "name",
+        "email",
+        "age"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "list_users",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "items": {
+        "properties": {
+         "age": {
+          "minimum": 0.0,
+          "type": "integer"
+         },
+         "email": {
+          "format": "email",
+          "type": "string"
+         },
+         "id": {
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name",
+         "email"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "List Users"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Create a new user",
+    "inputSchema": {
+     "properties": {
+      "age": {
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "format": "email",
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "name": "create_user",
+    "outputSchema": {
+     "properties": {
+      "age": {
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "format": "email",
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "User"
+    },
+    "title": "Create User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Get user by ID",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "description": "User identifier",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "get_user",
+    "outputSchema": {
+     "properties": {
+      "age": {
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "format": "email",
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "User"
+    },
+    "title": "Get User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Update user",
+    "inputSchema": {
+     "properties": {
+      "age": {
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "format": "email",
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "id__path": {
+       "description": "User identifier (Path parameter)",
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id__path",
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "name": "update_user",
+    "outputSchema": {
+     "properties": {
+      "age": {
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "format": "email",
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "User"
+    },
+    "title": "Update User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Delete user",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "description": "User identifier",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "delete_user",
+    "title": "Delete User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Search users with complex filters",
+    "inputSchema": {
+     "properties": {
+      "X-Request-ID": {
+       "description": "Request identifier for tracing",
+       "type": "string"
+      },
+      "filter": {
+       "properties": {
+        "active": {
+         "type": "boolean"
+        },
+        "age": {
+         "properties": {
+          "max": {
+           "type": "integer"
+          },
+          "min": {
+           "type": "integer"
+          }
+         },
+         "type": "object"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "q": {
+       "description": "Search query",
+       "type": "string"
+      }
+     },
+     "required": [
+      "q"
+     ],
+     "type": "object"
+    },
+    "name": "search_users",
+    "outputSchema": {
+     "properties": {
+      "page": {
+       "type": "integer"
+      },
+      "results": {
+       "items": {
+        "properties": {
+         "age": {
+          "minimum": 0.0,
+          "type": "integer"
+         },
+         "email": {
+          "format": "email",
+          "type": "string"
+         },
+         "id": {
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name",
+         "email"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "total": {
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Search Users"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Test parameter collision handling",
+    "inputSchema": {
+     "properties": {
+      "data": {
+       "type": "object"
+      },
+      "id": {
+       "description": "Internal ID",
+       "type": "integer"
+      },
+      "id__path": {
+       "description": "Resource ID (Path parameter)",
+       "type": "string"
+      },
+      "version": {
+       "description": "Data version",
+       "type": "string"
+      },
+      "version__header": {
+       "description": "(Header parameter)",
+       "type": "string"
+      },
+      "version__query": {
+       "default": 1,
+       "description": "(Query parameter)",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id__path"
+     ],
+     "type": "object"
+    },
+    "name": "collision_test",
+    "title": "Collision Test"
+   }
+  ]
+ }
+}

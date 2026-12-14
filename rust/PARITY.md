@@ -49,7 +49,7 @@ for what landed.
 | 26 | Named auth providers | partial | Eight remote providers, proxy groups remain |
 | 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
 | 28 | Response caching middleware | landed | Six methods on the store |
-| 29 | OpenAPI | not started | `fastmcp-rs-openapi` |
+| 29 | OpenAPI | landed | `fastmcp-rs-openapi` |
 
 ## Remaining scope
 
@@ -435,25 +435,22 @@ Authorization checks, session access, request data injected by middleware
 and nested calls prevent storage. Live skill catalogs are always refreshed.
 See `tests/response_cache.rs` for coverage.
 
-### 29. OpenAPI (not started)
+### 29. OpenAPI (landed)
 
-Needs 23.  Python: `S/server/providers/openapi/` (`provider.py`,
-`components.py`, `routing.py`), `S/utilities/openapi/` (`parser.py`,
-`director.py`, `schemas.py`, `formatters.py`, `json_schema_converter.py`).
-Crate `fastmcp-rs-openapi`.  `from_openapi(spec, client)` with route maps,
-exclusions, naming, tags, parameter styles, request bodies, timeouts and
-upstream-error mapping.  Use `oas3` 0.22 as the one model after a pass on
-`serde_json::Value` that upgrades 3.0 to 3.1 (`nullable` to a type array,
-boolean `exclusiveMinimum`/`exclusiveMaximum` to numbers, `example` to
-`examples`, `openapi` to `3.1.0`); the generator merges path-level
-parameters, and unescapes refs and rewrites `nullable` on 3.1 too.  `oas3`
-is a workspace dependency with `default-features = false`.  The spike showed
-real 3.0 documents from utoipa, aide and poem-openapi work with this; the
-fallback is dispatching 3.0 to `openapiv3` 2.2 as Python does.  No
-`from_fastapi`; document reading the OpenAPI that Rust frameworks emit.
-Tests: Python's OpenAPI test documents as fixtures (Go's `openapi/testdata/`
-has them extracted, with golden call cases).  Go's branch `openapi` is the
-second reference for request building and result mapping.
+[OpenAPI](docs/openapi.md) covers `fastmcp-rs-openapi`. The crate upgrades
+3.0 schemas for `oas3` 0.22 and retains the JSON Schema fragments that
+carry inline definitions, examples and null defaults. It merges path
+parameters, resolves local references, maps operations to MCP components,
+and uses a bounded HTTP client with redirects disabled. The caller pins
+the base URL. Rust frameworks supply their generated document directly.
+
+The tests compare 69 documents in two routing configurations and replay
+69 calls recorded by Python FastMCP 4.2.8. The fixtures come from the
+Go port’s `openapi/testdata`. Comparisons account for generated titles,
+JSON key ordering, numeric formatting and protocol metadata. As in Go,
+explicit JSON extras are forwarded, invalid header values are refused,
+multipart arrays with non-default encodings use JSON, and text responses
+remain text even with a declared output schema.
 
 ## Decisions that apply to this port
 

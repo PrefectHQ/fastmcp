@@ -1,0 +1,2240 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pet",
+       "templated"
+      ]
+     }
+    },
+    "description": "Returns a single pet.",
+    "mimeType": "application/json",
+    "name": "getPetById",
+    "uriTemplate": "resource://getPetById/{petId}"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "store",
+       "templated"
+      ]
+     }
+    },
+    "description": "For valid response try integer IDs with value <= 5 or > 10. Other values will generate exceptions.",
+    "mimeType": "application/json",
+    "name": "getOrderById",
+    "uriTemplate": "resource://getOrderById/{orderId}"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated",
+       "user"
+      ]
+     }
+    },
+    "description": "Get user detail based on username.",
+    "mimeType": "application/json",
+    "name": "getUserByName",
+    "uriTemplate": "resource://getUserByName/{username}"
+   }
+  ],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pet"
+      ]
+     }
+    },
+    "description": "Multiple status values can be provided with comma separated strings.",
+    "mimeType": "application/json",
+    "name": "findPetsByStatus",
+    "uri": "resource://findPetsByStatus"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pet"
+      ]
+     }
+    },
+    "description": "Multiple tags can be provided with comma separated strings. Use tag1, tag2, tag3 for testing.",
+    "mimeType": "application/json",
+    "name": "findPetsByTags",
+    "uri": "resource://findPetsByTags"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "store"
+      ]
+     }
+    },
+    "description": "Returns a map of status codes to quantities.",
+    "mimeType": "application/json",
+    "name": "getInventory",
+    "uri": "resource://getInventory"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "user"
+      ]
+     }
+    },
+    "description": "Log into the system.",
+    "mimeType": "application/json",
+    "name": "loginUser",
+    "uri": "resource://loginUser"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "user"
+      ]
+     }
+    },
+    "description": "Log user out of the system.",
+    "mimeType": "application/json",
+    "name": "logoutUser",
+    "uri": "resource://logoutUser"
+   }
+  ],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pet"
+      ]
+     }
+    },
+    "description": "Update an existing pet by Id.",
+    "inputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object"
+    },
+    "name": "updatePet",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Updatepet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pet"
+      ]
+     }
+    },
+    "description": "Add a new pet to the store.",
+    "inputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object"
+    },
+    "name": "addPet",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Addpet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pet"
+      ]
+     }
+    },
+    "description": "Updates a pet resource based on the form data.",
+    "inputSchema": {
+     "properties": {
+      "name": {
+       "description": "Name of pet that needs to be updated",
+       "type": "string"
+      },
+      "petId": {
+       "description": "ID of pet that needs to be updated",
+       "format": "int64",
+       "type": "integer"
+      },
+      "status": {
+       "description": "Status of pet that needs to be updated",
+       "type": "string"
+      }
+     },
+     "required": [
+      "petId"
+     ],
+     "type": "object"
+    },
+    "name": "updatePetWithForm",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Updatepetwithform"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pet"
+      ]
+     }
+    },
+    "description": "Upload image of the pet.",
+    "inputSchema": {
+     "properties": {
+      "additionalMetadata": {
+       "description": "Additional Metadata",
+       "type": "string"
+      },
+      "body": {
+       "format": "binary",
+       "type": "string"
+      },
+      "petId": {
+       "description": "ID of pet to update",
+       "format": "int64",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "petId"
+     ],
+     "type": "object"
+    },
+    "name": "uploadFile",
+    "outputSchema": {
+     "properties": {
+      "code": {
+       "format": "int32",
+       "type": "integer"
+      },
+      "message": {
+       "type": "string"
+      },
+      "type": {
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "ApiResponse"
+    },
+    "title": "Uploadfile"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "store"
+      ]
+     }
+    },
+    "description": "Place a new order in the store.",
+    "inputSchema": {
+     "properties": {
+      "complete": {
+       "type": "boolean"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "petId": {
+       "example": 198772,
+       "format": "int64",
+       "type": "integer"
+      },
+      "quantity": {
+       "example": 7,
+       "format": "int32",
+       "type": "integer"
+      },
+      "shipDate": {
+       "format": "date-time",
+       "type": "string"
+      },
+      "status": {
+       "description": "Order Status",
+       "enum": [
+        "placed",
+        "approved",
+        "delivered"
+       ],
+       "example": "approved",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "placeOrder",
+    "outputSchema": {
+     "properties": {
+      "complete": {
+       "type": "boolean"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "petId": {
+       "example": 198772,
+       "format": "int64",
+       "type": "integer"
+      },
+      "quantity": {
+       "example": 7,
+       "format": "int32",
+       "type": "integer"
+      },
+      "shipDate": {
+       "format": "date-time",
+       "type": "string"
+      },
+      "status": {
+       "description": "Order Status",
+       "enum": [
+        "placed",
+        "approved",
+        "delivered"
+       ],
+       "example": "approved",
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Order"
+    },
+    "title": "Placeorder"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "user"
+      ]
+     }
+    },
+    "description": "This can only be done by the logged in user.",
+    "inputSchema": {
+     "properties": {
+      "email": {
+       "example": "john@email.com",
+       "type": "string"
+      },
+      "firstName": {
+       "example": "John",
+       "type": "string"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "lastName": {
+       "example": "James",
+       "type": "string"
+      },
+      "password": {
+       "example": "12345",
+       "type": "string"
+      },
+      "phone": {
+       "example": "12345",
+       "type": "string"
+      },
+      "userStatus": {
+       "description": "User Status",
+       "example": 1,
+       "format": "int32",
+       "type": "integer"
+      },
+      "username": {
+       "example": "theUser",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "createUser",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "example": "john@email.com",
+       "type": "string"
+      },
+      "firstName": {
+       "example": "John",
+       "type": "string"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "lastName": {
+       "example": "James",
+       "type": "string"
+      },
+      "password": {
+       "example": "12345",
+       "type": "string"
+      },
+      "phone": {
+       "example": "12345",
+       "type": "string"
+      },
+      "userStatus": {
+       "description": "User Status",
+       "example": 1,
+       "format": "int32",
+       "type": "integer"
+      },
+      "username": {
+       "example": "theUser",
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "User"
+    },
+    "title": "Createuser"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "user"
+      ]
+     }
+    },
+    "description": "Creates list of users with given input array.",
+    "inputSchema": {
+     "properties": {
+      "body": {
+       "items": {
+        "properties": {
+         "email": {
+          "example": "john@email.com",
+          "type": "string"
+         },
+         "firstName": {
+          "example": "John",
+          "type": "string"
+         },
+         "id": {
+          "example": 10,
+          "format": "int64",
+          "type": "integer"
+         },
+         "lastName": {
+          "example": "James",
+          "type": "string"
+         },
+         "password": {
+          "example": "12345",
+          "type": "string"
+         },
+         "phone": {
+          "example": "12345",
+          "type": "string"
+         },
+         "userStatus": {
+          "description": "User Status",
+          "example": 1,
+          "format": "int32",
+          "type": "integer"
+         },
+         "username": {
+          "example": "theUser",
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "createUsersWithListInput",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "example": "john@email.com",
+       "type": "string"
+      },
+      "firstName": {
+       "example": "John",
+       "type": "string"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "lastName": {
+       "example": "James",
+       "type": "string"
+      },
+      "password": {
+       "example": "12345",
+       "type": "string"
+      },
+      "phone": {
+       "example": "12345",
+       "type": "string"
+      },
+      "userStatus": {
+       "description": "User Status",
+       "example": 1,
+       "format": "int32",
+       "type": "integer"
+      },
+      "username": {
+       "example": "theUser",
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "User"
+    },
+    "title": "Createuserswithlistinput"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "user"
+      ]
+     }
+    },
+    "description": "This can only be done by the logged in user.",
+    "inputSchema": {
+     "properties": {
+      "email": {
+       "example": "john@email.com",
+       "type": "string"
+      },
+      "firstName": {
+       "example": "John",
+       "type": "string"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "lastName": {
+       "example": "James",
+       "type": "string"
+      },
+      "password": {
+       "example": "12345",
+       "type": "string"
+      },
+      "phone": {
+       "example": "12345",
+       "type": "string"
+      },
+      "userStatus": {
+       "description": "User Status",
+       "example": 1,
+       "format": "int32",
+       "type": "integer"
+      },
+      "username": {
+       "example": "theUser",
+       "type": "string"
+      },
+      "username__path": {
+       "description": "name that need to be deleted (Path parameter)",
+       "type": "string"
+      }
+     },
+     "required": [
+      "username__path"
+     ],
+     "type": "object"
+    },
+    "name": "updateUser",
+    "title": "Updateuser"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pet"
+      ]
+     }
+    },
+    "description": "Update an existing pet by Id.",
+    "inputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object"
+    },
+    "name": "updatePet",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Updatepet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pet"
+      ]
+     }
+    },
+    "description": "Add a new pet to the store.",
+    "inputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object"
+    },
+    "name": "addPet",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Addpet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pet"
+      ]
+     }
+    },
+    "description": "Multiple status values can be provided with comma separated strings.",
+    "inputSchema": {
+     "properties": {
+      "status": {
+       "default": "available",
+       "description": "Status values that need to be considered for filter",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "status"
+     ],
+     "type": "object"
+    },
+    "name": "findPetsByStatus",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "items": {
+        "properties": {
+         "category": {
+          "properties": {
+           "id": {
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+           },
+           "name": {
+            "example": "Dogs",
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "id": {
+          "example": 10,
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "example": "doggie",
+          "type": "string"
+         },
+         "photoUrls": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "status": {
+          "description": "pet status in the store",
+          "enum": [
+           "available",
+           "pending",
+           "sold"
+          ],
+          "type": "string"
+         },
+         "tags": {
+          "items": {
+           "properties": {
+            "id": {
+             "format": "int64",
+             "type": "integer"
+            },
+            "name": {
+             "type": "string"
+            }
+           },
+           "type": "object"
+          },
+          "type": "array"
+         }
+        },
+        "required": [
+         "name",
+         "photoUrls"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Findpetsbystatus"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pet"
+      ]
+     }
+    },
+    "description": "Multiple tags can be provided with comma separated strings. Use tag1, tag2, tag3 for testing.",
+    "inputSchema": {
+     "properties": {
+      "tags": {
+       "description": "Tags to filter by",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "tags"
+     ],
+     "type": "object"
+    },
+    "name": "findPetsByTags",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "items": {
+        "properties": {
+         "category": {
+          "properties": {
+           "id": {
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+           },
+           "name": {
+            "example": "Dogs",
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "id": {
+          "example": 10,
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "example": "doggie",
+          "type": "string"
+         },
+         "photoUrls": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "status": {
+          "description": "pet status in the store",
+          "enum": [
+           "available",
+           "pending",
+           "sold"
+          ],
+          "type": "string"
+         },
+         "tags": {
+          "items": {
+           "properties": {
+            "id": {
+             "format": "int64",
+             "type": "integer"
+            },
+            "name": {
+             "type": "string"
+            }
+           },
+           "type": "object"
+          },
+          "type": "array"
+         }
+        },
+        "required": [
+         "name",
+         "photoUrls"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Findpetsbytags"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pet"
+      ]
+     }
+    },
+    "description": "Returns a single pet.",
+    "inputSchema": {
+     "properties": {
+      "petId": {
+       "description": "ID of pet to return",
+       "format": "int64",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "petId"
+     ],
+     "type": "object"
+    },
+    "name": "getPetById",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Getpetbyid"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pet"
+      ]
+     }
+    },
+    "description": "Updates a pet resource based on the form data.",
+    "inputSchema": {
+     "properties": {
+      "name": {
+       "description": "Name of pet that needs to be updated",
+       "type": "string"
+      },
+      "petId": {
+       "description": "ID of pet that needs to be updated",
+       "format": "int64",
+       "type": "integer"
+      },
+      "status": {
+       "description": "Status of pet that needs to be updated",
+       "type": "string"
+      }
+     },
+     "required": [
+      "petId"
+     ],
+     "type": "object"
+    },
+    "name": "updatePetWithForm",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "example": 1,
+         "format": "int64",
+         "type": "integer"
+        },
+        "name": {
+         "example": "Dogs",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "name": {
+       "example": "doggie",
+       "type": "string"
+      },
+      "photoUrls": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "status": {
+       "description": "pet status in the store",
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "int64",
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "photoUrls"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Updatepetwithform"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pet"
+      ]
+     }
+    },
+    "description": "Delete a pet.",
+    "inputSchema": {
+     "properties": {
+      "api_key": {
+       "type": "string"
+      },
+      "petId": {
+       "description": "Pet id to delete",
+       "format": "int64",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "petId"
+     ],
+     "type": "object"
+    },
+    "name": "deletePet",
+    "title": "Deletepet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pet"
+      ]
+     }
+    },
+    "description": "Upload image of the pet.",
+    "inputSchema": {
+     "properties": {
+      "additionalMetadata": {
+       "description": "Additional Metadata",
+       "type": "string"
+      },
+      "body": {
+       "format": "binary",
+       "type": "string"
+      },
+      "petId": {
+       "description": "ID of pet to update",
+       "format": "int64",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "petId"
+     ],
+     "type": "object"
+    },
+    "name": "uploadFile",
+    "outputSchema": {
+     "properties": {
+      "code": {
+       "format": "int32",
+       "type": "integer"
+      },
+      "message": {
+       "type": "string"
+      },
+      "type": {
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "ApiResponse"
+    },
+    "title": "Uploadfile"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "store"
+      ]
+     }
+    },
+    "description": "Returns a map of status codes to quantities.",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "getInventory",
+    "outputSchema": {
+     "additionalProperties": {
+      "format": "int32",
+      "type": "integer"
+     },
+     "type": "object"
+    },
+    "title": "Getinventory"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "store"
+      ]
+     }
+    },
+    "description": "Place a new order in the store.",
+    "inputSchema": {
+     "properties": {
+      "complete": {
+       "type": "boolean"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "petId": {
+       "example": 198772,
+       "format": "int64",
+       "type": "integer"
+      },
+      "quantity": {
+       "example": 7,
+       "format": "int32",
+       "type": "integer"
+      },
+      "shipDate": {
+       "format": "date-time",
+       "type": "string"
+      },
+      "status": {
+       "description": "Order Status",
+       "enum": [
+        "placed",
+        "approved",
+        "delivered"
+       ],
+       "example": "approved",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "placeOrder",
+    "outputSchema": {
+     "properties": {
+      "complete": {
+       "type": "boolean"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "petId": {
+       "example": 198772,
+       "format": "int64",
+       "type": "integer"
+      },
+      "quantity": {
+       "example": 7,
+       "format": "int32",
+       "type": "integer"
+      },
+      "shipDate": {
+       "format": "date-time",
+       "type": "string"
+      },
+      "status": {
+       "description": "Order Status",
+       "enum": [
+        "placed",
+        "approved",
+        "delivered"
+       ],
+       "example": "approved",
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Order"
+    },
+    "title": "Placeorder"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "store"
+      ]
+     }
+    },
+    "description": "For valid response try integer IDs with value <= 5 or > 10. Other values will generate exceptions.",
+    "inputSchema": {
+     "properties": {
+      "orderId": {
+       "description": "ID of order that needs to be fetched",
+       "format": "int64",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "orderId"
+     ],
+     "type": "object"
+    },
+    "name": "getOrderById",
+    "outputSchema": {
+     "properties": {
+      "complete": {
+       "type": "boolean"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "petId": {
+       "example": 198772,
+       "format": "int64",
+       "type": "integer"
+      },
+      "quantity": {
+       "example": 7,
+       "format": "int32",
+       "type": "integer"
+      },
+      "shipDate": {
+       "format": "date-time",
+       "type": "string"
+      },
+      "status": {
+       "description": "Order Status",
+       "enum": [
+        "placed",
+        "approved",
+        "delivered"
+       ],
+       "example": "approved",
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Order"
+    },
+    "title": "Getorderbyid"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "store"
+      ]
+     }
+    },
+    "description": "For valid response try integer IDs with value < 1000. Anything above 1000 or non-integers will generate API errors.",
+    "inputSchema": {
+     "properties": {
+      "orderId": {
+       "description": "ID of the order that needs to be deleted",
+       "format": "int64",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "orderId"
+     ],
+     "type": "object"
+    },
+    "name": "deleteOrder",
+    "title": "Deleteorder"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "user"
+      ]
+     }
+    },
+    "description": "This can only be done by the logged in user.",
+    "inputSchema": {
+     "properties": {
+      "email": {
+       "example": "john@email.com",
+       "type": "string"
+      },
+      "firstName": {
+       "example": "John",
+       "type": "string"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "lastName": {
+       "example": "James",
+       "type": "string"
+      },
+      "password": {
+       "example": "12345",
+       "type": "string"
+      },
+      "phone": {
+       "example": "12345",
+       "type": "string"
+      },
+      "userStatus": {
+       "description": "User Status",
+       "example": 1,
+       "format": "int32",
+       "type": "integer"
+      },
+      "username": {
+       "example": "theUser",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "createUser",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "example": "john@email.com",
+       "type": "string"
+      },
+      "firstName": {
+       "example": "John",
+       "type": "string"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "lastName": {
+       "example": "James",
+       "type": "string"
+      },
+      "password": {
+       "example": "12345",
+       "type": "string"
+      },
+      "phone": {
+       "example": "12345",
+       "type": "string"
+      },
+      "userStatus": {
+       "description": "User Status",
+       "example": 1,
+       "format": "int32",
+       "type": "integer"
+      },
+      "username": {
+       "example": "theUser",
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "User"
+    },
+    "title": "Createuser"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "user"
+      ]
+     }
+    },
+    "description": "Creates list of users with given input array.",
+    "inputSchema": {
+     "properties": {
+      "body": {
+       "items": {
+        "properties": {
+         "email": {
+          "example": "john@email.com",
+          "type": "string"
+         },
+         "firstName": {
+          "example": "John",
+          "type": "string"
+         },
+         "id": {
+          "example": 10,
+          "format": "int64",
+          "type": "integer"
+         },
+         "lastName": {
+          "example": "James",
+          "type": "string"
+         },
+         "password": {
+          "example": "12345",
+          "type": "string"
+         },
+         "phone": {
+          "example": "12345",
+          "type": "string"
+         },
+         "userStatus": {
+          "description": "User Status",
+          "example": 1,
+          "format": "int32",
+          "type": "integer"
+         },
+         "username": {
+          "example": "theUser",
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "createUsersWithListInput",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "example": "john@email.com",
+       "type": "string"
+      },
+      "firstName": {
+       "example": "John",
+       "type": "string"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "lastName": {
+       "example": "James",
+       "type": "string"
+      },
+      "password": {
+       "example": "12345",
+       "type": "string"
+      },
+      "phone": {
+       "example": "12345",
+       "type": "string"
+      },
+      "userStatus": {
+       "description": "User Status",
+       "example": 1,
+       "format": "int32",
+       "type": "integer"
+      },
+      "username": {
+       "example": "theUser",
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "User"
+    },
+    "title": "Createuserswithlistinput"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "user"
+      ]
+     }
+    },
+    "description": "Log into the system.",
+    "inputSchema": {
+     "properties": {
+      "password": {
+       "description": "The password for login in clear text",
+       "type": "string"
+      },
+      "username": {
+       "description": "The user name for login",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "loginUser",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Loginuser"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "user"
+      ]
+     }
+    },
+    "description": "Log user out of the system.",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "logoutUser",
+    "title": "Logoutuser"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "user"
+      ]
+     }
+    },
+    "description": "Get user detail based on username.",
+    "inputSchema": {
+     "properties": {
+      "username": {
+       "description": "The name that needs to be fetched. Use user1 for testing",
+       "type": "string"
+      }
+     },
+     "required": [
+      "username"
+     ],
+     "type": "object"
+    },
+    "name": "getUserByName",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "example": "john@email.com",
+       "type": "string"
+      },
+      "firstName": {
+       "example": "John",
+       "type": "string"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "lastName": {
+       "example": "James",
+       "type": "string"
+      },
+      "password": {
+       "example": "12345",
+       "type": "string"
+      },
+      "phone": {
+       "example": "12345",
+       "type": "string"
+      },
+      "userStatus": {
+       "description": "User Status",
+       "example": 1,
+       "format": "int32",
+       "type": "integer"
+      },
+      "username": {
+       "example": "theUser",
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "User"
+    },
+    "title": "Getuserbyname"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "user"
+      ]
+     }
+    },
+    "description": "This can only be done by the logged in user.",
+    "inputSchema": {
+     "properties": {
+      "email": {
+       "example": "john@email.com",
+       "type": "string"
+      },
+      "firstName": {
+       "example": "John",
+       "type": "string"
+      },
+      "id": {
+       "example": 10,
+       "format": "int64",
+       "type": "integer"
+      },
+      "lastName": {
+       "example": "James",
+       "type": "string"
+      },
+      "password": {
+       "example": "12345",
+       "type": "string"
+      },
+      "phone": {
+       "example": "12345",
+       "type": "string"
+      },
+      "userStatus": {
+       "description": "User Status",
+       "example": 1,
+       "format": "int32",
+       "type": "integer"
+      },
+      "username": {
+       "example": "theUser",
+       "type": "string"
+      },
+      "username__path": {
+       "description": "name that need to be deleted (Path parameter)",
+       "type": "string"
+      }
+     },
+     "required": [
+      "username__path"
+     ],
+     "type": "object"
+    },
+    "name": "updateUser",
+    "title": "Updateuser"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "user"
+      ]
+     }
+    },
+    "description": "This can only be done by the logged in user.",
+    "inputSchema": {
+     "properties": {
+      "username": {
+       "description": "The name that needs to be deleted",
+       "type": "string"
+      }
+     },
+     "required": [
+      "username"
+     ],
+     "type": "object"
+    },
+    "name": "deleteUser",
+    "title": "Deleteuser"
+   }
+  ]
+ }
+}

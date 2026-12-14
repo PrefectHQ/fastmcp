@@ -1,0 +1,79 @@
+{
+ "openapi": "3.0.1",
+ "info": {
+  "title": "Test API",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/test": {
+   "post": {
+    "summary": "Test endpoint",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InputContainer"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OutputContainer"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "InputContainer": {
+    "type": "object",
+    "properties": {
+     "data": {
+      "$ref": "#/components/schemas/InputData"
+     }
+    }
+   },
+   "InputData": {
+    "type": "object",
+    "properties": {
+     "input_field": {
+      "type": "string"
+     }
+    }
+   },
+   "OutputContainer": {
+    "type": "object",
+    "properties": {
+     "result": {
+      "$ref": "#/components/schemas/OutputData"
+     }
+    }
+   },
+   "OutputData": {
+    "type": "object",
+    "properties": {
+     "output_field": {
+      "type": "string"
+     }
+    }
+   },
+   "UnusedSchema": {
+    "type": "object",
+    "properties": {
+     "unused_field": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

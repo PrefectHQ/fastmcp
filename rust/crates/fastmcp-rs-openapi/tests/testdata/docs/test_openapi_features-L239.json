@@ -1,0 +1,86 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Request Body Test API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://api.example.com"
+  }
+ ],
+ "paths": {
+  "/users": {
+   "post": {
+    "operationId": "create_user",
+    "summary": "Create a user",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string",
+          "description": "User's full name"
+         },
+         "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User's email address"
+         },
+         "age": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 150,
+          "description": "User's age"
+         },
+         "preferences": {
+          "type": "object",
+          "properties": {
+           "theme": {
+            "type": "string"
+           },
+           "notifications": {
+            "type": "boolean"
+           }
+          },
+          "description": "User preferences"
+         }
+        },
+        "required": [
+         "name",
+         "email"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "User created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "integer"
+          },
+          "name": {
+           "type": "string"
+          },
+          "email": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

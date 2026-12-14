@@ -1,0 +1,281 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Get user",
+    "mimeType": "application/json",
+    "name": "get_user",
+    "uriTemplate": "resource://get_user/{id}"
+   }
+  ],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "List users",
+    "mimeType": "application/json",
+    "name": "list_users",
+    "uri": "resource://list_users"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Search users",
+    "mimeType": "application/json",
+    "name": "search_users",
+    "uri": "resource://search_users"
+   }
+  ],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Create user",
+    "inputSchema": {
+     "properties": {
+      "age": {
+       "type": "integer"
+      },
+      "email": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "name": "create_user",
+    "title": "Create User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Update user",
+    "inputSchema": {
+     "properties": {
+      "age": {
+       "type": "integer"
+      },
+      "email": {
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "update_user",
+    "title": "Update User"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "List users",
+    "inputSchema": {
+     "properties": {
+      "limit": {
+       "default": 10,
+       "type": "integer"
+      },
+      "offset": {
+       "default": 0,
+       "type": "integer"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "list_users",
+    "title": "List Users"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Create user",
+    "inputSchema": {
+     "properties": {
+      "age": {
+       "type": "integer"
+      },
+      "email": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "name": "create_user",
+    "title": "Create User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Get user",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "get_user",
+    "title": "Get User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Update user",
+    "inputSchema": {
+     "properties": {
+      "age": {
+       "type": "integer"
+      },
+      "email": {
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "update_user",
+    "title": "Update User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Delete user",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "delete_user",
+    "title": "Delete User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Search users",
+    "inputSchema": {
+     "properties": {
+      "filters": {
+       "properties": {
+        "age_max": {
+         "type": "integer"
+        },
+        "age_min": {
+         "type": "integer"
+        },
+        "status": {
+         "enum": [
+          "active",
+          "inactive"
+         ],
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "q": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "q"
+     ],
+     "type": "object"
+    },
+    "name": "search_users",
+    "title": "Search Users"
+   }
+  ]
+ }
+}

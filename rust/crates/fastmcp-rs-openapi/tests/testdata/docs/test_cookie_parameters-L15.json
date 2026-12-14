@@ -1,0 +1,38 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Items",
+  "version": "1"
+ },
+ "paths": {
+  "/items": {
+   "get": {
+    "operationId": "items",
+    "parameters": [
+     {
+      "name": "lang",
+      "in": "cookie",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "tag",
+      "in": "cookie",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ }
+}

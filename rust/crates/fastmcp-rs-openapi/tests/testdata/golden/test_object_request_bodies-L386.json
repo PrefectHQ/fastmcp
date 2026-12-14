@@ -1,0 +1,88 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /submit",
+    "inputSchema": {
+     "properties": {
+      "filter": {
+       "properties": {
+        "metadata": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "tags": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "submit",
+    "title": "Submit"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /submit",
+    "inputSchema": {
+     "properties": {
+      "filter": {
+       "properties": {
+        "metadata": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "tags": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "submit",
+    "title": "Submit"
+   }
+  ]
+ }
+}

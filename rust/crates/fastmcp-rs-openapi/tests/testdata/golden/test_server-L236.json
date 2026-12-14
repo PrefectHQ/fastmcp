@@ -1,0 +1,116 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Create a new user",
+    "inputSchema": {
+     "properties": {
+      "active": {
+       "title": "Active",
+       "type": "boolean"
+      },
+      "name": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "active"
+     ],
+     "type": "object"
+    },
+    "name": "create_user",
+    "outputSchema": {
+     "properties": {
+      "active": {
+       "title": "Active",
+       "type": "boolean"
+      },
+      "id": {
+       "title": "Id",
+       "type": "integer"
+      },
+      "name": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "active"
+     ],
+     "title": "User",
+     "type": "object"
+    },
+    "title": "Create User"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Create a new user",
+    "inputSchema": {
+     "properties": {
+      "active": {
+       "title": "Active",
+       "type": "boolean"
+      },
+      "name": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "active"
+     ],
+     "type": "object"
+    },
+    "name": "create_user",
+    "outputSchema": {
+     "properties": {
+      "active": {
+       "title": "Active",
+       "type": "boolean"
+      },
+      "id": {
+       "title": "Id",
+       "type": "integer"
+      },
+      "name": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "active"
+     ],
+     "title": "User",
+     "type": "object"
+    },
+    "title": "Create User"
+   }
+  ]
+ }
+}

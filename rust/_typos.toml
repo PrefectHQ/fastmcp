@@ -6,6 +6,8 @@ extend-exclude = [
     "crates/fastmcp-rs-events/tests/testdata/webhook_vectors.json",
     "crates/fastmcp-rs-auth/tests/golden/",
     "crates/fastmcp-rs-oauth/tests/golden/",
+    # Python escapes the accented final character of café in the recorded bodies.
+    "crates/fastmcp-rs-openapi/tests/testdata/golden/calls.json",
 ]
 
 [default.extend-words]

@@ -1,0 +1,79 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Get user details",
+    "mimeType": "application/json",
+    "name": "get_user",
+    "uriTemplate": "resource://get_user/{id}"
+   }
+  ],
+  "resources": [],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Get user details",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "get_user",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "profile": {
+       "properties": {
+        "avatar_url": {
+         "type": "string"
+        },
+        "bio": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "title": "Get User"
+   }
+  ]
+ }
+}

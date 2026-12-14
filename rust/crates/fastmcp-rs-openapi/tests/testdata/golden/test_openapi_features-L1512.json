@@ -1,0 +1,74 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /pets",
+    "inputSchema": {
+     "properties": {
+      "animalId": {
+       "type": "string"
+      },
+      "meowVolume": {
+       "type": "integer"
+      },
+      "petType": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "animalId",
+      "petType",
+      "meowVolume"
+     ],
+     "type": "object"
+    },
+    "name": "create_pet",
+    "title": "Create Pet"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /pets",
+    "inputSchema": {
+     "properties": {
+      "animalId": {
+       "type": "string"
+      },
+      "meowVolume": {
+       "type": "integer"
+      },
+      "petType": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "animalId",
+      "petType",
+      "meowVolume"
+     ],
+     "type": "object"
+    },
+    "name": "create_pet",
+    "title": "Create Pet"
+   }
+  ]
+ }
+}

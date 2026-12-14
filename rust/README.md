@@ -40,6 +40,9 @@ later, and schemars must be version 1.
 | `http-server` | yes | `run`, `run_http`, `serve_http`, `http_service`, `Context::http_headers`, and `Context::all_http_headers` |
 | `http-client` | no | URL targets for the client, over reqwest with rustls |
 
+To serve an existing HTTP API, use the [OpenAPI provider](docs/openapi.md)
+from the `fastmcp-rs-openapi` companion crate.
+
 ## A tool from a function
 
 A tool is a Rust function marked `#[tool]`.  Its doc comment tells the model

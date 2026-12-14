@@ -1,0 +1,42 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /slow",
+    "mimeType": "application/json",
+    "name": "slow",
+    "uri": "resource://slow"
+   }
+  ],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /slow",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "slow",
+    "title": "Slow"
+   }
+  ]
+ }
+}

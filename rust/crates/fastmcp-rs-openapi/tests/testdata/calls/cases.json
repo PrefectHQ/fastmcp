@@ -1,0 +1,1038 @@
+[
+ {
+  "name": "path query header cookie",
+  "tool": "get_item",
+  "arguments": {
+   "id": "a b/c",
+   "fields": [
+    "x",
+    "y"
+   ],
+   "q": "hi there&more",
+   "X-Trace": "t1",
+   "session": "s;1 2"
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{\"id\": \"a\"}"
+  }
+ },
+ {
+  "name": "only path",
+  "tool": "get_item",
+  "arguments": {
+   "id": "42"
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{\"id\": \"42\", \"name\": \"café\"}"
+  }
+ },
+ {
+  "name": "null optional is dropped",
+  "tool": "get_item",
+  "arguments": {
+   "id": "1",
+   "q": null
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "dot segment",
+  "tool": "get_item",
+  "arguments": {
+   "id": ".."
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "encoded dot segment",
+  "tool": "get_item",
+  "arguments": {
+   "id": "%2e%2E"
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "double encoded dot segment",
+  "tool": "get_item",
+  "arguments": {
+   "id": "a/%252e%252e"
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "dot inside value",
+  "tool": "get_item",
+  "arguments": {
+   "id": "v1.2"
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "unknown arguments",
+  "tool": "get_item",
+  "arguments": {
+   "id": "1",
+   "zeta": 1,
+   "alpha": 2
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "styled query and headers",
+  "tool": "list_items",
+  "arguments": {
+   "tags": [
+    "a",
+    "b c"
+   ],
+   "words": [
+    "x",
+    "y"
+   ],
+   "csv": [
+    1,
+    2,
+    3
+   ],
+   "filter": {
+    "color": "red",
+    "size": 2
+   },
+   "range": {
+    "lo": 1.5,
+    "hi": 1e+21
+   },
+   "flat": {
+    "a": "1",
+    "b": true
+   },
+   "limit": 2.0,
+   "active": false,
+   "X-Ids": [
+    1,
+    2
+   ],
+   "X-Pair": {
+    "k": "v"
+   },
+   "prefs": [
+    "p1",
+    "p 2"
+   ],
+   "packed": [
+    "a,b",
+    "c=d"
+   ],
+   "obj": {
+    "k": "v w"
+   },
+   "spread": {
+    "k": "v"
+   }
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "[\"a\", \"b\"]"
+  }
+ },
+ {
+  "name": "empty lists",
+  "tool": "list_items",
+  "arguments": {
+   "tags": [],
+   "csv": []
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "[]"
+  }
+ },
+ {
+  "name": "json body",
+  "tool": "create_item",
+  "arguments": {
+   "name": "widgét ☃",
+   "price": 9.5,
+   "note": null
+  },
+  "response": {
+   "status": 201,
+   "type": "application/json",
+   "body": "{\"id\": 7}"
+  }
+ },
+ {
+  "name": "json body and query share a name",
+  "tool": "create_item",
+  "arguments": {
+   "name__query": "q",
+   "name": "body",
+   "label": "l"
+  },
+  "response": {
+   "status": 201,
+   "type": "application/json",
+   "body": "{\"id\": 8}"
+  }
+ },
+ {
+  "name": "raw text body",
+  "tool": "put_raw",
+  "arguments": {
+   "id": 3,
+   "body": "café text"
+  },
+  "response": {
+   "status": 204,
+   "type": "",
+   "body": ""
+  }
+ },
+ {
+  "name": "vendor json array body",
+  "tool": "bulk",
+  "arguments": {
+   "body": [
+    1,
+    2
+   ]
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "\"done\""
+  }
+ },
+ {
+  "name": "null whole body",
+  "tool": "set_nullable",
+  "arguments": {
+   "v": null
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{\"ok\": true}"
+  }
+ },
+ {
+  "name": "multipart",
+  "tool": "upload",
+  "arguments": {
+   "title": "t",
+   "tags": [
+    "a",
+    "b"
+   ],
+   "count": 2
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "form",
+  "tool": "login",
+  "arguments": {
+   "user": "u s",
+   "meta": {
+    "a": 1
+   },
+   "roles": [
+    "r1",
+    "r2"
+   ],
+   "items": [
+    {
+     "k": "v"
+    }
+   ],
+   "ratio": 0.1,
+   "opt": null
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{\"token\": \"t\"}"
+  }
+ },
+ {
+  "name": "matrix",
+  "tool": "matrix",
+  "arguments": {
+   "coords": [
+    1,
+    2
+   ],
+   "point": {
+    "x": 1,
+    "y": 2
+   }
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "\"m\""
+  }
+ },
+ {
+  "name": "label",
+  "tool": "label",
+  "arguments": {
+   "ids": [
+    "a",
+    "b.c"
+   ],
+   "obj": {
+    "k": "v"
+   },
+   "plain": "p"
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "5"
+  }
+ },
+ {
+  "name": "wrapped scalar",
+  "tool": "count",
+  "arguments": {},
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "5"
+  }
+ },
+ {
+  "name": "no output schema object",
+  "tool": "loose",
+  "arguments": {},
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{\"a\": [1, 2.5, \"x\"]}"
+  }
+ },
+ {
+  "name": "no output schema list",
+  "tool": "loose",
+  "arguments": {},
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "[1, 2]"
+  }
+ },
+ {
+  "name": "text response",
+  "tool": "delete_item",
+  "arguments": {
+   "id": "1"
+  },
+  "response": {
+   "status": 200,
+   "type": "text/plain",
+   "body": "deleted"
+  }
+ },
+ {
+  "name": "json text without json type",
+  "tool": "loose",
+  "arguments": {},
+  "response": {
+   "status": 200,
+   "type": "text/plain",
+   "body": "{\"a\": 1}"
+  }
+ },
+ {
+  "name": "not found json",
+  "tool": "get_item",
+  "arguments": {
+   "id": "1"
+  },
+  "response": {
+   "status": 404,
+   "type": "application/json",
+   "body": "{\"detail\": \"no such item é\"}"
+  }
+ },
+ {
+  "name": "server error text",
+  "tool": "get_item",
+  "arguments": {
+   "id": "1"
+  },
+  "response": {
+   "status": 500,
+   "type": "text/plain",
+   "body": "boom"
+  }
+ },
+ {
+  "name": "server error html",
+  "tool": "get_item",
+  "arguments": {
+   "id": "1"
+  },
+  "response": {
+   "status": 502,
+   "type": "text/html",
+   "body": "<html><body>bad</body></html>"
+  }
+ },
+ {
+  "name": "server error html without type",
+  "tool": "get_item",
+  "arguments": {
+   "id": "1"
+  },
+  "response": {
+   "status": 503,
+   "type": "",
+   "body": "  <!DOCTYPE html><p>x</p>"
+  }
+ },
+ {
+  "name": "redirect",
+  "tool": "get_item",
+  "arguments": {
+   "id": "1"
+  },
+  "response": {
+   "status": 302,
+   "type": "",
+   "body": "",
+   "location": "https://elsewhere.test/login"
+  }
+ },
+ {
+  "name": "rate limited",
+  "tool": "get_item",
+  "arguments": {
+   "id": "1"
+  },
+  "response": {
+   "status": 429,
+   "type": "application/json",
+   "body": "{\"retry\": 5}"
+  }
+ },
+ {
+  "name": "long error body",
+  "tool": "get_item",
+  "arguments": {
+   "id": "1"
+  },
+  "response": {
+   "status": 400,
+   "type": "text/plain",
+   "body": "LONG"
+  }
+ },
+ {
+  "name": "body accepts extra properties",
+  "tool": "conflict",
+  "arguments": {
+   "id__path": 1,
+   "id": "b",
+   "extra": "e",
+   "other": "o"
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "read resource",
+  "config": "components",
+  "uri": "resource://count",
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{\"n\": 5, \"s\": \"é\"}"
+  }
+ },
+ {
+  "name": "read vendor json resource",
+  "config": "components",
+  "uri": "resource://count",
+  "response": {
+   "status": 200,
+   "type": "application/problem+json; charset=utf-8",
+   "body": "[1, 2.0]"
+  }
+ },
+ {
+  "name": "read text resource",
+  "config": "components",
+  "uri": "resource://loose",
+  "response": {
+   "status": 200,
+   "type": "text/plain; charset=utf-8",
+   "body": "hello"
+  }
+ },
+ {
+  "name": "read xml resource",
+  "config": "components",
+  "uri": "resource://loose",
+  "response": {
+   "status": 200,
+   "type": "application/xml",
+   "body": "<a/>"
+  }
+ },
+ {
+  "name": "read binary resource",
+  "config": "components",
+  "uri": "resource://loose",
+  "response": {
+   "status": 200,
+   "type": "application/octet-stream",
+   "body": "\u0001\u0002"
+  }
+ },
+ {
+  "name": "read template",
+  "config": "components",
+  "uri": "resource://get_item/a%20b",
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{\"id\": \"a b\"}"
+  }
+ },
+ {
+  "name": "read template with query",
+  "config": "components",
+  "uri": "resource://get_item/x?y=1#z",
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "read template error",
+  "config": "components",
+  "uri": "resource://get_item/x",
+  "response": {
+   "status": 404,
+   "type": "text/plain",
+   "body": "gone"
+  }
+ },
+ {
+  "name": "scalars in paths and queries",
+  "tool": "flags",
+  "arguments": {
+   "flag": true,
+   "when": {
+    "k": "v",
+    "n": -0.5
+   },
+   "n": -1e-05,
+   "m": 123456789012345678,
+   "packed": {},
+   "X-Grid": [
+    [
+     1,
+     2
+    ],
+    [
+     3
+    ]
+   ],
+   "X-Map": {
+    "a": 1,
+    "b": "x"
+   }
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "big floats",
+  "tool": "flags",
+  "arguments": {
+   "flag": false,
+   "when": {
+    "k": "v"
+   },
+   "n": 1.5e+300,
+   "m": -2.5e-07
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "whole number floats",
+  "tool": "flags",
+  "arguments": {
+   "flag": false,
+   "when": {},
+   "n": 1000000000000000.0,
+   "m": 1e+16
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "header line break",
+  "tool": "flags",
+  "arguments": {
+   "flag": true,
+   "when": {},
+   "X-Line": "a\r\nInjected: 1"
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "cookie nested dict",
+  "tool": "flags",
+  "arguments": {
+   "flag": true,
+   "when": {},
+   "jar": {
+    "a": {
+     "b": 1
+    }
+   }
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "cookie nested list",
+  "tool": "flags",
+  "arguments": {
+   "flag": true,
+   "when": {},
+   "tin": [
+    [
+     1
+    ]
+   ]
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "cookie list item dict",
+  "tool": "flags",
+  "arguments": {
+   "flag": true,
+   "when": {},
+   "tin": [
+    {
+     "a": 1
+    }
+   ]
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "cookie packed dict",
+  "tool": "flags",
+  "arguments": {
+   "flag": true,
+   "when": {},
+   "box": {
+    "a": "1,2",
+    "b": {
+     "c": 1
+    }
+   }
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "cookie exploded dict",
+  "tool": "flags",
+  "arguments": {
+   "flag": true,
+   "when": {},
+   "jar": {
+    "a=b": "1",
+    "c": true
+   }
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "nested path arrays",
+  "tool": "grid",
+  "arguments": {
+   "cells": [
+    [
+     "a",
+     "b"
+    ],
+    [
+     "c"
+    ]
+   ],
+   "pair": {
+    "x": "1",
+    "y": "2"
+   },
+   "lab": [
+    "l"
+   ],
+   "mat": {
+    "p": "q",
+    "r": "s"
+   }
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "dot segment in nested path",
+  "tool": "grid",
+  "arguments": {
+   "cells": [
+    [
+     ".."
+    ]
+   ],
+   "pair": {},
+   "lab": [
+    "l"
+   ],
+   "mat": {}
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "dot segment in path key",
+  "tool": "grid",
+  "arguments": {
+   "cells": [],
+   "pair": {
+    "..": "1"
+   },
+   "lab": [
+    "l"
+   ],
+   "mat": {}
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "dot segment in path value",
+  "tool": "grid",
+  "arguments": {
+   "cells": [],
+   "pair": {
+    "a": ".."
+   },
+   "lab": [
+    "l"
+   ],
+   "mat": {}
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "label dot segment",
+  "tool": "grid",
+  "arguments": {
+   "cells": [],
+   "pair": {},
+   "lab": [],
+   "mat": {}
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "too many encoding layers",
+  "tool": "get_item",
+  "arguments": {
+   "id": "%25252525252525252525252525252525252525252525252525252525252525252525252525252525"
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "latin-1 body",
+  "tool": "latin",
+  "arguments": {
+   "body": "café"
+  },
+  "response": {
+   "status": 204,
+   "type": "",
+   "body": ""
+  }
+ },
+ {
+  "name": "latin-1 body outside latin-1",
+  "tool": "latin",
+  "arguments": {
+   "body": "snow ☃"
+  },
+  "response": {
+   "status": 204,
+   "type": "",
+   "body": ""
+  }
+ },
+ {
+  "name": "number body",
+  "tool": "number",
+  "arguments": {
+   "body": 2.5
+  },
+  "response": {
+   "status": 204,
+   "type": "",
+   "body": ""
+  }
+ },
+ {
+  "name": "multipart non-default encoding",
+  "tool": "parts",
+  "arguments": {
+   "ids": [
+    "a",
+    "b"
+   ],
+   "same": [
+    "c",
+    "d"
+   ],
+   "flag": true
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "form schemas",
+  "tool": "signup",
+  "arguments": {
+   "user": "u",
+   "plain": "p",
+   "choice": [
+    "x",
+    "y"
+   ],
+   "loop": {
+    "next": {}
+   },
+   "other": {
+    "z": 1
+   }
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "form object choices",
+  "tool": "signup",
+  "arguments": {
+   "choice": [
+    {
+     "k": "v"
+    }
+   ],
+   "meta": {
+    "k": "v"
+   }
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "nulls accepted",
+  "tool": "nulls",
+  "arguments": {
+   "a": null,
+   "b": null,
+   "c": null,
+   "d": null,
+   "e": null,
+   "f": null,
+   "g": null,
+   "h": null
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "required body without arguments",
+  "tool": "whole",
+  "arguments": {},
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "single array body",
+  "tool": "single",
+  "arguments": {
+   "body": [
+    1,
+    2
+   ]
+  },
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ },
+ {
+  "name": "json strings",
+  "tool": "loose",
+  "arguments": {},
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{\"q\": \"\\\"\\\\\\n\\r\\t\\b\\f\\u0001 é 😀\", \"t\": true, \"f\": false, \"z\": null, \"n\": -1.0e-7}"
+  }
+ },
+ {
+  "name": "invalid json",
+  "tool": "loose",
+  "arguments": {},
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{oops"
+  }
+ },
+ {
+  "name": "read json resource strings",
+  "config": "components",
+  "uri": "resource://loose",
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{\"q\": \"\\\"\\\\\\n\\r\\t\\b\\f\\u0001 é 😀\", \"t\": true, \"f\": false, \"z\": null, \"n\": -1.0e-7, \"big\": 12345678901234567890}"
+  }
+ },
+ {
+  "name": "read invalid json resource",
+  "config": "components",
+  "uri": "resource://loose",
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{oops"
+  }
+ },
+ {
+  "name": "read unknown template",
+  "config": "components",
+  "uri": "resource://get_item/a/b",
+  "response": {
+   "status": 200,
+   "type": "application/json",
+   "body": "{}"
+  }
+ }
+]

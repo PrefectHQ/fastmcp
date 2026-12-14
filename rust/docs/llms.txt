@@ -23,6 +23,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Composition](composition.md): Mount one server on another, serve components from a provider, give them a namespace, and choose what happens to duplicate names.
 - [Component versions](versions.md) explains how to register versions, request a version, and limit the versions a server exposes.
 - [Proxy](proxy.md) shows how to serve a backend from a connected client, a program on stdio or a URL.
+- [OpenAPI](openapi.md) shows how to serve HTTP operations as tools, resources and resource templates.
 - [Transforms](transforms.md): Rename, namespace, reshape, or hide components, serve prompts and resources through tools, and list a search tool in place of many tools, the way Python FastMCP's transforms do.
 - [Visibility](visibility.md) explains how to enable or disable components by name, key, tag, kind or version while a server runs.
 - [Sessions](sessions.md) explains named sessions, user state and caller-specific visibility.

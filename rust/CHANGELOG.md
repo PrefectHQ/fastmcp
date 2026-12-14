@@ -25,6 +25,10 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   successful tool calls, resource reads, rendered prompts and lists by caller
   and version. Registry changes and notifications invalidate cached results.
 
+- [OpenAPI](docs/openapi.md) exposes operations from OpenAPI 3.0 and 3.1
+  documents as tools, resources and templates with the `fastmcp-rs-openapi`
+  companion crate.
+
 - [Sessions](docs/sessions.md) persist JSON state for an authenticated user
   or a named session. Add `SessionProvider` to expose creation and deletion.
   Callers can have their own visibility rules, and servers can limit state

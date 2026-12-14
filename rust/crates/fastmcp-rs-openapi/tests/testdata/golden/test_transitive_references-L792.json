@@ -1,0 +1,77 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /persons",
+    "mimeType": "application/json",
+    "name": "GET_persons",
+    "uri": "resource://GET_persons"
+   }
+  ],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /persons",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "GET_persons",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "properties": {
+        "Items": {
+         "items": {
+          "properties": {
+           "Job": {
+            "properties": {
+             "Company": {
+              "type": "string"
+             }
+            }
+           },
+           "Name": {
+            "properties": {
+             "First": {
+              "type": "string"
+             }
+            }
+           }
+          }
+         },
+         "type": "array"
+        }
+       },
+       "x-fastmcp-top-level-schema": "PersonList"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Get Persons"
+   }
+  ]
+ }
+}

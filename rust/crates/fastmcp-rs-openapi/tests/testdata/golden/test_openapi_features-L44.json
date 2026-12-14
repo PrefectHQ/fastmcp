@@ -1,0 +1,137 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Get specific user post",
+    "mimeType": "application/json",
+    "name": "get_user_post",
+    "uriTemplate": "resource://get_user_post/{id}/{post_id}"
+   }
+  ],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Search items",
+    "mimeType": "application/json",
+    "name": "search_items",
+    "uri": "resource://search_items"
+   }
+  ],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Search items",
+    "inputSchema": {
+     "properties": {
+      "X-API-Key": {
+       "description": "API key for authentication",
+       "type": "string"
+      },
+      "limit": {
+       "description": "Maximum number of results",
+       "maximum": 100.0,
+       "minimum": 1.0,
+       "type": "integer"
+      },
+      "query": {
+       "description": "Search query",
+       "type": "string"
+      },
+      "tags": {
+       "description": "Filter by tags",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "query",
+      "X-API-Key"
+     ],
+     "type": "object"
+    },
+    "name": "search_items",
+    "outputSchema": {
+     "properties": {
+      "items": {
+       "items": {
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "total": {
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Search Items"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Get specific user post",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "description": "User ID",
+       "type": "integer"
+      },
+      "post_id": {
+       "description": "Post ID",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id",
+      "post_id"
+     ],
+     "type": "object"
+    },
+    "name": "get_user_post",
+    "outputSchema": {
+     "properties": {
+      "content": {
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "title": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Get User Post"
+   }
+  ]
+ }
+}

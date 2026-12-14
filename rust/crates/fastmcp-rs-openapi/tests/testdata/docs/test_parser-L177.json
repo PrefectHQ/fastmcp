@@ -1,0 +1,56 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Ref Test API",
+  "version": "1.0.0"
+ },
+ "components": {
+  "schemas": {
+   "User": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "parameters": {
+   "UserId": {
+    "name": "id",
+    "in": "path",
+    "required": true,
+    "schema": {
+     "type": "integer"
+    }
+   }
+  }
+ },
+ "paths": {
+  "/users/{id}": {
+   "get": {
+    "operationId": "get_user",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/UserId"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "User",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/User"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

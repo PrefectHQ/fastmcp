@@ -1,0 +1,99 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Test API",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/nodes": {
+   "get": {
+    "operationId": "list_nodes",
+    "responses": {
+     "200": {
+      "description": "List of nodes",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Node"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "create_node",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Node"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created node",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Node"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/nodes/{id}": {
+   "get": {
+    "operationId": "get_node",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A node",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Node"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Node": {
+    "type": "object",
+    "properties": {
+     "value": {
+      "type": "string"
+     },
+     "children": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Node"
+      }
+     }
+    }
+   }
+  }
+ }
+}

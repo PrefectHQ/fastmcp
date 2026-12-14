@@ -1,0 +1,63 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "API",
+  "version": "1"
+ },
+ "paths": {
+  "/things": {
+   "post": {
+    "operationId": "make_thing",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Middle",
+        "properties": {
+         "local": {
+          "type": "string"
+         },
+         "name": {
+          "minLength": 2
+         }
+        },
+        "required": [
+         "local"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Base": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "Middle": {
+    "$ref": "#/components/schemas/Base",
+    "properties": {
+     "middle": {
+      "type": "integer"
+     }
+    }
+   }
+  }
+ }
+}

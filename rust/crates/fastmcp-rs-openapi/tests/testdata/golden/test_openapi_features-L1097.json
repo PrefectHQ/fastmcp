@@ -1,0 +1,45 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /status",
+    "mimeType": "application/hal+json",
+    "name": "get_status",
+    "uri": "resource://get_status"
+   }
+  ],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /status",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "get_status",
+    "outputSchema": {
+     "type": "object"
+    },
+    "title": "Get Status"
+   }
+  ]
+ }
+}

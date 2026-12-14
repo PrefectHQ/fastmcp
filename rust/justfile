@@ -131,9 +131,10 @@ conformance-authorization:
 # the manifest against `fastmcp inspect`,
 # the client against a Python server that requires a token, the stores'
 # golden files, file trees and Redis entries, event streams and Redis logs,
-# golden auth vectors, and the spans telemetry records. Needs uv and network
+# golden auth and OpenAPI vectors, and the spans telemetry records. Needs uv and network
 # access for the pinned Python dependencies and a Redis server for the stores.
 interop:
+    uv run --script interop/openapi_python.py
     cargo test -p fastmcp-rs-testserver --test proxy_python --locked -- --ignored
     cargo test -p fastmcp-rs-conformance --test tasks_python --locked -- --ignored
     cargo test --package fastmcp-rs --test interop_skills_python \

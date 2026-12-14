@@ -1,0 +1,46 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Escaped names",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/things": {
+   "post": {
+    "operationId": "create_thing",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "slashed": {
+          "$ref": "#/components/schemas/a~1b"
+         },
+         "spaced": {
+          "$ref": "#/components/schemas/Alias%20One"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "a/b": {
+    "type": "integer"
+   },
+   "Alias One": {
+    "type": "string"
+   }
+  }
+ }
+}
