@@ -63,8 +63,8 @@ impl Operation for ListTools {
 /// its transforms: its own, then its providers'.
 pub(crate) async fn listed(ctx: &Context) -> Vec<protocol::Tool> {
     // Checks run user code, so they run on a copy, outside the lock.
-    let registry = ctx.server().read().tools.clone();
     let access = Access::of(ctx);
+    let registry = ctx.server().selected_tools(Some(&access));
     let visible = registry.iter().filter(|tool| tool.visible_to(&access));
     let tools = visible.map(|tool| tool.definition().clone()).collect();
     crate::providers::list_tools(ctx, tools).await
@@ -94,7 +94,7 @@ impl Operation for CallTool {
                 transforms::tool(ctx.server(), &ctx, &self.0.name, Some(&access), false, None);
             found.await?.is_none()
         } else {
-            let registered = ctx.server().read().tools.get(&self.0.name).cloned();
+            let registered = ctx.server().selected_tool(&self.0.name, Some(&access));
             registered.is_some_and(|tool| !tool.visible_to(&access))
         };
         if hidden {
@@ -231,7 +231,10 @@ impl ServerHandle {
         if !transforms::transformed(self) {
             return self.find_below(name, ctx).await;
         }
-        let served = self.served_tool(name, ctx).await.ok()??;
+        let access = Access::of(ctx);
+        let served = transforms::tool(self, ctx, name, Some(&access), true, None)
+            .await
+            .ok()??;
         Some(FoundTool {
             definition: served.definition().clone(),
             task: served.task_config(self, ctx).await?,
@@ -242,7 +245,7 @@ impl ServerHandle {
     /// configuration of the first provider that serves the name.
     pub(crate) async fn find_below(&self, name: &str, ctx: &Context) -> Option<FoundTool> {
         let access = Access::of(ctx);
-        let own = self.read().tools.get(name).cloned();
+        let own = self.selected_tool(name, Some(&access));
         if let Some(tool) = own {
             return tool.runnable_by(self, &access).then(|| FoundTool {
                 definition: tool.definition().clone(),
@@ -295,8 +298,8 @@ pub(crate) async fn call_below(
 ) -> Result<CallToolResponse, RequestError> {
     let injected = injected(&ctx, &params.name);
     let from_registry = injected.is_none();
-    let tool = injected.or_else(|| server.read().tools.get(&params.name).cloned());
     let access = crate::auth::current_caller();
+    let tool = injected.or_else(|| server.selected_tool(&params.name, access.as_ref()));
     let runnable = |tool: &Tool| access.as_ref().is_none_or(|a| tool.runnable_by(server, a));
     let Some(tool) = tool else {
         return crate::providers::call_tool(server, params, ctx).await;
@@ -351,7 +354,7 @@ pub(crate) fn runnable(
     access: &Access,
     name: &str,
 ) -> Option<protocol::Tool> {
-    let tool = server.read().tools.get(name).cloned();
+    let tool = server.selected_tool(name, Some(access));
     let tool = tool.filter(|tool| tool.runnable_by(server, access));
     tool.map(|tool| tool.definition().clone())
 }
@@ -396,7 +399,7 @@ pub(crate) fn found(
     caller: Option<&Access>,
     name: &str,
 ) -> Option<protocol::Tool> {
-    let tool = server.read().tools.get(name).cloned();
+    let tool = server.selected_tool(name, caller);
     let tool = tool.filter(|tool| caller.is_none_or(|access| tool.visible_to(access)));
     tool.map(|tool| tool.definition().clone())
 }

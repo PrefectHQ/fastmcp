@@ -163,7 +163,7 @@ async fn resolved(ctx: &Context, access: &Access, reference: &Reference) -> Opti
     if let Some(name) = reference.as_prompt_name() {
         let prompt = transforms::prompt(ctx, name, access).await.ok().flatten()?;
         let below = prompt.name_before_transforms().map(str::to_owned);
-        let own = below.and_then(|below| server.read().prompts.get(&below));
+        let own = below.and_then(|below| server.selected_prompt(&below, Some(access)));
         let own = own.filter(|own| own.visible_to(access)).map(Named::Prompt);
         let listing = Listing::Prompt(prompt.definition().clone());
         return Some(Resolved { listing, own });
@@ -174,7 +174,9 @@ async fn resolved(ctx: &Context, access: &Access, reference: &Reference) -> Opti
         .ok()
         .flatten()?;
     let below = template.name_before_transforms().unwrap_or_default();
-    let candidates = server.read().resources.completion_candidates(below);
+    let candidates = server
+        .selected_resources(Some(below), Some(access))
+        .completion_candidates(below);
     let own = candidates.into_iter().find(|own| own.visible_to(access));
     let listing = Listing::Resource(Listed::Template(template.definition().clone()));
     Some(Resolved {
@@ -195,11 +197,13 @@ enum Named {
 /// registry before their checks run, since a check may read the server.
 fn named(server: &ServerHandle, access: &Access, reference: &Reference) -> Option<Named> {
     if let Some(name) = reference.as_prompt_name() {
-        let prompt = server.read().prompts.get(name);
+        let prompt = server.selected_prompt(name, Some(access));
         return prompt.filter(|p| p.visible_to(access)).map(Named::Prompt);
     }
     let uri = reference.as_resource_uri().unwrap_or_default();
-    let templates = server.read().resources.completion_candidates(uri);
+    let templates = server
+        .selected_resources(Some(uri), Some(access))
+        .completion_candidates(uri);
     let template = templates.into_iter().find(|t| t.visible_to(access));
     template.map(Named::Template)
 }

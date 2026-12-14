@@ -79,14 +79,10 @@ impl Guarded {
             .map_or(&self.listing, |level| &level.listing)
     }
 
-    /// The name or URI the component is registered under.
-    pub(crate) fn key(&self) -> &str {
-        match &self.listing {
-            Listing::Tool(tool) => &tool.name,
-            Listing::Resource(Listed::Resource(resource)) => &resource.uri,
-            Listing::Resource(Listed::Template(template)) => &template.uri_template,
-            Listing::Prompt(prompt) => &prompt.name,
-        }
+    pub(crate) fn allowed_version(&self, access: &Access, layers: &[AuthChecks]) -> bool {
+        let component = self.component();
+        access.allows(&self.auth, component)
+            && layers.iter().all(|checks| access.allows(checks, component))
     }
 
     fn component(&self) -> Component<'_> {
@@ -191,6 +187,15 @@ impl Listener {
     }
 
     fn sees(&self, layers: &[AuthChecks], guarded: &Guarded) -> bool {
+        if !self
+            .server
+            .read()
+            .version_filters
+            .iter()
+            .all(|filter| filter.allows(guarded.component().version()))
+        {
+            return false;
+        }
         let own = self
             .access
             .allows(&guarded.auth, guarded.origin().component());

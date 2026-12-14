@@ -151,6 +151,10 @@ with `crate`, as in `#[tool(crate = "my_sdk::fastmcp")]`; `#[resource]` and
 
 ## Errors
 
+Use `version = "2"` on `#[tool]`, `#[prompt]` or `#[resource]` to register
+multiple versions under one name or URI. The server lists the newest
+version each caller can use. See `docs/versions.md`.
+
 For background tasks, add `fastmcp-rs-tasks`, register
 `.extension(fastmcp_tasks::TasksExtension::new())`, and mark the tool with
 `#[tool(task)]`. To require task support, use

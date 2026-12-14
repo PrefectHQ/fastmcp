@@ -138,6 +138,13 @@ impl Tool {
         self
     }
 
+    /// Registers this tool under one version. The version must be nonempty
+    /// and contain no `@`. See [component versions](crate::versions).
+    #[must_use]
+    pub fn version(self, version: impl Into<String>) -> Self {
+        self.meta(json!({ "fastmcp": { "version": version.into() } }))
+    }
+
     /// Tags, sent in `_meta.fastmcp.tags`.
     #[must_use]
     pub fn tags<S: Into<String>>(mut self, tags: impl IntoIterator<Item = S>) -> Tool {

@@ -258,7 +258,8 @@ impl ServerExtension for TasksExtension {
         let live = self
             .live()
             .ok_or_else(|| ProtocolError::internal(NOT_RUNNING))?;
-        Ok(create(&live, params, &ctx, found.task).await?)
+        let version = fastmcp::auth::Component::Tool(&found.definition).version();
+        Ok(create(&live, params, &ctx, found.task, version).await?)
     }
 
     async fn start(&self, server: ServerHandle) -> Result<(), StartError> {
@@ -350,6 +351,7 @@ async fn create(
     params: CallToolRequestParams,
     ctx: &Context,
     config: TaskConfig,
+    tool_version: Option<&str>,
 ) -> Result<CallToolResponse, ProtocolError> {
     let keyspace = ids::keyspace(ctx);
     let id = ids::task_id();
@@ -362,6 +364,7 @@ async fn create(
         ("version", "1".to_owned()),
         ("id", id.clone()),
         ("name", params.name.to_string()),
+        ("tool_version", tool_version.unwrap_or_default().to_owned()),
         ("created", now.to_string()),
         ("updated", now.to_string()),
         ("poll", poll_ms.to_string()),

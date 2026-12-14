@@ -123,6 +123,16 @@ impl Prompt {
         self
     }
 
+    /// Registers this prompt under one version. The version must be nonempty
+    /// and contain no `@`. See [component versions](crate::versions).
+    #[must_use]
+    pub fn version(self, version: impl Into<String>) -> Self {
+        self.meta(crate::versions::metadata(
+            "version",
+            serde_json::Value::String(version.into()),
+        ))
+    }
+
     /// Tags, sent in `_meta.fastmcp.tags`.
     #[must_use]
     pub fn tags<S: Into<String>>(mut self, tags: impl IntoIterator<Item = S>) -> Prompt {

@@ -43,6 +43,7 @@ mod uri_template;
 ///
 /// - `name = ".."`, `description = ".."`, and `title = ".."` replace the
 ///   defaults.
+/// - `version = ".."` registers one version of the tool.
 /// - `tags = ["..", ..]` adds tags, sent as `_meta.fastmcp.tags`.
 /// - `read_only`, `destructive`, `idempotent`, and `open_world` set the
 ///   annotations of the same names.
@@ -83,7 +84,7 @@ pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// Arguments after the URI, all optional: `name = ".."`,
 /// `description = ".."`, `title = ".."`, `mime_type = ".."`,
-/// `tags = ["..", ..]`, `allow_traversal = ["variable", ..]`,
+/// `version = ".."`, `tags = ["..", ..]`, `allow_traversal = ["variable", ..]`,
 /// `icons = EXPR`, `auth = EXPR`, `complete(variable = EXPR, ..)`, and
 /// `crate = ".."`.  `icons` and `auth` pass the expression to the
 /// `Resource` builder method of the same name, and `complete` calls
@@ -111,7 +112,7 @@ pub fn resource(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// `Result` of one.  Register it with `prompts![name]`.
 ///
 /// Arguments, all optional: `name = ".."`, `description = ".."`,
-/// `title = ".."`, `tags = ["..", ..]`, `icons = EXPR`, `auth = EXPR`,
+/// `title = ".."`, `version = ".."`, `tags = ["..", ..]`, `icons = EXPR`, `auth = EXPR`,
 /// `complete(argument = EXPR, ..)`, `argument_titles(argument = "..", ..)`,
 /// and `crate = ".."`.  `icons` and `auth` pass the expression to the
 /// `Prompt` builder method of the same name.  `complete` calls

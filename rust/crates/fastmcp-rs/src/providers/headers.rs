@@ -38,11 +38,12 @@ pub(crate) async fn called_tool(
     server: &ServerHandle,
     parts: &http::request::Parts,
     body: &[u8],
+    access: &mut Access,
 ) -> Option<Tool> {
-    let (id, name) = called(parts, body)?;
+    let (id, name, meta) = called(parts, body)?;
     let token = parts.extensions.get::<AccessToken>().cloned();
-    let access = Access::new(token.clone(), false);
-    let own = crate::tools::serve::runnable(server, &access, &name);
+    access.requested = crate::versions::VersionSpec::requested(&meta);
+    let own = crate::tools::serve::runnable(server, access, &name);
     let headers = parts.headers.iter().map(|(name, value)| {
         let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
         (name.as_str().to_owned(), value)
@@ -50,7 +51,7 @@ pub(crate) async fn called_tool(
     let snapshot = RequestSnapshot {
         request_id: id,
         method: "tools/call".to_owned(),
-        meta: crate::protocol::RequestMetaObject::default(),
+        meta,
         http_headers: Some(headers.collect()),
         access_token: token,
         transport: Some(crate::context::TransportKind::StreamableHttp),
@@ -62,7 +63,7 @@ pub(crate) async fn called_tool(
         // The transforms decide which tool the name reaches and how it
         // binds headers; one that fails leaves the call unchecked here and
         // refused when it runs.
-        let found = crate::transforms::server::tool(server, &ctx, &name, Some(&access), true, None);
+        let found = crate::transforms::server::tool(server, &ctx, &name, Some(access), true, None);
         return found
             .await
             .ok()
@@ -77,7 +78,7 @@ pub(crate) async fn called_tool(
         .flatten();
     // A tool the server's `AuthMiddleware` hides gets no header check, so
     // that a mismatched header answers as it does for an absent tool.
-    provided.filter(|tool| crate::tools::serve::layers_allow(server, &access, tool))
+    provided.filter(|tool| crate::tools::serve::layers_allow(server, access, tool))
 }
 
 /// The request id and tool name of `body`, when it is a `tools/call` made
@@ -85,12 +86,17 @@ pub(crate) async fn called_tool(
 fn called(
     parts: &http::request::Parts,
     body: &[u8],
-) -> Option<(crate::protocol::RequestId, String)> {
+) -> Option<(
+    crate::protocol::RequestId,
+    String,
+    crate::protocol::RequestMetaObject,
+)> {
     let version = parts.headers.get("mcp-protocol-version")?.to_str().ok()?;
     let message: Value = serde_json::from_slice(body).ok()?;
     let checked =
         version >= ProtocolVersion::STANDARD_HEADERS.as_str() && message["method"] == "tools/call";
     let id = serde_json::from_value(message["id"].clone()).ok()?;
     let name = message["params"]["name"].as_str()?;
-    checked.then(|| (id, name.to_owned()))
+    let meta = serde_json::from_value(message["params"]["_meta"].clone()).unwrap_or_default();
+    checked.then(|| (id, name.to_owned(), meta))
 }

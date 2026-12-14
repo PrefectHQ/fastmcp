@@ -2,46 +2,61 @@
 //! changes the registry cannot see.
 
 use super::{changes::Changed, handle::ServerHandle};
-use crate::auth::Touched;
 
 impl ServerHandle {
-    /// Removes the tool named `name` from the running server.  Returns
-    /// whether there was one; the server is unchanged, and no one is told,
-    /// when there was not.
+    /// Removes every version of the tool at `name`.
+    /// Returns whether the registry changed.
     pub fn remove_tool(&self, name: &str) -> bool {
         self.update_touching(|components| {
-            let removed = Touched::new([components.tools.guarded(name)]);
-            components
-                .tools
-                .remove(name)
-                .then_some((Changed::TOOLS, removed))
+            let removed = components.tools.remove(name, None)?;
+            Some((Changed::TOOLS, removed))
         })
     }
 
-    /// Removes the resource or resource template registered at `uri`, which
-    /// for a template is its URI template.  Returns whether there was one.
-    ///
-    /// A skill's files are served by the skill, not registered as resources,
-    /// so this removes none of them and returns `false` for their URIs.
+    /// Removes one exact version spelling of the tool at `name`.
+    /// Returns whether the registry changed.
+    pub fn remove_tool_version(&self, name: &str, version: &str) -> bool {
+        self.update_touching(|components| {
+            let removed = components.tools.remove(name, Some(version))?;
+            Some((Changed::TOOLS, removed))
+        })
+    }
+
+    /// Removes every version of the resource or template at `uri`.
+    /// For a template, pass the URI template itself.
+    /// Returns whether the registry changed.
     pub fn remove_resource(&self, uri: &str) -> bool {
         self.update_touching(|components| {
-            let removed = Touched::new([components.resources.guarded(uri)]);
-            components
-                .resources
-                .remove(uri)
-                .then_some((Changed::RESOURCES, removed))
+            let removed = components.resources.remove(uri, None)?;
+            Some((Changed::RESOURCES, removed))
         })
     }
 
-    /// Removes the prompt named `name` from the running server.  Returns
-    /// whether there was one.
+    /// Removes one exact version spelling of the resource or template at `uri`.
+    /// For a template, pass the URI template itself.
+    /// Returns whether the registry changed.
+    pub fn remove_resource_version(&self, uri: &str, version: &str) -> bool {
+        self.update_touching(|components| {
+            let removed = components.resources.remove(uri, Some(version))?;
+            Some((Changed::RESOURCES, removed))
+        })
+    }
+
+    /// Removes every version of the prompt at `name`.
+    /// Returns whether the registry changed.
     pub fn remove_prompt(&self, name: &str) -> bool {
         self.update_touching(|components| {
-            let removed = Touched::new([components.prompts.guarded(name)]);
-            components
-                .prompts
-                .remove(name)
-                .then_some((Changed::PROMPTS, removed))
+            let removed = components.prompts.remove(name, None)?;
+            Some((Changed::PROMPTS, removed))
+        })
+    }
+
+    /// Removes one exact version spelling of the prompt at `name`.
+    /// Returns whether the registry changed.
+    pub fn remove_prompt_version(&self, name: &str, version: &str) -> bool {
+        self.update_touching(|components| {
+            let removed = components.prompts.remove(name, Some(version))?;
+            Some((Changed::PROMPTS, removed))
         })
     }
 

@@ -179,7 +179,9 @@ pub(crate) async fn read_below(
     let skill = catalog
         .as_ref()
         .and_then(|catalog| catalog.read(&params.uri));
-    let registry = ctx.server().read().resources.clone();
+    let registry = ctx
+        .server()
+        .selected_resources(Some(&params.uri), Some(&Access::of(&ctx)));
     // Checks run user code, so they run on the copy, outside the lock.
     let access = Access::of(&ctx);
     let found = registry.find(&params.uri, |r| r.visible_to(&access));
@@ -235,7 +237,7 @@ impl Listed {
 /// checks run user code, so they run on a copy of the registry, outside
 /// its lock.
 fn listed(server: &ServerHandle, access: &Access) -> Vec<Listed> {
-    let registry = server.read().resources.clone();
+    let registry = server.selected_resources(None, Some(access));
     let visible = registry.iter().filter(|r| r.visible_to(access));
     visible.map(Resource::listed).collect()
 }
@@ -270,8 +272,13 @@ pub(crate) async fn served_below(ctx: &Context, access: &Access, uri: &str) -> O
 
 /// The auth checks of the server's own resource at `key`, or its template
 /// whose URI template is `key`, or none.
-pub(crate) fn own_auth(server: &ServerHandle, key: &str, template: bool) -> AuthChecks {
-    let registry = server.read().resources.clone();
+pub(crate) fn own_auth(
+    server: &ServerHandle,
+    access: &Access,
+    key: &str,
+    template: bool,
+) -> AuthChecks {
+    let registry = server.selected_resources(Some(key), Some(access));
     let mut own = registry.iter().filter(|r| r.template.is_some() == template);
     let found = own.find(|r| match r.listed() {
         Listed::Resource(resource) => resource.uri == key,
@@ -284,7 +291,7 @@ pub(crate) fn own_auth(server: &ServerHandle, key: &str, template: bool) -> Auth
 /// `access`: the fixed resource at it, else the first template that
 /// matches it, of those the caller may see.
 pub(crate) fn answering(server: &ServerHandle, access: &Access, uri: &str) -> Option<Listed> {
-    let registry = server.read().resources.clone();
+    let registry = server.selected_resources(Some(uri), Some(access));
     let found = registry.find(uri, |r| r.visible_to(access)).ok();
     found.map(|(resource, _)| resource.listed())
 }
@@ -296,7 +303,7 @@ pub(crate) fn fixed_at(
     caller: Option<&Access>,
     uri: &str,
 ) -> Option<protocol::Resource> {
-    let registry = server.read().resources.clone();
+    let registry = server.selected_resources(Some(uri), caller);
     let mut fixed = registry
         .iter()
         .filter(|r| r.template.is_none() && r.uri == uri);
@@ -311,7 +318,7 @@ pub(crate) fn template_serving(
     caller: Option<&Access>,
     uri: &str,
 ) -> Option<protocol::ResourceTemplate> {
-    let registry = server.read().resources.clone();
+    let registry = server.selected_resources(Some(uri), caller);
     let mut templates = registry.iter().filter(|r| r.template.is_some());
     let visible = |r: &&Resource| caller.is_none_or(|access| r.visible_to(access));
     let found = templates.find(|r| visible(r) && r.params(uri).is_some());

@@ -65,11 +65,17 @@ pub struct Context {
     /// A task leg must check the mode of the tool it actually dispatches.
     /// Mounts and retries keep the flag. A handler's own calls start fresh.
     pub(crate) task_leg: bool,
+    pub(crate) task_version: Option<TaskVersion>,
     /// Cancelled when a time limit ends the call this context runs.  It is
     /// not part of `inner` because each attempt of a call, such as one a
     /// retry starts, has a limit of its own.
     expired: CancellationToken,
 }
+
+/// The spelling registered for a task's tool. `None` means the task
+/// started with an unversioned tool.
+#[derive(Clone, Debug)]
+pub(crate) struct TaskVersion(pub(crate) Option<String>);
 
 struct Inner {
     source: Source,
@@ -225,6 +231,7 @@ impl Context {
             expired: CancellationToken::new(),
             provider_template: None,
             task_leg: false,
+            task_version: None,
             inner: Arc::new(Inner {
                 source,
                 server: parts.server,
@@ -249,12 +256,30 @@ impl Context {
         }
     }
 
+    /// Pins a task lookup or worker invocation to its original tool,
+    /// regardless of later registrations or a polling request's metadata.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn for_task_version(mut self, version: Option<String>) -> Self {
+        self.task_version = Some(TaskVersion(version));
+        self
+    }
+
+    pub(crate) fn requested_version(&self) -> Option<crate::versions::VersionSpec> {
+        if self.inner.depth != 0 {
+            return None;
+        }
+        crate::versions::VersionSpec::requested(self.meta())
+    }
+
     /// This request's context for one call: `request`'s component,
     /// arguments, and input answers, with everything else from this one.
     /// Values stored with [`Context::insert`] are shared with it.
     pub(crate) fn for_call(&self, request: Incoming<'_>) -> Self {
         let values = Arc::clone(&self.inner.values);
-        self.for_call_with(request, self.inner.depth, values)
+        let mut call = self.for_call_with(request, self.inner.depth, values);
+        call.task_version.clone_from(&self.task_version);
+        call
     }
 
     /// A context for an in-process call `depth` calls deep, which stores
@@ -317,6 +342,7 @@ impl Context {
         let mut ctx = Self::build(inner.source.clone(), parts, request);
         ctx.expired = self.expired.child_token();
         ctx.task_leg = self.task_leg;
+        ctx.task_version.clone_from(&self.task_version);
         Ok(ctx)
     }
 

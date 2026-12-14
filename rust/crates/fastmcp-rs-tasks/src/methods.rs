@@ -81,7 +81,13 @@ async fn lookup(live: &Live, ctx: &Context, id: &str) -> Result<Record, Protocol
     // A question, progress message or failure can disclose as much as the
     // final result. Check the current caller before exposing a payload
     // or accepting answers that resume the task as the original caller.
-    if ctx.server().find_tool(&record.name, ctx).await.is_none() {
+    let pinned = ctx.clone().for_task_version(record.tool_version.clone());
+    if ctx
+        .server()
+        .find_tool(&record.name, &pinned)
+        .await
+        .is_none()
+    {
         return Err(ProtocolError::internal(format!(
             "Component not found for task: tool:{}",
             record.name

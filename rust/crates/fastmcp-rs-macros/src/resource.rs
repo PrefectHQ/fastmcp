@@ -17,7 +17,7 @@ use crate::params::{self, Param, ParamKind};
 use crate::per_argument::{self, Entry};
 use crate::uri_template::{self, Part};
 
-const UNKNOWN_ARGUMENT: &str = "unknown #[resource] argument; expected name, description, \
+const UNKNOWN_ARGUMENT: &str = "unknown #[resource] argument; expected name, version, description, \
      title, mime_type, tags, allow_traversal, icons, auth, complete, or crate";
 const UNKNOWN_COMPLETED: &str = "complete names a variable that the URI template does not have";
 const DUPLICATE_ARGUMENT: &str = "this #[resource] argument is given more than once";
@@ -77,6 +77,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
 #[derive(Default)]
 struct Options {
     name: Option<syn::LitStr>,
+    version: Option<syn::LitStr>,
     description: Option<syn::LitStr>,
     title: Option<syn::LitStr>,
     mime_type: Option<syn::LitStr>,
@@ -110,6 +111,8 @@ impl Options {
             set(&mut self.title, meta.value()?.parse()?, meta)
         } else if key.is_ident("mime_type") {
             set(&mut self.mime_type, meta.value()?.parse()?, meta)
+        } else if key.is_ident("version") {
+            set(&mut self.version, meta.value()?.parse()?, meta)
         } else if key.is_ident("tags") {
             set(&mut self.tags, strings(meta)?, meta)
         } else if key.is_ident("allow_traversal") {
@@ -302,6 +305,10 @@ fn builder(
 ) -> TokenStream {
     let description = description.map(|text| quote!(.description(#text)));
     let state = params::state_requirements(params);
+    let version = options
+        .version
+        .as_ref()
+        .map(|version| quote!(.version(#version)));
     let title = options.title.as_ref().map(|title| quote!(.title(#title)));
     let mime_type = (options.mime_type.as_ref()).map(|mime| quote!(.mime_type(#mime)));
     let tags = options
@@ -313,7 +320,7 @@ fn builder(
     let icons = options.icons.as_ref().map(|icons| quote!(.icons(#icons)));
     let auth = options.auth.as_ref().map(|auth| quote!(.auth(#auth)));
     let complete = per_argument::calls("complete", &options.complete);
-    quote!(.name(#name) #description #state #title #mime_type #tags #allow #icons #auth #complete)
+    quote!(.name(#name) #description #state #version #title #mime_type #tags #allow #icons #auth #complete)
 }
 
 #[cfg(test)]
@@ -407,7 +414,7 @@ mod tests {
     fn a_template_with_injected_parameters_expands_to_a_resource_def() {
         assert_eq!(
             expanded(
-                quote!("users://{id}/{git-ref*}", title = "Profile", tags = ["users"], allow_traversal = ["git-ref"]),
+                quote!("users://{id}/{git-ref*}", version = "1", title = "Profile", tags = ["users"], allow_traversal = ["git-ref"]),
                 quote! {
                     pub async fn profile(ctx: &Context, State(db): State<Db>, id: u32, git_ref: String) -> String {
                         todo!()
@@ -450,7 +457,7 @@ mod tests {
                         )
                         .name("profile")
                         .requires_state::<Db>()
-                        .title("Profile")
+                        .version("1").title("Profile")
                         .tags(["users"])
                         .allow_traversal(["git-ref"])
                     }
@@ -548,7 +555,7 @@ mod tests {
         missing_uri: (), (fn f() {}), "unexpected end of input, expected string literal";
         uri_not_a_string: (config), (fn f() {}), "expected string literal";
         no_comma: ("a://b" name = "x"), (fn f() {}), "expected `,`";
-        unknown_argument: ("a://b", hidden), (fn f() {}), "unknown #[resource] argument; expected name, description, title, mime_type, tags, allow_traversal, icons, auth, complete, or crate";
+        unknown_argument: ("a://b", hidden), (fn f() {}), "unknown #[resource] argument; expected name, version, description, title, mime_type, tags, allow_traversal, icons, auth, complete, or crate";
         repeated_argument: ("a://b", title = "x", title = "y"), (fn f() {}), "this #[resource] argument is given more than once";
         completes_an_unknown_variable: ("a://{x}", complete(y = ys)), (fn f(x: String) {}), "complete names a variable that the URI template does not have";
         completes_a_fixed_uri: ("a://b", complete(x = xs)), (fn f() {}), "complete names a variable that the URI template does not have";

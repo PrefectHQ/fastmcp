@@ -15,17 +15,27 @@ pub(crate) struct OverStdio;
 pub(crate) struct Access {
     token: Option<AccessToken>,
     stdio: bool,
+    pub(crate) task_version: Option<crate::context::TaskVersion>,
+    pub(crate) requested: Option<crate::versions::VersionSpec>,
 }
 
 impl Access {
     /// The caller of the request of `ctx`.
     pub(crate) fn of(ctx: &Context) -> Self {
-        Self::new(ctx.access_token(), ctx.get::<OverStdio>().is_some())
+        let mut caller = Self::new(ctx.access_token(), ctx.get::<OverStdio>().is_some());
+        caller.requested = ctx.requested_version();
+        caller.task_version.clone_from(&ctx.task_version);
+        caller
     }
 
     /// The caller who holds `token`, or no token, over stdio or not.
     pub(crate) fn new(token: Option<AccessToken>, stdio: bool) -> Self {
-        Self { token, stdio }
+        Self {
+            token,
+            stdio,
+            requested: None,
+            task_version: None,
+        }
     }
 
     /// Whether checks apply to this caller at all: not over stdio.
