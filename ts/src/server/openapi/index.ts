@@ -248,6 +248,7 @@ function createTool(
   server.tool(
     {
       name: component.name,
+      ...(component.title !== undefined ? { title: component.title } : {}),
       description: component.description,
       inputSchema: component.inputSchema,
       ...(component.outputSchema !== undefined ? { outputSchema: component.outputSchema } : {}),
