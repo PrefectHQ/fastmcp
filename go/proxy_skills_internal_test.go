@@ -43,3 +43,38 @@ func TestAProxyReadsTheBackendSkillsThatFitItsLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestAProxyReusesSkillsOnlyForTheSameVerifiedCaller(t *testing.T) {
+	t.Parallel()
+	alice := person("app", "issuer", "alice")
+	malformed := &VerifiedToken{Claims: map[string]any{"bad": make(chan int)}}
+	cases := map[string]struct {
+		first, second *VerifiedToken
+		reuse         bool
+	}{
+		"same identity":     {alice, person("app", "issuer", "alice"), true},
+		"another subject":   {alice, person("app", "issuer", "bob"), false},
+		"raw token bytes":   {&VerifiedToken{Token: "\xff"}, &VerifiedToken{Token: "\xfe"}, false},
+		"anonymous":         {alice, nil, false},
+		"unencodable token": {malformed, malformed, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := New("backend")
+			backend.AddSkill(skills.Must(skills.New("deploy", "Deploy a service.", "Deploy.", nil)))
+			proxy := NewProxyProvider(ProxyTransport(backend.InMemory()), WithProxySkills())
+			first, err := proxy.Skills(as(t.Context(), tc.first))
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, err := proxy.Skills(as(t.Context(), tc.second))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reused := first["deploy"] == second["deploy"]; reused != tc.reuse {
+				t.Fatalf("reused skill: %v", reused)
+			}
+		})
+	}
+}

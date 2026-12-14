@@ -279,9 +279,19 @@ The provider reads each skill's files from the backend and checks their
 sizes and digests against the backend's entry. It leaves out a skill
 whose files do not match, or that has more than 512 files or 16 MiB. It
 reads at most 1,000 skills and 64 MiB in all, and leaves out the skills
-past that. After the cache time it lists the backend's skills again, and
-reads again only the skills whose entries changed: an entry with the
-same files, sizes, and digests is the skill it already read.
+past that.
+
+The provider caches one caller's skill list and files. When the transport,
+verified token, or any header eligible for forwarding changes, the provider
+asks the backend for the list and reads the files again. This includes
+changes to an unverified `Authorization` header or a custom tenant header.
+The cache key stores only a digest of these values.
+
+For the same caller, the provider lists skills again after the cache time
+and rereads only the files of skills whose entries changed. Even with
+`WithProxyCacheTTL(0)`, the provider reuses files when the backend lists
+the same entry. If permissions change, the backend should omit the skill
+from `skills/list` as well as deny access to the files.
 
 ## Background tasks
 

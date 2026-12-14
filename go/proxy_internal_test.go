@@ -110,7 +110,8 @@ func TestOriginOfAURLWithoutAHost(t *testing.T) {
 func TestAListCacheKeepsTheNewerOfTwoReads(t *testing.T) {
 	t.Parallel()
 	var c listCache[mcp.Tool]
-	older, newer := c.begin(), c.begin()
+	older, _ := c.begin()
+	newer, _ := c.begin()
 	c.put(newer, []*mcp.Tool{{Name: "new"}})
 	c.put(older, []*mcp.Tool{{Name: "old"}})
 	got, fresh := c.get(defaultProxyCacheTTL)

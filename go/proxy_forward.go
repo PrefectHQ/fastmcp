@@ -210,12 +210,13 @@ func (c *listCache[T]) get(ttl time.Duration) ([]*T, bool) {
 	return c.copies(c.items), true
 }
 
-// begin starts a read and returns its generation.
-func (c *listCache[T]) begin() uint64 {
+// begin starts a read and returns its generation and the previous list.
+// The previous list is read-only, even after expiry.
+func (c *listCache[T]) begin() (uint64, []*T) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.generation++
-	return c.generation
+	return c.generation, c.items
 }
 
 // invalidate drops the cached items, and keeps a read that began before

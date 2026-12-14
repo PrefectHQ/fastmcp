@@ -28,12 +28,9 @@ type ProxyProvider struct {
 
 	// skills makes the provider a skill source (WithProxySkills).
 	skills     bool
-	skillCache listCache[proxiedSkill]
-	// skillsRead are the skills the last list of skills read, by URI,
-	// which ProxyProvider.mu guards.
-	skillsRead map[string]*proxiedSkill
+	skillCache *proxySkillCache
 
-	// mu guards the connection of a shared target and its start.
+	// mu guards skillCache, the connection of a shared target and its start.
 	mu sync.Mutex
 	shared
 }
@@ -109,7 +106,7 @@ func proxyList[T any](ctx context.Context, p *ProxyProvider, cache *listCache[T]
 			return items, nil
 		}
 	}
-	generation := cache.begin()
+	generation, _ := cache.begin()
 	var items []*T
 	err := p.do(ctx, func(b *backendSession, _ *frontCall) error {
 		cursor := ""
