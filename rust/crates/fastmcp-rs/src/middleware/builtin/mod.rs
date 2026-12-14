@@ -20,6 +20,7 @@ mod error_handling;
 mod logging;
 #[cfg(feature = "rate-limit")]
 mod rate_limit;
+mod response_cache;
 mod response_limit;
 mod retry;
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub use self::{
     dereference::DereferenceRefsMiddleware,
     error_handling::{ErrorClass, ErrorHandlingMiddleware},
     logging::{LoggingMiddleware, StructuredLoggingMiddleware},
+    response_cache::{CacheMethod, CacheStatistics, ResponseCachingMiddleware},
     response_limit::ResponseLimitingMiddleware,
     retry::{RetryMiddleware, is_transient},
     timing::{DetailedTimingMiddleware, TimingMiddleware},
@@ -47,6 +49,7 @@ pub use self::{
     usage::{Usage, UsageMiddleware, UsageRecorder, UserId},
 };
 pub(crate) use self::{
+    response_cache::{prevent_caching, track_response},
     tool_injection::InjectedCall,
     tool_timeout::{timed_out_message, within},
 };

@@ -29,7 +29,7 @@ pub(crate) fn tracked<T>(ctx: &Context, call: impl Future<Output = T>) -> impl F
     let running = Arc::new(AtomicUsize::new(0));
     let attempts = ctx.get::<Attempts>().unwrap_or_else(|| {
         let attempts = Attempts::default();
-        ctx.insert(attempts.clone());
+        ctx.insert_internal(attempts.clone());
         attempts
     });
     // Nothing panics while the lock is held, so it is never poisoned.

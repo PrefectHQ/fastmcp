@@ -94,6 +94,7 @@ impl Context {
     /// # Errors
     /// Returns [`SessionError::SessionAuthError`] without authentication.
     pub fn user_session(&self) -> Result<UserSession, SessionError> {
+        self.prevent_caching();
         Ok(UserSession(Session {
             settings: self.server().read().sessions.clone(),
             owner: principal(self).ok_or(SessionError::SessionAuthError)?,
@@ -102,6 +103,7 @@ impl Context {
     }
 
     fn named_session(&self, id: SessionId) -> Session {
+        self.prevent_caching();
         Session {
             settings: self.server().read().sessions.clone(),
             owner: principal(self).unwrap_or_else(|| "anon".into()),
@@ -151,10 +153,12 @@ impl Session {
     /// The identifier of a named session, or `None` for a user session.
     #[must_use]
     pub fn id(&self) -> Option<&SessionId> {
+        crate::middleware::prevent_caching();
         self.id.as_ref()
     }
 
     pub(super) fn key(&self) -> String {
+        crate::middleware::prevent_caching();
         format!(
             "session:{}:{}",
             self.owner,

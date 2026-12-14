@@ -99,7 +99,13 @@ pub(crate) fn run_with_span<O: Hooked>(
         request_span: request_span.map(RequestTrace::downgrade),
         operation: PhantomData,
     };
-    rest.run(operation.into_params(), ctx)
+    let track = rest.stack.list.last().is_some_and(|entry| entry.cache);
+    let chain = rest.run(operation.into_params(), ctx.clone());
+    if track {
+        super::builtin::track_response(ctx, chain).boxed()
+    } else {
+        chain
+    }
 }
 
 /// The rest of the chain from one middleware on.

@@ -543,6 +543,10 @@ on every server whose errors should stay private. For Python's usage metric, pas
 
 ## Built-in middleware
 
+Register `ResponseCachingMiddleware` last. Use `included_tools` to cache
+only repeatable tool calls and `partition` for request inputs such as tenant
+headers. Set `ttl(CacheMethod::CallTool, Duration::ZERO)` to skip all calls.
+
 The ports of Python's `fastmcp.server.middleware` are in
 `fastmcp::middleware`: `LoggingMiddleware`, `StructuredLoggingMiddleware`,
 `TimingMiddleware`, `DetailedTimingMiddleware`, `ErrorHandlingMiddleware`,

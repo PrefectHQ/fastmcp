@@ -81,6 +81,7 @@ impl Context {
     }
 
     async fn change_rules(&self, change: Option<Rule>) -> Result<(), SessionError> {
+        self.prevent_caching();
         let key = self.rules_key().ok_or(SessionError::NoCaller)?;
         let server = self.server();
         let sessions = server.read().sessions.clone();

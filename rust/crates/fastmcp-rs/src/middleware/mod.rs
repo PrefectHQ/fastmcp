@@ -39,12 +39,13 @@ use std::{fmt, sync::Arc};
 use futures::{FutureExt, future::BoxFuture};
 
 pub use self::builtin::{
-    Access, DereferenceRefsMiddleware, DetailedTimingMiddleware, ErrorClass,
-    ErrorHandlingMiddleware, InjectedTool, LoggingMiddleware, ResponseLimitingMiddleware,
-    RetryMiddleware, StructuredLoggingMiddleware, TimingMiddleware, ToolInjectionMiddleware,
-    ToolTimeoutMiddleware, Usage, UsageMiddleware, UsageRecorder, UserId, is_transient,
+    Access, CacheMethod, CacheStatistics, DereferenceRefsMiddleware, DetailedTimingMiddleware,
+    ErrorClass, ErrorHandlingMiddleware, InjectedTool, LoggingMiddleware,
+    ResponseCachingMiddleware, ResponseLimitingMiddleware, RetryMiddleware,
+    StructuredLoggingMiddleware, TimingMiddleware, ToolInjectionMiddleware, ToolTimeoutMiddleware,
+    Usage, UsageMiddleware, UsageRecorder, UserId, is_transient,
 };
-pub(crate) use self::builtin::{InjectedCall, timed_out_message, within};
+pub(crate) use self::builtin::{InjectedCall, prevent_caching, timed_out_message, within};
 #[cfg(feature = "rate-limit")]
 pub use self::builtin::{RateLimitingMiddleware, SlidingWindowRateLimitingMiddleware};
 pub(crate) use self::chain::{Hooked, run, run_with_span};
@@ -381,6 +382,8 @@ pub(crate) struct Entry {
     /// The middleware when it is a [`ToolInjectionMiddleware`], which an
     /// `AuthMiddleware` asks for the tool a call reaches.
     injector: Option<Arc<ToolInjectionMiddleware>>,
+    /// Track request-dependent work from the outermost layer for a response cache.
+    cache: bool,
 }
 
 /// A server's middleware, the first registered first.  It is cheap to
@@ -478,6 +481,7 @@ impl FastMCP {
         let entry = Entry {
             name,
             auth: any.clone().downcast().ok(),
+            cache: any.is::<ResponseCachingMiddleware>(),
             injector: any.downcast().ok(),
             middleware,
         };

@@ -23,6 +23,11 @@ pub use sink::ContextSink;
 pub use snapshot::RequestSnapshot;
 pub use transport::TransportKind;
 
+/// Inherited by nested calls, even when the application supplied values
+/// on a detached context before any middleware ran.
+#[derive(Clone, Copy)]
+pub(crate) struct InsertedData;
+
 use std::{
     borrow::Cow,
     fmt::Write,
@@ -69,6 +74,9 @@ pub struct Context {
     /// Mounts and retries keep the flag. A handler's own calls start fresh.
     pub(crate) task_leg: bool,
     pub(crate) task_version: Option<TaskVersion>,
+    /// The same child can serve several parents and direct clients. Their
+    /// response caches must stay separate even without version filters.
+    pub(crate) mounted: bool,
     pub(crate) version_mount: Option<Arc<crate::versions::Mount>>,
     /// Cancelled when a time limit ends the call this context runs.  It is
     /// not part of `inner` because each attempt of a call, such as one a
@@ -238,6 +246,7 @@ impl Context {
             mounted_as: None,
             task_leg: false,
             task_version: None,
+            mounted: false,
             version_mount: None,
             inner: Arc::new(Inner {
                 source,
@@ -309,6 +318,7 @@ impl Context {
             depth,
         };
         let mut call = Self::build(inner.source.clone(), parts, request);
+        call.mounted = self.mounted;
         call.expired = self.expired.child_token();
         call
     }
@@ -349,6 +359,7 @@ impl Context {
             depth: inner.depth,
         };
         let mut ctx = Self::build(inner.source.clone(), parts, request);
+        ctx.mounted = true;
         ctx.expired = self.expired.child_token();
         ctx.mounted_as = Some(
             self.mounted_as
@@ -426,6 +437,13 @@ impl Context {
     /// context can read it with [`Context::get`].  A second value of the
     /// same type replaces the first.
     pub fn insert<T: Send + Sync + 'static>(&self, value: T) {
+        self.insert_internal(InsertedData);
+        self.prevent_caching();
+        self.insert_internal(value);
+    }
+
+    /// Framework bookkeeping does not supply request data to handlers.
+    pub(crate) fn insert_internal<T: Send + Sync + 'static>(&self, value: T) {
         self.inner.values.insert(value);
     }
 

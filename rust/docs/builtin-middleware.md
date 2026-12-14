@@ -16,6 +16,7 @@ Rust spellings.
 | `RateLimitingMiddleware`, `SlidingWindowRateLimitingMiddleware` | Refuse requests over a limit. They need the `rate-limit` feature. |
 | `ErrorHandlingMiddleware` | Log and count errors and turn them into JSON-RPC errors. |
 | `RetryMiddleware` | Run a request again after a timeout or a dropped connection. |
+| `ResponseCachingMiddleware` | Replay repeatable responses for the same caller until expiry or a change. |
 | `ResponseLimitingMiddleware` | Cut a tool result that is too large. |
 | `ToolTimeoutMiddleware`, and `Tool::timeout` | End a tool call that runs too long. |
 | `ToolInjectionMiddleware` | List and answer tools that no component provides. |
@@ -244,6 +245,61 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+## Cache responses
+
+Register `ResponseCachingMiddleware` last. It can replay tool calls, resource
+reads, rendered prompts, and the tool, resource and prompt lists. Lists
+expire after five minutes and other results after an hour. Pagination runs
+after the cache, so a single entry covers the whole list.
+
+A hit skips the handler. Cache only repeatable operations and use
+`included_tools` to name the tools you want to cache. By default every
+tool is eligible. `excluded_tools` always wins. Set a method's TTL to
+`Duration::ZERO` to turn it off.
+
+```rust
+use fastmcp::{FastMCP, client::Client, middleware::{CacheMethod, ResponseCachingMiddleware}};
+use std::time::Duration;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cache = ResponseCachingMiddleware::new()
+        .included_tools(["forecast"])
+        .ttl(CacheMethod::ReadResource, Duration::from_secs(30));
+    let server = FastMCP::new("weather").middleware(cache.clone());
+    let client = Client::connect(&server).await?;
+    client.list_tools().await?;
+    client.list_tools().await?;
+    assert_eq!(cache.statistics(CacheMethod::ListTools).hits, 1);
+    client.close().await?;
+    Ok(())
+}
+```
+
+The key hashes the server instance, change counters, method, transport,
+verified token and claims, request parameters and metadata, including the
+component version. Progress tokens vary per request and are ignored.
+Anonymous callers on the same transport can share entries. Use `partition`
+to include any other input the handler reads, such as a tenant header.
+Use `live` to mark resources that must always be read. By default it
+matches `skill://` URIs.
+
+Registry changes, list notifications and resource updates invalidate entries
+on this server. The cache bypasses mounted requests and servers with skills, providers,
+transforms, extensions, injected tools or middleware following the cache.
+Active caller visibility rules bypass it too. Responses that depend on an
+authorization check, session access or nested call are never stored. Any
+request with data added by `Context::insert` on this context or its parent
+bypasses the cache, even if the data was added before dispatch.
+Failures, requests for input, continuations and task handles stay out.
+
+The default store is in memory. Use `store` to supply another trusted
+[store](storage.md). Treat stored responses as sensitive. The default
+`max_item_size` is 1 MiB of JSON per response. At `max_entries` (10,000
+by default), the oldest write is evicted first. A cache read failure
+runs the handler, and a write failure leaves its answer intact. Call
+`statistics` for each method's hits, misses and successful writes.
 
 ## Limits on a tool call
 

@@ -52,7 +52,7 @@ impl RequestTrace {
         request_attributes(&span, ctx);
         let hooks = ctx.server().read().telemetry.clone();
         let trace = Self(Arc::new(Trace { span, hooks }));
-        ctx.insert(Arc::downgrade(&trace.0));
+        ctx.insert_internal(Arc::downgrade(&trace.0));
         for hook in trace.0.hooks.iter() {
             if catch_unwind(AssertUnwindSafe(|| hook.request_span(&trace.0.span, ctx))).is_err() {
                 let error = panicked();
