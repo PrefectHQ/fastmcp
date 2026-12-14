@@ -101,15 +101,14 @@ impl Webhooks {
             .header(SUBSCRIPTION_ID_HEADER, subscription_id)
             .body(body)
             .send()
-            .await
-            .map_err(|error| failed(&error))?;
+            .await?;
         let status = response.status();
         if !status.is_success() {
             return Err(rejected(status));
         }
         let mut answer = Vec::new();
         while answer.len() < MAX_ANSWER {
-            let Some(chunk) = response.chunk().await.map_err(|error| failed(&error))? else {
+            let Some(chunk) = response.chunk().await? else {
                 break;
             };
             answer.extend_from_slice(&chunk);
@@ -177,18 +176,20 @@ fn rejected(status: StatusCode) -> Failure {
 /// rustls reports as invalid data, or any other failure to reach the
 /// receiver.  The client has no timeout of its own: [`Webhooks::post`]
 /// bounds the whole attempt.
-fn failed(error: &reqwest::Error) -> Failure {
-    let mut source: Option<&(dyn StdError + 'static)> = error.source();
-    while let Some(cause) = source {
-        if tls_cause(cause) {
-            return Failure {
-                category: "tls_error",
-                retry: true,
-            };
+impl From<reqwest::Error> for Failure {
+    fn from(error: reqwest::Error) -> Self {
+        let mut source: Option<&(dyn StdError + 'static)> = error.source();
+        while let Some(cause) = source {
+            if tls_cause(cause) {
+                return Self {
+                    category: "tls_error",
+                    retry: true,
+                };
+            }
+            source = cause.source();
         }
-        source = cause.source();
+        REFUSED
     }
-    REFUSED
 }
 
 fn tls_cause(cause: &(dyn StdError + 'static)) -> bool {

@@ -144,6 +144,20 @@ pub(super) struct Progress {
 }
 
 impl Progress {
+    /// Replaying an earlier event of the same batch must leave the failing
+    /// event's error and retry window intact.
+    pub(super) fn delivered(&mut self, identity: &str, now: SystemTime) {
+        self.last_delivery_at = Some(now);
+        if self
+            .failing
+            .as_deref()
+            .is_none_or(|failing| failing == identity)
+        {
+            self.last_error = None;
+            self.clear_failure();
+        }
+    }
+
     pub(super) fn clear_failure(&mut self) {
         self.failing = None;
         self.failed_since = None;

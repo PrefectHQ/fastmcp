@@ -5,6 +5,16 @@ use rstest::rstest;
 use super::Webhooks;
 
 #[rstest]
+#[case::object(serde_json::json!({"cursor": "position", "lastError": null}), serde_json::json!({"cursor": "position"}))]
+#[case::array(serde_json::json!([null, "position"]), serde_json::json!([null, "position"]))]
+fn only_object_members_with_null_values_are_omitted(
+    #[case] input: serde_json::Value,
+    #[case] expected: serde_json::Value,
+) {
+    assert_eq!(super::without_nulls(input), expected);
+}
+
+#[rstest]
 #[case::short(Some(0), 30)]
 #[case::ordinary(Some(90_000), 90)]
 #[case::long(Some(u64::MAX), 120)]

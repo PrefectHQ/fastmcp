@@ -275,21 +275,8 @@ impl EventsExtension {
         F: Fn(&Context, T, &A) -> Result<Option<T>, BoxError> + Send + Sync + 'static,
     {
         let name = name.into();
-        let invalid = |reason: String| Error::InvalidEvent {
-            name: name.clone(),
-            reason,
-        };
         let schema = schema_for::<A>();
-        if !is_object(&schema) {
-            return Err(invalid(
-                "the arguments must have an object schema".to_owned(),
-            ));
-        }
-        if let Some(problem) = crate::wire::annotation_problem(&schema) {
-            return Err(invalid(format!(
-                "an x-mcp-header annotation is invalid: {problem}"
-            )));
-        }
+        check_arguments(&name, &schema)?;
         let known = known_properties(&schema);
         let arguments: Arguments = Arc::new(move |raw: &JsonObject| {
             // Python refuses an argument its hook has no parameter for, and
@@ -322,16 +309,7 @@ impl EventsExtension {
         input: Option<(JsonObject, Arguments, Filter)>,
     ) -> Result<EventType<T>, Error> {
         let payload = schema_for::<T>();
-        let invalid = |reason: &str| Error::InvalidEvent {
-            name: name.clone(),
-            reason: reason.to_owned(),
-        };
-        if name.is_empty() {
-            return Err(invalid("the name is empty"));
-        }
-        if !is_object(&payload) {
-            return Err(invalid("the payload must have an object schema"));
-        }
+        check_payload(&name, &payload)?;
         let mut types = lock(&self.shared.types);
         if types.contains_key(&name) {
             return Err(Error::DuplicateEvent(name));
@@ -497,6 +475,38 @@ fn schema_for<T: JsonSchema>() -> JsonObject {
     object.remove("$schema");
     object.remove("title");
     object
+}
+
+fn check_arguments(name: &str, schema: &JsonObject) -> Result<(), Error> {
+    let invalid = |reason: String| Error::InvalidEvent {
+        name: name.to_owned(),
+        reason,
+    };
+    if !is_object(schema) {
+        return Err(invalid(
+            "the arguments must have an object schema".to_owned(),
+        ));
+    }
+    if let Some(problem) = crate::wire::annotation_problem(schema) {
+        return Err(invalid(format!(
+            "an x-mcp-header annotation is invalid: {problem}"
+        )));
+    }
+    Ok(())
+}
+
+fn check_payload(name: &str, schema: &JsonObject) -> Result<(), Error> {
+    let invalid = |reason: &str| Error::InvalidEvent {
+        name: name.to_owned(),
+        reason: reason.to_owned(),
+    };
+    if name.is_empty() {
+        return Err(invalid("the name is empty"));
+    }
+    if !is_object(schema) {
+        return Err(invalid("the payload must have an object schema"));
+    }
+    Ok(())
 }
 
 /// The argument names a schema allows, or `None` when it allows any, as a

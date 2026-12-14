@@ -403,17 +403,7 @@ impl Webhooks {
             .await
         {
             Ok(_) => {
-                progress.last_delivery_at = Some(self.now());
-                // An earlier event of a batch resent ahead of the failing
-                // one leaves that one's error and retry window as they are.
-                if progress
-                    .failing
-                    .as_deref()
-                    .is_none_or(|failing| failing == identity)
-                {
-                    progress.last_error = None;
-                    progress.clear_failure();
-                }
+                progress.delivered(identity, self.now());
                 false
             }
             Err(failure) => self.failed(progress, identity, failure),

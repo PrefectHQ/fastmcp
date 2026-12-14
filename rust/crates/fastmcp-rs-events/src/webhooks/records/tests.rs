@@ -134,6 +134,33 @@ async fn progress_with_an_invalid_retry_timestamp_is_refused() {
 }
 
 #[tokio::test]
+async fn a_subscription_with_an_invalid_deadline_is_refused() {
+    let webhooks = Webhooks::new();
+    let invalid = serde_json::json!({
+        "id": "sub", "principal": "alice", "identity": {}, "url": "https://example.org",
+        "name": "commit", "arguments": {}, "secret": "secret", "refresh_before": "tomorrow"
+    });
+    webhooks
+        .put("sub-sub", &invalid, std::time::Duration::from_secs(60))
+        .await
+        .unwrap();
+    let error = webhooks.load_subscription("sub").await.unwrap_err();
+    assert!(error.to_string().contains("not an RFC 3339 time"));
+}
+
+#[tokio::test]
+async fn refreshing_reports_each_gap_once() {
+    let webhooks = Webhooks::new();
+    let progress = super::Progress {
+        truncated: true,
+        ..super::Progress::default()
+    };
+    webhooks.save_progress("sub", &progress).await.unwrap();
+    assert!(webhooks.keep_progress("sub").await.unwrap());
+    assert!(!webhooks.keep_progress("sub").await.unwrap());
+}
+
+#[tokio::test]
 async fn a_refresh_cannot_recreate_progress_removed_by_an_unsubscribe() {
     let webhooks = Webhooks::new();
     assert!(!webhooks.keep_progress("sub").await.unwrap());

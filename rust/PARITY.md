@@ -40,14 +40,14 @@ for what landed.
 | 18 | Context surface | landed 5adaa7b | Request context, in-process calls, redaction |
 | 19 | Manifest | landed 191a305 | `Server::manifest` (inspect JSON) |
 | 20a | `OAuthProxy`, `OidcProxyBuilder` | landed a09198a | Token swap, refresh, revocation |
-| 20b | Consent and `Store::put_if_absent` | implemented in #19 | Consent page, identity assertion (SEP-990), atomic create-only store op |
+| 20b | Consent and `Store::put_if_absent` | landed 0b083b3 | Consent page, identity assertion (SEP-990), atomic create-only store op |
 | 21 | Transforms | in progress, branch `transforms` | `add_transform`, tool transforms, search, as-tools |
 | 22 | Visibility and versioning | not started | enable/disable, versions |
 | 23 | Proxy | not started | `create_proxy`, feature `proxy` |
 | 24 | Background tasks on docket-rs | in progress, branch `tasks` | `fastmcp-rs-tasks` |
 | 25 | Sessions | not started | `UserSession`, per-user visibility |
 | 26 | Named auth providers | not started (wave 4b) | `fastmcp-rs-auth-providers` |
-| 27 | Events extension | implemented | `fastmcp-rs-events`, Redis log, signed webhooks |
+| 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
 | 28 | Response caching middleware | not started | On the store |
 | 29 | OpenAPI | not started | `fastmcp-rs-openapi` |
 
@@ -63,8 +63,6 @@ progress.
 | --- | --- | --- |
 | `transforms` | 21 transforms | Does not compile (19 errors after the last edits).  Core lookup was tested before them. |
 | `tasks` | 24 tasks on docket-rs | The crate's tests pass; coverage, conformance fixtures and docs left.  Does not advertise `execution.taskSupport` yet: resolve before landing. |
-| `events-redis` | 27 Redis event log | Merged into `events`. |
-| `events-webhooks` | 27 webhook delivery | 111 of 114 tests pass; merge into `events`. |
 
 ## Remaining scope
 

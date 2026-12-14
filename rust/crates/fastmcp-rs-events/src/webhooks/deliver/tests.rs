@@ -58,6 +58,37 @@ fn a_failed_event_retries_only_within_the_window(#[case] age: u64, #[case] retry
 }
 
 #[test]
+fn replaying_an_earlier_event_preserves_the_later_events_retry_window() {
+    let mut progress = Progress {
+        failing: Some("second".into()),
+        failed_since: Some(UNIX_EPOCH),
+        attempts: 3,
+        last_error: Some("timeout".into()),
+        ..Progress::default()
+    };
+    let now = UNIX_EPOCH + Duration::from_secs(10);
+    progress.delivered("first", now);
+    assert_eq!(progress.last_delivery_at, Some(now));
+    assert_eq!(progress.failed_since, Some(UNIX_EPOCH));
+    assert_eq!(progress.last_error.as_deref(), Some("timeout"));
+    assert_eq!(progress.attempts, 3);
+}
+
+#[test]
+fn a_successful_retry_clears_its_error_and_deadline() {
+    let mut progress = Progress {
+        failing: Some("event".into()),
+        next_attempt_at: Some(UNIX_EPOCH),
+        last_error: Some("timeout".into()),
+        ..Progress::default()
+    };
+    progress.delivered("event", UNIX_EPOCH);
+    assert_eq!(progress.last_delivery_at, Some(UNIX_EPOCH));
+    assert!(progress.last_error.is_none());
+    assert!(progress.next_attempt_at.is_none());
+}
+
+#[test]
 fn a_permanent_rejection_clears_a_pending_retry() {
     let webhooks = Webhooks::new();
     let mut progress = Progress::default();

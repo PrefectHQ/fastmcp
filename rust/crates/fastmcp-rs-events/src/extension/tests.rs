@@ -116,14 +116,48 @@ fn an_invalid_header_annotation_is_refused() {
 #[test]
 fn a_taken_source_name_is_refused() {
     let events = EventsExtension::new();
-    events.source("s", |_: EventFeed| async { Ok(()) }).unwrap();
+    let source = |_: EventFeed| async { Ok(()) };
+    events.source("s", source).unwrap();
 
-    let again = events.source("s", |_: EventFeed| async { Ok(()) });
+    let again = events.source("s", source);
 
     assert_eq!(
         again.unwrap_err().to_string(),
         "a source named \"s\" is already registered"
     );
+}
+
+#[rstest]
+#[case::push(true, json!(["poll", "push", "webhook"]))]
+#[case::without_push(false, json!(["poll", "webhook"]))]
+fn a_filtered_event_lists_its_delivery_modes_and_metadata(
+    #[case] push: bool,
+    #[case] delivery: Value,
+) {
+    let events = EventsExtension::new();
+    let event = events
+        .filtered_event("p", keep::<Push>)
+        .unwrap()
+        .description("repo push")
+        .meta([("scope".into(), json!("repo"))].into_iter().collect());
+    let descriptor = events
+        .registration(event.name())
+        .unwrap()
+        .descriptor(push, true);
+    assert_eq!(descriptor["delivery"], delivery);
+    assert_eq!(descriptor["description"], "repo push");
+    assert_eq!(descriptor["_meta"]["scope"], "repo");
+    assert_eq!(descriptor["inputSchema"]["required"], json!(["repo"]));
+}
+
+#[tokio::test]
+async fn attaching_a_reader_prevents_emitting_into_the_log() {
+    let events = EventsExtension::new();
+    let typed = events.event::<Push>("p").unwrap();
+    typed
+        .reader(|_, _| async { Ok(crate::Batch::default()) })
+        .unwrap();
+    assert!(matches!(typed.emit(Push { n: 1 }).await, Err(Error::HasReader(name)) if name == "p"));
 }
 
 #[test]
@@ -228,13 +262,13 @@ async fn a_type_with_open_arguments_takes_any_name() {
 #[tokio::test]
 async fn a_payload_that_does_not_serialize_is_not_emitted() {
     let events = EventsExtension::new();
-    let typed = events.event::<Unserializable>("u").unwrap();
+    let typed = events.event::<Odd>("u").unwrap();
 
     let emitted = typed
-        .emit(Unserializable {
+        .emit(Odd::Broken(Unserializable {
             by_pair: BTreeMap::new(),
             broken: (),
-        })
+        }))
         .await;
 
     assert!(matches!(emitted, Err(Error::Payload { .. })), "{emitted:?}");
@@ -408,9 +442,14 @@ fn the_extension_is_cheap_to_share() {
     assert!(Arc::ptr_eq(events.shared(), events.clone().shared()));
 }
 
-/// A payload whose schema says object but that serializes to a number.
-#[derive(Clone, Serialize, Deserialize)]
-struct Odd(u32);
+/// A payload whose runtime values can violate its declared object schema.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Odd {
+    Object(Push),
+    Number(u32),
+    Broken(Unserializable),
+}
 
 impl JsonSchema for Odd {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -425,11 +464,16 @@ impl JsonSchema for Odd {
 #[tokio::test]
 async fn a_payload_that_is_not_an_object_is_refused_on_emit_and_read() {
     let events = EventsExtension::new();
-    let emitted = events.event::<Odd>("emitted").unwrap().emit(Odd(1)).await;
+    let typed = events.event::<Odd>("emitted").unwrap();
+    let emitted = typed.emit(Odd::Number(1)).await;
+    typed.emit(Odd::Object(Push { n: 2 })).await.unwrap();
     let read = events.event::<Odd>("read").unwrap();
     read.reader(|_, _| async {
         Ok(crate::Batch {
-            events: vec![crate::Event::new(Odd(2))],
+            events: vec![
+                crate::Event::new(Odd::Object(Push { n: 1 })),
+                crate::Event::new(Odd::Number(2)),
+            ],
             ..crate::Batch::default()
         })
     })
