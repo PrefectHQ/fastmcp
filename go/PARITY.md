@@ -169,8 +169,6 @@ Wire parity:
   header check in `visibility_headers.go` screens disabled tools and
   recognises only a top-level `*AuthMiddleware`. When middleware renames
   a tool, the check uses the client's original arguments.
-- Disabled resource templates lack the mounted fallback that tools, prompts
-  and fixed resources have in `visibility_twins.go`.
 - A stdio server waits up to `ShutdownTimeout` for open subscriptions after
   stdin EOF. Both stdio and HTTP cancel handlers at the timeout but wait
   for them to return, so a handler that ignores cancellation can block

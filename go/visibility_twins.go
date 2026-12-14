@@ -19,9 +19,9 @@ import (
 // find, given the provider and its index, finds a component with the key
 // of disabled in, and that component, when it is not disabled for the
 // request in ctx.
-func shownTwin[T any](ctx context.Context, s *Server, disabled componentView, find func(int, Provider) (T, bool)) (Provider, T, bool) {
+func shownTwin[T any](ctx context.Context, s *Server, providers []Provider, disabled componentView, find func(int, Provider) (T, bool)) (Provider, T, bool) {
 	var zero T
-	for i, p := range s.currentProviders() {
+	for i, p := range providers {
 		if len(servedServers(p)) == 0 {
 			continue
 		}
@@ -69,7 +69,7 @@ func (s *Server) screenTool(ctx context.Context, session *mcp.ServerSession, ext
 	if !disabledItem(ctx, s, reached) {
 		return nil, nil, false
 	}
-	twin, twinTool, found := shownTwin(ctx, s, viewOf(reached), func(i int, p Provider) (*mcp.Tool, bool) {
+	twin, twinTool, found := shownTwin(ctx, s, s.currentProviders(), viewOf(reached), func(i int, p Provider) (*mcp.Tool, bool) {
 		return s.providerTool(ctx, i, p, name)
 	})
 	return twin, twinTool, !found
@@ -96,7 +96,7 @@ func (s *Server) reachedPrompt(ctx context.Context, session *mcp.ServerSession, 
 // getTwin gets the twin of the disabled prompt that req reaches, and
 // reports whether there was one.
 func (s *Server) getTwin(ctx context.Context, req *mcp.GetPromptRequest, disabled *mcp.Prompt) (mcp.Result, bool, error) {
-	p, _, found := shownTwin(ctx, s, viewOf(disabled), func(_ int, p Provider) (*mcp.Prompt, bool) {
+	p, _, found := shownTwin(ctx, s, s.currentProviders(), viewOf(disabled), func(_ int, p Provider) (*mcp.Prompt, bool) {
 		prompts, _ := p.ListPrompts(ctx)
 		return first(prompts, func(p *mcp.Prompt) bool { return p != nil && p.Name == req.Params.Name })
 	})
@@ -107,18 +107,50 @@ func (s *Server) getTwin(ctx context.Context, req *mcp.GetPromptRequest, disable
 	return res, true, err
 }
 
-// readTwin reads the twin of disabled, the fixed resource that req
-// reaches, and reports whether there was one.
-func (s *Server) readTwin(ctx context.Context, req *mcp.ReadResourceRequest, disabled *mcp.Resource) (mcp.Result, bool, error) {
-	p, _, found := shownTwin(ctx, s, viewOf(disabled), func(_ int, p Provider) (*mcp.Resource, bool) {
-		return fixedResource(ctx, p, req.Params.URI)
+// A mounted list normally shows the newest visible version. During a read
+// its templates must instead match the same version spec the mount receives.
+type templateReadVersion struct{}
+
+func templateReadContext(ctx context.Context, req *mcp.ReadResourceRequest) context.Context {
+	if spec, requested := requestedVersion(req.Params.Meta); requested {
+		return context.WithValue(ctx, templateReadVersion{}, spec)
+	}
+	return ctx
+}
+
+// twinReader finds a mounted replacement without reading the resource.
+// A mount can list templates in a different order than it matches them.
+// Avoid guessing which handler it will run when two templates match.
+func (s *Server) twinReader(ctx context.Context, uri string, disabled componentView, providers []Provider) Provider {
+	if disabled.kind == "" {
+		return nil
+	}
+	p, _, _ := shownTwin(ctx, s, providers, disabled, func(_ int, p Provider) (any, bool) {
+		if r, found := fixedResource(ctx, p, uri); found {
+			return r, true
+		}
+		templates, _ := p.ListResourceTemplates(ctx)
+		var match *mcp.ResourceTemplate
+		for _, t := range templates {
+			if t != nil && templateMatches(t.URITemplate, uri) {
+				if match != nil {
+					return nil, false
+				}
+				match = t
+			}
+		}
+		return match, match != nil
 	})
-	if !found {
+	return p
+}
+
+// readTwin delegates to the mount's own routing, including its checks.
+func (s *Server) readTwin(ctx context.Context, req *mcp.ReadResourceRequest, disabled componentView) (*mcp.ReadResourceResult, bool, error) {
+	p := s.twinReader(templateReadContext(ctx, req), req.Params.URI, disabled, s.currentProviders())
+	if p == nil {
 		return nil, false, nil
 	}
-	provided, _, err := p.ReadResource(ctx, req)
-	res, err := s.completeRead(provided, err, req.Params.URI, "")
-	return res, true, err
+	return p.ReadResource(ctx, req)
 }
 
 // fixedResource returns the fixed resource p lists at uri.
