@@ -75,7 +75,10 @@ logger name. `ReadResource(ctx, uri)`, `GetPrompt(ctx, name, args)`, and
 call the server's own components through its middleware chain, as a client
 would; an unknown name wraps `fastmcp.ErrNotFound`. Outside a request the
 readers return zero values, and the calls return `fastmcp.ErrNoRequest`.
-Printing a `RequestSnapshot` or `VerifiedToken` redacts credentials.
+Printing a `RequestSnapshot` or `VerifiedToken` redacts credentials, including
+nested token claims and headers such as `X-Functions-Key`, `DPoP`, and
+`Ocp-Apim-Subscription-Key`. Header matching treats `_` as `-`. Protect stored
+JSON snapshots because they retain the original credentials.
 
 ## Errors
 

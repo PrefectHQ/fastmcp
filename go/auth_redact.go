@@ -1,6 +1,7 @@
 package fastmcp
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,16 +20,62 @@ var secretClaims = []string{"token", "access_token", "refresh_token", "id_token"
 func (t VerifiedToken) withoutToken() tokenFields {
 	out := tokenFields(t)
 	out.Token = redacted
-	// A verifier may keep the bearer token among the claims, as the debug
-	// verifier does.
-	out.Claims = make(map[string]any, len(t.Claims))
-	for key, value := range t.Claims {
-		if text, ok := value.(string); (ok && t.Token != "" && strings.Contains(text, t.Token)) || slices.Contains(secretClaims, key) {
-			value = redacted
-		}
-		out.Claims[key] = value
-	}
+	r := claimRedactor{token: t.Token, remaining: 1024}
+	out.Claims, _ = r.value(t.Claims).(map[string]any)
 	return out
+}
+
+// A custom verifier can supply cyclic or shared containers. Limit the
+// total number of entries copied for logging, even across repeated visits.
+type claimRedactor struct {
+	token     string
+	remaining int
+}
+
+func (r *claimRedactor) containsToken(text string) bool {
+	return r.token != "" && strings.Contains(text, r.token)
+}
+
+func (r *claimRedactor) value(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		if len(v) > r.remaining {
+			return redacted
+		}
+		r.remaining -= len(v)
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			if r.containsToken(key) {
+				continue
+			}
+			if slices.Contains(secretClaims, key) {
+				out[key] = redacted
+			} else {
+				out[key] = r.value(item)
+			}
+		}
+		return out
+	case []any:
+		if len(v) > r.remaining {
+			return redacted
+		}
+		r.remaining -= len(v)
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = r.value(item)
+		}
+		return out
+	case nil, bool, float64, json.Number, string:
+		// Reloading a JSON snapshot can turn a json.Number into a float64.
+		// Check the text fmt will print for either representation.
+		if r.containsToken(fmt.Sprint(v)) {
+			return redacted
+		}
+		return v
+	default:
+		// Only JSON-decoded types have a known representation.
+		return redacted
+	}
 }
 
 // String returns the token's details as text, with the bearer token itself

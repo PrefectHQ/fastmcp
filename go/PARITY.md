@@ -120,6 +120,12 @@ Chris decided (D-numbers are from the decisions record):
 - Stdio shutdown cancels in-flight handlers after `ShutdownTimeout` (30 s) from
   stdin's end, so `echo req | server` still replies; Python cancels at once.
 
+## Credential redaction
+
+Printed snapshots match Rust's credential header names and treat `_` as
+`-`. Token formatting redacts nested credentials and limits claim traversal
+to 1,024 entries to bound work for cyclic data from custom verifiers.
+
 ## Result wrapping
 
 Non-object data returns use Python FastMCP 4.2.8's `{"result": ...}`
@@ -159,9 +165,7 @@ Wire parity:
   to error.  Client: timeout spanning local handler time across input rounds,
   URL-mode elicitation declaration, roots `file://` validation, a list-changed
   stream ending silently, the bearer token re-sent on a cross-origin redirect.
-- Go redaction lacks the subscription-key, functions-key and `dpop` names and
-  does not treat `_` as `-` (`x-api_key` leaks); nested in-process calls share
-  the caller's value map.
+- Nested in-process calls share the caller's value map.
 - Tools added through `Server.MCP()` keep go-sdk header bindings; a narrowed
   screen covers disabled ones; the header-check screen recognises only a
   top-level `*AuthMiddleware` and, if middleware renames a tool, uses the

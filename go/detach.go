@@ -19,14 +19,14 @@ import (
 // can be stored until the task runs.
 //
 // Header and AccessToken hold credentials, so store a snapshot as
-// carefully as the request's own credentials. Every way of printing a
-// snapshot, including the fmt verbs, [RequestSnapshot.String], and a
-// [log/slog] attribute, leaves the credentials out: the credential
-// headers, and any header whose name has "token", "secret", "api-key",
-// "password", "session", or "auth" in it, and the bearer token. Only JSON
-// encoding keeps them, because storing the snapshot needs them. fmt cannot
-// redact a snapshot held in an unexported field of your own struct, so
-// keep one in an exported field or print its String.
+// carefully as the request's own credentials. The fmt verbs,
+// [RequestSnapshot.String], and [log/slog] redact the bearer token and
+// credential header values. Header matching ignores case and treats "_"
+// as "-". It covers names containing "api-key", "apikey", "subscription-key",
+// "functions-key", "dpop", "token", "secret", "password", "session", "auth",
+// "cookie", or "credential". JSON encoding keeps credentials for storage.
+// fmt cannot redact a snapshot held in an unexported field of your own
+// struct, so keep one in an exported field or print its String.
 type RequestSnapshot struct {
 	ID                 string                  `json:"id,omitempty"`
 	Method             string                  `json:"method,omitempty"`

@@ -22,13 +22,16 @@ func isCredentialHeader(name string) bool {
 	if slices.Contains(credentialHeaders, canonical) {
 		return true
 	}
-	lower := strings.ToLower(canonical)
+	lower := strings.ReplaceAll(strings.ToLower(canonical), "_", "-")
 	return slices.ContainsFunc(credentialWords, func(word string) bool { return strings.Contains(lower, word) })
 }
 
 // credentialWords are the parts of a header name that mark its value as a
 // credential.
-var credentialWords = []string{"api-key", "apikey", "token", "secret", "password", "session", "auth", "cookie", "credential"}
+var credentialWords = []string{
+	"api-key", "apikey", "subscription-key", "functions-key", "dpop",
+	"token", "secret", "password", "session", "auth", "cookie", "credential",
+}
 
 // snapshotFields has the fields of a RequestSnapshot and none of its
 // methods, so that formatting one does not call Format again.
