@@ -3,7 +3,7 @@ use std::{fs, path::Path};
 use tempfile::TempDir;
 
 use super::{DUPLICATE, INVALID, NESTED, UNREADABLE, scan};
-use crate::skills::fixtures::{capture_logs, write_skill};
+use crate::{server::logs::Logs, skills::fixtures::write_skill};
 
 fn paths(root: &Path) -> Vec<String> {
     scan(&[root.to_owned()]).skills.into_keys().collect()
@@ -31,7 +31,7 @@ fn hidden_folders_and_plain_files_are_skipped() {
 
 #[test]
 fn a_root_that_does_not_exist_holds_no_skills() {
-    let (logs, _guard) = capture_logs();
+    let (logs, _guard) = Logs::capture();
     let root = TempDir::new().unwrap();
 
     let found = paths(&root.path().join("missing"));
@@ -41,7 +41,7 @@ fn a_root_that_does_not_exist_holds_no_skills() {
 
 #[test]
 fn a_root_that_is_a_file_holds_no_skills_and_is_logged() {
-    let (logs, _guard) = capture_logs();
+    let (logs, _guard) = Logs::capture();
     let root = TempDir::new().unwrap();
     let file = root.path().join("file");
     fs::write(&file, "x").unwrap();
@@ -56,7 +56,7 @@ fn a_root_that_is_a_file_holds_no_skills_and_is_logged() {
 
 #[test]
 fn the_first_root_wins_a_path() {
-    let (logs, _guard) = capture_logs();
+    let (logs, _guard) = Logs::capture();
     let (first, second) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     write_skill(first.path(), "review", "review", &[("first.md", "1")]);
     write_skill(second.path(), "review", "review", &[("second.md", "2")]);
@@ -72,7 +72,7 @@ fn the_first_root_wins_a_path() {
 
 #[test]
 fn a_skill_nested_in_a_skill_of_another_root_is_skipped() {
-    let (logs, _guard) = capture_logs();
+    let (logs, _guard) = Logs::capture();
     let (first, second) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     write_skill(first.path(), "team/deploy", "deploy", &[]);
     write_skill(second.path(), "team", "team", &[]);
@@ -103,7 +103,7 @@ fn a_folder_that_is_not_a_valid_skill_is_reported_with_the_reason() {
 
 #[test]
 fn a_lenient_scan_logs_each_invalid_folder_and_keeps_the_rest() {
-    let (logs, _guard) = capture_logs();
+    let (logs, _guard) = Logs::capture();
     let root = TempDir::new().unwrap();
     write_skill(root.path(), "My_Notes", "my-notes", &[]);
     write_skill(root.path(), "review", "review", &[]);

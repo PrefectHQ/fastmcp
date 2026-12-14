@@ -2,18 +2,7 @@
 
 use std::{fs, path::Path};
 
-use crate::{FastMCP, client::Client, server::logs::Logs};
-
-/// Records the events on this thread, like `Logs::capture`, after
-/// installing a process-wide subscriber once.  With only a thread's own
-/// subscriber registered, tracing decides a callsite's interest on whichever
-/// thread reaches the callsite first, and a test thread that has no
-/// subscriber can leave the callsite disabled for the one that has.
-pub(super) fn capture_logs() -> (Logs, tracing::subscriber::DefaultGuard) {
-    static GLOBAL: std::sync::Once = std::sync::Once::new();
-    GLOBAL.call_once(|| drop(tracing::subscriber::set_global_default(Logs::default())));
-    Logs::capture()
-}
+use crate::{FastMCP, client::Client};
 
 /// Writes the folder `root/<dir>` with a `SKILL.md` for the skill `name`,
 /// and each of `files` beside it.
