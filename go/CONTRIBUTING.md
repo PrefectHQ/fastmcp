@@ -40,8 +40,13 @@ The `store/redis` tests need a Redis server. They use the one
 start a container with docker. Without either they skip, and `make cover`
 says it did not gate that module. In CI on Linux they never skip.
 
-CI also runs the tests on Linux, macOS, and Windows with both supported Go
-releases, and `make build-pinned`, which builds each nested module against
+CI runs the tests on Linux, macOS, and Windows with both supported Go
+releases. For lint, coverage, and Windows tests, CI runs the root module in
+one job and the nested modules in another. `make modules-check` compares
+`NESTED_MODULES` in `.github/workflows/ci.yml` with the Makefile and the
+modules on disk.
+
+CI also runs `make build-pinned`, which builds each nested module against
 the root version its `go.mod` requires instead of the root in the checkout.
 It skips a module that requires the root at the placeholder version
 `v0.0.0-00010101000000-000000000000`, which names no release, and says so.

@@ -2,8 +2,7 @@
 # except `conformance`, `interop`, and `build-pinned`, which need Node, uv,
 # or the network, so `make check` passing locally means the other CI jobs
 # pass too. The test matrix in .github/workflows/ci.yml runs `go test` with
-# TEST_FLAGS in a bash loop over MODULES directly, because the Windows
-# runners have no make.
+# TEST_FLAGS in a bash loop because the Windows runners have no make.
 
 SHELL := bash
 .SHELLFLAGS := -euo pipefail -c
@@ -12,10 +11,9 @@ SHELL := bash
 # The modules in this repository, as directories. `go ... ./...` never
 # crosses into a nested module, even with a go.work file, so every Go target
 # runs once in each of these directories and stops at the first that fails.
-# The test step in .github/workflows/ci.yml repeats this list, and
-# `make modules-check` fails when the two differ or when a go.mod outside
-# tools/ is missing from it. tools/ is a module too, but holds only tool
-# pins.
+# The NESTED_MODULES variable in .github/workflows/ci.yml repeats the
+# nested part of this list. `make modules-check` fails when they differ or
+# when a go.mod outside tools/ is missing. tools/ holds only tool pins.
 MODULES := . oauth otel openapi store/redis
 NESTED_MODULES := $(filter-out .,$(MODULES))
 
@@ -87,17 +85,17 @@ help: ## List the targets
 check: modules-check lint build test cover vuln tidy-check actionlint spell ## Run every check CI runs
 
 .PHONY: modules-check
-modules-check: ## Fail unless MODULES and the CI test loop list every module
+modules-check: ## Fail unless MODULES and CI list every module
 	@# A module missing from MODULES is skipped by every target, and the
 	@# root's ./... skips it too, so nothing would build or test it.
 	@found=$$(find . \( -path './.*' -o -path ./tools -o -name node_modules \) -prune -o -name go.mod -print \
 		| sed -E 's|^\./||; s|/?go\.mod$$||; s|^$$|.|' | sort | paste -sd' ' -); \
 	listed=$$(printf '%s\n' $(MODULES) | sort | paste -sd' ' -); \
-	ci=$$(sed -n -E 's/^ *for mod in (.*); do$$/\1/p' .github/workflows/ci.yml | tr ' ' '\n' | sort | paste -sd' ' -); \
+	ci=$$(sed -n -E 's/^  NESTED_MODULES: (.*)$$/. \1/p' .github/workflows/ci.yml | tr ' ' '\n' | sort | paste -sd' ' -); \
 	if [ "$$found" != "$$listed" ] || [ "$$ci" != "$$listed" ]; then \
 		echo "modules with a go.mod: $$found"; \
 		echo "MODULES in the Makefile: $$listed"; \
-		echo "modules in the ci.yml test loop: $$ci"; \
+		echo "modules in ci.yml: $$ci"; \
 		exit 1; \
 	fi
 
