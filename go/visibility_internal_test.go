@@ -27,7 +27,7 @@ func TestAnOwnComponentTheSDKNoLongerListsCountsAsDisabled(t *testing.T) {
 
 	fixedOff, routeOff := s.ownReadDisabled(t.Context(), "data://gone", true, routes)
 
-	if !fixedOff || !routeOff[0] {
+	if !fixedOff.disabled || !routeOff[0].disabled {
 		t.Fatalf("%v %v", fixedOff, routeOff)
 	}
 }
@@ -103,5 +103,25 @@ func TestCatalogListsPreserveTheToolOwner(t *testing.T) {
 	var path toolPath
 	if !follow(t.Context(), source, "read", &path) || path.provider != nil {
 		t.Fatal("the catalog wrapper hid a server-owned tool")
+	}
+}
+
+func TestCatalogsRecognizeMountedTemplateTwins(t *testing.T) {
+	t.Parallel()
+	parent := New("parent")
+	child := New("child")
+	serve := func(context.Context, struct {
+		ID string `json:"id"`
+	},
+	) (string, error) {
+		return "ok", nil
+	}
+	AddResourceTemplate(parent, "skill://{id}", serve, Tags("internal"))
+	AddResourceTemplate(child, "skill://{id}", serve)
+	parent.Mount(child)
+	parent.Disable(Match{Tags: []string{"internal"}})
+
+	if parent.readDisabled(t.Context(), "skill://example", parent.catalogProviders(t.Context())) {
+		t.Fatal("the catalog did not recognize the mounted template")
 	}
 }

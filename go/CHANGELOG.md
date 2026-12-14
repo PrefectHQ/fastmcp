@@ -21,6 +21,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- A mounted template with the same URI pattern and version can answer
+  reads and receive updates in place of a disabled template. Completion
+  uses the visible local version's function.
+
 - Disabling one alias of a transformed component leaves the other aliases
   available. Prompt and template aliases keep their argument completers.
 

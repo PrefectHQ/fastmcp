@@ -105,7 +105,7 @@ func AddResourceTemplate[Params, Out any](s *Server, uriTemplate string,
 		shown := *registered
 		shown.URITemplate = uriTemplate
 		matches := func(uri string) bool { _, ok := tmpl.match(uri); return ok }
-		if s.versioned.add("resource template", uriTemplate, &versionEntry{version: v, def: &shown, checks: cfg.auth, read: s.templateRead(route), matches: matches}) {
+		if s.versioned.add("resource template", uriTemplate, &versionEntry{version: v, def: &shown, checks: cfg.auth, read: s.templateRead(route), matches: matches, completers: cfg.completers}) {
 			s.addCompleters("resource template", uriTemplate, cfg.completers, tmpl.vars)
 			s.changed("resource template")
 		}

@@ -275,6 +275,18 @@ func (s *Server) candidates(ctx context.Context, req *CompletionRequest, registe
 	fn := s.completers[completerKey{kind, registered, req.Argument}]
 	handler := s.completion
 	s.mu.Unlock()
+	// A mount can supply the listed template while the local one is
+	// disabled. Its presence must not enable the local completer.
+	if kind == "resource template" {
+		if entries := s.versioned.versionsOf(kind, registered); len(entries) > 0 {
+			fn = nil
+			if entry, ok := s.versioned.choose(ctx, entries, VersionSpec{}, false); ok {
+				fn = entry.completers[req.Argument]
+			}
+		} else if fn != nil && s.filtersComponents(ctx) && !s.localTemplateVisible(ctx, registered) {
+			fn = nil
+		}
+	}
 	switch {
 	case fn != nil:
 		return protect(s.requestOf(ctx, req), func() (*Completion, error) {
@@ -285,6 +297,13 @@ func (s *Server) candidates(ctx context.Context, req *CompletionRequest, registe
 		return protect(s.requestOf(ctx, req), func() (*Completion, error) { return handler(ctx, req) })
 	}
 	return nil, nil
+}
+
+func (s *Server) localTemplateVisible(ctx context.Context, uri string) bool {
+	_, templates := s.sdkResources(ctx)
+	return slices.ContainsFunc(templates, func(t *mcp.ResourceTemplate) bool {
+		return t.URITemplate == uri && !s.disabled(ctx, t)
+	})
 }
 
 // requestOf returns a request for protect to log a panic in a completer

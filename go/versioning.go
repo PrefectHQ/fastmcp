@@ -140,7 +140,8 @@ type versionEntry struct {
 	read func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, bool, error)
 	// matches reports whether a template matches a URI; it is nil for
 	// other kinds.
-	matches func(uri string) bool
+	matches    func(uri string) bool
+	completers map[string]CompleteFunc
 }
 
 // versionedComponents serves the server's own components that have a
@@ -297,6 +298,9 @@ func listed[T any](ctx context.Context, v *versionedComponents, kind string, wit
 	for _, key := range v.keysOf(kind) {
 		var usable []*versionEntry
 		for _, e := range v.versionsOf(kind, key) {
+			if spec, ok := ctx.Value(templateReadVersion{}).(VersionSpec); ok && kind == "resource template" && !spec.Matches(e.version) {
+				continue
+			}
 			if v.usable(ctx, e) {
 				usable = append(usable, e)
 			}
@@ -449,6 +453,10 @@ func (v *versionedComponents) ReadResource(ctx context.Context, req *mcp.ReadRes
 	spec, requested := requestedVersion(req.Params.Meta)
 	e, ok := v.choose(ctx, entries, spec, requested)
 	if !ok {
+		disabled := v.disabledTemplate(ctx, entries, spec, requested)
+		if res, served, err := v.s.readTwin(ctx, req, disabled); served {
+			return res, true, err
+		}
 		return nil, true, mcp.ResourceNotFoundError(req.Params.URI)
 	}
 	res, matched, err := e.read(ctx, req)
@@ -458,15 +466,16 @@ func (v *versionedComponents) ReadResource(ctx context.Context, req *mcp.ReadRes
 	return res, true, err
 }
 
-// readRefused reports whether a read of uri reaches versions that the
-// request in ctx may not use, which the read answers as not found.
-func (v *versionedComponents) readRefused(ctx context.Context, uri string) bool {
-	entries := v.reader(uri)
-	if len(entries) == 0 {
-		return false
+// Disabled versions are absent from the provider's list. Identify the
+// template a read reached before considering a mounted replacement.
+func (v *versionedComponents) disabledTemplate(ctx context.Context, entries []*versionEntry, spec VersionSpec, requested bool) componentView {
+	entry, found := first(entries, func(e *versionEntry) bool {
+		return e.matches != nil && (!requested || spec.Matches(e.version)) && v.s.versionsAllow(viewOf(e.def))
+	})
+	if found && v.s.disabled(ctx, entry.def) && !(componentAuth{entry.checks, entry.def}).denies(ctx) {
+		return viewOf(entry.def)
 	}
-	_, ok := v.choose(ctx, entries, VersionSpec{}, false)
-	return !ok
+	return componentView{}
 }
 
 // requireArguments returns get with the check go-sdk makes before it

@@ -200,11 +200,13 @@ func (s *Server) readResource(ctx context.Context, req *mcp.ReadResourceRequest,
 			return s.completeRead(res, err, uri, route.mimeType)
 		}
 	}
-	if own.refused || s.sdkReadDisabled(ctx, uri) {
-		if r, found := s.sdkFixed(ctx, uri); found && (!own.refused || own.disabledFixed) {
-			if res, twin, err := s.readTwin(ctx, req, r); twin {
-				return res, err
-			}
+	disabled, refused := own.twin, own.refused
+	if !refused {
+		disabled, refused = s.sdkReadDisabled(ctx, uri)
+	}
+	if refused {
+		if res, found, err := s.readTwin(ctx, req, disabled); found {
+			return s.completeRead(res, err, uri, "")
 		}
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
@@ -212,12 +214,11 @@ func (s *Server) readResource(ctx context.Context, req *mcp.ReadResourceRequest,
 	if !sdkRefused(err, "Resource not found") {
 		return res, err
 	}
+	lookup := templateReadContext(ctx, req)
 	for _, p := range s.currentProviders() {
-		if s.providerReadDisabled(ctx, p, uri) {
-			if r, found := fixedResource(ctx, p, uri); found {
-				if res, twin, twinErr := s.readTwin(ctx, req, r); twin {
-					return res, twinErr
-				}
+		if disabled, off := s.providerReadDisabled(lookup, p, uri); off {
+			if res, found, twinErr := s.readTwin(ctx, req, disabled); found {
+				return s.completeRead(res, twinErr, uri, "")
 			}
 			return nil, err
 		}

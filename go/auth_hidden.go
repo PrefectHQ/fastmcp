@@ -133,7 +133,7 @@ func withoutHidden[T any](ctx context.Context, s *Server, method string, items [
 // not see, and no mounted twin may answer for it. See [Server.ownRead].
 func (s *Server) readHidden(ctx context.Context, uri string) bool {
 	read := s.ownRead(ctx, uri)
-	return read.refused && !read.disabledFixed
+	return read.refused && read.twin.kind != "resource"
 }
 
 // An ownReader is what answers a read of one URI among the server's own
@@ -148,10 +148,9 @@ type ownReader struct {
 	// refused is true when a component the caller may not see would
 	// answer and none the caller may see matches the URI.
 	refused bool
-	// disabledFixed is true when the fixed resource at the URI is
-	// disabled for the caller and its checks allow the caller, so a
-	// mounted twin may answer for it (see readTwin).
-	disabledFixed bool
+	// twin identifies the first matching component when visibility alone
+	// disabled it. An auth denial never permits a mounted replacement.
+	twin componentView
 }
 
 // ownRead decides who answers a read of uri for the request in ctx, from
@@ -164,9 +163,8 @@ type ownReader struct {
 // [Server.Disable]), answers as if it were not registered: it is skipped, and the next of the server's own components
 // that the caller may see and that matches answers. When none matches but
 // a hidden one does, the read is refused as not found and goes no
-// further, so no resource added through [Server.MCP], provider, or
-// mounted server answers it: a caller cannot read through another
-// component a URI that lists leave out. A template matches a URI when its
+// further. When visibility alone disabled the matching component, a
+// mounted twin may answer. A template matches a URI when its
 // pattern does; one that refuses the values once decoded still counts.
 func (s *Server) ownRead(ctx context.Context, uri string) ownReader {
 	fixedKey := componentKey{"resource", uri}
@@ -183,17 +181,28 @@ func (s *Server) ownRead(ctx context.Context, uri string) ownReader {
 	s.mu.Unlock()
 	fixedOff, routeOff := s.ownReadDisabled(ctx, uri, fixed, routes)
 
-	if fixed && !fixedOff && (!fixedGuarded || !fixedAuth.denies(ctx)) {
-		return ownReader{fixed: true}
+	var read ownReader
+	if fixed && (!fixedGuarded || !fixedAuth.denies(ctx)) {
+		if !fixedOff.disabled {
+			return ownReader{fixed: true}
+		}
+		if fixedOff.twin != nil {
+			read.twin = viewOf(fixedOff.twin)
+		}
 	}
-	read := ownReader{disabledFixed: fixed && fixedOff && (!fixedGuarded || !fixedAuth.denies(ctx))}
 	claimed := fixed
 	for i, r := range routes {
-		if !routeOff[i] && (checks[i] == nil || !checks[i].denies(ctx)) {
+		allowed := checks[i] == nil || !checks[i].denies(ctx)
+		if !routeOff[i].disabled && allowed {
 			read.routes = append(read.routes, r)
 			continue
 		}
-		claimed = claimed || r.matches(uri)
+		if !claimed && r.matches(uri) {
+			claimed = true
+			if allowed && routeOff[i].twin != nil {
+				read.twin = viewOf(routeOff[i].twin)
+			}
+		}
 	}
 	read.refused = claimed && !slices.ContainsFunc(read.routes, func(r *templateRoute) bool { return r.matches(uri) })
 	return read
@@ -259,7 +268,7 @@ func (s *Server) readCheck(ctx context.Context, providers []Provider) func(strin
 	// subscriptions must check the URI they actually publish.
 	hidden := s.servedResourceCheck(ctx, s.currentTransforms(), &req, s.sdk, providers)
 	return func(uri string) bool {
-		if s.readHidden(ctx, uri) || s.versioned.readRefused(ctx, uri) || s.readDisabled(ctx, uri, providers) || hidden(uri) {
+		if s.readDisabled(ctx, uri, providers) || hidden(uri) {
 			return false
 		}
 		read := req

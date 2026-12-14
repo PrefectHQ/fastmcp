@@ -268,22 +268,27 @@ func (s *Server) sdkResources(ctx context.Context) ([]*mcp.Resource, []*mcp.Reso
 	return resources.Resources, templates.ResourceTemplates
 }
 
-// providerReadDisabled reports whether a read of uri that reaches p would
-// reach a component that is disabled for the request in ctx: the fixed
-// resource p lists at uri, or else the first template p lists that
-// matches it. A URI that p lists nothing for is judged by the URI alone.
-func (s *Server) providerReadDisabled(ctx context.Context, p Provider, uri string) bool {
-	if !s.filtersComponents(ctx) {
-		return false
-	}
+// listedReader returns the fixed resource or the first matching template
+// p lists for uri. The mounted server must actually route to the same
+// component, even if several of its templates match.
+func listedReader(ctx context.Context, p Provider, uri string) (any, bool) {
 	if r, found := fixedResource(ctx, p, uri); found {
-		return disabledItem(ctx, s, r)
+		return r, true
 	}
 	templates, _ := p.ListResourceTemplates(ctx)
-	if t, found := first(templates, func(t *mcp.ResourceTemplate) bool { return t != nil && templateMatches(t.URITemplate, uri) }); found {
-		return disabledItem(ctx, s, t)
+	return first(templates, func(t *mcp.ResourceTemplate) bool { return t != nil && templateMatches(t.URITemplate, uri) })
+}
+
+// providerReadDisabled identifies a disabled reader. An unlisted resource
+// is judged by its URI alone and cannot have a mounted twin.
+func (s *Server) providerReadDisabled(ctx context.Context, p Provider, uri string) (componentView, bool) {
+	if !s.filtersComponents(ctx) {
+		return componentView{}, false
 	}
-	return disabledItem(ctx, s, &mcp.Resource{URI: uri})
+	if item, found := listedReader(ctx, p, uri); found {
+		return viewOf(item), s.disabled(ctx, item)
+	}
+	return componentView{}, disabledItem(ctx, s, &mcp.Resource{URI: uri})
 }
 
 // templateMatches reports whether the URI template matches uri. A
@@ -297,52 +302,58 @@ func templateMatches(template, uri string) bool {
 	return matched
 }
 
+type readVisibility[T any] struct {
+	disabled bool
+	// A component being removed has no identity eligible for a twin.
+	twin *T
+}
+
 // ownReadDisabled reports, for a read of uri, whether the server's own
 // fixed resource at uri is disabled for the request in ctx, when fixed
 // says there is one, and which of routes, the server's own templates, are.
 // The components are judged as the SDK lists them; one it no longer lists,
 // because it is being removed, counts as disabled, so a rule never lapses
 // while a removal is under way.
-func (s *Server) ownReadDisabled(ctx context.Context, uri string, fixed bool, routes []*templateRoute) (bool, []bool) {
-	off := make([]bool, len(routes))
+func (s *Server) ownReadDisabled(ctx context.Context, uri string, fixed bool, routes []*templateRoute) (readVisibility[mcp.Resource], []readVisibility[mcp.ResourceTemplate]) {
+	off := make([]readVisibility[mcp.ResourceTemplate], len(routes))
 	if !s.filtersComponents(ctx) {
-		return false, off
+		return readVisibility[mcp.Resource]{}, off
 	}
 	resources, templates := s.sdkResources(ctx)
-	fixedOff := false
+	var fixedOff readVisibility[mcp.Resource]
 	if fixed {
 		r, found := first(resources, func(r *mcp.Resource) bool { return r.URI == uri })
-		fixedOff = !found || disabledItem(ctx, s, r)
+		fixedOff.disabled = !found || disabledItem(ctx, s, r)
+		if found && fixedOff.disabled {
+			fixedOff.twin = r
+		}
 	}
 	for i, route := range routes {
 		t, found := first(templates, func(t *mcp.ResourceTemplate) bool { return t.URITemplate == route.authored })
-		off[i] = !found || disabledItem(ctx, s, t)
+		off[i].disabled = !found || disabledItem(ctx, s, t)
+		if found && off[i].disabled {
+			off[i].twin = t
+		}
 	}
 	return fixedOff, off
 }
 
-// sdkFixed returns the fixed resource at uri in the SDK's registry.
-func (s *Server) sdkFixed(ctx context.Context, uri string) (*mcp.Resource, bool) {
-	resources, _ := s.sdkResources(ctx)
-	return first(resources, func(r *mcp.Resource) bool { return r.URI == uri })
-}
-
-// sdkReadDisabled reports whether a read of uri that reaches the SDK's
-// registry would reach a component added through [Server.MCP] that is
-// disabled for the request in ctx: the fixed resource at uri, or else a
-// template that matches it. The server's own components were judged
-// before the read got this far.
-func (s *Server) sdkReadDisabled(ctx context.Context, uri string) bool {
+// sdkReadDisabled identifies a disabled resource or template registered
+// through Server.MCP after the server has checked its own routes.
+func (s *Server) sdkReadDisabled(ctx context.Context, uri string) (componentView, bool) {
 	if !s.filtersComponents(ctx) {
-		return false
+		return componentView{}, false
 	}
 	resources, templates := s.sdkResources(ctx)
 	if r, found := first(resources, func(r *mcp.Resource) bool { return r.URI == uri }); found {
-		return disabledItem(ctx, s, r)
+		return viewOf(r), disabledItem(ctx, s, r)
 	}
-	return slices.ContainsFunc(templates, func(t *mcp.ResourceTemplate) bool {
-		return !s.isRegistered("resource template", t.URITemplate) && templateMatches(t.URITemplate, uri) && disabledItem(ctx, s, t)
-	})
+	for _, t := range templates {
+		if !s.isRegistered("resource template", t.URITemplate) && templateMatches(t.URITemplate, uri) && disabledItem(ctx, s, t) {
+			return viewOf(t), true
+		}
+	}
+	return componentView{}, false
 }
 
 // readDisabled reports whether a read of uri by the request in ctx would
@@ -350,19 +361,28 @@ func (s *Server) sdkReadDisabled(ctx context.Context, uri string) bool {
 // readCheck uses it, so that skills and resource-updated notifications
 // leave such a resource out.
 func (s *Server) readDisabled(ctx context.Context, uri string, providers []Provider) bool {
+	own := s.ownRead(ctx, uri)
+	if own.refused {
+		return s.twinReader(ctx, uri, own.twin, providers) == nil
+	}
+	if own.fixed || slices.ContainsFunc(own.routes, func(r *templateRoute) bool { return r.matches(uri) }) {
+		return false
+	}
+	if item, disabled := s.sdkReadDisabled(ctx, uri); disabled {
+		return s.twinReader(ctx, uri, item, providers) == nil
+	}
+	if entries := s.versioned.reader(uri); len(entries) > 0 {
+		if _, ok := s.versioned.choose(ctx, entries, VersionSpec{}, false); !ok {
+			item := s.versioned.disabledTemplate(ctx, entries, VersionSpec{}, false)
+			return s.twinReader(ctx, uri, item, providers) == nil
+		}
+	}
 	if !s.filtersComponents(ctx) {
 		return false
 	}
-	own := s.ownRead(ctx, uri)
-	if own.fixed || own.refused || slices.ContainsFunc(own.routes, func(r *templateRoute) bool { return r.matches(uri) }) {
-		return own.refused
-	}
-	if s.sdkReadDisabled(ctx, uri) {
-		return true
-	}
 	for _, p := range providers {
-		if s.providerReadDisabled(ctx, p, uri) {
-			return true
+		if item, disabled := s.providerReadDisabled(ctx, p, uri); disabled {
+			return s.twinReader(ctx, uri, item, providers) == nil
 		}
 	}
 	return false

@@ -311,6 +311,14 @@ A read goes to the fixed resource at its URI when there is one. Otherwise
 it goes to the first template, in the order you registered them, that
 matches the URI and whose values pass the screen below.
 
+When a visibility rule disables that template and no other local route
+answers, a mounted server can answer through an enabled template with
+the same URI pattern and version. When a mount lists several matching
+templates or a fixed resource at the URI, it cannot stand in. The mount
+runs its own checks. A component auth denial prevents this fallback.
+Resource updates follow the same selection. Completion uses the visible
+local version's function or the server-wide handler if present.
+
 ```go
 type FilePath struct {
 	Path string `json:"path"`

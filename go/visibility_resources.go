@@ -39,6 +39,8 @@ func (s *Server) catalogProviders(ctx context.Context) []Provider {
 	return providers
 }
 
+func (p listedResources) servedServers() []*Server { return servedServers(p.Provider) }
+
 func (p listedResources) toolOwner(ctx context.Context, name string, path *toolPath) bool {
 	return follow(ctx, p.Provider, name, path)
 }
