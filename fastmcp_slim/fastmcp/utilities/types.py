@@ -27,6 +27,7 @@ from pydantic import AnyUrl, BaseModel, ConfigDict, Field, TypeAdapter, UrlConst
 from typing_extensions import TypeVar
 
 T = TypeVar("T", default=Any)
+_T = TypeVar("_T")
 
 CacheScope = Literal["public", "private"]
 """Whether a cached result may be shared across authorization contexts ("public") or reused only within the one that produced it ("private")."""
@@ -152,6 +153,41 @@ def _typeadapter_for_callable(cls: Any) -> TypeAdapter[Any]:
             return TypeAdapter(new_func)  # ty:ignore[invalid-type-form]
 
     return TypeAdapter(cls)
+
+
+class FnCache:
+    """Values a component derives from its callable, such as call wrappers.
+
+    ``model_copy()`` copies private attributes shallowly, so metadata-only
+    copies (for example the ones a ``Namespace`` makes on every lookup) share
+    one instance, and a value built while running a copy is reused by the
+    others. A copy whose callable or settings differ gets its own instance
+    from ``for_key``.
+    """
+
+    __slots__ = ("_key", "_values")
+
+    def __init__(self) -> None:
+        self._key: tuple[Any, ...] | None = None
+        self._values: dict[str, Any] = {}
+
+    def for_key(self, *key: Any) -> "FnCache":
+        """Return this cache if it serves ``key`` (or is unused), else a new one."""
+        if self._key is None:
+            self._key = key
+            return self
+        if len(self._key) == len(key) and all(
+            a is b for a, b in zip(self._key, key, strict=True)
+        ):
+            return self
+        fresh = FnCache()
+        fresh._key = key
+        return fresh
+
+    def get(self, name: str, build: Callable[[], _T]) -> _T:
+        if name not in self._values:
+            self._values[name] = build()
+        return self._values[name]
 
 
 def issubclass_safe(cls: type, base: type) -> bool:

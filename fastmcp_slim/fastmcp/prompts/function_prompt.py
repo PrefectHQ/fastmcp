@@ -22,7 +22,7 @@ from typing import (
 
 import pydantic_core
 from mcp_types import Icon
-from pydantic import PrivateAttr, TypeAdapter
+from pydantic import PrivateAttr
 from pydantic.fields import FieldInfo
 from pydantic.json_schema import SkipJsonSchema
 
@@ -37,7 +37,11 @@ from fastmcp.utilities.components import apply_enabled_visibility
 from fastmcp.utilities.docstring_parsing import ParsedDocstring, parse_docstring
 from fastmcp.utilities.json_schema import compress_schema
 from fastmcp.utilities.logging import get_logger
-from fastmcp.utilities.types import get_cached_typeadapter, get_function_type_hints
+from fastmcp.utilities.types import (
+    FnCache,
+    get_cached_typeadapter,
+    get_function_type_hints,
+)
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -75,8 +79,9 @@ class FunctionPrompt(Prompt):
     fn: SkipJsonSchema[Callable[..., Any]]
 
     # The argument adapter for ``fn``. Kept on the prompt so rendering does not
-    # pin ``fn`` in a process-wide cache.
-    _argument_adapter: TypeAdapter[Any] | None = PrivateAttr(default=None)
+    # pin ``fn`` in a process-wide cache, and keyed on ``fn`` so a copy or
+    # assignment with a different function gets its own adapter.
+    _fn_cache: FnCache = PrivateAttr(default_factory=FnCache)
 
     @classmethod
     def from_function(
@@ -279,7 +284,8 @@ class FunctionPrompt(Prompt):
             meta=apply_enabled_visibility(metadata.meta, metadata.enabled),
             auth=metadata.auth,
         )
-        prompt._argument_adapter = type_adapter
+        prompt._fn_cache = prompt._fn_cache.for_key(wrapped_fn)
+        prompt._fn_cache.get("arguments", lambda: type_adapter)
         return prompt
 
     def _convert_string_arguments(self, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -399,10 +405,10 @@ class FunctionPrompt(Prompt):
         # Use type adapter to validate arguments and handle Field() defaults.
         # This matches the behavior of tools. The adapter is the one built with
         # the prompt; rendering must not look it up in a process-wide cache.
-        type_adapter = self._argument_adapter
-        if type_adapter is None:
-            type_adapter = get_cached_typeadapter(self.fn)
-            self._argument_adapter = type_adapter
+        self._fn_cache = self._fn_cache.for_key(self.fn)
+        type_adapter = self._fn_cache.get(
+            "arguments", lambda: get_cached_typeadapter(self.fn)
+        )
 
         # self.fn is wrapped by without_injected_parameters which handles
         # dependency resolution internally

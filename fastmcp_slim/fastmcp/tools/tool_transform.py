@@ -24,7 +24,6 @@ from fastmcp.tools.base import (
 )
 from fastmcp.tools.function_parsing import ParsedFunction, _strip_input_required
 from fastmcp.tools.function_tool import (
-    FnCache,
     FunctionTool,
     _ToolBodyError,
     _wrap_body_errors,
@@ -42,6 +41,7 @@ from fastmcp.utilities.json_schema import (
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.types import (
     FastMCPBaseModel,
+    FnCache,
     NotSet,
     NotSetT,
     get_cached_typeadapter,

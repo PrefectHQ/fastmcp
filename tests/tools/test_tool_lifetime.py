@@ -13,6 +13,8 @@ from typing import Annotated, Any, Literal
 import pytest
 
 from fastmcp import Client, FastMCP
+from fastmcp.prompts import function_prompt
+from fastmcp.prompts.function_prompt import FunctionPrompt
 from fastmcp.server.transforms import Namespace
 from fastmcp.tools import function_tool
 from fastmcp.tools.function_tool import FunctionTool
@@ -168,6 +170,59 @@ async def test_copy_with_a_different_fn_builds_its_own_call():
     other = tool.model_copy(update={"fn": second})
     assert (await other.run({})).structured_content == {"result": "second"}
     assert (await tool.run({})).structured_content == {"result": "first"}
+
+
+def _first_prompt(x: str) -> str:
+    return f"first {x}"
+
+
+def _second_prompt(x: str) -> str:
+    return f"second {x}"
+
+
+async def _render(prompt: FunctionPrompt) -> str:
+    mcp = FastMCP("server")
+    mcp.add_prompt(prompt)
+    async with Client(mcp) as client:
+        result = await client.get_prompt(prompt.name, {"x": "a"})
+    content = result.messages[0].content
+    assert content.type == "text"
+    return content.text
+
+
+async def test_prompt_copy_with_a_different_fn_renders_the_new_fn():
+    prompt = FunctionPrompt.from_function(_first_prompt, name="greet")
+    other = prompt.model_copy(update={"fn": _second_prompt})
+    assert await _render(other) == "second a"
+    assert await _render(prompt) == "first a"
+
+
+async def test_prompt_with_an_assigned_fn_renders_the_new_fn():
+    prompt = FunctionPrompt.from_function(_first_prompt, name="greet")
+    assert await _render(prompt) == "first a"
+    prompt.fn = _second_prompt
+    assert await _render(prompt) == "second a"
+
+
+async def test_namespaced_prompt_copies_reuse_the_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    mcp = FastMCP("server")
+    mcp.prompt(_first_prompt, name="greet")
+    mcp.add_transform(Namespace("ns"))
+
+    original = function_prompt.get_cached_typeadapter
+
+    def no_function_adapters(cls: Any) -> Any:
+        if callable(cls) and not isinstance(cls, type):
+            raise AssertionError("prompt adapter rebuilt for a metadata-only copy")
+        return original(cls)
+
+    monkeypatch.setattr(function_prompt, "get_cached_typeadapter", no_function_adapters)
+    async with Client(mcp) as client:
+        for _ in range(2):
+            result = await client.get_prompt("ns_greet", {"x": "a"})
+            assert result.messages[0].content.text == "first a"
 
 
 def test_type_hint_adapters_stay_cached():
