@@ -108,7 +108,7 @@ func withoutScope(ctx context.Context) context.Context {
 
 // listTools lists the provider's tools through its transforms.
 func (sc *providerScope) listTools(ctx context.Context) ([]*mcp.Tool, error) {
-	return sc.provider.ListTools(withoutScope(ctx))
+	return sc.provider.ListTools(nestedContext(ctx))
 }
 
 // callTool calls the provider's tool name, through its transforms, with
@@ -116,7 +116,7 @@ func (sc *providerScope) listTools(ctx context.Context) ([]*mcp.Tool, error) {
 func (sc *providerScope) callTool(ctx context.Context, params *mcp.CallToolParamsRaw) (*mcp.CallToolResult, error) {
 	req := *sc.req
 	req.Params = params
-	res, served, err := sc.provider.CallTool(withoutScope(ctx), &req)
+	res, served, err := sc.provider.CallTool(nestedContext(ctx), &req)
 	if !served {
 		return nil, fmt.Errorf("%w: %w", ErrNotFound, unknownComponent("tool", params.Name))
 	}

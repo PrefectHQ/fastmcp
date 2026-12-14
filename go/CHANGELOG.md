@@ -24,6 +24,9 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 - Disabling one alias of a transformed component leaves the other aliases
   available. Prompt and template aliases keep their argument completers.
 
+- Middleware and providers in an in-process call can no longer read or
+  overwrite the calling handler's `SetState` values.
+
 - A session continues to count toward `WithMaxCallerSessions` when a
   change extends its lifetime or its initial write takes time.
 

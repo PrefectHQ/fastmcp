@@ -78,3 +78,36 @@ func TestAScopedCallReportsWhatTheProviderDoes(t *testing.T) {
 		})
 	}
 }
+
+type scopedStateProvider struct{ BaseProvider }
+
+func (scopedStateProvider) ListTools(ctx context.Context) ([]*mcp.Tool, error) {
+	return nil, SetState(ctx, "step", "list")
+}
+
+func (scopedStateProvider) CallTool(ctx context.Context, _ *mcp.CallToolRequest) (mcp.Result, bool, error) {
+	return &mcp.CallToolResult{}, true, SetState(ctx, "step", "call")
+}
+
+func TestProviderTransformKeepsItsOwnStateAcrossNestedCalls(t *testing.T) {
+	t.Parallel()
+	scope := &providerScope{
+		provider: &transformedProvider{inner: scopedStateProvider{}, transforms: []Transform{BaseTransform{}}},
+		req:      &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}},
+	}
+	ctx := context.WithValue(withRequest(t.Context(), &request{}), scopeKey{}, scope)
+	if err := SetState(ctx, "step", "outer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	listed, _ := State[string](ctx, "step")
+	if _, err := CallTool(ctx, "inner", nil); err != nil {
+		t.Fatal(err)
+	}
+	called, _ := State[string](ctx, "step")
+	if listed != "outer" || called != "outer" {
+		t.Fatalf("state after list %q, after call %q", listed, called)
+	}
+}

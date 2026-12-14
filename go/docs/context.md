@@ -316,6 +316,12 @@ middleware layer has changed it. A layer that hides a component from
 clients hides it here too. Python FastMCP's `ctx.list_resources` and
 `ctx.list_prompts` are the same calls.
 
+An in-process call inherits the caller's context values, headers and
+session. Use `context.WithValue` to pass a value to the components you call.
+The middleware and providers for that call get fresh `fastmcp.SetState`
+values. They cannot read or replace the values the calling handler saved
+for its next [input round](elicitation.md#sealed-request-state).
+
 These calls run the middleware chain, so a layer that calls one of them
 while handling the same method calls itself. Calls nest at most 32 deep and
 then fail, so a resource that reads itself gets an error. After
