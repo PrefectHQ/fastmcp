@@ -81,7 +81,7 @@ just lint         # clippy, warnings are errors
 just test         # nextest, then doctests
 just cov          # coverage, fails on any uncovered line
 just cov-html     # coverage report in a browser
-just features     # cargo hack check over every combination of features
+just features     # default-feature tests, then library features alone and in pairs
 just doc          # rustdoc, warnings are errors
 just deny         # cargo-deny: licenses, advisories, bans, sources
 just spell        # typos

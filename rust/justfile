@@ -82,9 +82,10 @@ cov-html:
     bash scripts/with-redis.sh cargo llvm-cov nextest --workspace --all-features --locked \
         --ignore-filename-regex '{{ coverage_ignore }}' --html --open
 
-# Check that fastmcp-rs builds with each feature alone and with every pair
-# of features.  The full powerset grows twice as long with each feature.
+# Check the tests with default features and the library with each feature and pair.
 features:
+    # The workspace test run enables optional transports that local tests may lack.
+    cargo check --package fastmcp-rs --tests --locked
     cargo hack check --package fastmcp-rs --feature-powerset --depth 2 --locked
 
 # Build the API docs, failing on any rustdoc warning.

@@ -50,7 +50,7 @@ arguments lists the recipes.
 | `just fmt-check`   | Formatting, with rustfmt.  `just fmt` fixes it.                       |
 | `just lint`        | Clippy on every target, with warnings as errors.                      |
 | `just test`        | Tests with nextest, then the doctests, which nextest does not run.    |
-| `just features`    | Every combination of the crate's features builds, with cargo-hack.    |
+| `just features`    | Default-feature tests compile, as do single features and pairs.       |
 | `just doc`         | The API docs build with no rustdoc warnings.                          |
 | `just deny`        | Dependency licenses, advisories, duplicate versions, and sources.     |
 | `just spell`       | Spelling, with typos.                                                 |
