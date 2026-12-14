@@ -132,6 +132,21 @@ impl<T: Serialize + DeserializeOwned + JsonSchema> Collection<T> {
             .await
     }
 
+    /// Atomically replaces a live entry and its TTL. Returns `false`
+    /// when the key is missing or expired, so a late writer cannot
+    /// recreate a deleted entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors [`put`](Self::put) returns.
+    pub async fn put_if_present(&self, key: &str, value: &T, ttl: Ttl) -> Result<bool, StoreError> {
+        let object = self.inner.encode(key, serde_json::to_value(value))?;
+        self.inner
+            .store
+            .put_if_present(&self.inner.name, key, object, ttl)
+            .await
+    }
+
     /// Removes the value under `key`, and returns whether this call removed
     /// a value that had not expired.
     ///

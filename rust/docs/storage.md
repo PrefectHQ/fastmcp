@@ -6,8 +6,7 @@ description: Keep server state in a key-value store, in memory, in files, or in 
 A server keeps some state of its own between requests: the clients an OAuth
 proxy has registered, the tokens it holds for them, and the codes it has
 issued.  fastmcp-rs keeps that state in a key-value store, as Python FastMCP
-does with py-key-value.  `fastmcp::store::Store` is the interface, with four
-operations:
+does with py-key-value.  `fastmcp::store::Store` has five operations.
 
 - `get(collection, key)` returns the JSON object stored under a key in a
   collection, or `None` when there is none or it has expired.
@@ -17,7 +16,12 @@ operations:
   removed a value that had not expired.
 - `put_if_absent(collection, key, value, ttl)` stores a JSON object only
   when no value that has not expired is under the key, and returns whether
-  it stored it.  Python's stores have no such operation.
+  it stored it.
+- `put_if_present(collection, key, value, ttl)` replaces a live value and
+  resets its TTL. It returns `false` if the value expired or another
+  request deleted it. A late write cannot bring an ended session back.
+
+Custom stores must implement both conditional writes atomically.
 
 There is no way to list the keys in a collection.
 
@@ -198,8 +202,10 @@ name of its own, so only one deleter gets it.  A `put_if_absent` writes a
 temporary file and hard-links it to the key's name, which fails when a file
 is there.  A root-wide filesystem lock spans inspection, removal of an
 expired entry, and the link, so separate processes sharing the directory
-cannot both create a live entry.  Ordinary puts and cull's comparison and
-removal also use this lock, so cull cannot remove a newly written entry.
+cannot both create a live entry.  Puts, deletes and culls share this lock, so a
+conditional update cannot race a delete. Use a local filesystem that
+supports locking and atomic renames. Python writers do not take this
+lock, so keep them off the tree during writes.
 The lock lives in
 `.fastmcp-put-if-absent.lock`; if it stays busy for 30 seconds, the call
 returns an I/O timeout error.  Each operation runs to the end on tokio's
@@ -228,7 +234,9 @@ the JSON document Python's Redis store writes, with the same expiry in
 seconds.  Deletes use `GETDEL`, which needs Redis 6.2 or later.
 `put_if_absent` runs a short Lua script with `EVAL` that sets the key only
 when it is missing or still holds the expired value the store last read, so
-Redis must allow scripts.
+Redis must allow scripts. `put_if_present` uses the same script to
+replace only the live document the store read. If the key disappears
+before the update, the script leaves it missing.
 
 ```rust no_run
 use fastmcp::store::{Store, Ttl};

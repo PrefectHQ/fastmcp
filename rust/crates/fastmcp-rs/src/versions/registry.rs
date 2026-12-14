@@ -182,7 +182,7 @@ pub(crate) fn selected<T: Entry>(
             components.middleware.auth_checks(),
             caller
                 .and_then(|access| access.listing_rules.clone())
-                .unwrap_or_else(|| components.visibility.clone()),
+                .unwrap_or_else(|| crate::sessions::overlay(server, components.visibility.clone())),
             components.transforms.clone(),
         )
     };

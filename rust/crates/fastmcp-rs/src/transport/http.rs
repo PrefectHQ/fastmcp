@@ -137,7 +137,7 @@ impl HttpService {
         if request.method() != Method::POST {
             return self.inner.handle(request).await;
         }
-        let (parts, body) = request.into_parts();
+        let (mut parts, body) = request.into_parts();
         let bytes = match Limited::new(body.map_err(|error| error.to_string()), self.body_limit)
             .collect()
             .await
@@ -160,10 +160,20 @@ impl HttpService {
         // provider serves it, since a provider's lookup is asynchronous.
         let token = parts.extensions.get::<crate::AccessToken>().cloned();
         let mut caller = crate::auth::Access::new(token, false);
-        let provided =
-            crate::providers::called_tool(&self.frozen.server, &parts, &bytes, &mut caller).await;
-        let request = http::Request::from_parts(parts, Full::new(bytes));
-        crate::auth::with_caller_calling(caller, provided, self.inner.handle(request)).await
+        let Ok(scope) =
+            crate::sessions::Scope::headers(&self.frozen.server, &mut parts, &bytes).await
+        else {
+            return refusal(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
+        };
+        scope
+            .run(Box::pin(async {
+                let provided =
+                    crate::providers::called_tool(&self.frozen.server, &parts, &bytes, &mut caller)
+                        .await;
+                let request = http::Request::from_parts(parts, Full::new(bytes));
+                crate::auth::with_caller_calling(caller, provided, self.inner.handle(request)).await
+            }))
+            .await
     }
 }
 

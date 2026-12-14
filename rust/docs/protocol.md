@@ -16,7 +16,8 @@ an `initialize` handshake. It sends `server/discover` to learn the server's
 name, version, instructions, and capabilities, and every later request
 carries the protocol version, the client's information, and its
 capabilities in `_meta`. Any replica of a server can answer any request,
-which is why fastmcp-rs keeps no sessions, over stdio or HTTP.
+which is why fastmcp-rs keeps no transport sessions. Tools can still share
+[application state](sessions.md) across calls.
 
 A few other parts of the revision show up in this library:
 

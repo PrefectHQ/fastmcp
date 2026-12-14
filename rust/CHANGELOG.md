@@ -14,12 +14,17 @@ and serves and speaks only MCP 2026-07-28, statelessly;
 servers see.  The minimum supported Rust version is 1.99.  Its direct
 dependencies are rmcp, tokio, tokio-util, schemars, serde, serde_json,
 thiserror, futures, tracing, sha2, hmac, base64, yaml_serde, regex, unicode-normalization,
-and rand,
+rand, and uuid,
 with axum, http, http-body-util, bytes, and tower-service for the
 `http-server` feature, http for the `http-client` feature, reqwest for
 the `client-auth` feature, and governor for the `rate-limit` feature.
 
 ### Added
+
+- [Sessions](docs/sessions.md) persist JSON state for an authenticated user
+  or a named session. Add `SessionProvider` to expose creation and deletion.
+  Callers can have their own visibility rules, and servers can limit state
+  size, session count, lifetime and rule count.
 
 - [Versioned components](docs/versions.md) let a server register multiple
   versions of a tool, prompt, resource or template. Clients can request one
@@ -618,6 +623,9 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   servers included.
 - `fastmcp::protocol`, the rmcp protocol types this API uses,
   `fastmcp::http`, the `http` crate, and `fastmcp::CancellationToken`.
+- `Store::put_if_present` and `Collection::put_if_present` replace a live
+  entry atomically. A late session update cannot recreate a deleted key.
+  Custom stores must implement the new method.
 - `fastmcp::store`, the key-value store a server keeps its own state in:
   the `Store` trait, with `get`, `put` with a `Ttl`, `delete`, which
   returns `true` to at most one caller and only for a value that had not

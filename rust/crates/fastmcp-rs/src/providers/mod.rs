@@ -38,7 +38,7 @@ pub(crate) use self::dispatch::{
     list_resource_templates, list_resources, list_tools, read_resource, render_prompt,
 };
 #[cfg(feature = "http-server")]
-pub(crate) use self::headers::called_tool;
+pub(crate) use self::headers::{called, called_tool};
 pub use self::{duplicate::OnDuplicate, namespace::Namespace};
 pub(crate) use self::{
     duplicate::{Duplicates, refused as refused_duplicates},

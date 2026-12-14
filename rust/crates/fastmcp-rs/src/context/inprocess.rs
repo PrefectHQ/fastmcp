@@ -161,7 +161,10 @@ impl Context {
             )));
         }
         let nested = self.for_nested_call(operation.incoming(), inner.depth + 1);
-        middleware::run(&inner.server, operation, nested).await
+        let scope = crate::sessions::Scope::nested(&inner.server, &nested).await?;
+        scope
+            .run(middleware::run(&inner.server, operation, nested))
+            .await
     }
 }
 

@@ -78,6 +78,16 @@ impl Store for LostIndexWrites {
         Ok(true)
     }
 
+    async fn put_if_present(
+        &self,
+        _: &str,
+        _: &str,
+        _: JsonObject,
+        _: Ttl,
+    ) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
     async fn delete(&self, _: &str, _: &str) -> Result<bool, StoreError> {
         Ok(false)
     }
@@ -86,6 +96,12 @@ impl Store for LostIndexWrites {
 #[tokio::test(start_paused = true)]
 async fn a_lost_index_entry_is_retried_five_times() {
     let store = LostIndexWrites::default();
+    assert!(
+        !store
+            .put_if_present("c", "k", JsonObject::new(), Ttl::Never)
+            .await
+            .unwrap()
+    );
     let webhooks = Webhooks::new().store(store.clone());
     assert!(
         webhooks

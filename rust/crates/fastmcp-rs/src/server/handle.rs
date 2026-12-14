@@ -47,6 +47,7 @@ pub(crate) struct Components {
     pub(crate) providers: crate::providers::Providers,
     /// The transforms of [`FastMCP::add_transform`](crate::FastMCP::add_transform).
     pub(crate) transforms: crate::transforms::Transforms,
+    pub(crate) sessions: crate::sessions::Sessions,
     pub(crate) visibility: crate::visibility::Rules,
     pub(crate) state: StateMap,
     pub(crate) options: Options,
@@ -409,7 +410,9 @@ impl ServerHandle {
             changed.map(|(changed, touched)| {
                 let rules = &components.visibility;
                 let touched = touched.filtered(&components.version_filters);
-                if components.transforms.is_empty() {
+                // A caller can re-enable an entry hidden by a server rule.
+                // Defer that decision until we know which listener is asking.
+                if components.transforms.is_empty() && !components.sessions.may_have_rules() {
                     (changed, touched.visible(rules), None)
                 } else {
                     let change = crate::visibility::Change::registration(self, rules, touched);

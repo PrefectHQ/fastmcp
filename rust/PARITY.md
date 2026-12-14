@@ -45,7 +45,7 @@ for what landed.
 | 22 | Visibility and versioning | landed 4f775ed and 63b4be6 | Local version registration, filters and server-wide visibility |
 | 23 | Proxy | not started | `create_proxy`, feature `proxy` |
 | 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-rs-tasks` |
-| 25 | Sessions | not started | `UserSession`, per-user visibility |
+| 25 | Sessions | implemented, review findings fixed | `UserSession`, per-user visibility |
 | 26 | Named auth providers | not started (wave 4b) | `fastmcp-rs-auth-providers` |
 | 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
 | 28 | Response caching middleware | not started | On the store |
@@ -339,7 +339,18 @@ and do not count as handlers in shutdown.  Bug classes from the Go reviews:
   advertising is not quadratic in the tool count.
 - A completed task's result after its tool is hidden: Python errors; so do we.
 
-### 25. Sessions (not started)
+### 25. Sessions (implemented, review findings fixed)
+
+See [sessions](docs/sessions.md) and [storage](docs/storage.md).
+Named session writes use `Store::put_if_present` across all backends.
+A session expires after its last write. The review found that slow writes
+could outlive their quota index and that an ended handle could be reported
+as over quota. Regression tests cover both cases, storage failures and a
+replacement session on a second replica. The index has no expiry during a
+write and takes its TTL afterward. Ended handles return `InvalidSession`
+before admission checks. Caller rules load once per request and
+registry, including mounts and HTTP header checks. A nested request gets
+a fresh view. Counts across replicas are approximate.
 
 Needs 4, 15 (landed), 22.  Python: `S/server/sessions.py`.  Go:
 `session.go`, `session_lookup.go`, `session_provider.go`,

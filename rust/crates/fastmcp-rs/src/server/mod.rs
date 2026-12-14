@@ -144,6 +144,7 @@ impl FastMCP {
                 completion_declared: false,
                 providers: crate::providers::Providers::default(),
                 transforms: crate::transforms::Transforms::default(),
+                sessions: crate::sessions::Sessions::default(),
                 visibility: crate::visibility::Rules::default(),
                 state: StateMap::default(),
                 options: Options {
@@ -173,7 +174,7 @@ impl FastMCP {
     }
 
     /// Changes the server's options, which changes no list.
-    fn configure(self, change: impl FnOnce(&mut Components)) -> Self {
+    pub(crate) fn configure(self, change: impl FnOnce(&mut Components)) -> Self {
         self.handle.update(Change::NONE, change);
         self
     }

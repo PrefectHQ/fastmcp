@@ -233,7 +233,7 @@ legitimately holds such text. Read `docs/resources.md`.
 ## Protocol
 
 fastmcp-rs serves and speaks only MCP 2026-07-28, statelessly: there is no
-`initialize` handshake and no session. An older client that sends
+`initialize` handshake and no transport session. An older client that sends
 `initialize` gets JSON-RPC error `-32022` naming the supported version.
 `Client::connect` returns `ClientError::UnsupportedProtocol` for a server
 that does not speak 2026-07-28.
@@ -407,7 +407,8 @@ shared store for webhook records. Read `docs/events.md`.
 collections, with `get`, `put` with a `Ttl`, `delete`, which returns
 `true` to at most one caller and only for a value that had not expired, and
 `put_if_absent`, which stores a value only when no live one is there and
-returns `true` to at most one caller.
+returns `true` to at most one caller. Use `put_if_present` to update a
+live entry without recreating it after expiry or deletion.
 `MemoryStore` keeps entries in the process. `FileStore` (crate
 `fastmcp-rs-store-file`) and `RedisStore` (`fastmcp-rs-store-redis`) write
 the files and Redis keys Python FastMCP's stores write, and
@@ -464,6 +465,15 @@ resources, and `RegexSearch` and `Bm25Search` list `search_tools` and
 `call_tool` in place of the tools. Auth checks still hide a component under
 every name a transform gives it. `transforms::Transformed::new(provider)`
 gives one provider its own transforms. Read `docs/transforms.md`.
+
+## Sessions
+
+Use `ctx.user_session()?` for durable state per authenticated user. Add
+`fastmcp::sessions::SessionProvider` to expose session creation and deletion.
+Resolve a `SessionId` with `ctx.get_session(&id).await?`. Keep anonymous IDs
+secret. Use `ctx.disable_components`, `ctx.enable_components` and
+`ctx.reset_visibility` for one caller. Read `docs/sessions.md` for quotas,
+expiry and shared stores.
 
 ## Visibility
 

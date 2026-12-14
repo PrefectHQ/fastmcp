@@ -197,6 +197,12 @@ async fn put_if_absent_replaces_a_value_that_is_not_an_entry() {
         let redis_key = format!("{collection}::k");
         let _: () = connection.set(&redis_key, junk).await.unwrap();
         let ttl = Ttl::After(Duration::from_secs(60));
+        assert!(
+            !store
+                .put_if_present(&collection, "k", Map::new(), ttl)
+                .await
+                .unwrap()
+        );
         let stored = store.put_if_absent(&collection, "k", Map::new(), ttl).await;
         let seconds: i64 = connection.ttl(&redis_key).await.unwrap();
         assert_eq!(

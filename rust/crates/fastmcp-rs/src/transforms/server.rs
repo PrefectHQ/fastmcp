@@ -34,7 +34,10 @@ use crate::{
 /// even if the child has no transforms of its own.
 pub(crate) fn transformed(server: &ServerHandle) -> bool {
     let components = server.read();
-    components.visibility.active() || !components.transforms.is_empty() || checks::collecting()
+    components.visibility.active()
+        || crate::sessions::active(server)
+        || !components.transforms.is_empty()
+        || checks::collecting()
 }
 
 /// `items` with the components `access`'s caller may not use as the
@@ -490,7 +493,10 @@ impl ServerHandle {
         // When a parent polls a task on a mount, the task's pin belongs to
         // the child lookup. The live caller only carries the polling request.
         access.task_version.clone_from(&ctx.task_version);
-        tool(self, ctx, name, Some(&access), true, None).await
+        let scope = crate::sessions::Scope::lookup(self, ctx).await?;
+        scope
+            .run(tool(self, ctx, name, Some(&access), true, None))
+            .await
     }
 }
 
