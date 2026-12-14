@@ -97,7 +97,7 @@ class TestMessageLog:
 
     @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
     def test_non_finite_body_is_replaced_with_a_marker(self, value: float):
-        """GH-7049: bare NaN/Infinity would make /api/logs unparseable."""
+        """GH-7049: bare NaN/Infinity would make /api/logs unparsable."""
         log = apps_dev._MessageLog()
 
         log.log_request({"id": 1, "method": "tools/call"})
