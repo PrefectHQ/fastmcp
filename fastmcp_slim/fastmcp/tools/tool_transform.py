@@ -400,18 +400,31 @@ def _apply_meta_override(
 DefaultFactory = Callable[[], Any]
 
 
+def _fresh_default(value: Any) -> Any:
+    """`value`, deep-copied when it is mutable, so no call shares it.
+
+    Like pydantic, an unhashable value counts as mutable; a hashable one, such
+    as a `SecretStr` or a sentinel object, is returned as-is.
+    """
+    try:
+        hash(value)
+    except TypeError:
+        return deepcopy(value)
+    return value
+
+
 def _copied_default(value: Any) -> DefaultFactory:
     """A factory returning a fresh copy of `value` on each call."""
-    return lambda: deepcopy(value)
+    return lambda: _fresh_default(value)
 
 
 def _signature_defaults(fn: Callable[..., Any]) -> dict[str, DefaultFactory]:
     """Python defaults of `fn`'s parameters, by name, as zero-argument factories.
 
-    A plain default is returned as-is, the way Python applies it. A
-    `Field(...)` default, written as `x = Field(default=1)` or
-    `Annotated[int, Field(default=1)]`, is one Python doesn't apply: the
-    factory evaluates it, calling a `default_factory` on each call.
+    Each factory returns a fresh copy of a mutable default. A `Field(...)`
+    default, written as `x = Field(default=1)` or
+    `Annotated[int, Field(default=1)]`, is evaluated too, calling a
+    `default_factory` on each call.
     """
     try:
         signature = inspect.signature(fn)
@@ -431,27 +444,13 @@ def _signature_defaults(fn: Callable[..., Any]) -> dict[str, DefaultFactory]:
         elif param.default is inspect.Parameter.empty:
             field = FieldInfo.from_annotation(annotation)
         else:
-            defaults[name] = lambda value=param.default: value
+            defaults[name] = _copied_default(param.default)
             continue
         if not field.is_required():
-            defaults[name] = lambda field=field: field.get_default(
-                call_default_factory=True
+            defaults[name] = lambda field=field: _fresh_default(
+                field.get_default(call_default_factory=True)
             )
     return defaults
-
-
-def _uses_field_default(fn: Callable[..., Any], name: str) -> bool:
-    """Whether `fn`'s parameter `name` takes its default from `Field(...)`,
-    which Python doesn't apply to an omitted argument."""
-    try:
-        param = inspect.signature(fn).parameters.get(name)
-    except (TypeError, ValueError):
-        return False
-    if param is None:
-        return False
-    return (
-        isinstance(param.default, FieldInfo) or param.default is inspect.Parameter.empty
-    )
 
 
 def _tool_python_defaults(tool: Tool) -> dict[str, DefaultFactory]:
@@ -828,10 +827,11 @@ class TransformedTool(Tool):
         # Record the Python value of each advertised default, and which ones
         # `run` fills in. Without a transform_fn, the parent applies its own
         # defaults to arguments forwarded without them, so only ArgTransform
-        # defaults are filled in. A transform_fn receives arguments directly:
-        # it gets the transformed schema's default (an ArgTransform's or the
-        # parent's, which win over its own), or applies its own default,
-        # except a `Field(...)` default, which Python doesn't apply.
+        # defaults are filled in. A transform_fn receives arguments directly,
+        # so every advertised default is filled in: the transformed schema's
+        # (an ArgTransform's or the parent's, which win over its own), or its
+        # own, as a fresh copy rather than the object Python would share
+        # between calls.
         default_factories: dict[str, DefaultFactory] = {}
         filled: set[str] = set()
         for arg_name, (from_transform, factory) in forwarded_defaults.items():
@@ -848,11 +848,8 @@ class TransformedTool(Tool):
                     if "default" not in arg_schema:
                         continue
                     factory = _copied_default(arg_schema["default"])
-                    filled.add(arg_name)
-                elif _uses_field_default(transform_fn, arg_name):
-                    # Includes a `default_factory`, which the schema can't show.
-                    filled.add(arg_name)
                 default_factories[arg_name] = factory
+                filled.add(arg_name)
         transformed_tool._default_factories = default_factories
         transformed_tool._filled_defaults = frozenset(filled)
 

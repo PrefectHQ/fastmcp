@@ -1,6 +1,7 @@
 """Core tool transform functionality."""
 
 import asyncio
+import inspect
 import json
 import re
 import time
@@ -260,6 +261,42 @@ async def test_omitted_arg_uses_python_default_through_client():
     async with Client(mcp) as client:
         result = await client.call_tool("connect_renamed", {})
     assert result.data == "s3cr3t"
+
+
+async def test_inherited_mutable_default_is_fresh_on_each_call():
+    def tag(tags: list[str] = []) -> list[str]:  # noqa: B006
+        return tags
+
+    async def append_tag(tags: list[str]) -> ToolResult:
+        tags.append("seen")
+        return await forward(tags=tags)
+
+    mcp = FastMCP("demo")
+    mcp.add_tool(Tool.from_tool(Tool.from_function(tag), transform_fn=append_tag))
+
+    async with Client(mcp) as client:
+        first = await client.call_tool("tag", {})
+        second = await client.call_tool("tag", {})
+    assert first.data == second.data == ["seen"]
+    assert inspect.signature(tag).parameters["tags"].default == []
+
+
+async def test_transform_fn_mutable_default_is_fresh_on_each_call():
+    def tag(tags: list[str]) -> list[str]:
+        return tags
+
+    async def append_tag(tags: list[str] = []) -> ToolResult:  # noqa: B006
+        tags.append("seen")
+        return await forward(tags=tags)
+
+    mcp = FastMCP("demo")
+    mcp.add_tool(Tool.from_tool(Tool.from_function(tag), transform_fn=append_tag))
+
+    async with Client(mcp) as client:
+        first = await client.call_tool("tag", {})
+        second = await client.call_tool("tag", {})
+    assert first.data == second.data == ["seen"]
+    assert inspect.signature(append_tag).parameters["tags"].default == []
 
 
 async def test_omitted_arg_with_field_default_on_transform_fn():
