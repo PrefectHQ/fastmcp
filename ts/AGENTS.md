@@ -10,7 +10,7 @@ When writing, revising, reorganizing, or reviewing anything in `docs/` (concept 
 
 ## Releases
 
-Releases are automated with changesets. On every push to `main`, the TypeScript release workflow (`.github/workflows/ts-release.yml` at the repository root) opens or updates the "Version Packages" PR from the files in the root `.changeset/`, and publishes to npm when that PR merges. No changeset file → no version bump → no release. Any PR that changes npm-visible behavior (published code under `src/`, the CLI, dependencies, build config) must include a changeset: run `npx changeset` and pick the semver level. Docs-site-only (`docs/`) and CI-only changes need none.
+Releases are automated with changesets. On every push to `main`, the TypeScript release workflow (`.github/workflows/ts-release.yml` at the repository root) opens or updates the "Release fastmcp-ts" PR from the files in the root `.changeset/`, and publishes to npm when that PR merges. No changeset file → no version bump → no release. Any PR that changes npm-visible behavior (published code under `src/`, the CLI, dependencies, build config) must include a changeset: run `npx changeset` and pick the semver level. Docs-site-only (`docs/`) and CI-only changes need none.
 
 ## Key decisions
 
