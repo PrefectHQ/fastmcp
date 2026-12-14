@@ -894,9 +894,10 @@ func ExampleWithLogHandler() {
 	}
 	for range 2 {
 		msg := <-logs
-		// Data holds the record's message and attributes, and its time.
+		// FastMCP puts the message in msg and the attributes in extra.
 		if data, ok := msg.Data.(map[string]any); ok {
-			fmt.Println(msg.Level, data["msg"], data["file"])
+			extra, _ := data["extra"].(map[string]any)
+			fmt.Println(msg.Level, data["msg"], extra["file"])
 		}
 	}
 	if err := c.Close(); err != nil {

@@ -21,6 +21,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- `Logger` and `LoggerNamed` send the message in `data.msg` and attributes
+  in `data.extra`, matching Python FastMCP. With no attributes, `extra` is
+  null. An attribute named `msg` no longer replaces the message.
+
 - Plain tool errors name the tool, including tools backed by OpenAPI.
   OpenAPI read failures name the resource. A missing resource reports its
   URI in both the message and `data.uri`. Mounted servers that mask handler

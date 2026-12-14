@@ -41,7 +41,8 @@ func ExampleLogger_client() {
 	}
 	entry := rec.Logs()[0]
 	data, _ := entry.Data.(map[string]any)
-	fmt.Println(entry.Level, data["msg"], data["source"])
+	extra, _ := data["extra"].(map[string]any)
+	fmt.Println(entry.Level, data["msg"], extra["source"])
 	_ = c.Close()
 	// Output: info importing contacts crm
 }

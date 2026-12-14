@@ -46,8 +46,10 @@ and the calls on the server's own components, return `fastmcp.ErrNoRequest`.
 ## Logging
 
 `fastmcp.Logger` returns a standard `log/slog` logger. Each record becomes a
-`notifications/message` notification to the client, with the message and
-attributes as its data:
+`notifications/message` notification to the client. The notification's
+`data.msg` holds the message. Its `data.extra` holds the attributes,
+including groups, or `null` if there are none. An attribute named `msg`
+appears under `data.extra.msg` and leaves the message intact.
 
 ```go
 type ImportArgs struct {
@@ -88,7 +90,8 @@ func ExampleLogger_client() {
 	}
 	entry := rec.Logs()[0]
 	data, _ := entry.Data.(map[string]any)
-	fmt.Println(entry.Level, data["msg"], data["source"])
+	extra, _ := data["extra"].(map[string]any)
+	fmt.Println(entry.Level, data["msg"], extra["source"])
 	_ = c.Close()
 	// Output: info importing contacts crm
 }
