@@ -337,7 +337,7 @@ These are forwarded as `_meta.ui` in `resources/list` and `resources/read` respo
 
 **`GenerativeUI`:** Creates an internal `FastMCP` with `name: 'generative-ui'` and registers two tools:
 - `search_components` — returns `COMPONENT_CATALOG` as JSON text in `content[0].text` (not `structuredContent` — the MCP SDK rejects arrays there); no `ui` config.
-- `generate_ui` — runs caller-supplied JS expression in `vm.runInNewContext(code, sandbox, { timeout: 2000 })`; sandbox contains only the component builder functions (no Node globals); no `ui` config.
+- `generate_ui` — runs the caller-supplied JS expression in QuickJS/WebAssembly (`apps/sandbox.ts`), with a 2 s timeout and a 32 MB memory limit; only JSON strings cross the boundary. Never pass host objects or functions into a `node:vm` context to run caller code: their constructors reach the host process. No `ui` config.
 
 **Component model:** Pure JSON-serializable trees. All builders return plain objects `{ type, props?, children? }`. `If` is the only exception: `.elif()` and `.else()` chaining methods are attached via `Object.defineProperty` with `enumerable: false` so Vitest's `toEqual` ignores them and only compares the data fields (`type`, `branches`, `fallback?`).
 
