@@ -13,14 +13,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Only updates to the same pull request supersede a pending run.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
-  # Each runnable example links a separate test binary. Keep line numbers
-  # for failures and coverage while limiting the size of the debug data.
-  CARGO_PROFILE_TEST_DEBUG: "1"
+  # Keep debug assertions but omit debug symbols from CI builds.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
   NEXTEST_PROFILE: ci
   # renovate: datasource=crate depName=just
   JUST_VERSION: 1.59.0
@@ -47,6 +48,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
+          cache: 'off'
           tools: just@${{ env.JUST_VERSION }}
       - run: just fmt-check
 
@@ -63,26 +65,45 @@ jobs:
       - run: just lint
 
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}, ${{ matrix.recipe }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            recipe: test
+          - os: macos-latest
+            recipe: test
+          # Split before linking. The two complementary globs cover every
+          # integration target, including new ones, in exactly one job.
+          - os: windows-latest
+            recipe: nextest --lib --bins --benches
+            cache: read-only
+          - os: windows-latest
+            recipe: nextest --examples
+          - os: windows-latest
+            recipe: nextest --test '[a-o]*'
+            cache: read-only
+          - os: windows-latest
+            recipe: nextest --test '[!a-o]*'
+            cache: read-only
+          - os: windows-latest
+            recipe: doctests
+            cache: read-only
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
     steps:
-      # Every test binary of every crate, built with all features and debug
-      # info, fills the Linux runner's disk.  These toolchains are
-      # preinstalled and unused here.
-      - name: Free disk space
-        if: runner.os == 'Linux'
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
+          # rust-cache keys by job and OS. Only one Windows job needs to save.
+          cache: ${{ matrix.cache || 'write' }}
           tools: just@${{ env.JUST_VERSION }},cargo-nextest@${{ env.NEXTEST_VERSION }}
-      - run: just test
+      - shell: bash
+        run: bash .github/with-disk-space.sh just ${{ matrix.recipe }}
 
   msrv:
     name: MSRV
@@ -107,6 +128,17 @@ jobs:
         with:
           tools: just@${{ env.JUST_VERSION }},cargo-hack@${{ env.HACK_VERSION }}
       - run: just features
+
+  crates:
+    name: Clippy per crate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }},cargo-hack@${{ env.HACK_VERSION }}
       - run: just crates
 
   doc:
@@ -151,20 +183,13 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     steps:
-      # The instrumented build under target/llvm-cov-target is several times
-      # the size of a normal build, and rust-cache needs room to clean and
-      # archive it in its post step.  Without this the runner's disk fills
-      # there, after the tests have passed.  These toolchains are preinstalled
-      # and unused here.
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
           tools: just@${{ env.JUST_VERSION }},cargo-nextest@${{ env.NEXTEST_VERSION }},cargo-llvm-cov@${{ env.LLVM_COV_VERSION }}
-      - run: just cov
+      - run: bash .github/with-disk-space.sh just cov
         env:
           FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
 
@@ -238,12 +263,6 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     steps:
-      # The interop tests build fastmcp-rs and four companion crates with all
-      # features and debug info, test binaries included, which comes close
-      # to what fills the test job's disk.  These toolchains are preinstalled
-      # and unused here.
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -256,7 +275,7 @@ jobs:
           # The script pins its dependencies inline, so its contents key the
           # uv cache; the default globs match no file in this repository.
           cache-dependency-glob: interop/*.py
-      - run: just interop
+      - run: bash .github/with-disk-space.sh just interop
         env:
           FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
 
@@ -265,7 +284,7 @@ jobs:
   ci-ok:
     name: CI passed
     if: always()
-    needs: [fmt, lint, test, msrv, features, doc, deny, coverage, spell, actionlint, conformance, interop]
+    needs: [fmt, lint, test, msrv, features, crates, doc, deny, coverage, spell, actionlint, conformance, interop]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any required job failed or was cancelled
