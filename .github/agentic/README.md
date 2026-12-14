@@ -14,6 +14,7 @@ project (Prefect is not a FastMCP dependency). Cloud workers fetch an immutable
 | `cloud-triage-health` | hourly | no | nothing; Slack on weekdays |
 | digest plan (`fastmcp-stack-digest`) | 8am Chicago, plus a check every three hours | yes | nothing; Slack |
 | audit plan (`fastmcp-stack-audit`) | 7am Chicago | yes | nothing; Slack |
+| backlog plan (`fastmcp-stack-backlog`) | hourly | yes (decide, then challenge) | under `github_writes.backlog`: closes of duplicates, replaced or already-fixed items and idle unlinked PRs, and assignments, each upheld by the challenger; everything else is recorded for a maintainer |
 | `cloud-triage-sweep` | Mondays, and daily for closes | no | closes items a maintainer labeled `sweep:close` |
 | `cloud-triage-memory-sync` | every 30 minutes | no | nothing; the search index |
 
@@ -83,6 +84,32 @@ reverted, abandoned, unassigned by a person, or still open. The agent rates each
 good, bad or unclear, so a maintainer can review them and tighten the guards when triage
 gets played. Its report goes to Slack and the `fastmcp-triage-audit` artifact; it writes
 nothing to GitHub.
+
+The backlog plan (`flows/agentic_backlog_pass.py`) works through the open backlog a few
+items an hour (`backlog.per_run`, default 4), longest-waiting first, skipping bots, security
+work and items someone has claimed. Intake only runs when something changes, and most of the
+backlog stopped changing long ago, so this is what brings old items to an end state. For each
+item `gather` collects the body, every comment and review, linked issues and PRs (closed ones
+too), CI on the head, the diff, triage's last next step and leads from triage memory. The
+`backlog` agent picks one verdict (merge, take over, guide, close, assign, fix, decide, defer
+or wait) under the maintainer's standing rules, and the `backlog_challenge` agent applies the
+adversarial-review skill and tries to refute it. `deliver` records every verdict as a
+`fastmcp-triage-disposition-<n>` artifact; an item comes up again when it changes or after
+`backlog.revisit_days` (default 14). Only upheld closes that point at something checkable (a
+duplicate, a replacement, a merged fix, or a draft or unlinked PR idle for 14 days) and
+upheld assignments (with intake's checks) are carried out, at most three a run, each checked
+against GitHub again right before it happens: the item hasn't changed since the evidence was
+gathered, nobody else claimed it, a maintainer or bot didn't open it, and it isn't security
+work, held back by its author, or labeled `breaking change`, `high-priority` or `proposal`.
+Each write is a `fastmcp-triage-decision` artifact the audit follows; a reopen counts as an
+overruled decision. Merges, takeovers, fixes and questions are never carried out: they're
+listed for the maintainer in the `fastmcp-triage-backlog` artifact. Writes follow
+`github_writes.backlog` and default to a dry run. To see what the agents would read for some
+items without writing anything:
+
+```sh
+uv run python -m flows.agentic_backlog_pass 6195 7283 --out /tmp/bundles
+```
 
 `cloud-triage-health` (`flows/agentic_health.py`, hourly, no model) checks that nothing has
 silently stopped or dropped out of view: every scheduled job ran, no triage run failed or ended
