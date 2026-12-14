@@ -32,6 +32,7 @@ import anyio
 import mcp_types
 from mcp.client.extension import ClaimContext, ClientExtension, ResultClaim
 from mcp.client.session import ClientRequestContext, ClientSession, ElicitationFnT
+from mcp.shared.exceptions import MCPError
 from mcp_types import CallToolResult
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
@@ -308,6 +309,20 @@ async def _drive_to_terminal(
         await asyncio.sleep(delay)
 
 
+async def _cancel_abandoned_task(session: ClientSession, task_id: str) -> None:
+    """Best-effort `tasks/cancel` for a task whose caller timed out or cancelled.
+
+    A transparently resolved caller never saw the task id, so it cannot cancel
+    the task itself; without this the task runs on to completion on the server.
+    Shielded and bounded so a stalled connection cannot turn a prompt timeout or
+    cancellation into a hang, and failures are swallowed so the caller's own
+    error is what propagates.
+    """
+    with anyio.move_on_after(CANCEL_ON_ABANDON_TIMEOUT, shield=True):
+        with contextlib.suppress(Exception):
+            await _send_cancel(session, task_id)
+
+
 def _inlined_call_tool_result(result: dict[str, Any] | None) -> CallToolResult:
     """Parse a completed task's inlined result dict into a `CallToolResult`."""
     return CallToolResult.model_validate(result or {})
@@ -375,11 +390,13 @@ class TasksClientExtension(ClientExtension):
                 ctx.read_timeout_seconds,
             )
         except (TimeoutError, anyio.get_cancelled_exc_class()):
-            # The caller gave up and never saw the task id, so cancel the task
-            # for them rather than leave it running on the server.
-            with anyio.move_on_after(CANCEL_ON_ABANDON_TIMEOUT, shield=True):
-                with contextlib.suppress(Exception):
-                    await _send_cancel(ctx.session, create_result.task_id)
+            await _cancel_abandoned_task(ctx.session, create_result.task_id)
+            raise
+        except MCPError as exc:
+            # A deadline that expires while a poll is in flight surfaces as the
+            # SDK's request timeout rather than `TimeoutError`.
+            if exc.code == mcp_types.REQUEST_TIMEOUT:
+                await _cancel_abandoned_task(ctx.session, create_result.task_id)
             raise
         if final.status == "completed":
             return _inlined_call_tool_result(final.result)
