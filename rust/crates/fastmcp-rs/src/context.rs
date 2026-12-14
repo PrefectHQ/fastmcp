@@ -502,6 +502,15 @@ impl Context {
         headers.as_ref()
     }
 
+    #[cfg(feature = "http-server")]
+    pub(crate) fn http_scope(&self) -> Option<crate::sessions::Scope> {
+        let Source::Live(request) = &self.inner.source else {
+            return None;
+        };
+        let parts = request.extensions.get::<http::request::Parts>()?;
+        parts.extensions.get().cloned()
+    }
+
     /// The HTTP version of a live request that came over HTTP.
     #[cfg(feature = "http-server")]
     pub(crate) fn http_version(&self) -> Option<http::Version> {

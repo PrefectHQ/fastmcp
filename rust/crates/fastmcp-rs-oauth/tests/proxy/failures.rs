@@ -121,6 +121,16 @@ impl Store for FaultyStore {
         }
         self.inner.put_if_absent(collection, key, value, ttl).await
     }
+
+    async fn put_if_present(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<bool, StoreError> {
+        self.inner.put_if_present(collection, key, value, ttl).await
+    }
 }
 
 /// What a faulty store's `put_if_absent` reports for each fault.
@@ -137,6 +147,12 @@ async fn a_faulty_store_claims_a_key_as_the_fault_says(
     if let Some(fault) = fault {
         store.fault("put_if_absent", "c", 0, fault);
     }
+    assert!(
+        !store
+            .put_if_present("c", "k", Map::new(), Ttl::Never)
+            .await
+            .unwrap()
+    );
     let got = store.put_if_absent("c", "k", Map::new(), Ttl::Never).await;
     assert_eq!(got.ok(), want);
 }

@@ -221,6 +221,17 @@ impl Store for Flaky {
         self.inner.put_if_absent(collection, key, value, ttl).await
     }
 
+    async fn put_if_present(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<bool, StoreError> {
+        self.check()?;
+        self.inner.put_if_present(collection, key, value, ttl).await
+    }
+
     async fn delete(&self, collection: &str, key: &str) -> Result<bool, StoreError> {
         self.check()?;
         self.inner.delete(collection, key).await
@@ -269,6 +280,17 @@ pub(crate) async fn fixture_with(options: Options) -> Fixture {
 
 pub(crate) async fn without_receiver() -> Fixture<()> {
     server(Options::default(), (), Webhooks::new()).await
+}
+
+#[tokio::test]
+async fn a_late_webhook_write_cannot_restore_a_removed_subscription() {
+    let f = without_receiver().await;
+    assert!(
+        !f.store
+            .put_if_present("subscriptions", "gone", Map::new(), Ttl::Never)
+            .await
+            .unwrap()
+    );
 }
 
 async fn server<R>(options: Options, receiver: R, webhooks: Webhooks) -> Fixture<R> {

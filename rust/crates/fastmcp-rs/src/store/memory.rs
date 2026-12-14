@@ -103,18 +103,19 @@ impl MemoryStore {
         Ok(())
     }
 
-    fn put_if_absent_now(
+    fn put_if_now(
         &self,
         collection: &str,
         key: &str,
         value: Map<String, Value>,
         ttl: Ttl,
+        present: bool,
     ) -> Result<bool, StoreError> {
+        let mut entries = self.entries();
         let now = self.clock.now();
         let entry = Entry::new(value, ttl, now)?;
         let key = (collection.to_owned(), key.to_owned());
-        let mut entries = self.entries();
-        if entries.live(&key, now).is_some() {
+        if entries.live(&key, now).is_some() != present {
             return Ok(false);
         }
         entries.map.insert(key, entry);
@@ -166,7 +167,17 @@ impl Store for MemoryStore {
         value: Map<String, Value>,
         ttl: Ttl,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send {
-        ready(self.put_if_absent_now(collection, key, value, ttl))
+        ready(self.put_if_now(collection, key, value, ttl, false))
+    }
+
+    fn put_if_present(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        ready(self.put_if_now(collection, key, value, ttl, true))
     }
 }
 

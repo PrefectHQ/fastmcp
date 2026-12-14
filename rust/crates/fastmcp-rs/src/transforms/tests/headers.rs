@@ -306,3 +306,43 @@ async fn a_case_variant_annotation_cannot_reveal_a_disabled_tool() {
     let absent = answer(service, "absent", call("absent", "admin", "eu", "us")).await;
     assert_eq!(hidden, absent);
 }
+
+#[tokio::test]
+async fn session_rules_hide_header_annotations_from_their_caller() {
+    use crate::{AccessToken, CancellationToken, visibility::Match};
+    let s = FastMCP::new("s").tool(deploy());
+    let snapshot=serde_json::from_value(json!({"requestId":1,"method":"tools/call","meta":{},"accessToken":AccessToken::new("token","c",[])})).unwrap();
+    let ctx = Context::detached(&s.handle(), snapshot, (), CancellationToken::new()).unwrap();
+    ctx.disable_components(Match::all()).await.unwrap();
+    let observed = answer(regional(s), "deploy", call("deploy", "admin", "eu", "us")).await;
+    assert_eq!(observed, (StatusCode::OK, "unknown tool: TOOL".into()));
+}
+
+#[tokio::test]
+async fn unreadable_session_rules_refuse_the_header_check() {
+    use crate::{
+        AccessToken, CancellationToken,
+        protocol::JsonObject,
+        store::{AnyStore, MemoryStore, Store, Ttl},
+    };
+    let store = AnyStore::new(MemoryStore::new());
+    let s = FastMCP::new("s")
+        .tool(deploy())
+        .session_store(store.clone());
+    let snapshot=serde_json::from_value(json!({"requestId":1,"method":"tools/call","meta":{},"accessToken":AccessToken::new("token","c",[])})).unwrap();
+    let ctx = Context::detached(&s.handle(), snapshot, (), CancellationToken::new()).unwrap();
+    store
+        .put(
+            "fastmcp_state",
+            &ctx.rules_key().unwrap(),
+            JsonObject::new(),
+            Ttl::Never,
+        )
+        .await
+        .unwrap();
+    let result = regional(s)
+        .oneshot(call("deploy", "admin", "eu", "us"))
+        .await
+        .unwrap();
+    assert_eq!(result.status(), StatusCode::INTERNAL_SERVER_ERROR);
+}

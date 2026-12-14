@@ -24,6 +24,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Component versions](versions.md) explains how to register versions, request a version, and limit the versions a server exposes.
 - [Transforms](transforms.md): Rename, namespace, reshape, or hide components, serve prompts and resources through tools, and list a search tool in place of many tools, the way Python FastMCP's transforms do.
 - [Visibility](visibility.md) explains how to enable or disable components by name, key, tag, kind or version while a server runs.
+- [Sessions](sessions.md) explains named sessions, user state and caller-specific visibility.
 - [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own axum application.
 - [Server Cards](server-cards.md): Publish a JSON document at `<endpoint>/server-card` that tells a client or registry where the server is and which protocol versions it speaks, before any connection.
 - [Manifest](manifest.md): Describe a server as JSON, in the shape of Python FastMCP's `fastmcp inspect --format fastmcp`, to review what it offers or to compare it with its Python twin.

@@ -72,7 +72,7 @@ use fastmcp::store::{Clock, Entry, Store, StoreError, SystemClock, Ttl};
 use serde_json::{Map, Value};
 
 use sanitize::{MAX_COLLECTION_LENGTH, max_key_length, sanitize};
-use tree::PutIfAbsent;
+use tree::ConditionalPut;
 
 /// A [`Store`] that keeps entries in files under one directory.  Several
 /// processes can share a directory: a put replaces a file in one rename,
@@ -240,10 +240,32 @@ impl Store for FileStore {
         let data = Entry::new(value, ttl, now)?.to_document();
         let root = self.root.clone();
         let link = move || tree::put_if_absent(&root, &dir, &file, data.as_bytes(), now);
-        match blocking(link).await? {
-            PutIfAbsent::Stored => Ok(true),
-            PutIfAbsent::Present => Ok(false),
-            PutIfAbsent::Unreadable(reason) => Err(StoreError::Unreadable {
+        blocking(link).await?.stored(collection, key)
+    }
+
+    async fn put_if_present(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<bool, StoreError> {
+        let (dir, file) = self.names(collection, key)?;
+        let data = Entry::new(value, ttl, self.clock.now())?.to_document();
+        let root = self.root.clone();
+        let clock = self.clock.clone();
+        let replace =
+            move || tree::put_if_present(&root, &dir, &file, data.as_bytes(), clock.as_ref());
+        blocking(replace).await?.stored(collection, key)
+    }
+}
+
+impl ConditionalPut {
+    fn stored(self, collection: &str, key: &str) -> Result<bool, StoreError> {
+        match self {
+            ConditionalPut::Stored => Ok(true),
+            ConditionalPut::Skipped => Ok(false),
+            ConditionalPut::Unreadable(reason) => Err(StoreError::Unreadable {
                 collection: collection.to_owned(),
                 key: key.to_owned(),
                 reason,

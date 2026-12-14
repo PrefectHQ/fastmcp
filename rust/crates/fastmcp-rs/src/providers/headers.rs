@@ -83,7 +83,7 @@ pub(crate) async fn called_tool(
 
 /// The request id and tool name of `body`, when it is a `tools/call` made
 /// with a protocol version whose headers rmcp checks.
-fn called(
+pub(crate) fn called(
     parts: &http::request::Parts,
     body: &[u8],
 ) -> Option<(

@@ -75,6 +75,7 @@ hmac = "0.13.0"
 # The authorization server parses URLs with the same crate pydantic's AnyUrl
 # uses, so it normalizes a redirect URI exactly as Python FastMCP does.
 url = "2.5.9"
+uuid = { version = "1.26.1", features = ["v4"] }
 percent-encoding = "2.3.2"
 subtle = "2.6.1"
 httpdate = "1.0.3"

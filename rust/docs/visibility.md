@@ -24,9 +24,9 @@ fn main() {
 ```
 
 The last matching rule decides. `enable_only` replaces earlier rules with an
-allowlist. Later calls to `enable` or `disable` still apply. Every client of
-the server shares its rules. Use [auth checks](auth-checks.md) for decisions
-about individual callers. Enabling a component keeps its auth checks in force.
+allowlist. Later calls to `enable` or `disable` still apply. Every client shares
+the server rules. A [caller rule](sessions.md) can override them for one
+user. Enabling a component keeps its [auth checks](auth-checks.md) in force.
 
 ## Select components
 

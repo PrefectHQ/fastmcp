@@ -58,6 +58,16 @@ impl Store for AnyStore {
     ) -> Result<bool, StoreError> {
         self.0.put_if_absent(collection, key, value, ttl).await
     }
+
+    async fn put_if_present(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<bool, StoreError> {
+        self.0.put_if_present(collection, key, value, ttl).await
+    }
 }
 
 /// The object-safe form of [`Store`] that an [`AnyStore`] holds.
@@ -83,6 +93,14 @@ trait DynStore: Send + Sync {
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
 
     fn put_if_absent<'a>(
+        &'a self,
+        collection: &'a str,
+        key: &'a str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+
+    fn put_if_present<'a>(
         &'a self,
         collection: &'a str,
         key: &'a str,
@@ -126,5 +144,15 @@ impl<S: Store> DynStore for S {
         ttl: Ttl,
     ) -> BoxFuture<'a, Result<bool, StoreError>> {
         Store::put_if_absent(self, collection, key, value, ttl).boxed()
+    }
+
+    fn put_if_present<'a>(
+        &'a self,
+        collection: &'a str,
+        key: &'a str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Store::put_if_present(self, collection, key, value, ttl).boxed()
     }
 }

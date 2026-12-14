@@ -169,6 +169,19 @@ impl<S: Store> Store for EncryptedStore<S> {
             .put_if_absent(collection, key, envelope, ttl)
             .await
     }
+
+    async fn put_if_present(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<bool, StoreError> {
+        let envelope = seal(&self.keys[0], &value);
+        self.inner
+            .put_if_present(collection, key, envelope, ttl)
+            .await
+    }
 }
 
 impl<S> EncryptedStore<S> {

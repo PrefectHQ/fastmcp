@@ -5,8 +5,8 @@
 //! time to live or none.  It is the Rust form of the py-key-value interface
 //! that Python `FastMCP` uses: `get`, `put` with a [`Ttl`], and a `delete`
 //! that reports whether this call removed a value that had not expired,
-//! and a `put_if_absent` that claims a key for one caller only.  There is
-//! no way to list keys.
+//! a `put_if_absent` that claims a key for one caller only, and a
+//! `put_if_present` that only replaces a live entry. There is no way to list keys.
 //!
 //! [`MemoryStore`] keeps entries in this process.  Companion crates hold
 //! the other backends: `fastmcp-rs-store-file` keeps entries in a directory
@@ -119,6 +119,21 @@ pub trait Store: Send + Sync + 'static {
     /// Returns the errors [`put`](Store::put) returns, for the same values
     /// and TTLs.
     fn put_if_absent(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Atomically replaces a live entry and its TTL. Returns `false`
+    /// when the key is missing or expired, so a late writer cannot
+    /// recreate a deleted entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors [`put`](Self::put) returns.
+    fn put_if_present(
         &self,
         collection: &str,
         key: &str,

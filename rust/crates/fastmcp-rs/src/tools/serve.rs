@@ -155,7 +155,10 @@ impl ServerHandle {
     ) -> impl Future<Output = Result<CallToolResponse, RequestError>> + Send + '_ {
         // A prompt can call its own synthetic tool. Box the dispatch
         // future before polling it so the nesting check can stop the cycle.
-        Box::pin(self.run_tool(params, ctx, None))
+        Box::pin(async move {
+            let scope = crate::sessions::Scope::nested(self, &ctx).await?;
+            scope.run(self.run_tool(params, ctx, None)).await
+        })
     }
 
     /// The terminal call. Only the request's interceptor chain supplies a
@@ -230,6 +233,11 @@ impl ServerHandle {
     /// The tasks extension reads it before it makes a task, so that a
     /// hidden tool answers a task call as an unknown one does.
     pub async fn find_tool(&self, name: &str, ctx: &Context) -> Option<FoundTool> {
+        let scope = crate::sessions::Scope::lookup(self, ctx).await.ok()?;
+        scope.run(self.find_in_scope(name, ctx)).await
+    }
+
+    async fn find_in_scope(&self, name: &str, ctx: &Context) -> Option<FoundTool> {
         let found = if let Some(tool) = injected(ctx, name) {
             tool.runnable_by(self, &Access::of(ctx)).then(|| FoundTool {
                 definition: tool.definition().clone(),

@@ -12,9 +12,11 @@ pub(crate) use dispatch::Dispatch;
 use std::{collections::BTreeSet, sync::Arc};
 
 use crate::{FastMCP, ServerHandle, auth::Component, server::Changed, versions::VersionSpec};
+use serde::{Deserialize, Serialize};
 
 /// The kinds of component a [`Match`] selects.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ComponentKind {
     /// A tool.
     Tool,
@@ -60,18 +62,45 @@ impl<'a> Component<'a> {
 /// Selects components for a visibility rule. A component must meet every
 /// supplied criterion, and any one value within a criterion suffices.
 /// An empty selector matches nothing. [`Match::all`] matches everything.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[must_use]
 pub struct Match {
+    #[serde(rename = "match_all")]
     all: bool,
     names: Option<BTreeSet<String>>,
     keys: Option<BTreeSet<String>>,
     tags: Option<BTreeSet<String>>,
+    #[serde(rename = "components")]
     kinds: Option<Vec<ComponentKind>>,
+    #[serde(serialize_with = "serialize_version")]
     version: Option<VersionSpec>,
 }
 
+#[expect(
+    clippy::ref_option,
+    reason = "serde passes the entire field by reference"
+)]
+fn serialize_version<S: serde::Serializer>(
+    version: &Option<VersionSpec>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    version
+        .as_ref()
+        .map(|v| serde_json::json!({"eq":v.eq,"gte":v.gte,"lt":v.lt}))
+        .serialize(serializer)
+}
+
 impl Match {
+    pub(crate) fn normalized(mut self) -> Self {
+        self.tags = self.tags.filter(|tags| !tags.is_empty());
+        self.kinds = self.kinds.filter(|kinds| !kinds.is_empty());
+        if let Some(kinds) = &mut self.kinds {
+            kinds.sort_by_key(|kind| kind.key("", None));
+            kinds.dedup();
+        }
+        self
+    }
+
     /// Match every component, regardless of any other criteria.
     pub fn all() -> Self {
         Self {
@@ -152,17 +181,24 @@ impl Match {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Rules {
     only: bool,
-    rules: Arc<Vec<(Match, bool)>>,
+    global: Arc<Vec<(Match, bool)>>,
+    caller: Arc<[(Match, bool)]>,
 }
 
 impl Rules {
+    pub(crate) fn overlay(mut self, caller: Arc<[(Match, bool)]>) -> Self {
+        self.caller = caller;
+        self
+    }
+
     pub(crate) fn active(&self) -> bool {
-        !self.rules.is_empty()
+        !self.global.is_empty() || !self.caller.is_empty()
     }
 
     fn decision(&self, component: Component<'_>) -> Option<bool> {
-        self.rules
+        self.global
             .iter()
+            .chain(self.caller.iter())
             .rev()
             .find(|(selector, _)| selector.matches(component))
             .map(|(_, enabled)| *enabled)
@@ -201,9 +237,9 @@ impl ServerHandle {
             let before = rules.clone();
             if only || selector.all {
                 rules.only = only;
-                rules.rules = Arc::default();
+                rules.global = Arc::default();
             }
-            let list = Arc::make_mut(&mut rules.rules);
+            let list = Arc::make_mut(&mut rules.global);
             list.retain(|(old, _)| old != &selector);
             list.push((selector, enabled));
             Change::new(self, before, rules.clone())
@@ -212,7 +248,7 @@ impl ServerHandle {
     }
 
     pub(crate) fn visibility(&self) -> Rules {
-        self.read().visibility.clone()
+        crate::sessions::overlay(self, self.read().visibility.clone())
     }
 }
 

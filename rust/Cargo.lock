@@ -912,6 +912,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "url",
+ "uuid",
  "yaml_serde",
 ]
 

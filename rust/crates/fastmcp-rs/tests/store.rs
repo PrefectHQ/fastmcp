@@ -180,6 +180,16 @@ async fn a_collection_puts_only_when_absent() {
     );
 }
 
+#[tokio::test]
+async fn a_collection_replaces_only_live_values() {
+    let names = Collection::<Vec<String>>::new(AnyStore::new(MemoryStore::new()), "names");
+    let value = vec!["updated".to_owned()];
+    assert!(!names.put_if_present("k", &value, Ttl::Never).await.unwrap());
+    names.put("k", &Vec::new(), Ttl::Never).await.unwrap();
+    assert!(names.put_if_present("k", &value, Ttl::Never).await.unwrap());
+    assert_eq!(names.get("k").await.unwrap(), Some(value));
+}
+
 fn wrapped_items(items: Value) -> Map<String, Value> {
     Map::from_iter([("items".to_owned(), items)])
 }

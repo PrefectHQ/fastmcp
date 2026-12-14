@@ -179,22 +179,47 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> Store for RedisStore<C> 
         value: Map<String, Value>,
         ttl: Ttl,
     ) -> Result<bool, StoreError> {
+        self.put_if(collection, key, value, ttl, false).await
+    }
+
+    async fn put_if_present(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<bool, StoreError> {
+        self.put_if(collection, key, value, ttl, true).await
+    }
+}
+
+impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisStore<C> {
+    async fn put_if(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+        present: bool,
+    ) -> Result<bool, StoreError> {
         let (redis_key, document, seconds) = self.document(collection, key, value, ttl)?;
         let mut expected = Vec::new();
         loop {
             let mut script = Cmd::new();
             script
                 .arg("EVAL")
-                .arg(PUT_IF_ABSENT)
+                .arg(CONDITIONAL_PUT)
                 .arg(1)
                 .arg(&redis_key)
                 .arg(&expected)
                 .arg(&document)
-                .arg(seconds.unwrap_or(0));
-            let redis::Value::BulkString(current) = self.query(&script).await? else {
-                return Ok(true);
+                .arg(seconds.unwrap_or(0))
+                .arg(u8::from(present));
+            let result = self.query(&script).await?;
+            let redis::Value::BulkString(current) = result else {
+                return Ok(matches!(result, redis::Value::Int(1)));
             };
-            if self.live(Some(current.clone())).is_some() {
+            if self.live(Some(current.clone())).is_some() != present {
                 return Ok(false);
             }
             expected = current;
@@ -202,12 +227,15 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> Store for RedisStore<C> 
     }
 }
 
-/// Sets `KEYS[1]` to `ARGV[2]` when it is missing or holds `ARGV[1]`, with
-/// an expiry of `ARGV[3]` seconds unless that is 0, and returns 1;
-/// otherwise returns what the key holds.  A missing key and the empty
-/// string both match an empty `ARGV[1]`; neither is an entry document.
-const PUT_IF_ABSENT: &str = r"
+/// Compare the stored bytes with the document last checked for expiry.
+/// In update mode (`ARGV[4] = 1`), never write a missing key or match
+/// an empty document. The first call returns the current bytes for
+/// inspection and the next one replaces them only if unchanged.
+const CONDITIONAL_PUT: &str = r"
 local current = redis.call('GET', KEYS[1])
+if ARGV[4] == '1' and (not current or current == '') then
+    return 0
+end
 if current ~= false and current ~= ARGV[1] then
     return current
 end

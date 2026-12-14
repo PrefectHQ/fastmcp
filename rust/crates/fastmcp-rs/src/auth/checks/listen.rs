@@ -197,6 +197,13 @@ impl Listener {
     /// of every server the change passed through allow it, each under the
     /// name or URI that server lists it by.
     pub(crate) async fn changes(&self, event: &Event) -> Changed {
+        let Ok(scope) = crate::sessions::Scope::nested(&self.server, &self.context).await else {
+            return Changed::NONE;
+        };
+        scope.run(self.scoped_changes(event)).await
+    }
+
+    async fn scoped_changes(&self, event: &Event) -> Changed {
         if let Some(change) = &event.visibility {
             return self.visibility_changed(change).await;
         }
@@ -246,6 +253,13 @@ impl Listener {
     /// `AuthMiddleware` is on the server: a source's skills load only for a
     /// request, so the listener cannot tell what such a URI is.
     pub(crate) async fn hears_update(&self, uri: &str) -> bool {
+        let Ok(scope) = crate::sessions::Scope::nested(&self.server, &self.context).await else {
+            return false;
+        };
+        scope.run(self.scoped_update(uri)).await
+    }
+
+    async fn scoped_update(&self, uri: &str) -> bool {
         // A mounted server can hide a resource that looks unregistered to
         // this server. Resolve its URI as a read would before telling the
         // subscriber it changed.

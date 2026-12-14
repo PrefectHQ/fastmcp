@@ -16,6 +16,7 @@ use crate::{
 /// added. Keep both versions without holding the originating server alive.
 #[derive(Debug)]
 pub(crate) struct Change {
+    caller: Option<String>,
     origin: Weak<Shared>,
     before: Rules,
     after: Rules,
@@ -25,10 +26,18 @@ pub(crate) struct Change {
 impl Change {
     pub(super) fn new(server: &ServerHandle, before: Rules, after: Rules) -> Self {
         Self {
+            caller: None,
             origin: Arc::downgrade(&server.shared),
             before,
             after,
             touched: None,
+        }
+    }
+
+    pub(crate) fn caller(server: &ServerHandle, key: String, before: Rules, after: Rules) -> Self {
+        Self {
+            caller: Some(key),
+            ..Self::new(server, before, after)
         }
     }
 
@@ -51,12 +60,16 @@ impl Change {
         nested.insert(Snapshot {
             origin: self.origin.clone(),
             rules: rules.clone(),
+            caller: self.caller.is_some(),
             registration,
         });
         nested
     }
 
     pub(crate) async fn changed(&self, ctx: &Context) -> Changed {
+        if self.caller.is_some() && self.caller != ctx.rules_key() {
+            return Changed::NONE;
+        }
         let Some(touched) = &self.touched else {
             return self.compare(ctx, None).await;
         };
@@ -87,12 +100,17 @@ impl Change {
 
 #[derive(Clone)]
 struct Snapshot {
+    caller: bool,
     origin: Weak<Shared>,
     rules: Rules,
     registration: Option<(Arc<Guarded>, bool)>,
 }
 
 impl Context {
+    pub(crate) fn comparing_visibility(&self) -> bool {
+        self.get::<Snapshot>().is_some()
+    }
+
     pub(crate) fn listing_registration(&self) -> Option<(Arc<Guarded>, bool)> {
         self.get::<Snapshot>()
             .filter(|snapshot| {
@@ -107,6 +125,15 @@ impl Context {
         let server = self.server();
         self.get::<Snapshot>()
             .filter(|snapshot| snapshot.origin.ptr_eq(&Arc::downgrade(&server.shared)))
-            .map_or_else(|| server.visibility(), |snapshot| snapshot.rules)
+            .map_or_else(
+                || server.visibility(),
+                |snapshot| {
+                    if snapshot.caller {
+                        snapshot.rules
+                    } else {
+                        crate::sessions::overlay(server, snapshot.rules)
+                    }
+                },
+            )
     }
 }

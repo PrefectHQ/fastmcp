@@ -126,7 +126,10 @@ impl Handler {
                 Some(started),
             );
             let chain = chain.instrument(started.span());
-            let outcome = crate::auth::with_caller(caller, chain).await;
+            let outcome = match crate::sessions::Scope::request(&ctx).await {
+                Ok(scope) => scope.run(crate::auth::with_caller(caller, chain)).await,
+                Err(error) => Err(error.into()),
+            };
             let mask = ctx.mask_error_details();
             let tool = telemetry::tool_failure(outcome.as_ref().err(), mask, ctx.component());
             let output = O::settle(outcome, mask, ctx.component()).and_then(|output| {

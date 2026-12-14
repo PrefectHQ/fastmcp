@@ -416,11 +416,27 @@ impl Store for BrokenStore {
     ) -> impl Future<Output = Result<bool, StoreError>> + Send {
         ready(Err(broken()))
     }
+
+    fn put_if_present(
+        &self,
+        _: &str,
+        _: &str,
+        _: Map<String, Value>,
+        _: Ttl,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        ready(Err(broken()))
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failing_store_refuses_the_assertion_without_using_up_its_jti() {
     let (logs, _guard) = Logs::capture();
+    assert!(
+        BrokenStore
+            .put_if_present("c", "k", Map::new(), Ttl::Never)
+            .await
+            .is_err()
+    );
     let validator = validator_with(Clock::system(), AnyStore::new(BrokenStore), 1000);
     let result = validator
         .remember_jti(CLIENT, "j", now() + 60.0, now())

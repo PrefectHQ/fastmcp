@@ -74,6 +74,7 @@ pub async fn check_store<S: Store>(open: impl Fn(ManualClock) -> S) {
     checker.never_keeps_the_value().await;
     checker.awkward_names_are_distinct().await;
     checker.concurrent_deletes_have_one_winner().await;
+    checker.put_if_present_updates_only_live_entries().await;
     checker.put_if_absent_stores_only_when_absent().await;
     checker.put_if_absent_rejects_a_zero_ttl().await;
     checker.put_if_absent_replaces_an_expired_value().await;
@@ -324,6 +325,43 @@ impl<S: Store, F: Fn(ManualClock) -> S> Checker<'_, F> {
             wins, 1,
             "storetest: concurrent deletes that returned true, of {DELETERS}"
         );
+    }
+
+    async fn put_if_present_updates_only_live_entries(&self) {
+        let (store, clock) = self.open();
+        let c = collection("put_if_present");
+        assert!(
+            !store
+                .put_if_present(&c, "k", Map::new(), Ttl::Never)
+                .await
+                .unwrap()
+        );
+        store.put(&c, "k", Map::new(), Ttl::Never).await.unwrap();
+        let value = object(json!({"v":2}));
+        assert!(
+            store
+                .put_if_present(&c, "k", value.clone(), hours(1))
+                .await
+                .unwrap()
+        );
+        assert_eq!(store.get(&c, "k").await.unwrap(), Some(value));
+        clock.advance(Duration::from_secs(3600));
+        assert!(
+            !store
+                .put_if_present(&c, "k", Map::new(), Ttl::Never)
+                .await
+                .unwrap()
+        );
+        assert_eq!(store.get(&c, "k").await.unwrap(), None);
+        store.put(&c, "k", Map::new(), Ttl::Never).await.unwrap();
+        assert!(store.delete(&c, "k").await.unwrap());
+        assert!(
+            !store
+                .put_if_present(&c, "k", Map::new(), Ttl::Never)
+                .await
+                .unwrap()
+        );
+        assert_eq!(store.get(&c, "k").await.unwrap(), None);
     }
 
     async fn put_if_absent_stores_only_when_absent(&self) {

@@ -69,6 +69,20 @@ async fn the_file_store_passes_the_store_checks() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_update_racing_a_delete_cannot_restore_the_entry() {
+    let (first, dir, clock) = open();
+    let second = FileStore::new(dir.path()).unwrap().with_clock(clock);
+    first.put("c", "k", Map::new(), Ttl::Never).await.unwrap();
+    let (updated, deleted) = tokio::join!(
+        first.put_if_present("c", "k", object(json!({"revision": 2})), Ttl::Never),
+        second.delete("c", "k"),
+    );
+    updated.unwrap();
+    assert!(deleted.unwrap());
+    assert!(first.get("c", "k").await.unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn two_file_store_instances_replace_one_expired_entry_once() {
     let (first, dir, clock) = open();
     let second = FileStore::new(dir.path())
@@ -161,6 +175,8 @@ async fn reports_a_file_that_is_not_an_entry() {
         err.to_string(),
         r#"the value of "k" in collection "c" cannot be read: its value is missing or not a JSON object"#
     );
+    let err = store.put_if_present("c", "k", Map::new(), Ttl::Never).await;
+    assert!(matches!(err, Err(StoreError::Unreadable { .. })), "{err:?}");
     let err = store.put_if_absent("c", "k", Map::new(), Ttl::Never).await;
     assert!(matches!(err, Err(StoreError::Unreadable { .. })), "{err:?}");
     assert!(!store.delete("c", "k").await.unwrap());

@@ -85,13 +85,13 @@ fn write_temp(dir: &Dir, temp: &str, data: &[u8]) -> io::Result<()> {
     out.sync_all()
 }
 
-/// What [`put_if_absent`] did.
+/// The outcome of an atomic conditional write.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum PutIfAbsent {
+pub(crate) enum ConditionalPut {
     /// It stored the entry.
     Stored,
-    /// An entry that had not expired was there.
-    Present,
+    /// The entry did not meet the condition.
+    Skipped,
     /// A file that does not hold an entry document was there, for this
     /// reason.
     Unreadable(String),
@@ -112,7 +112,7 @@ pub(crate) fn put_if_absent(
     file: &str,
     data: &[u8],
     now: SystemTime,
-) -> io::Result<PutIfAbsent> {
+) -> io::Result<ConditionalPut> {
     let dir = create_collection(root, dir)?;
     let temp = temp_name();
     let result = write_temp(&dir, &temp, data).and_then(|()| {
@@ -120,6 +120,35 @@ pub(crate) fn put_if_absent(
         link(&dir, &temp, file, now)
     });
     let _ = dir.remove_file(&temp);
+    result
+}
+
+/// A delete and a replacement share the lock, so a write that started
+/// before deletion cannot reinstall the old entry.
+pub(crate) fn put_if_present(
+    root: &Dir,
+    dir: &str,
+    file: &str,
+    data: &[u8],
+    clock: &dyn fastmcp::store::Clock,
+) -> io::Result<ConditionalPut> {
+    let Some(dir) = collection(root, dir)? else {
+        return Ok(ConditionalPut::Skipped);
+    };
+    let temp = temp_name();
+    let result = write_temp(&dir, &temp, data).and_then(|()| {
+        let _lock = put_lock(root)?;
+        match existing(&dir, file, clock.now())? {
+            Existing::Live => dir
+                .rename(&temp, &dir, file)
+                .map(|()| ConditionalPut::Stored),
+            Existing::Unreadable(reason) => Ok(ConditionalPut::Unreadable(reason)),
+            Existing::Replaceable(_) => Ok(ConditionalPut::Skipped),
+        }
+    });
+    if !matches!(result, Ok(ConditionalPut::Stored)) {
+        let _ = dir.remove_file(&temp);
+    }
     result
 }
 
@@ -181,15 +210,15 @@ fn acquire_put_lock(
 }
 
 /// Links `temp` to `file` until it is linked or a live entry is there.
-fn link(dir: &Dir, temp: &str, file: &str, now: SystemTime) -> io::Result<PutIfAbsent> {
+fn link(dir: &Dir, temp: &str, file: &str, now: SystemTime) -> io::Result<ConditionalPut> {
     loop {
         match dir.hard_link(temp, dir, file) {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            result => return result.map(|()| PutIfAbsent::Stored),
+            result => return result.map(|()| ConditionalPut::Stored),
         }
         match existing(dir, file, now)? {
-            Existing::Live => return Ok(PutIfAbsent::Present),
-            Existing::Unreadable(reason) => return Ok(PutIfAbsent::Unreadable(reason)),
+            Existing::Live => return Ok(ConditionalPut::Skipped),
+            Existing::Unreadable(reason) => return Ok(ConditionalPut::Unreadable(reason)),
             Existing::Replaceable(read) => replace_expired(dir, file, read.as_ref())?,
         }
     }
@@ -272,6 +301,7 @@ pub(crate) fn take(root: &Dir, dir: &str, file: &str) -> io::Result<Option<Vec<u
     let Some(dir) = collection(root, dir)? else {
         return Ok(None);
     };
+    let _lock = put_lock(root)?;
     let Some(claimed) = claim(&dir, file)? else {
         return Ok(None);
     };
@@ -579,13 +609,13 @@ mod tests {
 
         assert_eq!(
             handle_rx.recv().unwrap().join().unwrap(),
-            super::PutIfAbsent::Stored
+            super::ConditionalPut::Stored
         );
         assert!(dir.exists("k.json"), "cull removed the fresh replay claim");
         assert_eq!(
             super::put_if_absent(&root, "jtis", "k.json", live.to_document().as_bytes(), now)
                 .unwrap(),
-            super::PutIfAbsent::Present
+            super::ConditionalPut::Skipped
         );
     }
 
@@ -732,7 +762,7 @@ mod tests {
             super::put_if_absent(&root, "jtis", "k.json", entry.to_document().as_bytes(), now)
                 .unwrap();
 
-        assert!(matches!(result, super::PutIfAbsent::Unreadable(_)));
+        assert!(matches!(result, super::ConditionalPut::Unreadable(_)));
         assert_eq!(root.read_to_string("jtis/k.json").unwrap(), "invalid");
     }
 
@@ -817,11 +847,11 @@ mod tests {
         assert_ne!(first, second);
         assert!(matches!(
             first,
-            super::PutIfAbsent::Stored | super::PutIfAbsent::Present
+            super::ConditionalPut::Stored | super::ConditionalPut::Skipped
         ));
         assert!(matches!(
             second,
-            super::PutIfAbsent::Stored | super::PutIfAbsent::Present
+            super::ConditionalPut::Stored | super::ConditionalPut::Skipped
         ));
     }
 

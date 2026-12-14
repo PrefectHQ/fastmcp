@@ -112,6 +112,7 @@ pub mod prompts;
 pub mod providers;
 pub mod resources;
 mod server;
+pub mod sessions;
 pub mod skills;
 pub mod store;
 mod subscriptions;
