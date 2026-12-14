@@ -6,7 +6,8 @@ use tempfile::TempDir;
 use super::{SkillsDirectoryProvider, expand_home};
 use crate::{
     FastMCP,
-    skills::fixtures::{capture_logs, connect, write_skill},
+    server::logs::Logs,
+    skills::fixtures::{connect, write_skill},
 };
 
 async fn listed(mcp: &FastMCP) -> Vec<String> {
@@ -135,7 +136,7 @@ async fn a_reload_that_finds_an_invalid_folder_keeps_the_last_valid_skills() {
 
 #[tokio::test]
 async fn reload_on_request_follows_the_disk_and_logs_a_broken_edit() {
-    let (logs, _guard) = capture_logs();
+    let (logs, _guard) = Logs::capture();
     let root = two_skills();
     let provider = SkillsDirectoryProvider::builder([root.path()])
         .reload_on_request()

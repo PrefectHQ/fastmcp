@@ -14,9 +14,10 @@ use crate::{
     Context, FastMCP,
     client::{Client, ClientError},
     resources::{Params, Resource},
+    server::logs::Logs,
     skills::{
         LoadError, Skill, SkillCatalogProvider, SkillSource,
-        fixtures::{capture_logs, connect, directory},
+        fixtures::{connect, directory},
         source::Skills,
     },
 };
@@ -161,7 +162,7 @@ async fn the_server_extension_declares_directory_read() {
 
 #[tokio::test]
 async fn the_server_own_skill_wins_a_path_as_a_whole() {
-    let (logs, _guard) = capture_logs();
+    let (logs, _guard) = Logs::capture();
     let own = skill("review", &[]);
     let later = skill("review", &["extra.md"]);
     let mcp = FastMCP::new("s")
@@ -234,7 +235,7 @@ async fn a_later_skill_inside_or_around_an_earlier_one_is_left_out(
 
 #[tokio::test]
 async fn a_failing_source_is_logged_and_the_others_still_serve() {
-    let (logs, _guard) = capture_logs();
+    let (logs, _guard) = Logs::capture();
     let mcp = FastMCP::new("s")
         .skill_source(failing("database down"))
         .skill_source(source(&[("review", skill("review", &[]))]));
@@ -512,7 +513,7 @@ fn panicking() -> impl SkillSource {
 
 #[tokio::test]
 async fn a_source_that_panics_is_left_out_and_the_rest_still_serves() {
-    let (logs, _guard) = capture_logs();
+    let (logs, _guard) = Logs::capture();
     let note = Resource::new("data://x", |_: Context, _: Params| async { "x" }).unwrap();
     let mcp = FastMCP::new("s")
         .resource(note)
@@ -542,7 +543,7 @@ async fn a_source_that_panics_is_left_out_and_the_rest_still_serves() {
 
 #[tokio::test]
 async fn a_problem_that_lasts_is_logged_once() {
-    let (logs, _guard) = capture_logs();
+    let (logs, _guard) = Logs::capture();
     let mcp = FastMCP::new("s")
         .skill(skill("review", &[]))
         .skill_source(source(&[("review", skill("review", &["x.md"]))]))

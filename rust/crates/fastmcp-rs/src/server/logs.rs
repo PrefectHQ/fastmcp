@@ -3,7 +3,7 @@
 
 use std::{
     fmt,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use tracing::{
@@ -18,6 +18,13 @@ pub(crate) struct Logs(Arc<Mutex<Vec<String>>>);
 impl Logs {
     /// Records the events on this thread until the guard drops.
     pub(crate) fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
+        // With just one registered dispatcher, tracing caches the interest
+        // of the thread that reaches a callsite first. Keep a second, silent
+        // dispatcher registered so a thread without a subscriber cannot
+        // disable a warning for the thread capturing it.
+        static SILENT: LazyLock<tracing::Dispatch> =
+            LazyLock::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+        LazyLock::force(&SILENT);
         let logs = Self::default();
         let guard = tracing::subscriber::set_default(logs.clone());
         (logs, guard)
@@ -65,6 +72,20 @@ impl Subscriber for Logs {
 #[cfg(test)]
 mod tests {
     use super::Logs;
+
+    fn warn(message: &str) {
+        tracing::warn!("{message}");
+    }
+
+    #[test]
+    fn capture_records_a_warning_first_emitted_on_another_thread() {
+        let (logs, _guard) = Logs::capture();
+        std::thread::spawn(|| warn("outside")).join().unwrap();
+
+        warn("inside");
+
+        assert_eq!(logs.messages(), ["inside"]);
+    }
 
     #[test]
     fn events_inside_spans_are_recorded() {

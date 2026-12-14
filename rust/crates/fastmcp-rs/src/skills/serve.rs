@@ -234,11 +234,7 @@ mod tests {
     use rstest::rstest;
     use serde_json::{Value, json};
 
-    use crate::{
-        FastMCP,
-        client::Client,
-        skills::{Skill, fixtures::capture_logs},
-    };
+    use crate::{FastMCP, client::Client, server::logs::Logs, skills::Skill};
 
     fn triage() -> Skill {
         Skill::new("triage", "Sort bugs.", "Check for duplicates.\n")
@@ -388,7 +384,7 @@ mod tests {
 
     #[tokio::test]
     async fn replacing_a_skill_warns_and_drops_its_files() {
-        let (logs, _guard) = capture_logs();
+        let (logs, _guard) = Logs::capture();
         let replacement = Skill::new("triage", "Sort bugs again.", "").unwrap();
         let mcp = FastMCP::new("s").skills([triage(), replacement]);
         let client = connect(&mcp).await;
