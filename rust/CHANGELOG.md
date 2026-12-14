@@ -21,6 +21,10 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
 
 ### Added
 
+- [Response caching](docs/builtin-middleware.md#cache-responses) stores
+  successful tool calls, resource reads, rendered prompts and lists by caller
+  and version. Registry changes and notifications invalidate cached results.
+
 - [Sessions](docs/sessions.md) persist JSON state for an authenticated user
   or a named session. Add `SessionProvider` to expose creation and deletion.
   Callers can have their own visibility rules, and servers can limit state

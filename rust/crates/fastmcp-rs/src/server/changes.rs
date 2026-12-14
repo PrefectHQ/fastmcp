@@ -86,6 +86,8 @@ impl Relay {
 /// Sends each change to every [`Changes`] receiver, and on to each relay:
 /// the bus of each server that mounts this one.
 pub(crate) struct ChangeBus {
+    instance: [u8; 16],
+    generation: AtomicU64,
     sender: broadcast::Sender<Event>,
     relays: Mutex<Vec<Relay>>,
     /// The ids of the changes this bus sent last, newest first.
@@ -101,6 +103,8 @@ impl std::fmt::Debug for ChangeBus {
 impl Default for ChangeBus {
     fn default() -> Self {
         Self {
+            instance: rand::random(),
+            generation: AtomicU64::default(),
             sender: broadcast::Sender::new(CAPACITY),
             relays: Mutex::default(),
             sent: Mutex::default(),
@@ -109,6 +113,15 @@ impl Default for ChangeBus {
 }
 
 impl ChangeBus {
+    /// A fresh namespace on restart, even when a store survives this server.
+    pub(crate) fn revision(&self) -> ([u8; 16], u64) {
+        (self.instance, self.generation.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn invalidate(&self) {
+        self.generation.fetch_add(1, Ordering::Release);
+    }
+
     /// Sends `changed` to the receivers and the relays, if any list
     /// changed.  With no receivers there is nobody to tell, so the send's
     /// error is dropped.
@@ -140,6 +153,7 @@ impl ChangeBus {
         if event.changed == Changed::NONE || self.sent_before(event.id) {
             return;
         }
+        self.invalidate();
         drop(self.sender.send(event.clone()));
         for (bus, relay) in self.live_relays() {
             let touched = event.touched.as_deref();

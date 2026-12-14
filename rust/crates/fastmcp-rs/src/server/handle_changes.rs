@@ -85,6 +85,7 @@ impl ServerHandle {
     /// checks that a resource is registered at `uri`, because a template or
     /// a provider can serve it.
     pub fn notify_resource_updated(&self, uri: &str) {
+        self.shared.changes.invalidate();
         self.shared.updates.publish(uri);
     }
 }

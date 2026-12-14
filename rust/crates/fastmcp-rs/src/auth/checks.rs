@@ -231,6 +231,7 @@ impl AuthCheck {
     /// Whether the check allows the caller of `ctx`.  A panic in a check
     /// of [`AuthCheck::new`] is logged and denies.
     fn evaluate(&self, ctx: &AuthContext<'_>) -> Result<bool, AuthorizationError> {
+        crate::middleware::prevent_caching();
         match &self.0 {
             Rule::Scopes(scopes) => Ok(ctx.token.is_some_and(|token| holds(token, scopes))),
             Rule::Tag(tag, scopes) => {

@@ -84,7 +84,7 @@ impl super::Frozen {
         let ctx = Context::new(context, self, incoming);
         let ctx = ctx.map_err(|error| ProtocolError::internal(error.to_string()))?;
         if self.over_stdio() {
-            ctx.insert(crate::auth::OverStdio);
+            ctx.insert_internal(crate::auth::OverStdio);
         }
         Ok(ctx)
     }

@@ -114,6 +114,7 @@ impl Scope {
         server: &ServerHandle,
         ctx: &Context,
     ) -> Result<Self, ProtocolError> {
+        ctx.prevent_caching();
         let mut scope = match ctx.rules_key() {
             None => Self::default(),
             Some(key) => Self::load(server, key)
