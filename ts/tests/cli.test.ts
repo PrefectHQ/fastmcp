@@ -509,6 +509,43 @@ describe.sequential('CLI — call', () => {
     expect(stdout).toMatch(/from-json/)
   })
 
+  it('--input-json preserves exact JSON types when schema type includes string', async () => {
+    await withTempDir(async (dir) => {
+      const serverPath = join(dir, 'echo.mjs')
+      await writeFile(
+        serverPath,
+        [
+          "import { createInterface } from 'node:readline'",
+          'const properties = {',
+          "  label: { type: ['string', 'null'] },",
+          "  options: { type: ['object', 'string'] },",
+          "  code: { type: ['string', 'integer'] },",
+          '}',
+          "const tools = [{ name: 'echo', inputSchema: { type: 'object', properties } }]",
+          'for await (const line of createInterface({ input: process.stdin })) {',
+          '  const { id, method, params } = JSON.parse(line)',
+          '  if (id === undefined) continue',
+          '  const result = {',
+          '    initialize: { protocolVersion: params?.protocolVersion, serverInfo: { name: "echo", version: "1" }, capabilities: { tools: {}, prompts: {}, resources: {} } },',
+          "    'tools/list': { tools }, 'prompts/list': { prompts: [] }, 'resources/list': { resources: [] },",
+          "    'tools/call': { content: [{ type: 'text', text: JSON.stringify(params?.arguments) }] },",
+          '  }[method]',
+          '  console.log(JSON.stringify(result ? { jsonrpc: "2.0", id, result } : { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }))',
+          '}',
+        ].join('\n'),
+      )
+
+      const payload = { label: null, options: { k: 1 }, code: '007' }
+      const { exitCode, stdout } = await runCli([
+        '--quiet', 'call', 'echo',
+        '--command', `node ${serverPath}`,
+        '--input-json', JSON.stringify(payload),
+      ])
+      expect(exitCode).toBe(0)
+      expect(JSON.parse(stdout.trim())).toEqual(payload)
+    })
+  }, 20_000)
+
   it('reads a resource by URI and prints its content', async () => {
     const { exitCode, stdout } = await runCli([
       'call', 'memo://greeting',

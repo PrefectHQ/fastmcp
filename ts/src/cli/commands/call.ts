@@ -133,7 +133,7 @@ export default defineCommand({
     let input: Record<string, unknown> = args['input-json']
       ? (JSON.parse(args['input-json']) as Record<string, unknown>)
       : parseKvArgs(kvRaw)
-    if (matchedTool?.inputSchema) {
+    if (!args['input-json'] && matchedTool?.inputSchema) {
       input = coerceToSchema(input, matchedTool.inputSchema as JsonSchema)
     }
 
