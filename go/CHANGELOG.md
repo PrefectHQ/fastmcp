@@ -26,6 +26,10 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   leaving the server locked or installing any skills methods.
 
 ### Added
+
+- `redis.NewEventLog` shares events, cursors, source positions and leases
+  across replicas, including Python FastMCP servers using `RedisEventLog`.
+
 - FastMCP and OpenAPI listings include `_meta.fastmcp.tags` even when a
   component has no tags. Clients receive an empty array in that case.
 

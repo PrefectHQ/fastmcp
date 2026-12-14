@@ -145,8 +145,7 @@ it may have missed some.
 
 `events.WithLog` sets the log. Processes that share a log serve the same
 events and the same cursors, so a client can poll or stream from any of
-them. `events.Log` is the interface a shared log, such as one on Redis,
-implements:
+them. A custom log implements `events.Log`.
 
 ```go
 shared := events.NewMemoryLog(events.DefaultBuffer)
@@ -157,6 +156,31 @@ if err := events.Define[deployFinished](first, "deploy.finished").Emit(context.B
 }
 fmt.Println(string(lastRecord(second).Data))
 ```
+
+### Redis
+
+Use `redis.NewEventLog` from `github.com/prefectlabs/fastmcp-go/store/redis`
+to share events across replicas and keep cursors valid across restarts.
+Here `goredis` is `github.com/redis/go-redis/v9`. Keep the client open for
+the life of the server.
+
+```go
+c := goredis.NewClient(&goredis.Options{Addr: "localhost:6379"})
+defer func() { _ = c.Close() }()
+
+shared := redis.NewEventLog(c, redis.EventLogOptions{})
+x := events.New(events.WithLog(shared))
+```
+
+By default the log keeps the last 10,000 events of each type under
+`fastmcp-events`. Set `EventLogOptions.Name` to separate applications in
+one database and `MaxEvents` to change the limit. Each blocking wait opens
+its own Redis connection so that publishers can still use the client pool.
+
+Go and Python FastMCP's `RedisEventLog` use the same stream IDs as cursors
+and the same keys on standalone Redis. Replicas with the same name also
+share each source's upstream position and lease. Go uses Redis `EVAL` to
+check and renew the lease in one operation.
 
 ## Readers
 

@@ -78,7 +78,7 @@ func TestPutSetsTheSameRedisExpiryAsPython(t *testing.T) {
 	c := client(t)
 	ttls := map[string]float64{"k60": 60, "k3600": 3600, "k1.5": 1.5, "k0.5": 0.5}
 	var python map[string]int64
-	runScript(t, "ex", map[string]any{"redis_url": redisURL, "collection": "py-" + rand.Text(), "ttls": ttls}, &python)
+	runScript(t, storeScript, "ex", map[string]any{"redis_url": redisURL, "collection": "py-" + rand.Text(), "ttls": ttls}, &python)
 
 	s := redis.New(c)
 	collection := "go-" + rand.Text()
@@ -99,21 +99,21 @@ func TestPutSetsTheSameRedisExpiryAsPython(t *testing.T) {
 	}
 }
 
-// pythonRead runs storeScript's read command with spec and returns the n
+// pythonRead runs the script's read command with spec and returns the n
 // values it prints.
 func pythonRead(t *testing.T, spec map[string]any, n int) []json.RawMessage {
 	t.Helper()
 	var got []json.RawMessage
-	runScript(t, "read", spec, &got)
+	runScript(t, storeScript, "read", spec, &got)
 	if len(got) != n {
 		t.Fatalf("Python printed %d values, want %d", len(got), n)
 	}
 	return got
 }
 
-// runScript runs storeScript's command with spec, and decodes what it
+// runScript runs the script's command with spec, and decodes what it
 // prints into out.
-func runScript(t *testing.T, command string, spec map[string]any, out any) {
+func runScript(t *testing.T, script, command string, spec map[string]any, out any) {
 	t.Helper()
 	specFile := filepath.Join(t.TempDir(), "spec.json")
 	data, err := json.Marshal(spec)
@@ -127,7 +127,7 @@ func runScript(t *testing.T, command string, spec map[string]any, out any) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	// G204: every argument is a constant of this test or a file it wrote.
-	cmd := exec.CommandContext(ctx, "uv", "run", "--quiet", "--script", storeScript, command, specFile) //nolint:gosec // see above
+	cmd := exec.CommandContext(ctx, "uv", "run", "--quiet", "--script", script, command, specFile) //nolint:gosec // see above
 	cmd.Stderr = t.Output()
 	stdout, err := cmd.Output()
 	if err != nil {

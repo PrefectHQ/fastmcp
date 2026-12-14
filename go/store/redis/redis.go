@@ -1,5 +1,5 @@
-// Package redis stores key-value entries in Redis, in the layout Python
-// FastMCP's Redis store uses, so either can read entries the other wrote.
+// Package redis stores key-value entries and event logs in Redis. [Store]
+// and [EventLog] use the same keys and records as Python FastMCP.
 //
 // A [Store] keeps each entry under the Redis key "<collection>::<key>", as
 // a JSON string in the document format [store.Entry] reads and writes,
