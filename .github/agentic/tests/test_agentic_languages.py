@@ -1,3 +1,4 @@
+import inspect
 import json
 from pathlib import Path
 
@@ -37,3 +38,14 @@ def test_every_language_testing_skill_reaches_the_roles_that_run_tests():
         for role in ("reproduce", "pr_review", "triage_review"):
             assert path in manifest["roles"][role], (role, path)
     assert all(language["tests"] for language in languages().values())
+
+
+def test_typescript_roles_can_install_the_verifier_node_release():
+    from flows.agentic_stack_plans import NODE_SETUP, OBJECTIVES
+    from flows.agentic_validate_patch import install_tools
+
+    for role in ("reproduce", "pr_review"):
+        assert NODE_SETUP in OBJECTIVES[role]
+    assert "NODE_SETUP" not in "".join(OBJECTIVES.values())
+    assert "node-v22.24.0-linux-x64" in inspect.getsource(install_tools)
+    assert "node-v22.24.0-linux-x64" in NODE_SETUP
