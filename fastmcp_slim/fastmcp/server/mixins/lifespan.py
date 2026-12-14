@@ -236,7 +236,6 @@ class LifespanMixin:
 
                 self._lifespan_result = user_lifespan_result
                 self._lifespan_result_set = True
-                self._end_lifespan_start()
 
                 # Start lifespans for all providers. An earlier provider's lifespan
                 # can add bundled providers to a later one, so reconcile against
@@ -247,6 +246,8 @@ class LifespanMixin:
 
                 await self._validate_task_extension_registered()
 
+                # Only now is the server ready for the entries waiting on it.
+                self._end_lifespan_start()
                 self._started.set()
                 try:
                     yield
@@ -262,7 +263,9 @@ class LifespanMixin:
                         if self._lifespan_ref_count == 0:
                             self._lifespan_result_set = False
                             self._lifespan_result = None
-                    # Startup failed before the lifespan was shared.
+                    # If startup failed or was cancelled, release the waiters
+                    # only now, so they retry the start instead of sharing a
+                    # lifespan that is being torn down.
                     self._end_lifespan_start()
 
     def _end_lifespan_start(self: FastMCP) -> None:
