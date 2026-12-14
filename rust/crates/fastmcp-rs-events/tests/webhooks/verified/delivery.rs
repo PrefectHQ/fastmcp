@@ -6,6 +6,92 @@ use serde_json::json;
 
 use super::{CLIENT, ID, URL, subscribe, token, verified};
 
+#[derive(Clone, Copy, Debug)]
+enum Delivery {
+    Event,
+    Gap,
+    Termination,
+    EmptyPage,
+}
+
+fn take_over_during_delivery(
+    f: &super::Fixture<()>,
+    delivery: Delivery,
+) -> tokio::sync::mpsc::UnboundedReceiver<()> {
+    let (reads, seen) = tokio::sync::mpsc::unbounded_channel();
+    let store = f.store.clone();
+    f.commits
+        .reader(move |_, _| {
+            let _ = reads.send(());
+            store.take_over_after_lease_read(ID);
+            async move {
+                let mut page = fastmcp_events::Batch {
+                    cursor: Some("next".into()),
+                    ..fastmcp_events::Batch::default()
+                };
+                match delivery {
+                    Delivery::Event => {
+                        page.events
+                            .push(fastmcp_events::Event::new(crate::support::Commit {
+                                repo: "api".into(),
+                                n: 1,
+                            }));
+                    }
+                    Delivery::Gap => page.truncated = true,
+                    Delivery::Termination => {
+                        return Err(fastmcp_events::EventError::forbidden("revoked").into());
+                    }
+                    Delivery::EmptyPage => page.has_more = true,
+                }
+                Ok(page)
+            }
+        })
+        .unwrap();
+    seen
+}
+
+#[rstest::rstest]
+#[case::event(Delivery::Event)]
+#[case::gap(Delivery::Gap)]
+#[case::termination(Delivery::Termination)]
+#[tokio::test(start_paused = true)]
+async fn a_sender_that_loses_its_claim_during_a_post_leaves_the_lease_and_progress_intact(
+    #[case] delivery: Delivery,
+) {
+    let f = verified().await;
+    subscribe(&f).await;
+    let key = format!("progress-{ID}");
+    let before = f.stored(&key).await.unwrap();
+    let reads = take_over_during_delivery(&f, delivery);
+    f.deliver().await;
+    assert_eq!(reads.len(), 1);
+    assert_eq!(
+        f.stored(&format!("sending-{ID}")).await.unwrap()["by"],
+        "second"
+    );
+    assert_eq!(f.stored(&key).await.unwrap(), before);
+    assert!(f.stored(&format!("sub-{ID}")).await.is_some());
+    f.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sender_losing_its_claim_between_pages_stops_before_the_next_read() {
+    let f = verified().await;
+    subscribe(&f).await;
+    let reads = take_over_during_delivery(&f, Delivery::EmptyPage);
+    f.deliver().await;
+    assert_eq!(reads.len(), 1);
+    assert_eq!(
+        f.stored(&format!("sending-{ID}")).await.unwrap()["by"],
+        "second"
+    );
+    assert_eq!(
+        f.stored(&format!("progress-{ID}")).await.unwrap()["cursor"],
+        "next"
+    );
+    f.stop().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_failed_first_write_releases_the_cursor_and_reservation() {
     let f = verified().await;

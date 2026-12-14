@@ -158,6 +158,39 @@ fn pause_old_reader(
     (started, resumed)
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_failed_first_write_leaves_a_concurrent_subscription_intact() {
+    let f = verified().await;
+    let (started, resumed) = pause_old_reader(&f, false);
+    let key = format!("sub-{ID}");
+    let old = f
+        .harness
+        .call("events/subscribe", f.params(URL), Some(token("alice")));
+    let concurrent = async {
+        started.notified().await;
+        let mut caller = token("alice");
+        caller.scopes.clear();
+        let answer = f
+            .harness
+            .call("events/subscribe", f.params(URL), Some(caller))
+            .await;
+        assert_eq!(answer["result"]["id"], ID);
+        f.store.reject_writes_to(key.clone(), Duration::ZERO);
+        resumed.notify_one();
+    };
+    let (late, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(old, concurrent)
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(late["error"]["code"], -32603);
+    let lease = f.stored(&key).await.unwrap();
+    assert_eq!(lease["identity"]["scopes"], serde_json::json!([]));
+    assert!(f.stored(&format!("progress-{ID}")).await.is_some());
+    f.stop().await;
+}
+
 #[rstest::rstest]
 #[case::denied(true, -32024)]
 #[case::accepted(false, -32603)]

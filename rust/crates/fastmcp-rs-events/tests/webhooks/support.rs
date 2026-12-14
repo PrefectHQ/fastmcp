@@ -136,9 +136,14 @@ pub(crate) struct Flaky {
     pub(crate) lose_event_index: Arc<AtomicBool>,
     clock: ManualClock,
     rejected_write: Arc<Mutex<Option<(String, Duration)>>>,
+    takeover: Arc<Mutex<Option<String>>>,
 }
 
 impl Flaky {
+    pub(crate) fn take_over_after_lease_read(&self, id: &str) {
+        *self.takeover.lock().unwrap() = Some(id.to_owned());
+    }
+
     pub(crate) fn reject_writes_to(&self, key: String, delay: Duration) {
         *self.rejected_write.lock().unwrap() = Some((key, delay));
     }
@@ -158,7 +163,24 @@ impl Store for Flaky {
         key: &str,
     ) -> Result<Option<Map<String, Value>>, StoreError> {
         self.check()?;
-        self.inner.get(collection, key).await
+        let result = self.inner.get(collection, key).await?;
+        let takeover = self
+            .takeover
+            .lock()
+            .unwrap()
+            .take_if(|id| key.strip_prefix("sub-") == Some(id.as_str()));
+        if let Some(id) = takeover {
+            let replacement = Map::from_iter([("by".into(), json!("second"))]);
+            self.inner
+                .put(
+                    collection,
+                    &format!("sending-{id}"),
+                    replacement,
+                    Ttl::After(Duration::from_secs(30)),
+                )
+                .await?;
+        }
+        Ok(result)
     }
 
     async fn put(
@@ -257,6 +279,7 @@ async fn server<R>(options: Options, receiver: R, webhooks: Webhooks) -> Fixture
         lose_event_index: Arc::default(),
         clock: clock.clone(),
         rejected_write: Arc::default(),
+        takeover: Arc::default(),
     };
     let mut webhooks = webhooks.store(store.clone()).clock(clock.clone());
     if !options.sender {

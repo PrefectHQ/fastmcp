@@ -81,8 +81,8 @@ pub(crate) fn secret_bytes(secret: &str) -> Result<Vec<u8>, &'static str> {
 
 /// The `v1,` signature of one delivery.
 pub(crate) fn sign(key: &[u8], message_id: &str, timestamp: i64, body: &[u8]) -> String {
-    // HMAC takes a key of any length.
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap_or_else(|_| unreachable!());
+    #[expect(clippy::expect_used, reason = "HMAC takes a key of any length")]
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(format!("{message_id}.{timestamp}.").as_bytes());
     mac.update(body);
     format!("v1,{}", BASE64_STANDARD.encode(mac.finalize().into_bytes()))
