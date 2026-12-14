@@ -206,6 +206,8 @@ messages = result.messages
 
 Request state carries values *within a single request*, across the middleware → handler pipeline. A request runs through any middleware you've added and then the handler — separate functions that don't share a stack frame, so a plain local variable can't pass anything between them. `ctx.set_state` / `ctx.get_state` is that channel.
 
+This is separate from `ctx.request_state`, the opaque string a tool carries between rounds of a [multi-round-trip call](/servers/elicitation). The two share a name by accident and have nothing to do with each other.
+
 The common case is a middleware that resolves something once and every tool reads it, rather than each tool recomputing it:
 
 ```python
@@ -273,6 +275,16 @@ A `serializable=False` value lives on the request context for the current call o
 #### Persisting across requests
 
 Request state does not survive from one call to the next. When you need a cart, a conversation, or any state that outlives a single request, use [Session State](/servers/sessions) — it stores server-side, keyed by the authenticated user, and works on every protocol era. (On session-based, handshake-era connections, serializable request state also persists across the session, but Session State is the deliberate, cross-era way to do it.)
+
+FastMCP has several things with "session" or "state" in their names. This table says which one to reach for:
+
+| You want | Use | Lives for |
+| --- | --- | --- |
+| A value a middleware sets and a tool reads | `ctx.set_state` / `ctx.get_state` | One request |
+| State that outlives a call (a cart, preferences) | [Session State](/servers/sessions): a `UserSession` parameter, or `get_session(session_id)` | Until the session ends, keyed to the authenticated user |
+| A string carried between rounds of one multi-round-trip call | `ctx.request_state` (see [elicitation](/servers/elicitation)) | One logical call |
+| The raw MCP SDK session object | `ctx.session` | One connection; new per request on 2026-07-28 connections |
+
 
 ### Session Visibility
 
