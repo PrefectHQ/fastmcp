@@ -63,6 +63,48 @@ async def test_client_timeout_bounds_total_task_drive(task_server: FastMCP):
             await client.call_tool("slow", {})
 
 
+def _cancellable_server() -> tuple[FastMCP, asyncio.Event, asyncio.Event]:
+    mcp = FastMCP("cancel-on-give-up")
+    mcp.add_extension(TasksExtension())
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    @mcp.tool(task=True)
+    async def forever() -> str:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return "never"
+
+    return mcp, started, cancelled
+
+
+async def test_call_tool_timeout_cancels_the_server_task():
+    """A tasked call that times out sends `tasks/cancel`; the caller has no task
+    id to do it with, so otherwise the task runs on to completion."""
+    mcp, _, cancelled = _cancellable_server()
+
+    async with Client(mcp, mode="auto") as client:
+        with pytest.raises((TimeoutError, MCPError)):
+            await client.call_tool("forever", {}, timeout=0.3)
+        await asyncio.wait_for(cancelled.wait(), timeout=2)
+
+
+async def test_cancelling_call_tool_cancels_the_server_task():
+    mcp, started, cancelled = _cancellable_server()
+
+    async with Client(mcp, mode="auto") as client:
+        call = asyncio.create_task(client.call_tool("forever", {}))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        await asyncio.wait_for(cancelled.wait(), timeout=2)
+
+
 async def test_per_call_timeout_overrides_client_timeout(task_server: FastMCP):
     async with Client(task_server, mode="auto", timeout=0.1) as client:
         result = await client.call_tool("multiply", {"a": 6, "b": 7}, timeout=5)

@@ -24,9 +24,11 @@ capability ad, the server never tasks, and this extension is inert.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, cast
 
+import anyio
 import mcp_types
 from mcp.client.extension import ClaimContext, ClientExtension, ResultClaim
 from mcp.client.session import ClientRequestContext, ClientSession, ElicitationFnT
@@ -65,6 +67,11 @@ logger = get_logger(__name__)
 MIN_POLL_INTERVAL = 0.02
 
 _TERMINAL_STATES = frozenset({"completed", "failed", "cancelled"})
+
+#: Upper bound (seconds) on the `tasks/cancel` sent when a caller gives up on a
+#: transparently resolved task, so a stalled connection cannot turn a prompt
+#: timeout or cancellation into a hang.
+CANCEL_ON_ABANDON_TIMEOUT = 5.0
 
 
 # ---------------------------------------------------------------------------
@@ -360,12 +367,20 @@ class TasksClientExtension(ClientExtension):
         (raise `ToolError`) applies uniformly, and the completed inlined result is
         schema-valid so the SDK's output-schema revalidation passes.
         """
-        final = await _drive_to_terminal(
-            ctx.session,
-            create_result.task_id,
-            self._elicitation_callback,
-            ctx.read_timeout_seconds,
-        )
+        try:
+            final = await _drive_to_terminal(
+                ctx.session,
+                create_result.task_id,
+                self._elicitation_callback,
+                ctx.read_timeout_seconds,
+            )
+        except (TimeoutError, anyio.get_cancelled_exc_class()):
+            # The caller gave up and never saw the task id, so cancel the task
+            # for them rather than leave it running on the server.
+            with anyio.move_on_after(CANCEL_ON_ABANDON_TIMEOUT, shield=True):
+                with contextlib.suppress(Exception):
+                    await _send_cancel(ctx.session, create_result.task_id)
+            raise
         if final.status == "completed":
             return _inlined_call_tool_result(final.result)
         if final.status == "failed":
