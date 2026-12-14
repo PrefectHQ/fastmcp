@@ -32,10 +32,11 @@ the root and the nested modules `oauth`, `otel`, `openapi`, and
 `store/redis`. `./...` never crosses into a nested module, so each Go target
 runs once per module, with `GOWORK=off`, and coverage is gated per module.
 `make modules-check` fails when a directory with a `go.mod` is missing from
-`MODULES` or from the test loop in `ci.yml`.
+`MODULES` or, for a nested module, from `NESTED_MODULES` in `ci.yml`.
 
-CI (`.github/workflows/ci.yml`) runs each of these as its own job, and also
-runs the tests on Linux, macOS, and Windows with Go 1.26 and 1.27.
+CI (`.github/workflows/ci.yml`) runs the tests on Linux, macOS, and Windows
+with Go 1.26 and 1.27. Lint, coverage, and Windows tests run the root and
+nested modules in parallel.
 
 ## Layout
 

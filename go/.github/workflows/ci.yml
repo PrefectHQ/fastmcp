@@ -9,23 +9,23 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 env:
   # Fail rather than download a newer toolchain, so each matrix leg tests
   # the Go version it names.
   GOTOOLCHAIN: local
 
-# Each job runs a Makefile target, so `make check` reproduces CI locally.
-# Every Go target runs in each module the Makefile's MODULES lists. The test
-# matrix is the exception; see its step for why. The conformance, interop,
-# and build-pinned jobs need Node, uv, or the network, so `make check` leaves
-# them out; run `make conformance`, `make interop`, and `make build-pinned`
-# for those.
+  # make modules-check compares this list with the modules on disk.
+  NESTED_MODULES: oauth otel openapi store/redis
+
+# setup-go saves the first successful job's module and build caches for
+# each OS, Go version and file hash. Give race tests, coverage and lint
+# distinct inputs so a short job cannot fill their caches first.
 jobs:
   lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: &groups [root, nested]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,8 +35,13 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-          cache-dependency-path: "**/go.sum"
-      - run: make lint
+          cache-dependency-path: |
+            ${{ matrix.group == 'root' && 'go.sum' || '**/go.sum' }}
+            tools/go.sum
+            .golangci.yml
+      - run: make lint MODULES="$DIRS"
+        env:
+          DIRS: &group-dirs ${{ matrix.group == 'root' && '.' || env.NESTED_MODULES }}
 
   build:
     runs-on: ubuntu-latest
@@ -48,20 +53,27 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: |
+            **/go.mod
+            !tools/go.mod
       - run: make modules-check
       - run: make build
 
   test:
-    name: test (go ${{ matrix.go }}, ${{ matrix.os }})
+    name: test (go ${{ matrix.go }}, ${{ matrix.target.os }}, ${{ matrix.target.group }})
     strategy:
       fail-fast: false
       matrix:
         # The two Go releases the Go team supports. The go directive in
         # go.mod names the older one.
         go: [1.26.x, 1.27.x]
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        # Only Windows needs two runners per Go version.
+        target:
+          - {os: ubuntu-latest, group: all}
+          - {os: macos-latest, group: all}
+          - {os: windows-latest, group: root}
+          - {os: windows-latest, group: nested}
+    runs-on: ${{ matrix.target.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,24 +82,34 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           check-latest: true
-          cache-dependency-path: "**/go.sum"
-      # Windows runners have no make, so this repeats MODULES and
-      # TEST_FLAGS from the Makefile. `make modules-check`, in the build
-      # job, fails when this list and MODULES differ. `./...` never
-      # crosses into a nested module, so the step runs once per module and
-      # stops at the first that fails.
-      - name: go test, in every module
+          cache-dependency-path: |
+            ${{ matrix.target.group == 'root' && 'go.sum' || '**/go.sum' }}
+            !tools/go.sum
+      # Windows runners have no make. Keep the flags in sync with TEST_FLAGS.
+      - name: go test
         shell: bash
         env:
           GOWORK: "off"
+          GROUP: ${{ matrix.target.group }}
         run: |
           set -euo pipefail
-          for mod in . oauth otel openapi store/redis; do
+          read -ra nested <<< "$NESTED_MODULES"
+          case "$GROUP" in
+            root) modules=(.) ;;
+            nested) modules=("${nested[@]}") ;;
+            all) modules=(. "${nested[@]}") ;;
+            *) exit 1 ;;
+          esac
+          for mod in "${modules[@]}"; do
             echo "==> $mod"
             (cd "$mod" && go test -race -shuffle=on -count=1 ./...)
           done
 
   cover:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: *groups
     runs-on: ubuntu-latest
     # The store/redis tests run against this Redis. The other jobs on Linux
     # start one with docker from the tests' TestMain instead, because a job
@@ -110,9 +132,13 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-          cache-dependency-path: "**/go.sum"
-      - run: make cover
+          cache-dependency-path: |
+            ${{ matrix.group == 'root' && 'go.sum' || '**/go.sum' }}
+            !tools/go.sum
+            Makefile
+      - run: make cover MODULES="$DIRS"
         env:
+          DIRS: *group-dirs
           FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
 
   # Builds each nested module against the root version its go.mod
@@ -127,7 +153,8 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-          cache-dependency-path: "**/go.sum"
+          # Before the first release every module skips this build.
+          cache: false
       - run: make build-pinned
 
   vuln:
@@ -166,7 +193,8 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: |
+            tools/go.sum
       - run: make actionlint
 
   spell:
@@ -222,7 +250,11 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: |
+            **/go.mod
+            !tools/go.mod
+            **/go.sum
+            !tools/go.sum
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.5
