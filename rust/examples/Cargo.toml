@@ -12,11 +12,106 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-fastmcp-rs = { workspace = true, features = ["macros", "client", "http-server"] }
+axum.workspace = true
+fastmcp-rs = { workspace = true, features = ["macros", "client", "http-server", "http-client", "proxy"] }
+fastmcp-rs-auth = { workspace = true, features = ["testing"] }
+fastmcp-rs-auth-providers.workspace = true
+fastmcp-rs-events.workspace = true
+fastmcp-rs-oauth.workspace = true
+fastmcp-rs-openapi.workspace = true
+fastmcp-rs-otel.workspace = true
+fastmcp-rs-store-file.workspace = true
+fastmcp-rs-tasks.workspace = true
+png.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower.workspace = true
+tracing-subscriber.workspace = true
+tracing.workspace = true
+yaml_serde.workspace = true
+
+[dev-dependencies]
+opentelemetry.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+rstest.workspace = true
+
+[[example]]
+name = "atproto"
+path = "atproto.rs"
+test = true
+
+[[example]]
+name = "auth"
+path = "auth/main.rs"
+test = true
+
+[[example]]
+name = "bm25_search"
+path = "bm25_search.rs"
+test = true
+
+[[example]]
+name = "complex_inputs"
+path = "complex_inputs.rs"
+test = true
+
+[[example]]
+name = "config_server"
+path = "config_server.rs"
+test = true
+
+[[example]]
+name = "custom_tool_serializer_decorator"
+path = "custom_tool_serializer_decorator.rs"
+test = true
+
+[[example]]
+name = "desktop"
+path = "desktop.rs"
+test = true
+
+[[example]]
+name = "diagnostics"
+path = "diagnostics.rs"
+test = true
+
+[[example]]
+name = "dynamic_provider"
+path = "dynamic_provider.rs"
+test = true
+
+[[example]]
+name = "echo"
+path = "echo.rs"
+test = true
+
+[[example]]
+name = "elicitation"
+path = "elicitation.rs"
+test = true
+
+[[example]]
+name = "events"
+path = "events.rs"
+test = true
+
+[[example]]
+name = "fastmcp_config"
+path = "fastmcp_config.rs"
+test = true
+
+[[example]]
+name = "get_file"
+path = "get_file.rs"
+test = true
+
+[[example]]
+name = "in_memory_proxy_example"
+path = "in_memory_proxy_example.rs"
+test = true
 
 [[example]]
 name = "kitchen_sink"
@@ -24,8 +119,113 @@ path = "kitchen_sink.rs"
 test = true
 
 [[example]]
+name = "memory"
+path = "memory.rs"
+test = true
+
+[[example]]
+name = "mount_example"
+path = "mount_example.rs"
+test = true
+
+[[example]]
+name = "namespace_activation"
+path = "namespace_activation.rs"
+test = true
+
+[[example]]
+name = "persistent_state"
+path = "persistent_state.rs"
+test = true
+
+[[example]]
+name = "prompts_as_tools"
+path = "prompts_as_tools.rs"
+test = true
+
+[[example]]
+name = "qr_server"
+path = "qr_server.rs"
+test = true
+
+[[example]]
+name = "regex_search"
+path = "regex_search.rs"
+test = true
+
+[[example]]
+name = "resources_as_tools"
+path = "resources_as_tools.rs"
+test = true
+
+[[example]]
+name = "run_with_tracing"
+path = "run_with_tracing.rs"
+test = true
+
+[[example]]
+name = "screenshot"
+path = "screenshot.rs"
+test = true
+
+[[example]]
+name = "simple_echo"
+path = "simple_echo.rs"
+test = true
+
+[[example]]
+name = "skills"
+path = "skills.rs"
+test = true
+
+[[example]]
+name = "smart_home"
+path = "smart_home.rs"
+test = true
+
+[[example]]
+name = "tags_example"
+path = "tags_example.rs"
+test = true
+
+[[example]]
+name = "task_elicitation"
+path = "task_elicitation.rs"
+test = true
+
+[[example]]
+name = "tasks"
+path = "tasks.rs"
+test = true
+
+[[example]]
+name = "testing_demo"
+path = "testing_demo.rs"
+test = true
+
+[[example]]
+name = "text_me"
+path = "text_me.rs"
+test = true
+
+[[example]]
+name = "tool_result_echo"
+path = "tool_result_echo.rs"
+test = true
+
+[[example]]
 name = "unit_converter"
 path = "unit_converter.rs"
+test = true
+
+[[example]]
+name = "user_specific_skills"
+path = "user_specific_skills.rs"
+test = true
+
+[[example]]
+name = "versioning"
+path = "versioning.rs"
 test = true
 
 [lints]

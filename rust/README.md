@@ -88,6 +88,9 @@ how a desktop MCP host starts a local server, or Streamable HTTP when
 server with its tests, and [examples/kitchen_sink.rs](examples/kitchen_sink.rs)
 uses every feature in one server.
 
+[Browse the runnable examples](examples/README.md) to find a server by topic
+or by its Python FastMCP counterpart.
+
 ## What is in the crate
 
 - The server, `FastMCP`: tools, resources, resource templates, prompts,

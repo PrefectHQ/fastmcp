@@ -29,6 +29,9 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
 
 ### Added
 
+- [Runnable examples](examples/README.md) pair FastMCP for Python examples
+  with client tests, including tools, search, background tasks and authentication.
+
 - [Response caching](docs/builtin-middleware.md#cache-responses) stores
   successful tool calls, resource reads, rendered prompts and lists by caller
   and version. Registry changes and notifications invalidate cached results.
