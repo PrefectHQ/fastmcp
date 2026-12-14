@@ -58,12 +58,12 @@ func TestAMountedServerRecordsItsErrorsAsItMasksThem(t *testing.T) {
 			name:        "the child masks",
 			child:       []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
 			childSpans:  []string{"Error", "Error calling tool 'leak'", "Error calling tool 'leak'"},
-			parentSpans: []string{"Error", "Error calling tool 'c_leak'", "Error calling tool 'c_leak'"},
+			parentSpans: []string{"Error", "Error calling tool 'leak'", "Error calling tool 'leak'"},
 		},
 		{
 			name:        "the parent masks",
 			parent:      []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
-			childSpans:  []string{"Error", "db password=hunter2", "db password=hunter2"},
+			childSpans:  []string{"Error", "Error calling tool 'leak': db password=hunter2", "Error calling tool 'leak': db password=hunter2"},
 			parentSpans: []string{"Error", "Error calling tool 'c_leak'", "Error calling tool 'c_leak'"},
 		},
 	}

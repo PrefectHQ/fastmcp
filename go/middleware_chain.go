@@ -133,11 +133,13 @@ func (s *Server) ErrorResponse(req mcp.Request, err error) (mcp.Result, error) {
 // logHidden is true.
 func (s *Server) response(req mcp.Request, err error, logHidden bool) (mcp.Result, error) {
 	f, failed := errors.AsType[*failure](err)
+	// Keep the SDK's sentinel message intact through routing and mounts.
+	// Only the wire error identifies the URI the client asked for.
+	if r, ok := req.(*mcp.ReadResourceRequest); ok && (errors.Is(err, ErrNotFound) || !failed && sdkRefused(err, "Resource not found")) {
+		return nil, missingResource(r.Params.URI)
+	}
 	if _, ok := errors.AsType[*jsonrpc.Error](err); ok && !failed {
 		return nil, err
-	}
-	if r, ok := req.(*mcp.ReadResourceRequest); ok && errors.Is(err, ErrNotFound) {
-		return nil, mcp.ResourceNotFoundError(r.Params.URI)
 	}
 	_, shown := errors.AsType[*Error](err)
 	visible := s.visible(f, err, logHidden)

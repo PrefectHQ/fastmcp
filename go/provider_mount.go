@@ -24,7 +24,7 @@ import (
 // token, and its capabilities. s translates child's errors once, after its
 // own middleware, as it translates its own; when child masks error
 // details, so do the errors s sends for it, whether or not s does. A masked
-// error names the tool or URI the client called.
+// error names the tool or URI as the masking server sees it.
 //
 // [WithNamespace] puts child's components in a [Namespace]: with
 // WithNamespace("weather"), child's tool "forecast" is "weather_forecast"
@@ -219,7 +219,7 @@ func (m *mountedServer) serve(ctx context.Context, method string, req mcp.Reques
 	}
 	ctx = withClientCall(ctx)
 	res, err := m.child.serveChain(ctx, method, req, terminal)
-	return res, m.child.maskForParent(err, clientCall(ctx))
+	return res, m.child.maskForParent(ctx, err)
 }
 
 // clientCallKey marks the call the client sent, as a binding, in the
@@ -233,6 +233,10 @@ func withClientCall(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(clientCallKey{}).(binding); ok {
 		return ctx
 	}
+	return context.WithValue(ctx, clientCallKey{}, currentCall(ctx))
+}
+
+func currentCall(ctx context.Context) binding {
 	var b binding
 	if state, ok := ctx.Value(chainKey{}).(*chainState); ok {
 		switch r := state.req.(type) {
@@ -244,7 +248,7 @@ func withClientCall(ctx context.Context) context.Context {
 			b = binding{Method: "prompts/get", Name: r.Params.Name}
 		}
 	}
-	return context.WithValue(ctx, clientCallKey{}, b)
+	return b
 }
 
 // Mounted reports whether ctx is in a request that a mounted server is
@@ -436,19 +440,20 @@ func (m *mountedServer) Skills(ctx context.Context) (map[string]*skills.Skill, e
 // boundary still makes a tool error of it, with only the masked message
 // left to show. Protocol errors pass through, as s's boundary passes them.
 //
-// A failure of the call the client made is renamed to client's name for
-// it, so that a masked message names the namespaced tool or URI the
-// client called, not the one inside s.
-func (s *Server) maskForParent(err error, client binding) error {
+// When only the parent masks, its message names the component as the
+// parent serves it. A masking child uses its own name for the component.
+func (s *Server) maskForParent(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
 	f, failed := errors.AsType[*failure](err)
-	if failed && f.call.Method == client.Method {
-		f = &failure{call: binding{Method: client.Method, Name: client.Name, Args: f.call.Args}, err: err}
-		err = f
-	}
 	if !s.cfg.maskErrors {
+		if state, ok := ctx.Value(chainKey{}).(*chainState); ok && state.server.cfg.maskErrors && failed {
+			if parent := currentCall(ctx); parent.Method == f.call.Method {
+				parent.Args = f.call.Args
+				return &failure{call: parent, err: err}
+			}
+		}
 		return err
 	}
 	if _, ok := errors.AsType[*jsonrpc.Error](err); ok && !failed {

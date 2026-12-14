@@ -210,6 +210,23 @@ func TestResourceIsListedWithItsOptions(t *testing.T) {
 	}
 }
 
+func TestHiddenAndMissingResourceErrorsIncludeOnlyTheRequestedURI(t *testing.T) {
+	t.Parallel()
+	const uri = "note://team/alice's"
+	hidden := fastmcp.New("hidden", fastmcp.WithMaskErrorDetails())
+	fastmcp.AddResource(hidden, uri, returns("secret", nil), fastmcp.Authorize(fastmcp.RequireScopes("admin")))
+
+	for name, s := range map[string]*fastmcp.Server{"hidden": hidden, "missing": fastmcp.New("missing")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := readError(t, s, uri)
+			if got.Code != jsonrpc.CodeInvalidParams || got.Message != `Resource not found: "note://team/alice's"` || string(got.Data) != `{"uri":"note://team/alice's"}` {
+				t.Fatalf("got %+v, data %s", got, got.Data)
+			}
+		})
+	}
+}
+
 func TestResourceErrors(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -220,11 +237,11 @@ func TestResourceErrors(t *testing.T) {
 	}{
 		"not found": {
 			err: fmt.Errorf("note 7: %w", fastmcp.ErrNotFound), wantCode: jsonrpc.CodeInvalidParams,
-			wantMessage: "Resource not found",
+			wantMessage: "Resource not found: 'fail://x'",
 		},
 		"not found, masked": {
 			opts: []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()},
-			err:  fastmcp.ErrNotFound, wantCode: jsonrpc.CodeInvalidParams, wantMessage: "Resource not found",
+			err:  fastmcp.ErrNotFound, wantCode: jsonrpc.CodeInvalidParams, wantMessage: "Resource not found: 'fail://x'",
 		},
 		"plain": {
 			err: errors.New("disk on fire"), wantCode: jsonrpc.CodeInternalError, wantMessage: "disk on fire",

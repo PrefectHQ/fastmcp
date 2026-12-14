@@ -54,7 +54,7 @@ func TestFeedbackToolHandlerFailureIsAToolError(t *testing.T) {
 
 	res := callTool(t, connect(t, s), "submit_feedback", map[string]any{"task": "Search", "description": "Timed out"})
 
-	if want := `{"content":[{"type":"text","text":"Inbox unavailable"}],"isError":true}`; resultJSON(t, res) != want {
+	if want := `{"content":[{"type":"text","text":"Error calling tool 'submit_feedback': Inbox unavailable"}],"isError":true}`; resultJSON(t, res) != want {
 		t.Fatalf("got %s", resultJSON(t, res))
 	}
 }

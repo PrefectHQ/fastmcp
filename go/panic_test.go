@@ -48,7 +48,7 @@ func TestPanickingToolIsAToolError(t *testing.T) {
 		want string
 	}{
 		{"masked", []fastmcp.ServerOption{quiet(), fastmcp.WithMaskErrorDetails()}, "Error calling tool 'boom'"},
-		{"unmasked", []fastmcp.ServerOption{quiet()}, "fastmcp: the handler panicked: assignment to entry in nil map"},
+		{"unmasked", []fastmcp.ServerOption{quiet()}, "Error calling tool 'boom': fastmcp: the handler panicked: assignment to entry in nil map"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

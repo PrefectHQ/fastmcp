@@ -308,7 +308,7 @@ func TestAMaskingChildMasksItsErrorsThroughAParentThatDoesNot(t *testing.T) {
 		want  string
 	}{
 		"child masks":          {masked, errBoom, "Error calling tool 'fail'"},
-		"child shows":          {nil, errBoom, "disk on fire"},
+		"child shows":          {nil, errBoom, "Error calling tool 'fail': disk on fire"},
 		"child shows an Error": {masked, fastmcp.Errorf("bad city"), "bad city"},
 	}
 	for name, c := range cases {

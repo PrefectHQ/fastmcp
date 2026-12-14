@@ -349,14 +349,15 @@ once every server that started the mounted server has shut down. The
 parent turns errors into what the client sees once, after its own
 middleware. When the mounted server masks error details with
 `WithMaskErrorDetails`, the errors the parent sends for it are masked
-too, whether or not the parent masks its own.
+too, whether or not the parent masks its own. The message names the
+component as the server masking the error sees it. If the child masks,
+the error names `forecast`. If only the parent masks, it names
+`weather_forecast`.
 
 Skills come through the mounted server's middleware too: the parent asks
 the mounted server's `skills/list`, so a middleware that refuses it, or
 removes entries from it, hides those skills from the parent's
-`skills/list`, `skills/get`, and `resources/directory/read`. A masked
-error names the tool or URI the client called, such as
-`weather_forecast`, not the mounted server's own name for it.
+`skills/list`, `skills/get`, and `resources/directory/read`.
 
 `Start` and `Shutdown` on the parent start and stop the mounted server's
 extensions and providers. A server mounted on several parents, or also

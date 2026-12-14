@@ -109,7 +109,7 @@ func TestAProxyMasksBackendErrorsAsTheFrontServerSays(t *testing.T) {
 		},
 		"a tool's own error result": {
 			fragileServer(), func(out *string) func(context.Context, *mcp.ClientSession) error { return proxyCall("boom", out) },
-			"tool failed", "tool failed",
+			"Error calling tool 'boom': tool failed", "Error calling tool 'boom': tool failed",
 		},
 		"a read with no contents": {
 			fragileServer(), func(*string) func(context.Context, *mcp.ClientSession) error { return read("data://empty") },
@@ -117,7 +117,7 @@ func TestAProxyMasksBackendErrorsAsTheFrontServerSays(t *testing.T) {
 		},
 		"a resource the backend does not find": {
 			fragileServer(), func(*string) func(context.Context, *mcp.ClientSession) error { return read("data://items/7") },
-			"Resource not found", "Resource not found",
+			"Resource not found: 'data://items/7'", "Resource not found: 'data://items/7'",
 		},
 		"a read the backend fails with a JSON-RPC error": {
 			fragileServer(), func(*string) func(context.Context, *mcp.ClientSession) error { return read("data://coded") },

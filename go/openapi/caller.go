@@ -263,11 +263,9 @@ func boundErrorBody(s string) string {
 	return string(runes[:maxErrorBody]) + "… (truncated)"
 }
 
-// visibleError returns the message a client sees for a failed call: the
-// rate limit and timeout messages always, as Python FastMCP sends them
-// even when it masks errors; masked, the message naming the call; and
-// otherwise the error, except a transport error's cause.
-func visibleError(ctx context.Context, err error, masked string) string {
+// Rate limits and timeouts carry their own retry guidance. Other failures
+// identify the operation, with details only when the server allows them.
+func visibleError(ctx context.Context, err error, operation string) string {
 	if errors.Is(err, errRateLimited) || errors.Is(err, errTimeout) {
 		return err.Error()
 	}
@@ -275,9 +273,9 @@ func visibleError(ctx context.Context, err error, masked string) string {
 		slog.WarnContext(ctx, "fastmcp/openapi: a request to the API failed", "error", te.err)
 	}
 	if fastmcp.MasksErrorDetails(ctx) {
-		return masked
+		return operation
 	}
-	return err.Error()
+	return operation + ": " + err.Error()
 }
 
 // toolError answers a failed tool call with a tool error result, or with
@@ -286,7 +284,7 @@ func (c caller) toolError(ctx context.Context, name string, err error) (mcp.Resu
 	if ctx.Err() != nil {
 		return nil, true, ctx.Err()
 	}
-	text := visibleError(ctx, err, fmt.Sprintf("Error calling tool '%s'", name))
+	text := visibleError(ctx, err, "Error calling tool "+pyRepr(name))
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: text}}}, true, nil
 }
 
@@ -295,5 +293,5 @@ func (c caller) readError(ctx context.Context, uri string, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return fastmcp.Errorf("%s", visibleError(ctx, err, fmt.Sprintf("Error reading resource '%s'", uri)))
+	return fastmcp.Errorf("%s", visibleError(ctx, err, "Error reading resource "+pyRepr(uri)))
 }

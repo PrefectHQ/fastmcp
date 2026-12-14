@@ -71,7 +71,7 @@ func ExampleAddResourceTemplate_path() {
 	// Output:
 	// files://{path*}
 	// contents of guides/getting started.md
-	// calling "resources/read": Resource not found
+	// calling "resources/read": Resource not found: 'files://guides/../../etc/passwd'
 }
 
 type HostPath struct {

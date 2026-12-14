@@ -103,7 +103,7 @@ func TestAFailedToolReachesTheClientMaskedOnce(t *testing.T) {
 		mask bool
 		want string
 	}{
-		{"an error", errConnRefused, false, "isError=true connection refused"},
+		{"an error", errConnRefused, false, "isError=true Error calling tool 'fail': connection refused"},
 		{"a masked error", errConnRefused, true, "isError=true Error calling tool 'fail'"},
 		{"a masked *Error", fmt.Errorf("checking: %w", fastmcp.Errorf("denied")), true, "isError=true denied"},
 		{"a masked panic", nil, true, "isError=true Error calling tool 'fail'"},

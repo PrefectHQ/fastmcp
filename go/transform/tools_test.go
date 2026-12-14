@@ -160,12 +160,12 @@ func TestToolsChangeACall(t *testing.T) {
 		"arguments that do not marshal": {
 			transform.ToolConfig{Fn: func(ctx context.Context, _ map[string]any, forward transform.Forward) (*fastmcp.ToolResult, error) {
 				return forward.CallRaw(ctx, map[string]any{"query": func() {}})
-			}}, "find", map[string]any{"query": "a"}, `error: transform: tool "find": arguments: json: unsupported type: func()`,
+			}}, "find", map[string]any{"query": "a"}, `error: Error calling tool 'find': transform: tool "find": arguments: json: unsupported type: func()`,
 		},
 		"failing function": {
 			transform.ToolConfig{Fn: func(context.Context, map[string]any, transform.Forward) (*fastmcp.ToolResult, error) {
 				return nil, errors.New("no")
-			}}, "find", map[string]any{"query": "a"}, "error: no",
+			}}, "find", map[string]any{"query": "a"}, "error: Error calling tool 'find': no",
 		},
 		"empty result": {
 			transform.ToolConfig{Fn: func(context.Context, map[string]any, transform.Forward) (*fastmcp.ToolResult, error) {
@@ -399,7 +399,7 @@ func TestForwardRefusesAResultThatIsNotAToolResult(t *testing.T) {
 		},
 	}}))
 
-	if got := call(t, c, "find", map[string]any{"query": "a"}); got != "error: transform: the tool returned a *mcp.ListToolsResult, not a tool result" {
+	if got := call(t, c, "find", map[string]any{"query": "a"}); got != "error: Error calling tool 'find': transform: the tool returned a *mcp.ListToolsResult, not a tool result" {
 		t.Fatalf("got %q", got)
 	}
 }

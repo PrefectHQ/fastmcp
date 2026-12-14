@@ -279,7 +279,7 @@ func TestAVersionedToolsErrorIsAToolError(t *testing.T) {
 	res, err := connect(t, s).CallTool(t.Context(), &mcp.CallToolParams{Name: "fail", Arguments: map[string]any{}})
 
 	text, _ := res.Content[0].(*mcp.TextContent)
-	if err != nil || !res.IsError || text.Text != "disk full" {
+	if err != nil || !res.IsError || text.Text != "Error calling tool 'fail': disk full" {
 		t.Fatal(answer(res, err))
 	}
 }

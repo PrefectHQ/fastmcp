@@ -243,7 +243,7 @@ func TestAToolThatPanicsBeforeTheDeadlineIsAToolError(t *testing.T) {
 
 	res := callTool(t, connect(t, s), "boom", nil)
 
-	if want := `{"content":[{"type":"text","text":"fastmcp: the handler panicked: boom"}],"isError":true}`; resultJSON(t, res) != want {
+	if want := `{"content":[{"type":"text","text":"Error calling tool 'boom': fastmcp: the handler panicked: boom"}],"isError":true}`; resultJSON(t, res) != want {
 		t.Fatalf("got %s", resultJSON(t, res))
 	}
 }

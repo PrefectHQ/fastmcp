@@ -52,7 +52,7 @@ func TestNewToolServesLikeARegisteredTool(t *testing.T) {
 	invalid := callTool(t, cs, "double", map[string]string{"x": "one"})
 
 	if tool.Definition.OutputSchema == nil || textOf(t, ok) != `{"x":2,"y":4}` ||
-		textOf(t, failed) != "negative" || !strings.HasPrefix(textOf(t, invalid), "invalid arguments") {
+		textOf(t, failed) != "Error calling tool 'double': negative" || !strings.HasPrefix(textOf(t, invalid), "invalid arguments") {
 		t.Fatalf("ok %q, failed %q, invalid %q", textOf(t, ok), textOf(t, failed), textOf(t, invalid))
 	}
 }

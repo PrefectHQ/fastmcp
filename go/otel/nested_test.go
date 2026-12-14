@@ -76,7 +76,7 @@ func TestInternalSpansRecordErrorsAsTheServerShowsThem(t *testing.T) {
 		{"unmasked", "data://secret", nil, "-32603", "the password is hunter2"},
 		{"masked", "data://secret", []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()}, "-32603", "Error reading resource 'data://secret'"},
 		{"masked, shown", "data://shown", []fastmcp.ServerOption{fastmcp.WithMaskErrorDetails()}, "-32603", "no data today"},
-		{"not found", "data://gone", nil, "-32602", "Resource not found"},
+		{"not found", "data://gone", nil, "-32602", "Resource not found: 'data://gone'"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

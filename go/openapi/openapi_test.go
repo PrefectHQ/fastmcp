@@ -228,12 +228,12 @@ func TestRedirects(t *testing.T) {
 		id   string
 		want string
 	}{
-		{"the default client follows none", nil, "home", "HTTP error 302: Found - Location: " + self.URL + "/pets/x"},
+		{"the default client follows none", nil, "home", "Error calling tool 'get_pet': HTTP error 302: Found - Location: " + self.URL + "/pets/x"},
 		{"a client's policy follows one to the same origin", []openapi.Option{openapi.WithHTTPClient(&http.Client{})}, "home", `{"name":"home"}`},
-		{"no client follows one to another origin", []openapi.Option{openapi.WithHTTPClient(&http.Client{})}, "away", "HTTP error 302: Found - Location: " + other.URL + "/pets/x"},
+		{"no client follows one to another origin", []openapi.Option{openapi.WithHTTPClient(&http.Client{})}, "away", "Error calling tool 'get_pet': HTTP error 302: Found - Location: " + other.URL + "/pets/x"},
 		{"a client's own policy applies", []openapi.Option{openapi.WithHTTPClient(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
-		}})}, "home", "HTTP error 302: Found - Location: " + self.URL + "/pets/x"},
+		}})}, "home", "Error calling tool 'get_pet': HTTP error 302: Found - Location: " + self.URL + "/pets/x"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -259,7 +259,7 @@ func TestTenRedirectsAreTheDefaultLimit(t *testing.T) {
 	})
 	c := fastmcptest.Connect(t, petsServer(t, self.URL, openapi.WithHTTPClient(&http.Client{})))
 	text, isError := callText(t, c, "get_pet", map[string]any{"id": "1"})
-	if !isError || text != "the request to the API failed" {
+	if !isError || text != "Error calling tool 'get_pet': the request to the API failed" {
 		t.Errorf("text = %q (error %v)", text, isError)
 	}
 	if n := len(self.sent()); n != 10 {
@@ -278,7 +278,7 @@ func TestFailedCalls(t *testing.T) {
 	}{
 		{
 			"a transport error hides its cause", func(*http.Request) (*http.Response, error) { return nil, refused }, nil,
-			"the request to the API failed",
+			"Error calling tool 'get_pet': the request to the API failed",
 		},
 		{"a timeout", func(r *http.Request) (*http.Response, error) {
 			<-r.Context().Done()
@@ -286,12 +286,12 @@ func TestFailedCalls(t *testing.T) {
 		}, []openapi.Option{openapi.WithTimeout(time.Nanosecond)}, "Upstream request timed out, please retry"},
 		{"a response over the size bound", func(r *http.Request) (*http.Response, error) {
 			return jsonResponse(r, 200, `{"name":"`+strings.Repeat("x", 64)+`"}`), nil
-		}, []openapi.Option{openapi.WithMaxResponseSize(32)}, "the API's response is larger than 32 bytes"},
+		}, []openapi.Option{openapi.WithMaxResponseSize(32)}, "Error calling tool 'get_pet': the API's response is larger than 32 bytes"},
 		{"a body that fails to read", func(r *http.Request) (*http.Response, error) {
 			res := jsonResponse(r, 200, "")
 			res.Body = io.NopCloser(failingReader{})
 			return res, nil
-		}, nil, "the request to the API failed"},
+		}, nil, "Error calling tool 'get_pet': the request to the API failed"},
 		{"a body that times out", func(r *http.Request) (*http.Response, error) {
 			res := jsonResponse(r, 200, "")
 			res.Body = io.NopCloser(timeoutReader{})
