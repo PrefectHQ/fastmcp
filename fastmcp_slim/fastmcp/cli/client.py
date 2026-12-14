@@ -618,7 +618,7 @@ def parse_tool_arguments(
             result[key] = coerce_value(value, prop_schema, input_schema)
         except ValueError as exc:
             console.print(
-                f"[bold red]Error:[/bold red] Argument [cyan]{key}[/cyan]: {exc}"
+                f"[bold red]Error:[/bold red] Argument [cyan]{escape_rich_markup(key)}[/cyan]: {escape_rich_markup(str(exc))}"
             )
             sys.exit(1)
 
