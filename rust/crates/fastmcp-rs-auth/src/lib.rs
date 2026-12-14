@@ -35,7 +35,7 @@
 //!
 //! | Feature | Adds |
 //! | --- | --- |
-//! | `testing` | [`testing::RsaKeyPair`] and [`testing::FakeIdp`], for tests and local development |
+//! | `testing` | `testing::RsaKeyPair` and `testing::FakeIdp`, for tests and local development |
 
 mod debug;
 mod introspection;

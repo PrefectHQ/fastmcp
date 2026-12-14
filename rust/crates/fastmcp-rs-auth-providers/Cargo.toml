@@ -1,6 +1,6 @@
 [package]
 name = "fastmcp-rs-auth-providers"
-description = "Named identity providers for fastmcp-rs servers, such as GitHub, Google, and Azure."
+description = "Named identity providers for fastmcp-rs servers, such as Auth0, Keycloak, and Supabase."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,15 +9,26 @@ authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-# Unpublished until its workstream gives it code.
-publish = false
 
 [lib]
 name = "fastmcp_auth_providers"
 
 [dependencies]
+fastmcp-rs = { workspace = true, features = ["http-server"] }
+reqwest.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+thiserror.workspace = true
+axum.workspace = true
+tower.workspace = true
 fastmcp-rs-auth.workspace = true
 fastmcp-rs-oauth.workspace = true
+
+[dev-dependencies]
+fastmcp-rs-auth = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+rstest.workspace = true
 
 [lints]
 workspace = true

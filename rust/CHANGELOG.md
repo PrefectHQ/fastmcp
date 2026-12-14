@@ -26,6 +26,11 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   Callers can have their own visibility rules, and servers can limit state
   size, session count, lifetime and rule count.
 
+- `fastmcp-rs-auth-providers` configures token verification and resource
+  metadata for Auth0 MCP, AuthKit, Authplane, Descope, Keycloak, PropelAuth,
+  Scalekit and Supabase. `JwtVerifier` supports permission claims and
+  audience checks that follow the mounted resource URL.
+
 - [Versioned components](docs/versions.md) let a server register multiple
   versions of a tool, prompt, resource or template. Clients can request one
   version or a range. Lists show the newest usable version and the versions
