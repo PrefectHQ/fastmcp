@@ -34,6 +34,7 @@ from fastmcp.resources.base import (
 )
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.transforms.catalog import _is_catalog_bypass_active
 from fastmcp.tools.base import (
     InputRequiredToolResult,
     RawStructuredToolResult,
@@ -382,7 +383,14 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Tool]:
         """List tools from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_tools_settings.get("enabled") is False:
+        # Internal CatalogTransform lookups re-enter list_tools() while bypassing
+        # the transform's replacement hook, so sharing the wire tools/list cache
+        # would poison both directions (serving synthetic tools to search/proxy
+        # lookups or caching raw backend tools as the wire listing).
+        if (
+            self._list_tools_settings.get("enabled") is False
+            or _is_catalog_bypass_active()
+        ):
             return await call_next(context)
 
         cache_key: str = _get_auth_partition_key()
@@ -415,7 +423,11 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Resource]:
         """List resources from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_resources_settings.get("enabled") is False:
+        # Bypass cache for internal CatalogTransform lookups (see on_list_tools)
+        if (
+            self._list_resources_settings.get("enabled") is False
+            or _is_catalog_bypass_active()
+        ):
             return await call_next(context)
 
         cache_key: str = _get_auth_partition_key()
@@ -448,7 +460,11 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Prompt]:
         """List prompts from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_prompts_settings.get("enabled") is False:
+        # Bypass cache for internal CatalogTransform lookups (see on_list_tools)
+        if (
+            self._list_prompts_settings.get("enabled") is False
+            or _is_catalog_bypass_active()
+        ):
             return await call_next(context)
 
         cache_key: str = _get_auth_partition_key()
