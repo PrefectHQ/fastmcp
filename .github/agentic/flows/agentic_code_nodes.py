@@ -23,7 +23,13 @@ import tomllib
 from copy import deepcopy
 from pathlib import Path
 
-from flows.agentic_stack_plans import Audit, Digest, build_plans
+from flows.agentic_stack_plans import (
+    Audit,
+    Challenges,
+    Digest,
+    Dispositions,
+    build_plans,
+)
 
 SOURCE_SHA = "__FASTMCP_SOURCE_SHA__"
 AGENTIC_DIR = Path(__file__).resolve().parents[1]
@@ -203,6 +209,87 @@ def reporting_plan(
     }
 
 
+def backlog_plan(settings: dict) -> dict:
+    """gather (code) -> backlog agent -> backlog_challenge agent -> deliver (code).
+
+    The challenger sees the same evidence and the dispositions, and deliver sees all
+    three, so it can check each write against what the agents read.
+    """
+    roles = build_plans(AGENTIC_DIR / "workflows")
+    decide = deepcopy(roles["backlog"]["nodes"]["backlog"])
+    del decide["inputs"]["instructions"]
+    challenge = deepcopy(roles["backlog_challenge"]["nodes"]["backlog_challenge"])
+    del challenge["inputs"]["instructions"]
+    dispositions = Dispositions.model_json_schema()
+    challenges = Challenges.model_json_schema()
+    challenge["inputs"]["dispositions"] = {"schema": dispositions}
+    numbers = {"type": "array", "items": {"type": "integer", "minimum": 1}}
+    context = {"type": "node_output", "node": "gather", "output": "context"}
+    decided = {"type": "node_output", "node": "backlog", "output": "result"}
+    challenged = {
+        "type": "node_output",
+        "node": "backlog_challenge",
+        "output": "result",
+    }
+    nodes = {
+        "gather": code_node(
+            "gather",
+            "flows.agentic_backlog_pass:gather_context",
+            {"numbers": numbers},
+            {"context": OBJECT},
+            settings,
+            900,
+        ),
+        "backlog": decide,
+        "backlog_challenge": challenge,
+        "deliver": code_node(
+            "deliver",
+            "flows.agentic_backlog_pass:deliver",
+            {
+                "context": OBJECT,
+                "dispositions": dispositions,
+                "challenges": challenges,
+            },
+            {"delivery": OBJECT},
+            settings,
+            600,
+        ),
+    }
+    edges = [
+        edge({"type": "plan_input", "input": "numbers"}, "gather", "numbers"),
+        edge(context, "backlog", "context"),
+        edge(context, "backlog_challenge", "context"),
+        edge(decided, "backlog_challenge", "dispositions"),
+        edge(context, "deliver", "context"),
+        edge(decided, "deliver", "dispositions"),
+        edge(challenged, "deliver", "challenges"),
+    ]
+    return {
+        "schema_version": "0.5",
+        "kind": "ExecutionPlan",
+        "inputs": {"numbers": {"schema": numbers, "required": True}},
+        "nodes": nodes,
+        "edges": edges,
+        "outputs": {
+            "result": {
+                "fields": {
+                    "dispositions": {"schema": dispositions, "source": decided},
+                    "challenges": {"schema": challenges, "source": challenged},
+                    "delivery": {
+                        "schema": OBJECT,
+                        "source": {
+                            "type": "node_output",
+                            "node": "deliver",
+                            "output": "delivery",
+                        },
+                    },
+                },
+                "required": ["dispositions", "challenges", "delivery"],
+            }
+        },
+    }
+
+
 def build_code_plans(directory: Path) -> dict[str, dict]:
     """Each scheduled plan: the flow it is published to, its schedules, the plan."""
     settings = json.loads((directory / "stack-models.json").read_text())["code_nodes"]
@@ -250,6 +337,19 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
                 "flows.agentic_audit:deliver",
                 settings,
             ),
+        },
+        "backlog": {
+            "flow": "fastmcp-stack-backlog",
+            "schedules": [
+                # Hourly: a few backlog items to an end state; writes follow
+                # github_writes.backlog.
+                {
+                    "name": "hourly",
+                    "schedule": {"cron": "40 * * * *", "timezone": "UTC"},
+                    "parameters": {"numbers": []},
+                },
+            ],
+            "plan": backlog_plan(settings),
         },
     }
 

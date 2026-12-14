@@ -146,9 +146,34 @@ def refusal(
     """
     if not checks_passed(recommendation):
         return "the reviewer's checks didn't all pass"
-    number = recommendation["target_number"]
-    pr_number = recommendation["related_pr"]
-    login = str(recommendation["assignee"])
+    return live_refusal(
+        read,
+        standing,
+        burst_limits,
+        now,
+        number=recommendation["target_number"],
+        pr_number=recommendation["related_pr"],
+        login=str(recommendation["assignee"]),
+        head_sha=recommendation["head_sha"],
+        pending=pending,
+    )
+
+
+def live_refusal(
+    read: Read,
+    standing: Standing,
+    burst_limits: BurstConfig,
+    now: datetime,
+    *,
+    number: int,
+    pr_number: int,
+    login: str,
+    head_sha: str,
+    pending: int = 0,
+) -> str | None:
+    """Why assigning `login` to `number` for gate-closed PR `pr_number` can't happen
+    now, from GitHub as it is, or None when it can. `head_sha` is the head that was
+    reviewed."""
     issue = read(f"repos/{REPOSITORY}/issues/{number}")
     if not isinstance(issue, dict) or not writable(issue):
         return "the issue is closed or unreadable"
@@ -169,7 +194,7 @@ def refusal(
         or str(author.get("login", "")).lower() != login.lower()
     ):
         return "the proposed assignee didn't write the PR"
-    if (pull.get("head") or {}).get("sha") != recommendation["head_sha"]:
+    if (pull.get("head") or {}).get("sha") != head_sha:
         return "the PR changed since the review"
     if not directly_addresses(pull.get("body") or "", number):
         return "the PR doesn't say it fixes the issue"
