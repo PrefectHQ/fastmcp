@@ -49,6 +49,7 @@ arguments lists the recipes.
 | ------------------ | --------------------------------------------------------------------- |
 | `just fmt-check`   | Formatting, with rustfmt.  `just fmt` fixes it.                       |
 | `just lint`        | Clippy on every target, with warnings as errors.                      |
+| `just crates`      | Clippy on each package with its own dependency features.               |
 | `just test`        | Tests with nextest, then the doctests, which nextest does not run.    |
 | `just features`    | Default-feature tests compile, as do single features and pairs.       |
 | `just doc`         | The API docs build with no rustdoc warnings.                          |
@@ -61,6 +62,10 @@ arguments lists the recipes.
 | `just interop`     | Skills round-trip with, and the client works against, Python FastMCP. |
 
 CI runs the tests on Linux, macOS, and Windows, and the other checks on Linux.
+On Windows, separate jobs build the libraries and binaries, examples, two
+groups of integration tests, and doctests. Each job selects Cargo targets
+before linking. To reproduce one job, run its `just nextest` command from
+`.github/workflows/ci.yml` or `just doctests`. Use `just test` for all five.
 
 ## Conformance and interop
 

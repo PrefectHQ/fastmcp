@@ -3,6 +3,9 @@ description: >-
   Installs the toolchain named in rust-toolchain.toml, restores the cargo
   cache, and installs the given tools from prebuilt binaries.
 inputs:
+  cache:
+    description: Use read-only for jobs sharing another job's cache, or off to skip it.
+    default: write
   tools:
     description: Tools for taiki-e/install-action, as comma-separated name@version entries.
     required: true
@@ -13,11 +16,12 @@ runs:
       shell: bash
       run: rustup toolchain install
     - name: Restore the cargo cache
+      if: inputs.cache != 'off'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        # Pull requests read the cache that main writes; letting them write
-        # too would evict main's entries with short-lived ones.
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        # install-action provides the pinned tools on every run.
+        cache-bin: false
+        save-if: ${{ github.ref == 'refs/heads/main' && inputs.cache == 'write' }}
     - name: Install tools
       uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
       with:

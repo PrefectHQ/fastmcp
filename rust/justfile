@@ -50,8 +50,15 @@ crates:
 # names, or one that scripts/with-redis.sh starts with docker, and skip
 # without either.
 # Run the tests with nextest, then the doctests, which nextest does not run.
-test:
-    bash scripts/with-redis.sh cargo nextest run --workspace --all-targets --all-features --locked
+test: nextest doctests
+
+# Select targets before Cargo links them, so Windows can build them in parallel.
+[positional-arguments]
+nextest *targets='--all-targets':
+    bash scripts/with-redis.sh cargo nextest run --workspace --all-features --locked "$@"
+
+# Run the documentation examples.
+doctests:
     cargo test --workspace --doc --all-features --locked
 
 # With no Redis server, outside CI, the Redis tests skip, so the Redis store
