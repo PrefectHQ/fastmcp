@@ -72,9 +72,11 @@ func validateFiles(files map[string][]byte) ([]string, error) {
 		return nil, err
 	}
 	for _, path := range paths {
-		parts := strings.Split(path, "/")
-		for i := 1; i < len(parts); i++ {
-			if _, ok := files[strings.Join(parts[:i], "/")]; ok {
+		for i, r := range path {
+			if r != '/' {
+				continue
+			}
+			if _, ok := files[path[:i]]; ok {
 				return nil, fmt.Errorf("skill file is also used as a directory: %q", path)
 			}
 		}

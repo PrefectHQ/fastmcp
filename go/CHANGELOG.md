@@ -21,6 +21,9 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- Skill discovery and file reads now walk deeply nested folders without
+  growing the call stack at each level.
+
 - Aliases of local components and direct mounts of servers without
   transforms each list and serve their newest visible version. Local
   completions follow that version too.

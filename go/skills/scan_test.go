@@ -146,6 +146,23 @@ func TestScanDoesNotFollowALinkToAFolderOfSkills(t *testing.T) {
 	}
 }
 
+func TestScanReportsErrorsInDepthFirstOrder(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{
+		"a/z/SKILL.md":    "invalid",
+		"a-next/SKILL.md": "invalid",
+	})
+	_, err := skills.Scan(root)
+	if err == nil {
+		t.Fatal("expected invalid folders")
+	}
+	first := strings.Index(err.Error(), filepath.Join(root, "a", "z"))
+	second := strings.Index(err.Error(), filepath.Join(root, "a-next"))
+	if first < 0 || second <= first {
+		t.Fatalf("expected a/z before a-next, got %v", err)
+	}
+}
+
 func TestScanNamesEveryInvalidFolder(t *testing.T) {
 	t.Parallel()
 	root := tree(t, map[string]string{

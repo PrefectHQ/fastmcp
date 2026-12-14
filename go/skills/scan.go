@@ -73,8 +73,8 @@ func (f skillFolder) name() string { return f.path[strings.LastIndex(f.path, "/"
 // skillFolders finds the skill folders below root, in path order.
 func skillFolders(logger *slog.Logger, root string) []skillFolder {
 	var found []skillFolder
-	var visit func(dir, prefix string)
-	visit = func(dir, prefix string) {
+	var pending folderStack
+	visit := func(dir, prefix string) {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
@@ -82,28 +82,30 @@ func skillFolders(logger *slog.Logger, root string) []skillFolder {
 			}
 			return
 		}
-		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
-			full := filepath.Join(dir, entry.Name())
-			// Stat follows a link, so a link to a folder counts as a folder.
-			if info, err := os.Stat(full); err != nil || !info.IsDir() {
-				continue
-			}
-			path := prefix + entry.Name()
-			if info, err := os.Stat(filepath.Join(full, "SKILL.md")); err == nil && info.Mode().IsRegular() {
-				if resolved, err := filepath.EvalSymlinks(full); err == nil {
-					found = append(found, skillFolder{path, resolved})
-				}
-				continue
-			}
-			if entry.Type()&os.ModeSymlink == 0 {
-				visit(full, path+"/")
-			}
-		}
+		pending.push(prefix, entries)
 	}
 	visit(root, "")
+	for len(pending) > 0 {
+		prefix, entry := pending.next()
+		if strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		full := filepath.Join(root, filepath.FromSlash(prefix), entry.Name())
+		// Stat follows a link, so a link to a folder counts as a folder.
+		if info, err := os.Stat(full); err != nil || !info.IsDir() {
+			continue
+		}
+		path := prefix + entry.Name()
+		if info, err := os.Stat(filepath.Join(full, "SKILL.md")); err == nil && info.Mode().IsRegular() {
+			if resolved, err := filepath.EvalSymlinks(full); err == nil {
+				found = append(found, skillFolder{path, resolved})
+			}
+			continue
+		}
+		if entry.Type()&os.ModeSymlink == 0 {
+			visit(full, path+"/")
+		}
+	}
 	return found
 }
 

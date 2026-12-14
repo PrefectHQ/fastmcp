@@ -117,26 +117,38 @@ func readTree(fsys fs.FS, dir string) (*Skill, error) {
 	}
 	files := map[string][]byte{}
 	var total int64
-	err = fs.WalkDir(fsys, dir, func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
+	var pending folderStack
+	entries, err := fs.ReadDir(fsys, dir)
+	if err != nil {
+		return nil, err
+	}
+	pending.push(dir, entries)
+	for len(pending) > 0 {
+		parent, d := pending.next()
+		name := path.Join(parent, d.Name())
+		if d.IsDir() {
+			entries, err := fs.ReadDir(fsys, name)
+			if err != nil {
+				return nil, err
+			}
+			pending.push(name, entries)
+			continue
 		}
 		rel := relativeTo(dir, name)
 		if d.Type()&fs.ModeSymlink != 0 {
-			return errors.New("skill contains a symlink: " + rel)
+			return nil, errors.New("skill contains a symlink: " + rel)
 		}
 		if !d.Type().IsRegular() {
-			return errors.New("skill contains a non-regular file: " + rel)
+			return nil, errors.New("skill contains a non-regular file: " + rel)
 		}
 		// Reading one byte past the limit is enough to know it is exceeded,
 		// so a huge file is never read whole.
-		data, err := readAtMost(fsys, name, maxBytes-total+1)
+		data, readErr := readAtMost(fsys, name, maxBytes-total+1)
 		total += int64(len(data))
 		files[rel] = data
-		return errors.Join(err, validateLimits(0, total))
-	})
-	if err != nil {
-		return nil, err
+		if err := errors.Join(readErr, validateLimits(0, total)); err != nil {
+			return nil, err
+		}
 	}
 	return fromFiles(files)
 }
