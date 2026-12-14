@@ -17,6 +17,7 @@ from fastmcp.client.transports.stdio import (
     PythonStdioTransport,
 )
 from fastmcp.mcp_config import MCPConfig, infer_transport_type_from_url
+from fastmcp.utilities.http import is_http_url
 from fastmcp.utilities.logging import get_logger
 
 if TYPE_CHECKING:
@@ -174,7 +175,7 @@ def infer_transport(
         inferred_transport = infer_transport(Path(transport))
 
     # the transport is an http(s) URL
-    elif isinstance(transport, AnyUrl | str) and str(transport).startswith("http"):
+    elif isinstance(transport, AnyUrl | str) and is_http_url(str(transport)):
         inferred_transport_type = infer_transport_type_from_url(
             cast(AnyUrl | str, transport)
         )

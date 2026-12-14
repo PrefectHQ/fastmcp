@@ -186,3 +186,42 @@ class TestScriptPathInference:
     def test_path_with_unsupported_suffix_is_rejected(self, tmp_path):
         with pytest.raises(ValueError, match="Unsupported script type"):
             infer_transport(tmp_path / "server.rb")
+
+
+class TestHttpUrlScheme:
+    """URL schemes are case-insensitive; lookalike prefixes are not HTTP URLs."""
+
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            ("HTTPS://example.com/mcp", StreamableHttpTransport),
+            ("Http://example.com/mcp", StreamableHttpTransport),
+            ("HTTP://example.com/sse", SSETransport),
+        ],
+    )
+    def test_infer_transport_accepts_uppercase_scheme(self, url, expected):
+        transport = infer_transport(url)
+        assert type(transport) is expected
+        assert transport.url == url
+
+    @pytest.mark.parametrize("transport_cls", [StreamableHttpTransport, SSETransport])
+    def test_transport_accepts_uppercase_scheme(self, transport_cls):
+        transport = transport_cls("HTTPS://example.com/mcp")
+        assert transport.url == "HTTPS://example.com/mcp"
+
+    @pytest.mark.parametrize("url", ["httpx://example.com/mcp", "http_server"])
+    def test_infer_transport_rejects_lookalike_scheme(self, url):
+        with pytest.raises(ValueError, match="Could not infer"):
+            infer_transport(url)
+
+    @pytest.mark.parametrize("transport_cls", [StreamableHttpTransport, SSETransport])
+    @pytest.mark.parametrize("url", ["httpx://example.com/mcp", "http_server"])
+    def test_transport_rejects_lookalike_scheme(self, transport_cls, url):
+        with pytest.raises(ValueError, match="Invalid HTTP/S URL"):
+            transport_cls(url)
+
+    def test_remote_config_accepts_uppercase_scheme(self):
+        from fastmcp.mcp_config import RemoteMCPServer
+
+        transport = RemoteMCPServer(url="HTTPS://example.com/sse").to_transport()
+        assert isinstance(transport, SSETransport)
