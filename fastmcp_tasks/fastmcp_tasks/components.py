@@ -22,7 +22,6 @@ because core still declares them.
 
 from __future__ import annotations
 
-import inspect
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -37,17 +36,13 @@ from fastmcp.resources.template import FunctionResourceTemplate, ResourceTemplat
 from fastmcp.tools.base import Tool
 from fastmcp.tools.function_tool import (
     FunctionTool,
-    _resolve_param_hints,
     _validate_input,
 )
 from fastmcp.tools.tool_transform import TransformedTool
 from fastmcp.utilities.components import FastMCPComponent
-from fastmcp.utilities.types import get_cached_typeadapter
 from fastmcp_tasks.input_loop import reentrant_task_fn
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from docket import Docket
     from docket.execution import Execution
 
@@ -175,18 +170,12 @@ def coerce_task_arguments(
     if not isinstance(component, FunctionTool):
         return arguments
 
-    from fastmcp.server.dependencies import without_injected_parameters
-
-    wrapper_fn = without_injected_parameters(
-        component.fn, run_in_thread=component.run_in_thread
-    )
-
     # Validate the whole call through the same Pydantic call schema the
     # synchronous path builds, so "required", "unknown" and "default" mean the
     # same thing on both paths. Left unchecked, a bad call is only rejected
     # inside the worker, as a task that completes with an opaque error instead
-    # of a validation failure.
-    adapter = get_cached_typeadapter(_call_shape_probe(wrapper_fn))
+    # of a validation failure. The adapter is cached on the tool.
+    adapter = component.argument_adapter()
     try:
         validated: dict[str, Any] = _validate_input(adapter, arguments, strict=strict)
     except PydanticValidationError as e:
@@ -245,27 +234,3 @@ def _validate_transformed_arguments(
         f"Invalid arguments for tool {tool.name!r}: {'; '.join(details)}",
         log_level=logging.WARNING,
     )
-
-
-def _call_shape_probe(fn: Callable[..., Any]) -> Callable[..., dict[str, Any]]:
-    """Mirror ``fn``'s signature on a function that only returns its keyword arguments.
-
-    ``TypeAdapter`` validates a callable's arguments by calling it, so validating
-    a task submission against ``fn`` itself would run the tool. The probe has the
-    identical parameters, defaults and resolved annotations, so Pydantic builds
-    the identical call schema, and calling it returns what was validated.
-    """
-
-    def probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return inspect.signature(probe).bind(*args, **kwargs).arguments
-
-    hints = _resolve_param_hints(fn)
-    sig = inspect.signature(fn)
-    annotations = {
-        name: hints.get(name, param.annotation)
-        for name, param in sig.parameters.items()
-        if name in hints or param.annotation is not inspect.Parameter.empty
-    }
-    probe.__signature__ = sig  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-    probe.__annotations__ = annotations
-    return probe

@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal, LiteralString, cast
 
 import mcp_types
 from mcp_types import ToolAnnotations
-from pydantic import ConfigDict
+from pydantic import ConfigDict, PrivateAttr
 from pydantic import ValidationError as PydanticValidationError
 from pydantic.fields import Field
 from pydantic.functional_validators import BeforeValidator
@@ -426,6 +426,22 @@ class TransformedTool(Tool):
     ]  # Always present, handles arg transformation
     transform_args: dict[str, ArgTransform]
 
+    # The dependency-free wrapper around ``fn``. Kept on the tool so calling it
+    # does not pin ``fn`` in a process-wide cache.
+    _prepared_fn: Callable[..., Any] | None = PrivateAttr(default=None)
+
+    def _prepare_fn(self) -> Callable[..., Any]:
+        prepared = self._prepared_fn
+        if prepared is not None:
+            return prepared
+
+        from fastmcp.server.dependencies import without_injected_parameters
+
+        body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
+        prepared = without_injected_parameters(body_fn)
+        self._prepared_fn = prepared
+        return prepared
+
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         """Run the tool with context set for forward() functions.
 
@@ -478,10 +494,7 @@ class TransformedTool(Tool):
 
         token = _current_tool.set(self)
         try:
-            from fastmcp.server.dependencies import without_injected_parameters
-
-            body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
-            fn = without_injected_parameters(body_fn)
+            fn = self._prepare_fn()
             try:
                 if is_coroutine_function(fn):
                     result = await fn(**arguments)
