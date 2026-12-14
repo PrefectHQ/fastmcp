@@ -81,11 +81,13 @@ jobs:
             cache: read-only
           - os: windows-latest
             recipe: nextest --examples
+          # Keep the pattern attached to the flag. On Windows, a bare glob
+          # expands to files in the checkout before nextest sees it.
           - os: windows-latest
-            recipe: nextest --test '[a-o]*'
+            recipe: nextest '--test=[a-o]*'
             cache: read-only
           - os: windows-latest
-            recipe: nextest --test '[!a-o]*'
+            recipe: nextest '--test=[!a-o]*'
             cache: read-only
           - os: windows-latest
             recipe: doctests
