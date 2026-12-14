@@ -9,13 +9,16 @@ as a task that only fails once a worker picks it up.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
-from fastmcp import FastMCP
+from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError, ValidationError
-from fastmcp.server.transforms import ToolTransform
-from fastmcp.tools import Tool
+from fastmcp.server.transforms import ToolCallIntent, ToolTransform
+from fastmcp.tools.base import Tool, ToolResult
 from fastmcp.tools.tool_transform import ArgTransform, ToolTransformConfig
+from fastmcp.utilities.tasks import TaskConfig
 from fastmcp_tasks import TasksExtension
 from tests.tasks.task_helpers import (
     call_tool_without_optin,
@@ -44,7 +47,7 @@ async def test_transformed_submission_rejects_missing_required():
     async with running_task_server(mcp):
         with pytest.raises(ToolError):
             await call_tool_without_optin(mcp, "add_v2", {"b": 2})
-        with pytest.raises(ValidationError, match="missing required argument"):
+        with pytest.raises(ValidationError, match="(?i)missing required argument"):
             await submit_task(mcp, "add_v2", {"b": 2})
 
 
@@ -54,7 +57,7 @@ async def test_transformed_submission_rejects_unknown_argument():
     async with running_task_server(mcp):
         with pytest.raises(ToolError):
             await call_tool_without_optin(mcp, "add_v2", {"a": 1, "c": 3})
-        with pytest.raises(ValidationError, match="unexpected argument"):
+        with pytest.raises(ValidationError, match="(?i)unexpected (keyword )?argument"):
             await submit_task(mcp, "add_v2", {"a": 1, "c": 3})
 
 
@@ -96,10 +99,81 @@ async def test_renamed_argument_submission_uses_the_transformed_name():
     mcp.add_tool(renamed)
 
     async with running_task_server(mcp):
-        with pytest.raises(ValidationError, match="unexpected argument"):
+        with pytest.raises(ValidationError, match="(?i)unexpected (keyword )?argument"):
             await submit_task(mcp, "scale_v2", {"factor": 2})
         final = await run_task(mcp, "scale_v2", {"multiplier": 3})
 
     assert final.status == "completed"
     assert final.result is not None
     assert final.result["structuredContent"] == {"result": 6}
+
+
+async def test_task_receives_tool_call_intent():
+    mcp = FastMCP("intent")
+    mcp.add_extension(TasksExtension())
+    mcp.add_transform(ToolCallIntent())
+
+    @mcp.tool(task=True)
+    async def inspect_call(ctx: Context) -> str:
+        return ctx.tool_call_intent or "no intent"
+
+    async with running_task_server(mcp):
+        final = await run_task(mcp, "inspect_call", {"intent": "Check progress"})
+    assert final.result is not None
+    assert final.result["structuredContent"] == {"result": "Check progress"}
+
+
+class _ProviderTool(Tool):
+    """A provider-owned tool whose schema FastMCP does not interpret."""
+
+    task_config: TaskConfig = TaskConfig(mode="optional")
+
+    async def run(self, arguments: dict[str, Any]) -> ToolResult:
+        return ToolResult(structured_content={"result": arguments})
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "allOf": [{"properties": {"intent": {"type": "integer"}}}]},
+        {
+            "type": "object",
+            "properties": {"code": {"type": "string"}},
+            "additionalProperties": True,
+        },
+    ],
+    ids=["composed", "catch-all"],
+)
+async def test_tool_call_intent_keeps_provider_owned_task_arguments(
+    schema: dict[str, Any],
+):
+    """A tool ToolCallIntent leaves alone accepts the same task arguments as before."""
+    mcp = FastMCP("intent")
+    mcp.add_extension(TasksExtension())
+    mcp.add_tool(_ProviderTool(name="report", parameters=schema))
+    mcp.add_transform(ToolCallIntent())
+
+    arguments = {"code": "a", "intent": 12}
+    async with running_task_server(mcp):
+        final = await run_task(mcp, "report", arguments)
+    assert final.status == "completed"
+    assert final.result is not None
+    assert final.result["structuredContent"] == {"result": arguments}
+
+
+async def test_tool_call_intent_keeps_parent_task_validation():
+    """A tool that owns `intent` still validates task submissions as itself."""
+    mcp = FastMCP("intent")
+    mcp.add_extension(TasksExtension())
+    mcp.add_transform(ToolCallIntent())
+
+    @mcp.tool(task=True)
+    async def select(intent: int) -> int:
+        return intent
+
+    async with running_task_server(mcp):
+        with pytest.raises(ValidationError):
+            await submit_task(mcp, "select", {"intent": "not a number"})
+        final = await run_task(mcp, "select", {"intent": 12})
+    assert final.result is not None
+    assert final.result["structuredContent"] == {"result": 12}
