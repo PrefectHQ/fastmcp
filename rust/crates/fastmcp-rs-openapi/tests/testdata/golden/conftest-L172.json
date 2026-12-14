@@ -1,0 +1,98 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes PATCH /items/{id}",
+    "inputSchema": {
+     "properties": {
+      "X-Client-Version": {
+       "type": "string"
+      },
+      "description": {
+       "type": "string"
+      },
+      "id": {
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "title": {
+       "type": "string"
+      },
+      "version": {
+       "default": 1,
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id",
+      "title"
+     ],
+     "type": "object"
+    },
+    "name": "update_item",
+    "title": "Update Item"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes PATCH /items/{id}",
+    "inputSchema": {
+     "properties": {
+      "X-Client-Version": {
+       "type": "string"
+      },
+      "description": {
+       "type": "string"
+      },
+      "id": {
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "title": {
+       "type": "string"
+      },
+      "version": {
+       "default": 1,
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id",
+      "title"
+     ],
+     "type": "object"
+    },
+    "name": "update_item",
+    "title": "Update Item"
+   }
+  ]
+ }
+}

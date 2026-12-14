@@ -1,0 +1,48 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Test",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/users": {
+   "post": {
+    "operationId": "create_user",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateUser"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created"
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "CreateUser": {
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "bio": {
+      "type": "string",
+      "nullable": true
+     }
+    }
+   }
+  }
+ }
+}

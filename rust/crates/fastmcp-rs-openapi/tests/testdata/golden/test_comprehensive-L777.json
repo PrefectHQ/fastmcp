@@ -1,0 +1,164 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Create an item",
+    "inputSchema": {
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "value": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "name"
+     ],
+     "type": "object"
+    },
+    "name": "create_item",
+    "outputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Create Item"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Update an item",
+    "inputSchema": {
+     "properties": {
+      "item_id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "value": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "item_id"
+     ],
+     "type": "object"
+    },
+    "name": "update_item",
+    "outputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Update Item"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Create an item",
+    "inputSchema": {
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "value": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "name"
+     ],
+     "type": "object"
+    },
+    "name": "create_item",
+    "outputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Create Item"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Update an item",
+    "inputSchema": {
+     "properties": {
+      "item_id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "value": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "item_id"
+     ],
+     "type": "object"
+    },
+    "name": "update_item",
+    "outputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Update Item"
+   }
+  ]
+ }
+}

@@ -1,0 +1,66 @@
+{
+ "openapi": "3.0.1",
+ "info": {
+  "title": "Test",
+  "version": "1.0.0"
+ },
+ "components": {
+  "schemas": {
+   "Profile": {
+    "type": "object",
+    "properties": {
+     "profileId": {
+      "type": "integer"
+     },
+     "countryCode": {
+      "$ref": "#/components/schemas/countryCode"
+     },
+     "accountInfo": {
+      "$ref": "#/components/schemas/AccountInfo"
+     }
+    }
+   },
+   "countryCode": {
+    "type": "string",
+    "enum": [
+     "US",
+     "UK",
+     "CA",
+     "AU"
+    ]
+   },
+   "AccountInfo": {
+    "type": "object",
+    "properties": {
+     "accountId": {
+      "type": "string"
+     },
+     "accountType": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ },
+ "paths": {
+  "/profile": {
+   "post": {
+    "operationId": "create_profile",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Profile"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ }
+}

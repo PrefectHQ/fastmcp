@@ -1,0 +1,72 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /test",
+    "inputSchema": {
+     "properties": {
+      "refToB": {
+       "properties": {
+        "refToC": {
+         "enum": [
+          "value1",
+          "value2"
+         ],
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "test_op",
+    "title": "Test Op"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /test",
+    "inputSchema": {
+     "properties": {
+      "refToB": {
+       "properties": {
+        "refToC": {
+         "enum": [
+          "value1",
+          "value2"
+         ],
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "test_op",
+    "title": "Test Op"
+   }
+  ]
+ }
+}

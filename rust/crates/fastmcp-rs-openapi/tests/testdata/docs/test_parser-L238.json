@@ -1,0 +1,55 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Test",
+  "version": "1.0.0"
+ },
+ "components": {
+  "schemas": {
+   "SchemaA": {
+    "type": "object",
+    "properties": {
+     "refToB": {
+      "$ref": "#/components/schemas/SchemaB"
+     }
+    }
+   },
+   "SchemaB": {
+    "type": "object",
+    "properties": {
+     "refToC": {
+      "$ref": "#/components/schemas/SchemaC"
+     }
+    }
+   },
+   "SchemaC": {
+    "type": "string",
+    "enum": [
+     "value1",
+     "value2"
+    ]
+   }
+  }
+ },
+ "paths": {
+  "/test": {
+   "post": {
+    "operationId": "test_op",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SchemaA"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,32 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Health API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://api.example.com"
+  }
+ ],
+ "paths": {
+  "/health": {
+   "get": {
+    "operationId": "healthcheck",
+    "summary": "Health check",
+    "responses": {
+     "200": {
+      "description": "Health status",
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}
