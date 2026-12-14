@@ -165,9 +165,6 @@ Wire parity:
   (see `docs/protocol.md`). Handle these in the port per D6/D7.
 - `client.WithTimeout` counts local handler time on opaque transports.
   Transports that expose raw messages get a timeout per input round.
-- Check state isolation in nested middleware and providers. Typed handlers
-  get their own `SetState` values in `request.go`, but `serveInProcess`
-  enters the middleware chain with the caller's request.
 - Tools added through `Server.MCP()` keep go-sdk header bindings. The
   header check in `visibility_headers.go` screens disabled tools and
   recognises only a top-level `*AuthMiddleware`. When middleware renames

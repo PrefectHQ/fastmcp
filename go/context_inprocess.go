@@ -179,6 +179,17 @@ const maxInProcessDepth = 32
 
 type inProcessDepthKey struct{}
 
+// nestedContext keeps the caller's request details and visibility rules.
+// Middleware and providers run before a typed handler starts its own round.
+// Give them fresh state too, so they cannot change the caller's next round.
+func nestedContext(ctx context.Context) context.Context {
+	ctx = withoutScope(ctx)
+	if r, ok := requestFrom(ctx); ok {
+		return withRequest(ctx, &request{server: r.server, src: r.src, rules: r.rules})
+	}
+	return ctx
+}
+
 // serveInProcess runs a request that the handler makes of its own server
 // through the server's middleware chain and routing. The chain state of
 // the request being handled supplies the server and the routing, and the
@@ -195,8 +206,7 @@ func serveInProcess[R mcp.Result](ctx context.Context, method string,
 	if state.server.shutDown.Load() {
 		return zero, ErrShutdown
 	}
-	// A call to the server leaves the scope of a provider's transform.
-	ctx = withoutScope(ctx)
+	ctx = nestedContext(ctx)
 	depth, _ := ctx.Value(inProcessDepthKey{}).(int)
 	if depth >= maxInProcessDepth {
 		return zero, fmt.Errorf("fastmcp: in-process calls nest too deeply (more than %d), so a component probably reads itself", maxInProcessDepth)
