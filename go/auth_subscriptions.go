@@ -63,7 +63,7 @@ func (s *Server) notifySubscribers(ctx context.Context, uri string) error {
 	for session, contexts := range listens {
 		allowed := true
 		for _, listen := range contexts {
-			mayRead := s.readCheck(listen, s.currentProviders())
+			mayRead := s.readCheck(s.asAlias(listen, uri), s.currentProviders())
 			allowed = allowed && mayRead(uri)
 		}
 		if allowed {

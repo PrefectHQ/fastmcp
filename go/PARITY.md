@@ -150,9 +150,10 @@ skips invalid external references with a warning. The default tool title
 differs from Python's root component listing.
 
 Wire parity:
-- A versioned component with several aliases uses the newest version
-  visible under any alias. When a rule hides that version under only one
-  alias, that alias cannot fall back to an older version independently.
+- Per-alias version selection covers local registrations and direct
+  mounts of servers without transforms. A parent adding aliases through
+  mount options, a child transform or another mount still sees only the
+  version the child lists.
 - Regex search checks its one-second budget between tools. A single match
   can run past it. `transform/search.go` limits the pattern length and text
   size but has no separate limit on the compiled program.

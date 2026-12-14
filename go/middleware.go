@@ -160,7 +160,9 @@ func (s *Server) serveChain(ctx context.Context, method string, req mcp.Request,
 		bypass = bypass || len(rules) > 0
 	}
 	ctx = responsecache.WithScope(ctx, s.cacheID, generation)
-	if bypass {
+	// A parent alias can select a different version for the same child
+	// address without changing the client's version selector.
+	if bypass || ctx.Value(mountSelectionKey{s}) != nil {
 		responsecache.PreventStorage(ctx)
 	}
 	h := s.routed(ctx, terminal)

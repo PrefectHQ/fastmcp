@@ -184,6 +184,11 @@ func (s *Server) disabled(ctx context.Context, item any) bool {
 	if rules := s.visibilityRules(ctx); len(rules) > 0 {
 		// A component whose transformed form is unknown is disabled.
 		views := s.transformedViews(ctx, item)
+		if alias := s.alias(ctx); alias != "" && len(views) > 1 && views[0].version != "" {
+			if served, found := first(views, func(v componentView) bool { return v.serves(alias) }); found {
+				views = []componentView{served}
+			}
+		}
 		if !slices.ContainsFunc(views, func(v componentView) bool { return !rulesHide(rules, v) }) {
 			return true
 		}
