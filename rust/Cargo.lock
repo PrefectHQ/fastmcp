@@ -1014,6 +1014,7 @@ dependencies = [
  "fastmcp-rs-store-encrypted",
  "fastmcp-rs-store-file",
  "futures",
+ "hmac 0.13.0",
  "http",
  "http-body-util",
  "httpdate",

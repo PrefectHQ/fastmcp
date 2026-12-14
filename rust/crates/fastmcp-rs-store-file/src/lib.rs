@@ -72,12 +72,16 @@ use fastmcp::store::{Clock, Entry, Store, StoreError, SystemClock, Ttl};
 use serde_json::{Map, Value};
 
 use sanitize::{MAX_COLLECTION_LENGTH, max_key_length, sanitize};
+use tree::PutIfAbsent;
 
 /// A [`Store`] that keeps entries in files under one directory.  Several
 /// processes can share a directory: a put replaces a file in one rename,
 /// and a delete takes the file away from its key in one rename, so of
 /// several callers deleting a key at once at most one gets `true`, and only
-/// for an entry that had not expired.
+/// for an entry that had not expired.  A `put_if_absent` links its file to
+/// the key's name, which fails when a file is there, under a root-wide
+/// filesystem lock that also serializes ordinary puts and culling of an
+/// expired entry across processes.
 #[derive(Debug)]
 pub struct FileStore {
     /// The root directory, held open for the life of the store.
@@ -212,5 +216,38 @@ impl Store for FileStore {
         };
         let now = self.clock.now();
         Ok(Entry::from_document(&data).is_ok_and(|entry| !entry.is_expired(now)))
+    }
+
+    /// Writes the entry to a temporary file and hard-links it to the key's
+    /// name, which fails when a file is there, so of several callers at
+    /// once only one links its file.  An expired entry in the way is taken
+    /// away, as a delete takes it, and the link tried again.  A file that
+    /// does not hold an entry document is [`StoreError::Unreadable`], as it
+    /// is for a get.
+    ///
+    /// A filesystem lock spanning the expired-entry replacement and link
+    /// lets only one create-only call store a live entry, including when
+    /// separate processes share this file tree.
+    async fn put_if_absent(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<bool, StoreError> {
+        let (dir, file) = self.names(collection, key)?;
+        let now = self.clock.now();
+        let data = Entry::new(value, ttl, now)?.to_document();
+        let root = self.root.clone();
+        let link = move || tree::put_if_absent(&root, &dir, &file, data.as_bytes(), now);
+        match blocking(link).await? {
+            PutIfAbsent::Stored => Ok(true),
+            PutIfAbsent::Present => Ok(false),
+            PutIfAbsent::Unreadable(reason) => Err(StoreError::Unreadable {
+                collection: collection.to_owned(),
+                key: key.to_owned(),
+                reason,
+            }),
+        }
     }
 }

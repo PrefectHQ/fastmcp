@@ -9,7 +9,9 @@ use fastmcp::{
 };
 use serde_json::Value;
 
-use super::{Core, failed, hooks::guard, records::UpstreamTokenSet};
+use super::{
+    Core, failed, hooks::guard, identity_assertion::ID_JAG_GRANT, records::UpstreamTokenSet,
+};
 use crate::{ProviderError, TokenError, TokenErrorCode, tokens::ACCESS};
 
 /// Python's warning for a grant without the ID token the proxy verifies.
@@ -37,6 +39,9 @@ impl Core {
         let Some(claims) = issuer.verify(token, ACCESS) else {
             return Ok(None);
         };
+        if claims.get("fastmcp_grant").and_then(Value::as_str) == Some(ID_JAG_GRANT) {
+            return self.identity_token(token, claims, &issuer.audience).await;
+        }
         let jti = claims
             .get("jti")
             .and_then(Value::as_str)

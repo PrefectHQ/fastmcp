@@ -136,6 +136,12 @@ impl JwtIssuer {
         self.issue(grant, &[])
     }
 
+    /// An access token for `grant` with `extra` claims, such as the
+    /// subject of a token issued for an identity assertion.
+    pub(crate) fn access_token_with(&self, grant: &Grant<'_>, extra: &[(&str, &str)]) -> String {
+        self.issue(grant, extra)
+    }
+
     /// A refresh token for `grant` that names its grant ID, which stays
     /// the same across rotations, so revocation can end the grant without
     /// reading the store.

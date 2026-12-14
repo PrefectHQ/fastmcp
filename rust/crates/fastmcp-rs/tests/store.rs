@@ -167,6 +167,24 @@ async fn a_collection_gets_puts_and_deletes() {
 }
 
 #[tokio::test]
+async fn a_collection_puts_only_when_absent() {
+    let store = AnyStore::new(MemoryStore::new());
+    let names = Collection::<Vec<String>>::new(store.clone(), "names");
+    let ttl = Duration::from_secs(60).into();
+    let first = names.put_if_absent("k", &vec!["a".into()], ttl).await;
+    let second = names.put_if_absent("k", &vec!["b".into()], ttl).await;
+    assert_eq!((first.unwrap(), second.unwrap()), (true, false));
+    assert_eq!(
+        store.get("names", "k").await.unwrap(),
+        Some(wrapped_items(json!(["a"])))
+    );
+}
+
+fn wrapped_items(items: Value) -> Map<String, Value> {
+    Map::from_iter([("items".to_owned(), items)])
+}
+
+#[tokio::test]
 async fn a_collection_reports_a_value_of_another_type() {
     let store = AnyStore::new(MemoryStore::new());
     store.put("c", "k", Map::new(), Ttl::Never).await.unwrap();
@@ -201,8 +219,11 @@ async fn a_collection_reports_a_value_that_does_not_encode() {
     let grid = Grid {
         cells: BTreeMap::from([((1, 2), 3)]),
     };
-    let err = Collection::<Grid>::new(store, "c")
-        .put("k", &grid, Ttl::Never)
+    let grids = Collection::<Grid>::new(store, "c");
+    let err = grids.put("k", &grid, Ttl::Never).await.unwrap_err();
+    assert!(matches!(err, StoreError::Encode { .. }), "{err}");
+    let err = grids
+        .put_if_absent("k", &grid, Ttl::Never)
         .await
         .unwrap_err();
     assert!(matches!(err, StoreError::Encode { .. }), "{err}");

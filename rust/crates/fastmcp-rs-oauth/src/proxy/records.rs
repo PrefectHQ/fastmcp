@@ -8,6 +8,7 @@ use fastmcp::store::{AnyStore, Store as _, StoreError, Ttl};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
+use super::consent::ConsentCsrfToken;
 use crate::ClientInfo;
 
 /// The collections, Python `FastMCP`'s names.
@@ -19,6 +20,7 @@ pub(crate) const JTI_MAPPINGS: &str = "mcp-jti-mappings";
 pub(crate) const REFRESH_TOKENS: &str = "mcp-refresh-tokens";
 pub(crate) const ROTATED: &str = "mcp-rotated-refresh-tokens";
 pub(crate) const ENDED_GRANTS: &str = "mcp-ended-grants";
+pub(crate) const CONSENT_CSRF: &str = "mcp-consent-csrf-tokens";
 
 /// An authorization request the proxy has sent on to the upstream identity
 /// provider, kept until the provider calls back.  It is Python `FastMCP`'s
@@ -240,6 +242,9 @@ pub(crate) struct Collections {
     pub(crate) refresh_tokens: Records<RefreshTokenMetadata>,
     pub(crate) rotated: Records<RotatedRefreshToken>,
     pub(crate) ended: Records<EndedGrant>,
+    pub(crate) consent_csrf: Records<ConsentCsrfToken>,
+    /// The store itself, for the records that are not Python models.
+    pub(crate) store: AnyStore,
 }
 
 impl Collections {
@@ -253,6 +258,8 @@ impl Collections {
             refresh_tokens: Records::new(store.clone(), REFRESH_TOKENS),
             rotated: Records::new(store.clone(), ROTATED),
             ended: Records::new(store.clone(), ENDED_GRANTS),
+            consent_csrf: Records::new(store.clone(), CONSENT_CSRF),
+            store: store.clone(),
         }
     }
 }

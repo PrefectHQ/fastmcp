@@ -266,12 +266,23 @@ pub(crate) struct ProxyRedirects {
     /// Allows any redirect URI when there are no patterns, for the client
     /// the proxy makes up for its upstream client ID, which is public.  It
     /// is set only when the proxy runs with
-    /// `insecure_allow_any_client_redirect_uri`.
+    /// `insecure_allow_any_client_redirect_uri` or with a consent page.
     pub(crate) unregistered: bool,
 }
 
 impl ProxyRedirects {
+    /// The rule, and then a refusal of a redirect URI with userinfo, such
+    /// as `https://claude.ai@evil.example/cb`, which reads as one host and
+    /// goes to another, whatever the patterns allow.
     fn validate(&self, client: &ClientInfo, requested: Option<&str>) -> Result<String, String> {
+        let uri = self.resolve(client, requested)?;
+        if redirect::has_userinfo(&uri) {
+            return Err(format!("Redirect URI '{uri}' must not contain userinfo."));
+        }
+        Ok(uri)
+    }
+
+    fn resolve(&self, client: &ClientInfo, requested: Option<&str>) -> Result<String, String> {
         let patterns = self.patterns.as_deref();
         let application_type = client.application_type.as_deref();
         let Some(uri) = requested else {

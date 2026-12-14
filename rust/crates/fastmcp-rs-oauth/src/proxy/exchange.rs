@@ -618,7 +618,7 @@ fn text<'a>(object: &'a JsonObject, name: &str) -> Option<&'a str> {
 const BEARER: &str = "Bearer";
 
 /// The proxy's token issuer, which exists once its routes are built.
-fn routed(issuer: Option<JwtIssuer>) -> Result<JwtIssuer, ProviderError> {
+pub(super) fn routed(issuer: Option<JwtIssuer>) -> Result<JwtIssuer, ProviderError> {
     issuer.ok_or_else(|| ProviderError::failed(NO_ROUTES))
 }
 

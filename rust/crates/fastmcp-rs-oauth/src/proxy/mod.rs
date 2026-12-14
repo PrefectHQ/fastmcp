@@ -5,12 +5,15 @@
 mod backend;
 mod callback;
 mod clients;
+mod consent;
 mod exchange;
 mod hooks;
 pub(crate) use self::hooks::HookPanicked;
+mod identity_assertion;
 mod locks;
 mod records;
 mod revoke;
+mod ui;
 mod verify;
 
 use std::{
@@ -27,9 +30,14 @@ use fastmcp::{
 };
 use rand::RngExt as _;
 
-use self::{backend::ProxyBackend, hooks::DynHooks, locks::RefreshLocks, records::Collections};
+use self::{
+    backend::ProxyBackend, consent::ConsentSettings, hooks::DynHooks,
+    identity_assertion::AssertionValidator, locks::RefreshLocks, records::Collections,
+};
 pub use self::{
+    consent::ConsentPage,
     hooks::{AuthorizeUrlBuilder, HookError, JsonObject, ProxyAuthorizer, ProxyHooks},
+    identity_assertion::IdentityAssertion,
     records::{ProxyTransaction, UpstreamTokenSet},
 };
 use crate::{
@@ -45,9 +53,13 @@ use crate::{
 /// sends them to the upstream provider: Python `FastMCP`'s
 /// `require_authorization_consent`.
 ///
-/// The consent page is not available in this version, so a proxy refuses
-/// to build with [`Required`](Self::Required), the default, or
-/// [`Remember`](Self::Remember).
+/// The consent page names the client and the redirect URI its code will
+/// go to, and only the browser that approved can finish the flow.  It
+/// protects against a confused deputy: without it, anyone who registers a
+/// client can send a user a link through the proxy and receive a code for
+/// that user, since the upstream provider's own consent screen names the
+/// proxy's app, not the client, and skips itself for an app the user
+/// approved before.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Consent {
@@ -55,8 +67,12 @@ pub enum Consent {
     /// its default.
     #[default]
     Required,
-    /// Shows the consent page the first time a browser authorizes a
-    /// client and redirect URI, Python's `"remember"`.
+    /// Shows the consent page the first time a browser authorizes a client
+    /// for a redirect URI and scopes, and remembers the decision in a
+    /// signed cookie for a year, Python's `"remember"`.  A remembered
+    /// decision applies only to a navigation from the proxy's own site, a
+    /// sibling subdomain included, or one the user started; a link from
+    /// another site gets the page again.
     Remember,
     /// Skips the consent page because something in front of the proxy
     /// asks the user which client they are approving, Python's
@@ -120,6 +136,8 @@ pub struct OAuthProxyBuilder {
     store: Option<AnyStore>,
     signing_key: Option<SigningKey>,
     consent: Consent,
+    consent_page: ConsentPage,
+    identity_assertion: Option<IdentityAssertion>,
     fallback_access_token_expiry: Option<Duration>,
     fallback_refresh_token_expiry: Option<Duration>,
     access_token_expiry: Option<Duration>,
@@ -208,10 +226,17 @@ impl OAuthProxyBuilder {
     }
 
     /// Patterns, such as `http://localhost:*`, that an MCP client's redirect
-    /// URIs must match.  An empty list allows none.  A proxy cannot build
-    /// without them unless
+    /// URIs must match.  An empty list allows none.  Without patterns, a
+    /// registered client may use its registered redirect URIs, on any port
+    /// of a loopback one, and the upstream client ID any redirect URI with a
+    /// safe scheme, since the consent page shows the user where the code
+    /// goes; an error at `/authorize` then answers the browser instead of
+    /// redirecting to a URI nobody vouched for.  A proxy without a consent
+    /// page cannot build without patterns unless
     /// [`insecure_allow_any_client_redirect_uri`](Self::insecure_allow_any_client_redirect_uri)
-    /// is set.
+    /// is set.  A redirect URI with userinfo, such as
+    /// `https://claude.ai@evil.example/cb`, is refused whatever the
+    /// patterns.
     pub fn allowed_client_redirect_uris<S: Into<String>>(
         mut self,
         patterns: impl IntoIterator<Item = S>,
@@ -220,13 +245,16 @@ impl OAuthProxyBuilder {
         self
     }
 
-    /// Lets the proxy run without
+    /// Lets a proxy without a consent page, under [`Consent::External`] or
+    /// [`Consent::Disabled`], run without
     /// [`allowed_client_redirect_uris`](Self::allowed_client_redirect_uris),
     /// so that any client may register any redirect URI with a safe scheme,
     /// and use its upstream client ID with any.  Then anyone can register a
     /// client that redirects to them, send a user signed in at the upstream
     /// provider a link to authorize it, and receive a code for that user.
-    /// Set it only for local development and tests.
+    /// Set it only for local development and tests.  A proxy that shows the
+    /// consent page does not need it, since there the user sees the
+    /// redirect URI and approves it.
     pub fn insecure_allow_any_client_redirect_uri(mut self, allow: bool) -> Self {
         self.insecure_allow_any_client_redirect_uri = allow;
         self
@@ -297,9 +325,23 @@ impl OAuthProxyBuilder {
         self
     }
 
-    /// Whether users approve each client first.  Required.
+    /// Whether users approve each client first; [`Consent::Required`] by
+    /// default.
     pub fn consent(mut self, consent: Consent) -> Self {
         self.consent = consent;
+        self
+    }
+
+    /// What the consent page shows about the MCP server.
+    pub fn consent_page(mut self, page: ConsentPage) -> Self {
+        self.consent_page = page;
+        self
+    }
+
+    /// Accepts SEP-990 identity assertions at the token endpoint, with the
+    /// JWT bearer grant, which every client may then use.
+    pub fn identity_assertion(mut self, assertions: IdentityAssertion) -> Self {
+        self.identity_assertion = Some(assertions);
         self
     }
 
@@ -397,8 +439,9 @@ impl OAuthProxyBuilder {
     /// # Errors
     ///
     /// [`ConfigError`] when an option is missing or not valid: no store, no
-    /// key to sign tokens with, a consent mode this version does not serve,
-    /// or no client redirect patterns without
+    /// key to sign tokens with, an identity assertion configuration it
+    /// cannot use, or, without a consent page, no client redirect patterns
+    /// and no
     /// [`insecure_allow_any_client_redirect_uri`](Self::insecure_allow_any_client_redirect_uri).
     pub fn build(self) -> Result<OAuthProxy, ConfigError> {
         let store = self.check()?;
@@ -439,6 +482,8 @@ impl OAuthProxyBuilder {
             UpstreamAuthMethod::None
         });
         let core = Arc::new(Core {
+            consent: self.consent_settings(&keys),
+            assertions: self.identity_assertion.clone().map(AssertionValidator::new),
             upstream: UpstreamClient {
                 client_id: self.client_id.clone(),
                 client_secret: self.client_secret.clone(),
@@ -464,6 +509,7 @@ impl OAuthProxyBuilder {
                 revocation_endpoint: self.revocation_endpoint.clone(),
                 allowed_client_redirect_uris: self.allowed_client_redirect_uris.clone(),
                 insecure_allow_any_client_redirect_uri: self.insecure_allow_any_client_redirect_uri,
+                valid_scopes: self.valid_scopes.clone().filter(|v| !v.is_empty()),
                 forward_pkce: self.forward_pkce,
                 forward_resource: self.forward_resource,
                 extra_authorize_params: self.extra_authorize_params.clone(),
@@ -489,6 +535,23 @@ impl OAuthProxyBuilder {
         })
     }
 
+    /// What the consent page works with.  The cookies are signed with the
+    /// upstream client secret, or the signing key without one, as Python
+    /// signs them.
+    fn consent_settings(&self, keys: &ServerKeys) -> ConsentSettings {
+        let base_url = self.base_url.trim_end_matches('/');
+        let secret = self.client_secret.clone();
+        ConsentSettings {
+            mode: self.consent,
+            page: self.consent_page.clone(),
+            url: format!("{base_url}{}", consent::CONSENT_PATH),
+            https: is_https(base_url),
+            cookie_key: secret
+                .unwrap_or_else(|| keys.signing_key().to_owned())
+                .into_bytes(),
+        }
+    }
+
     /// Refuses options the proxy cannot work with.
     fn check(&self) -> Result<AnyStore, ConfigError> {
         let refuse = |message: &str| Err(ConfigError::new(message));
@@ -497,14 +560,13 @@ impl OAuthProxyBuilder {
                 "a proxy needs a store; for Python FastMCP's default, wrap a fastmcp_store_file::FileStore with fastmcp_store_encrypted::EncryptedStore and ServerKeys::storage_key",
             );
         };
-        if matches!(self.consent, Consent::Required | Consent::Remember) {
-            return refuse(
-                "the consent page is not available in this version; set consent to Consent::External or Consent::Disabled",
-            );
+        if let Some(assertions) = &self.identity_assertion {
+            assertions.check()?;
         }
-        // Every proxy runs without a consent page, so redirect patterns are
-        // all that stop a client from sending a user's code anywhere.
-        if self.allowed_client_redirect_uris.is_none()
+        // Without a consent page, redirect patterns are all that stop a
+        // client from sending a user's code anywhere.
+        if !self.consent.shows_page()
+            && self.allowed_client_redirect_uris.is_none()
             && !self.insecure_allow_any_client_redirect_uri
         {
             return refuse(
@@ -524,11 +586,20 @@ impl OAuthProxyBuilder {
         if patterns.is_some_and(Vec::is_empty) {
             tracing::warn!("{NO_REDIRECT_URIS}");
         }
-        if self.insecure_allow_any_client_redirect_uri && patterns.is_none() {
+        if self.insecure_allow_any_client_redirect_uri
+            && patterns.is_none()
+            && !self.consent.shows_page()
+        {
             tracing::warn!("{ANY_REDIRECT_URI}");
         }
-        if self.consent == Consent::Disabled {
-            tracing::warn!("{NO_CONSENT}");
+        match self.consent {
+            Consent::Disabled => tracing::warn!("{NO_CONSENT}"),
+            Consent::External => tracing::info!("{EXTERNAL_CONSENT}"),
+            Consent::Remember => tracing::info!("{REMEMBER_CONSENT}"),
+            Consent::Required => {}
+        }
+        if self.consent.shows_page() && !is_https(&self.base_url) {
+            tracing::warn!("{INSECURE_COOKIES}");
         }
     }
 
@@ -561,7 +632,13 @@ impl OAuthProxyBuilder {
             .unknown_client_help(true)
             .token_endpoint_auth_methods(["none"])
             .public_registration()
-            .document_patterns(self.allowed_client_redirect_uris.clone());
+            .document_patterns(self.allowed_client_redirect_uris.clone())
+            .unchecked_redirects(self.allowed_client_redirect_uris.is_none());
+        if let Some(assertions) = &self.identity_assertion {
+            builder = builder
+                .identity_assertion(true)
+                .identity_assertion_public_clients(assertions.allows_public_clients());
+        }
         if let Some(url) = &self.resource_base_url {
             builder = builder.resource_base_url(url.clone());
         }
@@ -597,6 +674,10 @@ impl OAuthProxyBuilder {
 const NO_REDIRECT_URIS: &str = "allowed_client_redirect_uris is empty list; no redirect URIs will be accepted. This will block all OAuth clients.";
 const ANY_REDIRECT_URI: &str = "insecure_allow_any_client_redirect_uri is set: any client may register any redirect URI, and without a consent page anyone can receive a code for a user who follows their link. Only use it for local development or testing.";
 const NO_CONSENT: &str = "Authorization consent screen disabled - only use for local development or testing. In production, this screen protects against confused deputy attacks.";
+const EXTERNAL_CONSENT: &str = "Built-in consent screen disabled; consent is handled externally.";
+const REMEMBER_CONSENT: &str = "Consent screen in 'remember' mode: silent consent on return visits for previously-approved clients (with Sec-Fetch-Site gating). Set consent to Consent::Required for strongest protection against AS-in-the-middle attacks.";
+const INSECURE_COOKIES: &str =
+    "Using non-secure cookies for development; deploy with HTTPS for production.";
 
 /// Sets `name` in `params` as Python's `dict.update` does: a name already
 /// there keeps its place.
@@ -605,6 +686,11 @@ fn set_param(params: &mut Vec<(String, String)>, name: String, value: String) {
         Some(param) => param.1 = value,
         None => params.push((name, value)),
     }
+}
+
+/// Whether `url` is served over HTTPS.
+fn is_https(url: &str) -> bool {
+    url.to_ascii_lowercase().starts_with("https://")
 }
 
 /// `duration` in whole seconds, as an `i64`.
@@ -624,6 +710,8 @@ pub(crate) struct Settings {
     revocation_endpoint: Option<String>,
     allowed_client_redirect_uris: Option<Vec<String>>,
     insecure_allow_any_client_redirect_uri: bool,
+    /// The scopes clients may request, when the application set them.
+    valid_scopes: Option<Vec<String>>,
     forward_pkce: bool,
     forward_resource: bool,
     extra_authorize_params: Vec<(String, String)>,
@@ -641,6 +729,9 @@ pub(crate) struct Settings {
 /// What every part of a proxy shares.
 pub(crate) struct Core {
     settings: Settings,
+    consent: ConsentSettings,
+    /// Checks identity assertions, when the proxy accepts them.
+    assertions: Option<AssertionValidator>,
     verifier: DynAuthProvider,
     upstream: UpstreamClient,
     /// The base64url text of the signing key.
@@ -783,6 +874,8 @@ impl OAuthProxy {
             store: None,
             signing_key: None,
             consent: Consent::default(),
+            consent_page: ConsentPage::new(),
+            identity_assertion: None,
             fallback_access_token_expiry: None,
             fallback_refresh_token_expiry: None,
             access_token_expiry: None,
@@ -842,8 +935,8 @@ impl AuthProvider for OAuthProxy {
         self.server.resource_url(mcp_path)
     }
 
-    /// The authorization server's routes, with the proxy's `/revoke` and
-    /// its callback.  It also binds the tokens the proxy issues to the MCP
+    /// The authorization server's routes, with the proxy's `/revoke`, its
+    /// callback, and the consent page at `/consent` when it shows one.  It also binds the tokens the proxy issues to the MCP
     /// endpoint's resource URL: a token's `aud` is that URL, and a token
     /// whose `aud` is not is refused.
     fn routes(&self, mcp_path: &str) -> Vec<AuthRoute> {
@@ -872,6 +965,9 @@ impl AuthProvider for OAuthProxy {
             }
         }
         routes.push(callback::route(self.core.clone(), self.server.clone()));
+        if self.core.consent.mode.shows_page() {
+            routes.push(consent::route(self.core.clone(), self.server.clone()));
+        }
         self.core.hooks.set_mcp_path(mcp_path, resource.as_deref());
         self.core.hooks.routes(mcp_path, routes)
     }

@@ -11,11 +11,12 @@ use std::{
 
 use axum::http::StatusCode;
 use fastmcp_oauth::{
-    AuthorizationParams, AuthorizeUrlBuilder, ClientInfo, ProviderError, ProxyAuthorizer,
+    AuthorizationParams, AuthorizeUrlBuilder, ClientInfo, Consent, ProviderError, ProxyAuthorizer,
     ProxyHooks, ProxyTransaction, UpstreamTokenSet,
 };
 
 use crate::{
+    consent::{Browser, render, submit},
     support::{Env, Proxy},
     upstream::SUBJECT,
 };
@@ -90,6 +91,7 @@ fn panicking<'a>(env: &'a Env, hook: &'static str) -> (Proxy<'a>, Arc<AtomicBool
     };
     let builder = env
         .builder()
+        .allowed_client_redirect_uris(["http://localhost:*"])
         .hooks(hooks)
         .access_token_expiry(Duration::from_secs(7200));
     (env.serve(builder), armed)
@@ -124,6 +126,25 @@ async fn a_panic_starting_an_authorization_answers_server_error(#[case] hook: &'
     let answer = proxy.authorize_with(&client_id, &[]).await;
 
     assert_eq!(answer.location_param("error"), "server_error");
+}
+
+#[tokio::test]
+async fn a_panic_building_the_url_after_consent_shows_a_fixed_message() {
+    let env = Env::start().await;
+    let armed = Arc::new(AtomicBool::new(false));
+    let hooks = PanicsIn {
+        hook: "build_upstream_authorize_url",
+        armed: armed.clone(),
+    };
+    let proxy = env.serve(env.builder().hooks(hooks).consent(Consent::Required));
+    let client_id = proxy.register().await;
+    let mut browser = Browser::default();
+    let rendered = render(&proxy, &mut browser, &client_id).await;
+    arm(&armed, true);
+
+    let answer = submit(&proxy, &mut browser, &rendered, "approve").await;
+
+    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]

@@ -18,6 +18,7 @@
 use std::{process::Stdio, time::Duration};
 
 use axum::http::StatusCode;
+use fastmcp_oauth::Consent;
 use tokio::process::Command;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -79,6 +80,18 @@ impl SharedProxies {
         self.env.serve(builder)
     }
 
+    fn rust_with_consent(&self) -> support::Proxy<'_> {
+        let store = fastmcp_store_file::FileStore::new(&self.directory).unwrap();
+        let builder = self
+            .env
+            .builder()
+            .store(store)
+            .jwt_signing_key("test-signing-key")
+            .consent(Consent::Required)
+            .insecure_allow_any_client_redirect_uri(false);
+        self.env.serve(builder)
+    }
+
     /// Runs `command` on the Python proxy with `args`, and returns what it
     /// printed.
     async fn python(&self, command: &str, args: serde_json::Value) -> serde_json::Value {
@@ -94,8 +107,17 @@ impl SharedProxies {
             .unwrap()
             .extend(args.as_object().unwrap().clone());
         let script = format!("{ROOT}/interop/proxy_python.py");
-        let mut child = Command::new("uv")
-            .args(["run", "--quiet", "--script", &script])
+        let python = std::env::var_os("FASTMCP_INTEROP_PYTHON");
+        let mut runner = Command::new(
+            python
+                .as_deref()
+                .unwrap_or_else(|| std::ffi::OsStr::new("uv")),
+        );
+        if python.is_none() {
+            runner.args(["run", "--quiet", "--script"]);
+        }
+        let mut child = runner
+            .arg(&script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -178,4 +200,44 @@ async fn python_refreshes_a_grant_rust_started() {
         "{}",
         again.body
     );
+}
+
+#[tokio::test]
+#[ignore = "needs uv and network access; run with `just interop`"]
+async fn python_reads_a_csrf_record_rust_issued_for_consent() {
+    let shared = SharedProxies::start("csrf").await;
+    let rust = shared.rust_with_consent();
+    let client_id = rust.register().await;
+    let authorization = rust.authorize_with(&client_id, &[]).await;
+    assert_eq!(authorization.status, StatusCode::FOUND);
+    let target = authorization
+        .header("location")
+        .strip_prefix(support::BASE)
+        .unwrap();
+    let page = rust.get(target).await;
+    assert_eq!(page.status, StatusCode::OK);
+    let marker = "name=\"csrf_token\" value=\"";
+    let token = page
+        .body
+        .split_once(marker)
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let txn_id = page
+        .body
+        .split_once("name=\"txn_id\" value=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+
+    let record = shared
+        .python("csrf_record", serde_json::json!({"token": token}))
+        .await;
+
+    assert_eq!(record["txn_id"], txn_id);
+    assert!(record["expires_at"].as_f64().is_some());
 }

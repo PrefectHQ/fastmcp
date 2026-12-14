@@ -12,9 +12,11 @@
 
 use std::{
     ffi::OsStr,
+    fs::TryLockError,
     io::{self, ErrorKind, Read, Write},
     path::Path,
-    time::SystemTime,
+    thread,
+    time::{Duration, Instant, SystemTime},
 };
 
 use cap_std::fs::{Dir, DirBuilder, DirEntry, OpenOptions};
@@ -44,36 +46,213 @@ pub(crate) fn read(root: &Dir, dir: &str, file: &str) -> io::Result<Option<Vec<u
 /// Writes `data` to `file` in collection `dir`, creating the directory,
 /// with permission 0700 on Unix, if it does not exist.
 pub(crate) fn write(root: &Dir, dir: &str, file: &str, data: &[u8]) -> io::Result<()> {
-    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
-    let mut builder = DirBuilder::new();
-    #[cfg(unix)]
-    cap_std::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    match root.create_dir_with(dir, &builder) {
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-        result => result?,
-    }
-    let dir = root.open_dir(dir)?;
+    let dir = create_collection(root, dir)?;
     let temp = temp_name();
-    let result = write_then_rename(&dir, &temp, file, data);
+    let result = write_temp(&dir, &temp, data).and_then(|()| {
+        let _lock = put_lock(root)?;
+        dir.rename(&temp, &dir, file)
+    });
     if result.is_err() {
         let _ = dir.remove_file(&temp);
     }
     result
 }
 
-/// Writes `data` to the new file `temp`, syncs it, and renames it over
-/// `file`, so a reader sees the old entry or the new one, never part of
-/// either.
-fn write_then_rename(dir: &Dir, temp: &str, file: &str, data: &[u8]) -> io::Result<()> {
+/// The collection directory `name`, created with permission 0700 on Unix
+/// if it does not exist.
+fn create_collection(root: &Dir, name: &str) -> io::Result<Dir> {
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    cap_std::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    match root.create_dir_with(name, &builder) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        result => result?,
+    }
+    root.open_dir(name)
+}
+
+/// Writes `data` to the new file `temp` and syncs it, so that renaming or
+/// linking it to a key's name shows a reader the whole entry, never part of
+/// it.
+fn write_temp(dir: &Dir, temp: &str, data: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     cap_std::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut out = dir.open_with(temp, &options)?;
     out.write_all(data)?;
-    out.sync_all()?;
-    drop(out);
-    dir.rename(temp, dir, file)
+    out.sync_all()
+}
+
+/// What [`put_if_absent`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PutIfAbsent {
+    /// It stored the entry.
+    Stored,
+    /// An entry that had not expired was there.
+    Present,
+    /// A file that does not hold an entry document was there, for this
+    /// reason.
+    Unreadable(String),
+}
+
+/// Writes `data` to `file` in collection `dir` unless an entry that has
+/// not expired at `now` is there.
+///
+/// It holds a filesystem lock through the expired-entry inspection,
+/// replacement, and hard link. Without that lock, a caller can claim a
+/// newly linked live entry while removing the expired one, temporarily
+/// leaving the key empty for another caller to link its entry as well.
+/// The lock is in the root, so independent store instances sharing a file
+/// tree use the same lock even when they operate on different collections.
+pub(crate) fn put_if_absent(
+    root: &Dir,
+    dir: &str,
+    file: &str,
+    data: &[u8],
+    now: SystemTime,
+) -> io::Result<PutIfAbsent> {
+    let dir = create_collection(root, dir)?;
+    let temp = temp_name();
+    let result = write_temp(&dir, &temp, data).and_then(|()| {
+        let _lock = put_lock(root)?;
+        link(&dir, &temp, file, now)
+    });
+    let _ = dir.remove_file(&temp);
+    result
+}
+
+/// A root-wide lock is separate from every Python-compatible collection
+/// name and is never culled. Holding the same open file across replacement,
+/// claim, and cull prevents a cull from removing a newly written entry.
+fn put_lock(root: &Dir) -> io::Result<std::fs::File> {
+    const WAIT_LIMIT: Duration = Duration::from_secs(30);
+    put_lock_with_limit(root, WAIT_LIMIT)
+}
+
+fn put_lock_with_limit(root: &Dir, wait_limit: Duration) -> io::Result<std::fs::File> {
+    const LOCK_FILE: &str = ".fastmcp-put-if-absent.lock";
+
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    cap_std::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let lock = root.open_with(LOCK_FILE, &options)?.into_std();
+    acquire_put_lock(
+        &lock,
+        wait_limit,
+        &mut std::fs::File::try_lock,
+        &wait_for_put_lock,
+    )
+    .map(|()| lock)
+}
+
+fn wait_for_put_lock() {
+    const RETRY_WAIT: Duration = Duration::from_millis(5);
+    thread::sleep(RETRY_WAIT);
+}
+
+/// Waits a bounded time for the lock. The attempt and wait actions are
+/// explicit so failures and contention can be checked without elapsed-time
+/// sleeps in tests.
+fn acquire_put_lock(
+    lock: &std::fs::File,
+    wait_limit: Duration,
+    attempt: &mut dyn FnMut(&std::fs::File) -> Result<(), TryLockError>,
+    wait: &dyn Fn(),
+) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        match attempt(lock) {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) if start.elapsed() < wait_limit => {
+                wait();
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    ErrorKind::TimedOut,
+                    "file store put lock timed out",
+                ));
+            }
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+    }
+}
+
+/// Links `temp` to `file` until it is linked or a live entry is there.
+fn link(dir: &Dir, temp: &str, file: &str, now: SystemTime) -> io::Result<PutIfAbsent> {
+    loop {
+        match dir.hard_link(temp, dir, file) {
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            result => return result.map(|()| PutIfAbsent::Stored),
+        }
+        match existing(dir, file, now)? {
+            Existing::Live => return Ok(PutIfAbsent::Present),
+            Existing::Unreadable(reason) => return Ok(PutIfAbsent::Unreadable(reason)),
+            Existing::Replaceable(read) => replace_expired(dir, file, read.as_ref())?,
+        }
+    }
+}
+
+/// What is under a key's name.
+enum Existing {
+    Live,
+    /// A file that does not hold an entry document, and why.
+    Unreadable(String),
+    /// An entry that has expired, in this open file, or nothing, when
+    /// another call removed the file first.
+    Replaceable(Option<Handle>),
+}
+
+/// Reads `file`, and reports what it holds at `now`.
+fn existing(dir: &Dir, file: &str, now: SystemTime) -> io::Result<Existing> {
+    let mut open = match dir.open(file) {
+        Err(error) if missing(&error, cfg!(windows)) => return Ok(Existing::Replaceable(None)),
+        result => result?,
+    };
+    let mut data = Vec::new();
+    open.read_to_end(&mut data)?;
+    Ok(match Entry::from_document(&data) {
+        Err(reason) => Existing::Unreadable(reason),
+        Ok(entry) if entry.is_expired(now) => {
+            Existing::Replaceable(Some(Handle::from_file(open.into_std())?))
+        }
+        Ok(_) => Existing::Live,
+    })
+}
+
+/// Takes `file` away if it is still the expired file `read`, and links it
+/// back if it is another one.  With no `read`, the file is already gone.
+fn replace_expired(dir: &Dir, file: &str, read: Option<&Handle>) -> io::Result<()> {
+    let Some(read) = read else {
+        return Ok(());
+    };
+    let Some(claimed) = claim(dir, file)? else {
+        return Ok(());
+    };
+    if is_same(dir, &claimed, read)? == Some(false) {
+        restore(dir, &claimed, file)?;
+    }
+    remove_claimed(dir, &claimed).map(drop)
+}
+
+/// Whether the file `name` is the open file `read`, or `None` when another
+/// call took `name` first.
+fn is_same(dir: &Dir, name: &str, read: &Handle) -> io::Result<Option<bool>> {
+    match dir.open(name) {
+        Err(error) if missing(&error, cfg!(windows)) => Ok(None),
+        result => Ok(Some(Handle::from_file(result?.into_std())? == *read)),
+    }
+}
+
+/// Links the claimed file back to `file`, unless another call has put a
+/// file there since.
+fn restore(dir: &Dir, claimed: &str, file: &str) -> io::Result<()> {
+    match dir.hard_link(claimed, dir, file) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        result => result,
+    }
 }
 
 /// Takes `file` in collection `dir` and returns what it held, or `None`
@@ -191,7 +370,7 @@ fn remove(dir: &Dir, name: &str) -> io::Result<()> {
                     && waits < SHARED_RETRIES =>
             {
                 waits += 1;
-                std::thread::sleep(SHARED_WAIT);
+                thread::sleep(SHARED_WAIT);
             }
             result => return result.map(drop),
         }
@@ -205,7 +384,7 @@ const SHARED_RETRIES: u32 = 1000;
 
 /// How long [`remove`] waits each time.
 #[cfg(windows)]
-const SHARED_WAIT: std::time::Duration = std::time::Duration::from_millis(1);
+const SHARED_WAIT: Duration = Duration::from_millis(1);
 
 const ERROR_ACCESS_DENIED: i32 = 5;
 const ERROR_DELETE_PENDING: i32 = 303;
@@ -234,17 +413,17 @@ fn taken(error: &io::Error, windows: bool) -> bool {
 /// is anything that cannot be read.
 pub(crate) fn cull(root: &Dir, now: SystemTime) -> io::Result<()> {
     for entry in root.entries()? {
-        let _ = cull_collection(entry, now);
+        let _ = cull_collection(root, entry, now);
     }
     Ok(())
 }
 
-fn cull_collection(entry: io::Result<DirEntry>, now: SystemTime) -> io::Result<()> {
+fn cull_collection(root: &Dir, entry: io::Result<DirEntry>, now: SystemTime) -> io::Result<()> {
     let entry = entry?;
     if entry.file_type()?.is_dir() {
         let dir = entry.open_dir()?;
         for file in dir.entries()? {
-            let _ = cull_file(&dir, file, now);
+            let _ = cull_file(root, &dir, file, now);
         }
     }
     Ok(())
@@ -253,7 +432,12 @@ fn cull_collection(entry: io::Result<DirEntry>, now: SystemTime) -> io::Result<(
 /// Removes the file `entry` names if it is a regular `*.json` file holding
 /// an entry that has expired at `now`, and the name still leads to the
 /// file it read.
-fn cull_file(dir: &Dir, entry: io::Result<DirEntry>, now: SystemTime) -> io::Result<()> {
+fn cull_file(
+    root: &Dir,
+    dir: &Dir,
+    entry: io::Result<DirEntry>,
+    now: SystemTime,
+) -> io::Result<()> {
     let entry = entry?;
     let name = entry.file_name();
     let json = Path::new(&name).extension() == Some(OsStr::new("json"));
@@ -261,7 +445,7 @@ fn cull_file(dir: &Dir, entry: io::Result<DirEntry>, now: SystemTime) -> io::Res
         && entry.file_type()?.is_file()
         && let Some(read) = read_expired(dir, &name, now)?
     {
-        remove_if_same(dir, &name, &read)?;
+        remove_if_same(root, dir, &name, read)?;
     }
     Ok(())
 }
@@ -279,10 +463,15 @@ fn read_expired(dir: &Dir, name: &OsStr, now: SystemTime) -> io::Result<Option<H
 /// comparison is by device and inode on Unix and by volume and file index
 /// on Windows, with `read` still open, so the system cannot have given its
 /// identity to the new file.
-fn remove_if_same(dir: &Dir, name: &OsStr, read: &Handle) -> io::Result<()> {
-    if *read == Handle::from_file(dir.open(name)?.into_std())? {
+fn remove_if_same(root: &Dir, dir: &Dir, name: &OsStr, read: Handle) -> io::Result<()> {
+    let _lock = put_lock(root)?;
+    if read == Handle::from_file(dir.open(name)?.into_std())? {
+        #[cfg(test)]
+        tests::after_cull_compare();
         dir.remove_file(name)?;
     }
+    // Windows keeps a removed name occupied until every open handle closes.
+    drop(read);
     Ok(())
 }
 
@@ -295,8 +484,11 @@ fn temp_name() -> String {
 #[cfg(test)]
 mod tests {
     use std::{
+        cell::RefCell,
         ffi::OsStr,
+        fs::TryLockError,
         io,
+        sync::{Arc, Barrier},
         time::{Duration, SystemTime},
     };
 
@@ -304,6 +496,18 @@ mod tests {
     use fastmcp::store::{Entry, Ttl};
     use rstest::rstest;
     use serde_json::Map;
+
+    thread_local! {
+        static AFTER_CULL_COMPARE: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    pub(super) fn after_cull_compare() {
+        AFTER_CULL_COMPARE.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+    }
 
     /// Cull reads an expired entry, and then, in one case, a put renames a
     /// new file over it before cull removes it.  Comparing the open file
@@ -326,9 +530,63 @@ mod tests {
         if replace {
             dir.rename("new.tmp", &dir, "k.json").unwrap();
         }
-        super::remove_if_same(&dir, name, &read).unwrap();
+        super::remove_if_same(&dir, &dir, name, read).unwrap();
 
         assert_eq!(dir.exists("k.json"), kept);
+    }
+
+    #[test]
+    fn cull_does_not_remove_a_replay_claim_created_after_its_comparison() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = Dir::open_ambient_dir(tmp.path(), ambient_authority()).unwrap();
+        let other_root = Dir::open_ambient_dir(tmp.path(), ambient_authority()).unwrap();
+        root.create_dir("jtis").unwrap();
+        let dir = root.open_dir("jtis").unwrap();
+        let now = SystemTime::now();
+        let old = Entry::new(
+            Map::new(),
+            Ttl::After(Duration::from_secs(1)),
+            now - Duration::from_secs(2),
+        )
+        .unwrap();
+        let live = Entry::new(Map::new(), Ttl::Never, now).unwrap();
+        dir.write("k.json", old.to_document()).unwrap();
+        let read = super::read_expired(&dir, OsStr::new("k.json"), now)
+            .unwrap()
+            .unwrap();
+        drop(super::put_lock(&root).unwrap());
+        let lock_file = other_root
+            .open(".fastmcp-put-if-absent.lock")
+            .unwrap()
+            .into_std();
+        let document = live.to_document();
+        let (handle_tx, handle_rx) = std::sync::mpsc::channel();
+
+        AFTER_CULL_COMPARE.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                assert!(matches!(
+                    lock_file.try_lock(),
+                    Err(TryLockError::WouldBlock)
+                ));
+                let handle = std::thread::spawn(move || {
+                    super::put_if_absent(&other_root, "jtis", "k.json", document.as_bytes(), now)
+                        .unwrap()
+                });
+                handle_tx.send(handle).unwrap();
+            }));
+        });
+        super::remove_if_same(&root, &dir, OsStr::new("k.json"), read).unwrap();
+
+        assert_eq!(
+            handle_rx.recv().unwrap().join().unwrap(),
+            super::PutIfAbsent::Stored
+        );
+        assert!(dir.exists("k.json"), "cull removed the fresh replay claim");
+        assert_eq!(
+            super::put_if_absent(&root, "jtis", "k.json", live.to_document().as_bytes(), now)
+                .unwrap(),
+            super::PutIfAbsent::Present
+        );
     }
 
     /// A collection directory holding the file `k.json`.
@@ -402,6 +660,232 @@ mod tests {
         assert!(super::remove_claimed(&dir, &claimed).unwrap());
         release.join().unwrap();
         assert!(!dir.exists(&claimed));
+    }
+
+    /// A collection directory holding `k.json`, an entry that expired a
+    /// second ago, and the time it is now.
+    fn expired_collection() -> (tempfile::TempDir, Dir, SystemTime) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = Dir::open_ambient_dir(tmp.path(), ambient_authority()).unwrap();
+        let now = SystemTime::now();
+        let ttl = Ttl::After(Duration::from_secs(1));
+        let entry = Entry::new(Map::new(), ttl, now - Duration::from_secs(2)).unwrap();
+        dir.write("k.json", entry.to_document()).unwrap();
+        (tmp, dir, now)
+    }
+
+    fn read_expired_handle(dir: &Dir, now: SystemTime) -> same_file::Handle {
+        super::read_expired(dir, OsStr::new("k.json"), now)
+            .unwrap()
+            .unwrap()
+    }
+
+    /// Another call replaces the expired entry with its own after this one
+    /// read it.  The claim takes the new file, which is not the one this
+    /// call read, so it goes back under the key.
+    #[test]
+    fn replacing_an_expired_entry_puts_back_a_file_another_call_linked() {
+        let (_tmp, dir, now) = expired_collection();
+        let read = read_expired_handle(&dir, now);
+        dir.write("new.tmp", "{\"theirs\": true}").unwrap();
+        dir.rename("new.tmp", &dir, "k.json").unwrap();
+
+        super::replace_expired(&dir, "k.json", Some(&read)).unwrap();
+
+        assert_eq!(dir.read_to_string("k.json").unwrap(), "{\"theirs\": true}");
+        assert_eq!(dir.entries().unwrap().count(), 1);
+    }
+
+    #[test]
+    fn replacing_an_expired_entry_removes_the_file_it_read() {
+        let (_tmp, dir, now) = expired_collection();
+        let read = read_expired_handle(&dir, now);
+
+        super::replace_expired(&dir, "k.json", Some(&read)).unwrap();
+        // Windows finishes deleting a file only after its last open handle closes.
+        drop(read);
+
+        assert_eq!(dir.entries().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn replacing_an_expired_entry_another_call_took_does_nothing() {
+        let (_tmp, dir, now) = expired_collection();
+        let read = read_expired_handle(&dir, now);
+        dir.remove_file("k.json").unwrap();
+
+        super::replace_expired(&dir, "k.json", Some(&read)).unwrap();
+
+        assert_eq!(dir.entries().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn put_if_absent_preserves_an_unreadable_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = Dir::open_ambient_dir(tmp.path(), ambient_authority()).unwrap();
+        root.create_dir("jtis").unwrap();
+        root.write("jtis/k.json", "invalid").unwrap();
+        let now = SystemTime::now();
+        let entry = Entry::new(Map::new(), Ttl::Never, now).unwrap();
+
+        let result =
+            super::put_if_absent(&root, "jtis", "k.json", entry.to_document().as_bytes(), now)
+                .unwrap();
+
+        assert!(matches!(result, super::PutIfAbsent::Unreadable(_)));
+        assert_eq!(root.read_to_string("jtis/k.json").unwrap(), "invalid");
+    }
+
+    #[test]
+    fn a_file_another_call_removed_is_replaceable_with_nothing_to_replace() {
+        let (_tmp, dir, now) = expired_collection();
+        dir.remove_file("k.json").unwrap();
+        let existing = super::existing(&dir, "k.json", now).unwrap();
+        assert!(matches!(existing, super::Existing::Replaceable(None)));
+        super::replace_expired(&dir, "k.json", None).unwrap();
+    }
+
+    /// On Windows a losing call can move a claimed file away from its
+    /// claimed name; the comparison then has nothing to compare.
+    #[test]
+    fn a_claimed_file_another_call_took_is_not_compared() {
+        let (_tmp, dir, now) = expired_collection();
+        let read = read_expired_handle(&dir, now);
+        assert_eq!(super::is_same(&dir, "gone.tmp", &read).unwrap(), None);
+    }
+
+    /// A third call can link its own entry while a live one this call
+    /// claimed by mistake is away from the key; that entry stays.
+    #[test]
+    fn a_restore_leaves_a_file_another_call_linked() {
+        let (_tmp, dir) = collection();
+        dir.write("claimed.tmp", "{\"mine\": true}").unwrap();
+
+        super::restore(&dir, "claimed.tmp", "k.json").unwrap();
+
+        assert_eq!(dir.read_to_string("k.json").unwrap(), "{}");
+    }
+
+    /// Independent directory handles use the same lock, and concurrent
+    /// create-only writes over an expired entry have one winner.
+    #[test]
+    fn replacing_an_expired_entry_cannot_let_two_puts_win() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = Dir::open_ambient_dir(tmp.path(), ambient_authority()).unwrap();
+        let other_root = Dir::open_ambient_dir(tmp.path(), ambient_authority()).unwrap();
+        root.create_dir("c").unwrap();
+        let dir = root.open_dir("c").unwrap();
+        let now = SystemTime::now();
+        let expired = Entry::new(
+            Map::new(),
+            Ttl::After(Duration::from_secs(1)),
+            now - Duration::from_secs(2),
+        )
+        .unwrap();
+        let live = Entry::new(Map::new(), Ttl::Never, now).unwrap();
+        dir.write("k.json", expired.to_document()).unwrap();
+
+        let held = super::put_lock(&root).unwrap();
+        let independent = other_root
+            .open(".fastmcp-put-if-absent.lock")
+            .unwrap()
+            .into_std();
+        assert!(matches!(
+            independent.try_lock(),
+            Err(TryLockError::WouldBlock)
+        ));
+        drop(held);
+
+        let start = Arc::new(Barrier::new(2));
+        let document = live.to_document();
+        let (first, second) = std::thread::scope(|scope| {
+            let first_start = start.clone();
+            let first_root = &root;
+            let second_root = &other_root;
+            let data = document.as_bytes();
+            let first = scope.spawn(move || {
+                first_start.wait();
+                super::put_if_absent(first_root, "c", "k.json", data, now).unwrap()
+            });
+            let second = scope.spawn(move || {
+                start.wait();
+                super::put_if_absent(second_root, "c", "k.json", data, now).unwrap()
+            });
+            (first.join().unwrap(), second.join().unwrap())
+        });
+
+        assert_ne!(first, second);
+        assert!(matches!(
+            first,
+            super::PutIfAbsent::Stored | super::PutIfAbsent::Present
+        ));
+        assert!(matches!(
+            second,
+            super::PutIfAbsent::Stored | super::PutIfAbsent::Present
+        ));
+    }
+
+    #[test]
+    fn a_busy_put_lock_times_out() {
+        let (_tmp, dir) = collection();
+        let file = dir.open("k.json").unwrap().into_std();
+
+        let error = super::acquire_put_lock(
+            &file,
+            Duration::ZERO,
+            &mut |_| Err(TryLockError::WouldBlock),
+            &std::thread::yield_now,
+        )
+        .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(error.to_string(), "file store put lock timed out");
+    }
+
+    #[test]
+    fn a_root_put_lock_times_out_while_another_root_holds_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = Dir::open_ambient_dir(tmp.path(), ambient_authority()).unwrap();
+        let other_root = Dir::open_ambient_dir(tmp.path(), ambient_authority()).unwrap();
+        let held = super::put_lock(&root).unwrap();
+
+        let error = super::put_lock_with_limit(&other_root, Duration::ZERO).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        drop(held);
+        assert!(super::put_lock_with_limit(&other_root, Duration::ZERO).is_ok());
+    }
+
+    #[test]
+    fn a_put_lock_io_error_reaches_the_caller() {
+        let (_tmp, dir) = collection();
+        let file = dir.open("k.json").unwrap().into_std();
+
+        let error = super::acquire_put_lock(
+            &file,
+            Duration::ZERO,
+            &mut |_| Err(TryLockError::Error(io::ErrorKind::PermissionDenied.into())),
+            &std::thread::yield_now,
+        )
+        .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn a_put_lock_retries_contention() {
+        let (_tmp, dir) = collection();
+        let file = dir.open("k.json").unwrap().into_std();
+        let mut attempts = [Err(TryLockError::WouldBlock), Ok(())].into_iter();
+
+        let acquired = super::acquire_put_lock(
+            &file,
+            Duration::from_secs(1),
+            &mut |_| attempts.next().unwrap(),
+            &super::wait_for_put_lock,
+        );
+
+        assert!(acquired.is_ok());
     }
 
     #[test]

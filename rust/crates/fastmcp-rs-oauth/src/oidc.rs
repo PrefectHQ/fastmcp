@@ -396,6 +396,17 @@ fn check_issuer(config_url: &str, issuer: &str) -> Result<(), ConfigError> {
     )))
 }
 
+/// Whether a path segment of `issuer` is a template in braces, such as
+/// `{tenantid}`, which the issuer check lets stand for any one segment.
+fn templated_issuer(issuer: &str) -> bool {
+    issuer.split('/').skip(3).any(is_template)
+}
+
+/// Whether a path segment is a template in braces.
+fn is_template(segment: &str) -> bool {
+    segment.len() > 2 && segment.starts_with('{') && segment.ends_with('}')
+}
+
 /// Whether the URL split into `fetched` segments is `candidate`'s, where a
 /// path segment of `candidate` in braces stands for any one segment that
 /// is not empty.  Segments 0 to 2 are the scheme, the empty segment before
@@ -407,10 +418,7 @@ fn matches_issuer_url(candidate: &[&str], fetched: &[&str]) -> bool {
             .zip(fetched)
             .enumerate()
             .all(|(i, (segment, fetched))| {
-                let templated = i > 2
-                    && segment.len() > 2
-                    && segment.starts_with('{')
-                    && segment.ends_with('}');
+                let templated = i > 2 && is_template(segment);
                 segment == fetched || (templated && !fetched.is_empty())
             })
 }
@@ -593,6 +601,16 @@ impl OidcProxyBuilder {
                 "the OIDC configuration names no issuer to verify tokens against",
             ));
         };
+        // A multi-tenant issuer, such as Azure's
+        // https://login.microsoftonline.com/{tenantid}/v2.0, stands for every
+        // tenant's issuer, and no token names the template itself, so this
+        // verifier would refuse every token.  Accepting any tenant would let
+        // any tenant's users in, so the application names the tenants.
+        if templated_issuer(&issuer) {
+            return Err(ConfigError::new(format!(
+                "the OIDC configuration's issuer {issuer:?} stands for many tenants; give OidcProxyBuilder::verifier a verifier that names the issuers of the tenants to accept"
+            )));
+        }
         let mut builder = JwtVerifier::builder()
             .jwks_uri(config.jwks_uri.clone().unwrap_or_default())
             .issuer(issuer);

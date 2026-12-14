@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use axum::{
-    http::{HeaderValue, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -18,6 +18,7 @@ use sha2::{Digest as _, Sha256};
 use super::{
     CODE_EXPIRY, Core, TRANSACTION_EXPIRY,
     backend::ProxyBackend,
+    consent::{unbound, with_cookies},
     failed,
     hooks::{AuthorizeUrlBuilder, guard},
     records::{ClientCode, ProxyTransaction},
@@ -34,7 +35,8 @@ pub(crate) const MAX_STATE: usize = 4096;
 
 impl Core {
     /// Starts a transaction for a checked authorization request, and
-    /// returns the upstream authorization URL for it.
+    /// returns where to send the person: the consent page when the proxy
+    /// shows one, and otherwise the upstream authorization URL.
     pub(super) async fn start_transaction(
         &self,
         client: &ClientInfo,
@@ -80,12 +82,25 @@ impl Core {
             )
             .await
             .map_err(failed)?;
+        if self.consent.mode.shows_page() {
+            let query = urlencode(&[("txn_id".to_owned(), transaction.txn_id.clone())]);
+            return Ok(format!("{}?{query}", self.consent.url));
+        }
+        self.upstream_authorize_url(&transaction).map_err(failed)
+    }
+
+    /// The upstream authorization URL for `transaction`, which the
+    /// `build_upstream_authorize_url` hook builds.
+    pub(super) fn upstream_authorize_url(
+        &self,
+        transaction: &ProxyTransaction,
+    ) -> Result<String, super::HookPanicked> {
         let builder = AuthorizeUrlBuilder { core: self };
         let build = || {
             self.hooks
-                .build_upstream_authorize_url(&transaction, &builder)
+                .build_upstream_authorize_url(transaction, &builder)
         };
-        guard("build_upstream_authorize_url", build).map_err(failed)
+        guard("build_upstream_authorize_url", build)
     }
 
     /// Python `FastMCP`'s `_build_upstream_authorize_url`: the parameters in
@@ -189,7 +204,7 @@ fn s256(verifier: &str) -> String {
 /// The callback route, at the proxy's redirect path.
 pub(super) fn route(core: Arc<Core>, server: AuthorizationServer<ProxyBackend>) -> AuthRoute {
     let path = core.redirect_path.clone();
-    let handler = get(move |uri: Uri| {
+    let handler = get(move |headers: HeaderMap, uri: Uri| {
         let core = core.clone();
         let server = server.clone();
         async move {
@@ -197,7 +212,7 @@ pub(super) fn route(core: Arc<Core>, server: AuthorizationServer<ProxyBackend>) 
                 core: &core,
                 server: &server,
             }
-            .handle(&uri)
+            .handle(&headers, &uri)
             .await
         }
     });
@@ -208,17 +223,18 @@ pub(super) fn route(core: Arc<Core>, server: AuthorizationServer<ProxyBackend>) 
 const EXPIRED_TRANSACTION: &str =
     "Invalid or expired authorization transaction. Please try authenticating again.";
 
-/// One request to the callback.
-struct Callback<'a> {
-    core: &'a Core,
-    server: &'a AuthorizationServer<ProxyBackend>,
+/// One request to the callback, or a denial on the consent page, which
+/// ends a transaction the same way.
+pub(super) struct Callback<'a> {
+    pub(super) core: &'a Core,
+    pub(super) server: &'a AuthorizationServer<ProxyBackend>,
 }
 
 impl Callback<'_> {
     /// Exchanges the provider's code for its tokens, keeps them under a code
     /// of the proxy's bound to the client's PKCE challenge, and sends the
     /// user back to the client with that code and the client's state.
-    async fn handle(&self, uri: &Uri) -> Response {
+    async fn handle(&self, headers: &HeaderMap, uri: &Uri) -> Response {
         let query = Query::parse(uri);
         let idp_code = query.get("code");
         let txn_id = query.get("state");
@@ -236,11 +252,26 @@ impl Callback<'_> {
             },
             None => None,
         };
+        // With a consent page, only the browser that approved may finish
+        // the flow, with a code or with an error, so a link to the callback
+        // cannot send someone else's browser to the client.
+        let consent = &self.core.consent;
+        let shows_page = consent.mode.shows_page();
+        if let Some(transaction) = &transaction
+            && shows_page
+            && !consent.binds(headers, transaction)
+        {
+            return unbound();
+        }
+        let binding = transaction
+            .as_ref()
+            .filter(|_| shows_page)
+            .map(|t| consent.expire_cookie(&consent.binding_cookie(&t.txn_id)));
         let transaction = match (idp_error, transaction) {
             (Some(error), Some(transaction)) => {
-                return self
-                    .forward_upstream_error(&transaction, error, query.get("error_description"))
-                    .await;
+                let description = query.get("error_description");
+                let forwarded = self.forward_upstream_error(&transaction, error, description);
+                return with_cookies(forwarded.await, binding.into_iter().collect());
             }
             (Some(_), None) => {
                 let description = query.get("error_description").unwrap_or("Unknown error");
@@ -273,11 +304,10 @@ impl Callback<'_> {
                     ("code", code.as_str()),
                     ("state", transaction.client_state.as_str()),
                 ];
-                redirect(
-                    &self
-                        .server
-                        .issuer_redirect(&transaction.client_redirect_uri, &params),
-                )
+                let location = self
+                    .server
+                    .issuer_redirect(&transaction.client_redirect_uri, &params);
+                with_cookies(redirect(&location), binding.into_iter().collect())
             }
             Err(error) => failure(&error),
         }
@@ -352,7 +382,7 @@ impl Callback<'_> {
     /// redirect URI, as RFC 6749 section 4.1.2.1 says, when the client may
     /// still use it.  The error ends the transaction, so its `state` cannot
     /// send a browser there again; Python keeps it.
-    async fn forward_upstream_error(
+    pub(super) async fn forward_upstream_error(
         &self,
         transaction: &ProxyTransaction,
         error: &str,
@@ -419,7 +449,7 @@ fn failure(error: &dyn std::fmt::Display) -> Response {
 }
 
 /// A 302 to `location`.
-fn redirect(location: &str) -> Response {
+pub(super) fn redirect(location: &str) -> Response {
     found(location).unwrap_or_else(|page| page)
 }
 
@@ -455,7 +485,7 @@ pub(crate) fn error_page(status: StatusCode, message: &str) -> Response {
 }
 
 /// `text` with the characters HTML gives meaning to escaped.
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     text.chars()
         .fold(String::with_capacity(text.len()), |mut out, c| {
             match c {

@@ -357,6 +357,38 @@ async fn a_verifier_that_cannot_be_built_is_refused() {
     assert!(builder.discover().await.is_err());
 }
 
+/// A multi-tenant issuer, such as Azure's, stands for every tenant's
+/// issuer, so the application names the tenants in a verifier of its own.
+#[rstest]
+#[case::default_verifier(false, Some("stands for many tenants"))]
+#[case::own_verifier(true, None)]
+#[tokio::test]
+async fn a_multi_tenant_issuer_needs_a_verifier_of_the_applications(
+    #[case] own_verifier: bool,
+    #[case] refusal: Option<&str>,
+) {
+    let env = Env::start().await;
+    let mut document = document(&env, "https://keys.example.com");
+    document["issuer"] = json!(format!("{}/{{tenantid}}", env.upstream.url));
+    serve_document(&env, &document);
+    let options = DiscoveryOptions::new().http_client(reqwest::Client::new());
+    let mut builder = oidc(&env).discovery(options);
+    if own_verifier {
+        builder = builder.verifier(env.upstream.verifier());
+    }
+
+    let built = builder.discover().await;
+
+    let error = built.err().map(|error| error.to_string());
+    assert_eq!(
+        error
+            .as_deref()
+            .map(|e| refusal.is_some_and(|r| e.contains(r))),
+        refusal.map(|_| true),
+        "{error:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_proxy_builder_debug_names_the_provider() {
     let env = Env::start().await;

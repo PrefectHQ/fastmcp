@@ -55,11 +55,10 @@ const INVALID: &str = "Invalid JWT assertion";
 
 /// Checks assertions and remembers each one's `jti` until it has expired,
 /// so that none is accepted twice.  A `jti` is claimed first in this
-/// process, atomically, and then in the store, which replicas share: the
-/// store has no insert-if-absent, so two replicas that check the same new
-/// `jti` at the same moment can both accept it, while a replay that
-/// arrives after the first request has written the store is refused.
-/// Python keeps `jti`s in the process only.
+/// process, atomically, and then in the store, which replicas share, with
+/// [`Store::put_if_absent`](fastmcp::store::Store::put_if_absent), so two
+/// replicas that see the same new `jti` at the same moment cannot both
+/// accept it.  Python keeps `jti`s in the process only.
 #[derive(Debug)]
 pub(super) struct AssertionValidator {
     clock: Clock,
@@ -249,7 +248,9 @@ impl AssertionValidator {
     }
 
     /// Records the `jti` in the store unless it is there already, and says
-    /// whether it was recorded.
+    /// whether it was recorded.  The store checks and records in one step,
+    /// so of two replicas that see one assertion at once, only one
+    /// accepts it.
     async fn claim_in_store(
         &self,
         key: &[u8; 32],
@@ -257,18 +258,14 @@ impl AssertionValidator {
         now: f64,
     ) -> Result<bool, StoreError> {
         let name = URL_SAFE_NO_PAD.encode(key);
-        if self.store.get(JTI_COLLECTION, &name).await?.is_some() {
-            return Ok(false);
-        }
         let ttl = Duration::try_from_secs_f64(until - now)
             .unwrap_or_default()
             .max(Duration::from_secs(1));
         let mut value = Map::new();
         value.insert("expires_at".to_owned(), Value::from(until));
         self.store
-            .put(JTI_COLLECTION, &name, value, Ttl::After(ttl))
-            .await?;
-        Ok(true)
+            .put_if_absent(JTI_COLLECTION, &name, value, Ttl::After(ttl))
+            .await
     }
 
     /// Drops expired `jti`s once a minute, so the cache does not fill with

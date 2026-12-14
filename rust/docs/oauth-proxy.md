@@ -15,7 +15,7 @@ store.
 ```rust no_run
 use fastmcp::{FastMCP, transport::HttpConfig};
 use fastmcp_auth::JwtVerifier;
-use fastmcp_oauth::{Consent, OAuthProxy, keys::{KeySource, ServerKeys}};
+use fastmcp_oauth::{OAuthProxy, keys::{KeySource, ServerKeys}};
 use fastmcp_store_encrypted::EncryptedStore;
 use fastmcp_store_file::FileStore;
 
@@ -37,8 +37,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "https://mcp.example.com",
     )
     .upstream_client_secret("upstream-client-secret")
-    .allowed_client_redirect_uris(["http://localhost:*", "http://127.0.0.1:*"])
-    .consent(Consent::External)
     .store(store)
     .build()?;
     FastMCP::new("notes").auth(auth).run_http(HttpConfig::default()).await?;
@@ -55,18 +53,22 @@ The upstream provider's OAuth app registers the proxy's callback,
    The proxy issues no secrets, since it authenticates to the upstream
    provider itself.
 2. The client's `/authorize` request starts a transaction, which the
-   proxy keeps for 15 minutes, and the proxy sends the user to the
-   upstream provider with its own client ID, its callback, and a PKCE
-   challenge of its own.
-3. The provider sends the user back to the callback. The proxy redeems
+   proxy keeps for 15 minutes, and the proxy shows the user its consent
+   page at `/consent`: which client asks, for which scopes, and the
+   redirect URI the code will go to.
+3. When the user approves, the proxy sends them to the upstream provider
+   with its own client ID, its callback, and a PKCE challenge of its own,
+   and sets a cookie that binds the approval to their browser.
+4. The provider sends the user back to the callback, which requires the
+   cookie from the browser that approved. The proxy redeems
    the provider's code, keeps the provider's tokens under a code of its
    own for 5 minutes, and sends the user to the client's redirect URI
    with that code, the client's `state`, and the RFC 9207 `iss`.
-4. The client redeems the code at `/token`, with its PKCE verifier, for
+5. The client redeems the code at `/token`, with its PKCE verifier, for
    the proxy's own HS256 JWTs: an access token, and a refresh token when
    the provider issued one. Their `aud` is the MCP endpoint's URL, and
    their `jti` names the provider's tokens in the store.
-5. On each MCP request the proxy looks up the provider's access token,
+6. On each MCP request the proxy looks up the provider's access token,
    refreshes it when it has expired, and checks it with the upstream
    verifier. The handler sees the provider's token, with any claims the
    hooks extracted under `upstream_claims`.
@@ -94,6 +96,8 @@ proxy serves from. The builder's options are Python's arguments:
 | `store` | `client_storage` |
 | `jwt_signing_key`, `jwt_signing_key_bytes` | `jwt_signing_key` |
 | `consent` | `require_authorization_consent` |
+| `consent_page` | `consent_csp_policy`, and the server's name, icon, and website, which Python reads from the server |
+| `identity_assertion` | `identity_assertion`; see [Identity assertions](#identity-assertions) |
 | `fallback_access_token_expiry`, `fallback_refresh_token_expiry` | the same |
 | `access_token_expiry` | `access_token_expiry_seconds` |
 | `token_expiry_threshold` | `token_expiry_threshold_seconds` |
@@ -130,22 +134,115 @@ not exchanged or refreshed a token for that long.
 
 A client can register any redirect URI, so without a check anyone can
 register a client that redirects to them, send a user signed in at the
-provider a link to authorize it, and receive a code for that user.
-Python FastMCP checks with a consent page. This version has no consent
-page, so a proxy refuses to build with `Consent::Required`, the default,
-or `Consent::Remember`. Use `Consent::External` when something in front
-of the proxy asks the user which client they are approving, or
-`Consent::Disabled` in development.
+provider a link to authorize it, and receive a code for that user. The
+consent page is that check: it shows the user the client and the redirect
+URI, with its host on a line of its own, and the user approves or denies.
+`consent` chooses how:
+
+| `Consent` | What the proxy does |
+| --- | --- |
+| `Required`, the default | shows the page for every authorization |
+| `Remember` | shows the page, and skips it for a client, redirect URI, and set of scopes the browser approved or denied before, when the request comes from the proxy's own site |
+| `External` | shows no page; something in front of the proxy asks the user |
+| `Disabled` | shows no page; for development |
+
+The page answers a form posted by the browser it rendered for: the form
+carries a CSRF token, which the proxy keeps in its store and spends on
+the first submission, and the browser carries a signed cookie for the
+same token. After an approval the callback requires the cookie that binds
+the approval to the browser, so a user lured to the provider with an
+attacker's transaction gets an error page instead of a code. The cookies
+are signed with the upstream client secret, or the signing key without
+one, as Python signs them. Over HTTPS their names start
+with `__Host-`, and the proxy warns when the base URL is plain HTTP.
+
+`consent_page` takes a `ConsentPage`, which names the server on the
+page, with an icon and a website, and sets the page's
+Content-Security-Policy:
+
+```rust
+use fastmcp::store::MemoryStore;
+use fastmcp_auth::JwtVerifier;
+use fastmcp_oauth::{ConsentPage, OAuthProxy};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let verifier = JwtVerifier::builder()
+        .jwks_uri("https://idp.example.com/.well-known/jwks.json")
+        .build()?;
+    let page = ConsentPage::new()
+        .server_name("Notes")
+        .server_icon_url("https://notes.example.com/icon.png")
+        .server_website_url("https://notes.example.com");
+    let proxy = OAuthProxy::builder(
+        "https://idp.example.com/authorize",
+        "https://idp.example.com/oauth/token",
+        "upstream-client-id",
+        verifier,
+        "https://mcp.example.com",
+    )
+    .upstream_client_secret("upstream-client-secret")
+    .consent_page(page)
+    .store(MemoryStore::new())
+    .build()?;
+    drop(proxy);
+    Ok(())
+}
+```
+
+An icon or website that is not `http` or `https` is left off the page.
+`csp("")` sends no policy, for a proxy behind something that sets its
+own.
 
 Without a consent page, the client redirect patterns are what stop that
-attack, so a proxy refuses to build without
-`allowed_client_redirect_uris` unless
+attack, so a proxy with `Consent::External` or `Consent::Disabled`
+refuses to build without `allowed_client_redirect_uris` unless
 `insecure_allow_any_client_redirect_uri(true)`. MCP clients that run on
 the user's machine redirect to loopback, which `http://localhost:*` and
 `http://127.0.0.1:*` allow. The patterns apply to every client:
 registered ones, the upstream client ID used as a client ID, and clients
 whose client ID is a [metadata document](authorization-server.md#client-id-metadata-documents),
 whatever the document manager allows.
+
+A proxy without patterns has not checked the redirect URI of a request
+that fails, so it answers an `/authorize` error with a JSON error and
+never sends the user to that URI. A redirect URI with userinfo, such as
+`http://evil.example@localhost/cb`, reads as another host on the consent
+page, so the proxy refuses it whatever the patterns allow.
+
+## Identity assertions
+
+`identity_assertion` accepts SEP-990 identity assertions, in beta as in
+Python: a client presents an ID-JAG, a JWT in which an enterprise
+identity provider such as Okta or Entra asserts who the user is, with
+the RFC 7523 JWT bearer grant, and the proxy issues an access token for
+that user without a sign-in at the upstream provider:
+
+```rust
+use fastmcp_oauth::IdentityAssertion;
+
+let assertions = IdentityAssertion::new(["https://acme.okta.com"])
+    .required_scopes(["notes:read"])
+    .public_clients(true);
+# drop(assertions);
+```
+
+The proxy fetches each trusted issuer's key set through its OpenID
+Connect discovery document, unless `jwks_uri` names it, and after a
+failed discovery refuses that issuer for 30 seconds without fetching
+again. An assertion must be typed `oauth-id-jag+jwt`, signed by a trusted
+issuer, addressed to the proxy's issuer, with or without a trailing
+slash, or to `audience`, and name a subject, the client that presents
+it, and the MCP endpoint as its `resource`. It may last at most five
+minutes, by the proxy's clock, and its `jti` is recorded in the store
+with `Store::put_if_absent`, so an assertion is accepted once across
+every replica.
+
+The access token lasts five minutes, or `access_token_expiry`, carries
+the assertion's subject and scopes, and comes with no refresh token: the
+client presents a new assertion. Revoking it records it as revoked until
+it expires. SEP-990 allows the grant only for confidential clients, and
+every client of the proxy is public, so `public_clients(true)` is needed
+for the grant to work; Python accepts public clients without it.
 
 ## OpenID Connect providers
 
@@ -156,7 +253,7 @@ key set. `discover` fetches the document and returns the proxy's builder
 for the rest of the options:
 
 ```rust no_run
-use fastmcp_oauth::{Consent, OidcProxyBuilder};
+use fastmcp_oauth::OidcProxyBuilder;
 use fastmcp::store::MemoryStore;
 
 # async fn run() -> Result<(), fastmcp_oauth::ConfigError> {
@@ -169,8 +266,6 @@ let proxy = OidcProxyBuilder::new(
 .discover()
 .await?
 .upstream_client_secret("upstream-client-secret")
-.allowed_client_redirect_uris(["http://localhost:*"])
-.consent(Consent::External)
 .store(MemoryStore::new())
 .build()?;
 # Ok(())
@@ -192,10 +287,10 @@ segment of the issuer in braces, as in Azure's multi-tenant
 segment, such as `common`. Without the check, the host of the document
 could point the verifier at another issuer's tokens.
 
-The default verifier checks that a token's `iss` equals the document's
-issuer exactly, so for a templated issuer it refuses every real token,
-whose `iss` names a tenant. Pass a `verifier` that accepts the tenants
-you serve.
+A templated issuer names no tenant, so a default verifier would refuse
+every real token, and one that accepted any tenant would let every
+tenant's users in. `discover` refuses a templated issuer without a
+`verifier`; pass one that accepts the tenants you serve.
 `DiscoveryOptions::skip_issuer_check(true)` turns it off for a provider
 whose document breaks the rule, and `skip_strict_checks(true)` accepts a
 document that lacks members the discovery spec requires. A document that
@@ -241,10 +336,25 @@ built, where a panic stops the server from starting.
 
 These are deliberate, and each is stricter than Python:
 
-- The consent page is not available, so `Consent::Required` and
-  `Consent::Remember` are refused, and a proxy needs client redirect
-  patterns unless `insecure_allow_any_client_redirect_uri(true)`. Python
-  accepts any redirect URI without patterns.
+- A proxy without a consent page needs client redirect patterns unless
+  `insecure_allow_any_client_redirect_uri(true)`. Python accepts any
+  redirect URI without patterns.
+- A proxy without patterns answers an `/authorize` error with JSON, and
+  never redirects to the unchecked URI. Python redirects.
+- A redirect URI with userinfo is refused. Python accepts it.
+- A remembered decision covers the exact redirect URI. Python first
+  normalizes the URI.
+- Denying on the consent page ends the transaction, as an error from the
+  provider does. Python keeps it.
+- The consent page names the server that `ConsentPage` names, `FastMCP`
+  by default, with no icon. Python reads the name, icon, and website from
+  the server.
+- An ID-JAG's `jti` is recorded in the store, so a replay to another
+  replica is refused, and a token issued for one carries only the
+  assertion's scopes that `valid_scopes` allows. Python keeps `jti`s in
+  the process and grants every scope the assertion names.
+- `OidcProxyBuilder` refuses a templated issuer without a `verifier`.
+  Python builds a verifier that refuses every token.
 - The client redirect patterns apply to document clients whatever the
   document manager allows. Python applies the manager's own patterns.
 - An error from the provider at the callback ends the transaction, so

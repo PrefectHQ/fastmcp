@@ -356,8 +356,9 @@ impl<'a, P: OAuthProvider> Attempt<'a, P> {
         if self.state.is_none() {
             self.state = form.text("state").map(str::to_owned);
         }
+        let redirects = !self.shared.config.unchecked_redirects;
         Ok(match (&self.redirect_uri, &self.client) {
-            (Some(uri), Some(_)) => {
+            (Some(uri), Some(_)) if redirects => {
                 let params = [
                     ("error", Some(error.as_str())),
                     ("error_description", description.as_deref()),

@@ -183,6 +183,30 @@ async fn a_value_that_is_not_an_entry_reads_as_missing() {
     assert!(!exists);
 }
 
+/// A value that is not an entry document reads as missing, so
+/// `put_if_absent` replaces it, including the empty string, which the
+/// script also matches against a missing key.  The entry it writes
+/// expires in Redis as a put's does.
+#[tokio::test]
+async fn put_if_absent_replaces_a_value_that_is_not_an_entry() {
+    let Some(url) = redis_url() else { return };
+    let mut connection = connection(&url).await;
+    let store = RedisStore::connect(&url).await.unwrap();
+    for junk in ["not json", ""] {
+        let collection = unique();
+        let redis_key = format!("{collection}::k");
+        let _: () = connection.set(&redis_key, junk).await.unwrap();
+        let ttl = Ttl::After(Duration::from_secs(60));
+        let stored = store.put_if_absent(&collection, "k", Map::new(), ttl).await;
+        let seconds: i64 = connection.ttl(&redis_key).await.unwrap();
+        assert_eq!(
+            (stored.unwrap(), (1..=60).contains(&seconds)),
+            (true, true),
+            "over {junk:?}, with a TTL of {seconds}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn reports_errors_from_redis() {
     let Some(url) = redis_url() else { return };
@@ -197,6 +221,8 @@ async fn reports_errors_from_redis() {
     assert!(matches!(err, StoreError::Backend(_)), "{err}");
     assert!(err.to_string().contains("WRONGTYPE"), "{err}");
     assert!(store.delete(&collection, "k").await.is_err());
+    let claim = store.put_if_absent(&collection, "k", Map::new(), Ttl::Never);
+    assert!(claim.await.unwrap_err().to_string().contains("WRONGTYPE"));
     let err = store
         .put(&collection, "k", Map::new(), Ttl::After(Duration::ZERO))
         .await
