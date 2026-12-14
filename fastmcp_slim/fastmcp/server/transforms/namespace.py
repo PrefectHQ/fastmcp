@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import mcp_types
 
@@ -27,6 +27,15 @@ if TYPE_CHECKING:
 # Pattern for matching URIs: protocol://path
 _URI_PATTERN = re.compile(r"^([^:]+://)(.*?)$")
 
+# Prefab renderer URIs are synthesized on demand instead of being registered as
+# resources, so they are never namespaced. A proxied backend synthesizes its own
+# renderer, which stays unreachable under a namespace.
+_PREFAB_RENDERER_URIS = (
+    "ui://prefab/renderer.html",
+    "ui://prefab/renderer/",
+    "ui://prefab/tool/",
+)
+
 
 class Namespace(Transform):
     """Prefixes component names with a namespace.
@@ -35,6 +44,7 @@ class Namespace(Transform):
     - Prompts: name → namespace_name
     - Resources: protocol://path → protocol://namespace/path
     - Resource Templates: same as resources
+    - Tool UI resource URIs: same as resources, except Prefab renderers
 
     Example:
         ```python
@@ -95,6 +105,35 @@ class Namespace(Transform):
         # alone and it is listed unprefixed. Reverse it to itself to match.
         return uri
 
+    def _transform_ui_uri(self, uri: object) -> object:
+        """Namespace a tool's reference to a UI resource, if it is one."""
+        if (
+            isinstance(uri, str)
+            and uri.startswith("ui://")
+            and not uri.startswith(_PREFAB_RENDERER_URIS)
+        ):
+            return self._transform_uri(uri)
+        return uri
+
+    def _transform_tool(self, tool: Tool, name: str) -> Tool:
+        """Project a tool into this namespace."""
+        update: dict[str, Any] = {"name": name}
+        if tool.meta:
+            # Build new dicts: the source tool shares these with the copy.
+            meta = dict(tool.meta)
+            if "ui/resourceUri" in meta:
+                meta["ui/resourceUri"] = self._transform_ui_uri(meta["ui/resourceUri"])
+            ui = meta.get("ui")
+            if isinstance(ui, dict) and "resourceUri" in ui:
+                meta["ui"] = {
+                    **ui,
+                    "resourceUri": self._transform_ui_uri(ui["resourceUri"]),
+                }
+            update["meta"] = meta
+        return tool.model_copy(update=update)._with_result_transform(
+            self._transform_tool_result
+        )
+
     def _transform_tool_result(self, result: ToolResult) -> ToolResult:
         """Project resource links returned by a tool into this namespace."""
         if isinstance(result, InputRequiredToolResult):
@@ -142,13 +181,8 @@ class Namespace(Transform):
     # -------------------------------------------------------------------------
 
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
-        """Prefix tool names with namespace."""
-        return [
-            t.model_copy(
-                update={"name": self._transform_name(t.name)}
-            )._with_result_transform(self._transform_tool_result)
-            for t in tools
-        ]
+        """Prefix tool names and UI resource URIs with namespace."""
+        return [self._transform_tool(t, self._transform_name(t.name)) for t in tools]
 
     async def get_tool(
         self, name: str, call_next: GetToolNext, *, version: VersionSpec | None = None
@@ -159,9 +193,7 @@ class Namespace(Transform):
             return None
         tool = await call_next(original, version=version)
         if tool:
-            return tool.model_copy(update={"name": name})._with_result_transform(
-                self._transform_tool_result
-            )
+            return self._transform_tool(tool, name)
         return None
 
     # -------------------------------------------------------------------------
