@@ -18,6 +18,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Each runnable example links a separate test binary. Keep line numbers
+  # for failures and coverage while limiting the size of the debug data.
+  CARGO_PROFILE_TEST_DEBUG: "1"
   NEXTEST_PROFILE: ci
   # renovate: datasource=crate depName=just
   JUST_VERSION: 1.59.0

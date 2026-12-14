@@ -14,10 +14,10 @@ conformance_version := "0.2.0-alpha.12"
 coverage_min := "100"
 
 # The macros crate's lib.rs holds only proc_macro entry points, which run
-# inside the compiler where coverage cannot reach them; examples are
-# documentation and are built, not run; conformance/ holds the binaries that
-# the conformance job runs against the external suite.
-coverage_ignore := '(crates/fastmcp-rs-macros/src/lib\.rs|examples/|conformance/)'
+# inside the compiler where coverage cannot reach them. Examples have their
+# own client tests, and the conformance job runs the conformance binaries.
+# Match whole directories so a worktree like python-examples still counts.
+coverage_ignore := '(crates/fastmcp-rs-macros/src/lib\.rs|(^|/)examples/|(^|/)conformance/)'
 
 # List the recipes.
 default:

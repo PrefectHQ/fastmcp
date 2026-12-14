@@ -24,6 +24,12 @@ fastmcp-rs = { path = "crates/fastmcp-rs", version = "0.1.0", default-features =
 # always release together and fastmcp-rs pins the exact macros version.
 fastmcp-rs-macros = { path = "crates/fastmcp-rs-macros", version = "=0.1.0" }
 fastmcp-rs-auth = { path = "crates/fastmcp-rs-auth", version = "0.1.0" }
+fastmcp-rs-auth-providers = { path = "crates/fastmcp-rs-auth-providers", version = "0.1.0" }
+fastmcp-rs-events = { path = "crates/fastmcp-rs-events", version = "0.1.0" }
+fastmcp-rs-openapi = { path = "crates/fastmcp-rs-openapi", version = "0.1.0" }
+fastmcp-rs-otel = { path = "crates/fastmcp-rs-otel", version = "0.1.0" }
+fastmcp-rs-tasks = { path = "crates/fastmcp-rs-tasks", version = "0.1.0" }
+png = "0.18"
 fastmcp-rs-oauth = { path = "crates/fastmcp-rs-oauth", version = "0.1.0" }
 fastmcp-rs-store-file = { path = "crates/fastmcp-rs-store-file", version = "0.1.0" }
 fastmcp-rs-store-encrypted = { path = "crates/fastmcp-rs-store-encrypted", version = "0.1.0" }
