@@ -4,8 +4,9 @@
 //! A [`Store`] holds JSON objects under a collection and a key, each with a
 //! time to live or none.  It is the Rust form of the py-key-value interface
 //! that Python `FastMCP` uses: `get`, `put` with a [`Ttl`], and a `delete`
-//! that reports whether this call removed a value that had not expired.
-//! There is no way to list keys.
+//! that reports whether this call removed a value that had not expired,
+//! and a `put_if_absent` that claims a key for one caller only.  There is
+//! no way to list keys.
 //!
 //! [`MemoryStore`] keeps entries in this process.  Companion crates hold
 //! the other backends: `fastmcp-rs-store-file` keeps entries in a directory
@@ -34,6 +35,11 @@
 //!     // Only one of several concurrent deletes sees true.
 //!     assert!(store.delete("codes", "abc").await?);
 //!     assert!(!store.delete("codes", "abc").await?);
+//!
+//!     // Only one of several concurrent put_if_absent calls sees true.
+//!     let ttl = Ttl::After(Duration::from_secs(60));
+//!     assert!(store.put_if_absent("jtis", "j1", Map::new(), ttl).await?);
+//!     assert!(!store.put_if_absent("jtis", "j1", Map::new(), ttl).await?);
 //!     Ok(())
 //! }
 //! ```
@@ -99,5 +105,24 @@ pub trait Store: Send + Sync + 'static {
         &self,
         collection: &str,
         key: &str,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Stores `value` as [`put`](Store::put) does, but only when no value
+    /// that has not expired is under `collection` and `key`, and returns
+    /// whether it stored it.  When several callers put the same key at
+    /// once, at most one of them gets `true`, so a caller that gets `true`
+    /// has claimed the key, such as an assertion ID that must be accepted
+    /// once.  Python's stores have no such operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors [`put`](Store::put) returns, for the same values
+    /// and TTLs.
+    fn put_if_absent(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }

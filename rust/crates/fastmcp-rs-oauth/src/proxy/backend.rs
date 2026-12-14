@@ -11,8 +11,8 @@ use super::{
     hooks::{ProxyAuthorizer, guard_async},
 };
 use crate::{
-    AuthorizationCode, AuthorizationParams, ClientInfo, OAuthProvider, ProviderError, RefreshToken,
-    RevocableToken, TokenResponse,
+    AuthorizationCode, AuthorizationParams, ClientInfo, IdentityAssertionParams, OAuthProvider,
+    ProviderError, RefreshToken, RevocableToken, TokenResponse,
 };
 
 /// The proxy's provider.  The proxy serves its `/revoke` from a second
@@ -92,6 +92,14 @@ impl OAuthProvider for ProxyBackend {
         token: &str,
     ) -> impl Future<Output = Result<Option<AccessToken>, ProviderError>> + Send {
         std::future::ready(Ok(self.core.signed_access_token(token)))
+    }
+
+    async fn exchange_identity_assertion(
+        &self,
+        client: &ClientInfo,
+        params: IdentityAssertionParams,
+    ) -> Result<TokenResponse, ProviderError> {
+        self.core.exchange_identity_assertion(client, params).await
     }
 
     async fn revoke_token(&self, token: RevocableToken) -> Result<(), ProviderError> {

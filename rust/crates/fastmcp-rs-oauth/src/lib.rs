@@ -48,8 +48,9 @@ pub use self::{
         RevocableToken, TokenError, TokenErrorCode, TokenResponse, construct_redirect_uri,
     },
     proxy::{
-        AuthorizeUrlBuilder, Consent, HookError, JsonObject, OAuthProxy, OAuthProxyBuilder,
-        ProxyAuthorizer, ProxyHooks, ProxyTransaction, UpstreamTokenSet,
+        AuthorizeUrlBuilder, Consent, ConsentPage, HookError, IdentityAssertion, JsonObject,
+        OAuthProxy, OAuthProxyBuilder, ProxyAuthorizer, ProxyHooks, ProxyTransaction,
+        UpstreamTokenSet,
     },
     server::{
         AuthorizationServer, AuthorizationServerBuilder, ClientRegistrationOptions, ConfigError,

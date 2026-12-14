@@ -5,7 +5,7 @@
 use fastmcp::AccessToken;
 use serde_json::{Map, Value};
 
-use super::{Core, failed};
+use super::{Core, failed, identity_assertion::ID_JAG_GRANT};
 use crate::{
     ClientInfo, ProviderError, RefreshToken,
     provider::sha256_hex,
@@ -67,6 +67,9 @@ impl Core {
         &self,
         token: &AccessToken,
     ) -> Result<(), ProviderError> {
+        if token.claims.get("fastmcp_grant").and_then(Value::as_str) == Some(ID_JAG_GRANT) {
+            return self.revoke_identity_token(&token.claims).await;
+        }
         // When the upstream verifier cannot tell, the token is retired all
         // the same.
         let upstream = self.load_access_token(&token.token).await.ok().flatten();

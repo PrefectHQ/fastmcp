@@ -68,6 +68,38 @@ async fn the_file_store_passes_the_store_checks() {
     check_store(|clock| FileStore::new(dir.path()).unwrap().with_clock(clock)).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn two_file_store_instances_replace_one_expired_entry_once() {
+    let (first, dir, clock) = open();
+    let second = FileStore::new(dir.path())
+        .unwrap()
+        .with_clock(clock.clone());
+    first
+        .put(
+            "consent",
+            "jti",
+            Map::new(),
+            Ttl::After(Duration::from_secs(1)),
+        )
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(2));
+    let first_value = object(json!({"writer": "first"}));
+    let second_value = object(json!({"writer": "second"}));
+
+    let (first_stored, second_stored) = tokio::join!(
+        first.put_if_absent("consent", "jti", first_value.clone(), Ttl::Never),
+        second.put_if_absent("consent", "jti", second_value.clone(), Ttl::Never),
+    );
+
+    let first_stored = first_stored.unwrap();
+    let second_stored = second_stored.unwrap();
+    assert_ne!(first_stored, second_stored);
+    let stored = first.get("consent", "jti").await.unwrap();
+    assert_eq!(first_stored, stored == Some(first_value));
+    assert_eq!(second_stored, stored == Some(second_value));
+}
+
 #[tokio::test]
 async fn reads_a_tree_python_wrote() {
     let store = FileStore::new(golden_tree())
@@ -129,6 +161,8 @@ async fn reports_a_file_that_is_not_an_entry() {
         err.to_string(),
         r#"the value of "k" in collection "c" cannot be read: its value is missing or not a JSON object"#
     );
+    let err = store.put_if_absent("c", "k", Map::new(), Ttl::Never).await;
+    assert!(matches!(err, Err(StoreError::Unreadable { .. })), "{err:?}");
     assert!(!store.delete("c", "k").await.unwrap());
     assert!(!dir.path().join("c/k.json").exists());
 }
@@ -156,6 +190,76 @@ async fn a_failed_put_leaves_no_temporary_file() {
     std::fs::create_dir_all(dir.path().join("c/k.json/inside")).unwrap();
     assert!(store.put("c", "k", Map::new(), Ttl::Never).await.is_err());
     assert_eq!(files(dir.path()), BTreeSet::from(["c/k.json".to_owned()]));
+}
+
+#[tokio::test]
+async fn a_failed_put_if_absent_leaves_no_temporary_file() {
+    let (store, dir, _) = open();
+    std::fs::create_dir_all(dir.path().join("c/k.json/inside")).unwrap();
+    let result = store.put_if_absent("c", "k", Map::new(), Ttl::Never).await;
+    assert!(result.is_err());
+    assert_eq!(files(dir.path()), BTreeSet::from(["c/k.json".to_owned()]));
+}
+
+#[tokio::test]
+async fn an_unusable_put_lock_fails_closed_and_leaves_no_entry() {
+    let (store, dir, _) = open();
+    std::fs::create_dir(dir.path().join(".fastmcp-put-if-absent.lock")).unwrap();
+
+    let result = store
+        .put_if_absent("c", "jti", Map::new(), Ttl::Never)
+        .await;
+    let ordinary = store.put("c", "ordinary", Map::new(), Ttl::Never).await;
+
+    assert!(matches!(result, Err(StoreError::Io(_))), "{result:?}");
+    assert!(matches!(ordinary, Err(StoreError::Io(_))), "{ordinary:?}");
+    assert_eq!(store.get("c", "jti").await.unwrap(), None);
+    assert_eq!(store.get("c", "ordinary").await.unwrap(), None);
+    assert!(files(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn a_contended_put_if_absent_times_out_without_claiming_the_key() {
+    let (store, dir, _) = open();
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.path().join(".fastmcp-put-if-absent.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+
+    let result = store
+        .put_if_absent("jtis", "used", Map::new(), Ttl::Never)
+        .await;
+
+    assert!(
+        matches!(result, Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::TimedOut)
+    );
+    assert_eq!(store.get("jtis", "used").await.unwrap(), None);
+    assert!(files(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn cull_keeps_an_expired_entry_when_the_mutation_lock_is_unusable() {
+    let (store, dir, clock) = open();
+    store
+        .put(
+            "c",
+            "expired",
+            Map::new(),
+            Ttl::After(Duration::from_secs(1)),
+        )
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(2));
+    std::fs::remove_file(dir.path().join(".fastmcp-put-if-absent.lock")).unwrap();
+    std::fs::create_dir(dir.path().join(".fastmcp-put-if-absent.lock")).unwrap();
+
+    store.cull().await.unwrap();
+
+    assert!(files(dir.path()).contains("c/expired.json"));
 }
 
 #[tokio::test]
@@ -293,6 +397,8 @@ mod unix {
 
         assert!(refused(store.get("c", "k").await.unwrap_err()));
         let err = store.put("c", "k", Map::new(), Ttl::Never).await;
+        assert!(refused(err.unwrap_err()));
+        let err = store.put_if_absent("c", "k", Map::new(), Ttl::Never).await;
         assert!(refused(err.unwrap_err()));
         assert!(refused(store.delete("c", "k").await.unwrap_err()));
         store.cull().await.unwrap();

@@ -141,12 +141,22 @@ impl RsaKeyPair {
     /// # Panics
     ///
     /// Never: signing with a generated key does not fail.
+    pub fn token(&self, claims: &Value) -> String {
+        self.token_of_type("JWT", claims)
+    }
+
+    /// A token signed with this key, whose header names `typ`, such as
+    /// `oauth-id-jag+jwt`.
+    ///
+    /// # Panics
+    ///
+    /// Never: signing with a generated key does not fail.
     #[expect(
         clippy::expect_used,
         reason = "signing with a generated key does not fail"
     )]
-    pub fn token(&self, claims: &Value) -> String {
-        let header = json!({"alg": "RS256", "typ": "JWT", "kid": self.id});
+    pub fn token_of_type(&self, typ: &str, claims: &Value) -> String {
+        let header = json!({"alg": "RS256", "typ": typ, "kid": self.id});
         let encode = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
         let signing_input = format!("{}.{}", encode(&header), encode(claims));
         let mut signature = vec![0; self.key.public_modulus_len()];

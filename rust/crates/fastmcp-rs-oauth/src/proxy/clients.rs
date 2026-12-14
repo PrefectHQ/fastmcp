@@ -5,8 +5,8 @@ use fastmcp::store::Ttl;
 
 use super::{Core, failed, records::ProxyClient};
 use crate::{
-    ClientInfo, ProviderError, RegistrationError, RegistrationErrorCode, provider::ProxyRedirects,
-    redirect,
+    ClientInfo, JWT_BEARER_GRANT_TYPE, ProviderError, RegistrationError, RegistrationErrorCode,
+    provider::ProxyRedirects, redirect,
 };
 
 /// The redirect URI of the client made up for the upstream client ID, which
@@ -30,6 +30,7 @@ impl Core {
                 patterns: patterns.clone().or(record.allowed_redirect_uri_patterns),
                 unregistered: false,
             });
+            self.add_assertion_grant(&mut client);
             return Ok(Some(client));
         }
         if client_id != self.upstream.client_id {
@@ -39,11 +40,29 @@ impl Core {
         client.redirect_uris = Some(vec![PLACEHOLDER_REDIRECT_URI.to_owned()]);
         client.scope = Some(self.default_scopes.join(" "));
         client.token_endpoint_auth_method = Some("none".to_owned());
+        // Python allows the upstream client ID any redirect URI; the
+        // consent page shows the user where the code goes.
         client.proxy_redirects = Some(ProxyRedirects {
             patterns: patterns.clone(),
-            unregistered: self.settings.insecure_allow_any_client_redirect_uri,
+            unregistered: self.consent.mode.shows_page()
+                || self.settings.insecure_allow_any_client_redirect_uri,
         });
+        self.add_assertion_grant(&mut client);
         Ok(Some(client))
+    }
+
+    /// Gives `client` the JWT bearer grant when the proxy accepts identity
+    /// assertions: registration refuses that grant, so a client that
+    /// registers cannot ask for it, and Python `FastMCP`'s proxy gives it to
+    /// every client.
+    fn add_assertion_grant(&self, client: &mut ClientInfo) {
+        let has = client
+            .grant_types
+            .iter()
+            .any(|g| g == JWT_BEARER_GRANT_TYPE);
+        if self.assertions.is_some() && !has {
+            client.grant_types.push(JWT_BEARER_GRANT_TYPE.to_owned());
+        }
     }
 
     /// Stores a client the registration endpoint checked and made public:
@@ -60,6 +79,11 @@ impl Core {
             )
         };
         for uri in client.redirect_uris.iter().flatten() {
+            // The consent page shows the redirect URI, and userinfo makes
+            // it read as another host; no real client needs one.
+            if redirect::has_userinfo(uri) {
+                return refuse(format!("Redirect URI '{uri}' must not contain userinfo."));
+            }
             if !redirect::validate_redirect_uri(Some(uri), patterns) {
                 return refuse(format!("Redirect URI '{uri}' is not allowed."));
             }

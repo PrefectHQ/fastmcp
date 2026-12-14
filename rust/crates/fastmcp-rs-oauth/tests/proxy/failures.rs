@@ -108,6 +108,37 @@ impl Store for FaultyStore {
         }
         self.inner.delete(collection, key).await
     }
+
+    async fn put_if_absent(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<bool, StoreError> {
+        if self.check("put_if_absent", collection)?.is_some() {
+            return Ok(false);
+        }
+        self.inner.put_if_absent(collection, key, value, ttl).await
+    }
+}
+
+/// What a faulty store's `put_if_absent` reports for each fault.
+#[rstest]
+#[case::none(None, Some(true))]
+#[case::lose(Some(Fault::Lose), Some(false))]
+#[case::fail(Some(Fault::Fail), None)]
+#[tokio::test]
+async fn a_faulty_store_claims_a_key_as_the_fault_says(
+    #[case] fault: Option<Fault>,
+    #[case] want: Option<bool>,
+) {
+    let store = FaultyStore::new(AnyStore::new(fastmcp::store::MemoryStore::new()));
+    if let Some(fault) = fault {
+        store.fault("put_if_absent", "c", 0, fault);
+    }
+    let got = store.put_if_absent("c", "k", Map::new(), Ttl::Never).await;
+    assert_eq!(got.ok(), want);
 }
 
 /// A proxy over a store that fails as the test says.

@@ -152,6 +152,23 @@ impl<S: Store> Store for EncryptedStore<S> {
     async fn delete(&self, collection: &str, key: &str) -> Result<bool, StoreError> {
         self.inner.delete(collection, key).await
     }
+
+    /// Encrypts `value` and puts the envelope in the inner store unless a
+    /// value that has not expired is there.  The inner store decides what
+    /// is there, so a value this store cannot decrypt, which a get reports
+    /// as missing or as an error, still counts as present.
+    async fn put_if_absent(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<bool, StoreError> {
+        let envelope = seal(&self.keys[0], &value);
+        self.inner
+            .put_if_absent(collection, key, envelope, ttl)
+            .await
+    }
 }
 
 impl<S> EncryptedStore<S> {

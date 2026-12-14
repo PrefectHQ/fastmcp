@@ -582,12 +582,14 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
 - `fastmcp::protocol`, the rmcp protocol types this API uses,
   `fastmcp::http`, the `http` crate, and `fastmcp::CancellationToken`.
 - `fastmcp::store`, the key-value store a server keeps its own state in:
-  the `Store` trait, with `get`, `put` with a `Ttl`, and `delete`, which
+  the `Store` trait, with `get`, `put` with a `Ttl`, `delete`, which
   returns `true` to at most one caller and only for a value that had not
-  expired; `MemoryStore`; `AnyStore`, which holds any store behind one
-  type; `Collection<T>`, which stores one serde type and wraps a type whose
-  schema is not an object as `{"items": ...}`, as Python's
-  `PydanticAdapter` does; and `ManualClock`, which expires entries in tests
+  expired, and `put_if_absent`, which stores a value only when no live one
+  is there and returns `true` to at most one caller, in every store
+  (Python's stores have no such operation); `MemoryStore`; `AnyStore`,
+  which holds any store behind one type; `Collection<T>`, which stores one
+  serde type and wraps a type whose schema is not an object as
+  `{"items": ...}`, as Python's `PydanticAdapter` does; and `ManualClock`, which expires entries in tests
   without waiting.  A `Ttl::After` of zero is `StoreError::InvalidTtl`.
   The `testing` feature adds `store::testing::check_store`, the checks
   every store in the repository passes.
@@ -613,14 +615,19 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   client registered for on Python, and Python verifies the token.
   `OidcProxyBuilder` configures one from an OIDC discovery document, as
   Python's `OIDCProxy` does, and `ProxyHooks` holds the overrides of
-  Python's provider classes.  The consent page is not ported, so a proxy
-  refuses `Consent::Required` and `Consent::Remember` and needs
-  `allowed_client_redirect_uris` unless
-  `insecure_allow_any_client_redirect_uri(true)`.  Stricter than Python:
-  the patterns apply to document clients whatever the document manager
-  allows; a provider error at the callback ends the transaction, and both
-  callback paths check the client's redirect URI again; codes name the
-  issuing proxy and MCP endpoint; a grant's refreshes run one at a time;
+  Python's provider classes.  `Consent::Required` shows a consent page;
+  `Consent::Remember` can reuse a browser's decision for the same client,
+  redirect URI, and scopes.  SEP-990 identity assertions can issue tokens
+  without an upstream sign-in, with replay prevented across replicas.
+  Without a consent page, a proxy needs `allowed_client_redirect_uris`
+  unless `insecure_allow_any_client_redirect_uri(true)` is set.
+  Stricter than Python: unchecked `/authorize` errors never redirect;
+  redirect URIs with userinfo are refused; a templated OIDC issuer needs
+  an explicit verifier; the patterns apply to document clients whatever
+  the document manager allows; a provider error at the callback ends
+  the transaction, and both callback paths check the client's redirect
+  URI again; codes name the issuing proxy and MCP endpoint; a grant's
+  refreshes run one at a time;
   a token whose grant ended while a refresh failed is refused; lifetimes
   from the provider are held between 0 and 10 years; a client's `state`
   has at most 4096 bytes; only one callback per transaction issues a

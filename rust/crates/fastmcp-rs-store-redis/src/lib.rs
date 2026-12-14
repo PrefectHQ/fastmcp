@@ -11,7 +11,9 @@
 //! time, so an entry that Redis keeps a little past it, as it does for one
 //! stored for less than a second, is still expired.
 //!
-//! Deletes use `GETDEL`, which needs Redis 6.2 or later.
+//! Deletes use `GETDEL`, which needs Redis 6.2 or later.  A
+//! `put_if_absent` runs a short Lua script with `EVAL`, so it needs a
+//! server that allows scripts.
 //!
 //! ```rust no_run
 //! use fastmcp::store::{Store, Ttl};
@@ -134,20 +136,9 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> Store for RedisStore<C> 
         value: Map<String, Value>,
         ttl: Ttl,
     ) -> Result<(), StoreError> {
-        let mut entry = Entry::new(value, ttl, self.clock.now())?;
-        entry.collection = Some(collection.to_owned());
-        entry.key = Some(key.to_owned());
-        let (redis_key, document) = (redis_key(collection, key), entry.to_document());
-        let command = match entry.expires_at {
-            // py-key-value measures the time left after it builds the
-            // entry and truncates it to whole seconds, with a floor of one,
-            // so a TTL of a minute is usually written as 59 seconds.
-            Some(expires_at) => {
-                let left = expires_at
-                    .duration_since(self.clock.now())
-                    .unwrap_or_default();
-                Cmd::set_ex(redis_key, document, left.as_secs().max(1))
-            }
+        let (redis_key, document, seconds) = self.document(collection, key, value, ttl)?;
+        let command = match seconds {
+            Some(seconds) => Cmd::set_ex(redis_key, document, seconds),
             None => Cmd::set(redis_key, document),
         };
         self.query::<()>(&command).await
@@ -170,5 +161,87 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> Store for RedisStore<C> 
             .query(&Cmd::get_del(redis_key(collection, key)))
             .await?;
         Ok(self.live(data).is_some())
+    }
+
+    /// Sets the Redis key for `collection` and `key` in a Lua script that
+    /// sets it only when it is missing or holds the document this call
+    /// last read, and otherwise returns what it holds.  When that is a live
+    /// entry, the put reports `false`; when it is an expired entry, or a
+    /// value that is not an entry document, the script runs again, to
+    /// replace exactly that value.  Redis runs a script with no other
+    /// command in between, so of several callers at once only one sets the
+    /// key, across replicas too.  It goes by the document's expiry time, as
+    /// a get does, not by whether Redis still holds the key.
+    async fn put_if_absent(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<bool, StoreError> {
+        let (redis_key, document, seconds) = self.document(collection, key, value, ttl)?;
+        let mut expected = Vec::new();
+        loop {
+            let mut script = Cmd::new();
+            script
+                .arg("EVAL")
+                .arg(PUT_IF_ABSENT)
+                .arg(1)
+                .arg(&redis_key)
+                .arg(&expected)
+                .arg(&document)
+                .arg(seconds.unwrap_or(0));
+            let redis::Value::BulkString(current) = self.query(&script).await? else {
+                return Ok(true);
+            };
+            if self.live(Some(current.clone())).is_some() {
+                return Ok(false);
+            }
+            expected = current;
+        }
+    }
+}
+
+/// Sets `KEYS[1]` to `ARGV[2]` when it is missing or holds `ARGV[1]`, with
+/// an expiry of `ARGV[3]` seconds unless that is 0, and returns 1;
+/// otherwise returns what the key holds.  A missing key and the empty
+/// string both match an empty `ARGV[1]`; neither is an entry document.
+const PUT_IF_ABSENT: &str = r"
+local current = redis.call('GET', KEYS[1])
+if current ~= false and current ~= ARGV[1] then
+    return current
+end
+if ARGV[3] == '0' then
+    redis.call('SET', KEYS[1], ARGV[2])
+else
+    redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+end
+return 1
+";
+
+impl<C> RedisStore<C> {
+    /// The Redis key, the entry document, and the seconds to keep it for,
+    /// for a put of `value` under `collection` and `key`.
+    fn document(
+        &self,
+        collection: &str,
+        key: &str,
+        value: Map<String, Value>,
+        ttl: Ttl,
+    ) -> Result<(String, String, Option<u64>), StoreError> {
+        let now = self.clock.now();
+        let mut entry = Entry::new(value, ttl, now)?;
+        entry.collection = Some(collection.to_owned());
+        entry.key = Some(key.to_owned());
+        // py-key-value measures the time left after it builds the entry and
+        // truncates it to whole seconds, with a floor of one, so a TTL of a
+        // minute is usually written as 59 seconds.
+        let seconds = entry.expires_at.map(|expires_at| {
+            let left = expires_at
+                .duration_since(self.clock.now())
+                .unwrap_or_default();
+            left.as_secs().max(1)
+        });
+        Ok((redis_key(collection, key), entry.to_document(), seconds))
     }
 }

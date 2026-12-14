@@ -117,6 +117,21 @@ impl<T: Serialize + DeserializeOwned + JsonSchema> Collection<T> {
         self.inner.put(key, serde_json::to_value(value), ttl).await
     }
 
+    /// Stores `value` under `key` unless a value that has not expired is
+    /// there, and returns whether it stored it.  Of several callers at
+    /// once, at most one gets `true`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors [`put`](Self::put) returns.
+    pub async fn put_if_absent(&self, key: &str, value: &T, ttl: Ttl) -> Result<bool, StoreError> {
+        let object = self.inner.encode(key, serde_json::to_value(value))?;
+        self.inner
+            .store
+            .put_if_absent(&self.inner.name, key, object, ttl)
+            .await
+    }
+
     /// Removes the value under `key`, and returns whether this call removed
     /// a value that had not expired.
     ///
@@ -146,14 +161,23 @@ impl Inner {
         encoded: Result<Value, serde_json::Error>,
         ttl: Ttl,
     ) -> Result<(), StoreError> {
-        match encoded.and_then(|value| wrap(self.wrapped, value)) {
-            Ok(object) => self.store.put(&self.name, key, object, ttl).await,
-            Err(source) => Err(StoreError::Encode {
+        let object = self.encode(key, encoded)?;
+        self.store.put(&self.name, key, object, ttl).await
+    }
+
+    /// The object to store for an encoded value.
+    fn encode(
+        &self,
+        key: &str,
+        encoded: Result<Value, serde_json::Error>,
+    ) -> Result<Map<String, Value>, StoreError> {
+        encoded
+            .and_then(|value| wrap(self.wrapped, value))
+            .map_err(|source| StoreError::Encode {
                 collection: self.name.clone(),
                 key: key.to_owned(),
                 source,
-            }),
-        }
+            })
     }
 
     fn unreadable(&self, key: &str, reason: String) -> StoreError {

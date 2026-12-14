@@ -11,7 +11,7 @@ mod anyurl;
 mod fnmatch;
 mod ipaddress;
 mod pattern;
-mod pyurl;
+pub(crate) mod pyurl;
 mod query;
 mod quote;
 
@@ -49,6 +49,13 @@ pub fn is_loopback_host(host: &str) -> bool {
         Some(ip) => ip.is_loopback(),
         None => host == "localhost" || host.ends_with(".localhost"),
     }
+}
+
+/// Whether `uri` has userinfo, as `https://claude.ai@evil.example/cb` has,
+/// which reads as one host and goes to another.  An OAuth proxy refuses
+/// such a redirect URI whatever its patterns.
+pub(crate) fn has_userinfo(uri: &str) -> bool {
+    pyurl::split(uri).netloc.contains('@')
 }
 
 /// Python `FastMCP`'s `validate_redirect_uri`: whether a redirect URI is

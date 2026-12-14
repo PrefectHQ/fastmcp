@@ -35,12 +35,12 @@ for what landed.
 | 13 | Component metadata, `AppConfig` | landed ba00f73 | Metadata, file resources, output wrapping |
 | 14 | Composition | landed 2f83d51 | Providers, `mount`, namespaces |
 | 15 | Auth checks | landed bfa3e96 | `require_scopes`, `require_roles`, `restrict_tag`, `AuthMiddleware` |
-| 16 | Telemetry | reviewed on branch `telemetry-ready`; CI and landing pending | Spans, `fastmcp-rs-otel`, usage histogram |
+| 16 | Telemetry | landed dc5728a | Spans, `fastmcp-rs-otel`, usage histogram |
 | 17 | Built-in middleware, tool timeout | landed 1d3383b | Logging, timing, retry, rate limit, tool timeouts |
 | 18 | Context surface | landed 5adaa7b | Request context, in-process calls, redaction |
 | 19 | Manifest | landed 191a305 | `Server::manifest` (inspect JSON) |
 | 20a | `OAuthProxy`, `OidcProxyBuilder` | landed a09198a | Token swap, refresh, revocation |
-| 20b | Consent and `Store::put_if_absent` | in progress, branch `consent` | Consent page, identity assertion (SEP-990), atomic create-only store op |
+| 20b | Consent and `Store::put_if_absent` | implemented in #19 | Consent page, identity assertion (SEP-990), atomic create-only store op |
 | 21 | Transforms | in progress, branch `transforms` | `add_transform`, tool transforms, search, as-tools |
 | 22 | Visibility and versioning | not started | enable/disable, versions |
 | 23 | Proxy | not started | `create_proxy`, feature `proxy` |
@@ -61,8 +61,6 @@ progress.
 
 | Branch | Workstream | State at handoff |
 | --- | --- | --- |
-| `telemetry-ready` | 16 telemetry | Review passed; run CI and land. The old draft PR #14 is superseded. |
-| `consent` | 20b consent, store `put_if_absent` | Built; the oauth crate's tests pass.  `just check`, conformance and interop not run. |
 | `transforms` | 21 transforms | Does not compile (19 errors after the last edits).  Core lookup was tested before them. |
 | `tasks` | 24 tasks on docket-rs | The crate's tests pass; coverage, conformance fixtures and docs left.  Does not advertise `execution.taskSupport` yet: resolve before landing. |
 | `events` | 27 events | Core extension and Redis log merged, Python interop passes, 97.9% lines.  Webhooks not merged yet. |
@@ -81,7 +79,7 @@ conformance at or above its current pass count with its baseline OK, interop
 passing, five shuffled `cargo nextest run` repeats, docs, skill reference
 and CHANGELOG updated.
 
-### 16. Telemetry (reviewed; land it)
+### 16. Telemetry (landed)
 
 Python: `S/telemetry.py`, `S/server/telemetry.py`, `S/client/telemetry.py`,
 `S/server/middleware/usage.py`.  Scope `fastmcp` with no version; modes
@@ -137,10 +135,10 @@ classes the Go review found (each needs a test here):
   an ID-JAG's scopes are not limited to the valid scopes; the remembered
   decision key merges some redirect URIs on one host.
 - The confused-deputy case: a callback without the binding cookie fails.
-Secure default (decisions): until consent ships, the proxy refuses
-`ConsentExternal` and `ConsentDisabled` when no allowed redirect patterns are
+Secure default (decisions): the proxy refuses `Consent::External` and
+`Consent::Disabled` when no allowed redirect patterns are
 set unless an explicit insecure option is given.  Acceptance: a dedicated
-security review by an agent that did not write it.
+security review by an agent that did not write it (passed on `consent-ready`).
 
 ### 21. Transforms
 

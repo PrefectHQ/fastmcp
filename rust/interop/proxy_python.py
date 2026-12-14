@@ -19,7 +19,7 @@ as interop/store_python.py's.
 crates/fastmcp-rs-oauth/tests/proxy_interop/main.rs runs this with a JSON
 spec on stdin:
 
-    {"command": "register" | "verify" | "refresh",
+    {"command": "register" | "verify" | "refresh" | "csrf_record",
      "directory": "<path>",
      "authorize_url": "<url>", "token_url": "<url>", "revocation_url": "<url>",
      "client_id": "<id>", "token": "<token>"}
@@ -38,6 +38,7 @@ through the files.
               refuses it.
     refresh   redeems token, a refresh token the proxy issued to client_id,
               and prints the token response.
+    csrf_record reads the consent CSRF record under the token's hash.
 """
 
 import asyncio
@@ -122,7 +123,14 @@ async def refresh(proxy: OAuthProxy, spec: dict) -> dict:
     return tokens.model_dump(exclude_none=True)
 
 
-COMMANDS = {"register": register, "verify": verify, "refresh": refresh}
+async def csrf_record(proxy: OAuthProxy, spec: dict) -> dict | None:
+    from fastmcp.server.auth.oauth_proxy.models import _hash_token
+
+    record = await proxy._consent_csrf_store.get(key=_hash_token(spec["token"]))
+    return record.model_dump() if record is not None else None
+
+
+COMMANDS = {"register": register, "verify": verify, "refresh": refresh, "csrf_record": csrf_record}
 
 
 async def main() -> None:

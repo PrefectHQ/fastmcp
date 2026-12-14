@@ -35,7 +35,7 @@ use serde_json::{Map, Value, json};
 
 use super::{ManualClock, Store, StoreError, Ttl};
 
-/// How many tasks the concurrent delete check runs.
+/// How many tasks the concurrent delete and `put_if_absent` checks run.
 const DELETERS: usize = 50;
 
 /// Keys that a file store must sanitize, including two that sanitize to
@@ -74,6 +74,10 @@ pub async fn check_store<S: Store>(open: impl Fn(ManualClock) -> S) {
     checker.never_keeps_the_value().await;
     checker.awkward_names_are_distinct().await;
     checker.concurrent_deletes_have_one_winner().await;
+    checker.put_if_absent_stores_only_when_absent().await;
+    checker.put_if_absent_rejects_a_zero_ttl().await;
+    checker.put_if_absent_replaces_an_expired_value().await;
+    checker.concurrent_put_if_absent_has_one_winner().await;
 }
 
 struct Checker<'a, F> {
@@ -319,6 +323,89 @@ impl<S: Store, F: Fn(ManualClock) -> S> Checker<'_, F> {
         assert_eq!(
             wins, 1,
             "storetest: concurrent deletes that returned true, of {DELETERS}"
+        );
+    }
+
+    async fn put_if_absent_stores_only_when_absent(&self) {
+        let (store, _) = self.open();
+        let c = collection("put_if_absent");
+        let first = store
+            .put_if_absent(&c, "k", object(json!({"v": 1})), Ttl::Never)
+            .await
+            .unwrap();
+        let second = store
+            .put_if_absent(&c, "k", object(json!({"v": 2})), Ttl::Never)
+            .await
+            .unwrap();
+        let got = store.get(&c, "k").await.unwrap();
+        assert_eq!(
+            (first, second, got),
+            (true, false, Some(object(json!({"v": 1})))),
+            "storetest: two put_if_absent calls, then a get"
+        );
+    }
+
+    async fn put_if_absent_rejects_a_zero_ttl(&self) {
+        let (store, _) = self.open();
+        let c = collection("put_if_absent_zero_ttl");
+        let result = store
+            .put_if_absent(&c, "k", Map::new(), Ttl::After(Duration::ZERO))
+            .await;
+        assert!(
+            matches!(result, Err(StoreError::InvalidTtl)),
+            "storetest: put_if_absent with a zero TTL returned {result:?}"
+        );
+        assert_eq!(
+            store.get(&c, "k").await.unwrap(),
+            None,
+            "storetest: put_if_absent with a zero TTL stored a value"
+        );
+    }
+
+    /// Uses a TTL under a second, which a store that rounds TTLs to whole
+    /// seconds keeps for longer.
+    async fn put_if_absent_replaces_an_expired_value(&self) {
+        let (store, clock) = self.open();
+        let c = collection("put_if_absent_expired");
+        let ttl = Ttl::After(Duration::from_millis(300));
+        store
+            .put(&c, "k", object(json!({"v": 1})), ttl)
+            .await
+            .unwrap();
+        clock.advance(Duration::from_millis(300));
+        let stored = store
+            .put_if_absent(&c, "k", object(json!({"v": 2})), hours(1))
+            .await
+            .unwrap();
+        let got = store.get(&c, "k").await.unwrap();
+        assert_eq!(
+            (stored, got),
+            (true, Some(object(json!({"v": 2})))),
+            "storetest: put_if_absent over an expired value, then a get"
+        );
+    }
+
+    async fn concurrent_put_if_absent_has_one_winner(&self) {
+        let (store, _) = self.open();
+        let store = Arc::new(store);
+        let c = Arc::new(collection("put_if_absent_race"));
+        let puts: Vec<_> = (0..DELETERS)
+            .map(|i| {
+                let (store, c) = (Arc::clone(&store), Arc::clone(&c));
+                tokio::spawn(async move {
+                    store
+                        .put_if_absent(&c, "jti", object(json!({ "i": i })), hours(1))
+                        .await
+                })
+            })
+            .collect();
+        let mut wins = 0;
+        for put in puts {
+            wins += usize::from(put.await.unwrap().unwrap());
+        }
+        assert_eq!(
+            wins, 1,
+            "storetest: concurrent put_if_absent calls that returned true, of {DELETERS}"
         );
     }
 }

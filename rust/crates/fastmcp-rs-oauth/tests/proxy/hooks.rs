@@ -122,6 +122,7 @@ impl ProxyHooks for Custom {
 fn custom(env: &Env, hooks: Custom) -> Proxy<'_> {
     env.serve(
         env.builder()
+            .allowed_client_redirect_uris(["http://localhost:*"])
             .hooks(hooks)
             .access_token_expiry(Duration::from_secs(7200)),
     )

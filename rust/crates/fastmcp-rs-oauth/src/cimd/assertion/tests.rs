@@ -376,11 +376,9 @@ async fn the_same_jti_from_two_clients_is_two_assertions() {
     );
 }
 
-/// A store whose reads, or whose writes, fail.
+/// A store whose every operation fails.
 #[derive(Debug)]
-struct BrokenStore {
-    reads_fail: bool,
-}
+struct BrokenStore;
 
 fn broken() -> StoreError {
     StoreError::Io(std::io::Error::other("the store is down"))
@@ -392,11 +390,7 @@ impl Store for BrokenStore {
         _: &str,
         _: &str,
     ) -> impl Future<Output = Result<Option<Map<String, Value>>, StoreError>> + Send {
-        ready(if self.reads_fail {
-            Err(broken())
-        } else {
-            Ok(None)
-        })
+        ready(Err(broken()))
     }
 
     fn put(
@@ -412,19 +406,22 @@ impl Store for BrokenStore {
     fn delete(&self, _: &str, _: &str) -> impl Future<Output = Result<bool, StoreError>> + Send {
         ready(Err(broken()))
     }
+
+    fn put_if_absent(
+        &self,
+        _: &str,
+        _: &str,
+        _: Map<String, Value>,
+        _: Ttl,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        ready(Err(broken()))
+    }
 }
 
-#[rstest]
-#[case::reads(true)]
-#[case::writes(false)]
 #[tokio::test(flavor = "current_thread")]
-async fn a_failing_store_refuses_the_assertion_without_using_up_its_jti(#[case] reads_fail: bool) {
+async fn a_failing_store_refuses_the_assertion_without_using_up_its_jti() {
     let (logs, _guard) = Logs::capture();
-    let validator = validator_with(
-        Clock::system(),
-        AnyStore::new(BrokenStore { reads_fail }),
-        1000,
-    );
+    let validator = validator_with(Clock::system(), AnyStore::new(BrokenStore), 1000);
     let result = validator
         .remember_jti(CLIENT, "j", now() + 60.0, now())
         .await;
@@ -442,13 +439,11 @@ async fn a_failing_store_refuses_the_assertion_without_using_up_its_jti(#[case] 
 }
 
 #[tokio::test]
-async fn the_broken_store_cannot_delete_either() {
-    assert!(
-        BrokenStore { reads_fail: true }
-            .delete("c", "k")
-            .await
-            .is_err()
-    );
+async fn the_broken_store_cannot_read_write_or_delete_either() {
+    let store = BrokenStore;
+    assert!(store.get("c", "k").await.is_err());
+    assert!(store.put("c", "k", Map::new(), Ttl::Never).await.is_err());
+    assert!(store.delete("c", "k").await.is_err());
 }
 
 #[tokio::test]

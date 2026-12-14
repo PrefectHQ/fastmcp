@@ -6,7 +6,7 @@ description: Keep server state in a key-value store, in memory, in files, or in 
 A server keeps some state of its own between requests: the clients an OAuth
 proxy has registered, the tokens it holds for them, and the codes it has
 issued.  fastmcp-rs keeps that state in a key-value store, as Python FastMCP
-does with py-key-value.  `fastmcp::store::Store` is the interface, with three
+does with py-key-value.  `fastmcp::store::Store` is the interface, with four
 operations:
 
 - `get(collection, key)` returns the JSON object stored under a key in a
@@ -15,6 +15,9 @@ operations:
   value already there.  The value expires after `ttl`.
 - `delete(collection, key)` removes the value and returns whether this call
   removed a value that had not expired.
+- `put_if_absent(collection, key, value, ttl)` stores a JSON object only
+  when no value that has not expired is under the key, and returns whether
+  it stored it.  Python's stores have no such operation.
 
 There is no way to list the keys in a collection.
 
@@ -100,6 +103,31 @@ Python's file store returns `true` for an expired entry that is still on
 disk, and Python's Redis store for an expired entry Redis has not dropped
 yet.  These stores return `false` for both.
 
+## Claim a key exactly once
+
+`put_if_absent` is the other half: it returns `true` to at most one of
+several callers that put the same key at once, in every store, so a caller
+that gets `true` has claimed the key.  The OAuth proxy records each identity
+assertion's `jti` this way, so an assertion presented to several replicas at
+once is accepted once.  An expired value counts as absent and is replaced.
+
+```rust
+use std::time::Duration;
+
+use fastmcp::store::{MemoryStore, Store, Ttl};
+use serde_json::Map;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let store = MemoryStore::new();
+    let ttl = Ttl::After(Duration::from_secs(300));
+
+    assert!(store.put_if_absent("jtis", "j1", Map::new(), ttl).await?, "the first use wins");
+    assert!(!store.put_if_absent("jtis", "j1", Map::new(), ttl).await?, "a replay is refused");
+    Ok(())
+}
+```
+
 ## Store values of one type
 
 `Collection<T>` reads and writes values of one Rust type in one collection,
@@ -166,8 +194,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Several processes can share the directory.  A put writes a temporary file
 and renames it over the old one, and a delete first renames the file to a
-name of its own, so only one deleter gets it.  Each operation runs to the
-end on tokio's blocking thread pool, even when its caller stops waiting,
+name of its own, so only one deleter gets it.  A `put_if_absent` writes a
+temporary file and hard-links it to the key's name, which fails when a file
+is there.  A root-wide filesystem lock spans inspection, removal of an
+expired entry, and the link, so separate processes sharing the directory
+cannot both create a live entry.  Ordinary puts and cull's comparison and
+removal also use this lock, so cull cannot remove a newly written entry.
+The lock lives in
+`.fastmcp-put-if-absent.lock`; if it stays busy for 30 seconds, the call
+returns an I/O timeout error.  Each operation runs to the end on tokio's
+blocking thread pool, even when its caller stops waiting,
 so a cancelled call leaves no temporary file.
 
 The store opens its directory once and opens every collection and file
@@ -190,6 +226,9 @@ these names the same way.
 `RedisStore` keeps each entry under the Redis key `<collection>::<key>`, as
 the JSON document Python's Redis store writes, with the same expiry in
 seconds.  Deletes use `GETDEL`, which needs Redis 6.2 or later.
+`put_if_absent` runs a short Lua script with `EVAL` that sets the key only
+when it is missing or still holds the expired value the store last read, so
+Redis must allow scripts.
 
 ```rust no_run
 use fastmcp::store::{Store, Ttl};
@@ -302,7 +341,8 @@ keys by its own clock, which a `ManualClock` does not move.
 To check a store of your own, turn on fastmcp-rs's `testing` feature in your
 dev-dependencies and run `fastmcp::store::testing::check_store` on a
 multi-threaded runtime.  It runs every check that the stores in this
-repository pass, including 50 concurrent deletes of one key, and opens a
+repository pass, including 50 concurrent deletes of one key and 50
+concurrent `put_if_absent` calls, and opens a
 store for each check with a `ManualClock`:
 
 ```rust

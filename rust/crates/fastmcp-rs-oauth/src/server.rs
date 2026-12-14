@@ -106,9 +106,21 @@ pub struct AuthorizationServerBuilder<P> {
     cimd: Option<CimdClientManager>,
     document_patterns: Option<Vec<String>>,
     public_registration: bool,
+    unchecked_redirects: bool,
 }
 
 impl<P: OAuthProvider> AuthorizationServerBuilder<P> {
+    /// Answers an error at `/authorize` with an error for the person,
+    /// never a redirect, for a server whose clients' redirect URIs nobody
+    /// vouched for, such as an OAuth proxy without redirect patterns.  A
+    /// redirect would reach the URI before the person sees it on the
+    /// consent page, which makes the server an open redirector (RFC 9700
+    /// section 4.11.2).
+    pub(crate) fn unchecked_redirects(mut self, unchecked: bool) -> Self {
+        self.unchecked_redirects = unchecked;
+        self
+    }
+
     /// Requires every redirect URI of a client resolved from a client ID
     /// metadata document to match `patterns` too, whatever its manager
     /// allows.
@@ -275,6 +287,7 @@ impl<P: OAuthProvider> AuthorizationServerBuilder<P> {
             cimd: cimd(self.cimd, valid_scopes),
             document_patterns: self.document_patterns,
             public_registration: self.public_registration,
+            unchecked_redirects: self.unchecked_redirects,
             resource: OnceLock::new(),
         };
         config.metadata =
@@ -344,6 +357,8 @@ pub(crate) struct Config {
     document_patterns: Option<Vec<String>>,
     /// Whether registration issues no secrets, whatever the client asks.
     pub(crate) public_registration: bool,
+    /// Whether an error at `/authorize` never redirects.
+    pub(crate) unchecked_redirects: bool,
     /// The resource URL of the MCP endpoint, which the server learns when
     /// it serves its routes, and which every token it accepts must name.
     resource: OnceLock<String>,
@@ -543,6 +558,7 @@ impl<P: OAuthProvider> AuthorizationServer<P> {
             cimd: None,
             document_patterns: None,
             public_registration: false,
+            unchecked_redirects: false,
         }
     }
 

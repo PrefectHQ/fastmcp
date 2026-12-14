@@ -384,8 +384,10 @@ Read `docs/skills.md`.
 ## Storage
 
 `fastmcp::store::Store` is a key-value store of JSON objects in named
-collections, with `get`, `put` with a `Ttl`, and `delete`, which returns
-`true` to at most one caller and only for a value that had not expired.
+collections, with `get`, `put` with a `Ttl`, `delete`, which returns
+`true` to at most one caller and only for a value that had not expired, and
+`put_if_absent`, which stores a value only when no live one is there and
+returns `true` to at most one caller.
 `MemoryStore` keeps entries in the process. `FileStore` (crate
 `fastmcp-rs-store-file`) and `RedisStore` (`fastmcp-rs-store-redis`) write
 the files and Redis keys Python FastMCP's stores write, and
@@ -568,9 +570,15 @@ second caller. Read `docs/authorization-server.md`.
 For a provider without dynamic client registration, such as GitHub or
 Google, use `OAuthProxy::builder(authorize_url, token_url, client_id,
 verifier, base_url)`, or `OidcProxyBuilder::new(config_url, client_id,
-base_url).discover().await?` for an OIDC provider. It needs a `store`, a
-`consent` of `Consent::External` or `Consent::Disabled`, and
-`allowed_client_redirect_uris` such as `["http://localhost:*"]`; `build`
-refuses otherwise. Register `<base_url>/auth/callback` with the
-provider's app. Customize per provider with `ProxyHooks`. Read
-`docs/oauth-proxy.md`.
+base_url).discover().await?` for an OIDC provider. It needs a `store`.
+`Consent::Required` shows its consent page by default, and
+`Consent::Remember` can reuse a browser's decision for the same client,
+redirect URI, and scopes. Set `consent_page(ConsentPage::new())` to name
+the server and set the page policy. With `Consent::External` or
+`Consent::Disabled`, set `allowed_client_redirect_uris` such as
+`["http://localhost:*"]`; `build` refuses otherwise. An unchecked
+`/authorize` error never redirects, and userinfo in a redirect URI is
+refused. Register `<base_url>/auth/callback` with the provider's app.
+`identity_assertion(IdentityAssertion::new(issuers))` accepts SEP-990
+identity assertions with replay protection. Customize per provider with
+`ProxyHooks`. Read `docs/oauth-proxy.md`.
