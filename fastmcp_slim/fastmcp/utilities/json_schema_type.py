@@ -362,6 +362,10 @@ def json_schema_to_type(
         hydrate as tuples; other arrays remain lists. Unrestricted tails preserve
         prefix values for compatibility; constrained tails hydrate each position.
 
+        `allOf` members are merged into one schema. `oneOf` converts like
+        `anyOf`, to a Union of its branches, so a value matching more than
+        one branch is accepted even though JSON Schema's `oneOf` rejects it.
+
     Raises:
         ValueError: If a name is provided for a non-object schema, or if the
             schema is too deeply nested or too large to convert.
