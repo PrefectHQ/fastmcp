@@ -3,6 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 from uuid import uuid4
 
+from flows.agentic_intake import route_intake
 from flows.agentic_settled import (
     evidence_revision,
     find_settled,
@@ -159,6 +160,29 @@ def test_prompts_and_plans_change_the_settled_revision():
         ),
     ):
         assert settled_revision(item, bundles, current, asked) != revision
+
+
+def test_triage_area_label_does_not_change_the_settled_revision():
+    before = evidence()
+    after = deepcopy(before)
+    after["issue"]["labels"].append("openapi")
+    after["timeline"].append(
+        {
+            "id": 1,
+            "event": "labeled",
+            "label": {"name": "openapi"},
+            "actor": {"login": BOT, "type": "Bot"},
+        }
+    )
+    current = runtime()
+    requested = Item(issue_number=6731)
+    revisions = {
+        settled_revision(
+            {"evidence": value, "route": route_intake(value)}, {}, current, requested
+        )
+        for value in (before, after)
+    }
+    assert len(revisions) == 1
 
 
 def test_unreadable_evidence_never_reuses():
