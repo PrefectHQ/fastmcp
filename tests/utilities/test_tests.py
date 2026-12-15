@@ -1,6 +1,8 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlparse
 
 import pytest
 
@@ -56,6 +58,13 @@ class TestRunServerAsync:
         async with run_server_async(mcp) as url:
             async with Client(url) as client:
                 assert await client.list_tools() == []
+
+    async def test_stops_listening_on_exit(self):
+        async with run_server_async(FastMCP("test")) as url:
+            port = urlparse(url).port
+
+        with pytest.raises(ConnectionRefusedError):
+            await asyncio.open_connection("127.0.0.1", port)
 
     async def test_startup_failure_raises(self):
         @asynccontextmanager

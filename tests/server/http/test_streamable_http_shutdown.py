@@ -1,8 +1,15 @@
 """Regression tests for graceful streamable-HTTP shutdown (issue #3025)."""
 
+import asyncio
+from functools import partial
 from unittest.mock import AsyncMock
 
+import anyio
+import pytest
+
 from fastmcp.server import FastMCP
+from fastmcp.utilities.http import find_available_port
+from fastmcp.utilities.tests import _wait_for_port
 
 
 async def test_lifespan_terminates_active_transports_before_task_group_cancel():
@@ -34,3 +41,20 @@ async def test_lifespan_terminates_active_transports_before_task_group_cancel():
         sm._server_instances["fake-session"] = fake_transport
 
     fake_transport.terminate.assert_awaited_once()
+
+
+async def test_cancelled_run_http_async_stops_listening():
+    server = FastMCP(name="CancelTest")
+    port = find_available_port()
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(
+            partial(
+                server.run_http_async, host="127.0.0.1", port=port, show_banner=False
+            )
+        )
+        await _wait_for_port("127.0.0.1", port)
+        tg.cancel_scope.cancel()
+
+    with pytest.raises(ConnectionRefusedError):
+        await asyncio.open_connection("127.0.0.1", port)
