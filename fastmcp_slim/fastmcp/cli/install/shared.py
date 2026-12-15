@@ -203,7 +203,7 @@ async def process_common_args(
             sys.exit(1)
 
         try:
-            with open(config_path, encoding="utf-8") as f:
+            with open(config_path, encoding="utf-8-sig") as f:
                 data = json.load(f)
 
             # Check if it's an MCPConfig (has mcpServers key)

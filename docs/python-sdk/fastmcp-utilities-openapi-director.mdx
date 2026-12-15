@@ -1,6 +1,7 @@
 ---
-title: director
+title: fastmcp.utilities.openapi.director
 sidebarTitle: director
+description: "Request director using openapi-core for stateless HTTP request building."
 ---
 
 # `fastmcp.utilities.openapi.director`
@@ -10,7 +11,7 @@ Request director using openapi-core for stateless HTTP request building.
 
 ## Classes
 
-### `RequestDirector` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/utilities/openapi/director.py#L310" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `RequestDirector` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/utilities/openapi/director.py#L313" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 
 Builds httpx2.Request objects from HTTPRoute and arguments using openapi-core.
@@ -18,7 +19,7 @@ Builds httpx2.Request objects from HTTPRoute and arguments using openapi-core.
 
 **Methods:**
 
-#### `build` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/utilities/openapi/director.py#L317" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+#### `build` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/utilities/openapi/director.py#L320" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 build(self, route: HTTPRoute, flat_args: dict[str, Any], base_url: str = 'http://localhost') -> httpx2.Request
@@ -30,6 +31,7 @@ Constructs a final httpx2.Request object, handling all OpenAPI serialization.
 - `route`: HTTPRoute containing OpenAPI operation details
 - `flat_args`: Flattened arguments from LLM (may include suffixed parameters)
 - `base_url`: Base URL for the request
+- `client_cookies`: Client cookies to merge with declared cookie parameters
 
 **Returns:**
 - httpx2.Request: Properly formatted HTTP request

@@ -5,12 +5,13 @@ Experimental: this API may change in any release without a deprecation period.
 
 from __future__ import annotations
 
+import asyncio
 import random
 from collections import OrderedDict
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from itertools import count
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 import anyio
 import mcp_types
@@ -44,6 +45,14 @@ from fastmcp_events.models import (
     StreamEventsParams,
     StreamEventsRequest,
     StreamFrame,
+    SubscribeEventsParams,
+    SubscribeEventsRequest,
+    SubscribeEventsResult,
+    UnsubscribeEventsParams,
+    UnsubscribeEventsRequest,
+    UnsubscribeEventsResult,
+    WebhookAddress,
+    WebhookTarget,
 )
 
 if TYPE_CHECKING:
@@ -62,6 +71,7 @@ _MAX_RECONNECTS = 4
 _RECONNECT_BASE_DELAY = 1.0
 _HEALTHY_STREAM_SECONDS = 10.0
 _stream_ids = count(1)
+ResultT = TypeVar("ResultT", bound=mcp_types.Result)
 
 Delivery = Literal["poll", "push"]
 
@@ -244,16 +254,14 @@ class EventSubscription:
         _require_events_extension(client)
         extension = _events_extension(client)
         session = client.session
-        task_group = session._task_group
-        if task_group is None:
-            raise RuntimeError("The client session is not running")
+        stop_event = client._session_state.stop_event
         # Frames must reach the stream in wire order: a heartbeat's cursor is
         # only safe once the events sent before it have arrived.
         extension._attach(session._dispatcher)
 
         reconnects = 0
         relisted = False
-        while True:
+        while not stop_event.is_set():
             opened_from = self.cursor
             opened_at = last_frame_at = anyio.current_time()
             progressed = False
@@ -274,33 +282,29 @@ class EventSubscription:
             headers[MCP_NAME_HEADER] = encode_header_value(self.name)
             headers.update(_event_param_headers(client, self.name, self.arguments))
 
-            failures: list[Exception] = []
             scope = anyio.CancelScope()
             # On overflow the client stops the server's stream at once rather
             # than after the consumer drains what is buffered.
             frames = extension._open(request_id, scope.cancel)
 
-            async def drive(
-                data: dict[str, Any] = data,
-                options: CallOptions = options,
-                request_id: str = request_id,
-                failures: list[Exception] = failures,
-                scope: anyio.CancelScope = scope,
-            ) -> None:
+            async def drive() -> Exception | None:
                 # No result timeout: the response arrives when the stream ends.
-                with scope:
-                    try:
-                        await session._dispatcher.send_raw_request(
-                            data["method"], data.get("params"), options
+                try:
+                    with scope:
+                        await client._await_with_session_monitoring(
+                            session._dispatcher.send_raw_request(
+                                data["method"], data.get("params"), options
+                            )
                         )
-                    except Exception as exc:
-                        # Raised to the consumer below, not into the session's
-                        # task group, where it would tear the session down.
-                        failures.append(exc)
-                    finally:
-                        extension._close(request_id)
+                except Exception as exc:
+                    return exc
+                finally:
+                    extension._close(request_id)
+                return None
 
-            task_group.start_soon(drive)
+            # A transport failure cancels the session's task group. The driver
+            # must outlive that cancellation to report the error to the iterator.
+            driver = asyncio.create_task(drive())
             quiet_limit = _ACTIVATION_TIMEOUT
             went_quiet = False
             try:
@@ -356,9 +360,19 @@ class EventSubscription:
                 scope.cancel()
                 extension._close(request_id)
                 extension._take_overflow(request_id)
+                with anyio.CancelScope(shield=True):
+                    # Cancellation of this wait belongs to the consumer.
+                    await asyncio.wait({driver})
+                failure = (
+                    None
+                    if driver.cancelled() and stop_event.is_set()
+                    else driver.result()
+                )
 
-            if failures:
-                failure = failures[0]
+            # An intentional close can finish the session before the request.
+            if stop_event.is_set():
+                return
+            if failure is not None:
                 # A transport exception means the server cannot be reached,
                 # and the SDK's session does not recover from that.
                 if not isinstance(failure, MCPError):
@@ -371,10 +385,6 @@ class EventSubscription:
                 # only a stream that was cut off is worth reopening.
                 if failure.error.code != CONNECTION_CLOSED:
                     raise failure
-                # A closed session (a stdio server that exited) has nothing
-                # to reconnect over.
-                if getattr(session._dispatcher, "_closed", False):
-                    raise failure
                 reason = failure
             elif went_quiet:
                 reason = MCPError(
@@ -383,6 +393,8 @@ class EventSubscription:
                 )
             else:
                 return
+            if getattr(session._dispatcher, "_closed", False):
+                raise reason
             # Measured to the last frame, so a stream that hung counts as dead.
             lived = last_frame_at - opened_at
             if progressed or lived >= _HEALTHY_STREAM_SECONDS:
@@ -401,7 +413,8 @@ class EventSubscription:
                 reconnects,
                 _MAX_RECONNECTS,
             )
-            await anyio.sleep(delay)
+            with anyio.move_on_after(delay):
+                await stop_event.wait()
 
 
 def _occurrence(frame: StreamFrame) -> EventOccurrence:
@@ -574,14 +587,17 @@ async def poll_events_mcp(
                 client.session.send_request(request, PollEventsResult)
             )
         return await client._await_with_session_monitoring(
-            _send_with_headers(client, request, param_headers)
+            _send_with_headers(client, request, param_headers, PollEventsResult)
         )
 
 
 async def _send_with_headers(
-    client: Client, request: PollEventsRequest, extra_headers: dict[str, str]
-) -> PollEventsResult:
-    """Send a poll with `Mcp-Param-*` headers, which `send_request` cannot add."""
+    client: Client,
+    request: PollEventsRequest | SubscribeEventsRequest | UnsubscribeEventsRequest,
+    extra_headers: dict[str, str],
+    result_type: type[ResultT],
+) -> ResultT:
+    """Send a request with `Mcp-Param-*` headers, which `send_request` cannot add."""
     session = client.session
     data = request.model_dump(by_alias=True, mode="json", exclude_none=True)
     options: CallOptions = {}
@@ -594,7 +610,117 @@ async def _send_with_headers(
     raw = await session._dispatcher.send_raw_request(
         data["method"], data.get("params"), options
     )
-    return PollEventsResult.model_validate(raw)
+    return result_type.model_validate(raw)
+
+
+async def _send_named(
+    client: Client,
+    request: SubscribeEventsRequest | UnsubscribeEventsRequest,
+    result_type: type[ResultT],
+) -> ResultT:
+    name = request.params.name
+    param_headers = _event_param_headers(client, name, request.params.arguments)
+    if not param_headers:
+        return await client._await_with_session_monitoring(
+            client.session.send_request(request, result_type)
+        )
+    return await client._await_with_session_monitoring(
+        _send_with_headers(client, request, param_headers, result_type)
+    )
+
+
+async def subscribe_webhook(
+    client: Client,
+    name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    url: str,
+    secret: str,
+    cursor: str | None = None,
+    max_age_ms: int | None = None,
+    ttl_ms: int | None = None,
+) -> SubscribeEventsResult:
+    """Send one `events/subscribe` request: create or refresh a webhook subscription.
+
+    The server POSTs events for `name` to `url`, signed with `secret`, until
+    the returned `refresh_before`. Call this again with the same `name`,
+    `arguments` and `url` before then to keep the subscription, passing the
+    last cursor your receiver saw; the result's `cursor` is safe to persist
+    too. Make the secret with `new_webhook_secret()` and give it to the
+    receiver, which checks every delivery with `verify_webhook()`.
+
+    Args:
+        name: Event type to subscribe to.
+        arguments: Subscription arguments matching the event's input schema.
+        url: The `https` URL the server POSTs to.
+        secret: The `whsec_` signing secret.
+        cursor: Position to resume from. `None` starts from now.
+        max_age_ms: Do not replay events older than this.
+        ttl_ms: Suggested lease. The server may grant less.
+
+    Raises:
+        RuntimeError: If the client is disconnected or Events was not negotiated.
+        MCPError: If the server rejects the request, including
+            `CallbackEndpointError` when the receiver does not answer the
+            verification challenge.
+    """
+    _require_events_extension(client)
+    if name not in _events_extension(client)._header_maps:
+        await list_events(client)
+    with client_span(
+        f"events/subscribe {name}",
+        "events/subscribe",
+        name,
+        session_id=client.transport.get_session_id(),
+    ):
+        request = SubscribeEventsRequest(
+            params=SubscribeEventsParams(
+                name=name,
+                arguments=arguments,
+                delivery=WebhookTarget(url=url, secret=secret),
+                cursor=cursor,
+                max_age_ms=max_age_ms,
+                ttl_ms=ttl_ms,
+                meta=_trace_meta(),
+            )
+        )
+        return await _send_named(client, request, SubscribeEventsResult)
+
+
+async def unsubscribe_webhook(
+    client: Client,
+    name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    url: str,
+) -> None:
+    """Send one `events/unsubscribe` request: stop a webhook subscription now.
+
+    Not needed for correctness: a subscription that is not refreshed lapses
+    at the end of its lease.
+
+    Raises:
+        MCPError: `NotFound` if no subscription matches `name`, `arguments`
+            and `url`.
+    """
+    _require_events_extension(client)
+    if name not in _events_extension(client)._header_maps:
+        await list_events(client)
+    with client_span(
+        f"events/unsubscribe {name}",
+        "events/unsubscribe",
+        name,
+        session_id=client.transport.get_session_id(),
+    ):
+        request = UnsubscribeEventsRequest(
+            params=UnsubscribeEventsParams(
+                name=name,
+                arguments=arguments,
+                delivery=WebhookAddress(url=url),
+                meta=_trace_meta(),
+            )
+        )
+        await _send_named(client, request, UnsubscribeEventsResult)
 
 
 def subscribe_events(

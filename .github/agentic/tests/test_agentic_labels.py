@@ -179,3 +179,88 @@ def test_admission_labels_mark_first_time_issues_before_any_outcome() -> None:
         cleared=lambda number: number == 5,
     )
     assert writes == [{"issue_number": 1, "label": TRIAGE_LABEL}]
+
+
+def test_assessor_must_say_who_offered_a_fix_but_old_assessments_validate() -> None:
+    from flows.agentic_stack_plans import Assessment
+
+    assert "fix_offered_by" in Assessment.model_json_schema()["required"]
+    old = Assessment.model_validate(
+        {
+            "decision": "maintainer",
+            "reason": "Retained before offers were recorded",
+            "contract": "",
+            "prior_art": [],
+            "question": "Accept the reporter's fix?",
+        }
+    )
+    assert old.fix_offered_by == ""
+
+
+def test_assessed_issues_get_a_language_label_unless_they_have_one() -> None:
+    live = {
+        1: issue(1),
+        2: issue(2, labels=("lang:python",)),
+        3: issue(3),
+        4: issue(4),
+    }
+    review = {
+        "bins": {
+            "decisions": [
+                {
+                    "issue_number": 1,
+                    "assessment": {"area": "server", "languages": ["ts"]},
+                },
+                {"issue_number": 2, "assessment": {"languages": ["ts"]}},
+                {
+                    "issue_number": 3,
+                    "assessment": {"languages": ["ts", "python", "go"]},
+                },
+            ],
+            "unchanged": [{"issue_number": 4, "assessment": {"languages": ["python"]}}],
+        }
+    }
+    writes = triage_labels(review, live.get)
+    assert [(w["issue_number"], w["label"]) for w in writes] == [
+        (1, "server"),
+        (1, "lang:ts"),
+        (1, TRIAGE_LABEL),
+        (2, TRIAGE_LABEL),
+        (3, "lang:python"),
+        (3, "lang:ts"),
+        (3, TRIAGE_LABEL),
+        (4, "lang:python"),
+    ]
+
+
+def test_assessor_must_name_languages_from_the_shared_map() -> None:
+    import json
+    from pathlib import Path
+
+    from flows.agentic_stack_plans import OBJECTIVES, Assessment
+
+    configured = json.loads(
+        (Path(__file__).resolve().parents[2] / "languages.json").read_text()
+    )
+    schema = Assessment.model_json_schema()
+    assert "languages" in schema["required"]
+    assert schema["properties"]["languages"]["items"]["enum"] == list(configured)
+    for key, language in configured.items():
+        assert f"{key} ({language['name']})" in OBJECTIVES["assess"]
+    assert "LANGUAGE_LIST" not in OBJECTIVES["assess"]
+    old = Assessment.model_validate(
+        {
+            "decision": "skip",
+            "reason": "old",
+            "contract": "",
+            "prior_art": [],
+            "question": "",
+        }
+    )
+    assert old.languages == []
+
+
+def test_language_labels_do_not_make_an_issue_look_changed() -> None:
+    from flows.agentic_settled import OWN_LABELS
+
+    assert {"lang:python", "lang:ts"} <= OWN_LABELS

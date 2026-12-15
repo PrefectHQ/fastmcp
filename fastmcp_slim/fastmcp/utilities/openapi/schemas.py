@@ -413,6 +413,29 @@ def _ref_is_mergeable_object(
     )
 
 
+def _json_body_accepts_extra_properties(route: HTTPRoute) -> bool:
+    """Whether arguments outside the parameter map belong in the JSON body.
+
+    True for a JSON body flattened into one argument per property whose own
+    schema allows `additionalProperties` (as `true` or as a schema). Extra
+    fields allowed only by a referenced or composed schema are not covered.
+    """
+    request_body = route.request_body
+    if request_body is None or not request_body.content_schema:
+        return False
+    content_type = next(iter(request_body.content_schema))
+    media_type = content_type.split(";")[0].strip().lower()
+    if media_type != "application/json" and not media_type.endswith("+json"):
+        return False
+    body_schema = request_body.content_schema[content_type]
+    if not isinstance(body_schema, dict) or not body_schema.get("properties"):
+        return False
+    if not _ref_is_mergeable_object(body_schema, route.request_schemas):
+        return False
+    extra = body_schema.get("additionalProperties")
+    return extra is True or isinstance(extra, dict)
+
+
 def _discriminator_target_name(target: str) -> str | None:
     """Resolve a ``discriminator.mapping`` value to a local schema name.
 
@@ -427,6 +450,63 @@ def _discriminator_target_name(target: str) -> str | None:
     if target.startswith("#") or "/" in target:
         return None
     return target or None
+
+
+def _with_implicit_discriminator_mappings(
+    schema_defs: dict[str, Any],
+) -> dict[str, Any]:
+    """Spell out the implicit ``discriminator.mapping`` of each component schema.
+
+    ``mapping`` is optional: a component that composes a discriminated parent
+    through ``allOf`` is selected by its own schema name (``petType: Dog``
+    means ``#/components/schemas/Dog``). Writing those entries into the mapping
+    lets every later step treat implicit and explicit mappings alike. Explicit
+    entries win, and a schema an explicit entry already targets gets no second
+    implicit value.
+    """
+    children: dict[str, list[str]] = {}
+    for name, def_schema in schema_defs.items():
+        members = def_schema.get("allOf") if isinstance(def_schema, dict) else None
+        if not isinstance(members, list):
+            continue
+        for member in members:
+            ref = member.get("$ref") if isinstance(member, dict) else None
+            parent = _discriminator_target_name(ref) if isinstance(ref, str) else None
+            if parent and parent != name and name not in children.get(parent, []):
+                children.setdefault(parent, []).append(name)
+
+    completed = dict(schema_defs)
+    for parent, child_names in children.items():
+        parent_schema = schema_defs.get(parent)
+        if not isinstance(parent_schema, dict):
+            continue
+        discriminator = parent_schema.get("discriminator")
+        if not isinstance(discriminator, dict) or not isinstance(
+            discriminator.get("propertyName"), str
+        ):
+            continue
+        explicit = discriminator.get("mapping")
+        if explicit is None:
+            explicit = {}
+        elif not isinstance(explicit, dict):
+            continue
+        targeted = {
+            _discriminator_target_name(target)
+            for target in explicit.values()
+            if isinstance(target, str)
+        }
+        implicit = {
+            child: f"#/components/schemas/{child}"
+            for child in child_names
+            if child not in explicit and child not in targeted
+        }
+        if not implicit:
+            continue
+        completed[parent] = {
+            **parent_schema,
+            "discriminator": {**discriminator, "mapping": {**explicit, **implicit}},
+        }
+    return completed
 
 
 def _flatten_discriminator_subtypes(
@@ -826,6 +906,10 @@ def _combine_schemas_and_map_params(
         "properties": properties,
         "required": required,
     }
+    # Arguments beyond the declared ones are sent as extra body fields when
+    # the flattened JSON body allows them, so the tool accepts them too.
+    if body_props and _json_body_accepts_extra_properties(route):
+        result["additionalProperties"] = body_schema["additionalProperties"]
     # Add schema definitions if available
     schema_defs = _flatten_discriminator_definitions(
         {**route.request_schemas, **body_defs}
@@ -857,8 +941,9 @@ def _combine_schemas_and_map_params(
                     for item in value:
                         find_refs_in_value(item)
 
-            # Find refs in properties
+            # Find refs in properties and in the extra body field schema
             find_refs_in_value(properties)
+            find_refs_in_value(result.get("additionalProperties"))
 
             # Collect transitive dependencies
             if used_refs:
@@ -930,6 +1015,11 @@ def _convert_input_schema(
             if name not in body_property_names or name in body.get("required", [])
         ],
     }
+    additional_properties = schema.get("additionalProperties")
+    if isinstance(additional_properties, dict):
+        result["additionalProperties"] = convert(additional_properties)
+    elif additional_properties is not None:
+        result["additionalProperties"] = additional_properties
     if definitions is not None:
         result["$defs"] = {name: convert(d) for name, d in definitions.items()}
     return result

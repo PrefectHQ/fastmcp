@@ -8,6 +8,8 @@ Closes #
 verified Co-authored-by trailer here and in the implementation commit. Preserve
 it in the final merged commit. See the contributor-credit policy in the guide. -->
 
+<!-- Maintainers and agents acting for one: delete the two sections below. -->
+
 ## Contribution type
 
 <!-- Check the one that applies. If you're unsure whether your change is welcome, please open an issue first — see CONTRIBUTING.md. -->

@@ -43,6 +43,7 @@ from fastmcp.utilities.async_utils import (
     is_coroutine_function,
 )
 from fastmcp.utilities.authorization import AuthCheck
+from fastmcp.utilities.components import apply_enabled_visibility
 from fastmcp.utilities.json_schema import is_object_schema
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.tasks import TaskConfig
@@ -414,7 +415,7 @@ class FunctionTool(Tool):
             output_schema=final_output_schema,
             annotations=metadata.annotations,
             tags=metadata.tags or set(),
-            meta=metadata.meta,
+            meta=apply_enabled_visibility(metadata.meta, metadata.enabled),
             task_config=task_config,
             timeout=metadata.timeout,
             auth=metadata.auth,

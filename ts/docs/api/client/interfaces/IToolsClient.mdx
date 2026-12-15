@@ -1,0 +1,69 @@
+---
+title: "IToolsClient"
+---
+
+Defined in: [client/interfaces.ts:27](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L27)
+
+## Extended by
+
+- [`IClient`](/api/client/interfaces/IClient)
+
+## Methods
+
+### callTool()
+
+```ts
+callTool<TData>(
+   name, 
+   args?, 
+   options?
+): Promise<CallToolResult<TData>>;
+```
+
+Defined in: [client/interfaces.ts:29](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L29)
+
+#### Type Parameters
+
+##### TData
+
+`TData` = `unknown`
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### args?
+
+`Record`&lt;`string`, `unknown`&gt;
+
+##### options?
+
+[`CallToolOptions`](/api/client/interfaces/CallToolOptions)
+
+#### Returns
+
+`Promise`&lt;[`CallToolResult`](/api/client/type-aliases/CallToolResult)&lt;`TData`&gt;&gt;
+
+***
+
+### listTools()
+
+```ts
+listTools(options?): Promise<{
+}[]>;
+```
+
+Defined in: [client/interfaces.ts:28](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L28)
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\}[]&gt;

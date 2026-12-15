@@ -1,0 +1,79 @@
+---
+title: "CachingMiddleware"
+---
+
+Defined in: [server/middleware.ts:196](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L196)
+
+TTL-based response cache. The default key is method + auth partition + serialised
+ request params, so a cached result is served only to the identity that produced it
+ (anonymous is its own partition; authenticated requests partition by bearer-token
+ hash). Auth-filtered results (tools/list visibility, resources/read contents,
+ prompts, completion) therefore never cross identities. Pass a custom `keyFn` to
+ replace this partitioning — the caller then owns identity partitioning (see
+ [CacheKeyFn](/api/server/type-aliases/CacheKeyFn)).
+
+## Implements
+
+- [`Middleware`](/api/server/interfaces/Middleware)
+
+## Constructors
+
+### Constructor
+
+```ts
+new CachingMiddleware(ttl?, _keyFn?): CachingMiddleware;
+```
+
+Defined in: [server/middleware.ts:220](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L220)
+
+#### Parameters
+
+##### ttl?
+
+`number` = `60_000`
+
+##### \_keyFn?
+
+[`CacheKeyFn`](/api/server/type-aliases/CacheKeyFn)
+
+#### Returns
+
+`CachingMiddleware`
+
+## Properties
+
+### ttl
+
+```ts
+readonly ttl: number = 60_000;
+```
+
+Defined in: [server/middleware.ts:221](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L221)
+
+## Methods
+
+### onRequest()
+
+```ts
+onRequest(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:244](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L244)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+#### Implementation of
+
+[`Middleware`](/api/server/interfaces/Middleware).[`onRequest`](/api/server/interfaces/Middleware#onrequest)

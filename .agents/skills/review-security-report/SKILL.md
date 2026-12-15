@@ -8,6 +8,21 @@ description: Review FastMCP vulnerability reports before accepting, rejecting, p
 A working proof of concept establishes behavior, not ownership or classification. Identify the
 component that violates a promised security boundary before changing code or advisory state.
 
+## Identify the affected package
+
+One repository ships more than one package: the Python distributions on PyPI (`fastmcp`,
+`fastmcp-slim`, `fastmcp-tasks`, `fastmcp-events`, `fastmcp-remote`) and the TypeScript library on
+npm (`@prefecthq/fastmcp-ts`, source in `ts/`). Before anything else, establish which package and
+ecosystem the reported code ships in. A finding in one library says nothing about the other until
+you have checked the same boundary there; check it, since the two often implement the same feature.
+
+The libraries version separately: Python releases are tagged `v4.x`/`v3.x`, TypeScript releases
+`@prefecthq/fastmcp-ts@1.x`. Derive affected and patched ranges from the affected package's own
+history, and reproduce against that package as published (PyPI or npm). Keep advisories to one
+language: an advisory lists only packages from the same library (for example `fastmcp` and
+`fastmcp-slim`), each with its own ranges. A flaw in both libraries gets two advisories, a pip one
+and an npm one. TypeScript advisory titles start with "fastmcp-ts:".
+
 ## Preserve the evidence
 
 Before editing an advisory, export the report, comments, proof of concept, configuration, and

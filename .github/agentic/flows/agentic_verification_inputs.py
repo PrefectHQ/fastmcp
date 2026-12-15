@@ -7,18 +7,34 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Python's bytecode caches. The runner turns them off, but a subprocess started
+# with a clean environment (an MCP stdio server, say) writes them anyway, into the
+# checkout and into installed packages. They're derived from sources the manifest
+# already hashes, so a new one says nothing about changed inputs (#644).
+BYTECODE_CACHE = "__pycache__"
 
-def manifest(root: Path, *, source: bool) -> dict[str, tuple[int, str]]:
+
+def manifest(
+    root: Path, *, source: bool, skip: frozenset[str] = frozenset()
+) -> dict[str, tuple[int, str]]:
+    """Every file under root with its mode and content hash.
+
+    A source manifest leaves out `.git` and the installed directories in skip
+    (relative paths such as `.venv` or `ts/node_modules`); those are hashed
+    separately.
+    """
     files = {}
     for directory, names, leaves in os.walk(root, followlinks=False):
         parent = Path(directory)
+        if BYTECODE_CACHE in names:
+            names.remove(BYTECODE_CACHE)
         files[parent.relative_to(root).as_posix() + "/"] = (
             parent.stat().st_mode,
             "directory",
         )
         for name in list(names):
             path = parent / name
-            if source and path == root / name and name in {".git", ".venv"}:
+            if source and path.relative_to(root).as_posix() in {".git", *skip}:
                 names.remove(name)
             elif path.is_symlink():
                 names.remove(name)
@@ -48,15 +64,30 @@ def manifest(root: Path, *, source: bool) -> dict[str, tuple[int, str]]:
 @dataclass
 class VerificationInputs:
     repo: Path
+    # Where the language's setup installs dependencies and build output, relative
+    # to the checkout: `.venv` for Python, `node_modules` and `ts/dist` for
+    # TypeScript. Hashed apart from the source so a change there is attributed.
+    installed_dirs: tuple[str, ...] = (".venv",)
     source: dict = field(init=False)
     installed: dict | None = None
     metadata: dict | None = None
 
     def __post_init__(self) -> None:
-        self.source = manifest(self.repo, source=True)
+        self.source = manifest(self.repo, source=True, skip=self.skip)
+
+    @property
+    def skip(self) -> frozenset[str]:
+        return frozenset(self.installed_dirs)
+
+    def installed_manifest(self) -> dict:
+        files = {}
+        for directory in self.installed_dirs:
+            for name, entry in manifest(self.repo / directory, source=False).items():
+                files[f"{directory}/{name}"] = entry
+        return files
 
     def installed_inputs(self) -> None:
-        self.installed = manifest(self.repo / ".venv", source=False)
+        self.installed = self.installed_manifest()
 
     def seal_metadata(self) -> None:
         if (self.repo / ".git").is_dir():
@@ -65,7 +96,7 @@ class VerificationInputs:
     def changes(self) -> list[str]:
         changed = []
         for prefix, expected, actual in (
-            ("", self.source, manifest(self.repo, source=True)),
+            ("", self.source, manifest(self.repo, source=True, skip=self.skip)),
             (
                 ".git/",
                 self.metadata,
@@ -74,11 +105,9 @@ class VerificationInputs:
                 else None,
             ),
             (
-                ".venv/",
+                "",
                 self.installed,
-                manifest(self.repo / ".venv", source=False)
-                if self.installed is not None
-                else None,
+                self.installed_manifest() if self.installed is not None else None,
             ),
         ):
             if expected is not None and actual is not None:
@@ -99,7 +128,8 @@ class VerificationInputs:
         paths = [
             name
             for name in changes
-            if not name.startswith((".git/", ".venv/")) and name != "./"
+            if not name.startswith((".git/", *(f"{d}/" for d in self.installed_dirs)))
+            and name != "./"
         ]
         if not paths or len(paths) != len(changes):
             return False

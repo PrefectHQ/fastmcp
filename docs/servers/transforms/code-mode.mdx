@@ -297,6 +297,8 @@ code_mode = CodeMode(
 mcp = FastMCP("Server", transforms=[code_mode])
 ```
 
+Custom names matter when one of your own tools shares a name with a CodeMode tool. A backend tool named `search`, `get_schema`, or `execute` still appears in discovery, but CodeMode's tool owns that name, so `call_tool("search", ...)` inside `execute` raises an error that names the clash. Rename your tool, or give CodeMode's tool another name as shown above.
+
 ## Sandbox Configuration
 
 The sandbox controls the Python environment used by the code submitted to `execute`. Calls to `call_tool()` dispatch registered tools through FastMCP in the current request context, with the same authorization checks as a normal tool call. Those tool functions run in the server environment and retain their configured access to files, networks, and other resources.

@@ -136,6 +136,24 @@ class FilteringSampler(Sampler):
         return "FilteringSampler"
 
 
+def _sdk_keeps_creation_attributes() -> bool:
+    """Whether the installed SDK keeps creation attributes a sampler omits.
+
+    opentelemetry-sdk 1.46.0 (open-telemetry/opentelemetry-python#5975)
+    started merging `SamplingResult.attributes` into the attributes passed
+    at span creation; older versions replaced them.
+    """
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider(sampler=FilteringSampler())
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    with provider.get_tracer("probe").start_as_current_span(
+        "probe", attributes={"probe": True}
+    ):
+        pass
+    (span,) = exporter.get_finished_spans()
+    return "probe" in (span.attributes or {})
+
+
 def test_known_span_attributes_are_available_on_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -401,9 +419,17 @@ def test_filtered_attributes_are_not_restored(
     assert len(spans) == 1
     attrs = dict(spans[0].attributes or {})
 
-    assert attrs == {"sampling.policy": "filtered"}
-    for key in expected_attrs:
-        assert key not in attrs
+    if _sdk_keeps_creation_attributes():
+        # opentelemetry-sdk 1.46+ merges a sampler's attributes into the
+        # creation attributes instead of replacing them, so no sampler can
+        # strip FastMCP's attributes. The span is whatever the SDK built.
+        assert attrs["sampling.policy"] == "filtered"
+        for key, value in expected_attrs.items():
+            assert attrs[key] == value
+    else:
+        assert attrs == {"sampling.policy": "filtered"}
+        for key in expected_attrs:
+            assert key not in attrs
 
 
 @pytest.mark.parametrize(

@@ -438,6 +438,8 @@ mcp = FastMCP.from_openapi(
 
 Tool arguments map to the parameters and request body that the operation declares. By default, FastMCP logs a warning and drops any other arguments. With [strict input validation](/servers/tools#validation-modes) enabled, the call fails instead, with an error naming the unknown arguments and the accepted ones, and no request is sent.
 
+The exception is a JSON request body whose schema allows `additionalProperties`, such as a Pydantic model with `extra="allow"`. Its tool schema allows additional properties too, and any argument that is not a declared parameter or body property is sent as an extra field of the body, in both modes.
+
 A header parameter that the operation declares takes the value the tool call supplies. Otherwise, headers you configure on the HTTP client are sent with each request, except `Host`, which FastMCP takes from the request URL. When the MCP server runs over HTTP, FastMCP also forwards headers from the incoming MCP request. Only `Authorization`, `Cookie`, connection headers such as `Host`, and MCP transport headers (`Mcp-Session-Id`, `Mcp-Protocol-Version`, ...) are left out, so any other header the client sends, including a custom credential like `X-Api-Key`, reaches the API. Forwarded headers only fill in headers that the outgoing request does not already set.
 
 Set `forward_client_headers` on `FastMCP.from_openapi`, `FastMCP.from_fastapi` or `OpenAPIProvider` to narrow this: `False` forwards no client headers, and a list of names forwards only those.
@@ -470,6 +472,13 @@ await client.call_tool("search_products", {
 # The HTTP request will be: GET /products?category=electronics&min_price=100&brand=
 ```
 
+A query parameter declared as an object sends each of its keys as a separate parameter by default, and so does an object cookie parameter. FastMCP rejects a call when a key that the object's schema doesn't list:
+
+- is forbidden by the schema, with `additionalProperties: false`
+- would replace or repeat another parameter of the operation, or a query parameter or cookie you set on the HTTP client
+
+To keep a value such as a tenant ID out of callers' hands, set it with `params`, `cookies` or `headers` on the HTTP client, and leave it out of the spec you pass to FastMCP. A parameter or object property that the spec declares is the caller's to set, and it replaces the client's value.
+
 ### Path Parameters
 
 Path parameters are typically required by REST APIs. FastMCP:
@@ -478,6 +487,8 @@ Path parameters are typically required by REST APIs. FastMCP:
 - Raises clear errors for missing required parameters
 
 Path values must not contain `.` or `..` segments, including percent-encoded forms. Ordinary dotted names such as `report.json` are accepted.
+
+They must not contain slashes either, encoded or not. Many servers decode `%2F` before routing, so a `user_id` of `1/admin` could reach `/users/1/admin`, an endpoint your spec doesn't declare. If your API needs slashes in path values, such as GitLab project paths, pass `allow_path_slashes=True` to `FastMCP.from_openapi`, `FastMCP.from_fastapi` or `OpenAPIProvider`.
 
 ```python
 # ✅ This works
@@ -505,6 +516,14 @@ FastMCP handles array parameters according to OpenAPI specifications:
 # /items/red,blue,green
 ```
 
+OpenAPI's query styles define encodings for one level of values only. When a query array item or a query object property is itself an object or array, FastMCP sends that nested value as JSON, the same way it encodes nested values in form-urlencoded bodies. Scalar items and properties keep their usual encoding.
+
+```python
+# Object query parameter with style=deepObject, explode=true
+# {"filter": {"status": "open", "tags": ["a", "b"]}}
+# ?filter[status]=open&filter[tags]=["a", "b"]  (before URL encoding)
+```
+
 ### Headers
 
 Header parameters are automatically converted to strings and included in the HTTP request.
@@ -530,13 +549,17 @@ For `multipart/form-data`, non-empty string arrays use one form field per elemen
 
 This applies when the property's `encoding` is omitted or explicitly uses the defaults: `style: form`, `explode: true`, `contentType: text/plain`, `allowReserved: false`, and no custom headers. Existing scalar fields and binary file parts keep their serialization.
 
-Other arrays are sent as a single field holding the list's Python string representation. That covers empty arrays (sent as `[]`), non-string arrays, and string arrays whose property declares a custom encoding such as `explode: false`, a JSON part, or a charset override.
+Object properties are sent as a JSON part with `Content-Type: application/json`, or the JSON `contentType` the property's `encoding` declares. Non-empty arrays of objects use one same-named JSON part per object. The property's schema decides this, so an empty array for an array-of-objects property is sent as the single JSON part `[]`. An `encoding` with a non-JSON `contentType` keeps the field as a Python string.
+
+Other arrays are sent as a single field holding the list's Python string representation. That covers other empty arrays (sent as `[]`), non-string arrays, and string arrays whose property declares a custom encoding such as `explode: false`, a JSON part, or a charset override.
 
 If a backend depended on Python list strings for non-empty string arrays, adapt it to read repeated fields.
 
 ### JSON Request Bodies
 
 Dictionary bodies without named properties use one tool argument containing the entire dictionary. For a dictionary schema titled `Labels`, calling the tool with `{"labels": {"team": "infra"}}` sends `{"team": "infra"}` to the API. Schemas without a title use the argument name `body`.
+
+When a whole-body JSON schema accepts `null`, passing `{"body": null}` sends the JSON document `null` with the declared JSON Content-Type. Omitting an optional whole-body argument sends no request body.
 
 If a whole-body argument shares a name with a path, query, header, or cookie parameter, the HTTP parameter receives a location suffix. For example, an array body titled `Values` and a query parameter named `values` become `values` and `values__query`; calling with `{"values": [1, 2], "values__query": "active"}` sends `[1, 2]` as the body and `?values=active` in the URL.
 

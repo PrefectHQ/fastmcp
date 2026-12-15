@@ -104,11 +104,18 @@ def _audio_content_to_openai_part(
 
 
 def _tool_result_content_to_openai_text(content: Sequence[Any]) -> str:
-    """Convert text-only OpenAI tool output and reject images explicitly."""
+    """Convert text-only OpenAI tool output and reject unsupported media.
+
+    OpenAI tool messages carry text only, so images and audio nested in a tool
+    result are rejected instead of being silently dropped.
+    """
     result_texts: list[str] = []
     for item in content:
         if isinstance(item, ImageContent):
             msg = "ImageContent in tool results is not supported by OpenAI"
+            raise ValueError(msg)
+        if isinstance(item, AudioContent):
+            msg = "AudioContent in tool results is not supported by OpenAI"
             raise ValueError(msg)
         if isinstance(item, TextContent):
             result_texts.append(item.text)
@@ -287,6 +294,11 @@ class OpenAISamplingHandler:
                         openai_messages.extend(tool_messages)
                     elif content_parts:
                         if message.role == "user":
+                            # Tool results mixed with follow-up content must be
+                            # emitted before the user message so they directly
+                            # follow the assistant tool_calls message, as the
+                            # OpenAI API requires.
+                            openai_messages.extend(tool_messages)
                             openai_messages.append(
                                 ChatCompletionUserMessageParam(
                                     role="user",
@@ -449,7 +461,8 @@ class OpenAISamplingHandler:
         tool_choice: ToolChoice,
     ) -> ChatCompletionToolChoiceOptionParam:
         """Convert MCP tool_choice to OpenAI format."""
-        if tool_choice.mode == "auto":
+        # `mode` is optional in the MCP schema; an omitted mode means "auto".
+        if tool_choice.mode in ("auto", None):
             return "auto"
         elif tool_choice.mode == "required":
             return "required"

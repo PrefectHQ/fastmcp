@@ -6,7 +6,7 @@ authors = [{ name = "Jeremiah Lowin" }, { name = "Nate Nowack" }]
 dependencies = [
     "mcp-types>=2.0.0,<3.0.0",
     "platformdirs>=4.0.0",
-    "pydantic[email]>=2.12.0",
+    "pydantic>=2.12.0",
     "pydantic-settings>=2.0.0",
     "python-dotenv>=1.1.0",
     "rich>=13.9.4",
@@ -73,6 +73,8 @@ azure = ["certifi>=2026.10.19", "azure-identity>=1.16.0", "PyJWT>=2.12.0"]
 client = [
     "fastmcp-slim[mcp]=={{ version }}",
     "beartype>=0.23.0rc2; python_version >= '3.15'",
+    # Validates `"format": "email"` in tool output and elicitation schemas.
+    "email-validator>=2.0.0",
     "py-key-value-aio[filetree,memory]>=0.4.6,<0.6.0",
 ]
 code-mode = ["pydantic-monty>=1.1,<2"]
@@ -89,6 +91,9 @@ mcp = [
     # _meta.traceparent to the W3C propagator. Pin past CVE-2026-126360
     # (ReDoS on crafted traceparent), which was patched in 1.45.2.
     "opentelemetry-api>=1.45.2",
+    # Skill.from_files() parses SKILL.md frontmatter, which client.read_skill()
+    # needs as much as a server publishing skills does.
+    "pyyaml>=6.0,<7.0",
     # starlette floor: transitive via mcp (which only requires >=0.27).
     # Pin past CVE-2026-48710, which was patched in 1.0.1.
     "starlette>=1.0.1",
@@ -109,7 +114,6 @@ server = [
     "py-key-value-aio[filetree,memory]>=0.4.6,<0.6.0",
     "pyperclip>=1.9.0",
     "python-multipart>=0.0.26",
-    "pyyaml>=6.0,<7.0",
     "uncalled-for>=0.6.1",
     "uvicorn>=0.35",
     "watchfiles>=1.0.0",

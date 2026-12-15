@@ -214,7 +214,7 @@ async def forward(**kwargs: Any) -> ToolResult:
 
     Raises:
         RuntimeError: If called outside a transformed tool context.
-        TypeError: If provided arguments don't match the transformed schema.
+        ValidationError: If provided arguments don't match the transformed schema.
     """
     tool = _current_tool.get()
     if tool is None:
@@ -1188,15 +1188,17 @@ class TransformedTool(Tool):
             unknown_args = provided_args - valid_args
 
             if unknown_args:
-                raise TypeError(
-                    f"Got unexpected keyword argument(s): {', '.join(sorted(unknown_args))}"
+                raise ValidationError(
+                    f"Got unexpected keyword argument(s): {', '.join(sorted(unknown_args))}",
+                    log_level=logging.WARNING,
                 )
 
             # Check required arguments
             missing_args = new_required - provided_args
             if missing_args:
-                raise TypeError(
-                    f"Missing required argument(s): {', '.join(sorted(missing_args))}"
+                raise ValidationError(
+                    f"Missing required argument(s): {', '.join(sorted(missing_args))}",
+                    log_level=logging.WARNING,
                 )
 
             # Map arguments to parent names

@@ -39,6 +39,33 @@ For a local preview, copy the public `backlog.json` into this folder and run
 Do not commit the copied data. Charts support touch, pointer inspection, and
 arrow keys; Enter opens the selected activity day's linked items.
 
+## PyPI downloads
+
+The downloads chart reads `downloads.json` (`fastmcp-downloads/1`): daily
+downloads of the `fastmcp` package split into 4.x, 3.x, and 2.x and older,
+plus every published GitHub release so each one can be marked on the
+timeline. `pypi-downloads.yml` rebuilds it once a day from ClickHouse's public
+copy of the PyPI download logs, which keeps every day since late 2024 along
+with the version installed (pypistats.org keeps 180 days without versions).
+
+```sh
+python scripts/pypi_downloads.py --output status-site/downloads.json
+```
+
+## Lifetime downloads
+
+The lifetime chart reads `stats.json` (`fastmcp-stats/1`): daily downloads of
+`fastmcp` from PyPI and `@prefecthq/fastmcp-ts` from npm, plus the repository's
+GitHub counts. The daily `fastmcp-stats` flow in the fastmcp-oss Prefect Cloud
+workspace (`.github/agentic/flows/fastmcp_stats.py`) collects them and keeps
+them as artifacts; `pypi-downloads.yml` copies the latest into `stats.json`.
+`fastmcp-slim` and the other fastmcp packages are not added in, because
+installing `fastmcp` downloads them too.
+
+```sh
+PREFECT_API_KEY=... python scripts/fastmcp_stats_export.py --output status-site/stats.json
+```
+
 ## Property-based test coverage
 
 The landing page's last chart is a treemap of `fastmcp_slim/fastmcp`, one box
