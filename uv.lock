@@ -14,19 +14,19 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P1W"
 
 [options.exclude-newer-package]
-mcp-types = false
-prefab-ui = false
-pydocket = false
-pydantic-monty-runtime = false
-pydantic-monty-client = false
-uncalled-for = false
 authlib = false
 certifi = false
 fastmcp = false
-mcp = false
 fastmcp-remote = false
-pydantic-monty = false
 fastmcp-slim = false
+mcp = false
+mcp-types = false
+prefab-ui = false
+pydantic-monty = false
+pydantic-monty-client = false
+pydantic-monty-runtime = false
+pydocket = false
+uncalled-for = false
 
 [manifest]
 members = [
