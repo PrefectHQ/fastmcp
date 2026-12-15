@@ -153,7 +153,7 @@ async def test_proxy_preserves_non_object_tool_outputs_across_protocol_versions(
     assert record.structured_content == {"value": 1}
     assert matrix.data == [[1, 2]]
     assert old_matrix.data == [[3, 4]]
-    assert choice.data == {"value": 2}
+    assert choice.data.value == 2
     assert unconstrained.data == {"value": 3}
     assert missing.structured_content is None
     assert plain.structured_content == {"value": 7}
