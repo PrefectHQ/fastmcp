@@ -67,7 +67,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import MISSING, dataclass, field, fields, is_dataclass, make_dataclass
 from datetime import date, datetime, time, timedelta
-from functools import lru_cache
+from functools import lru_cache, partial
 from types import MappingProxyType, UnionType
 from typing import (
     Annotated,
@@ -1101,7 +1101,9 @@ def _is_scalar_type(tp: Any) -> bool:
     )
 
 
-def _validate_any_of(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+def _validate_any_of(
+    value: Any, handler: ValidatorFunctionWrapHandler, declared: Any
+) -> Any:
     """Validate an anyOf position without changing the value that was sent.
 
     Pydantic's smart union may pick a branch that accepts the value only after
@@ -1111,7 +1113,7 @@ def _validate_any_of(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
     """
     result = handler(value)
     try:
-        preserved = _preserves_json_value(value, result)
+        preserved = _preserves_json_value(value, result, declared)
     except RecursionError:
         return result
     return result if preserved else value
@@ -1356,7 +1358,8 @@ def _convert_schema(
             if all(_is_scalar_type(t) for t in types):
                 # Smart mode already prefers the exact scalar match.
                 return union
-            return cast(Any, Annotated[union, WrapValidator(_validate_any_of)])
+            validator = partial(_validate_any_of, declared=union)
+            return cast(Any, Annotated[union, WrapValidator(validator)])
 
     schema_type = schema.get("type")
     if not schema_type:

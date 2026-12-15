@@ -541,3 +541,69 @@ async def test_any_of_branch_keeps_nested_format_conversion(
     f = result.data.value.f
     assert (f.model_dump() if isinstance(f, BaseModel) else f) == hydrated
     assert result.data.value.day == date(2024, 1, 2)
+
+
+_N_BRANCH = {
+    "type": "object",
+    "properties": {"n": {"type": "integer"}},
+    "required": ["n"],
+}
+
+
+@pytest.mark.parametrize(
+    ("arm", "sent", "hydrated"),
+    [
+        (
+            {"type": "array", "items": {"type": "string", "format": "json"}},
+            ['{"a": 1}'],
+            [{"a": 1}],
+        ),
+        (
+            {
+                "type": "object",
+                "additionalProperties": {"type": "string", "format": "json"},
+            },
+            {"k": "[1, 2]"},
+            {"k": [1, 2]},
+        ),
+        (
+            {
+                "type": "array",
+                "prefixItems": [
+                    {"type": "string"},
+                    {"type": "string", "format": "json"},
+                ],
+                "items": {"type": "string"},
+            },
+            ["x", '{"a": 1}'],
+            ["x", {"a": 1}],
+        ),
+    ],
+    ids=["array-json", "mapping-json", "prefix-json"],
+)
+async def test_any_of_arm_keeps_format_conversion_in_container(
+    arm: dict[str, Any], sent: Any, hydrated: Any
+) -> None:
+    # The container is the union arm itself, so the walk starts from its type.
+    is_array = arm["type"] == "array"
+    open_branch = [{"type": "object", "properties": {"x": {}}}] if is_array else []
+    schema = {
+        "type": "object",
+        "properties": {"value": {"anyOf": [arm, *open_branch, _N_BRANCH]}},
+    }
+
+    def get_value(value: Any) -> dict:
+        return {"value": value}
+
+    mcp = FastMCP()
+    mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_value", {"value": sent})
+        control = await client.call_tool("get_value", {"value": {"n": "5"}})
+
+    value = result.data.value
+    assert (list(value) if isinstance(value, tuple) else value) == hydrated
+    if is_array:
+        # The integer branch would coerce "5"; no branch keeps it as sent.
+        assert control.data.value == {"n": "5"}
