@@ -263,6 +263,16 @@ class TestParseToolArguments:
         by_any_of = parse({"anyOf": [{"type": t} for t in types]})
         assert by_type == by_any_of == expected
 
+    @pytest.mark.parametrize(
+        "branches",
+        [[False, {"type": "string"}], [{"type": "string"}, False]],
+    )
+    def test_type_list_beside_union_keeps_string(self, branches):
+        """A ``type`` list next to ``oneOf`` still passes a plain string through."""
+        prop = {"type": ["string", "array"], "oneOf": branches}
+        schema = {"type": "object", "properties": {"v": prop}, "required": ["v"]}
+        assert parse_tool_arguments(("v=hello",), None, schema) == {"v": "hello"}
+
     def test_input_json_only(self):
         result = parse_tool_arguments((), '{"query": "hello", "limit": 5}', self.SCHEMA)
         assert result == {"query": "hello", "limit": 5}
