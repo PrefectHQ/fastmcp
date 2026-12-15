@@ -4,6 +4,7 @@ The client rebuilds Python types from the output schema, so every ``format``
 and positional item schema the server emits has to survive that round trip.
 """
 
+import importlib.util
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
@@ -380,3 +381,58 @@ async def test_any_of_branch_does_not_coerce_tool_result(
     assert result.structured_content == {"value": {"a": value}}
     assert result.data.value == {"a": value}
     assert type(result.data.value["a"]) is type(value)
+
+
+@pytest.mark.parametrize(
+    ("field_schema", "sent", "hydrated"),
+    [
+        ({"type": "string", "format": "json"}, '{"k": 1}', {"k": 1}),
+        pytest.param(
+            {"type": "string", "format": "email"},
+            "Ada@EXAMPLE.COM",
+            "Ada@example.com",
+            marks=pytest.mark.skipif(
+                importlib.util.find_spec("email_validator") is None,
+                reason="email-validator not installed",
+            ),
+        ),
+    ],
+)
+async def test_any_of_branch_keeps_format_conversion(
+    field_schema: dict[str, Any], sent: str, hydrated: Any
+) -> None:
+    # The selected branch converts the string on purpose; that is not coercion.
+    schema = {
+        "type": "object",
+        "properties": {
+            "value": {
+                "anyOf": [
+                    {
+                        "type": "object",
+                        "properties": {
+                            "f": field_schema,
+                            "day": {"type": "string", "format": "date"},
+                        },
+                        "required": ["f"],
+                    },
+                    {
+                        "type": "object",
+                        "properties": {"n": {"type": "integer"}},
+                        "required": ["n"],
+                    },
+                ]
+            }
+        },
+    }
+
+    def get_value() -> dict:
+        return {"value": {"f": sent, "day": "2024-01-02"}}
+
+    mcp = FastMCP()
+    mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_value", {})
+
+    assert result.data.value.f == hydrated
+    assert result.data.value.day == date(2024, 1, 2)
