@@ -265,7 +265,12 @@ class TestParseToolArguments:
 
     @pytest.mark.parametrize(
         "branches",
-        [[False, {"type": "string"}], [{"type": "string"}, False]],
+        [
+            [False, {"type": "string"}],
+            [{"type": "string"}, False],
+            [True, {"type": "string"}],
+            [{"type": "string"}, True],
+        ],
     )
     def test_type_list_beside_union_keeps_string(self, branches):
         """A ``type`` list next to ``oneOf`` still passes a plain string through."""
