@@ -37,6 +37,7 @@ from .models import (
 from .schemas import (
     _combine_schemas_and_map_params,
     _discriminator_target_name,
+    _is_json_media_type,
     _ref_component_name,
     _replace_ref_with_defs,
     _with_implicit_discriminator_mappings,
@@ -472,15 +473,16 @@ class OpenAPIParser(
         # If no success codes found, return None (tool will have no output schema)
         return None
 
-    def _extract_bodiless_success_responses(
+    def _extract_unstructured_success_responses(
         self, operation_responses: dict[str, Any], primary_status_code: str
     ) -> dict[str, ResponseInfo]:
-        """Extract the success responses, besides the primary one, that declare no body.
+        """Extract the other success responses that cannot carry a JSON document.
 
-        Such a response (e.g. a 204 next to a 201) means the operation may answer
-        without a body, so the tool cannot promise structured output.
+        Such a response (a 204 next to a 201, or a file next to a JSON 200) means
+        the operation may answer without structured content, so the tool cannot
+        promise structured output. Only the media types are recorded.
         """
-        bodiless_responses: dict[str, ResponseInfo] = {}
+        responses: dict[str, ResponseInfo] = {}
         for status_code, resp_or_ref in operation_responses.items():
             if status_code == primary_status_code or not str(status_code).startswith(
                 "2"
@@ -491,11 +493,16 @@ class OpenAPIParser(
             except ValueError as e:
                 logger.debug(f"Skipping unresolved response {status_code}: {e}")
                 continue
-            if isinstance(response, self.response_cls) and not response.content:
-                bodiless_responses[str(status_code)] = ResponseInfo(
-                    description=response.description
-                )
-        return bodiless_responses
+            if not isinstance(response, self.response_cls):
+                continue
+            media_types = list(response.content or {})
+            if media_types and all(_is_json_media_type(m) for m in media_types):
+                continue
+            responses[str(status_code)] = ResponseInfo(
+                description=response.description,
+                content_schema={media_type: {} for media_type in media_types},
+            )
+        return responses
 
     def _extract_responses(
         self, operation_responses: dict[str, Any] | None
@@ -503,7 +510,7 @@ class OpenAPIParser(
         """Extract and resolve response information.
 
         Only includes the primary success response for MCP tools, plus any other
-        success response that has no body.
+        success response that has no body or a non-JSON body.
         """
         extracted_responses: dict[str, ResponseInfo] = {}
 
@@ -604,7 +611,9 @@ class OpenAPIParser(
             )
 
         extracted_responses.update(
-            self._extract_bodiless_success_responses(operation_responses, status_code)
+            self._extract_unstructured_success_responses(
+                operation_responses, status_code
+            )
         )
         return extracted_responses
 

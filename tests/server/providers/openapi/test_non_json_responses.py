@@ -173,3 +173,103 @@ async def test_json_body_keeps_structured_content(openapi_version: str):
 async def test_http_errors_still_raise(openapi_version: str):
     with pytest.raises(ToolError, match="404"):
         await _call(openapi_version, "get_missing")
+
+
+ITEM_SCHEMA = {"type": "object", "properties": {"name": {"type": "string"}}}
+
+
+def _alternatives_spec(responses: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "openapi": "3.1.0",
+        "info": {"title": "Exports", "version": "1"},
+        "paths": {
+            "/export": {
+                "get": {
+                    "operationId": "export",
+                    "parameters": [
+                        {
+                            "name": "format",
+                            "in": "query",
+                            "required": True,
+                            "schema": {"type": "string"},
+                        }
+                    ],
+                    "responses": responses,
+                }
+            }
+        },
+    }
+
+
+def _alternatives_app(file_status: int) -> FastAPI:
+    app = FastAPI()
+
+    @app.get("/export")
+    async def export(format: str):
+        if format == "zip":
+            return Response(
+                ZIP_BYTES, status_code=file_status, media_type="application/zip"
+            )
+        return {"name": "a"}
+
+    return app
+
+
+@pytest.mark.parametrize(
+    "responses, file_status",
+    [
+        pytest.param(
+            {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        "application/json": {"schema": ITEM_SCHEMA},
+                        **_binary("application/zip"),
+                    },
+                }
+            },
+            200,
+            id="same-status",
+        ),
+        pytest.param(
+            {
+                "200": {
+                    "description": "OK",
+                    "content": {"application/json": {"schema": ITEM_SCHEMA}},
+                },
+                "201": {"description": "File", "content": _binary("application/zip")},
+            },
+            201,
+            id="201-file",
+        ),
+        pytest.param(
+            {
+                "200": {
+                    "description": "OK",
+                    "content": {"application/json": {"schema": ITEM_SCHEMA}},
+                },
+                "206": {"description": "Part", "content": _binary("application/zip")},
+            },
+            206,
+            id="206-file",
+        ),
+    ],
+)
+async def test_json_or_file_alternatives_both_return(
+    responses: dict[str, Any], file_status: int
+):
+    async with httpx2.AsyncClient(
+        base_url="http://test",
+        transport=httpx2.ASGITransport(app=_alternatives_app(file_status)),
+    ) as http:
+        server = FastMCP.from_openapi(
+            openapi_spec=_alternatives_spec(responses), client=http
+        )
+        async with Client(server) as client:
+            json_result = await client.call_tool("export", {"format": "json"})
+            file_result = await client.call_tool("export", {"format": "zip"})
+
+    assert json_result.structured_content == {"name": "a"}
+    (resource,) = [c for c in file_result.content if isinstance(c, EmbeddedResource)]
+    assert resource.resource.mime_type == "application/zip"
+    assert base64.b64decode(resource.resource.blob) == ZIP_BYTES

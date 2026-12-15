@@ -1051,6 +1051,28 @@ def _is_binary_string_schema(schema: dict[str, Any]) -> bool:
     return schema.get("type") == "string" and schema.get("format") == "binary"
 
 
+# JSON-compatible media types, in order of preference for the output schema
+_JSON_COMPATIBLE_TYPES = (
+    "application/json",
+    "application/vnd.api+json",
+    "application/hal+json",
+    "application/ld+json",
+    "text/json",
+)
+
+
+def _is_json_media_type(content_type: str) -> bool:
+    bare = content_type.split(";")[0].strip().lower()
+    return bare in _JSON_COMPATIBLE_TYPES or bare.endswith("+json")
+
+
+def _declares_json_document(content_type: str, schema: Any) -> bool:
+    """Whether a response media type carries a JSON document rather than a file."""
+    if not _is_json_media_type(content_type):
+        return False
+    return not (isinstance(schema, dict) and _is_binary_string_schema(schema))
+
+
 def extract_output_schema_from_responses(
     responses: dict[str, ResponseInfo],
     schema_definitions: dict[str, Any] | None = None,
@@ -1061,10 +1083,10 @@ def extract_output_schema_from_responses(
 
     This function finds the first successful response (200, 201, 202, 204) with a
     JSON-compatible content type and extracts its schema. If the schema is not an
-    object type, it wraps it to comply with MCP requirements. Responses without a
-    JSON body (files, text) get no output schema. When any successful response has
-    no content, there is no output schema, since the operation may answer without
-    a body.
+    object type, it wraps it to comply with MCP requirements. When any successful
+    response has no content, or can return a non-JSON body (files, text) through
+    any of its media types, there is no output schema, since the operation may
+    answer without structured content.
 
     Args:
         responses: Dictionary of ResponseInfo objects keyed by status code
@@ -1078,9 +1100,17 @@ def extract_output_schema_from_responses(
         return None
 
     # MCP requires structured content from a tool that advertises an output
-    # schema, which a bodiless success response (e.g. 204) cannot provide.
+    # schema, which a bodiless success response (e.g. 204) or a non-JSON body
+    # (a file or text, returned as content blocks) cannot provide.
     if any(
-        status_code.startswith("2") and not resp_info.content_schema
+        status_code.startswith("2")
+        and (
+            not resp_info.content_schema
+            or not all(
+                _declares_json_document(content_type, content_schema)
+                for content_type, content_schema in resp_info.content_schema.items()
+            )
+        )
         for status_code, resp_info in responses.items()
     ):
         return None
@@ -1105,15 +1135,6 @@ def extract_output_schema_from_responses(
     if response_info is None or not response_info.content_schema:
         return None
 
-    # Prefer application/json, then fall back to other JSON-compatible types
-    json_compatible_types = [
-        "application/json",
-        "application/vnd.api+json",
-        "application/hal+json",
-        "application/ld+json",
-        "text/json",
-    ]
-
     # Declared types may carry parameters or odd casing (`Application/JSON;
     # charset=utf-8`), so compare on the bare lowercase media type.
     bare_types = {
@@ -1124,7 +1145,8 @@ def extract_output_schema_from_responses(
     }
 
     schema = None
-    for content_type in json_compatible_types:
+    # Prefer application/json, then fall back to other JSON-compatible types
+    for content_type in _JSON_COMPATIBLE_TYPES:
         if content_type in bare_types:
             schema = bare_types[content_type]
             break
@@ -1136,10 +1158,7 @@ def extract_output_schema_from_responses(
                 schema = content_schema
                 break
 
-    # Non-JSON bodies (files, text) are returned as content blocks rather than
-    # structured output, so they get no output schema. A JSON media type whose
-    # schema is a binary string describes file content, not a JSON document.
-    if not schema or not isinstance(schema, dict) or _is_binary_string_schema(schema):
+    if not schema or not isinstance(schema, dict):
         return None
 
     # Convert refs if needed

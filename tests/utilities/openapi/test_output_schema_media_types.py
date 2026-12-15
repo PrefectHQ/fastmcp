@@ -26,6 +26,7 @@ def _output_schema(content: dict[str, Any]) -> dict[str, Any] | None:
         pytest.param({"text/markdown": {"type": "string"}}, id="text"),
         pytest.param({"application/octet-stream": BINARY}, id="octet-stream"),
         pytest.param({"application/json": BINARY}, id="json-declared-binary"),
+        pytest.param({"application/zip": BINARY, "application/json": ITEM}, id="mixed"),
     ],
 )
 def test_non_json_success_response_has_no_output_schema(content: dict[str, Any]):
@@ -41,7 +42,6 @@ def test_non_json_success_response_has_no_output_schema(content: dict[str, Any])
         pytest.param({"application/json; charset=utf-8": ITEM}, id="json-parameter"),
         pytest.param({"Application/JSON": ITEM}, id="json-mixed-case"),
         pytest.param({"Application/Vnd.Acme+JSON": ITEM}, id="vendor-json-mixed-case"),
-        pytest.param({"application/zip": BINARY, "application/json": ITEM}, id="mixed"),
     ],
 )
 def test_json_success_response_keeps_output_schema(content: dict[str, Any]):
