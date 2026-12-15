@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack, aclosing, suppress
 from typing import Any
 
 import anyio
+import httpx2
 import pytest
 from fastmcp_events._constants import NOT_FOUND
 from fastmcp_events.client import Frame
@@ -16,7 +19,10 @@ from mcp.shared.subscriptions import SUBSCRIPTION_ID_META_KEY
 from mcp_types import CONNECTION_CLOSED, JSONRPCNotification
 from pydantic import BaseModel
 
-from fastmcp import Client, FastMCP
+from fastmcp import Client, FastMCP, settings
+from fastmcp.client.transports import PythonStdioTransport
+from fastmcp.utilities.asgi_transport import StreamingASGITransport
+from fastmcp.utilities.tests import asgi_server
 from fastmcp_events import (
     Event,
     EventBacklogFullError,
@@ -28,6 +34,10 @@ from fastmcp_events import (
 )
 from fastmcp_events import client as events_client_module
 from fastmcp_events import subscription as subscription_module
+
+# The stdio subprocess runs this file without the test package on its import path.
+if __name__ != "__main__":
+    from tests.client.client.test_client import _DelayedDisconnectTransport
 
 SendRaw = Callable[[str, Any, Any], Awaitable[Any]]
 
@@ -376,6 +386,37 @@ async def test_cancelling_a_subscription_while_it_waits_to_reconnect(
     assert extension._stoppers == {}
 
 
+async def test_closing_the_client_interrupts_push_reconnect_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reconnecting = anyio.Event()
+    finished = anyio.Event()
+
+    def long_delay(attempt: int) -> float:
+        reconnecting.set()
+        return 30
+
+    async def drop_stream(real: SendRaw, method: str, params: Any, options: Any):
+        raise MCPError(code=CONNECTION_CLOSED, message="SSE stream ended")
+
+    monkeypatch.setattr(subscription_module, "_reconnect_delay", long_delay)
+    async with events_client(replaying_server([])) as client:
+        intercept_streams(client, monkeypatch, drop_stream)
+
+        async def consume() -> None:
+            async for _ in subscribe_events(client, "tick", delivery="push"):
+                pytest.fail("Unexpected event from a dropped stream")
+            finished.set()
+
+        with anyio.fail_after(2):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(consume)
+                await reconnecting.wait()
+                await client.close()
+
+    assert finished.is_set()
+
+
 async def test_a_closed_session_is_not_reconnected(
     monkeypatch: pytest.MonkeyPatch, delays: list[int]
 ) -> None:
@@ -399,6 +440,92 @@ async def test_a_closed_session_is_not_reconnected(
     assert exc_info.value.error.code == CONNECTION_CLOSED
     assert opens == 1
     assert delays == []
+
+
+@pytest.mark.parametrize(
+    "transport",
+    [
+        "memory",
+        pytest.param(
+            "stdio", marks=[pytest.mark.client_process, pytest.mark.subprocess_heavy]
+        ),
+    ],
+)
+async def test_closing_the_client_ends_an_active_push_subscription(
+    transport: str,
+) -> None:
+    server = (
+        PythonStdioTransport(__file__)
+        if transport == "stdio"
+        else replaying_server(["a"])
+    )
+    async with Client(server, extensions=[EventsClientExtension()]) as client:
+        subscription = subscribe_events(client, "tick", cursor="0", delivery="push")
+        async with aclosing(aiter(subscription)) as events:
+            assert (await anext(events)).event_id == "a"
+            await client.close()
+            with pytest.raises(StopAsyncIteration):
+                await anext(events)
+
+
+@pytest.mark.client_process
+@pytest.mark.subprocess_heavy
+async def test_a_close_timeout_ends_an_active_stdio_push_subscription(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "client_disconnect_timeout", 0.2)
+    disconnect_started = anyio.Event()
+    transport = _DelayedDisconnectTransport(
+        PythonStdioTransport(__file__),
+        disconnect_started=disconnect_started,
+        allow_disconnect=anyio.Event(),
+    )
+    async with Client(transport, extensions=[EventsClientExtension()]) as client:
+        subscription = subscribe_events(client, "tick", cursor="0", delivery="push")
+        async with aclosing(aiter(subscription)) as events:
+            assert (await anext(events)).event_id == "a"
+            session_task = client._session_state.session_task
+            assert session_task is not None
+            await client.close()
+            assert disconnect_started.is_set()
+            assert session_task.cancelled()
+            with pytest.raises(StopAsyncIteration):
+                await anext(events)
+
+
+async def test_http_disconnect_raises_inside_the_push_subscription() -> None:
+    class DisconnectingTransport(StreamingASGITransport):
+        async def handle_async_request(
+            self, request: httpx2.Request
+        ) -> httpx2.Response:
+            if (
+                request.method == "POST"
+                and json.loads(await request.aread())["method"] == "events/stream"
+            ):
+                raise httpx2.ConnectError("Server disconnected", request=request)
+            return await super().handle_async_request(request)
+
+    async with asgi_server(replaying_server([])) as running:
+
+        def client_factory(**kwargs: Any) -> httpx2.AsyncClient:
+            return httpx2.AsyncClient(
+                transport=DisconnectingTransport(running.app), **kwargs
+            )
+
+        transport = running.transport(httpx_client_factory=client_factory)
+        stack = AsyncExitStack()
+        try:
+            client = await stack.enter_async_context(
+                Client(transport, extensions=[EventsClientExtension()])
+            )
+            subscription = subscribe_events(client, "tick", delivery="push")
+            with pytest.raises(MCPError) as exc_info:
+                await anext(aiter(subscription))
+            assert exc_info.value.error.code == CONNECTION_CLOSED
+        finally:
+            # The client context can also report the transport error on exit.
+            with suppress(httpx2.ConnectError):
+                await stack.aclose()
 
 
 async def test_frames_reach_the_stream_in_the_order_they_were_received(
@@ -476,3 +603,7 @@ async def test_frames_reach_the_stream_in_the_order_they_were_received(
     assert arrived[0] == ["active", "event", "event", "event", "heartbeat"]
     assert received == ["a", "b", "c", "d"]
     assert opened_from == ["0", "3"]
+
+
+if __name__ == "__main__":
+    replaying_server(["a"]).run(show_banner=False)

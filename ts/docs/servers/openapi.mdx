@@ -62,6 +62,10 @@ const server = createOpenAPIServer({
 
 The client sends with the global `fetch`. Pass `client.fetch` to substitute your own, for proxying, recording, or tests.
 
+## Path parameters
+
+A path value can't contain slashes or `.` and `..` segments, encoded or not. Many servers decode `%2F` before they route a request, so a `petId` of `1/admin` could reach `/pets/1/admin`, an endpoint your spec doesn't declare. If your API needs slashes in path values, such as GitLab project paths, pass `allowPathSlashes: true`.
+
 ## Route maps
 
 By default every operation becomes a tool, which is the right call for LLM clients: tools are the component type models can invoke. Route maps let you carve out exceptions. Each map matches on HTTP methods, a path pattern (searched unanchored, so `pets` matches `/api/pets/{id}`), and required tags; the first matching map decides whether the route becomes a `tool`, `resource`, `resourceTemplate`, or is excluded entirely. Your maps are checked in order before the default catch-all.
@@ -83,7 +87,7 @@ For decisions a declarative map cannot express, `routeMapFn` runs on every route
 
 ## Customizing components
 
-`componentFn` is the last word before registration. It receives the parsed route and the component about to be registered, and mutates it in place: rename a tool, rewrite a description for the model's benefit, adjust tags, set tool annotations, or tighten a schema.
+`componentFn` is the last word before registration. It receives the parsed route and the component about to be registered, and mutates it in place: rename a tool, give it a display title, rewrite a description for the model's benefit, adjust tags, set tool annotations, or tighten a schema.
 
 Generated tools have no [annotations](/servers/tools#configuration) by default. Set them here, for example from the HTTP method:
 

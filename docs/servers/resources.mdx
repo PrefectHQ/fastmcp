@@ -785,6 +785,8 @@ Optional function parameters (those with default values) can be:
 - Omitted from URI template - always uses default value, not exposed to clients
 - Used in alternative path templates - enables multiple ways to access the same resource
 
+A path parameter may appear more than once, as RFC 6570 allows. A template like `data://{tenant}/reports/{tenant}` matches a URI only when every occurrence holds the same value, and the function receives that value once. Occurrences may mix modifiers, as in `data://{tenant*}/{tenant}`, where each one follows its own matching rule.
+
 **Multiple templates for one function:**
 
 Create multiple resource templates that expose the same function through different URI patterns by manually applying decorators:

@@ -20,9 +20,12 @@ review's event was dropped, its run failed, or a bot (the issue-link gate) reope
 a contributor PR, which the review automation doesn't hear. Two tries per head.
 
 An issue whose recorded next step says triage's reviewer found the record wrong
-also goes back through intake, once per issue revision and code revision: the
-reviewer's verdict is about triage's own work, so asking a person to repair it
-leaves the issue stuck (#6983).
+also goes back through intake, once per issue revision and per version of the
+prompts and models that produce the verdict (`verdict_code`): the reviewer's
+verdict is about triage's own work, so asking a person to repair it leaves the
+issue stuck (#6983). A deploy that changes only flow code doesn't buy another
+try; the same plans on the same issue give the same verdict, and in the week to
+12-14 that loop re-ran 7 issues 6 to 9 times each.
 
 Before that, it marks crashed any run that has sat in Pending for an hour or in
 Running for three: the managed pool sometimes never starts a run, and a stuck run
@@ -76,6 +79,7 @@ from flows.agentic_github import GitHub
 from flows.agentic_health import commit_time, reviewed_head, reviewer_login
 from flows.agentic_labels import TRIAGE_LABEL
 from flows.agentic_pr_review import skip_reason
+from flows.agentic_stack import digest
 from flows.agentic_stack_runtime import secret_sync
 from flows.agentic_triage_review import REPAIR_PREFIX
 
@@ -181,7 +185,7 @@ PRIORITY = {
     "never followed": 3,
 }
 # A repair re-run that comes back flagged again needs a person, not a loop: try
-# once per issue revision and code revision.
+# once per issue revision and verdict code.
 MAX_REPAIR_TRIES = 1
 
 # Follow-through runs for one revision of one issue. Intake retries a failed issue
@@ -190,13 +194,32 @@ MAX_REPAIR_TRIES = 1
 MAX_TRIES = 3
 
 
-def run_name(number: int, revision: str, source_sha: str, repair: bool = False) -> str:
-    """One name per issue revision and code revision, so a deploy resets the tries.
+def verdict_code(runtime: dict) -> str:
+    """The code that produces triage's verdicts: plan versions, not flow code."""
+    plans = {
+        role: (plan or {}).get("version_id")
+        for role, plan in (runtime.get("plans") or {}).items()
+    }
+    plans["triage_plan"] = (runtime.get("triage_plan") or {}).get("version_id")
+    return digest(plans)
+
+
+def attempt_code(runtime: dict, repair: bool) -> str:
+    """What resets the tries: any deploy for failures, a new plan for repairs.
+
+    A failed run can be fixed by any flow change. A repair verdict comes from the
+    plans, so only a new plan version is worth another repair attempt.
+    """
+    return verdict_code(runtime) if repair else runtime["source_sha"]
+
+
+def run_name(number: int, revision: str, code: str, repair: bool = False) -> str:
+    """One name per issue revision and code (`attempt_code`), so the tries reset.
 
     Repair re-runs get their own name, so the run that first produced the repair
     verdict (a backfill, say) doesn't count as the repair attempt.
     """
-    name = f"follow-through-{number}-{revision[:12]}-{source_sha[:8]}"
+    name = f"follow-through-{number}-{revision[:12]}-{code[:8]}"
     return f"{name}-repair" if repair else name
 
 
@@ -443,15 +466,16 @@ def unfinished(deployment_id: UUID) -> list[dict]:
     return [run.parameters or {} for run in runs]
 
 
-def attempts(deployment_id: UUID, source_sha: str) -> Callable[[int, str, bool], int]:
+def attempts(deployment_id: UUID, runtime: dict) -> Callable[[int, str, bool], int]:
     def count(number: int, revision: str, repair: bool = False) -> int:
+        code = attempt_code(runtime, repair)
         with get_client(sync_client=True) as client:
             return len(
                 client.read_flow_runs(
                     deployment_filter=DeploymentFilter(id={"any_": [deployment_id]}),
                     flow_run_filter=FlowRunFilter(
                         name=FlowRunFilterName(
-                            any_=[run_name(number, revision, source_sha, repair)]
+                            any_=[run_name(number, revision, code, repair)]
                         )
                     ),
                     limit=MAX_TRIES,
@@ -464,18 +488,14 @@ def attempts(deployment_id: UUID, source_sha: str) -> Callable[[int, str, bool],
 def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
     number = item["issue_number"]
     repair = item.get("why") == REPAIR
+    code = attempt_code(pinned["runtime"], repair)
     with get_client(sync_client=True) as client:
         deployment = client.read_deployment(deployment_id)
         if deployment.name != INTAKE_DEPLOYMENT:
             raise ValueError(f"{ISSUE_AUTOMATION} points at {deployment.name}")
         run = client.create_flow_run_from_deployment(
             deployment_id,
-            name=run_name(
-                number,
-                item["revision"],
-                pinned["runtime"]["source_sha"],
-                repair,
-            ),
+            name=run_name(number, item["revision"], code, repair),
             parameters={
                 **pinned,
                 # The same queue as the issue's own events, so they share receipts.
@@ -494,8 +514,7 @@ def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
             # One run per attempt, however many passes race to start it.
             idempotency_key=(
                 f"fastmcp-follow-through-{number}-{item['revision'][:24]}"
-                f"-{pinned['runtime']['source_sha'][:8]}-{item.get('attempt', 0)}"
-                + ("-repair" if repair else "")
+                f"-{code[:8]}-{item.get('attempt', 0)}" + ("-repair" if repair else "")
             ),
         )
     return run.id
@@ -576,7 +595,7 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
         source_sha,
         max_dispatch,
         busy(unfinished(deployment_id), contributed),
-        attempts(deployment_id, source_sha),
+        attempts(deployment_id, pinned["runtime"]),
         needs_repair,
     )
     started = []

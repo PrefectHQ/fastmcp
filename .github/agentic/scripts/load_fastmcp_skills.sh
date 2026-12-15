@@ -11,6 +11,8 @@ fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 jq -er '[.common[], .roles[][]] | unique[]' "$manifest" > "$scratch/paths"
+# A skill added after an older base is skipped there instead of failing the run.
+jq -r '(.optional // [])[]' "$manifest" > "$scratch/optional"
 git init --quiet "$scratch/source"
 git -C "$scratch/source" remote add origin "$repository"
 git -C "$scratch/source" config remote.origin.promisor true
@@ -31,6 +33,9 @@ while IFS= read -r path; do
     exit 1
   fi
   mode=$(git -C "$scratch/source" ls-tree "$base_sha" -- "$path" | cut -d ' ' -f 1)
+  if [[ -z $mode ]] && grep -qxF -- "$path" "$scratch/optional"; then
+    continue
+  fi
   if [[ $mode != 100644 && $mode != 100755 ]]; then
     echo "Missing regular instruction file: $path at $base_sha" >&2
     exit 1
@@ -55,5 +60,5 @@ jq -n --arg base "$base_sha" --slurpfile manifest "$manifest" --slurpfile files 
   $m.roles | with_entries(
     .key = (.key + "_instructions") |
     .value = {repository:"PrefectHQ/fastmcp",base_sha:$base,
-      files:([$m.common[], .value[]] | unique | map({key:.,value:$f[.]}) | from_entries)}
+      files:([$m.common[], .value[]] | unique | map(select($f[.] != null) | {key:.,value:$f[.]}) | from_entries)}
   )'

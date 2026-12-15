@@ -42,6 +42,7 @@ export interface ResolvedClient {
   auth?: { getHeaders(): Promise<Record<string, string>> }
   fetch: typeof globalThis.fetch
   timeoutMs: number
+  allowPathSlashes: boolean
 }
 
 /** Substitute server variables with their defaults: `{region}` → `us-east-1`. */
@@ -59,6 +60,7 @@ function fillServerVariables(url: string, variables: unknown): string {
 export function resolveClient(
   options: OpenAPIClientOptions,
   spec: Record<string, unknown>,
+  allowPathSlashes: boolean,
 ): ResolvedClient {
   let baseUrl = options.baseUrl
   if (baseUrl === undefined) {
@@ -87,6 +89,7 @@ export function resolveClient(
     ...(options.auth !== undefined ? { auth: options.auth } : {}),
     fetch: options.fetch ?? globalThis.fetch,
     timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    allowPathSlashes,
   }
 }
 
@@ -106,7 +109,7 @@ async function sendRequest(
   let url: string
   let init: RequestInit
   try {
-    const directed = buildRequest(route, args, client.baseUrl, logger)
+    const directed = buildRequest(route, args, client.baseUrl, logger, client.allowPathSlashes)
     const authHeaders = client.auth ? await client.auth.getHeaders() : {}
     // Client defaults merge under auth headers; directed headers win over
     // both. HTTP header names are case-insensitive, so merge on lowercase

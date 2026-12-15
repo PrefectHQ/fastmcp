@@ -55,10 +55,51 @@ describe('buildRequest', () => {
 
     const encoded = buildRequest(
       fixtureRoute('GET', '/pets/{petId}'),
-      { petId: '../a.b c/d' },
+      { petId: 'a.b c?d#e' },
       BASE,
     )
-    expect(encoded.url).toBe('https://api.example.com/v1/pets/%2E%2E%2Fa%2Eb%20c%2Fd')
+    expect(encoded.url).toBe('https://api.example.com/v1/pets/a%2Eb%20c%3Fd%23e')
+  })
+
+  describe('path values that could reach another route', () => {
+    const route = makeRoute({
+      path: '/pets/{id}/info',
+      parameters: [{ name: 'id', location: 'path', required: true, schema: {} }],
+      parameterMap: { id: { location: 'path', openapiName: 'id' } },
+    })
+
+    it.each(['.', '..', '../x', 'x/..', 'x\\..\\y', '%2e%2e', '%252E%252e', '..%2Fx', 'x%5c..'])(
+      'rejects the dot segment in %s, even with slashes allowed',
+      (id) => {
+        expect(() => buildRequest(route, { id }, BASE)).toThrow(/cannot contain/)
+        expect(() => buildRequest(route, { id }, BASE, undefined, true)).toThrow(
+          "Path parameter 'id' cannot contain dot segments",
+        )
+      },
+    )
+
+    it.each(['a/b', '/a', 'a/', 'a\\b', 'a%2Fb', 'a%252fb', 'a%5Cb'])(
+      'rejects the slash in %s unless allowPathSlashes is set',
+      (id) => {
+        expect(() => buildRequest(route, { id }, BASE)).toThrow('allowPathSlashes: true')
+        expect(buildRequest(route, { id }, BASE, undefined, true).url).toBe(
+          `${BASE}/pets/${encodeURIComponent(id)}/info`,
+        )
+      },
+    )
+
+    it('rejects a value with too many encoding layers', () => {
+      expect(() => buildRequest(route, { id: `%${'25'.repeat(40)}2f` }, BASE)).toThrow(
+        'too many encoding layers',
+      )
+    })
+
+    it.each(['..name', '.hidden', 'v1.2.3', '100%', '%zz', 'caf\u00e9', '%ff'])('accepts %s', (id) => {
+      const { url } = buildRequest(route, { id }, BASE)
+      const segment = new URL(url).pathname.split('/')[3]
+      expect(decodeURIComponent(segment)).toBe(id)
+      expect(new URL(url).pathname).toBe(`/v1/pets/${segment}/info`)
+    })
   })
 
   it('requires a value for every path template parameter', () => {

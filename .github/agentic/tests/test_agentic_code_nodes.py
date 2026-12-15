@@ -1,5 +1,11 @@
 import ast
+import io
 import json
+import re
+import sys
+import tarfile
+import tempfile
+import urllib.request
 from pathlib import Path
 
 from flows.agentic_code_nodes import SOURCE_SHA, build_code_plans, pin
@@ -59,3 +65,52 @@ def test_schedules_match_their_plan_inputs():
         assert len(names) == len(set(names))
         for schedule in entry["schedules"]:
             assert set(schedule["parameters"]) == set(entry["plan"]["inputs"])
+
+
+def test_code_nodes_carry_every_file_the_flows_read(monkeypatch, tmp_path):
+    # A code node extracts only part of the repository archive. The flows also
+    # read .github/languages.json, so they must import from that extract alone.
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        archive.add(ROOT / "flows", "fastmcp-sha/.github/agentic/flows", filter=_source)
+        archive.add(
+            ROOT.parent / "languages.json", "fastmcp-sha/.github/languages.json"
+        )
+    payload = buffer.getvalue()
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Response(payload))
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda: str(tmp_path))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    for name in [k for k in sys.modules if k == "flows" or k.startswith("flows.")]:
+        monkeypatch.delitem(sys.modules, name)
+
+    plan = build_code_plans(ROOT / "workflows")["backlog"]["plan"]
+    script = next(
+        node["script"] for node in plan["nodes"].values() if node["kind"] == "CodeNode"
+    )
+    # Import the module every flow shares instead of calling the entry point.
+    script = re.sub(
+        r"return module\.\w+\(.*\)",
+        "return module",
+        script.replace(
+            'import_module("flows.agentic_backlog_pass")',
+            'import_module("flows.agentic_labels")',
+        ),
+    )
+    namespace: dict = {}
+    exec(compile(script, "code_node", "exec"), namespace)
+    main = namespace["main"]
+    module = main(*([None] * main.__code__.co_argcount))
+    assert module.__file__.startswith(str(tmp_path))
+    assert module.LANGUAGE_LABELS
+
+
+class _Response(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _source(info):
+    return None if "__pycache__" in info.name else info

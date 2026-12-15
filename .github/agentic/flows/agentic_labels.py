@@ -4,6 +4,9 @@ Triage writes only labels that are cheap to be wrong about:
 
 - the issue's area (`client`, `server`, `auth`, ...), when the assessment named one
   and the issue has none yet;
+- a `lang:<key>` label for each library the assessment says the issue is about
+  (`lang:python`, `lang:ts`, from `.github/languages.json`), when the issue has no
+  `lang:` label yet. The issue forms' labeler usually got there first;
 - `needs:triage` on every issue whose outcome waits on a person: review a linked PR,
   fix a reproduced bug, decide a direction, ask the reporter for something, or
   close it. A person removing it clears the hand-off, and triage never re-adds it.
@@ -27,12 +30,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import get_args
 
+from flows.agentic_languages import keys as language_keys
+from flows.agentic_languages import label as language_label
+from flows.agentic_languages import labels as language_labels
 from flows.agentic_stack_plans import Area
 
 MRE_LABEL = "needs MRE"
 DUPLICATE_LABEL = "potential-duplicate"
 TRIAGE_LABEL = "needs:triage"
 AREA_LABELS = frozenset(get_args(Area))
+LANGUAGE_LABELS = language_labels()
 CONFIG_VARIABLE = "fastmcp_triage_config"
 MODES = ("off", "dry_run", "on")
 
@@ -69,6 +76,16 @@ def area_of(item: dict) -> str:
     return area if isinstance(area, str) and area in AREA_LABELS else ""
 
 
+def languages_of(item: dict) -> list[str]:
+    assessment = item.get("assessment")
+    found = item.get("languages") or (
+        assessment.get("languages") if isinstance(assessment, dict) else None
+    )
+    if not isinstance(found, list):
+        return []
+    return [key for key in language_keys() if key in found]
+
+
 def waits_on_maintainer(bin_name: str, item: dict) -> bool:
     """Everything except an unchanged item or an operational failure needs a person."""
     return bin_name in {"existing_review", "decisions", "evidence", "pruning"}
@@ -91,7 +108,7 @@ def cleared_by_person(events: list[dict]) -> bool:
 def triage_labels(
     review: dict, live: Live, cleared: Callable[[int], bool] = lambda number: False
 ) -> list[dict]:
-    """Area and `needs:triage` labels for every assessed issue, without comments."""
+    """Area, `lang:` and `needs:triage` labels for every assessed issue, without comments."""
     writes: list[dict] = []
     seen: set[int] = set()
     for bin_name, items in (review.get("bins") or {}).items():
@@ -100,8 +117,9 @@ def triage_labels(
             if not isinstance(number, int) or number in seen:
                 continue
             area = area_of(item)
+            found = languages_of(item)
             waiting = waits_on_maintainer(bin_name, item)
-            if not area and not waiting:
+            if not area and not found and not waiting:
                 continue
             current = live(number)
             if not writable(current):
@@ -110,6 +128,11 @@ def triage_labels(
             present = labels_of(current)
             if area and not present & AREA_LABELS:
                 writes.append({"issue_number": number, "label": area})
+            if not present & LANGUAGE_LABELS:
+                writes.extend(
+                    {"issue_number": number, "label": language_label(key)}
+                    for key in found
+                )
             if (
                 waiting
                 and not present & {TRIAGE_LABEL, MRE_LABEL, DUPLICATE_LABEL}

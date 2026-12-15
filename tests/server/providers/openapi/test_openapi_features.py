@@ -762,6 +762,7 @@ class TestResourceTemplateRequestBuilding:
                 openapi_spec=path_param_spec,
                 client=client,
                 route_maps=route_maps,
+                allow_path_slashes=True,
             )
             mcp = FastMCP("Test")
             mcp.add_provider(provider)
