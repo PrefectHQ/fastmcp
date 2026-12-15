@@ -15,6 +15,7 @@ from typing import (
     Protocol,
     TypeAlias,
     Union,
+    cast,
     get_args,
     get_origin,
     get_type_hints,
@@ -166,15 +167,17 @@ class ParameterJsonSchema(GenerateJsonSchema):
         return json_schema
 
     def _accepts_none(
-        self, schema: CoreSchema, seen: frozenset[str] = frozenset()
+        self, core: CoreSchema, seen: frozenset[str] = frozenset()
     ) -> bool:
-        """Whether `schema` accepts `None`, read from its structure.
+        """Whether `core` accepts `None`, read from its structure.
 
         Validators are never run here: they are application code and may fail
         or have side effects on a value nobody sent. Any schema whose answer
         depends on a validator (or that isn't recognized) counts as accepting
         `None`, so its default is kept.
         """
+        # Read as a plain mapping: the keys checked depend on the schema type.
+        schema = cast(dict[str, Any], core)
         kind = schema["type"]
         if kind in _REJECTS_NONE:
             return False
