@@ -379,10 +379,10 @@ class JWTVerifier(TokenVerifier):
             header = decode_jwt_header(token)
             kid = header.get("kid")
             if self.algorithm is not None:
-                # Single algorithm: keep the one-argument lookup so subclasses
-                # that override _get_jwks_key(self, kid) keep working.
+                # Single algorithm: subclasses that override
+                # _get_jwks_key(self, kid) keep working.
                 return await self._get_jwks_key(kid)
-            return await self._get_jwks_key(kid, header.get("alg"))
+            return await self._get_jwks_key_for_algorithm(kid, header.get("alg"))
 
         except (ValueError, KeyError, IndexError, json.JSONDecodeError) as e:
             raise ValueError(f"Failed to extract key ID from token: {e}") from e
@@ -395,13 +395,26 @@ class JWTVerifier(TokenVerifier):
             return next(iter(keys.values()))
         return None
 
-    async def _get_jwks_key(self, kid: str | None, algorithm: str | None = None) -> str:
+    async def _get_jwks_key(self, kid: str | None) -> str:
+        """Resolve a key for the configured algorithm.
+
+        Only a single-algorithm verifier can look a key up by kid alone. A
+        multi-algorithm verifier resolves keys by the token's alg through
+        _get_jwks_key_for_algorithm.
+        """
+        if self.algorithm is None:
+            raise ValueError(
+                "A multi-algorithm verifier needs the token's alg for JWKS lookup"
+            )
+        return await self._get_jwks_key_for_algorithm(kid, self.algorithm)
+
+    async def _get_jwks_key_for_algorithm(
+        self, kid: str | None, algorithm: str | None
+    ) -> str:
         """Resolve a key, sharing refreshes and retaining fresh cached keys."""
         if not self.jwks_uri:
             raise ValueError("JWKS URI not configured")
 
-        if algorithm is None:
-            algorithm = self.algorithm
         if algorithm is None or algorithm not in self.algorithms:
             raise ValueError("An allowed algorithm is required for JWKS lookup")
         key_type = _key_type_for_algorithm(algorithm)
