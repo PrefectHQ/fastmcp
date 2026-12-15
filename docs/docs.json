@@ -194,7 +194,8 @@
                           "servers/auth/multi-auth"
                         ]
                       },
-                      "servers/authorization"
+                      "servers/authorization",
+                      "servers/enterprise-access-control"
                     ]
                   },
                   {

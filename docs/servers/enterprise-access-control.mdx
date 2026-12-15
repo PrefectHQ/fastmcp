@@ -1,0 +1,32 @@
+---
+title: Evaluate access control for enterprise MCP servers
+sidebarTitle: Enterprise access control
+description: Compare FastMCP, FastMCP Gateway and Cloudflare MCP server portals for single sign-on, tool permissions and audit logs.
+icon: shield-check
+---
+
+A support agent and a billing manager both need to look up orders. Only the manager can issue refunds. Both sign in through the same identity provider. Where do you enforce the difference?
+
+Use **open-source FastMCP** when your Python server owns the role checks. Choose **FastMCP Gateway Enterprise** when administrators need to assign permissions by role across servers and individual tools. If your organization already uses **Cloudflare Access**, an **MCP server portal** can give each team a curated set of tools behind one endpoint.
+
+## Compare the controls
+
+| Requirement | FastMCP (open source) | FastMCP Gateway (paid Enterprise plan) | Cloudflare MCP server portals (hosted) |
+| --- | --- | --- | --- |
+| Single sign-on (SSO) | Connect an [external identity provider](/servers/auth/authentication) or validate tokens it issues. | Configure SAML SSO and provision users through SCIM. | Choose identity providers in Cloudflare Access. Users may also need to authorize individual upstream servers through OAuth. |
+| Role-based access control (RBAC) | Use [`require_roles`](/servers/authorization#require_roles) in FastMCP 4 to check a role claim when users discover or call a tool. | Assign roles that grant access to specific servers and tools. | Apply Access policies to portals and servers. Choose the tools available through each portal. |
+| Auditing | Build the audit record in your application and manage its storage and retention. | Use managed audit logs to review account activity. | Review portal activity in the dashboard. Exporting portal logs with Logpush requires Enterprise. |
+
+[FastMCP Gateway’s plan comparison](https://www.prefect.io/pricing?product=horizon) lists the managed controls. [Cloudflare offers MCP server portals on all plans](https://developers.cloudflare.com/changelog/post/2026-09-24-mcp-portals-ga/). These controls apply to requests that pass through the managed endpoint. If clients can reach an upstream server directly, that server needs its own authorization rules.
+
+## Test a refund policy
+
+Start with a test order and two accounts in your identity provider. Give both accounts the support role and add the billing manager role to one of them. Set up the policy where you plan to maintain it.
+
+- On an authenticated **FastMCP** HTTP server, require the support role for `lookup_order` and the billing manager role for `issue_refund`. Map the roles from your provider’s verified token claims. FastMCP skips these checks over stdio, so run the test over HTTP.
+- In **FastMCP Gateway**, grant both roles access to the orders server and the lookup tool. Grant only billing managers access to the refund tool using [tool-level permissions](https://www.prefect.io/fastmcp/gateway).
+- In **Cloudflare**, restrict a support portal to the support group and a billing portal to billing managers. [Portals expose all tools by default](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/#use-an-allowlist-pattern). Set `default_disabled` to `true` on each server mapping, then allow only lookup in the support portal and both tools in the billing portal.
+
+Sign in with each account. Check which tools the client lists, then request a refund by name with each account against a test payment service. The support account should never reach the refund handler. The manager’s request should reach it exactly once.
+
+Ask a colleague to reconstruct both attempts from the logs. Can they identify the user, server, tool, time and outcome? If a denied request stops at a gateway, the application may never see it. Check the gateway’s records too. A successful MCP response alone cannot tell you whether a payment processor completed a refund. Keep that confirmation in the order history.
