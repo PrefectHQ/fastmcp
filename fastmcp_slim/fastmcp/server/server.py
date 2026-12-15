@@ -465,11 +465,7 @@ class _SchemaCacheLocalProvider(LocalProvider):
         # Seed from the version dispatch serves, not necessarily the one just
         # added: registering an older version after a newer one must not
         # replace the newer version's schema in the cache.
-        same_name = [
-            component
-            for component in self._components.values()
-            if isinstance(component, Tool) and component.name == added.name
-        ]
+        same_name = self._named(Tool, added.name)
         self._seed_schema(added.name, same_name or [added])
         return added
 
@@ -482,11 +478,7 @@ class _SchemaCacheLocalProvider(LocalProvider):
         # no longer exists (or no longer has this schema) until the next
         # listing; a miss is fail-open, so dropping the entry is always the
         # safe direction.
-        surviving = [
-            component
-            for component in self._components.values()
-            if isinstance(component, Tool) and component.name == name
-        ]
+        surviving = self._named(Tool, name)
         if not surviving:
             self._schema_cache.pop(name, None)
             return
