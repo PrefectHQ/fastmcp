@@ -121,4 +121,8 @@ def uri_templates(draw: st.DrawFn, *, names: st.SearchStrategy[str] | None = Non
             key = draw(st.sampled_from(["q", "k", "page"])) + str(j)
             t.text += ("?" if j == 0 else "&") + f"{key}={{{name}}}"
             t.vars.append(Var(name, "literal_query", draw(any_value())))
+        if draw(st.booleans()):
+            name = fresh()
+            t.text += f"{{&{name}}}"
+            t.vars.append(Var(name, "continuation", draw(any_value())))
     return t
