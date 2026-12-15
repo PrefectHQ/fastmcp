@@ -95,8 +95,10 @@ impl Registry {
             .map(Tool::guarded)
     }
 
-    pub(crate) fn get(&self, name: &str) -> Option<&Tool> {
-        self.tools.iter().find(|tool| tool.name() == name)
+    pub(crate) fn get(&self, name: &str, version: Option<&str>) -> Option<&Tool> {
+        self.tools
+            .iter()
+            .find(|tool| tool.name() == name && tool.version_id() == version)
     }
 
     /// An error for the first tool whose `x-mcp-header` annotations are

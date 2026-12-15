@@ -207,9 +207,10 @@ name. To refuse the call too, fail it in `on_call_tool`.
 
 `ServerHandle::get_tool(name)`, `get_resource(uri)`,
 `get_resource_template(uri)`, and `get_prompt(name)` return the
-definition of one registered component, or `None`. They run no
-middleware, so a hook can look up the tool a call names, even when a list
-hook hides it:
+definition of one registered component, or `None`. Tool lookup also checks
+[injected tools](builtin-middleware.md#inject-tools). None of these
+lookups runs list hooks, so a hook can look up the tool a call names
+even when a list hook hides it.
 
 ```rust
 use fastmcp::{

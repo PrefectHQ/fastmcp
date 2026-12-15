@@ -156,8 +156,7 @@ impl HttpService {
         }
         // rmcp checks the `Mcp-Param-*` headers against the tool the body
         // names, through a lookup that has no request, so the lookup reads
-        // the caller from here, and the definition of the tool when a
-        // provider serves it, since a provider's lookup is asynchronous.
+        // the caller and the resolved tool definition from here.
         let token = parts.extensions.get::<crate::AccessToken>().cloned();
         let mut caller = crate::auth::Access::new(token, false);
         let Ok(scope) =

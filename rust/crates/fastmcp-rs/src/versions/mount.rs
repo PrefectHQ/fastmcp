@@ -69,7 +69,7 @@ impl Mount {
         candidate
             .0
             .mounted(self.namespace.as_ref(), &self.tool_names);
-        self.visibility.project(candidate, &self.transforms)
+        self.visibility.project(candidate, &self.transforms, None)
             && self
                 .parent
                 .as_ref()

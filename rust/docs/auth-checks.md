@@ -142,14 +142,12 @@ Notifications are filtered by caller.  A client listening for list
 changes hears that a tool, resource, template, or prompt was added,
 replaced, or removed only when it may see that component before or after
 the change.  A subscriber hears that a resource changed only when it may
-read the resource: when the fixed resource or template that answers a
-read of the URI for it allows it.  A file of one of the server's own
-skills is heard when every `AuthMiddleware` allows it.  Any other URI that
-no registered resource or template serves, such as a skill from a skills
-source, is heard by every subscriber unless an `AuthMiddleware` is on the
-server; then no one hears it, because a source's skills load only for a
-request.  The `notify_tools_changed` family and a change that no
-component made, such as a skill's, reach every listener, as in Python.
+read the resource. For a skill file the server loads the listener's
+current catalog on each update and checks the file against every
+`AuthMiddleware`. A URI that no resource, template or skill serves
+reaches subscribers only when the server has no `AuthMiddleware`.
+The `notify_tools_changed` family and list changes without a component,
+such as changes to the skill list, reach every listener, as in Python.
 A listener's token is the one its `subscriptions/listen` request carried.
 
 Over HTTP, the server checks a call's `Mcp-Param-*` headers against its

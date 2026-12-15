@@ -375,11 +375,14 @@ A call to an injected tool goes down the chain like any other, and the
 server runs the injected tool where it would run a registered one, as in
 Python. Middleware added after the injecting one, and the server's
 extensions, handle the call, so a timeout, rate limit, or usage report
-applies to it wherever you put the injecting middleware, and so does a
-check that needs the tool's definition, as long as it runs after it:
-`ServerHandle::get_tool` finds only registered tools. An injected tool
-cannot run as a background task, and `RetryMiddleware` does not retry its
-calls by default, since it cannot read the tool's annotations.
+applies to it wherever you put the injecting middleware.
+
+`ServerHandle::get_tool` finds the injected definition even in middleware
+that runs before the injector. During a request it uses the caller's
+context to evaluate the guard. Outside a request it returns the definition
+without running the guard. HTTP checks `Mcp-Param-*` headers against the
+injected tool's schema, and `RetryMiddleware` reads its annotations. An
+injected tool cannot run as a background task.
 
 An injected tool passes the same [auth checks](auth-checks.md) as a
 registered one: its own `auth` checks hide it, and every `AuthMiddleware`
@@ -525,8 +528,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
   class name, which a Rust error does not carry.
 - The built-ins follow `mask_error_details`; Python's write exception text
   as it is.
-- `ServerHandle::get_tool` finds only registered tools, where Python's
-  `get_tool` finds injected ones too.
 - A rate limiter's client ID function is synchronous.
 - `DereferenceRefsMiddleware` is opt-in, and covers tools only: a resource
   template has no parameter schema here.

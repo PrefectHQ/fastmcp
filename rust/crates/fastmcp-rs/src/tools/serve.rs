@@ -155,10 +155,10 @@ impl ServerHandle {
     ) -> impl Future<Output = Result<CallToolResponse, RequestError>> + Send + '_ {
         // A prompt can call its own synthetic tool. Box the dispatch
         // future before polling it so the nesting check can stop the cycle.
-        Box::pin(async move {
+        Box::pin(self.in_process(async move {
             let scope = crate::sessions::Scope::nested(self, &ctx).await?;
             scope.run(self.run_tool(params, ctx, None)).await
-        })
+        }))
     }
 
     /// The terminal call. Only the request's interceptor chain supplies a
@@ -296,7 +296,10 @@ impl ServerHandle {
         let mut ctx = ctx.for_call(request);
         ctx.task_leg = true;
         let caller = Access::of(&ctx);
-        let outcome = crate::auth::with_caller(caller, self.call_tool(params, ctx.clone())).await;
+        // The tasks extension cancels and drains its worker in stop().
+        // Counting a worker here would wait for it before it can be cancelled.
+        let call = self.with_call(self.call_tool(params, ctx.clone()));
+        let outcome = crate::auth::with_caller(caller, call).await;
         outcome.or_else(|error| error.into_tool_response(&ctx))
     }
 }

@@ -170,12 +170,9 @@ impl Listener {
     }
 
     /// Whether the listener hears that the resource at `uri` changed: when
-    /// it may read it, as a read through its checks would decide.  A file
-    /// of one of the server's own skills has no checks of its own, so it is
-    /// heard when every `AuthMiddleware` allows it.  Any other URI that no
-    /// registered resource or template answers is heard unless an
-    /// `AuthMiddleware` is on the server: a source's skills load only for a
-    /// request, so the listener cannot tell what such a URI is.
+    /// it may read it, as a read through its checks would decide. A source
+    /// can change while the subscription is open, so each update needs a
+    /// fresh request catalog for this listener.
     pub(crate) async fn hears_update(&self, uri: &str) -> bool {
         let Ok(scope) = crate::sessions::Scope::nested(&self.server, &self.context).await else {
             return false;
@@ -191,8 +188,11 @@ impl Listener {
             let components = self.server.read();
             !components.providers.is_empty() || !components.transforms.is_empty()
         };
+        let request = self
+            .context
+            .for_call(crate::context::Incoming::method("resources/read").on(uri, None));
         if composed {
-            let lookup = resources::served(&self.context, &self.access, uri);
+            let lookup = resources::served(&request, &self.access, uri);
             let listed = super::with_caller(self.access.clone(), lookup).await;
             return listed.is_some_and(|item| self.passes(&self.layers(), item.component()));
         }
@@ -200,14 +200,10 @@ impl Listener {
             return true;
         }
         let layers = self.layers();
-        match resources::answering(&self.server, &self.access, uri) {
+        let lookup = resources::served(&request, &self.access, uri);
+        match super::with_caller(self.access.clone(), lookup).await {
             Some(listed) => self.may_see(&layers, &AuthChecks::default(), listed.component()),
-            None => match crate::skills::serve::own_file(&self.server, uri) {
-                Some(file) => {
-                    self.may_see(&layers, &AuthChecks::default(), Component::Resource(&file))
-                }
-                None => layers.is_empty() && !resources::registered(&self.server, uri),
-            },
+            None => layers.is_empty() && !resources::registered(&self.server, uri),
         }
     }
 

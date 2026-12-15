@@ -21,6 +21,17 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
 
 ### Fixed
 
+- Disabling the newest version of a renamed tool, prompt, resource or local
+  template leaves older versions available. Custom providers can list all versions
+  and use the default lookups to select the newest visible one.
+
+- Tool lookups and HTTP `Mcp-Param-*` checks use an injected tool's
+  definition when it shadows a registered tool. Subscribers receive
+  updates to skill files they can read through middleware.
+
+- Shutdown waits for in-process calls before stopping extensions.
+  A handler can stop its own server without waiting on itself.
+
 - Mounted skill listings and access checks use the same catalog throughout
   a request, even when a live source changes between pages.
 

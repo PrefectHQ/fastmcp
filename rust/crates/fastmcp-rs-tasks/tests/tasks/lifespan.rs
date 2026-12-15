@@ -174,3 +174,37 @@ async fn an_unstarted_service_refuses_task_requests(
 
     assert_eq!(refused["error"]["code"], code, "{refused}");
 }
+
+#[tokio::test]
+async fn the_worker_can_cancel_a_task_waiting_on_an_in_process_read() {
+    use fastmcp::resources::{Params, Resource};
+    let started = Arc::new(Notify::new());
+    let ready = started.clone();
+    let resource = Resource::new("data://slow", move |_: Context, _: Params| {
+        let ready = ready.clone();
+        async move {
+            ready.notify_one();
+            std::future::pending::<String>().await
+        }
+    })
+    .unwrap();
+    let tool = Tool::new("read", |ctx: Context, _: Empty| async move {
+        ctx.read_resource("data://slow").await.is_ok()
+    })
+    .task(true);
+    let server = FastMCP::new("s")
+        .resource(resource)
+        .tool(tool)
+        .extension(TasksExtension::new());
+    let running = server.start().await.unwrap();
+    let client = connect(&server).await;
+    start(&client, "read", json!({})).await;
+    let deadline = Duration::from_secs(5);
+    tokio::time::timeout(deadline, started.notified())
+        .await
+        .unwrap();
+    client.close().await.unwrap();
+    tokio::time::timeout(deadline, running.stop())
+        .await
+        .unwrap();
+}

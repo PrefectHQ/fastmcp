@@ -1,5 +1,5 @@
-//! Reading one component's definition from the live registry, with no
-//! middleware.
+//! Reading one component's definition from the live registry and tool
+//! injectors without running the middleware chain.
 //!
 //! Middleware reads a component this way to decide about a request, such
 //! as an authorization check on a tool's tags before it runs.  Inside a
@@ -15,15 +15,37 @@
 
 use super::ServerHandle;
 use crate::{
+    Context,
     auth::{Component, current_caller},
-    prompts, protocol, resources, tools,
+    middleware, prompts, protocol, resources, tools,
 };
 
 impl ServerHandle {
+    pub(crate) fn injected_tool(
+        &self,
+        name: &str,
+        ctx: Option<&Context>,
+    ) -> Option<Result<protocol::Tool, middleware::RequestError>> {
+        let injectors = self.read().middleware.injectors();
+        injectors
+            .iter()
+            .find_map(|injector| injector.lookup(name, ctx))
+    }
+
     /// The definition of the tool named `name`, or `None` when the server
-    /// has no such tool or the request's caller may not see it.
+    /// has no such tool or the request's caller may not see it. An injected
+    /// tool takes precedence unless hidden by its guard. The guard runs
+    /// only when the lookup has a request context.
     pub fn get_tool(&self, name: &str) -> Option<protocol::Tool> {
-        tools::serve::found(self, current_caller().as_ref(), name)
+        let ctx = middleware::CURRENT
+            .try_with(Clone::clone)
+            .ok()
+            .filter(|ctx| std::sync::Arc::ptr_eq(&self.shared, &ctx.server().shared));
+        self.injected_tool(name, ctx.as_ref())
+            .map_or_else(
+                || tools::serve::found(self, current_caller().as_ref(), name),
+                Result::ok,
+            )
             .filter(|item| self.visibility().allows(Component::Tool(item)))
     }
 

@@ -93,11 +93,10 @@ impl InjectedTool {
 /// runs the injected tool where it would run a registered one.  So the
 /// middleware added after this one, and the server's extensions, see the
 /// call and its errors, and a timeout or rate limit applies to it.
-/// Middleware added before this one sees the call too, but
-/// [`ServerHandle::get_tool`](crate::ServerHandle::get_tool) reads only
-/// registered tools and finds nothing for an injected name; a check that
-/// looks a tool up there belongs after this middleware, or in the tool's
-/// [guard](InjectedTool::guard).  [`tool`](Self::tool) finds injected tools.
+/// [`ServerHandle::get_tool`](crate::ServerHandle::get_tool) finds the
+/// injected definition even in middleware added before this one. During
+/// a request, the lookup evaluates the [guard](InjectedTool::guard) in
+/// that request's context. Outside a request it skips the guard.
 ///
 /// An injected tool passes the auth checks a registered one does: its own
 /// [`auth`](Tool::auth) checks hide it, as a guard's [`Access::Hidden`]
@@ -106,9 +105,7 @@ impl InjectedTool {
 /// middleware sits.
 ///
 /// An injected tool cannot run as a background task, because the task runs
-/// in a context that has no injected tool, and
-/// [`RetryMiddleware`](super::RetryMiddleware) does not retry its calls by
-/// default, since it finds no annotations to read.
+/// in a context that has no injected tool.
 #[derive(Clone, Debug)]
 pub struct ToolInjectionMiddleware {
     tools: Vec<InjectedTool>,
@@ -154,6 +151,24 @@ impl ToolInjectionMiddleware {
             Access::Hidden
         );
         seen.then(|| injected.tool.clone())
+    }
+
+    /// A hidden injection leaves the next definition available. A refusal
+    /// shadows it, even though neither definition can be returned.
+    pub(crate) fn lookup(
+        &self,
+        name: &str,
+        ctx: Option<&Context>,
+    ) -> Option<Result<protocol::Tool, RequestError>> {
+        let injected = self.find(name)?;
+        let access = ctx.map_or(Access::Allowed, |ctx| {
+            injected.access(ctx, &ctx.server().visibility())
+        });
+        match access {
+            Access::Allowed => Some(Ok(injected.tool.definition().clone())),
+            Access::Refused(error) => Some(Err(error)),
+            Access::Hidden => None,
+        }
     }
 
     fn find(&self, name: &str) -> Option<&InjectedTool> {

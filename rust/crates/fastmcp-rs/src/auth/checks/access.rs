@@ -17,6 +17,7 @@ pub(crate) struct Access {
     stdio: bool,
     pub(crate) task_version: Option<crate::context::TaskVersion>,
     pub(crate) requested: Option<crate::versions::VersionSpec>,
+    pub(crate) version_target: Option<std::sync::Arc<str>>,
     pub(crate) version_mount: Option<std::sync::Arc<crate::versions::Mount>>,
     pub(crate) listing_rules: Option<crate::visibility::Rules>,
 }
@@ -28,6 +29,11 @@ impl Access {
         caller.requested = ctx.requested_version();
         caller.task_version.clone_from(&ctx.task_version);
         caller.version_mount.clone_from(&ctx.version_mount);
+        caller.version_target = ctx
+            .dispatch
+            .served
+            .as_ref()
+            .map(|(served, _)| served.component().identity().2.into());
         caller
     }
 
@@ -37,6 +43,11 @@ impl Access {
         let mut access = super::current_caller();
         if let Some(caller) = &mut access {
             caller.version_mount.clone_from(&ctx.version_mount);
+            caller.version_target = ctx
+                .dispatch
+                .served
+                .as_ref()
+                .map(|(served, _)| served.component().identity().2.into());
         }
         access
     }
@@ -57,6 +68,7 @@ impl Access {
             requested: None,
             listing_rules: None,
             version_mount: None,
+            version_target: None,
             task_version: None,
         }
     }

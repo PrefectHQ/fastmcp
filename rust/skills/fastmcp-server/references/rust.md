@@ -565,7 +565,9 @@ and, with the `rate-limit` feature, `RateLimitingMiddleware` and
 `Tool::timeout(duration)` ends one tool's call at a deadline with a tool
 error; a `#[tool(blocking)]` function keeps running, with `ctx.is_cancelled()`
 true, and no retry starts while it does. `RetryMiddleware` retries a tool call
-by default only for an `idempotent` or `read_only` tool. Key a rate limit by
+by default only for an `idempotent` or `read_only` tool.
+`ServerHandle::get_tool` and HTTP header validation use the injected
+definition when `ToolInjectionMiddleware` replaces a tool. Key a rate limit by
 the token's `subject`, not its `client_id`. Read `docs/builtin-middleware.md`.
 
 ```rust

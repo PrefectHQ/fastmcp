@@ -481,6 +481,8 @@ async fn a_version_rule_survives_unrelated_transforms() {
     let client = Client::connect(&server).await.unwrap();
     let tools = client.list_tools().await.unwrap();
     assert_eq!(json!(tools[0].meta)["fastmcp"]["versions"], json!(["1.9"]));
+    let called = client.call_tool("echo", json!({})).await.unwrap();
+    assert_eq!(called.text(), Some("old"));
     client.close().await.unwrap();
 }
 

@@ -373,7 +373,9 @@ impl FastMCP {
     {
         let mut frozen = self.freeze(false)?;
         frozen.transport = transport;
-        frozen.serve((reader, writer)).await
+        // Keep the connection and lifespan futures out of the caller's
+        // layout. Their combined nesting exceeds the MSRV compiler limit.
+        Box::pin(frozen.serve((reader, writer))).await
     }
 }
 

@@ -59,6 +59,12 @@ A task keeps the exact spelling selected at submission. The worker checks
 that version on every round, and polling checks the current caller's access
 to that version before returning the result.
 
+A custom provider can list a definition per version with
+`_meta.fastmcp.version` set. The server groups the definitions by name
+or URI within that provider. Use the provider's default `get_tool`,
+`get_prompt`, `get_resource` or `get_resource_template` in your handler to
+select the same version. The first provider to supply a name still owns it.
+
 ## Limit registered versions
 
 A server filter restricts its own registrations. Multiple filters all apply.

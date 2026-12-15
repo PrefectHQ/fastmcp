@@ -26,6 +26,12 @@ use crate::{
     telemetry::{RequestTrace, WeakRequestTrace},
 };
 
+tokio::task_local! {
+    // Synchronous tool lookups need the guard's actual request, including
+    // the values inserted by earlier middleware and the current mount.
+    pub(crate) static CURRENT: Context;
+}
+
 /// An operation that runs through the middleware.
 pub(crate) trait Hooked: Operation {
     /// The request's parameters, as a method's own hook sees them.
@@ -101,6 +107,7 @@ pub(crate) fn run_with_span<O: Hooked>(
     };
     let track = rest.stack.list.last().is_some_and(|entry| entry.cache);
     let chain = rest.run(operation.into_params(), ctx.clone());
+    let chain = CURRENT.scope(ctx.clone(), chain).boxed();
     if track {
         super::builtin::track_response(ctx, chain).boxed()
     } else {

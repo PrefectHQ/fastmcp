@@ -6,6 +6,7 @@ mod completion;
 mod headers;
 pub(super) mod lookup;
 mod provider;
+mod versions;
 
 use super::{
     Next, PromptKind, ResourceKind, ServedPrompt, ServedResource, ServedTool, ToolKind, Transform,

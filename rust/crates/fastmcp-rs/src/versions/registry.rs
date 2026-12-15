@@ -8,8 +8,9 @@ use serde_json::Value;
 use super::{VersionFilter, VersionSpec, version_sort_key};
 use crate::{
     ServerHandle,
-    auth::{Access, Component, Guarded, Touched},
+    auth::{Access, Component, Guarded, Listing, Touched},
     protocol::{JsonObject, RequestMetaObject},
+    resources::serve::Listed,
     transforms::{Transforms, VersionCandidate},
     visibility::Rules,
 };
@@ -77,7 +78,8 @@ impl Rules {
             return true;
         }
         let mut candidate = VersionCandidate(entry.guarded_entry().listing);
-        self.project(&mut candidate, transforms)
+        let target = caller.and_then(|a| a.version_target.as_deref());
+        self.project(&mut candidate, transforms, target)
             && mount.is_none_or(|mount| mount.allows(&mut candidate))
     }
 
@@ -85,12 +87,31 @@ impl Rules {
         &self,
         candidate: &mut VersionCandidate,
         transforms: &Transforms,
+        target: Option<&str>,
     ) -> bool {
         for transform in transforms.list() {
             if !self.allows_source(candidate.0.component()) {
                 return false;
             }
             transform.project_version(candidate);
+        }
+        if let Some(target) = target {
+            if !self.allows_source(candidate.0.component()) {
+                return false;
+            }
+            match &mut candidate.0 {
+                Listing::Tool(tool) => tool.name = target.to_owned().into(),
+                Listing::Prompt(prompt) => target.clone_into(&mut prompt.name),
+                Listing::Resource(Listed::Resource(resource)) => {
+                    target.clone_into(&mut resource.uri);
+                }
+                Listing::Resource(Listed::Template(template)) => {
+                    // A provider may only know the concrete URI of a read.
+                    if target.contains('{') {
+                        target.clone_into(&mut template.uri_template);
+                    }
+                }
+            }
         }
         self.allows(candidate.0.component())
     }
@@ -186,11 +207,42 @@ pub(crate) fn selected<T: Entry>(
             components.transforms.clone(),
         )
     };
+    select(entries, caller, &filters, &rules, &transforms, &layers)
+}
+
+pub(super) fn select<T: Entry>(
+    entries: Vec<T>,
+    caller: Option<&Access>,
+    filters: &[VersionFilter],
+    rules: &Rules,
+    transforms: &Transforms,
+    layers: &[crate::auth::AuthChecks],
+) -> Vec<T> {
     if filters.is_empty()
         && caller.is_none_or(|a| a.task_version.is_none())
         && entries.iter().all(|e| e.version_id().is_none())
     {
         return entries;
+    }
+    // A custom transform can expose the same registration under several
+    // names. Each alias can have its own newest visible version. Keep
+    // eligible candidates separate until the transform has named them.
+    if !transforms.is_empty() && rules.active() && caller.is_some_and(|a| a.listing_rules.is_some())
+    {
+        return entries
+            .into_iter()
+            .filter(|entry| {
+                choose(
+                    &[(0, entry)],
+                    caller,
+                    filters,
+                    &Rules::default(),
+                    transforms,
+                    layers,
+                )
+                .is_some()
+            })
+            .collect();
     }
     let mut groups: Vec<Vec<(usize, &dyn Entry)>> = Vec::new();
     let mut slots = HashMap::new();
@@ -203,7 +255,7 @@ pub(crate) fn selected<T: Entry>(
     }
     let choices: Vec<_> = groups
         .iter()
-        .filter_map(|group| choose(group, caller, &filters, &rules, &transforms, &layers))
+        .filter_map(|group| choose(group, caller, filters, rules, transforms, layers))
         .collect();
     let mut entries: Vec<_> = entries.into_iter().map(Some).collect();
     choices

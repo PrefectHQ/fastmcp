@@ -101,10 +101,10 @@ impl Registry {
             .map(Prompt::guarded)
     }
 
-    pub(crate) fn get(&self, name: &str) -> Option<Prompt> {
+    pub(crate) fn get(&self, name: &str, version: Option<&str>) -> Option<Prompt> {
         self.prompts
             .iter()
-            .find(|prompt| prompt.name() == name)
+            .find(|prompt| prompt.name() == name && prompt.version_id() == version)
             .cloned()
     }
 

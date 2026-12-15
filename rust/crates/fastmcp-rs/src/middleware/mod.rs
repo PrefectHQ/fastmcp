@@ -48,7 +48,7 @@ pub use self::builtin::{
 pub(crate) use self::builtin::{InjectedCall, prevent_caching, timed_out_message, within};
 #[cfg(feature = "rate-limit")]
 pub use self::builtin::{RateLimitingMiddleware, SlidingWindowRateLimitingMiddleware};
-pub(crate) use self::chain::{Hooked, run, run_with_span};
+pub(crate) use self::chain::{CURRENT, Hooked, run, run_with_span};
 pub(crate) use self::error::{Kind as ErrorKind, Subject};
 pub use self::{
     error::RequestError,

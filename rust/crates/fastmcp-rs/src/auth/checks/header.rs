@@ -15,15 +15,12 @@ use crate::{auth::Access, protocol, server::ServerHandle};
 /// The definition of the tool named `name`, when the caller may run it.
 /// Outside a caller's scope the caller is one with no token.
 pub(crate) fn caller_tool(server: &ServerHandle, name: &str) -> Option<protocol::Tool> {
-    // On a server with transforms, the HTTP service looked the called tool
-    // up through them, so a name they do not serve has no tool here even
-    // when the registry has one by that name.
-    if crate::transforms::server::transformed(server) {
+    // An injected or transformed definition can replace a local one.
+    // Even an absent result is final when the HTTP lookup ran.
+    if current_caller().is_some() {
         return provided_tool(name);
     }
-    let access = current_caller().unwrap_or_else(|| Access::new(None, false));
-    let own = crate::tools::serve::runnable(server, &access, name);
-    own.or(provided_tool(name))
+    crate::tools::serve::runnable(server, &Access::new(None, false), name)
 }
 
 #[cfg(feature = "http-server")]

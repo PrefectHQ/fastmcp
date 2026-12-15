@@ -17,9 +17,8 @@ use crate::protocol;
 #[derive(Clone)]
 struct Scope {
     access: Access,
-    /// The definition of the tool the request calls, when a provider
-    /// serves it.  rmcp's header check reads it, since that check's lookup
-    /// is synchronous and a provider's is not.
+    /// The HTTP service resolves the tool with the request context before
+    /// rmcp's synchronous header lookup.
     provided: Option<protocol::Tool>,
 }
 
@@ -33,8 +32,7 @@ pub(crate) async fn with_caller<F: Future>(caller: Access, serve: F) -> F::Outpu
     with_caller_calling(caller, None, serve).await
 }
 
-/// [`with_caller`], with `provided`, the definition of the tool a provider
-/// serves that the request calls, which [`provided_tool`] returns.
+/// [`with_caller`], with the resolved definition for [`provided_tool`].
 pub(crate) async fn with_caller_calling<F: Future>(
     caller: Access,
     provided: Option<protocol::Tool>,
@@ -57,8 +55,7 @@ pub(crate) fn current_caller() -> Option<Access> {
     CALLER.try_with(|scope| scope.access.clone()).ok()
 }
 
-/// The definition of the tool named `name` that a provider serves and the
-/// request the running task serves calls.
+/// The definition of the tool named `name` that the request calls.
 pub(crate) fn provided_tool(name: &str) -> Option<protocol::Tool> {
     let provided = CALLER.try_with(|scope| scope.provided.clone()).ok();
     provided.flatten().filter(|tool| tool.name == name)

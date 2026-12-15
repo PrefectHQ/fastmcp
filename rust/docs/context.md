@@ -460,8 +460,11 @@ A resource or prompt that asks the client for input fails the call, because
 an in-process call has no client to ask. Once the server's lifespan has
 stopped (its last `Running` or connection ended, until it starts again), every
 call fails, including one from a detached context that outlived its request.
-A server that never started, or that an embedded `http_service` serves without
-`start`, is not stopped.
+Shutdown waits for in-process calls already running before it stops
+extensions. A handler calling `Running::stop` on its own server schedules
+the stop on another task so it can finish. The tasks extension cancels
+its own worker when it stops. A server that never started, or that an
+embedded `http_service` serves without `start`, is not stopped.
 
 ## Making values from the request
 

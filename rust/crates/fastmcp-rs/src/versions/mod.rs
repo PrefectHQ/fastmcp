@@ -8,7 +8,9 @@ mod filter;
 mod mount;
 pub(crate) use mount::Mount;
 mod pep440;
+mod provided;
 mod registry;
+pub(crate) use provided::{advertised, provided, provider_list};
 
 pub use filter::VersionFilter;
 pub(crate) use registry::{Entry, metadata, remove, selected};
