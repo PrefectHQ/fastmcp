@@ -1,10 +1,10 @@
 const $ = (id) => document.getElementById(id);
 const DATA_URL =
-  window.location.origin === "https://prefecthq.github.io"
+  window.location.hostname !== "localhost"
     ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/backlog.json"
     : new URL("backlog.json", window.location.href).href;
 const TRIAGE_URL =
-  window.location.origin === "https://prefecthq.github.io"
+  window.location.hostname !== "localhost"
     ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/triage.json"
     : new URL("triage.json", window.location.href).href;
 const TZ = "America/Chicago";

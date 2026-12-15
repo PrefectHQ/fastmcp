@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id);
 let snapshot;
 let rankingLimit = 10;
 const snapshotUrl =
-  window.location.origin === "https://prefecthq.github.io"
+  window.location.hostname !== "localhost"
     ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/status.json"
     : new URL("status.json", window.location.href);
 
