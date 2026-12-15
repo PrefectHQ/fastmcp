@@ -1,18 +1,55 @@
 ---
 title: Anthropic API 🤝 FastMCP
 sidebarTitle: Anthropic API
-description: Connect FastMCP servers to the Anthropic API
+description: Choose between Claude client tools and a shared FastMCP server, then connect the server to the Anthropic Messages API.
 icon: message-code
 ---
 
 import { VersionBadge } from "/snippets/version-badge.mdx"
 
+Use Anthropic’s Claude API to call a model and FastMCP to share tools across applications. FastMCP is a Python framework for building servers and clients that speak the Model Context Protocol (MCP).
 
-Anthropic's [Messages API](https://docs.anthropic.com/en/api/messages) supports MCP servers as remote tool sources. This tutorial will show you how to create a FastMCP server and deploy it to a public URL, then how to call it from the Messages API.
+| Who needs your tool? | Where to start |
+| --- | --- |
+| One Claude application | Use Anthropic’s Claude API with client tools. |
+| Several assistants that can discover tools over MCP | Expose the Python function through FastMCP. |
+| A Claude app that needs an existing remote MCP tool | Connect Claude to the server through Anthropic’s beta MCP connector. |
 
-<Tip>
-Currently, the MCP connector only accesses **tools** from MCP servers—it queries the `list_tools` endpoint and exposes those functions to Claude. Other MCP features like resources and prompts are not currently supported. You can read more about the MCP connector in the [Anthropic documentation](https://docs.anthropic.com/en/docs/agents-and-tools/mcp-connector).
-</Tip>
+## Choose between Claude client tools and an MCP server
+
+### One Claude app needs an order lookup
+
+A support agent asks, “Has order 4821 shipped?” Your support app already knows which customer the agent is helping and how to query the order service.
+
+With [Claude client tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview), you send the Messages API a description of `get_order_status` and a schema for its `order_id` argument. When Claude returns a `tool_use` block for order 4821, your app has three jobs.
+
+1. Check that the agent can view order 4821.
+2. Fetch its status from the order service.
+3. Send the status back to Claude in a `tool_result` block.
+
+That lookup can stay in the same process as the rest of your app. You can test and deploy it with the support workflow, without running an MCP server.
+
+### A second assistant needs the same lookup
+
+Now the warehouse team wants to check shipments from its own MCP-compatible assistant. Both teams need the same definition of “shipped.” Does printing a label count, or must the carrier have scanned the parcel?
+
+Keep that rule in the order service. If the apps share a Python library and deploy together, keep the lookup in that library. An MCP server makes sense when the warehouse team needs to check shipments from a third-party assistant that can discover and call tools over HTTP but has no way to import your Python library or run your code locally.
+
+Expose the existing lookup as a [FastMCP tool](/servers/tools) with `@mcp.tool`. FastMCP uses the function's type annotations to build the input schema and its docstring to describe the lookup. Each [MCP client](/clients/client) can list the available tools and call the same function. With a shared HTTP server, you can update the implementation in one place. Your team also takes responsibility for keeping that endpoint available and checking each caller's access to the requested order.
+
+### How Claude connects to FastMCP
+
+For a remote server, Anthropic's [MCP connector for the Messages API](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector) (beta) can handle the MCP client work. Configure the server URL and allow the order lookup in the toolset. The connector supports tool calls and requires a publicly reachable HTTP endpoint. A local server running over standard input and output (`stdio`) needs a different route.
+
+For a local lookup, run an MCP client inside your app. Pass the tool definition to Claude, forward the requested call to the local server and return the result to Claude. This keeps the server off the public internet. The tool result you send to Claude still leaves your app, so return only the shipment fields the assistant needs.
+
+[FastMCP](https://github.com/PrefectHQ/fastmcp) and [Anthropic's Python SDK](https://github.com/anthropics/anthropic-sdk-python/blob/main/LICENSE) are open source under Apache 2.0. [Claude API usage](https://platform.claude.com/docs/en/about-claude/pricing) is a separate paid service. You can test the FastMCP lookup directly with an MCP client before making any model calls.
+
+### Where the official MCP Python SDK fits
+
+The [official MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) also builds MCP servers and clients. If your team already uses it to serve the order lookup, you can keep that server and connect Claude to it. Choosing a Python implementation is a separate decision from choosing a model.
+
+The following example connects the Messages API to a remote FastMCP server. The beta connector supports tools only. To read resources or fetch prompts, use an MCP client in your application.
 
 ## Create a Server
 
