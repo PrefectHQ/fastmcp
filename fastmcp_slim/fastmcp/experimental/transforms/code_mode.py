@@ -4,10 +4,14 @@ import json
 import sys
 from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from pydantic_monty import ResourceLimits
+
+    from fastmcp.client.group import ToolRoute
 
 
 import anyio
@@ -39,6 +43,40 @@ SearchFn = Callable[[Sequence[Tool], str], Awaitable[Sequence[Tool]]]
 
 DiscoveryToolFactory = Callable[[GetToolCatalog], Tool]
 """Factory that receives catalog access and returns a synthetic Tool."""
+
+
+@dataclass(frozen=True)
+class CodeModeCallContext:
+    """Execution-scoped context passed to a ``call_tool_hook``.
+
+    Attributes:
+        execution_id: Unique identifier shared by all ``call_tool()`` calls
+            within a single ``execute()`` run.
+        call_index: 1-based sequence number of this call within the execution.
+        tool_name: Public tool name requested by the sandbox code.
+        params: Arguments passed to ``call_tool()``.
+        state: Mutable per-``execute()`` dictionary shared across calls in the
+            same execution and isolated between separate executions.
+        route: Resolved ``ToolRoute`` (``server_name``, ``client``,
+            ``upstream_name``) when running on a ``ClientGroup``, else ``None``.
+        tool: Resolved ``Tool`` object when available (always populated on the
+            server-side ``CodeMode`` transform path).
+    """
+
+    execution_id: str
+    call_index: int
+    tool_name: str
+    params: dict[str, Any]
+    state: dict[str, Any]
+    route: "ToolRoute | None" = None
+    tool: Tool | None = None
+
+
+CallToolNext = Callable[[str, dict[str, Any]], Awaitable[ToolResult]]
+"""Invoke the underlying tool and return its normalized ``ToolResult``."""
+
+CallToolHook = Callable[[CodeModeCallContext, CallToolNext], Awaitable[ToolResult]]
+"""Execution-scoped interceptor around ``call_tool()`` inside ``execute()``."""
 
 
 # ---------------------------------------------------------------------------
@@ -664,12 +702,14 @@ class CodeMode(CatalogTransform):
         execute_description: str | None = None,
         max_tool_calls: int | None = 50,
         wall_clock_timeout_secs: float | None = None,
+        call_tool_hook: CallToolHook | None = None,
     ) -> None:
         super().__init__()
         self.execute_tool_name = execute_tool_name
         self.execute_description = execute_description
         self.max_tool_calls = max_tool_calls
         self.wall_clock_timeout_secs = wall_clock_timeout_secs
+        self.call_tool_hook = call_tool_hook
         self.sandbox_provider = sandbox_provider or MontySandboxProvider()
 
         self._discovery_factories = (
@@ -765,17 +805,18 @@ class CodeMode(CatalogTransform):
         ) -> Any:
             """Execute tool calls using Python code."""
 
+            execution_id = uuid4().hex
+            execution_state: dict[str, Any] = {}
             call_count = 0
 
             async def call_tool(tool_name: str, params: dict[str, Any]) -> Any:
                 nonlocal call_count
-                if max_tool_calls is not None:
-                    call_count += 1
-                    if call_count > max_tool_calls:
-                        raise ToolError(
-                            f"Tool call limit exceeded: at most {max_tool_calls} "
-                            "call_tool() invocations are allowed per execute()."
-                        )
+                call_count += 1
+                if max_tool_calls is not None and call_count > max_tool_calls:
+                    raise ToolError(
+                        f"Tool call limit exceeded: at most {max_tool_calls} "
+                        "call_tool() invocations are allowed per execute()."
+                    )
 
                 backend_tools = await transform.get_tool_catalog(ctx)
                 tool = transform._find_tool(tool_name, backend_tools)
@@ -791,10 +832,30 @@ class CodeMode(CatalogTransform):
                         "GetSchemas(name=...), or execute_tool_name=...)."
                     )
 
-                try:
-                    result = await ctx.fastmcp.call_tool(tool.name, params)
-                except (ToolError, ValidationError) as exc:
-                    raise ToolError(_legible_call_error(tool_name, tool, exc)) from exc
+                async def call_next(
+                    name: str, arguments: dict[str, Any]
+                ) -> ToolResult:
+                    target_name = tool.name if name == tool_name else name
+                    try:
+                        return await ctx.fastmcp.call_tool(target_name, arguments)
+                    except (ToolError, ValidationError) as exc:
+                        raise ToolError(
+                            _legible_call_error(tool_name, tool, exc)
+                        ) from exc
+
+                hook = transform.call_tool_hook
+                if hook is not None:
+                    call_ctx = CodeModeCallContext(
+                        execution_id=execution_id,
+                        call_index=call_count,
+                        tool_name=tool_name,
+                        params=params,
+                        state=execution_state,
+                        tool=tool,
+                    )
+                    result = await hook(call_ctx, call_next)
+                else:
+                    result = await call_next(tool_name, params)
                 if result.is_error:
                     raise ToolError(
                         _legible_call_error(tool_name, tool, _error_detail(result))
@@ -825,7 +886,10 @@ class CodeMode(CatalogTransform):
 
 
 __all__ = [
+    "CallToolHook",
+    "CallToolNext",
     "CodeMode",
+    "CodeModeCallContext",
     "GetSchemas",
     "GetTags",
     "GetToolCatalog",

@@ -14,17 +14,21 @@ from __future__ import annotations
 from collections.abc import Sequence
 from types import TracebackType
 from typing import Annotated, Any
+from uuid import uuid4
 
 import mcp_types
 from pydantic import Field
 
 from fastmcp.client.client import CallToolResult, Client
-from fastmcp.client.group import ClientGroup
+from fastmcp.client.group import ClientGroup, ToolRoute
 from fastmcp.client.mixins.tools import _parse_call_tool_result
 from fastmcp.exceptions import FastMCPError, NotFoundError, ToolError
 from fastmcp.experimental.transforms.code_mode import (
     _DEFAULT_EXECUTE_DESCRIPTION,
     _EXECUTE_CODE_DESCRIPTION,
+    CallToolHook,
+    CallToolNext,
+    CodeModeCallContext,
     DiscoveryToolFactory,
     MontySandboxProvider,
     SandboxProvider,
@@ -98,10 +102,12 @@ class CodeModeClient:
         execute_tool_name: str = "execute",
         execute_description: str | None = None,
         max_tool_calls: int | None = 50,
+        call_tool_hook: CallToolHook | None = None,
     ) -> None:
         self._client = client
         self.sandbox_provider = sandbox_provider or MontySandboxProvider()
         self.max_tool_calls = max_tool_calls
+        self.call_tool_hook = call_tool_hook
         self._catalog: dict[str, Tool] = {}
 
         factories = (
@@ -217,25 +223,56 @@ class CodeModeClient:
         ) -> Any:
             """Execute tool calls using Python code."""
 
+            execution_id = uuid4().hex
+            execution_state: dict[str, Any] = {}
             call_count = 0
 
             async def call_tool(tool_name: str, params: dict[str, Any]) -> Any:
                 nonlocal call_count
+                call_count += 1
                 max_tool_calls = code_mode.max_tool_calls
-                if max_tool_calls is not None:
-                    call_count += 1
-                    if call_count > max_tool_calls:
-                        raise ToolError(
-                            f"Tool call limit exceeded: at most {max_tool_calls} "
-                            "call_tool() invocations are allowed per execute()."
-                        )
+                if max_tool_calls is not None and call_count > max_tool_calls:
+                    raise ToolError(
+                        f"Tool call limit exceeded: at most {max_tool_calls} "
+                        "call_tool() invocations are allowed per execute()."
+                    )
 
-                try:
-                    raw = await code_mode._client.call_tool_mcp(tool_name, params)
-                except KeyError:
-                    # A ClientGroup has no route for this name.
-                    raise NotFoundError(f"Unknown tool: {tool_name}") from None
-                result = ToolResult.from_mcp_result(raw)
+                route: ToolRoute | None = None
+                if isinstance(code_mode._client, ClientGroup):
+                    try:
+                        route = await code_mode._client.resolve_tool(tool_name)
+                    except KeyError:
+                        raise NotFoundError(f"Unknown tool: {tool_name}") from None
+
+                async def call_next(
+                    name: str, arguments: dict[str, Any]
+                ) -> ToolResult:
+                    try:
+                        if route is not None and name == tool_name:
+                            raw = await route.client.call_tool_mcp(
+                                route.upstream_name, arguments
+                            )
+                        else:
+                            raw = await code_mode._client.call_tool_mcp(name, arguments)
+                    except KeyError:
+                        # A ClientGroup has no route for this name.
+                        raise NotFoundError(f"Unknown tool: {name}") from None
+                    return ToolResult.from_mcp_result(raw)
+
+                hook = code_mode.call_tool_hook
+                if hook is not None:
+                    call_ctx = CodeModeCallContext(
+                        execution_id=execution_id,
+                        call_index=call_count,
+                        tool_name=tool_name,
+                        params=params,
+                        state=execution_state,
+                        route=route,
+                        tool=code_mode._catalog.get(tool_name),
+                    )
+                    result = await hook(call_ctx, call_next)
+                else:
+                    result = await call_next(tool_name, params)
                 if result.is_error:
                     raise ToolError(await code_mode._call_error(tool_name, result))
                 return _unwrap_tool_result(result)
@@ -247,4 +284,9 @@ class CodeModeClient:
         return Tool.from_function(fn=execute, name=name, description=description)
 
 
-__all__ = ["CodeModeClient"]
+__all__ = [
+    "CallToolHook",
+    "CallToolNext",
+    "CodeModeCallContext",
+    "CodeModeClient",
+]
