@@ -114,7 +114,9 @@ server = [
     "py-key-value-aio[filetree,memory]>=0.4.6,<0.6.0",
     "pyperclip>=1.9.0",
     "python-multipart>=0.0.26",
-    "uncalled-for>=0.6.1",
+    # 0.6.1's signature caches pin user functions for the process lifetime.
+    # 0.6.3 holds them weakly, so a dropped server can be collected.
+    "uncalled-for>=0.6.3",
     "uvicorn>=0.35",
     "watchfiles>=1.0.0",
     "websockets>=15.0.1",
