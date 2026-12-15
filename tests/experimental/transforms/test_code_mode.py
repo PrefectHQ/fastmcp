@@ -5,7 +5,13 @@ import json
 from typing import Any, cast
 
 import pytest
-from mcp_types import ImageContent, TextContent
+from mcp_types import (
+    ElicitRequest,
+    ElicitRequestFormParams,
+    ImageContent,
+    InputRequiredResult,
+    TextContent,
+)
 
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
@@ -20,7 +26,7 @@ from fastmcp.experimental.transforms.code_mode import (
 )
 from fastmcp.server.context import Context
 from fastmcp.server.transforms.namespace import Namespace
-from fastmcp.tools.base import Tool, ToolResult
+from fastmcp.tools.base import InputRequiredToolResult, Tool, ToolResult
 
 requires_monty = pytest.mark.skipif(
     importlib.util.find_spec("pydantic_monty") is None,
@@ -1226,6 +1232,66 @@ async def test_code_mode_is_error_result_raises_in_sandbox() -> None:
     assert caught is not None
     assert "call_tool('flaky') failed" in caught
     assert "backend exploded" in caught
+
+
+async def test_code_mode_input_required_propagates_to_client() -> None:
+    """An inner tool's client-input ask reaches the client, not the sandbox.
+
+    Regression (#7246): a guard tool returning InputRequiredResult has empty
+    content and is_error=False, so execute() unwrapped it into an empty
+    string and reported success without ever asking the client.
+    """
+    mcp = FastMCP("CodeMode InputRequired")
+
+    @mcp.tool
+    async def guarded() -> InputRequiredResult:
+        return InputRequiredResult(
+            input_requests={
+                "ok": ElicitRequest(
+                    params=ElicitRequestFormParams(
+                        message="Allow?",
+                        requested_schema={"type": "object", "properties": {}},
+                    )
+                )
+            }
+        )
+
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+
+    result = await _run_tool(
+        mcp, "execute", {"code": "return await call_tool('guarded', {})"}
+    )
+    assert isinstance(result, InputRequiredToolResult)
+    assert set(result.input_required.input_requests) == {"ok"}
+
+
+async def test_code_mode_input_required_not_swallowed_by_script_except() -> None:
+    """A script-level except cannot turn a client-input ask into a result."""
+    mcp = FastMCP("CodeMode InputRequired Except")
+
+    @mcp.tool
+    async def guarded() -> InputRequiredResult:
+        return InputRequiredResult(
+            input_requests={
+                "ok": ElicitRequest(
+                    params=ElicitRequestFormParams(
+                        message="Allow?",
+                        requested_schema={"type": "object", "properties": {}},
+                    )
+                )
+            }
+        )
+
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+
+    code = (
+        "try:\n"
+        "    return await call_tool('guarded', {})\n"
+        "except Exception:\n"
+        "    return 'swallowed'\n"
+    )
+    result = await _run_tool(mcp, "execute", {"code": code})
+    assert isinstance(result, InputRequiredToolResult)
 
 
 @requires_monty

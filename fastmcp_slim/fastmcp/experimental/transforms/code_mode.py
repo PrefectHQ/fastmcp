@@ -23,7 +23,7 @@ from fastmcp.server.transforms.search.base import (
     serialize_tools_for_output_json,
     serialize_tools_for_output_markdown,
 )
-from fastmcp.tools.base import Tool, ToolResult
+from fastmcp.tools.base import InputRequiredToolResult, Tool, ToolResult
 from fastmcp.utilities.async_utils import is_coroutine_function
 from fastmcp.utilities.versions import VersionSpec
 
@@ -766,6 +766,12 @@ class CodeMode(CatalogTransform):
             """Execute tool calls using Python code."""
 
             call_count = 0
+            # An inner tool's client-input ask (SEP-2322) cannot be answered
+            # inside the sandbox, and its result carries no content to unwrap.
+            # Record the first ask so execute() can return it to the client
+            # instead of reporting an empty success; recording it (rather than
+            # only raising) keeps a script-level `except` from swallowing it.
+            input_required: list[InputRequiredToolResult] = []
 
             async def call_tool(tool_name: str, params: dict[str, Any]) -> Any:
                 nonlocal call_count
@@ -795,6 +801,14 @@ class CodeMode(CatalogTransform):
                     result = await ctx.fastmcp.call_tool(tool.name, params)
                 except (ToolError, ValidationError) as exc:
                     raise ToolError(_legible_call_error(tool_name, tool, exc)) from exc
+                if isinstance(result, InputRequiredToolResult):
+                    if not input_required:
+                        input_required.append(result)
+                    raise ToolError(
+                        f"call_tool({tool_name!r}) needs client input, which "
+                        "cannot be asked from inside execute(); the request "
+                        "is returned to the client instead."
+                    )
                 if result.is_error:
                     raise ToolError(
                         _legible_call_error(tool_name, tool, _error_detail(result))
@@ -808,14 +822,24 @@ class CodeMode(CatalogTransform):
                 code,
                 external_functions={"call_tool": call_tool},
             )
-            if timeout is None:
-                return await run
             try:
-                return await asyncio.wait_for(run, timeout)
+                if timeout is None:
+                    result = await run
+                else:
+                    result = await asyncio.wait_for(run, timeout)
             except TimeoutError as exc:
+                if input_required:
+                    return input_required[0].input_required
                 raise ToolError(
                     f"Execution exceeded the wall-clock limit of {timeout} seconds."
                 ) from exc
+            except ToolError:
+                if input_required:
+                    return input_required[0].input_required
+                raise
+            if input_required:
+                return input_required[0].input_required
+            return result
 
         return Tool.from_function(
             fn=execute,
