@@ -1050,6 +1050,37 @@ def _combine_schemas(route: HTTPRoute) -> dict[str, Any]:
     return schema
 
 
+def _is_binary_string_schema(schema: dict[str, Any]) -> bool:
+    """Raw file content, declared with `format: binary`.
+
+    `contentMediaType` and `contentEncoding` describe data inside a JSON string,
+    which is still an ordinary JSON string with its own output schema.
+    """
+    return schema.get("type") == "string" and schema.get("format") == "binary"
+
+
+# JSON-compatible media types, in order of preference for the output schema
+_JSON_COMPATIBLE_TYPES = (
+    "application/json",
+    "application/vnd.api+json",
+    "application/hal+json",
+    "application/ld+json",
+    "text/json",
+)
+
+
+def _is_json_media_type(content_type: str) -> bool:
+    bare = content_type.split(";")[0].strip().lower()
+    return bare in _JSON_COMPATIBLE_TYPES or bare.endswith("+json")
+
+
+def _declares_json_document(content_type: str, schema: Any) -> bool:
+    """Whether a response media type carries a JSON document rather than a file."""
+    if not _is_json_media_type(content_type):
+        return False
+    return not (isinstance(schema, dict) and _is_binary_string_schema(schema))
+
+
 def extract_output_schema_from_responses(
     responses: dict[str, ResponseInfo],
     schema_definitions: dict[str, Any] | None = None,
@@ -1058,11 +1089,12 @@ def extract_output_schema_from_responses(
     """
     Extract output schema from OpenAPI responses for use as MCP tool output schema.
 
-    The primary success response keeps its existing schema. Distinct JSON
-    schemas from other declared successes form a union, since any of them can
-    be returned by the operation. Non-object results are wrapped to comply
-    with MCP requirements. If any successful response has no content, there
-    is no output schema, since the operation may answer without a body.
+    The primary success response keeps its schema, and distinct JSON schemas
+    from other declared successes form a union, since any of them can be
+    returned. Non-object results are wrapped to comply with MCP requirements.
+    When any successful response has no content, or can return a non-JSON body
+    (files, text) through any of its media types, there is no output schema,
+    since the operation may answer without structured content.
 
     Args:
         responses: Dictionary of ResponseInfo objects keyed by status code
@@ -1076,9 +1108,17 @@ def extract_output_schema_from_responses(
         return None
 
     # MCP requires structured content from a tool that advertises an output
-    # schema, which a bodiless success response (e.g. 204) cannot provide.
+    # schema, which a bodiless success response (e.g. 204) or a non-JSON body
+    # (a file or text, returned as content blocks) cannot provide.
     if any(
-        status_code.startswith("2") and not resp_info.content_schema
+        status_code.startswith("2")
+        and (
+            not resp_info.content_schema
+            or not all(
+                _declares_json_document(content_type, content_schema)
+                for content_type, content_schema in resp_info.content_schema.items()
+            )
+        )
         for status_code, resp_info in responses.items()
     ):
         return None
@@ -1109,25 +1149,13 @@ def extract_output_schema_from_responses(
     if primary_schema is None:
         return None
 
+    # Every success response is JSON by now, so each one joins the union.
     output_schemas = [primary_schema]
     for status_code, alternative in responses.items():
         if alternative is response_info or not status_code.startswith("2"):
             continue
-        # Other media types retain their existing handling. This union covers
-        # JSON successes, whose structured content is validated by MCP clients.
-        json_content = {
-            media_type: schema
-            for media_type, schema in alternative.content_schema.items()
-            if (normalized := media_type.split(";", 1)[0].strip().lower())
-            in {"application/json", "text/json"}
-            or normalized.endswith("+json")
-        }
-        if not json_content:
-            continue
         schema = _extract_response_output_schema(
-            ResponseInfo(content_schema=json_content),
-            schema_definitions,
-            openapi_version,
+            alternative, schema_definitions, openapi_version
         )
         if schema is None:
             return None
@@ -1145,28 +1173,28 @@ def _extract_response_output_schema(
     openapi_version: str | None,
 ) -> dict[str, Any] | None:
     """Convert one response using the established media-type and wrapping rules."""
-    # Prefer application/json, then fall back to other JSON-compatible types
-    json_compatible_types = [
-        "application/json",
-        "application/vnd.api+json",
-        "application/hal+json",
-        "application/ld+json",
-        "text/json",
-    ]
+    # Declared types may carry parameters or odd casing (`Application/JSON;
+    # charset=utf-8`), so compare on the bare lowercase media type.
+    bare_types = {
+        content_type.split(";")[0].strip().lower(): content_schema
+        for content_type, content_schema in reversed(
+            list(response_info.content_schema.items())
+        )
+    }
 
     schema = None
-    for content_type in json_compatible_types:
-        if content_type in response_info.content_schema:
-            schema = response_info.content_schema[content_type]
+    # Prefer application/json, then fall back to other JSON-compatible types
+    for content_type in _JSON_COMPATIBLE_TYPES:
+        if content_type in bare_types:
+            schema = bare_types[content_type]
             break
 
-    # If no JSON-compatible type found, try the first available content type
-    if schema is None and response_info.content_schema:
-        first_content_type = next(iter(response_info.content_schema))
-        schema = response_info.content_schema[first_content_type]
-        logger.debug(
-            f"Using non-JSON content type for output schema: {first_content_type}"
-        )
+    # Any other structured-syntax JSON type (e.g. application/vnd.acme+json)
+    if schema is None:
+        for content_type, content_schema in bare_types.items():
+            if content_type.endswith("+json"):
+                schema = content_schema
+                break
 
     if not schema or not isinstance(schema, dict):
         return None

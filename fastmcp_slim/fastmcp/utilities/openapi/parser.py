@@ -37,6 +37,7 @@ from .models import (
 from .schemas import (
     _combine_schemas_and_map_params,
     _discriminator_target_name,
+    _is_json_media_type,
     _ref_component_name,
     _replace_ref_with_defs,
     _with_implicit_discriminator_mappings,
@@ -473,12 +474,17 @@ class OpenAPIParser(
         return None
 
     def _extract_responses(
-        self, operation_responses: dict[str, Any] | None, *, json_only: bool = False
+        self,
+        operation_responses: dict[str, Any] | None,
+        *,
+        json_schemas_only: bool = False,
     ) -> dict[str, ResponseInfo]:
         """Extract and resolve response information.
 
-        Keeps the primary response and other JSON or bodiless successes,
-        without importing error schemas into the tool's output schema.
+        Keeps the primary response and every other success, without importing
+        error schemas into the tool's output schema. Other successes record
+        non-JSON media types without their schemas, which only need to show the
+        operation can answer without structured content.
         """
         extracted_responses: dict[str, ResponseInfo] = {}
 
@@ -511,13 +517,9 @@ class OpenAPIParser(
             # Extract content schemas
             if hasattr(response, "content") and response.content:
                 for media_type_str, media_type_obj in response.content.items():
-                    if json_only:
-                        media_type = media_type_str.split(";", 1)[0].strip().lower()
-                        if media_type not in {
-                            "application/json",
-                            "text/json",
-                        } and not media_type.endswith("+json"):
-                            continue
+                    if json_schemas_only and not _is_json_media_type(media_type_str):
+                        resp_info.content_schema.setdefault(media_type_str, {})
+                        continue
                     if (
                         media_type_obj
                         and hasattr(media_type_obj, "media_type_schema")
@@ -567,9 +569,6 @@ class OpenAPIParser(
                         # type inference can still use the declared content type.
                         resp_info.content_schema.setdefault(media_type_str, {})
 
-                if json_only and not resp_info.content_schema:
-                    return extracted_responses
-
             extracted_responses[str(status_code)] = resp_info
         except ValueError as e:
             # Re-raise ValueError for external reference errors
@@ -593,7 +592,7 @@ class OpenAPIParser(
             if other_status != status_code and str(other_status).startswith("2"):
                 extracted_responses.update(
                     self._extract_responses(
-                        {other_status: other_response}, json_only=True
+                        {other_status: other_response}, json_schemas_only=True
                     )
                 )
         return extracted_responses
