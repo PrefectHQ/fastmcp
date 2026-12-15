@@ -1117,43 +1117,55 @@ def _validate_any_of(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
     return result if preserved else value
 
 
-def _converts_string(tp: Any) -> bool:
-    """Whether a declared field type rewrites the string it is given on purpose.
-
-    `format: json` decodes the text and `format: email` normalizes the address,
-    so the hydrated value need not equal the string that was sent.
-    """
-    if tp is Json or tp is EmailStr:
-        return True
-    if get_origin(tp) is Annotated:
-        return any(type(m) is Json for m in get_args(tp)[1:]) or _converts_string(
-            get_args(tp)[0]
-        )
-    if get_origin(tp) in (Union, UnionType):
-        return any(_converts_string(arg) for arg in get_args(tp))
-    return False
+def _extra_value_type(model: type[BaseModel]) -> Any:
+    """The declared type of a model's additional properties, or `Any`."""
+    for cls in model.__mro__:
+        annotation = cls.__dict__.get("__annotations__", {}).get("__pydantic_extra__")
+        if get_origin(annotation) is dict:
+            return get_args(annotation)[1]
+    return Any
 
 
-def _item_type(tp: Any) -> Any:
-    """The declared element type of a list field, or `Any` when unknown."""
-    if get_origin(tp) is Annotated:
-        tp = get_args(tp)[0]
-    if get_origin(tp) in (Union, UnionType):
-        lists = [arg for arg in get_args(tp) if get_origin(arg) is list]
-        tp = lists[0] if len(lists) == 1 else Any
-    args = get_args(tp) if get_origin(tp) is list else ()
-    return args[0] if args else Any
+def _sequence_item_type(declared: Any, index: int) -> Any:
+    """The declared type at one position of a list or tuple, or `Any`."""
+    args = get_args(declared)
+    if get_origin(declared) is list and args:
+        return args[0]
+    if get_origin(declared) is tuple and args:
+        if len(args) == 2 and args[1] is Ellipsis:
+            return args[0]
+        return args[index] if index < len(args) else Any
+    return Any
 
 
 def _preserves_json_value(raw: Any, hydrated: Any, declared: Any = Any) -> bool:
     """Whether `hydrated` carries the same JSON values as `raw`.
 
-    Strings may hydrate to formatted types such as dates or UUIDs, and a field
-    declared as a converting format (`json`, `email`) may change its string.
-    Object keys that the hydrated class does not declare are ignored, as they
-    are for any object schema without `additionalProperties`.
+    `declared` is the type the value was hydrated against, walked alongside
+    the value through fields, mapping values, and array positions. Strings may
+    hydrate to formatted types such as dates or UUIDs, and a string at a
+    converting format (`json`, `email`) may change on purpose. Object keys that
+    the hydrated class does not declare are ignored, as they are for any object
+    schema without `additionalProperties`.
     """
-    if isinstance(raw, str) and _converts_string(declared):
+    origin = get_origin(declared)
+    if origin is Annotated:
+        base, *metadata = get_args(declared)
+        if isinstance(raw, str) and any(type(m) is Json for m in metadata):
+            return True
+        if isinstance(raw, list) and any(
+            isinstance(m, GetPydanticSchema) for m in metadata
+        ):
+            # `_create_prefix_items_type` declares tuple[tuple[positions], tail].
+            positions_type, tail = get_args(base)
+            positions = get_args(positions_type)
+            padding = (tail,) * max(len(raw) - len(positions), 0)
+            positional = tuple[(*positions, *padding)]  # ty:ignore[invalid-type-form]
+            return _preserves_json_value(raw, hydrated, positional)
+        return _preserves_json_value(raw, hydrated, base)
+    if origin in (Union, UnionType):
+        return any(_preserves_json_value(raw, hydrated, a) for a in get_args(declared))
+    if isinstance(raw, str) and (declared is Json or declared is EmailStr):
         return True
     if isinstance(raw, Mapping):
         if is_dataclass(hydrated) and not isinstance(hydrated, type):
@@ -1166,11 +1178,13 @@ def _preserves_json_value(raw: Any, hydrated: Any, declared: Any = Any) -> bool:
                 if key in names
             )
         if isinstance(hydrated, BaseModel):
+            model = type(hydrated)
             names = {
                 info.alias or name: (name, info.annotation)
-                for name, info in type(hydrated).model_fields.items()
+                for name, info in model.model_fields.items()
             }
             extra = hydrated.__pydantic_extra__ or {}
+            extra_type = _extra_value_type(model)
             for key, item in raw.items():
                 if key in names:
                     name, annotation = names[key]
@@ -1178,12 +1192,16 @@ def _preserves_json_value(raw: Any, hydrated: Any, declared: Any = Any) -> bool:
                         item, getattr(hydrated, name), annotation
                     ):
                         return False
-                elif key in extra and not _preserves_json_value(item, extra[key]):
+                elif key in extra and not _preserves_json_value(
+                    item, extra[key], extra_type
+                ):
                     return False
             return True
         if isinstance(hydrated, Mapping):
+            value_type = get_args(declared)[1] if origin is dict else Any
             return hydrated.keys() == raw.keys() and all(
-                _preserves_json_value(item, hydrated[key]) for key, item in raw.items()
+                _preserves_json_value(item, hydrated[key], value_type)
+                for key, item in raw.items()
             )
         return False
     if isinstance(raw, list | tuple):
@@ -1191,8 +1209,8 @@ def _preserves_json_value(raw: Any, hydrated: Any, declared: Any = Any) -> bool:
             isinstance(hydrated, list | tuple)
             and len(hydrated) == len(raw)
             and all(
-                _preserves_json_value(item, value, _item_type(declared))
-                for item, value in zip(raw, hydrated, strict=True)
+                _preserves_json_value(item, value, _sequence_item_type(declared, i))
+                for i, (item, value) in enumerate(zip(raw, hydrated, strict=True))
             )
         )
     if raw is None or isinstance(raw, bool):

@@ -436,3 +436,108 @@ async def test_any_of_branch_keeps_format_conversion(
 
     assert result.data.value.f == hydrated
     assert result.data.value.day == date(2024, 1, 2)
+
+
+_EMAIL = pytest.mark.skipif(
+    importlib.util.find_spec("email_validator") is None,
+    reason="email-validator not installed",
+)
+
+
+@pytest.mark.parametrize(
+    ("field_schema", "sent", "hydrated"),
+    [
+        (
+            {
+                "type": "object",
+                "additionalProperties": {"type": "string", "format": "json"},
+            },
+            {"k": '{"a": 1}'},
+            {"k": {"a": 1}},
+        ),
+        pytest.param(
+            {
+                "type": "object",
+                "additionalProperties": {"type": "string", "format": "email"},
+            },
+            {"k": "Ada@EXAMPLE.COM"},
+            {"k": "Ada@example.com"},
+            marks=_EMAIL,
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "additionalProperties": {"type": "string", "format": "json"},
+            },
+            {"name": "x", "k": "[1, 2]"},
+            {"name": "x", "k": [1, 2]},
+        ),
+        (
+            {
+                "type": "array",
+                "prefixItems": [
+                    {"type": "string"},
+                    {"type": "string", "format": "json"},
+                ],
+                "minItems": 2,
+                "maxItems": 2,
+            },
+            ["x", '{"a": 1}'],
+            ("x", {"a": 1}),
+        ),
+        (
+            {
+                "type": "array",
+                "prefixItems": [
+                    {"type": "string"},
+                    {"type": "string", "format": "json"},
+                ],
+                "items": {"type": "string"},
+            },
+            ["x", '{"a": 1}'],
+            ["x", {"a": 1}],
+        ),
+    ],
+    ids=["dict-json", "dict-email", "typed-extras-json", "tuple-json", "prefix-json"],
+)
+async def test_any_of_branch_keeps_nested_format_conversion(
+    field_schema: dict[str, Any], sent: Any, hydrated: Any
+) -> None:
+    # Converting formats inside containers are faithful too; the branch with the
+    # date field must still hydrate as a typed object.
+    schema = {
+        "type": "object",
+        "properties": {
+            "value": {
+                "anyOf": [
+                    {
+                        "type": "object",
+                        "properties": {
+                            "f": field_schema,
+                            "day": {"type": "string", "format": "date"},
+                        },
+                        "required": ["f"],
+                    },
+                    {
+                        "type": "object",
+                        "properties": {"n": {"type": "integer"}},
+                        "required": ["n"],
+                    },
+                ]
+            }
+        },
+    }
+
+    def get_value() -> dict:
+        return {"value": {"f": sent, "day": "2024-01-02"}}
+
+    mcp = FastMCP()
+    mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_value", {})
+
+    f = result.data.value.f
+    assert (f.model_dump() if isinstance(f, BaseModel) else f) == hydrated
+    assert result.data.value.day == date(2024, 1, 2)
