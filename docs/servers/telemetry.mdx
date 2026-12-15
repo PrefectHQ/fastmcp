@@ -70,6 +70,83 @@ This works with any OTLP-compatible backend (Jaeger, Zipkin, Grafana Tempo, Data
   Learn more about the OpenTelemetry Python SDK, auto-instrumentation, and available exporters.
 </Card>
 
+## Trace a tool call locally
+
+When an inventory check takes too long, how much time did the server spend looking up stock? FastMCP includes native OpenTelemetry tracing for Python MCP clients and servers. It creates spans for operations such as calling a tool, reading a resource and fetching a prompt. Each span records the start and end of one operation. Add a span around the lookup itself and you can compare the client call, server call and lookup durations in one trace.
+
+FastMCP uses the OpenTelemetry API. To see the spans, configure an SDK to record them and an exporter to write them somewhere. This example prints them locally, so you can inspect a call without running a collector.
+
+### Run a stock check
+
+Save this as `trace_stock.py`. The client and server run in one process. The tool uses a dictionary so you can follow the trace without setting up a database.
+
+```python
+import asyncio
+import sys
+
+from fastmcp import Client, FastMCP
+from opentelemetry import trace
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import ConsoleSpanExporter, SimpleSpanProcessor
+
+provider = TracerProvider(resource=Resource.create({"service.name": "inventory"}))
+provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter(out=sys.stderr)))
+trace.set_tracer_provider(provider)
+
+server = FastMCP("Inventory")
+
+
+@server.tool
+def stock_count(sku: str) -> int:
+    """Return the available units for a product."""
+    with trace.get_tracer("inventory").start_as_current_span("inventory.lookup"):
+        return {"lamp": 12}.get(sku, 0)
+
+
+async def main():
+    async with Client(server) as client:
+        result = await client.call_tool("stock_count", {"sku": "lamp"})
+        print(result.data)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+Run the script with [uv](https://docs.astral.sh/uv/). This example ran on Python 3.12.16, [FastMCP 4.2.10](https://pypi.org/project/fastmcp/4.2.10/) and version 1.46.1 of both the OpenTelemetry API and SDK.
+
+```bash
+uv run --no-project --with fastmcp==4.2.10 --with opentelemetry-sdk==1.46.1 python trace_stock.py 2> spans.txt
+```
+
+The terminal prints `12`. The exporter writes each completed span to standard error, which the command redirects to `spans.txt`. Keeping trace output off standard output also matters when you run a server over stdio, where the client expects MCP messages on that stream.
+
+### Find the server span
+
+Search `spans.txt` for `inventory.lookup`. Its `parent_id` matches the `context.span_id` of the server span. Follow those links up the trace and you’ll see this branch, shown with the outermost span first.
+
+```text
+CLIENT    tools/call stock_count
+  CLIENT    MCP send tools/call stock_count
+    SERVER    tools/call stock_count
+      INTERNAL  inventory.lookup
+```
+
+Two spans have the name `tools/call stock_count`. Check `kind` before you measure either one. The outer `SpanKind.CLIENT` covers the client operation, which also included a separate `tools/list` request in this run. The `SpanKind.SERVER` span measures how long the server spent handling the call. Both share a trace ID with `inventory.lookup`, the only span we added by hand.
+
+Subtract `start_time` from `end_time` for each span. In one local run, the client took 207 ms, the server took 2.27 ms and the lookup took 4 microseconds. Even the extra `tools/list` request took less than a millisecond. That leaves most of the client time unexplained. To investigate further, instrument the client code that processes the response.
+
+Your timings will differ. If the lookup fills most of the server interval, investigate the query or downstream service inside that span. If the client took much longer than the server, look for additional requests like `tools/list` before attributing the gap to network latency. Adding all four durations together would count the lookup four times.
+
+### Use the same trace in a deployed server
+
+Keep the span around the real lookup. If your application already configures a tracer provider, reuse it. Otherwise, configure one at startup and replace the console processor with a [batch processor and OTLP exporter](https://opentelemetry.io/docs/languages/python/exporters/) pointed at your collector. Give separate client and server processes distinct service names.
+
+If the server span is missing, check `FASTMCP_TELEMETRY_MODE`. FastMCP 4 defaults to `native`. Use `propagation_only` when another integration creates the MCP spans and you want FastMCP to pass along trace context without adding duplicate spans. The `off` setting disables FastMCP instrumentation.
+
+In this example, both settings left the `MCP send` spans and our manual `inventory.lookup` span in the output. To confirm that FastMCP is tracing the server, look for `tools/call stock_count` with kind `SpanKind.SERVER`.
+
 ## Logs
 
 Export Python log records alongside traces with OpenTelemetry's [logging instrumentation](https://opentelemetry.io/docs/zero-code/python/logs-example/). Install it in the same environment as your server:
