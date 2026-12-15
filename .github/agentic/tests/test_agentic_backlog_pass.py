@@ -232,6 +232,21 @@ def test_already_fixed_needs_a_merged_fix():
     assert plans[0]["act"] == "close"
 
 
+def test_superseded_close_waits_for_the_replacement_to_merge():
+    target = issue(10)
+    replacement = issue(5, pull_request={"merged_at": None})
+    state = {f"{ROOT}/issues/10": target, f"{ROOT}/issues/5": replacement}
+    proposal = disposition(
+        close_reason="superseded", public_note="Superseded by #5, which carries it."
+    )
+    args = (context(target), batch(proposal), challenges(10))
+    plans = plan_writes(*args, reader(state), never_assign, set(), NOW)
+    assert "hasn't merged" in plans[0]["held"]
+    state[f"{ROOT}/issues/5"] = issue(5, pull_request={"merged_at": OLD})
+    plans = plan_writes(*args, reader(state), never_assign, set(), NOW)
+    assert plans[0]["act"] == "close"
+
+
 def test_abandoned_close_is_only_for_idle_drafts_and_unlinked_prs():
     pull = issue(
         10, pull_request={"merged_at": None}, labels=[{"name": "missing-issue-link"}]
