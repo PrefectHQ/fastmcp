@@ -262,7 +262,7 @@ async def test_failed_restore_clears_prior_context_in_reused_worker(monkeypatch,
         raise RuntimeError("no server in direct restore test")
 
     monkeypatch.setattr("fastmcp.server.dependencies.get_server", _no_server)
-    token = task_dependencies._current_docket.set(_Docket())
+    token = task_dependencies._current_docket.set(_Docket())  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
     try:
         _remember_snapshot("prior-task", prior_snapshot)
         _apply_snapshot_to_context(prior_snapshot)
