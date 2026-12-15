@@ -197,10 +197,37 @@ function serializeQueryParams(
   return serialized
 }
 
+const MAX_PATH_DECODINGS = 32
+
+/**
+ * Reject a path value that could move the request to another route. `new URL()`
+ * resolves `%2E%2E` as a dot segment, and servers often decode the path before
+ * they route it, so every encoding layer is checked.
+ */
+function checkPathValue(name: string, value: string, allowSlashes: boolean): void {
+  let decoded = value
+  for (let layer = 0; layer < MAX_PATH_DECODINGS; layer++) {
+    const segments = decoded.split(/[\\/]/)
+    if (segments.some((segment) => segment === '.' || segment === '..')) {
+      throw new Error(`Path parameter '${name}' cannot contain dot segments`)
+    }
+    if (!allowSlashes && segments.length > 1) {
+      throw new Error(
+        `Path parameter '${name}' cannot contain slashes. If the API needs them, set allowPathSlashes: true`,
+      )
+    }
+    const expanded = decoded.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    )
+    if (expanded === decoded) return
+    decoded = expanded
+  }
+  throw new Error(`Path parameter '${name}' has too many encoding layers`)
+}
+
 /**
  * Percent-encode a path parameter value. Everything outside [A-Za-z0-9_~-]
- * is encoded (Python `quote(safe="")` parity), and `.` becomes `%2E` so a
- * crafted value can never traverse the path.
+ * is encoded (Python `quote(safe="")` parity), `.` included.
  */
 function quotePathValue(value: string): string {
   return encodeURIComponent(value)
@@ -240,7 +267,12 @@ export function missingPathArguments(route: HTTPRoute, args: Record<string, unkn
 }
 
 /** Substitute path parameters into the template and join with the base URL. */
-function buildUrl(pathTemplate: string, pathParams: Record<string, unknown>, baseUrl: string): string {
+function buildUrl(
+  pathTemplate: string,
+  pathParams: Record<string, unknown>,
+  baseUrl: string,
+  allowPathSlashes: boolean,
+): string {
   const missing = pathTemplateNames(pathTemplate).filter((name) => !(name in pathParams))
   if (missing.length > 0) {
     const names = missing.map((name) => `'${name}'`).join(', ')
@@ -251,7 +283,9 @@ function buildUrl(pathTemplate: string, pathParams: Record<string, unknown>, bas
   for (const [paramName, paramValue] of Object.entries(pathParams)) {
     const placeholder = `{${paramName}}`
     if (urlPath.includes(placeholder)) {
-      urlPath = urlPath.split(placeholder).join(quotePathValue(String(paramValue)))
+      const value = String(paramValue)
+      checkPathValue(paramName, value, allowPathSlashes)
+      urlPath = urlPath.split(placeholder).join(quotePathValue(value))
     }
   }
   const base = `${baseUrl.replace(/\/+$/, '')}/`
@@ -267,6 +301,7 @@ export function buildRequest(
   flatArgs: Record<string, unknown>,
   baseUrl: string,
   logger?: ResolvedLogger,
+  allowPathSlashes = false,
 ): DirectedRequest {
   const { pathParams, queryParams, headerParams, cookieParams, body } = unflattenArguments(
     route,
@@ -276,7 +311,7 @@ export function buildRequest(
 
   const serializedQuery = serializeQueryParams(route, queryParams)
 
-  const url = new URL(buildUrl(route.path, pathParams, baseUrl))
+  const url = new URL(buildUrl(route.path, pathParams, baseUrl, allowPathSlashes))
   for (const [key, value] of Object.entries(serializedQuery)) {
     if (Array.isArray(value)) {
       for (const item of value) url.searchParams.append(key, queryScalarToStr(item))

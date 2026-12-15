@@ -458,6 +458,22 @@ class TestDedupeVersionMetadataDeterminism:
         assert result[0].meta is not None
         assert result[0].meta["fastmcp"]["versions"] == ["1"]
 
+    def test_upstream_advertised_versions_survive_a_single_component(self):
+        """A proxy copies the backend's versions list onto its highest component."""
+        tool = self._tool("2").model_copy(
+            update={"meta": {"fastmcp": {"versions": ["2", "1"]}}}
+        )
+        result = dedupe_with_versions([tool], key_fn=lambda c: c.name)
+        assert result[0].meta is not None
+        assert result[0].meta["fastmcp"]["versions"] == ["2", "1"]
+
+    def test_malformed_fastmcp_meta_is_replaced(self):
+        for malformed in (None, "x"):
+            tool = self._tool("2").model_copy(update={"meta": {"fastmcp": malformed}})
+            result = dedupe_with_versions([tool], key_fn=lambda c: c.name)
+            assert result[0].meta is not None
+            assert result[0].meta["fastmcp"]["versions"] == ["2"]
+
     def test_malformed_versions_tiebreak_lexicographically(self):
         forward = dedupe_with_versions(
             [self._tool("latest"), self._tool("LATEST")], key_fn=lambda c: c.name

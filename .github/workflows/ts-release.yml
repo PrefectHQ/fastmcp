@@ -23,7 +23,7 @@ jobs:
     name: TS release
     permissions:
       contents: write # push the git tag + create the GitHub Release
-      pull-requests: write # open/update the "Version Packages" PR
+      pull-requests: write # open/update the "Release fastmcp-ts" PR
       id-token: write # npm OIDC trusted publishing
     runs-on: ubuntu-latest
     steps:
@@ -46,6 +46,23 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # npm falls back to an anonymous publish when the OIDC exchange fails and
+      # then reports a bare E404. Ask npm directly first so a trust mismatch
+      # fails here with npm's own reason.
+      - name: Check npm trusted publishing
+        run: |
+          id_token=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" | jq -r .value)
+          status=$(curl -s -o /tmp/oidc.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $id_token" \
+            "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@prefecthq%2Ffastmcp-ts")
+          if [ "$status" != "201" ] && [ "$status" != "200" ]; then
+            echo "::error::npm refused the OIDC token exchange ($status): $(jq -r '.message // .error // .' /tmp/oidc.json)"
+            exit 1
+          fi
+          rm -f /tmp/oidc.json
+          echo "npm accepts this workflow as a trusted publisher."
+
       # Action v2 pairs with @changesets/cli v3. The v1 line detects
       # published packages by parsing `New tag:` publish output, which the
       # v3 CLI no longer prints; npm publishes but the git tag and GitHub
@@ -54,10 +71,12 @@ jobs:
         id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
-          version-script: npx changeset version && npm install --package-lock-only --ignore-scripts
+          # The action runs this without a shell, so `&&` would reach changeset as
+          # arguments. Keep the chain in a package.json script.
+          version-script: npm run version-packages
           publish-script: npx changeset publish
-          pr-title: "Version Packages"
-          commit-message: "chore: version packages"
+          pr-title: "Release fastmcp-ts"
+          commit-message: "Release fastmcp-ts"
           create-github-releases: true
         # No github-token input: it defaults to the GitHub-provided token.
         # (v2 ignores a GITHUB_TOKEN env var; only the input configures it.)

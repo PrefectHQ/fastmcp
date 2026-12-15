@@ -202,9 +202,13 @@ def outcome(request: Request, record: dict, now: datetime) -> dict:
     reverted: a commit on main reverts the PR. merged: the PR landed. unassigned:
     a person took the assignee off the issue, which overrules the decision.
     abandoned: the PR closed without merging. open: still under way, with its age.
-    not_assigned: GitHub didn't take the assignment, so there is nothing to follow.
+    not_assigned: GitHub didn't take the assignment and the PR wasn't reopened
+    either, so there is nothing to follow. A PR reopened in place of a refused
+    assignment is followed like an assignment, without the unassigned case.
     """
-    if not record.get("assigned"):
+    if record.get("action") == "close":
+        return close_outcome(request, record, now)
+    if not record.get("assigned") and not record.get("bypassed"):
         # GitHub refused the write; nobody overruled anything.
         return {"outcome": "not_assigned"}
     issue = request(f"repos/{REPOSITORY}/issues/{record['issue_number']}")
@@ -222,11 +226,35 @@ def outcome(request: Request, record: dict, now: datetime) -> dict:
             for item in items or []
         )
         return {"outcome": "reverted" if reverted else "merged", "days": days}
-    if str(record["assignee"]).lower() not in assignees:
+    if record.get("assigned") and str(record["assignee"]).lower() not in assignees:
         return {"outcome": "unassigned", "days": days}
     if pull.get("state") == "closed":
         return {"outcome": "abandoned", "days": days}
     return {"outcome": "open", "days": days}
+
+
+def close_outcome(request: Request, record: dict, now: datetime) -> dict:
+    """reopened: a person undid the close, which overrules it. closed: it stands.
+    not_closed: the write didn't take, so there is nothing to follow. A duplicate
+    handed to the duplicate lifecycle is flagged while it waits, vetoed once a
+    person stopped it."""
+    if not record.get("closed"):
+        return {"outcome": "not_closed"}
+    item = request(f"repos/{REPOSITORY}/issues/{record['issue_number']}")
+    if not isinstance(item, dict):
+        return {"outcome": "unreadable"}
+    days = (now - parse_time(record["at"])).days
+    if record.get("via") and item.get("state") != "closed":
+        # A flagged duplicate waits out its cooldown; a person removing the label
+        # (or commenting, which makes the lifecycle remove it) vetoes it.
+        flagged = record["via"] in {
+            label.get("name") for label in item.get("labels") or []
+        }
+        return {"outcome": "flagged" if flagged else "vetoed", "days": days}
+    return {
+        "outcome": "closed" if item.get("state") == "closed" else "reopened",
+        "days": days,
+    }
 
 
 def decisions(
@@ -238,6 +266,15 @@ def decisions(
     """Each autonomous decision with its evidence, outcome and the issue itself."""
     found = []
     for record in records:
+        if record.get("action") == "close":
+            found.append(
+                {
+                    **record,
+                    **outcome(request, record, now),
+                    "issue": subject(request, pages, record["issue_number"]),
+                }
+            )
+            continue
         pull = request(f"repos/{REPOSITORY}/pulls/{record['pr_number']}")
         found.append(
             {
@@ -321,14 +358,34 @@ def gather_context(hours: int) -> dict:
     }
 
 
-def deliver(decision: dict) -> dict:
-    """The deliver code node: keep the report, and post it when the auditor says so."""
+def deliver(decision: dict, context: dict | None = None) -> dict:
+    """The deliver code node: keep the report, and post it when the auditor says so.
+
+    The report keeps the gathered decision outcomes next to the auditor's verdicts,
+    so a reader sees what happened to each assignment, not only the judgment.
+    """
     result = Audit.model_validate(decision)
+    gathered = (context or {}).get("context", context or {})
     retain(
         {
             "at": datetime.now(UTC).isoformat(),
             "mistakes": [mistake.model_dump() for mistake in result.mistakes],
             "decisions": [verdict.model_dump() for verdict in result.decisions],
+            "decision_outcomes": gathered.get("decision_outcomes", {}),
+            "decision_records": [
+                {
+                    key: record.get(key)
+                    for key in (
+                        "issue_number",
+                        "pr_number",
+                        "action",
+                        "assignee",
+                        "outcome",
+                        "days",
+                    )
+                }
+                for record in gathered.get("decisions", [])
+            ],
             "why": result.why,
         }
     )

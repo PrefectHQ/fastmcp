@@ -8,20 +8,23 @@ project (Prefect is not a FastMCP dependency). Cloud workers fetch an immutable
 
 | Job | Starts on | Uses a model | Writes to GitHub |
 |---|---|---|---|
-| `cloud-triage-intake` and `cloud-stack-batch` | an issue or ready PR event from someone without write access | yes (assess, reproduce, triage review) | area and `needs:triage` labels, review-app comments, assigns authors of gate-closed PRs the reviewer cleared |
+| `cloud-triage-intake` and `cloud-stack-batch` | an issue or ready PR event from someone without write access | yes (assess, reproduce, triage review) | area, `lang:` and `needs:triage` labels, review-app comments, assigns authors of gate-closed PRs the reviewer cleared |
 | `cloud-pr-review` | each new head of a ready maintainer PR | yes | a comment-only review naming the head it judged |
 | `cloud-triage-follow-through` | hourly | no | nothing; it restarts intake and reviews that were dropped |
 | `cloud-triage-health` | hourly | no | nothing; Slack on weekdays |
 | digest plan (`fastmcp-stack-digest`) | 8am Chicago, plus a check every three hours | yes | nothing; Slack |
 | audit plan (`fastmcp-stack-audit`) | 7am Chicago | yes | nothing; Slack |
+| backlog plan (`fastmcp-stack-backlog`) | hourly | yes (decide, then challenge) | under `github_writes.backlog`: closes of duplicates, replaced or already-fixed items and idle unlinked PRs, and assignments, each upheld by the challenger; everything else is recorded for a maintainer |
 | `cloud-triage-sweep` | Mondays, and daily for closes | no | closes items a maintainer labeled `sweep:close` |
 | `cloud-triage-memory-sync` | every 30 minutes | no | nothing; the search index |
 
 The GitHub Actions side is separate: the issue-link gate (`require-issue-link.yml`) closes
 outside PRs without an assigned issue and reopens them on assignment. When intake's reviewer
 finds a gate-closed PR a sound fix and proposes assigning its author, intake assigns them
-itself (`flows/agentic_assign.py` lists the checks), and the gate reopens the PR; anything it
-holds stays a maintainer's next step. A PR the gate closes counts as a change to its issue, so
+itself (`flows/agentic_assign.py` lists the checks), and the gate reopens the PR. GitHub
+won't assign someone who never commented on the issue, so then intake reopens the PR with the
+gate's `bypass-issue-check` label, as a maintainer would. Anything it holds stays a
+maintainer's next step. A PR the gate closes counts as a change to its issue, so
 follow-through triages the issue again within the hour. The type labelers label
 new items, `approve-contributor-ci.yml` approves fork CI that doesn't touch `.github/`, and
 `triage-floor-feed.yml` publishes the floor.
@@ -81,8 +84,34 @@ decision triage carried out on its own in the last 30 days (each assignment is k
 `fastmcp-triage-decision` artifact with its evidence) to its outcome on GitHub: merged,
 reverted, abandoned, unassigned by a person, or still open. The agent rates each decision
 good, bad or unclear, so a maintainer can review them and tighten the guards when triage
-gets played. Its report goes to Slack and the `fastmcp-triage-audit` artifact; it writes
-nothing to GitHub.
+gets played. Its report goes to Slack and the `fastmcp-triage-audit` artifact, which keeps the
+verdicts next to the outcome counts and each decision's outcome; it writes nothing to GitHub.
+
+The backlog plan (`flows/agentic_backlog_pass.py`) works through the open backlog a few
+items an hour (`backlog.per_run`, default 4), longest-waiting first, skipping bots, security
+work and items someone has claimed. Intake only runs when something changes, and most of the
+backlog stopped changing long ago, so this is what brings old items to an end state. For each
+item `gather` collects the body, every comment and review, linked issues and PRs (closed ones
+too), CI on the head, the diff, triage's last next step and leads from triage memory. The
+`backlog` agent picks one verdict (merge, take over, guide, close, assign, fix, decide, defer
+or wait) under the maintainer's standing rules, and the `backlog_challenge` agent applies the
+adversarial-review skill and tries to refute it. `deliver` records every verdict as a
+`fastmcp-triage-disposition-<n>` artifact; an item comes up again when it changes or after
+`backlog.revisit_days` (default 14). Only upheld closes that point at something checkable (a
+duplicate, a replacement, a merged fix, or a draft or unlinked PR idle for 14 days) and
+upheld assignments (with intake's checks) are carried out, at most three a run, each checked
+against GitHub again right before it happens: the item hasn't changed since the evidence was
+gathered, nobody else claimed it, a maintainer or bot didn't open it, and it isn't security
+work, held back by its author, or labeled `breaking change`, `high-priority` or `proposal`.
+Each write is a `fastmcp-triage-decision` artifact the audit follows; a reopen counts as an
+overruled decision. Merges, takeovers, fixes and questions are never carried out: they're
+listed for the maintainer in the `fastmcp-triage-backlog` artifact. Writes follow
+`github_writes.backlog` and default to a dry run. To see what the agents would read for some
+items without writing anything:
+
+```sh
+uv run python -m flows.agentic_backlog_pass 6195 7283 --out /tmp/bundles
+```
 
 `cloud-triage-health` (`flows/agentic_health.py`, hourly, no model) checks that nothing has
 silently stopped or dropped out of view: every scheduled job ran, no triage run failed or ended
@@ -170,9 +199,25 @@ uv run pytest -q
 
 `agentic-checks.yml` runs the same checks in CI.
 
+## Languages
+
+The repository ships more than one library (Python at the root, TypeScript in `ts/`).
+`.github/languages.json` lists each one: the paths it owns, its test files and its testing
+skill. CI's change detection, the `lang:` labelers in `label-pr-type.yml` and
+`label-issue-type.yml`, and triage all read it (`flows/agentic_languages.py`). The
+assessor names the libraries an issue is about, triage labels the issue `lang:<key>` when
+nothing else has, the skills loader gives every testing skill to the roles that run tests,
+and contribution verification runs the changed tests of the PR's language. Adding a
+language means an entry there, a CI job, a testing skill, and a runner in
+`flows/agentic_pr_verification.py`; tests fail until each exists.
+
 ## Contribution verification
 
-Changed author tests run on baseline and head. A module that only collects on
+Changed author tests run on baseline and head, with the runner for their language: pytest
+under uv for Python, Vitest in `ts/` for TypeScript (after `npm ci` and a build, since the
+suite's global setup runs the built CLI). When a PR changes tests in more than one
+language, the first language with changed tests runs and the result says the others were
+left to CI. Probes are Python tests. A module that only collects on
 head is retained as `baseline_collection_incompatible`, with its collection
 errors and output in the review summary. Without a standalone behavior probe,
 verification returns `evidence_needed`; do not retry unchanged tests as an

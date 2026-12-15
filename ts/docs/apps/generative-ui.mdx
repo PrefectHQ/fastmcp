@@ -25,7 +25,7 @@ Construction happens through `generate_ui`. The model sends an expression that c
 
 ## The sandbox
 
-Evaluating model-written code on your server is only safe because the code runs nowhere near your server's capabilities. `generate_ui` executes the expression in an isolated VM context whose entire scope is the component builder functions. There are no Node globals — no `require`, no `process`, no filesystem, no network — so the only thing the expression can do is assemble a component tree. The evaluation is also bounded by a two-second timeout, so a runaway or malicious expression cannot hang the server.
+Evaluating model-written code on your server is only safe because the code runs nowhere near your server's capabilities. `generate_ui` executes the expression in a separate JavaScript interpreter, QuickJS compiled to WebAssembly, with its own memory and its own globals. The component builders are in scope, along with the standard JavaScript built-ins. There are no Node globals — no `require`, no `process`, no filesystem, no network. The interpreter never holds a reference to one of your server's objects: builder arguments go out and component trees come back as JSON. Each evaluation is limited to two seconds and 32 MB of memory. Evaluation blocks the server while it runs, so put authentication or rate limits in front of `generate_ui` if you expose it to callers you don't trust. Expressions must be synchronous: one that returns a promise fails with an error.
 
 This is the safety model that makes runtime composition viable: the model gets exactly enough power to describe a screen and nothing more. It cannot reach your data, call your tools, or touch the host, because none of those are in scope.
 

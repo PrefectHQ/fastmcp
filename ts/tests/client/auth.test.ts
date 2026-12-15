@@ -10,7 +10,7 @@ import {
   OAuth,
 } from 'fastmcp-ts/client'
 import type { KeyValueStore, OAuthToken, ClientCredentialsOptions } from 'fastmcp-ts/client'
-import { UnauthorizedError } from '@modelcontextprotocol/client'
+import { UnauthorizedError, auth } from '@modelcontextprotocol/client'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { mkdir, rm, writeFile } from 'fs/promises'
@@ -172,6 +172,71 @@ describe('OAuth', () => {
       // Pre-registered id is returned, not the DCR one
       const info = await oauth.clientInformation()
       expect(info).toMatchObject({ client_id: 'pre-reg-id' })
+    })
+  })
+
+  describe('pre-registered credentials and issuer', () => {
+    const ISSUER = 'https://auth.example.com'
+    const credentials = { clientId: 'pre-reg-id', clientSecret: 'pre-reg-secret' }
+
+    /** Runs the whole flow against an MCP server that names `advertised` as its authorization server. */
+    async function authorize(advertised: string, options: ConstructorParameters<typeof OAuth>[0]) {
+      const requests: { url: string; body: string }[] = []
+      const fetchFn = async (input: string | URL, init?: RequestInit) => {
+        const url = new URL(input)
+        requests.push({ url: url.href, body: String(init?.body ?? '') })
+        if (url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
+          return Response.json({ resource: SERVER_URL, authorization_servers: [advertised] })
+        }
+        if (url.pathname.startsWith('/.well-known/oauth-authorization-server')) {
+          return Response.json({
+            issuer: advertised,
+            authorization_endpoint: `${advertised}/authorize`,
+            token_endpoint: `${advertised}/token`,
+            registration_endpoint: `${advertised}/register`,
+            response_types_supported: ['code'],
+            code_challenge_methods_supported: ['S256'],
+            token_endpoint_auth_methods_supported: ['client_secret_post'],
+          })
+        }
+        if (url.pathname === '/token') return Response.json({ access_token: 'tok', token_type: 'Bearer' })
+        return new Response(null, { status: 404 })
+      }
+      const oauth = makeOAuth({ callbackPort: 0, ...options })
+      try {
+        await auth(oauth, { serverUrl: SERVER_URL, fetchFn })
+        await auth(oauth, { serverUrl: SERVER_URL, fetchFn, authorizationCode: 'code' })
+        return { requests, error: undefined }
+      } catch (error) {
+        return { requests, error: error as Error }
+      } finally {
+        oauth['_stopCallbackServer']()
+      }
+    }
+
+    it.each([ISSUER, `${ISSUER}/`])('sends the secret to the pinned issuer %s', async (issuer) => {
+      const { requests, error } = await authorize(ISSUER, { ...credentials, issuer })
+      expect(error).toBeUndefined()
+      expect(requests.find((r) => r.url === `${ISSUER}/token`)?.body).toContain('client_secret=pre-reg-secret')
+    })
+
+    it('refuses a different authorization server, without registering there', async () => {
+      const { requests, error } = await authorize('https://other.example.net', { ...credentials, issuer: ISSUER })
+      expect(error?.message).toMatch(/Refusing to send pre-registered credentials/)
+      expect(requests.filter((r) => r.body !== '')).toEqual([])
+    })
+
+    it('warns when a secret has no issuer', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        makeOAuth({ ...credentials, issuer: ISSUER })
+        makeOAuth({ clientId: 'public-client' })
+        expect(warn).not.toHaveBeenCalled()
+        makeOAuth(credentials)
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('no issuer'))
+      } finally {
+        warn.mockRestore()
+      }
     })
   })
 

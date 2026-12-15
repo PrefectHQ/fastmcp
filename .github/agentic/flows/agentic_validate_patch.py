@@ -101,7 +101,8 @@ def apply_patch(repository: Path, patch: str) -> list[str]:
 
 
 @task(retries=3, retry_delay_seconds=[2, 5, 10], retry_jitter_factor=1)
-def install_tools(directory: Path) -> None:
+def install_tools(directory: Path) -> list[Path]:
+    """Download uv, gitleaks and Node, put them on PATH, and return their directories."""
     downloads = (
         (
             "uv",
@@ -117,8 +118,8 @@ def install_tools(directory: Path) -> None:
         ),
         (
             "node",
-            "https://nodejs.org/dist/v22.16.0/",
-            "node-v22.16.0-linux-x64.tar.xz",
+            "https://nodejs.org/dist/v22.24.0/",
+            "node-v22.24.0-linux-x64.tar.xz",
             "SHASUMS256.txt",
         ),
     )
@@ -143,13 +144,14 @@ def install_tools(directory: Path) -> None:
         with tarfile.open(archive) as bundle:
             bundle.extractall(directory, filter="data")
     bins = [directory, directory / "uv-x86_64-unknown-linux-gnu"]
-    bins.append(directory / "node-v22.16.0-linux-x64" / "bin")
+    bins.append(directory / "node-v22.24.0-linux-x64" / "bin")
     os.environ["PATH"] = (
         os.pathsep.join(map(str, bins)) + os.pathsep + os.environ["PATH"]
     )
     for executable in ("uv", "gitleaks", "node", "npx"):
         if not shutil.which(executable):
             raise RuntimeError(f"Missing required executable: {executable}")
+    return bins
 
 
 @task(retries=3, retry_delay_seconds=[2, 5, 10], retry_jitter_factor=1)

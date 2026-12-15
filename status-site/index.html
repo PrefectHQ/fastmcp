@@ -5,11 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="FastMCP's public status: open issues and pull requests over time, PyPI downloads with releases, daily activity, PRs waiting on review and property-based test coverage."
+      content="FastMCP's public status: open issues and pull requests over time, lifetime downloads, PyPI downloads with releases, daily activity, PRs waiting on review and property-based test coverage."
     />
     <title>FastMCP / status</title>
     <link rel="stylesheet" href="style.css" />
     <script src="app.js" defer></script>
+    <script src="lifetime.js" defer></script>
     <script src="downloads.js" defer></script>
     <script src="pbt.js" defer></script>
     <script src="anchors.js" defer></script>
@@ -49,6 +50,20 @@
         <div id="backlog-chart" class="chart-container"></div>
         <div id="backlog-legend" class="legend"></div>
         <div id="backlog-readout" class="readout" aria-live="polite"></div>
+      </section>
+
+      <section id="lifetime" aria-labelledby="lifetime-title">
+        <div class="panel-head">
+          <h2 id="lifetime-heading">
+            <span id="lifetime-title">lifetime downloads</span
+            ><small id="lifetime-freshness"></small
+            ><a class="anchor" href="#lifetime" aria-label="Link to this section">#</a>
+          </h2>
+        </div>
+        <div id="lifetime-totals" class="totals"></div>
+        <div id="lifetime-chart" class="chart-container"></div>
+        <div id="lifetime-legend" class="legend"></div>
+        <div id="lifetime-readout" class="readout" aria-live="polite"></div>
       </section>
 
       <section id="downloads" aria-labelledby="downloads-title">
@@ -150,6 +165,7 @@
             <li>Daily activity comes from each issue and PR record. A closure counts on the day of its latest close.</li>
             <li>"Completed" is GitHub's closing reason. It does not mean a fix shipped.</li>
             <li>Downloads come from the public PyPI download logs and include CI installs. One busy pipeline can move the daily total.</li>
+            <li>Lifetime downloads add fastmcp from PyPI and @prefecthq/fastmcp-ts from npm. fastmcp-slim and the other fastmcp packages are left out, because installing fastmcp downloads them too.</li>
             <li>The PR list is the oldest open contributor PRs that are not drafts. It is a reading list, not a merge recommendation.</li>
             <li>Coverage counts lines inside function bodies that ran during a test file that imports hypothesis. Lines that run on import never count.</li>
             <li>Days use Chicago time, except downloads, which use UTC like PyPI.</li>
@@ -159,6 +175,7 @@
 
       <footer>
         <a id="data-link" href="backlog.json">backlog.json</a
+        ><a id="lifetime-data" href="stats.json">stats.json</a
         ><a id="downloads-data" href="downloads.json">downloads.json</a
         ><a id="triage-data" href="triage.json">triage.json</a
         ><a id="pbt-data" href="pbt-coverage.json">pbt-coverage.json</a
