@@ -289,7 +289,8 @@ function buildUrl(
     }
   }
   const base = `${baseUrl.replace(/\/+$/, '')}/`
-  return new URL(urlPath.replace(/^\/+/, ''), base).toString()
+  const relativePath = urlPath.replace(/^\/+/, '')
+  return new URL(relativePath ? `./${relativePath}` : '.', base).toString()
 }
 
 /**

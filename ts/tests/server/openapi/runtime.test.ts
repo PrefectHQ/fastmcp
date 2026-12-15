@@ -519,4 +519,37 @@ describe('connection failures', () => {
       await close()
     }
   })
+
+  it('preserves baseUrl when first path segment contains a colon', async () => {
+    const requestedUrls: string[] = []
+    const mcp = createOpenAPIServer({
+      spec: {
+        openapi: '3.1.0',
+        info: { title: 'Jobs', version: '1.0.0' },
+        paths: {
+          '/{job}:cancel': {
+            post: {
+              operationId: 'cancelJob',
+              parameters: [{ name: 'job', in: 'path', required: true, schema: { type: 'string' } }],
+              responses: { '200': { description: 'ok' } },
+            },
+          },
+        },
+      },
+      client: {
+        baseUrl: 'https://api.example.com/v1',
+        fetch: async (url) => {
+          requestedUrls.push(String(url))
+          return new Response('{}', { headers: { 'content-type': 'application/json' } })
+        },
+      },
+    })
+    const { client, close } = await createTestClient(mcp)
+    try {
+      await client.callTool({ name: 'cancelJob', arguments: { job: 'abc123' } })
+      expect(requestedUrls).toEqual(['https://api.example.com/v1/abc123:cancel'])
+    } finally {
+      await close()
+    }
+  })
 })
