@@ -5,6 +5,16 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 3.4.16" description="December 15, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.16: Sweet Sixteen"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.16"
+cta="Read the release notes"
+>
+This release ships security fixes. **OpenAPI tools now reject path parameter values that contain slashes**, as they already rejected dot segments; APIs that need slashes in path values, such as GitLab project paths, pass `allow_path_slashes=True` to `from_openapi`, `from_fastapi` or `OpenAPIProvider`. The `fastmcp dev apps` host keeps the app frame on the app's page. Thanks to our 3 contributors, including 2 first-time contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 3.4.12" description="December 2, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v3.4.12: Old Faithful"
