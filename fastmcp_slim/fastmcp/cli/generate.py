@@ -286,25 +286,31 @@ def _resolve_tool_param_flags(
     for prop_name, safe_name, default_flag, norm_key in items:
         groups[norm_key].append((prop_name, safe_name, default_flag))
 
-    # Fast path: no collisions anywhere in the tool
-    if all(len(group) == 1 for group in groups.values()):
+    reserved_flags = {"--help", "--version"}
+
+    # Built-in flags must remain available even when a tool uses their names.
+    if all(
+        len(group) == 1 and norm not in reserved_flags for norm, group in groups.items()
+    ):
         return {
             prop_name: (default_flag, None) for prop_name, _, default_flag, _ in items
         }
 
     result: dict[str, tuple[str, str | None]] = {}
-    assigned_norms: set[str] = set()
+    assigned_norms = set(reserved_flags)
 
     # Pass 1: non-colliding flags claim their default
     for norm_key, group_items in groups.items():
-        if len(group_items) == 1:
+        if len(group_items) == 1 and norm_key not in reserved_flags:
             prop_name, _safe_name, default_flag = group_items[0]
             result[prop_name] = (default_flag, None)
             assigned_norms.add(norm_key)
 
-    # Pass 2: resolve colliding flags
-    for norm_key, group_items in groups.items():
-        if len(group_items) <= 1:
+    # Pass 2: resolve colliding flags before allocating replacements for built-ins.
+    for norm_key, group_items in sorted(
+        groups.items(), key=lambda item: item[0] in reserved_flags
+    ):
+        if len(group_items) <= 1 and norm_key not in reserved_flags:
             continue
 
         # If exactly one matches the default flag in lowercase snake_case, let it keep the default
