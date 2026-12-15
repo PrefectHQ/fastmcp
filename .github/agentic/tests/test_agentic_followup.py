@@ -281,19 +281,24 @@ def test_re_entry_runs_what_the_issue_automation_runs() -> None:
         assert config.retry_failed
         changed = dispatch(target, pinned, {**item, "revision": "d" * 64})
         assert changed != first
-        assert attempts(target, SHA)(6584, "c" * 64) == 1
+        assert attempts(target, runtime)(6584, "c" * 64) == 1
         retry = dispatch(target, pinned, {**item, "attempt": 1})
         assert retry != first
-        assert attempts(target, SHA)(6584, "c" * 64) == 2
+        assert attempts(target, runtime)(6584, "c" * 64) == 2
         # A deploy resets the tries for the same issue revision.
-        assert attempts(target, OLD_SHA)(6584, "c" * 64) == 0
-        # A repair on the same revision and code is its own run, started once.
+        redeployed = {**runtime, "source_sha": OLD_SHA}
+        assert attempts(target, redeployed)(6584, "c" * 64) == 0
+        # A repair on the same revision and plans is its own run, started once.
         repair = {**item, "why": REPAIR}
         repaired = dispatch(target, pinned, repair)
         assert repaired not in {first, retry}
         assert dispatch(target, pinned, repair) == repaired
-        assert attempts(target, SHA)(6584, "c" * 64, True) == 1
-        assert attempts(target, SHA)(6584, "c" * 64) == 2
+        assert attempts(target, runtime)(6584, "c" * 64, True) == 1
+        assert attempts(target, runtime)(6584, "c" * 64) == 2
+        # A deploy of flow code alone doesn't buy another repair; a new plan does.
+        assert attempts(target, redeployed)(6584, "c" * 64, True) == 1
+        replanned = {**runtime, "plans": {"assess": {"version_id": "v2"}}}
+        assert attempts(target, replanned)(6584, "c" * 64, True) == 0
         # Scheduled runs count as in flight, so the next pass waits for them.
         assert busy(unfinished(target), []) == {6584}
 
@@ -413,6 +418,32 @@ def test_repair_runs_are_named_apart_from_follow_through_runs() -> None:
 
     plain = run_name(6983, "a" * 64, "b" * 40)
     assert run_name(6983, "a" * 64, "b" * 40, repair=True) == plain + "-repair"
+
+
+def test_repair_tries_follow_plan_versions_not_flow_deploys() -> None:
+    # 12-07..12-14: 15 deploys with two plan versions re-ran the same repair
+    # verdict on 7 unchanged issues 6 to 9 times each.
+    from flows.agentic_followup import attempt_code
+
+    runtime = {
+        "source_sha": "a" * 40,
+        "plans": {
+            "assess": {"version_id": "p1"},
+            "triage_review": {"version_id": "r1"},
+        },
+        "triage_plan": {"version_id": "t1"},
+    }
+    redeployed = {**runtime, "source_sha": "b" * 40}
+    assert attempt_code(runtime, True) == attempt_code(redeployed, True)
+    assert attempt_code(runtime, False) != attempt_code(redeployed, False)
+    for changed in (
+        {
+            **runtime,
+            "plans": {**runtime["plans"], "triage_review": {"version_id": "r2"}},
+        },
+        {**runtime, "triage_plan": {"version_id": "t2"}},
+    ):
+        assert attempt_code(changed, True) != attempt_code(runtime, True)
 
 
 def test_runs_stuck_past_any_normal_wait_are_reaped() -> None:

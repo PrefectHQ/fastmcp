@@ -24,7 +24,7 @@ def test_main_health_never_reuses_old_commit_success(status_module, monkeypatch)
         return {
             "workflow_runs": [
                 {
-                    "name": "Tests",
+                    "name": "CI",
                     "head_sha": "old",
                     "event": "push",
                     "id": 1,
@@ -61,7 +61,7 @@ def test_main_health_recognizes_automatic_codeql(status_module, monkeypatch):
         }
 
     monkeypatch.setattr(status_module, "gh_json", github)
-    assert status_module.main_health()["checks"][2] == {
+    assert status_module.main_health()["checks"][1] == {
         "name": "CodeQL",
         "state": "ok",
         "url": "codeql-run",
@@ -87,7 +87,7 @@ def test_main_health_uses_latest_attempt(
         return {
             "workflow_runs": [
                 {
-                    "name": "Tests",
+                    "name": "CI",
                     "head_sha": "head",
                     "event": "push",
                     "id": 2,
@@ -96,7 +96,7 @@ def test_main_health_uses_latest_attempt(
                     "html_url": "new-run",
                 },
                 {
-                    "name": "Tests",
+                    "name": "CI",
                     "head_sha": "head",
                     "event": "push",
                     "id": 1,
@@ -109,7 +109,7 @@ def test_main_health_uses_latest_attempt(
 
     monkeypatch.setattr(status_module, "gh_json", github)
     assert status_module.main_health()["checks"][0] == {
-        "name": "Tests",
+        "name": "CI",
         "state": expected,
         "url": "new-run",
     }
@@ -126,8 +126,7 @@ def test_missing_path_filtered_checks_are_not_reported(status_module, monkeypatc
         ),
     )
     assert [c["name"] for c in status_module.main_health()["checks"]] == [
-        "Tests",
-        "Run static analysis",
+        "CI",
         "CodeQL",
     ]
 

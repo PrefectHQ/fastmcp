@@ -129,6 +129,10 @@ class DevSessionMiddleware:
                 csp = "frame-ancestors " + (
                     "'self'" if path in _FRAMEABLE_PATHS else "'none'"
                 )
+                if path not in _FRAMEABLE_PATHS:
+                    # The app frame's window keeps its AppBridge access to the
+                    # MCP server when it navigates, so it must not leave.
+                    csp += "; frame-src 'self'"
                 if path in _SANDBOXED_PATHS:
                     csp += f"; {_SANDBOX}"
                 headers += [

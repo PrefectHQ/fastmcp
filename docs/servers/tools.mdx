@@ -811,7 +811,7 @@ from mcp.types import TextContent
 def advanced_tool() -> ToolResult:
     """Tool with full control over output."""
     return ToolResult(
-        content=[TextContent(type="text", text="Human-readable summary")],
+        content=[TextContent(type="text", text="Found 42 matches for 'value'")],
         structured_content={"data": "value", "count": 42},
         meta={"execution_time_ms": 145}
     )
@@ -819,7 +819,7 @@ def advanced_tool() -> ToolResult:
 
 `ToolResult` accepts four fields:
 
-**`content`** - The traditional MCP content blocks that clients display to users. Can be a string (automatically converted to `TextContent`), a list of MCP content blocks, or any serializable value (converted to JSON string). At least one of `content` or `structured_content` must be provided.
+**`content`** - The MCP content blocks returned to the client. Clients may show them to the user, and many clients also pass them to the model, sometimes instead of `structured_content`. Can be a string (automatically converted to `TextContent`), a list of MCP content blocks, or any serializable value (converted to JSON string). At least one of `content` or `structured_content` must be provided.
 
 ```python
 from mcp.types import ImageContent, TextContent
@@ -836,10 +836,16 @@ ToolResult(content=[
 
 **`structured_content`** - A dictionary containing structured data that matches your tool's output schema. This enables clients to programmatically process the results. If you provide `structured_content`, it must be a dictionary or `None`. If only `structured_content` is provided, it will also be used as `content` (converted to JSON string).
 
+When you set both, make `content` carry the same data, either as the serialized JSON or as text that includes the values. The MCP specification says a tool that returns structured content should also return it in a text block, and a client that reads only `content` never sees `structured_content`.
+
 ```python
+import json
+
+users = {"users": [{"name": "Alice"}, {"name": "Bob"}]}
+
 ToolResult(
-    content="Found 3 users",
-    structured_content={"users": [{"name": "Alice"}, {"name": "Bob"}]}
+    content=json.dumps(users),
+    structured_content=users,
 )
 ```
 
@@ -849,7 +855,7 @@ Runtime metadata about the tool execution. Use this for performance metrics, deb
 
 ```python
 ToolResult(
-    content="Analysis complete",
+    content="Analysis complete: positive",
     structured_content={"result": "positive"},
     meta={
         "execution_time_ms": 145,

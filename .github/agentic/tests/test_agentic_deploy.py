@@ -188,8 +188,10 @@ def test_deploy_registers_and_repins_both_automations(stack):
     )
     # Scheduled flows always have a run queued, so deploys don't wait on them;
     # contributor-vouch is a one-record manual run; a PR review clones its own
-    # pinned revision, so a deploy doesn't need to wait for one either.
+    # pinned revision, so a deploy doesn't need to wait for one either; the
+    # stats flow never touches triage state.
     assert set(names) == drained | {
+        "fastmcp-stats",
         "cloud-triage-sweep",
         "cloud-triage-memory-sync",
         "cloud-triage-follow-through",
@@ -224,6 +226,7 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
     assert set(published) == {
         "/flows/flow-fastmcp-stack-digest/execution-plan/versions",
         "/flows/flow-fastmcp-stack-audit/execution-plan/versions",
+        "/flows/flow-fastmcp-stack-backlog/execution-plan/versions",
     }
     for plan in published.values():
         scripts = [
@@ -241,13 +244,17 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         for call in calls
         if "/execution-plan/schedules" in call["path"] and call["method"] != "GET"
     ]
-    # The digest keeps "morning", gains "check"; the audit keeps "daily". The
-    # schedule neither file names is removed from both flows.
+    # The digest keeps "morning", gains "check"; the audit keeps "daily"; the
+    # backlog gains "hourly". A schedule its file doesn't name is removed from each
+    # flow, so the backlog flow drops both existing ones.
     assert sorted(schedules) == sorted(
         [
             ("PATCH", "kept", "morning"),
             ("POST", "schedules", "check"),
             ("PATCH", "kept", "daily"),
+            ("POST", "schedules", "hourly"),
+            ("DELETE", "kept", None),
+            ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),
         ]

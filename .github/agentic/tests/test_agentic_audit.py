@@ -154,3 +154,59 @@ def test_audit_is_a_standalone_role_that_only_reports():
     )
     with pytest.raises(ValidationError):
         Audit.model_validate({"mistakes": [], "post": False, "text": "", "why": ""})
+
+
+def test_deliver_keeps_the_gathered_decision_outcomes(monkeypatch):
+    """The report carries the outcomes gather counted, not only the verdicts."""
+    kept = []
+    monkeypatch.setattr(audit, "post", lambda text: None)
+    monkeypatch.setattr(audit, "retain", kept.append)
+    context = {
+        "decision_outcomes": {"open": 1},
+        "decisions": [
+            {
+                "issue_number": 7268,
+                "pr_number": 7269,
+                "action": "assign_issue",
+                "assignee": "anh-nguyenn",
+                "outcome": "open",
+                "days": 1,
+                "pr_body": "long",
+            }
+        ],
+    }
+    decision = {"mistakes": [], "post": False, "text": "", "why": "none"}
+
+    audit.deliver(decision, context)
+
+    assert kept[0]["decision_outcomes"] == {"open": 1}
+    assert kept[0]["decision_records"] == [
+        {
+            "issue_number": 7268,
+            "pr_number": 7269,
+            "action": "assign_issue",
+            "assignee": "anh-nguyenn",
+            "outcome": "open",
+            "days": 1,
+        }
+    ]
+
+
+def test_bypassed_pr_is_followed_without_an_assignee():
+    record = {
+        "action": "assign_issue",
+        "issue_number": 7244,
+        "pr_number": 7247,
+        "assignee": "PHLIH",
+        "assigned": False,
+        "bypassed": True,
+        "at": "2026-12-13T00:00:00+00:00",
+    }
+    pages = {
+        "repos/PrefectHQ/fastmcp/issues/7244": {"assignees": []},
+        "repos/PrefectHQ/fastmcp/pulls/7247": {"state": "open", "merged_at": None},
+    }
+    found = audit.outcome(
+        pages.get, record, audit.datetime(2026, 12, 14, tzinfo=audit.UTC)
+    )
+    assert found == {"outcome": "open", "days": 1}

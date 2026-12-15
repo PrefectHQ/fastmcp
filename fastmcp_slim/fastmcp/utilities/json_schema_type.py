@@ -53,6 +53,7 @@ Example:
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import keyword
 import math
@@ -632,6 +633,10 @@ def _create_string_type(schema: Mapping[str, Any]) -> type | Annotated[Any, ...]
 
     fmt = schema.get("format")
     base: Any = FORMAT_TYPES.get(fmt, str) if fmt else str
+    if base is EmailStr and importlib.util.find_spec("email_validator") is None:
+        # EmailStr needs the optional email-validator package (installed with
+        # the client extra); without it, accept the value as plain text.
+        base = str
 
     constraints = {
         k: v

@@ -19,6 +19,8 @@ gh pr list --repo PrefectHQ/fastmcp --state all --search "<issue-number> in:body
 
 Where `search`, GraphQL or `--paginate` are blocked (cloud sessions), page repo-scoped REST by hand (`gh api "repos/PrefectHQ/fastmcp/pulls?state=all&per_page=100&page=N"`), dump it once, and join locally.
 
+The repository holds more than one library: Python at the root and TypeScript in `ts/`. Each issue and PR carries a `lang:` label for the libraries it is about (`lang:python`, `lang:ts`), set from the files a PR changes, the issue form's Library field, or triage's assessment. Judge each item against its own library's docs, tests, history and release line, and use that library's testing skill ([python-tests](../python-tests/SKILL.md) or [ts-tests](../ts-tests/SKILL.md)). Filter by `lang:` when the scope names one library.
+
 Pick work with concrete user impact, a supported contract being violated, a tractable causal fix, and a change FastMCP wants to carry. Apply [triage and merge decisions](../../../docs/development/contributing.mdx#triage-and-merge-decisions) before ranking anything: labels and confident diagnoses are claims, and the behavior may already be fixed or decided. Mark each pick want / marginal / don't want. Do not rank solely by recency, comment count, or how small a proposed patch looks. Automated dashboard churn is not itself useful work.
 
 For promising candidates:
