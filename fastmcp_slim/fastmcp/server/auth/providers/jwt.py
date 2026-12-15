@@ -368,14 +368,24 @@ class JWTVerifier(TokenVerifier):
         self._jwks_last_refresh_attempt: float | None = None
         self._shared_jwks_refresh_lock = anyio.Lock()
 
-    async def _get_verification_key(
-        self, kid: str | None, algorithm: str
-    ) -> str | bytes:
+    async def _get_verification_key(self, token: str) -> str | bytes:
         """Get the verification key for the token."""
         if self.public_key:
             return self.public_key
 
-        return await self._get_jwks_key(kid, algorithm)
+        # Extract kid (and alg, for a multi-algorithm verifier) from the token
+        # header for JWKS lookup
+        try:
+            header = decode_jwt_header(token)
+            kid = header.get("kid")
+            if self.algorithm is not None:
+                # Single algorithm: keep the one-argument lookup so subclasses
+                # that override _get_jwks_key(self, kid) keep working.
+                return await self._get_jwks_key(kid)
+            return await self._get_jwks_key(kid, header.get("alg"))
+
+        except (ValueError, KeyError, IndexError, json.JSONDecodeError) as e:
+            raise ValueError(f"Failed to extract key ID from token: {e}") from e
 
     def _find_jwks_key(self, kid: str | None, key_type: str) -> str | None:
         keys = self._jwks_cache.get(key_type, {})
@@ -552,9 +562,7 @@ class JWTVerifier(TokenVerifier):
                 )
                 return None
 
-            verification_key = await self._get_verification_key(
-                header.get("kid"), algorithm
-            )
+            verification_key = await self._get_verification_key(token)
             key = _import_key_for_algorithm(verification_key, algorithm)
             claims = jwt.decode(
                 token,

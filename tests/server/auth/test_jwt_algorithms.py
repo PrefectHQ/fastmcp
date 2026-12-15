@@ -111,3 +111,45 @@ def test_jwks_allowlist_rejects_hmac():
         JWTVerifier(
             jwks_uri="https://issuer.example/keys", algorithms=["HS256", "HS384"]
         )
+
+
+async def test_single_algorithm_keeps_one_argument_jwks_lookup(
+    rsa_key_pair: RSAKeyPair, httpx_mock: HTTPXMock
+):
+    jwks_uri = "https://issuer.example/keys"
+    rsa_key = jwk.import_key(rsa_key_pair.public_key, "RSA").as_dict()
+    rsa_key["kid"] = "current"
+    httpx_mock.add_response(url=jwks_uri, json={"keys": [rsa_key]})
+    lookups: list[str | None] = []
+
+    class OneArgumentVerifier(JWTVerifier):
+        async def _get_jwks_key(self, kid: str | None) -> str:
+            lookups.append(kid)
+            return await super()._get_jwks_key(kid)
+
+    verifier = OneArgumentVerifier(jwks_uri=jwks_uri)
+    token = rsa_key_pair.create_token(subject="rsa-user", kid="current")
+
+    access = await verifier.verify_token(token)
+    assert access is not None
+    assert access.subject == "rsa-user"
+    assert lookups == ["current"]
+
+
+async def test_verification_key_override_receives_the_token(
+    rsa_key_pair: RSAKeyPair,
+):
+    tokens: list[str] = []
+
+    class StaticKeyVerifier(JWTVerifier):
+        async def _get_verification_key(self, token: str) -> str | bytes:
+            tokens.append(token)
+            return rsa_key_pair.public_key
+
+    verifier = StaticKeyVerifier(jwks_uri="https://issuer.example/keys")
+    token = rsa_key_pair.create_token(subject="rsa-user")
+
+    access = await verifier.verify_token(token)
+    assert access is not None
+    assert access.subject == "rsa-user"
+    assert tokens == [token]

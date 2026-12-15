@@ -232,11 +232,9 @@ async def test_subclass_lock_around_inherited_lookup_does_not_deadlock(
             super().__init__(**kwargs)
             self._jwks_refresh_lock = asyncio.Lock()
 
-        async def _get_jwks_key(
-            self, kid: str | None, algorithm: str | None = None
-        ) -> str:
+        async def _get_jwks_key(self, kid: str | None) -> str:
             async with self._jwks_refresh_lock:
-                return await super()._get_jwks_key(kid, algorithm)
+                return await super()._get_jwks_key(kid)
 
     async def respond(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, json={"keys": [key_data]})
