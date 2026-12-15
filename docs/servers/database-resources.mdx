@@ -1,0 +1,112 @@
+---
+title: Expose database records through MCP
+sidebarTitle: Database resources
+description: Read an order by URI and page through open orders with a FastMCP tool and a read-only SQLite connection.
+icon: database
+---
+
+“Has order 2 shipped?” and “Which orders are still open?” use the same table. They need different interfaces. Give the client a **resource** for a record it can identify by URI and a **tool** for a search it can page through. Keep the SQL on the server so the client only supplies values.
+
+## Run both reads against SQLite
+
+Save the example as `orders.py`. With [uv](https://docs.astral.sh/uv/) installed, run `uv run orders.py`. The script creates a temporary SQLite file, inserts four orders, then closes the writable connection. The FastMCP client and server run in the same process. You can try both requests without a database service or model API key.
+
+```python
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["fastmcp==4.2.8"]
+# ///
+import asyncio
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from fastmcp import Client, FastMCP
+
+
+def order_server(path: Path) -> FastMCP:
+    mcp = FastMCP("Orders")
+    uri = path.as_uri() + "?mode=ro"
+
+    def query(sql, params):
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute(sql, params)]
+
+    @mcp.resource("orders://store/{order_id}", mime_type="application/json")
+    def order(order_id: int) -> dict:
+        """Read the current status of one order."""
+        rows = query("SELECT id, status FROM orders WHERE id = ?", (order_id,))
+        return rows[0] if rows else {"error": "Order unavailable"}
+
+    @mcp.tool
+    def list_open_orders(after_id: int = 0) -> dict:
+        """List open orders. Pass next_after_id as after_id until it is null."""
+        rows = query(
+            "SELECT id, status FROM orders WHERE status = 'open' "
+            "AND id > ? ORDER BY id LIMIT 3",
+            (after_id,),
+        )
+        return {
+            "orders": rows[:2],
+            "next_after_id": rows[1]["id"] if len(rows) > 2 else None,
+        }
+
+    return mcp
+
+
+async def main():
+    with TemporaryDirectory() as directory:
+        path = Path(directory).resolve() / "orders.db"
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT)")
+            db.executemany(
+                "INSERT INTO orders VALUES (?, ?)",
+                [(1, "open"), (2, "shipped"), (3, "open"), (4, "open")],
+            )
+            db.commit()
+
+        async with Client(order_server(path)) as client:
+            result = await client.read_resource("orders://store/2")
+            print(result[0].text)
+            after = 0
+            while after is not None:
+                page = await client.call_tool("list_open_orders", {"after_id": after})
+                print(page.data)
+                after = page.data["next_after_id"]
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+The client prints one resource followed by two tool results.
+
+```text
+{"id": 2, "status": "shipped"}
+{'orders': [{'id': 1, 'status': 'open'}, {'id': 3, 'status': 'open'}], 'next_after_id': 3}
+{'orders': [{'id': 4, 'status': 'open'}], 'next_after_id': None}
+```
+
+## Read one order by URI
+
+The [resource template](/servers/resources) `orders://store/{order_id}` gives each order a stable address. When a support agent opens order 2, the app can attach its current status to a conversation by reading `orders://store/2`. The client already knows the ID, so it can skip the search.
+
+FastMCP passes the ID to `order` as an integer. The query binds that value to the `?` placeholder and selects only the two fields the client needs. A missing order returns a small error object.
+
+## Page through open orders
+
+For a question about the backlog, the model can call the [tool](/servers/tools) without knowing any IDs. Why does the query fetch three rows when the page holds two?
+
+The third row tells the server there’s another page. The first response includes IDs 1 and 3. The client sends back the last **returned** ID, 3, so the next query starts at `id > 3` and includes order 4. Using the last fetched ID would skip it.
+
+For a large table, index the filter and sort columns together, here `(status, id)`. Cap response bytes as well as row count if fields can contain long text. Each page reads the current database, so an order can change status between calls. If the user needs a count, expose a count query so the answer comes from one read.
+
+## Limit who can read each row
+
+[SQLite’s read-only mode](https://docs.python.org/3/library/sqlite3.html#how-to-work-with-sqlite-uris) stops writes through the server connections. Anyone who can call this example can still read every order by guessing IDs.
+
+Before connecting a shared client, authenticate the caller and derive the store ID from their verified identity. Apply that scope to **both** queries, including every page. Keep the store ID out of model-supplied arguments. Give the server process read-only file access and keep database setup in a separate process. Test with two stores and verify that a caller from one store can neither read the other’s order directly nor find it in a later page.
+
+*Tested with Python 3.12.16, FastMCP 4.2.8, MCP Python SDK 2.3.0 and SQLite 3.53.1. A separate write check on all three server connections returned `SQLITE_READONLY` each time.*

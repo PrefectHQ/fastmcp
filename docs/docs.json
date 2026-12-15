@@ -110,6 +110,7 @@
                     "pages": [
                       "servers/tools",
                       "servers/resources",
+                      "servers/database-resources",
                       "servers/prompts",
                       "servers/context"
                     ]
