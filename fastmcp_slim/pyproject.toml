@@ -75,6 +75,7 @@ client = [
     "beartype>=0.23.0rc2; python_version >= '3.15'",
     # Validates `"format": "email"` in tool output and elicitation schemas.
     "email-validator>=2.0.0",
+    "packaging>=24.0",
     "py-key-value-aio[filetree,memory]>=0.4.6,<0.6.0",
 ]
 code-mode = ["pydantic-monty>=1.1,<2"]

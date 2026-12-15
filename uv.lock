@@ -14,19 +14,19 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P1W"
 
 [options.exclude-newer-package]
+mcp-types = false
+prefab-ui = false
+pydocket = false
+pydantic-monty-runtime = false
+pydantic-monty-client = false
+uncalled-for = false
 authlib = false
 certifi = false
 fastmcp = false
-fastmcp-remote = false
-fastmcp-slim = false
 mcp = false
-mcp-types = false
-prefab-ui = false
+fastmcp-remote = false
 pydantic-monty = false
-pydantic-monty-client = false
-pydantic-monty-runtime = false
-pydocket = false
-uncalled-for = false
+fastmcp-slim = false
 
 [manifest]
 members = [
@@ -967,6 +967,7 @@ client = [
     { name = "httpx2" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
+    { name = "packaging" },
     { name = "py-key-value-aio", extra = ["filetree", "memory"] },
     { name = "pyyaml" },
     { name = "starlette" },
@@ -1055,6 +1056,7 @@ requires-dist = [
     { name = "opentelemetry-api", marker = "extra == 'client'", specifier = ">=1.45.2" },
     { name = "opentelemetry-api", marker = "extra == 'mcp'", specifier = ">=1.45.2" },
     { name = "opentelemetry-api", marker = "extra == 'server'", specifier = ">=1.45.2" },
+    { name = "packaging", marker = "extra == 'client'", specifier = ">=24.0" },
     { name = "packaging", marker = "extra == 'server'", specifier = ">=24.0" },
     { name = "platformdirs", specifier = ">=4.0.0" },
     { name = "prefab-ui", marker = "extra == 'apps'", specifier = ">=0.18.0" },
