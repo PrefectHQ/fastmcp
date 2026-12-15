@@ -24,6 +24,8 @@ from urllib.parse import quote
 import mcp_types
 from mcp_types import Annotations, ContentBlock, ModelPreferences, SamplingMessage
 from pydantic import AnyUrl, BaseModel, ConfigDict, Field, TypeAdapter, UrlConstraints
+from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
+from pydantic_core import CoreSchema, SchemaValidator, ValidationError, core_schema
 from typing_extensions import TypeVar
 
 T = TypeVar("T", default=Any)
@@ -131,6 +133,51 @@ def get_cached_typeadapter(cls: T) -> TypeAdapter[T]:
                     return TypeAdapter(new_func)  # ty:ignore[invalid-type-form]
 
     return TypeAdapter(cls)
+
+
+class ParameterJsonSchema(GenerateJsonSchema):
+    """JSON schema generator for the parameters of tools, prompts and templates.
+
+    A parameter can default to `None` without accepting `None`, as in
+    `Annotated[int, Field(default=None)]`: callers may omit it, but may not send
+    null. Pydantic still writes `"default": null` next to `"type": "integer"`,
+    advertising a default the schema itself rejects. This generator leaves
+    `"default": null` out whenever the value's own schema rejects `None`, so the
+    parameter reads as optional and non-nullable. Defaults of types that do
+    accept `None` (`int | None`, `Any`) are kept.
+    """
+
+    _definitions: list[CoreSchema]
+
+    def generate(
+        self, schema: CoreSchema, mode: JsonSchemaMode = "validation"
+    ) -> JsonSchemaValue:
+        self._definitions = (
+            list(schema["definitions"]) if schema["type"] == "definitions" else []
+        )
+        return super().generate(schema, mode=mode)
+
+    def default_schema(self, schema: core_schema.WithDefaultSchema) -> JsonSchemaValue:
+        json_schema = super().default_schema(schema)
+        if json_schema.get("default", ...) is None and not self._accepts_none(
+            schema["schema"]
+        ):
+            json_schema.pop("default")
+        return json_schema
+
+    def _accepts_none(self, schema: CoreSchema) -> bool:
+        try:
+            validator = SchemaValidator(
+                core_schema.definitions_schema(schema, self._definitions)
+            )
+        except Exception:
+            # A schema we can't rebuild in isolation keeps its default.
+            return True
+        try:
+            validator.validate_python(None)
+        except ValidationError:
+            return False
+        return True
 
 
 def issubclass_safe(cls: type, base: type) -> bool:
