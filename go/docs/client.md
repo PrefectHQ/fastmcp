@@ -509,9 +509,12 @@ Python FastMCP's `timeout` does:
 A request or task past the limit is cancelled, and fails with an error
 that wraps `client.ErrTimeout`. Streams that stay open on purpose, the
 list-changed stream and event subscriptions, have no limit, and neither
-does `ToolTask.Result`; `ToolTask.Wait` has its own. Over a transport of
-your own, the client cannot see the rounds, and the limit applies to each
-request as a whole.
+does `ToolTask.Result`. `ToolTask.Wait` has its own limit.
+
+On a custom transport that hides the raw messages, the timer pauses
+while the local input handlers run and starts a fresh interval when the
+last one finishes. A retry with only `requestState` calls no handler, so
+it shares the preceding round's limit on these transports.
 
 ```go
 func ExampleWithTimeout() {

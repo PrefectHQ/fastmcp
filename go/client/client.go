@@ -169,6 +169,9 @@ func Connect(ctx context.Context, target mcp.Transport, opts ...Option) (*Client
 	sdk.AddSendingMiddleware(listen.middleware)
 	if set.timeout > 0 {
 		sdk.AddSendingMiddleware(timeoutMiddleware(set.timeout, set.tapped))
+		if !set.tapped {
+			sdk.AddReceivingMiddleware(pauseForInput)
+		}
 	}
 	sdk.AddSendingMiddleware(set.middleware...)
 

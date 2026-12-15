@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -32,9 +33,8 @@ var ErrTimeout = errors.New("the server did not answer within the client's timeo
 // It does not cover the streams the client holds open,
 // subscriptions/listen and events/stream, or the polls of a [ToolTask]
 // beyond each one's response: [ToolTask.Wait] has a limit of its own, and
-// ctx bounds [ToolTask.Result]. Over a transport that the client cannot
-// read raw messages from (see [ErrRawUnsupported]), d bounds each request
-// as a whole, handlers included.
+// ctx bounds [ToolTask.Result]. On a transport without raw messages
+// (see [ErrRawUnsupported]), retries without input handlers share a limit.
 func WithTimeout(d time.Duration) Option {
 	return func(s *settings) { s.timeout = d }
 }
@@ -46,9 +46,8 @@ var unbounded = map[string]bool{
 	"events/stream":        true,
 }
 
-// timeoutMiddleware bounds each request the client sends to d per round
-// when the transport is tapped, where the tap starts and stops the clock
-// at each request and response, and to d in all otherwise.
+// timeoutMiddleware times each response at the transport when possible.
+// Otherwise the SDK's receiving middleware marks the input rounds.
 func timeoutMiddleware(d time.Duration, tapped bool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -66,8 +65,9 @@ func timeoutMiddleware(d time.Duration, tapped bool) mcp.Middleware {
 				call.round = d
 				call.expire = func() { cancel(ErrTimeout) }
 			} else {
-				timer := time.AfterFunc(d, func() { cancel(ErrTimeout) })
-				defer timer.Stop()
+				round := &roundTimer{timer: time.AfterFunc(d, func() { cancel(ErrTimeout) }), limit: d}
+				defer round.timer.Stop()
+				ctx = context.WithValue(ctx, roundTimerKey{}, round)
 			}
 			res, err := next(ctx, method, req)
 			if err != nil && errors.Is(context.Cause(ctx), ErrTimeout) {
@@ -75,5 +75,39 @@ func timeoutMiddleware(d time.Duration, tapped bool) mcp.Middleware {
 			}
 			return res, err
 		}
+	}
+}
+
+type roundTimerKey struct{}
+
+// The SDK runs all input handlers for one response concurrently. Each
+// gets the outgoing request's context. Only the last one to finish can
+// restart the timer for the next response.
+type roundTimer struct {
+	mu       sync.Mutex
+	timer    *time.Timer
+	limit    time.Duration
+	handlers int
+}
+
+func pauseForInput(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if round, ok := ctx.Value(roundTimerKey{}).(*roundTimer); ok {
+			round.mu.Lock()
+			round.timer.Stop()
+			round.handlers++
+			round.mu.Unlock()
+			defer round.resume()
+		}
+		return next(ctx, method, req)
+	}
+}
+
+func (r *roundTimer) resume() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.handlers--
+	if r.handlers == 0 {
+		r.timer.Reset(r.limit)
 	}
 }

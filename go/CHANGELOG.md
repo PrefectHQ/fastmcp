@@ -24,9 +24,15 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 - Skill discovery and file reads now walk deeply nested folders without
   growing the call stack at each level.
 
-- Aliases of local components and direct mounts of servers without
-  transforms each list and serve their newest visible version. Local
+- Aliases of local components and components on nested or transformed
+  mounts each list and serve their newest visible version. Local
   completions follow that version too.
+
+- Calls renamed by middleware to tools registered through `Server.MCP()`
+  check the target tool's `Mcp-Param-*` headers against the original arguments.
+
+- `client.WithTimeout` excludes local input handlers on custom transports
+  and gives the server another full interval after they finish.
 
 - HTTP requests naming an older protocol version now receive JSON-RPC
   error -32022 with the requested version, whether the client sent it in

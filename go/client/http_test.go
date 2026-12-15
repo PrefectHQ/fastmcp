@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
@@ -262,5 +263,22 @@ func TestAToolCallFailsWhenTheServerIsGone(t *testing.T) {
 
 	if _, err := c.CallTool(t.Context(), "plain", nil); err == nil {
 		t.Fatal("called a tool on a server that is gone")
+	}
+}
+
+func TestHTTPInvalidParamsPreservesTheServersRPCError(t *testing.T) {
+	t.Parallel()
+	web := httptest.NewServer(fastmcp.New("empty").Handler())
+	t.Cleanup(web.Close)
+	c, err := client.Connect(t.Context(), client.HTTP(web.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+
+	_, err = c.CallTool(t.Context(), "missing", nil)
+	rpc, ok := errors.AsType[*jsonrpc.Error](err)
+	if !ok || rpc.Code != jsonrpc.CodeInvalidParams || rpc.Message != `unknown tool "missing"` {
+		t.Fatalf("got %v, RPC error %#v", err, rpc)
 	}
 }

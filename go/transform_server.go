@@ -71,10 +71,10 @@ func transformedList[P mcp.Params, R mcp.Result, T any](ctx context.Context, s *
 func (s *Server) callTransformed(call ToolCallHandler) ToolCallHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (mcp.Result, error) {
 		ts := s.currentTransforms()
+		ctx = s.asAlias(ctx, req.Params.Name)
 		if len(ts) == 0 {
 			return call(ctx, req)
 		}
-		ctx = s.asAlias(ctx, req.Params.Name)
 		tool, ok := toolChain(ts, s.ownTools(req.Session, req.Extra, call))(ctx, req.Params.Name)
 		if !ok || tool.Call == nil || tool.denied(ctx) || tool.Definition != nil && s.hiddenAsServed(ctx, tool.Definition) {
 			return nil, unknownComponent("tool", req.Params.Name)
@@ -173,12 +173,12 @@ func (s *Server) ownTool(ctx context.Context, session *mcp.ServerSession, extra 
 // through the server's transforms, without running middleware.
 func (s *Server) transformedTool(ctx context.Context, session *mcp.ServerSession, extra *mcp.RequestExtra, name string) (*mcp.Tool, bool) {
 	ts := s.currentTransforms()
+	ctx = s.asAlias(ctx, name)
 	if len(ts) == 0 {
 		tool, ok := s.ownTool(ctx, session, extra, name)
 		return tool, ok && (!s.filtersComponents(ctx) || !disabledItem(ctx, s, tool))
 	}
 	// A lookup calls nothing, so the tools it finds have no handler.
-	ctx = s.asAlias(ctx, name)
 	tool, ok := toolChain(ts, s.ownTools(session, extra, nil))(ctx, name)
 	return tool.Definition, ok && tool.Definition != nil && !tool.denied(ctx) && !s.hiddenAsServed(ctx, tool.Definition)
 }
@@ -189,10 +189,10 @@ func (s *Server) readTransformed(ctx context.Context, req *mcp.ReadResourceReque
 	read func(context.Context, *mcp.ReadResourceRequest) (mcp.Result, error),
 ) (mcp.Result, error) {
 	ts := s.currentTransforms()
+	ctx = s.asAlias(ctx, req.Params.URI)
 	if len(ts) == 0 {
 		return read(ctx, req)
 	}
-	ctx = s.asAlias(ctx, req.Params.URI)
 	hidden := s.servedResourceCheck(ctx, ts, req, next, s.currentProviders())
 	if hidden(req.Params.URI) {
 		return nil, mcp.ResourceNotFoundError(req.Params.URI)
@@ -217,10 +217,10 @@ func (s *Server) getTransformed(ctx context.Context, req *mcp.GetPromptRequest, 
 	get func(context.Context, *mcp.GetPromptRequest) (mcp.Result, error),
 ) (mcp.Result, error) {
 	ts := s.currentTransforms()
+	ctx = s.asAlias(ctx, req.Params.Name)
 	if len(ts) == 0 {
 		return get(ctx, req)
 	}
-	ctx = s.asAlias(ctx, req.Params.Name)
 	if s.servedPromptHidden(ctx, ts, req, next) {
 		return nil, unknownComponent("prompt", req.Params.Name)
 	}
