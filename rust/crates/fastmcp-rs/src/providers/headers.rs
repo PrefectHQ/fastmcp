@@ -1,15 +1,12 @@
-//! The `Mcp-Param-*` header check (SEP-2243) for tools that providers
-//! serve.
+//! The `Mcp-Param-*` header check (SEP-2243) for the tool a call reaches.
 //!
 //! rmcp's HTTP transport checks a call's `Mcp-Param-*` headers against the
 //! tool's `x-mcp-header` annotations before the server sees the request,
 //! and answers a mismatch with HTTP 400.  It reads the tool's definition
 //! through the synchronous `ServerHandler::get_tool`, which cannot ask a
-//! provider, whose lookup is asynchronous.  So the HTTP service looks up a
-//! provider's tool first, and the caller's scope holds its definition
-//! while rmcp handles the request (see `auth::checks::caller`).  A
-//! provider's tool is then checked by rmcp's own rules and answered as rmcp
-//! answers the server's own tools.
+//! provider or supply a request context to an injection guard. The HTTP
+//! service resolves the call first and holds the definition in the
+//! caller's scope while rmcp handles the request.
 
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -27,8 +24,8 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(super) struct HeaderLookup;
 
-/// The definition of the provider's tool that `body` calls, for a call
-/// whose headers rmcp checks and that the server's own tools do not serve.
+/// The definition of the tool that `body` calls, for a call whose headers
+/// rmcp checks. A visible injection takes precedence over a registration.
 /// On a server with transforms, it is the definition of whatever tool the
 /// called name reaches through them, the server's own included, so that
 /// rmcp checks the headers against the tool as the client called it.
@@ -43,7 +40,6 @@ pub(crate) async fn called_tool(
     let (id, name, meta) = called(parts, body)?;
     let token = parts.extensions.get::<AccessToken>().cloned();
     access.requested = crate::versions::VersionSpec::requested(&meta);
-    let own = crate::tools::serve::runnable(server, access, &name);
     let headers = parts.headers.iter().map(|(name, value)| {
         let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
         (name.as_str().to_owned(), value)
@@ -59,6 +55,9 @@ pub(crate) async fn called_tool(
     let ctx = Context::detached(server, snapshot, (), CancellationToken::new()).ok()?;
     ctx.insert(HeaderLookup);
     let ctx = ctx.for_call(Incoming::method("tools/call").on(&name, None));
+    if let Some(injected) = server.injected_tool(&name, Some(&ctx)) {
+        return injected.ok();
+    }
     if crate::transforms::server::transformed(server) {
         // The transforms decide which tool the name reaches and how it
         // binds headers; one that fails leaves the call unchecked here and
@@ -70,12 +69,10 @@ pub(crate) async fn called_tool(
             .flatten()
             .map(|tool| tool.definition().clone());
     }
-    let provided = own
-        .is_none()
-        .then(|| dispatch::found_tool(server, &name, &ctx));
-    let provided = futures::future::OptionFuture::from(provided)
-        .await
-        .flatten();
+    if let Some(own) = crate::tools::serve::runnable(server, access, &name) {
+        return Some(own);
+    }
+    let provided = dispatch::found_tool(server, &name, &ctx).await;
     // A tool the server's `AuthMiddleware` hides gets no header check, so
     // that a mismatched header answers as it does for an absent tool.
     provided.filter(|tool| crate::tools::serve::layers_allow(server, access, tool))

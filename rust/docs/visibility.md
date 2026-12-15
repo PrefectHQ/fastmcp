@@ -81,16 +81,22 @@ component blocks a mounted component with the same key. Python can let
 the mounted component answer in its place.
 
 Version selection accounts for parent rules through nested mounts,
-mount renames, `Namespace` and `ToolTransform`. A custom transform or
-provider may choose a version before the server sees its public name.
-In that case, apply version rules at the source so the server can select
-an older version and advertise only the versions that remain.
+mount renames, `Namespace` and `ToolTransform`. A custom transform can
+rename a tool, prompt, fixed resource or local template. Disabling the
+newest version under the public name leaves an older visible version
+available. With visibility rules active, a read of a versioned local
+template can run the template list transforms on matching registrations
+to find the public template for the requested URI.
+
+Apply version rules at the source for custom renames of provider templates
+and when a provider or mounted server returns only its chosen version.
 
 An explicit disable on a source also applies to a transform that renames
 it or changes its tags. A rule on just one new alias leaves other aliases
-available. The synchronous `ServerHandle::get_tool` and other registry
-lookups use registered names. Use `ServerHandle::served_tool` for the tool
-a client can call after [transforms](transforms.md).
+available. The synchronous `ServerHandle::get_tool` checks injected tools
+first. Registry lookups use registered names. Use
+`ServerHandle::served_tool` for the tool a client can call after
+[transforms](transforms.md).
 
 If you hold a resolved tool, the server checks its alias again when you
 call it and its source again when forwarding. A different version requires a

@@ -1008,3 +1008,36 @@ async fn shutting_down_an_embedded_service_ends_its_listen_streams() {
     served.await.unwrap().unwrap();
     drop(client);
 }
+
+#[rstest]
+#[case::missing(&[], StatusCode::BAD_REQUEST)]
+#[case::mismatched(&[("mcp-param-region", "us")], StatusCode::BAD_REQUEST)]
+#[case::matching(&[("mcp-param-region", "eu")], StatusCode::OK)]
+#[tokio::test]
+async fn headers_follow_the_injected_tool(
+    #[case] headers: &[(&str, &str)],
+    #[case] expected: StatusCode,
+) {
+    let service = FastMCP::new("s")
+        .middleware(crate::middleware::ToolInjectionMiddleware::new(
+            [regional()],
+        ))
+        .http_service()
+        .unwrap();
+    let (status, body) = send(service, call_regional(headers)).await;
+    assert_eq!(status, expected, "{body}");
+}
+
+#[tokio::test]
+async fn an_injected_tool_replaces_the_registered_header_binding() {
+    let unbound = Tool::new(
+        "regional",
+        |_: Context, _: crate::protocol::JsonObject| async { 1 },
+    );
+    let service = own_regional()
+        .middleware(crate::middleware::ToolInjectionMiddleware::new([unbound]))
+        .http_service()
+        .unwrap();
+    let (status, body) = send(service, call_regional(&[("mcp-param-region", "us")])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

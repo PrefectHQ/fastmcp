@@ -169,15 +169,6 @@ async fn read_directory(
     )
 }
 
-/// The file at `uri` of one of the server's own skills, which every
-/// request sees; a source's skills load for a request, so they are not
-/// here.
-pub(crate) fn own_file(server: &ServerHandle, uri: &str) -> Option<protocol::Resource> {
-    let skills = server.read().skills.skills.clone();
-    let resources = Catalog::of(&skills).resources();
-    resources.into_iter().find(|resource| resource.uri == uri)
-}
-
 /// Access checks, the pages of a mounted list and the files behind its
 /// entries must agree even when a source changes between calls.
 pub(crate) async fn request_catalog(ctx: &Context) -> &Catalog {

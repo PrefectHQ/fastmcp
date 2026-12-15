@@ -184,8 +184,12 @@ on listing and lookup. Python 4.2.8 lifts string pins from request metadata.
 Rust also accepts range objects as Go does. Tasks pin the original version
 for execution and access checks on polls. VersionFilter applies to a server's
 own registrations. Visibility also follows versions through mounts and
-built-in renames. Version selection through arbitrary providers and
-custom renames remains open.
+built-in renames. A custom provider can list every version and use the
+default lookups. Tests cover fallback through a custom rename of a tool,
+prompt, fixed resource or local template and through a rename on a
+provider's tools. A server cannot recover versions an upstream provider
+or mount has already discarded. Projecting a custom template rename on
+a provider remains open.
 
 [Visibility](docs/visibility.md) covers server-wide enable, disable and
 enable_only by name, URI, exact key, kind, tag and version. An explicit disable
@@ -547,24 +551,36 @@ The script scores the ten task scenarios separately.
 The suite asks for input before task creation. Like Python, Rust creates
 the task first and handles input through `tasks/get` and `tasks/update`.
 
+## Dispatch and shutdown
+
+`ServerHandle::get_tool` and the HTTP `Mcp-Param-*` check resolve injected
+tools before registered tools. A skill-source update loads the subscriber's
+current catalog. A registration notification already respects
+`AuthMiddleware` registered after `TimingMiddleware`. This covers separate
+layers on the server stack. A custom wrapper can still keep its inner
+middleware private.
+
+The last lifespan holder waits for in-process calls before stopping
+extensions. An in-process handler can schedule its own server's stop.
+The task worker still cancels and drains its own calls.
+
+## Apps advertisement
+
+Python FastMCP 4.2.8 advertises `io.modelcontextprotocol/ui` unconditionally
+with empty settings. Rust intentionally advertises it with `mimeTypes` when
+a local tool has UI metadata or a local resource or template uses `ui://`.
+Components with their own auth checks do not count. See
+[Apps](docs/apps.md#the-extension).
+
 ## Open bugs and follow-ups
 
 Wire and parity:
-- Python FastMCP 4.2.8 advertises `io.modelcontextprotocol/ui` unconditionally
-  with empty settings. Rust advertises it with `mimeTypes` when a local tool
-  has UI metadata or a local resource or template uses `ui://`. Components
-  with their own auth checks do not count. See [Apps](docs/apps.md#the-extension).
 - In a diamond mount, a tool falls through to the next provider when
   the finding provider returns nothing. Prompts and resources answer
   unknown (R3-N2).
-- `ServerHandle::get_tool` finds only registered tools; the HTTP `Mcp-Param`
-  header check ignores injected tools.  Notifications and `call_tool` find
-  `AuthMiddleware` only at the top of the stack. Skill-source updates are
-  not delivered under it.
 - `RequestError` cannot implement `std::error::Error` (blanket `From`
   overlap); attribute macros do not inject `FromContext` parameters (needs
-  `#[from_context]`); an in-process call past the stopped check can still run
-  while extensions stop.
+  `#[from_context]`).
 - Skills: YAML 1.1 parity is deferred (`yaml_serde` cannot report scalar
   style, so `name: yes` is accepted); the MIME table has about 20 extensions
   against Python's `mimetypes`; `Skill::new` YAML quoting differs from Go

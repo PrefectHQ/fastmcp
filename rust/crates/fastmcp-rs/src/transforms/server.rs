@@ -28,6 +28,7 @@ use crate::{
     prompts, protocol, resources,
     resources::serve::Listed,
     tools,
+    versions::Entry,
 };
 
 /// A mounted child also packages its checks for a parent's transforms,
@@ -46,7 +47,13 @@ pub(crate) fn transformed(server: &ServerHandle) -> bool {
 pub(super) fn admitted<K: Kind>(items: Vec<Served<K>>, access: &Access) -> Vec<K::Definition> {
     let mut seen = HashSet::new();
     let admitted = items.into_iter().filter(|item| item.allowed(access));
-    let fresh = admitted.filter(|item| seen.insert(K::identity(item.definition()).to_owned()));
+    let fresh = admitted.filter(|item| {
+        let definition = item.definition();
+        seen.insert((
+            K::identity(definition).to_owned(),
+            K::component(definition).version().map(str::to_owned),
+        ))
+    });
     fresh
         .inspect(checks::record)
         .map(|item| item.definition().clone())
@@ -58,10 +65,13 @@ fn served_list<K: Kind>(
     ctx: &Context,
     mut items: Vec<Served<K>>,
     access: &Access,
-) -> Vec<K::Definition> {
+) -> Vec<K::Definition>
+where
+    K::Definition: Entry,
+{
     let rules = ctx.listing_visibility();
     items.retain(|item| rules.allows(K::component(item.definition())));
-    admitted(items, access)
+    crate::versions::advertised(admitted(items, access))
 }
 
 /// The component the server's transforms serve as `target`, when the
@@ -122,7 +132,9 @@ pub(crate) async fn list_tools(ctx: &Context) -> Result<Vec<protocol::Tool>, Req
         .into_iter()
         .filter(|tool| tools::serve::layers_allow(&server, &access, tool));
     let items = visible.map(|tool| {
-        let auth = own.get(&tool.name).map(|own| own.auth.clone());
+        let auth = own
+            .get(&tool.name, tool.version_id())
+            .map(|own| own.auth.clone());
         let auth = inherited.remove(tool.name.as_ref()).or(auth);
         tool_below(&server, tool, auth.unwrap_or_default(), None)
     });
@@ -151,7 +163,10 @@ pub(crate) async fn tool(
     resolved: Option<fn(&str)>,
 ) -> Result<Option<ServedTool>, RequestError> {
     let below = server.clone();
-    let caller = access.cloned();
+    let caller = access.cloned().map(|mut caller| {
+        caller.version_target = Some(name.into());
+        caller
+    });
     let base: Arc<Base<ToolKind>> = Arc::new(move |name: String, ctx: Context| {
         let server = below.clone();
         let caller = caller.clone();
@@ -232,7 +247,9 @@ pub(crate) async fn list_prompts(ctx: &Context) -> Result<Vec<protocol::Prompt>,
         checks::collect(PromptKind::PREFIX, prompts::serve::listed(ctx)).await;
     let own = server.selected_prompts(Some(&access));
     let items = below.into_iter().map(|prompt| {
-        let auth = own.get(&prompt.name).map(|own| own.auth.clone());
+        let auth = own
+            .get(&prompt.name, prompt.version_id())
+            .map(|own| own.auth.clone());
         let auth = inherited.remove(&prompt.name).or(auth);
         prompt_below(prompt, auth.unwrap_or_default())
     });
@@ -253,7 +270,8 @@ pub(crate) async fn prompt(
     name: &str,
     access: &Access,
 ) -> Result<Option<ServedPrompt>, RequestError> {
-    let caller = access.clone();
+    let mut caller = access.clone();
+    caller.version_target = Some(name.into());
     let base: Arc<Base<PromptKind>> = Arc::new(move |name: String, ctx: Context| {
         let caller = caller.clone();
         async move {
@@ -298,9 +316,15 @@ pub(crate) async fn list_resources(ctx: &Context) -> Result<Vec<protocol::Resour
     )
     .await;
     let items = below.into_iter().map(|resource| {
-        let auth = inherited
-            .remove(&resource.uri)
-            .unwrap_or_else(|| resources::serve::own_auth(&server, &access, &resource.uri, false));
+        let auth = inherited.remove(&resource.uri).unwrap_or_else(|| {
+            resources::serve::own_auth(
+                &server,
+                &access,
+                &resource.uri,
+                false,
+                resource.version_id(),
+            )
+        });
         resource_below(resource, auth)
     });
     let items = registrations(ctx, &access, items, |item, auth| {
@@ -326,7 +350,13 @@ pub(crate) async fn list_resource_templates(
     .await;
     let items = below.into_iter().map(|template| {
         let auth = inherited.remove(&template.uri_template).unwrap_or_else(|| {
-            resources::serve::own_auth(&server, &access, &template.uri_template, true)
+            resources::serve::own_auth(
+                &server,
+                &access,
+                &template.uri_template,
+                true,
+                template.version_id(),
+            )
         });
         template_below(template, auth)
     });
@@ -348,7 +378,8 @@ pub(crate) async fn resource(
     uri: &str,
     access: &Access,
 ) -> Result<Option<Reached>, RequestError> {
-    let caller = access.clone();
+    let mut caller = access.clone();
+    caller.version_target = Some(uri.into());
     let fixed: Arc<Base<ResourceKind>> = Arc::new(move |uri: String, ctx: Context| {
         let caller = caller.clone();
         async move {
@@ -357,9 +388,9 @@ pub(crate) async fn resource(
                 resources::serve::served_below(&ctx, &caller, &uri),
             )
             .await;
-            let auth = inherited
-                .remove(&uri)
-                .unwrap_or_else(|| resources::serve::own_auth(ctx.server(), &caller, &uri, false));
+            let auth = inherited.remove(&uri).unwrap_or_else(|| {
+                resources::serve::own_auth(ctx.server(), &caller, &uri, false, None)
+            });
             Ok(found
                 .and_then(Listed::resource)
                 .map(|r| resource_below(r, auth)))
@@ -373,6 +404,38 @@ pub(crate) async fn resource(
     Ok(found.map(Reached::Template))
 }
 
+/// The concrete URI of a read does not identify the public template.
+/// Project matching local versions through the same list transforms
+/// that named them for the client, without loading any providers.
+async fn template_target(
+    ctx: &Context,
+    source: &str,
+    public: &str,
+) -> Result<Option<Arc<str>>, RequestError> {
+    let server = ctx.server();
+    let transforms = server.transforms();
+    if transforms.is_empty() || !server.visibility().active() {
+        return Ok(None);
+    }
+    let access = Access::listing(ctx);
+    let own = server.selected_resources(Some(source), Some(&access));
+    let candidates: Vec<_> = own
+        .iter()
+        .filter(|r| r.version_id().is_some())
+        .filter_map(|r| Some(template_below(r.listed().template()?, r.auth.clone())))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let items = chain::listed(transforms.list(), candidates, ctx).await?;
+    let templates = items
+        .into_iter()
+        .map(|item| item.definition().clone())
+        .collect();
+    Ok(resources::serve::template_for(templates, public)
+        .map(|template| template.uri_template.into()))
+}
+
 /// The resource template the server's transforms serve at `uri`, a URI it
 /// matches or its URI template, when `access`'s caller may see it.
 pub(crate) async fn template(
@@ -382,9 +445,12 @@ pub(crate) async fn template(
     completing: bool,
 ) -> Result<Option<ServedTemplate>, RequestError> {
     let caller = access.clone();
+    let public = Arc::<str>::from(uri);
     let template: Arc<Base<TemplateKind>> = Arc::new(move |uri: String, ctx: Context| {
-        let caller = caller.clone();
+        let mut caller = caller.clone();
+        let public = public.clone();
         async move {
+            caller.version_target = template_target(&ctx, &uri, &public).await?;
             if completing {
                 let candidates = ctx
                     .server()
@@ -406,7 +472,13 @@ pub(crate) async fn template(
             let found = found.and_then(Listed::template);
             Ok(found.map(|template| {
                 let auth = inherited.remove(&template.uri_template).unwrap_or_else(|| {
-                    resources::serve::own_auth(ctx.server(), &caller, &template.uri_template, true)
+                    resources::serve::own_auth(
+                        ctx.server(),
+                        &caller,
+                        &template.uri_template,
+                        true,
+                        template.version_id(),
+                    )
                 });
                 template_below(template, auth)
             }))

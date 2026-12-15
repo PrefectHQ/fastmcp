@@ -197,7 +197,7 @@ async fn a_prompt_that_asks_for_input_cannot_be_rendered_in_process() {
     assert!(message.contains("asks the client for input"), "{message}");
 }
 
-fn detached(mcp: &FastMCP) -> Context {
+pub(super) fn detached(mcp: &FastMCP) -> Context {
     let snapshot = super::snapshot();
     Context::detached(&mcp.handle(), snapshot, (), CancellationToken::new()).unwrap()
 }

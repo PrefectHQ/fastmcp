@@ -282,9 +282,13 @@ pub(crate) fn own_auth(
     access: &Access,
     key: &str,
     template: bool,
+    version: Option<&str>,
 ) -> AuthChecks {
+    use crate::versions::Entry;
     let registry = server.selected_resources(Some(key), Some(access));
-    let mut own = registry.iter().filter(|r| r.template.is_some() == template);
+    let mut own = registry.iter().filter(|r| {
+        r.template.is_some() == template && version.is_none_or(|v| r.version_id() == Some(v))
+    });
     let found = own.find(|r| match r.listed() {
         Listed::Resource(resource) => resource.uri == key,
         Listed::Template(template) => template.uri_template == key,

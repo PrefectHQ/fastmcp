@@ -27,13 +27,18 @@ type List<T> = for<'a> fn(&'a dyn DynProvider, &'a Context) -> Answer<'a, Vec<T>
 /// `own`, then each provider's items whose key no earlier item has.  The
 /// providers list at once, so a slow one delays the list by its own time
 /// only.  A provider whose list fails is logged and left out.
-async fn merged<T>(ctx: &Context, own: Vec<T>, key: fn(&T) -> &str, list: List<T>) -> Vec<T> {
+async fn merged<T: crate::versions::Entry>(
+    ctx: &Context,
+    own: Vec<T>,
+    key: fn(&T) -> &str,
+    list: List<T>,
+) -> Vec<T> {
     merged_with(ctx, own, key, list, (0, Vec::new())).await
 }
 
 /// [`merged`], with `extra` items listed after the first `extra.0`
 /// providers' and before the others', where the server's skills sit.
-async fn merged_with<T>(
+async fn merged_with<T: crate::versions::Entry>(
     ctx: &Context,
     own: Vec<T>,
     key: fn(&T) -> &str,
@@ -60,9 +65,18 @@ async fn merged_with<T>(
         match listed {
             Ok(listed) => {
                 let start = items.len();
-                keep_new(&mut items, &mut seen, key, Some(listed));
+                let listed = crate::versions::provider_list(ctx, listed);
+                // A provider can contribute several versions of one name.
+                // Only a later provider's definitions lose the name.
+                let mut contributed = HashSet::new();
+                items.extend(listed.into_iter().filter(|item| {
+                    !seen.contains(key(item))
+                        && contributed
+                            .insert((key(item).to_owned(), item.version_id().map(str::to_owned)))
+                }));
                 for item in &items[start..] {
                     let id = key(item);
+                    seen.insert(id.to_owned());
                     if let Some(auth) = inherited.remove(id) {
                         checks::remember(id, auth);
                     }

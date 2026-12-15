@@ -252,3 +252,43 @@ async fn a_failing_injected_tool_is_reported_by_name(#[case] usage_last: bool) {
 
     assert_eq!(*names.lock().unwrap(), ["boom"]);
 }
+
+#[rstest]
+#[case::new_name("magic")]
+#[case::registered_name("echo")]
+#[tokio::test]
+async fn tool_lookup_finds_the_injected_definition(#[case] name: &'static str) {
+    let injected = magic(name, "visible");
+    let expected = injected.definition().clone();
+    let mcp = FastMCP::new("s")
+        .tool(echo())
+        .middleware(ToolInjectionMiddleware::new([injected]));
+
+    assert_eq!(mcp.handle().get_tool(name), Some(expected));
+}
+
+#[rstest]
+#[case::allowed(|_: &Context| Access::Allowed, Some("injected visible"))]
+#[case::hidden(|_: &Context| Access::Hidden, None)]
+#[case::refused(|_: &Context| Access::Refused(RequestError::new("no")), None)]
+#[tokio::test]
+async fn a_handler_can_look_up_an_injected_tool_for_this_request(
+    #[case] guard: fn(&Context) -> Access,
+    #[case] description: Option<&str>,
+) {
+    let probe = Tool::new("probe", |ctx: Context, _: JsonObject| async move {
+        ctx.server()
+            .get_tool("magic")
+            .and_then(|tool| tool.description)
+            .unwrap_or_default()
+            .into_owned()
+    });
+    let injected = InjectedTool::from(magic("magic", "visible")).guard(guard);
+    let mcp = FastMCP::new("s")
+        .tool(probe)
+        .middleware(ToolInjectionMiddleware::new([injected]));
+    let client = Client::connect(&mcp).await.unwrap();
+    let result = client.call_tool("probe", json!({})).await.unwrap();
+    client.close().await.unwrap();
+    assert_eq!(result.text(), Some(description.unwrap_or_default()));
+}

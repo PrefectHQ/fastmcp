@@ -102,7 +102,7 @@ pub trait Provider: Send + Sync + 'static {
         ctx: &Context,
     ) -> impl Future<Output = Result<Option<Tool>, RequestError>> + Send {
         async move {
-            let tools = self.list_tools(ctx).await?;
+            let tools = crate::versions::provided(ctx, self.list_tools(ctx).await?);
             Ok(tools.into_iter().find(|tool| tool.name == name))
         }
     }
@@ -169,7 +169,7 @@ pub trait Provider: Send + Sync + 'static {
         ctx: &Context,
     ) -> impl Future<Output = Result<Option<Resource>, RequestError>> + Send {
         async move {
-            let resources = self.list_resources(ctx).await?;
+            let resources = crate::versions::provided(ctx, self.list_resources(ctx).await?);
             Ok(resources.into_iter().find(|resource| resource.uri == uri))
         }
     }
@@ -184,7 +184,8 @@ pub trait Provider: Send + Sync + 'static {
         ctx: &Context,
     ) -> impl Future<Output = Result<Option<ResourceTemplate>, RequestError>> + Send {
         async move {
-            let templates = self.list_resource_templates(ctx).await?;
+            let templates =
+                crate::versions::provided(ctx, self.list_resource_templates(ctx).await?);
             Ok(crate::resources::serve::template_for(templates, uri))
         }
     }
@@ -219,7 +220,7 @@ pub trait Provider: Send + Sync + 'static {
         ctx: &Context,
     ) -> impl Future<Output = Result<Option<Prompt>, RequestError>> + Send {
         async move {
-            let prompts = self.list_prompts(ctx).await?;
+            let prompts = crate::versions::provided(ctx, self.list_prompts(ctx).await?);
             Ok(prompts.into_iter().find(|prompt| prompt.name == name))
         }
     }

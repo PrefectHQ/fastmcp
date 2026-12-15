@@ -11,10 +11,14 @@ use std::{
     time::Duration,
 };
 
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 use super::{FastMCP, ServerHandle};
-use crate::{Error, extension::Entry};
+use crate::{Error, extension::Entry, middleware::RequestError};
+
+tokio::task_local! {
+    static IN_PROCESS: Vec<ServerHandle>;
+}
 
 /// Logged on the first request to a server that has an application's
 /// extensions and has never started its lifespan, as when an application
@@ -32,6 +36,9 @@ pub(crate) struct Lifespan {
     /// Set when the last holder leaves, and cleared when a start joins.
     /// A server that never started is not stopped.
     stopped: AtomicBool,
+    /// A call holds a reader from admission through its final poll. Shutdown
+    /// takes the writer before stopping any extension the call could use.
+    calls: RwLock<()>,
 }
 
 #[derive(Default)]
@@ -50,6 +57,40 @@ impl fmt::Debug for Lifespan {
 }
 
 impl ServerHandle {
+    pub(crate) async fn in_process<T>(
+        &self,
+        call: impl Future<Output = Result<T, RequestError>>,
+    ) -> Result<T, RequestError> {
+        let permit = (!self.calling()).then(|| self.shared.lifespan.calls.try_read());
+        if permit.as_ref().is_some_and(Result::is_err) || self.stopped() {
+            return Err(RequestError::new("the server has shut down"));
+        }
+        self.with_call(call).await
+    }
+
+    fn calling(&self) -> bool {
+        IN_PROCESS
+            .try_with(|active| {
+                active
+                    .iter()
+                    .any(|server| std::sync::Arc::ptr_eq(&server.shared, &self.shared))
+            })
+            .unwrap_or(false)
+    }
+
+    /// Either the in-process reader or the background worker already owns
+    /// this call. Nested calls must not wait for another shutdown permit.
+    pub(crate) async fn with_call<F: Future>(&self, call: F) -> F::Output {
+        let mut active = IN_PROCESS.try_with(Clone::clone).unwrap_or_default();
+        active.push(self.clone());
+        IN_PROCESS.scope(active, call).await
+    }
+
+    async fn drain_and_stop(&self, started: &mut Vec<Entry>) {
+        let _exclusive = self.shared.lifespan.calls.write().await;
+        stop_all(started, STOP_TIMEOUT).await;
+    }
+
     /// Starts the lifespan, or joins it when it is already running.
     ///
     /// When the caller cancels this part way, a task stops the extensions
@@ -60,7 +101,9 @@ impl ServerHandle {
             let cancelled = Cancelled::guard(self);
             // Extensions that a cancelled start left behind, which its
             // task has not stopped yet.
-            stop_all(&mut state.started, STOP_TIMEOUT).await;
+            if !state.started.is_empty() {
+                self.drain_and_stop(&mut state.started).await;
+            }
             let extensions = crate::providers::lifespan_entries(self);
             let started = start_all(self, extensions, &mut state.started).await;
             cancelled.disarm();
@@ -87,7 +130,7 @@ impl ServerHandle {
         *left = true;
         if state.holders == 0 {
             self.shared.lifespan.stopped.store(true, Ordering::Release);
-            stop_all(&mut state.started, STOP_TIMEOUT).await;
+            self.drain_and_stop(&mut state.started).await;
         }
     }
 
@@ -116,7 +159,7 @@ impl ServerHandle {
             if ever_started {
                 self.shared.lifespan.stopped.store(true, Ordering::Release);
             }
-            stop_all(&mut state.started, STOP_TIMEOUT).await;
+            self.drain_and_stop(&mut state.started).await;
         }
     }
 
@@ -221,11 +264,17 @@ impl fmt::Debug for Running {
 
 impl Running {
     /// Leaves the lifespan, and waits for the extensions to stop when this
-    /// was the last hold.
+    /// was the last hold. An in-process handler stopping its own server
+    /// schedules the stop on another task so the handler can return.
     ///
     /// A caller that stops waiting, such as a `select!` that another branch
     /// wins, does not cut the stop short: a task finishes it.
     pub async fn stop(mut self) {
+        // Waiting here would wait for this very call. Let Drop schedule the
+        // stop on a separate task, which can wait for the handler to return.
+        if self.server.calling() {
+            return;
+        }
         let cancelled = Cancelled::guard(&self.server);
         self.server.leave(&mut self.stopped).await;
         cancelled.disarm();

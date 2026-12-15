@@ -579,3 +579,38 @@ async fn replaying_a_prompt_preserves_the_tools_its_transform_reads() {
     assert_eq!(counts.try_recv().unwrap(), 1);
     client.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn skill_source_updates_reach_subscribers_through_middleware() {
+    use crate::skills::{Skill, SkillCatalogProvider};
+
+    let source = SkillCatalogProvider::new(|_| async {
+        let skill = Skill::new("runbook", "Ops checks.", "Check status.")?;
+        Ok(std::collections::BTreeMap::from([(
+            "ops/runbook".to_owned(),
+            skill,
+        )]))
+    });
+    let mcp = FastMCP::new("ops")
+        .skill_source(source)
+        .resource(resource("marker://m"))
+        .middleware(crate::middleware::TimingMiddleware::default())
+        .middleware(AuthMiddleware::new(restrict_tag("admin", ["admin"])));
+    let (client, mut rx) = listening(&mcp).await;
+    let uri = "skill://ops/runbook/SKILL.md";
+    client.read_resource(uri).await.unwrap();
+    client.subscribe(uri).await.unwrap();
+    client.subscribe("marker://m").await.unwrap();
+
+    mcp.handle().notify_resource_updated(uri);
+    mcp.handle().notify_resource_updated("marker://m");
+
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap();
+    assert_eq!(
+        heard.as_deref(),
+        Some("updated skill://ops/runbook/SKILL.md")
+    );
+    client.close().await.unwrap();
+}
