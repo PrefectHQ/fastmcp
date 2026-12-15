@@ -346,3 +346,37 @@ class TestWrappedResultKeepsDefs:
             data = (await client.call_tool("example")).data
 
         assert data == "example"
+
+
+@pytest.mark.parametrize(
+    ("member_schema", "value"),
+    [({"type": "boolean"}, 0), ({"type": "integer"}, "5")],
+)
+async def test_any_of_branch_does_not_coerce_tool_result(
+    member_schema: dict[str, Any], value: Any
+) -> None:
+    # Only the first branch accepts the value; the second would coerce it.
+    schema = {
+        "type": "object",
+        "properties": {
+            "value": {
+                "anyOf": [
+                    {"type": "object", "properties": {"x": {}}},
+                    {"type": "object", "properties": {"a": member_schema}},
+                ]
+            }
+        },
+    }
+
+    def get_value() -> dict:
+        return {"value": {"a": value}}
+
+    mcp = FastMCP()
+    mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_value", {})
+
+    assert result.structured_content == {"value": {"a": value}}
+    assert result.data.value == {"a": value}
+    assert type(result.data.value["a"]) is type(value)

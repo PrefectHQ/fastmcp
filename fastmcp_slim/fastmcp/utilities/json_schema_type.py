@@ -80,6 +80,7 @@ from typing import (
     Union,
     cast,
     get_args,
+    get_origin,
     get_type_hints,
     overload,
 )
@@ -102,6 +103,7 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
     ValidatorFunctionWrapHandler,
+    WrapValidator,
     create_model,
     model_validator,
 )
@@ -1084,6 +1086,92 @@ def _object_schema_to_type(
     return _create_dataclass(schema, class_name, schemas, resolving_refs)
 
 
+def _is_scalar_type(tp: Any) -> bool:
+    """Whether a converted type validates a JSON scalar (not an object or array)."""
+    if get_origin(tp) is Annotated:
+        tp = get_args(tp)[0]
+    if tp is Any or get_origin(tp) is Literal:
+        return True
+    return (
+        get_origin(tp) is None
+        and isinstance(tp, type)
+        and tp not in (object, list, dict, tuple)
+        and not is_dataclass(tp)
+        and not issubclass(tp, BaseModel)
+    )
+
+
+def _validate_any_of(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+    """Validate an anyOf position without changing the value that was sent.
+
+    Pydantic's smart union may pick a branch that accepts the value only after
+    coercing it (`0` to `False`, `"5"` to `5`), because it prefers the branch
+    that sets the most fields. When the hydrated result no longer matches the
+    input, no branch represents the value as sent, so return it unchanged.
+    """
+    result = handler(value)
+    try:
+        preserved = _preserves_json_value(value, result)
+    except RecursionError:
+        return result
+    return result if preserved else value
+
+
+def _preserves_json_value(raw: Any, hydrated: Any) -> bool:
+    """Whether `hydrated` carries the same JSON values as `raw`.
+
+    Strings may hydrate to formatted types such as dates or UUIDs. Object keys
+    that the hydrated class does not declare are ignored, as they are for any
+    object schema without `additionalProperties`.
+    """
+    if isinstance(raw, Mapping):
+        if is_dataclass(hydrated) and not isinstance(hydrated, type):
+            names = {f.metadata.get("alias", f.name): f.name for f in fields(hydrated)}
+            return all(
+                _preserves_json_value(item, getattr(hydrated, names[key]))
+                for key, item in raw.items()
+                if key in names
+            )
+        if isinstance(hydrated, BaseModel):
+            names = {
+                info.alias or name: name
+                for name, info in type(hydrated).model_fields.items()
+            }
+            extra = hydrated.__pydantic_extra__ or {}
+            for key, item in raw.items():
+                if key in names:
+                    if not _preserves_json_value(item, getattr(hydrated, names[key])):
+                        return False
+                elif key in extra and not _preserves_json_value(item, extra[key]):
+                    return False
+            return True
+        if isinstance(hydrated, Mapping):
+            return hydrated.keys() == raw.keys() and all(
+                _preserves_json_value(item, hydrated[key]) for key, item in raw.items()
+            )
+        return False
+    if isinstance(raw, list | tuple):
+        return (
+            isinstance(hydrated, list | tuple)
+            and len(hydrated) == len(raw)
+            and all(map(_preserves_json_value, raw, hydrated))
+        )
+    if raw is None or isinstance(raw, bool):
+        return hydrated is raw
+    if isinstance(raw, str):
+        if isinstance(hydrated, str):
+            return hydrated == raw
+        return not isinstance(hydrated, bool | int | float | Mapping | list | tuple)
+    if isinstance(raw, int | float):
+        if isinstance(hydrated, bool):
+            return False
+        if isinstance(hydrated, int | float):
+            return hydrated == raw
+        return not isinstance(hydrated, str | Mapping | list | tuple)
+    # Not a JSON value (a Python caller passed an object): nothing to compare.
+    return True
+
+
 def _get_from_type_handler(
     schema: Mapping[str, Any],
     schemas: Mapping[str, Any],
@@ -1206,10 +1294,12 @@ def _convert_schema(
             else:
                 return types[0]
         else:
-            if has_null:
-                return Union[(*types, type(None))]  # type: ignore
-            else:
-                return Union[tuple(types)]  # type: ignore # noqa: UP007
+            members = (*types, type(None)) if has_null else tuple(types)
+            union: Any = Union[members]  # noqa: UP007
+            if all(_is_scalar_type(t) for t in types):
+                # Smart mode already prefers the exact scalar match.
+                return union
+            return cast(Any, Annotated[union, WrapValidator(_validate_any_of)])
 
     schema_type = schema.get("type")
     if not schema_type:
