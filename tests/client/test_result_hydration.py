@@ -607,3 +607,57 @@ async def test_any_of_arm_keeps_format_conversion_in_container(
     if is_array:
         # The integer branch would coerce "5"; no branch keeps it as sent.
         assert control.data.value == {"n": "5"}
+
+
+@pytest.mark.parametrize(
+    ("arm", "wrap"),
+    [
+        (
+            {
+                "type": "array",
+                "items": {
+                    "anyOf": [
+                        {"type": "string", "format": "json"},
+                        {"type": "boolean"},
+                    ]
+                },
+            },
+            lambda item: [item],
+        ),
+        (
+            {
+                "type": "object",
+                "additionalProperties": {
+                    "anyOf": [
+                        {"type": "string", "format": "json"},
+                        {"type": "boolean"},
+                    ]
+                },
+            },
+            lambda item: {"k": item},
+        ),
+    ],
+    ids=["array", "mapping"],
+)
+async def test_rejecting_json_arm_does_not_excuse_boolean_coercion(
+    arm: dict[str, Any], wrap: Any
+) -> None:
+    # "True" is not JSON text, so only the boolean arm accepts it, by coercion;
+    # "true" is valid JSON text and decodes on purpose.
+    schema = {
+        "type": "object",
+        "properties": {"value": {"anyOf": [arm, _N_BRANCH]}},
+    }
+
+    def get_value(value: Any) -> dict:
+        return {"value": value}
+
+    mcp = FastMCP()
+    mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+    async with Client(mcp) as client:
+        rejected = await client.call_tool("get_value", {"value": wrap("True")})
+        decoded = await client.call_tool("get_value", {"value": wrap("true")})
+
+    assert rejected.data.value == wrap("True")
+    assert decoded.data.value == wrap(True)

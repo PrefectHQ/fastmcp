@@ -1140,6 +1140,39 @@ def _sequence_item_type(declared: Any, index: int) -> Any:
     return Any
 
 
+@lru_cache(maxsize=1024)
+def _cached_member_adapter(member: Any) -> TypeAdapter[Any]:
+    return TypeAdapter(member)
+
+
+def _member_adapter(member: Any) -> TypeAdapter[Any]:
+    try:
+        return _cached_member_adapter(member)
+    except TypeError:  # unhashable type metadata
+        return TypeAdapter(member)
+
+
+def _validating_member(raw: Any, hydrated: Any, members: tuple[Any, ...]) -> Any:
+    """The union member that validated `raw` into `hydrated`, or `MISSING`.
+
+    Format exemptions at a union position may only come from the member that
+    actually accepted the value, so a member that rejects it (a `json` string
+    that does not parse) cannot excuse another member's coercion. Prefer the
+    first member whose result equals `hydrated`, else the first that validates.
+    """
+    fallback: Any = MISSING
+    for member in members:
+        try:
+            result = _member_adapter(member).validate_python(raw)
+        except ValidationError:
+            continue
+        if result == hydrated:
+            return member
+        if fallback is MISSING:
+            fallback = member
+    return fallback
+
+
 def _preserves_json_value(raw: Any, hydrated: Any, declared: Any = Any) -> bool:
     """Whether `hydrated` carries the same JSON values as `raw`.
 
@@ -1166,7 +1199,8 @@ def _preserves_json_value(raw: Any, hydrated: Any, declared: Any = Any) -> bool:
             return _preserves_json_value(raw, hydrated, positional)
         return _preserves_json_value(raw, hydrated, base)
     if origin in (Union, UnionType):
-        return any(_preserves_json_value(raw, hydrated, a) for a in get_args(declared))
+        member = _validating_member(raw, hydrated, get_args(declared))
+        return member is not MISSING and _preserves_json_value(raw, hydrated, member)
     if isinstance(raw, str) and (declared is Json or declared is EmailStr):
         return True
     if isinstance(raw, Mapping):
