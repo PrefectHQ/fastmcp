@@ -250,6 +250,7 @@ class TestParseToolArguments:
             ('{"a": 1}', ["array", "object"], {"a": 1}),
             ("[1]", ["integer", "array", "null"], [1]),
             ("[1]", ["string", "array"], "[1]"),
+            ("true", ["boolean", "array"], "true"),
         ],
     )
     def test_type_list_matches_any_of(self, raw, types, expected):
