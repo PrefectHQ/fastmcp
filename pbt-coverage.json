@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-15T16:43:24+00:00",
- "source_commit": "771b6268c8ec5e7a2877dacdf9f09733ebf2d93b",
+ "generated_at": "2026-12-15T16:48:53+00:00",
+ "source_commit": "ca0bb3a7723c2a503185672e8f77c18ae1ebb310",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -3553,10 +3553,10 @@
    "module": "fastmcp.server.providers.openapi.components",
    "path": "fastmcp_slim/fastmcp/server/providers/openapi/components.py",
    "public": true,
-   "statements": 158,
-   "hit": 39,
-   "functions": 17,
-   "functions_hit": 7,
+   "statements": 189,
+   "hit": 43,
+   "functions": 22,
+   "functions_hit": 9,
    "symbols": [
     {
      "name": "OpenAPIResource",
@@ -3573,8 +3573,8 @@
     {
      "name": "OpenAPITool",
      "kind": "class",
-     "statements": 41,
-     "hit": 25
+     "statements": 52,
+     "hit": 29
     }
    ],
    "tests": 2,
@@ -5082,8 +5082,8 @@
    "module": "fastmcp.utilities.openapi.parser",
    "path": "fastmcp_slim/fastmcp/utilities/openapi/parser.py",
    "public": false,
-   "statements": 355,
-   "hit": 154,
+   "statements": 352,
+   "hit": 153,
    "functions": 16,
    "functions_hit": 14,
    "symbols": [],
@@ -5097,10 +5097,10 @@
    "module": "fastmcp.utilities.openapi.schemas",
    "path": "fastmcp_slim/fastmcp/utilities/openapi/schemas.py",
    "public": false,
-   "statements": 583,
-   "hit": 155,
-   "functions": 25,
-   "functions_hit": 10,
+   "statements": 587,
+   "hit": 160,
+   "functions": 28,
+   "functions_hit": 13,
    "symbols": [],
    "tests": 2,
    "test_ids": [
