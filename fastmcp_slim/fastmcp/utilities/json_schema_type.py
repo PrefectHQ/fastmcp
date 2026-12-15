@@ -1420,9 +1420,16 @@ def _convert_all_of(
         return _UnsatisfiableType  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     # allOf wrapping a single schema, often a $ref with a description beside it.
+    # Untyped properties don't make the composition an object schema; that
+    # case goes through the merge below, which requires "type": "object".
     constraining = [member for member in members if not _only_annotates(member)]
     if (
         len(constraining) == 1
+        and not (
+            isinstance(constraining[0], Mapping)
+            and "properties" in constraining[0]
+            and "type" not in constraining[0]
+        )
         and set(parent) <= _ANNOTATION_KEYWORDS | {"type"}
         and parent.get("type", "object") == "object"
     ):

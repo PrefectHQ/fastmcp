@@ -74,8 +74,10 @@ async def test_unconstrained_extras_survive_tool_result_hydration(
         [True, {}],
         [{"description": "A value"}, {"title": "Value"}],
         [{"properties": {"a": {"type": "integer"}}}, {"required": ["a"]}],
+        [{"properties": {"a": {"type": "integer"}}}],
+        [{"properties": {"a": {"type": "integer"}}}, {"description": "A"}, {}],
     ],
-    ids=["neutral", "annotation-only", "implicit-object"],
+    ids=["neutral", "annotation-only", "implicit-object", "single", "padded"],
 )
 @pytest.mark.parametrize("value", [None, 3, "text"])
 async def test_allof_without_object_type_keeps_non_object_values(
