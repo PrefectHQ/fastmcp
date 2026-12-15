@@ -12,7 +12,7 @@ Defined in: [client/auth.ts:146](https://github.com/PrefectHQ/fastmcp/blob/main/
 callbackPort?: number;
 ```
 
-Defined in: [client/auth.ts:162](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L162)
+Defined in: [client/auth.ts:170](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L170)
 
 Port for the local OAuth callback server. Default: 8765.
 The port must be consistent across calls because it is registered as the
@@ -38,7 +38,7 @@ Pre-registered client ID. When set, Dynamic Client Registration is skipped.
 clientMetadataUrl?: string;
 ```
 
-Defined in: [client/auth.ts:177](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L177)
+Defined in: [client/auth.ts:185](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L185)
 
 Client ID Metadata Document URL (SEP-991 / CIMD) — an HTTPS URL, with a
 non-root path, that serves this client's metadata document. When the
@@ -56,7 +56,7 @@ eagerly in the constructor.
 clientName?: string;
 ```
 
-Defined in: [client/auth.ts:154](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L154)
+Defined in: [client/auth.ts:162](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L162)
 
 Client name used in Dynamic Client Registration. Default: "FastMCP Client".
 
@@ -70,7 +70,23 @@ clientSecret?: string;
 
 Defined in: [client/auth.ts:150](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L150)
 
-Pre-registered client secret.
+Pre-registered client secret. Set `issuer` too, so it is only sent there.
+
+***
+
+### issuer?
+
+```ts
+issuer?: string;
+```
+
+Defined in: [client/auth.ts:158](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L158)
+
+Issuer identifier of the authorization server that registered `clientId`.
+When set, the pre-registered credentials only go to that authorization
+server: if the MCP server advertises a different one, the flow fails instead
+of sending them there. Without it, they go to whichever authorization server
+the MCP server names.
 
 ***
 
@@ -80,7 +96,7 @@ Pre-registered client secret.
 onRedirect?: (url) => void | Promise<void>;
 ```
 
-Defined in: [client/auth.ts:167](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L167)
+Defined in: [client/auth.ts:175](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L175)
 
 Override how the authorization URL is opened. When not provided the
 system browser is launched. Inject a no-op or mock here for testing.
@@ -103,7 +119,7 @@ system browser is launched. Inject a no-op or mock here for testing.
 scopes?: string | string[];
 ```
 
-Defined in: [client/auth.ts:152](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L152)
+Defined in: [client/auth.ts:160](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L160)
 
 Requested OAuth scopes (space-separated string or array).
 
@@ -115,6 +131,6 @@ Requested OAuth scopes (space-separated string or array).
 store?: KeyValueStore;
 ```
 
-Defined in: [client/auth.ts:156](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L156)
+Defined in: [client/auth.ts:164](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L164)
 
 Persistent key-value store for tokens, client info, and discovery state. Default: in-memory.

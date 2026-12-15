@@ -244,7 +244,9 @@ def test_openapi_tool_sends_described_request(data):
         async with httpx2.AsyncClient(
             transport=httpx2.MockTransport(handler), base_url="http://api"
         ) as client:
-            server = FastMCP.from_openapi(openapi_spec=spec, client=client)
+            server = FastMCP.from_openapi(
+                openapi_spec=spec, client=client, allow_path_slashes=True
+            )
             async with Client(server) as mcp:
                 listed = {t.name: t for t in await mcp.list_tools()}
                 result = await mcp.call_tool(target, args, raise_on_error=False)

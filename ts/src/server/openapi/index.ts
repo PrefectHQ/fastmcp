@@ -62,6 +62,13 @@ export interface OpenAPIServerOptions {
    * wrap-result marker is preserved).
    */
   validateOutput?: boolean
+  /**
+   * Whether path parameter values may contain slashes. False (default) rejects
+   * them: many servers decode `%2F` before routing, so a value like `1/admin`
+   * could reach an endpoint the spec doesn't declare. Set true for APIs that
+   * need slashes in path values, such as GitLab project paths.
+   */
+  allowPathSlashes?: boolean
   /** Remaining FastMCP options (auth, middleware, page sizes, ...). */
   serverOptions?: Omit<FastMCPOptions, 'name' | 'version'>
 }
@@ -143,7 +150,7 @@ function templateArguments(
  */
 export function createOpenAPIServer(options: OpenAPIServerOptions): FastMCP {
   const spec = loadSpec(options.spec)
-  const client = resolveClient(options.client ?? {}, spec)
+  const client = resolveClient(options.client ?? {}, spec, options.allowPathSlashes ?? false)
   const routes = parseOpenAPIToHttpRoutes(spec)
 
   const server = new FastMCP({
@@ -248,6 +255,7 @@ function createTool(
   server.tool(
     {
       name: component.name,
+      ...(component.title !== undefined ? { title: component.title } : {}),
       description: component.description,
       inputSchema: component.inputSchema,
       ...(component.outputSchema !== undefined ? { outputSchema: component.outputSchema } : {}),

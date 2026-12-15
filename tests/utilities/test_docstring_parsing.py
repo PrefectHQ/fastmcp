@@ -702,3 +702,133 @@ class TestParsedFunctionIntegration:
         p = ParsedFunction.from_function(MyTool())
         assert p.description == "Call-level description."
         assert p.input_schema["properties"]["x"]["description"] == "From call."
+
+
+def test_google_keyword_args():
+    def fn(query: str, *, limit: int = 10) -> str:
+        """Search the catalog.
+
+        Args:
+            query: Text to search for.
+
+        Keyword Args:
+            limit: Maximum number of results.
+        """
+        return query
+
+    parsed = parse_docstring(fn)
+
+    assert parsed.description == "Search the catalog."
+    assert parsed.parameters == {
+        "query": "Text to search for.",
+        "limit": "Maximum number of results.",
+    }
+
+
+def test_numpy_other_parameters():
+    def fn(query: str, *, timeout: int = 30) -> str:
+        """Search the catalog.
+
+        Parameters
+        ----------
+        query : str
+            Text to search for.
+
+        Other Parameters
+        ----------------
+        timeout : int
+            Maximum time to wait.
+        """
+        return query
+
+    parsed = parse_docstring(fn)
+
+    assert parsed.description == "Search the catalog."
+    assert parsed.parameters == {
+        "query": "Text to search for.",
+        "timeout": "Maximum time to wait.",
+    }
+
+
+class TestProseSections:
+    """Unindented ``Heading:`` blocks are prose and stay in the description."""
+
+    def test_leading_prose_heading_with_args(self):
+        def fn(x: int) -> str:
+            """Use this tool when:
+                - the user asks for a report
+                - the date range is known
+
+            Args:
+                x: The x.
+            """
+            return "ok"
+
+        parsed = parse_docstring(fn)
+        assert parsed.description is not None
+        assert "Use this tool when:" in parsed.description
+        assert "the user asks for a report" in parsed.description
+        assert "the date range is known" in parsed.description
+        assert "The x." not in parsed.description
+        assert parsed.parameters == {"x": "The x."}
+
+    def test_prose_heading_kept_alongside_args(self):
+        def fn(x: int) -> str:
+            """Search the catalog.
+
+            Rules:
+                Only call this after `login`.
+
+            Args:
+                x: The x.
+            """
+            return "ok"
+
+        parsed = parse_docstring(fn)
+        assert parsed.description is not None
+        assert "Search the catalog." in parsed.description
+        assert "Rules:" in parsed.description
+        assert "Only call this after `login`." in parsed.description
+        assert "The x." not in parsed.description
+        assert parsed.parameters == {"x": "The x."}
+
+    def test_prose_heading_without_args_unchanged(self):
+        def fn() -> str:
+            """Search the catalog.
+
+            Rules:
+                Only call this after `login`.
+            """
+            return "ok"
+
+        parsed = parse_docstring(fn)
+        assert parsed.description is not None
+        assert "Only call this after `login`." in parsed.description
+        assert parsed.parameters == {}
+
+    def test_prose_headings_keep_original_spelling(self):
+        def fn(x: int) -> str:
+            """Search the catalog.
+
+            if bSudoMode:
+                Elevate before searching.
+
+            pre-flight:
+                Check the lock.
+
+            Args:
+                x: The x.
+            """
+            return "ok"
+
+        parsed = parse_docstring(fn)
+        assert parsed.description == (
+            "Search the catalog.\n"
+            "\n"
+            "if bSudoMode:\n"
+            "    Elevate before searching.\n"
+            "\n"
+            "pre-flight:\n"
+            "    Check the lock."
+        )
+        assert parsed.parameters == {"x": "The x."}

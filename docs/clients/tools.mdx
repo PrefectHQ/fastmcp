@@ -142,6 +142,12 @@ Tool execution returns a `CallToolResult` object. The `.data` property provides 
 
 Pydantic models can combine named fields with typed additional properties. The client retains those additional fields in `.data` and hydrates their values using the advertised schema, including inside nested objects and lists.
 
+Output schemas built from `anyOf`, `oneOf`, or `allOf`, such as a Pydantic discriminated union, are hydrated too: `anyOf` and `oneOf` become a union of the branch types, and `allOf` becomes one type with the merged fields.
+
+<Note>
+**Upgrading to 4.3:** before 4.3, a tool whose output schema used `oneOf` or `allOf` returned a plain `dict` in `.data`. It now returns a typed object, as `anyOf` already did, so `result.data["value"]` becomes `result.data.value`. The raw JSON is still available as a dictionary in `.structured_content`.
+</Note>
+
 ```python
 from datetime import datetime
 from uuid import UUID
