@@ -83,6 +83,28 @@ def test_reserved_flag_suffix_preserves_existing_collision_assignments() -> None
     assert flags["help"][0] == "--help-3"
 
 
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [([], True), (["--help-2"], True), (["--no-help-2"], False)],
+)
+async def test_reserved_boolean_flag_preserves_values_and_default(
+    arguments: list[str], expected: bool
+) -> None:
+    server = FastMCP("Reserved boolean flag")
+    received: list[bool] = []
+
+    @server.tool
+    def echo(help: bool = True) -> None:
+        received.append(help)
+
+    namespace = await generated_cli(server)
+    await namespace["app"].run_async(
+        ["call-tool", "echo", *arguments], result_action="return_value"
+    )
+    assert len(received) == 1
+    assert received[0] is expected
+
+
 @pytest.mark.parametrize("flag", ["--help", "-h", "--version"])
 async def test_builtin_flags_remain_available(
     flag: str, capsys: pytest.CaptureFixture[str]

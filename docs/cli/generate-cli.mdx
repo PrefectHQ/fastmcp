@@ -65,7 +65,7 @@ Beyond tool commands, the script includes generic MCP operations — `list-tools
 
 Parameter names are sanitized into CLI flags. Names containing only underscores or characters outside ASCII letters and digits (such as `城市`) use `--arg`. Colliding flags receive distinct spellings, shown in `--help` and the generated `SKILL.md`; calls still send the original parameter names to the server.
 
-Tool parameters named `help` or `version` receive suffixed flags such as `--help-2` or `--version-2`, keeping the built-in help and version flags available. If that suffix is already taken by another parameter, generation chooses the next available number.
+Tool parameters named `help` or `version` receive suffixed flags such as `--help-2` or `--version-2`, keeping the built-in help and version flags available. If that suffix is already taken by another parameter, generation chooses the next available number. Boolean parameters use the same suffix for their negative flag, such as `--no-help-2`. Regenerate an affected CLI and use the flag names shown in its help or `SKILL.md`.
 
 Parameters are mapped based on their JSON Schema type:
 
