@@ -620,6 +620,22 @@
     {
       "source": "/quickstart",
       "destination": "/getting-started/quickstart"
+    },
+    {
+      "source": "/servers/http",
+      "destination": "/deployment/http"
+    },
+    {
+      "source": "/servers/authentication",
+      "destination": "/servers/auth/authentication"
+    },
+    {
+      "source": "/server/authentication",
+      "destination": "/servers/auth/authentication"
+    },
+    {
+      "source": "/servers/auth/authorization",
+      "destination": "/servers/authorization"
     }
   ],
   "search": {
