@@ -442,6 +442,10 @@ def close_refusal(
         if not merged:
             return "the fix it names hasn't merged"
         return None
+    if reason == "superseded" and is_pr(canonical) and not merged:
+        # A replacement can still be parked or closed; the original stays open
+        # until the work it carries forward has landed.
+        return "the pull request that supersedes it hasn't merged"
     if canonical.get("state") == "open" or merged:
         return None
     if canonical.get("state_reason") == "completed" and not is_pr(canonical):
