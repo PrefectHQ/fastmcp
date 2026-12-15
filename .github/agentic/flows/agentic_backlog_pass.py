@@ -78,6 +78,9 @@ STATE_REASON = {
 }
 # Words that never belong in a public note from the triage app.
 NOTE_BLOCK = re.compile(r"(?i)horizon|prefect|<[^>]+>|```|[a-f0-9]{40}")
+# The agent often cites this repo's items by URL; GitHub renders "#N" the same way,
+# and the URL's "PrefectHQ" would otherwise trip NOTE_BLOCK on every note.
+REPO_LINK = re.compile(r"https://github\.com/PrefectHQ/fastmcp/(?:pull|issues)/(\d+)\b")
 POLICY_FILES = {
     "contributing": "docs/development/contributing.mdx",
     "releases": "docs/development/releases.mdx",
@@ -366,6 +369,11 @@ def gather(
 # --- deliver ---------------------------------------------------------------------
 
 
+def short_links(note: str) -> str:
+    """Cite this repo's issues and PRs as #N, the way GitHub links them."""
+    return REPO_LINK.sub(r"#\1", note)
+
+
 def note_ok(note: str) -> bool:
     note = note.strip()
     return bool(note) and len(note) <= 400 and not NOTE_BLOCK.search(note)
@@ -457,6 +465,9 @@ def plan_writes(
     writes = 0
     assigned: dict[str, int] = {}
     for disposition in dispositions.items:
+        disposition = disposition.model_copy(
+            update={"public_note": short_links(disposition.public_note)}
+        )
         number = disposition.number
         challenge = upheld.get(number)
         entry = {
