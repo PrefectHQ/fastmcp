@@ -9,6 +9,7 @@ from scripts.release_records import (
     doc_path,
     doc_title,
     markdown_to_text,
+    release_tag,
     version_key,
 )
 
@@ -125,3 +126,20 @@ def test_titles():
     assert doc_title("fastmcp", "4.2.9", "v4.2.9: The Whole Nine Yards") == (
         "v4.2.9: The Whole Nine Yards"
     )
+
+
+def test_release_tag_reads_the_pinned_revision():
+    manifest = {
+        "artifacts": [
+            {
+                "$type": "software.release.defs#gitRevision",
+                "repository": "https://github.com/PrefectHQ/fastmcp.git",
+                "commit": {"algorithm": "sha1", "digest": "0" * 40},
+                "ref": "refs/tags/v4.2.10",
+            },
+            {"$type": "software.release.defs#httpArtifact"},
+        ]
+    }
+
+    assert release_tag(manifest) == "v4.2.10"
+    assert release_tag({"artifacts": []}) is None

@@ -8,7 +8,15 @@ name: Publish release records
 
 on:
   workflow_run:
-    workflows: ["Publish fastmcp to PyPI", "TypeScript release"]
+    # every publisher, since fastmcp-remote finishes independently of fastmcp;
+    # a run that finds nothing missing writes nothing
+    workflows:
+      - "Publish fastmcp-slim to PyPI"
+      - "Publish fastmcp-tasks to PyPI"
+      - "Publish fastmcp-remote to PyPI"
+      - "Publish fastmcp-events to PyPI"
+      - "Publish fastmcp to PyPI"
+      - "TypeScript release"
     types: [completed]
   workflow_dispatch:
 

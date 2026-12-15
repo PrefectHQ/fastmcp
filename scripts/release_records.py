@@ -44,6 +44,7 @@ PY_PROJECTS = [
 ]
 TS_PROJECT = "fastmcp-ts"
 TS_PACKAGE = "@prefecthq/fastmcp-ts"
+NPM_TARBALLS = "https://registry.npmjs.org/@prefecthq/fastmcp-ts/-/"
 # Python releases before 3.0.0 predate the GitHub release notes this publishes.
 PY_FLOOR = (3, 0, 0)
 DESCRIPTION_LIMIT = 600
@@ -370,6 +371,12 @@ def ts_releases(commits: dict, notes: dict, wanted: set[str]) -> list[Release]:
             print(f"skip fastmcp-ts {version}: no tag {tag}", file=sys.stderr)
             continue
         url = meta["dist"]["tarball"]
+        if not url.startswith(NPM_TARBALLS):
+            print(
+                f"skip fastmcp-ts {version}: tarball outside {NPM_TARBALLS}",
+                file=sys.stderr,
+            )
+            continue
         digest, size = sha256_of(url)
         artifacts = [
             {
@@ -426,6 +433,13 @@ def document_record(publication: str, project: str, release: Release) -> dict:
     if summary := describe(body):
         record["description"] = summary
     return record
+
+
+def release_tag(manifest: dict) -> str | None:
+    for artifact in manifest.get("artifacts", []):
+        if artifact.get("$type") == f"{P}.defs#gitRevision" and artifact.get("ref"):
+            return artifact["ref"].removeprefix("refs/tags/")
+    return None
 
 
 def doc_fixups(
@@ -579,7 +593,15 @@ def main() -> int:
     for rkey, value, swap in fixups:
         pds.put(DOC, rkey, value, swap)
 
+    # one notes document per tag, shared by every package released from it,
+    # including packages whose versions an earlier run already published
     doc_for_tag: dict[str, str] = {}
+    for version in versions.values():
+        changelog = version["value"].get("changelog")
+        manifest = manifests.get(version["value"]["manifest"]["uri"])
+        tag = release_tag(manifest["value"]) if manifest else None
+        if changelog and tag:
+            doc_for_tag.setdefault(tag, changelog)
     for release in missing:
         project_uri = f"at://{did}/{P}.project/{release.project}"
         changelog = None
