@@ -940,7 +940,7 @@ source = { editable = "fastmcp_slim" }
 dependencies = [
     { name = "mcp-types" },
     { name = "platformdirs" },
-    { name = "pydantic", extra = ["email"] },
+    { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
     { name = "rich" },
@@ -962,10 +962,12 @@ azure = [
 ]
 client = [
     { name = "beartype", version = "0.23.0rc2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
+    { name = "email-validator" },
     { name = "exceptiongroup" },
     { name = "httpx2" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
+    { name = "packaging" },
     { name = "py-key-value-aio", extra = ["filetree", "memory"] },
     { name = "pyyaml" },
     { name = "starlette" },
@@ -1031,6 +1033,7 @@ requires-dist = [
     { name = "certifi", marker = "extra == 'openai'", specifier = ">=2026.10.19" },
     { name = "certifi", marker = "extra == 'server'", specifier = ">=2026.10.19" },
     { name = "cyclopts", marker = "extra == 'server'", specifier = ">=4.0.0" },
+    { name = "email-validator", marker = "extra == 'client'", specifier = ">=2.0.0" },
     { name = "exceptiongroup", marker = "extra == 'client'", specifier = ">=1.2.2" },
     { name = "exceptiongroup", marker = "extra == 'mcp'", specifier = ">=1.2.2" },
     { name = "exceptiongroup", marker = "extra == 'server'", specifier = ">=1.2.2" },
@@ -1053,12 +1056,13 @@ requires-dist = [
     { name = "opentelemetry-api", marker = "extra == 'client'", specifier = ">=1.45.2" },
     { name = "opentelemetry-api", marker = "extra == 'mcp'", specifier = ">=1.45.2" },
     { name = "opentelemetry-api", marker = "extra == 'server'", specifier = ">=1.45.2" },
+    { name = "packaging", marker = "extra == 'client'", specifier = ">=24.0" },
     { name = "packaging", marker = "extra == 'server'", specifier = ">=24.0" },
     { name = "platformdirs", specifier = ">=4.0.0" },
     { name = "prefab-ui", marker = "extra == 'apps'", specifier = ">=0.18.0" },
     { name = "py-key-value-aio", extras = ["filetree", "memory"], marker = "extra == 'client'", specifier = ">=0.4.6,<0.6.0" },
     { name = "py-key-value-aio", extras = ["filetree", "memory"], marker = "extra == 'server'", specifier = ">=0.4.6,<0.6.0" },
-    { name = "pydantic", extras = ["email"], specifier = ">=2.12.0" },
+    { name = "pydantic", specifier = ">=2.12.0" },
     { name = "pydantic-monty", marker = "extra == 'code-mode'", specifier = ">=1.1,<2" },
     { name = "pydantic-settings", specifier = ">=2.0.0" },
     { name = "pyjwt", marker = "extra == 'azure'", specifier = ">=2.12.0" },
@@ -2186,11 +2190,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/7c/0b/8e10b2e693af8ec54346a14caf36221334775975a747c9ceaa3f8371d96d/pydantic-2.14.1.tar.gz", hash = "sha256:94f478203dd03404682a1ada216965651dd74b1d2d5ffd62e00e0837caab5c26", size = 900362, upload-time = "2026-10-11T18:37:55.396Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/35/ea/a56b9fe5066f3537b7882f77e9c5dfb26d8c2eefdaed9b5fc73d57b4dc22/pydantic-2.14.1-py3-none-any.whl", hash = "sha256:9195d967ec791692a04438115466764fb8b9a27b31f14a760437694f40d6b454", size = 488106, upload-time = "2026-10-11T18:37:53.437Z" },
-]
-
-[package.optional-dependencies]
-email = [
-    { name = "email-validator" },
 ]
 
 [[package]]

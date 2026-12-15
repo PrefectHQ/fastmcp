@@ -25,6 +25,10 @@ from flows.agentic_stack_runtime import (
     secret_sync,
 )
 
+# Delivery outcomes where nothing new was posted because a review of this exact
+# head and baseline already stands.
+KEPT = {"unchanged_feedback", "kept_existing_review"}
+
 
 class PartialReviewDelivery(RuntimeError):
     """Delivery failed after some reviews were already public."""
@@ -105,10 +109,7 @@ def deliver_reviews(
                 )[:24]
                 key = f"{batch.id}-pr-{pr['number']}-review-{revision}"
                 receipt = saved(owner, key)
-                suppressed = (
-                    receipt is not None
-                    and receipt.get("status") == "unchanged_feedback"
-                )
+                suppressed = receipt is not None and receipt.get("status") in KEPT
                 if receipt is not None:
                     expected = (
                         {
@@ -157,7 +158,7 @@ def deliver_reviews(
                             guard,
                         )
                     record(owner, key, receipt)
-                if receipt["status"] == "unchanged_feedback":
+                if receipt["status"] in KEPT:
                     skipped.append(receipt)
                 else:
                     receipts.append(receipt)

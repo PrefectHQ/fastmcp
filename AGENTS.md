@@ -74,7 +74,8 @@ Repository skills live in `.agents/skills/`. [The development guide](docs/develo
 | Fix a chosen bug through to a PR | `fix-issue` |
 | Review a PR or local change, including compatibility, tests, CI, and bot feedback | `review-pr` |
 | Challenge a triage outcome or a PR head before anyone acts on it | `adversarial-review` |
-| Write regression tests | `python-tests` |
+| Write regression tests (Python) | `python-tests` |
+| Write regression tests (TypeScript, `ts/`) | `ts-tests` |
 | Write or revise a docs page | `docs` |
 | Write or revise a page on the TypeScript docs site (`ts/docs/`) | `ts-docs` |
 | Evaluate a vulnerability report | `review-security-report` |
