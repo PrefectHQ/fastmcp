@@ -1,0 +1,55 @@
+# Every FastMCP implementation the driver knows about. Commands run from the
+# repository root; {port} and {url} are filled in by the driver. Each
+# implementation's agent follows the contract in README.md.
+#
+# An implementation with available = false is listed so the tables show where
+# it will go, and the driver skips it. Turn it on once its code and agent are
+# in this repository.
+#
+# excluded names features an implementation leaves out on purpose, with the
+# reason. Those cells show as excluded instead of failed.
+
+reference = "python"
+
+[implementations.python]
+name = "Python"
+package = "fastmcp (PyPI)"
+path = "fastmcp_slim/"
+available = true
+serve = ["uv", "run", "--frozen", "python", "conformance/agents/python/agent.py", "serve", "--port", "{port}"]
+observe = ["uv", "run", "--frozen", "python", "conformance/agents/python/agent.py", "observe", "--url", "{url}"]
+
+[implementations.typescript]
+name = "TypeScript"
+package = "@prefecthq/fastmcp-ts (npm)"
+path = "ts/"
+available = true
+serve = ["npx", "tsx", "conformance/agents/typescript/agent.ts", "serve", "--port", "{port}"]
+observe = ["npx", "tsx", "conformance/agents/typescript/agent.ts", "observe", "--url", "{url}"]
+
+[implementations.rust]
+name = "Rust"
+package = "unreleased"
+path = "rs/"
+available = false
+note = "Not in this repository yet."
+serve = ["cargo", "run", "--quiet", "--manifest-path", "rs/conformance-agent/Cargo.toml", "--", "serve", "--port", "{port}"]
+observe = ["cargo", "run", "--quiet", "--manifest-path", "rs/conformance-agent/Cargo.toml", "--", "observe", "--url", "{url}"]
+
+[implementations.go]
+name = "Go"
+package = "unreleased"
+path = "go/"
+available = false
+note = "Not in this repository yet."
+serve = ["go", "run", "./go/conformance-agent", "serve", "--port", "{port}"]
+observe = ["go", "run", "./go/conformance-agent", "observe", "--url", "{url}"]
+
+[implementations.zig]
+name = "Zig"
+package = "unreleased"
+path = "zig/"
+available = false
+note = "Not in this repository yet."
+serve = ["zig/zig-out/bin/conformance-agent", "serve", "--port", "{port}"]
+observe = ["zig/zig-out/bin/conformance-agent", "observe", "--url", "{url}"]
