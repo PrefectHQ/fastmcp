@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlparse
 
@@ -65,6 +65,38 @@ class TestRunServerAsync:
 
         with pytest.raises(ConnectionRefusedError):
             await asyncio.open_connection("127.0.0.1", port)
+
+    async def test_exit_with_a_request_in_flight_finishes_lifespan_cleanup(self):
+        tool_started = asyncio.Event()
+        cleaned_up = asyncio.Event()
+
+        @asynccontextmanager
+        async def lifespan(server: FastMCP) -> AsyncGenerator[None, None]:
+            yield
+            await asyncio.sleep(1.5)
+            cleaned_up.set()
+
+        mcp = FastMCP("test", lifespan=lifespan)
+
+        @mcp.tool
+        async def slow() -> str:
+            tool_started.set()
+            await asyncio.sleep(0.7)
+            return "done"
+
+        server = run_server_async(mcp)
+        client = Client(await server.__aenter__())
+        await client.__aenter__()
+        call = asyncio.create_task(client.call_tool("slow", {}))
+        await tool_started.wait()
+
+        await server.__aexit__(None, None, None)
+
+        call.cancel()
+        with suppress(asyncio.CancelledError):
+            await call
+        await client.__aexit__(None, None, None)
+        assert cleaned_up.is_set()
 
     async def test_startup_failure_raises(self):
         @asynccontextmanager

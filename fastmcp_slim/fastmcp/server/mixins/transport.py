@@ -426,10 +426,9 @@ class TransportMixin:
                     else:
                         await server.serve()
                 except anyio.get_cancelled_exc_class():
-                    # Cancelling serve() skips uvicorn's own shutdown.
-                    if server.started:
-                        with anyio.CancelScope(shield=True):
-                            await server.shutdown(sockets=sockets)
+                    # Cancelling serve() skips the shutdown that closes uvicorn's listeners.
+                    for listener in server.servers:
+                        listener.close()
                     raise
 
     def http_app(
