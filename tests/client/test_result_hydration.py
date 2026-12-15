@@ -4,6 +4,7 @@ The client rebuilds Python types from the output schema, so every ``format``
 and positional item schema the server emits has to survive that round trip.
 """
 
+import importlib.util
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
@@ -346,3 +347,317 @@ class TestWrappedResultKeepsDefs:
             data = (await client.call_tool("example")).data
 
         assert data == "example"
+
+
+@pytest.mark.parametrize(
+    ("member_schema", "value"),
+    [({"type": "boolean"}, 0), ({"type": "integer"}, "5")],
+)
+async def test_any_of_branch_does_not_coerce_tool_result(
+    member_schema: dict[str, Any], value: Any
+) -> None:
+    # Only the first branch accepts the value; the second would coerce it.
+    schema = {
+        "type": "object",
+        "properties": {
+            "value": {
+                "anyOf": [
+                    {"type": "object", "properties": {"x": {}}},
+                    {"type": "object", "properties": {"a": member_schema}},
+                ]
+            }
+        },
+    }
+
+    def get_value() -> dict:
+        return {"value": {"a": value}}
+
+    mcp = FastMCP()
+    mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_value", {})
+
+    assert result.structured_content == {"value": {"a": value}}
+    assert result.data.value == {"a": value}
+    assert type(result.data.value["a"]) is type(value)
+
+
+@pytest.mark.parametrize(
+    ("field_schema", "sent", "hydrated"),
+    [
+        ({"type": "string", "format": "json"}, '{"k": 1}', {"k": 1}),
+        pytest.param(
+            {"type": "string", "format": "email"},
+            "Ada@EXAMPLE.COM",
+            "Ada@example.com",
+            marks=pytest.mark.skipif(
+                importlib.util.find_spec("email_validator") is None,
+                reason="email-validator not installed",
+            ),
+        ),
+    ],
+)
+async def test_any_of_branch_keeps_format_conversion(
+    field_schema: dict[str, Any], sent: str, hydrated: Any
+) -> None:
+    # The selected branch converts the string on purpose; that is not coercion.
+    schema = {
+        "type": "object",
+        "properties": {
+            "value": {
+                "anyOf": [
+                    {
+                        "type": "object",
+                        "properties": {
+                            "f": field_schema,
+                            "day": {"type": "string", "format": "date"},
+                        },
+                        "required": ["f"],
+                    },
+                    {
+                        "type": "object",
+                        "properties": {"n": {"type": "integer"}},
+                        "required": ["n"],
+                    },
+                ]
+            }
+        },
+    }
+
+    def get_value() -> dict:
+        return {"value": {"f": sent, "day": "2024-01-02"}}
+
+    mcp = FastMCP()
+    mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_value", {})
+
+    assert result.data.value.f == hydrated
+    assert result.data.value.day == date(2024, 1, 2)
+
+
+_EMAIL = pytest.mark.skipif(
+    importlib.util.find_spec("email_validator") is None,
+    reason="email-validator not installed",
+)
+
+
+@pytest.mark.parametrize(
+    ("field_schema", "sent", "hydrated"),
+    [
+        (
+            {
+                "type": "object",
+                "additionalProperties": {"type": "string", "format": "json"},
+            },
+            {"k": '{"a": 1}'},
+            {"k": {"a": 1}},
+        ),
+        pytest.param(
+            {
+                "type": "object",
+                "additionalProperties": {"type": "string", "format": "email"},
+            },
+            {"k": "Ada@EXAMPLE.COM"},
+            {"k": "Ada@example.com"},
+            marks=_EMAIL,
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "additionalProperties": {"type": "string", "format": "json"},
+            },
+            {"name": "x", "k": "[1, 2]"},
+            {"name": "x", "k": [1, 2]},
+        ),
+        (
+            {
+                "type": "array",
+                "prefixItems": [
+                    {"type": "string"},
+                    {"type": "string", "format": "json"},
+                ],
+                "minItems": 2,
+                "maxItems": 2,
+            },
+            ["x", '{"a": 1}'],
+            ("x", {"a": 1}),
+        ),
+        (
+            {
+                "type": "array",
+                "prefixItems": [
+                    {"type": "string"},
+                    {"type": "string", "format": "json"},
+                ],
+                "items": {"type": "string"},
+            },
+            ["x", '{"a": 1}'],
+            ["x", {"a": 1}],
+        ),
+    ],
+    ids=["dict-json", "dict-email", "typed-extras-json", "tuple-json", "prefix-json"],
+)
+async def test_any_of_branch_keeps_nested_format_conversion(
+    field_schema: dict[str, Any], sent: Any, hydrated: Any
+) -> None:
+    # Converting formats inside containers are faithful too; the branch with the
+    # date field must still hydrate as a typed object.
+    schema = {
+        "type": "object",
+        "properties": {
+            "value": {
+                "anyOf": [
+                    {
+                        "type": "object",
+                        "properties": {
+                            "f": field_schema,
+                            "day": {"type": "string", "format": "date"},
+                        },
+                        "required": ["f"],
+                    },
+                    {
+                        "type": "object",
+                        "properties": {"n": {"type": "integer"}},
+                        "required": ["n"],
+                    },
+                ]
+            }
+        },
+    }
+
+    def get_value() -> dict:
+        return {"value": {"f": sent, "day": "2024-01-02"}}
+
+    mcp = FastMCP()
+    mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_value", {})
+
+    f = result.data.value.f
+    assert (f.model_dump() if isinstance(f, BaseModel) else f) == hydrated
+    assert result.data.value.day == date(2024, 1, 2)
+
+
+_N_BRANCH = {
+    "type": "object",
+    "properties": {"n": {"type": "integer"}},
+    "required": ["n"],
+}
+
+
+@pytest.mark.parametrize(
+    ("arm", "sent", "hydrated"),
+    [
+        (
+            {"type": "array", "items": {"type": "string", "format": "json"}},
+            ['{"a": 1}'],
+            [{"a": 1}],
+        ),
+        (
+            {
+                "type": "object",
+                "additionalProperties": {"type": "string", "format": "json"},
+            },
+            {"k": "[1, 2]"},
+            {"k": [1, 2]},
+        ),
+        (
+            {
+                "type": "array",
+                "prefixItems": [
+                    {"type": "string"},
+                    {"type": "string", "format": "json"},
+                ],
+                "items": {"type": "string"},
+            },
+            ["x", '{"a": 1}'],
+            ["x", {"a": 1}],
+        ),
+    ],
+    ids=["array-json", "mapping-json", "prefix-json"],
+)
+async def test_any_of_arm_keeps_format_conversion_in_container(
+    arm: dict[str, Any], sent: Any, hydrated: Any
+) -> None:
+    # The container is the union arm itself, so the walk starts from its type.
+    is_array = arm["type"] == "array"
+    open_branch = [{"type": "object", "properties": {"x": {}}}] if is_array else []
+    schema = {
+        "type": "object",
+        "properties": {"value": {"anyOf": [arm, *open_branch, _N_BRANCH]}},
+    }
+
+    def get_value(value: Any) -> dict:
+        return {"value": value}
+
+    mcp = FastMCP()
+    mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_value", {"value": sent})
+        control = await client.call_tool("get_value", {"value": {"n": "5"}})
+
+    value = result.data.value
+    assert (list(value) if isinstance(value, tuple) else value) == hydrated
+    if is_array:
+        # The integer branch would coerce "5"; no branch keeps it as sent.
+        assert control.data.value == {"n": "5"}
+
+
+@pytest.mark.parametrize(
+    ("arm", "wrap"),
+    [
+        (
+            {
+                "type": "array",
+                "items": {
+                    "anyOf": [
+                        {"type": "string", "format": "json"},
+                        {"type": "boolean"},
+                    ]
+                },
+            },
+            lambda item: [item],
+        ),
+        (
+            {
+                "type": "object",
+                "additionalProperties": {
+                    "anyOf": [
+                        {"type": "string", "format": "json"},
+                        {"type": "boolean"},
+                    ]
+                },
+            },
+            lambda item: {"k": item},
+        ),
+    ],
+    ids=["array", "mapping"],
+)
+async def test_rejecting_json_arm_does_not_excuse_boolean_coercion(
+    arm: dict[str, Any], wrap: Any
+) -> None:
+    # "True" is not JSON text, so only the boolean arm accepts it, by coercion;
+    # "true" is valid JSON text and decodes on purpose.
+    schema = {
+        "type": "object",
+        "properties": {"value": {"anyOf": [arm, _N_BRANCH]}},
+    }
+
+    def get_value(value: Any) -> dict:
+        return {"value": value}
+
+    mcp = FastMCP()
+    mcp.add_tool(Tool.from_function(get_value, output_schema=schema))
+
+    async with Client(mcp) as client:
+        rejected = await client.call_tool("get_value", {"value": wrap("True")})
+        decoded = await client.call_tool("get_value", {"value": wrap("true")})
+
+    assert rejected.data.value == wrap("True")
+    assert decoded.data.value == wrap(True)

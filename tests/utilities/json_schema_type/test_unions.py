@@ -1,6 +1,7 @@
 """Tests for union types in JSON schema conversion."""
 
 from dataclasses import Field
+from datetime import date
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -126,3 +127,92 @@ class TestUnionTypes:
         result = validator.validate_python({"id": 123, "data": None})
         assert result.id == 123
         assert result.data is None
+
+
+class TestAnyOfValuePreservation:
+    """An anyOf position never hydrates to a value that differs from the input."""
+
+    @pytest.fixture
+    def coercing_branch(self):
+        # Only the first branch accepts {"a": 0}; the second would coerce it.
+        return TypeAdapter(
+            json_schema_to_type(
+                {
+                    "anyOf": [
+                        {"type": "object", "properties": {"x": {}}},
+                        {"type": "object", "properties": {"a": {"type": "boolean"}}},
+                    ]
+                }
+            )
+        )
+
+    def test_coerced_boolean_returns_raw_value(self, coercing_branch):
+        result = coercing_branch.validate_python({"a": 0})
+        assert result == {"a": 0}
+        assert type(result["a"]) is int
+
+    def test_coerced_integer_returns_raw_value(self):
+        validator = TypeAdapter(
+            json_schema_to_type(
+                {
+                    "anyOf": [
+                        {"type": "object", "properties": {"x": {}}},
+                        {"type": "object", "properties": {"n": {"type": "integer"}}},
+                    ]
+                }
+            )
+        )
+        assert validator.validate_python({"n": "5"}) == {"n": "5"}
+
+    def test_faithful_branch_still_hydrates(self, coercing_branch):
+        result = coercing_branch.validate_python({"a": True})
+        assert result.a is True
+
+    @pytest.mark.parametrize(
+        ("value", "expected_type"),
+        [({"a": 0}, int), ({"a": True}, bool), ({"a": "x"}, str)],
+    )
+    def test_each_branch_hydrates_its_own_payload(self, value, expected_type):
+        validator = TypeAdapter(
+            json_schema_to_type(
+                {
+                    "anyOf": [
+                        {"type": "object", "properties": {"a": {"type": "boolean"}}},
+                        {"type": "object", "properties": {"a": {"type": "integer"}}},
+                        {"type": "object", "properties": {"a": {"type": "string"}}},
+                    ]
+                }
+            )
+        )
+        result = validator.validate_python(value)
+        assert not isinstance(result, dict)
+        assert type(result.a) is expected_type
+        assert result.a == value["a"]
+
+    def test_formatted_strings_still_hydrate(self):
+        validator = TypeAdapter(
+            json_schema_to_type(
+                {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {"at": {"type": "string", "format": "date"}},
+                            "required": ["at"],
+                        },
+                        {
+                            "type": "object",
+                            "properties": {"n": {"type": "integer"}},
+                            "required": ["n"],
+                        },
+                    ]
+                }
+            )
+        )
+        assert validator.validate_python({"at": "2024-01-02"}).at == date(2024, 1, 2)
+
+    def test_invalid_value_still_raises(self):
+        validator = TypeAdapter(
+            json_schema_to_type({"anyOf": [{"type": "integer"}, {"type": "boolean"}]})
+        )
+        with pytest.raises(ValidationError):
+            validator.validate_python([1])
