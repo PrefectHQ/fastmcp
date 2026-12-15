@@ -95,8 +95,9 @@ item is waiting, along with one line on what approving it does.
    happened. Put its counts in the release proposal: reports still waiting for a
    first read (review them with [review-security-report](../review-security-report/SKILL.md)
    before the next release, not this one), and drafts whose patched version this
-   release reaches. Those drafts get published after step 7, on the maintainer's
-   word. Never put advisory ids or details in public text before publication.
+   release reaches. The maintainer's go on the release covers publishing those
+   drafts in step 7. Never put advisory ids or details in public text before
+   publication.
 
 2. **Classify and smoke before proposing anything.** For every user-facing entry in the preview, take the compatibility line from its review verdict (or write one per [review-pr](../review-pr/SKILL.md) step 4) and sort the release into: fixes only, tightening, loosening, new defaults, new capabilities, dependency floor changes. Run `uv run .agents/skills/release/scripts/compat_diff.py v<prev> origin/<branch>` for what changed about the installed surface: third-party requirements each install target no longer pulls in, newly pulls in, or re-pins, and names dropped from public `__all__`s. Labels and verdicts miss these: a dependency FastMCP stops installing breaks users who imported it without declaring it, even when no FastMCP API changed. Every line gets a sentence in the handwritten notes with what to do, or a stated reason it reaches no user. For each tightening, loosening, or new default, `search` the triage memory for past reports and reverts in that area, so the notes can name the setups that broke last time. Recommend patch or minor against the versioning policy in [releases](../../../docs/development/releases.mdx) and prior releases; the maintainer decides. Every tightening, loosening, and new default gets a sentence in the handwritten notes with its opt-out or workaround.
 
@@ -189,9 +190,15 @@ item is waiting, along with one line on what approving it does.
    Confirm each package with `curl -fsS https://pypi.org/pypi/<pkg>/<new>/json | jq .info.version`;
    the unversioned endpoint lags a few minutes.
 
-   If step 1 found drafts this release patches, ask the maintainer whether to
-   publish them now that the fixed packages are on PyPI, with the direct link to
-   each advisory.
+   If step 1 found drafts this release patches, publish them as soon as every
+   fixed package is on the registry; don't wait for another go. A fix that is
+   public in the repository and installable is a disclosed vulnerability, so a
+   delay here leaves users exposed without the advisory that tells them to
+   upgrade. Before publishing, check that each advisory names only the packages of
+   one language (PyPI or npm, never both), that its patched version is the one
+   just released, and that the CVE is requested. Then report the advisory links.
+   The same applies to `@prefecthq/fastmcp-ts`: publish its npm advisories once
+   the version is on npm.
 
 8. **Publish docs** (eligible stable releases from the default-branch lineage only;
    maintenance releases leave gofastmcp.com/docs on the current major). After a
