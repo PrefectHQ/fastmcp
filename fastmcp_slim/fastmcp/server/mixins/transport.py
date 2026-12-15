@@ -426,8 +426,7 @@ class TransportMixin:
                     else:
                         await server.serve()
                 except anyio.get_cancelled_exc_class():
-                    # Cancelling serve() skips uvicorn's shutdown, leaving its listening
-                    # sockets open; run it before the cancellation propagates.
+                    # Cancelling serve() skips uvicorn's own shutdown.
                     if server.started:
                         with anyio.CancelScope(shield=True):
                             await server.shutdown(sockets=sockets)
