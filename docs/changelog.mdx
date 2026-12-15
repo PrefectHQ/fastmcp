@@ -5,6 +5,24 @@ rss: true
 tag: NEW
 ---
 
+<Update label="v3.4.16" description="2026-12-15">
+
+**[v3.4.16: Sweet Sixteen](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.16)**
+
+This release ships security fixes. **OpenAPI tools now reject path parameter values that contain slashes**, as they already rejected dot segments; APIs that need slashes in path values, such as GitLab project paths, pass `allow_path_slashes=True` to `from_openapi`, `from_fastapi` or `OpenAPIProvider`. The `fastmcp dev apps` host keeps the app frame on the app's page. Thanks to our 3 contributors, including 2 first-time contributors.
+
+### Enhancements ✨
+* [3.x] openapi: reject slashes in path parameter values by [@zzstoatzz](https://github.com/zzstoatzz) and [@ToAntifragile](https://github.com/ToAntifragile) in [#7373](https://github.com/PrefectHQ/fastmcp/pull/7373)
+* [3.x] apps dev: keep the app frame on its own page by [@zzstoatzz](https://github.com/zzstoatzz) and [@yjhannis](https://github.com/yjhannis) in [#7374](https://github.com/PrefectHQ/fastmcp/pull/7374)
+
+## New Contributors
+* @ToAntifragile made their first contribution in [#7373](https://github.com/PrefectHQ/fastmcp/pull/7373)
+* @yjhannis made their first contribution in [#7374](https://github.com/PrefectHQ/fastmcp/pull/7374)
+
+**Full Changelog**: [v3.4.15...v3.4.16](https://github.com/PrefectHQ/fastmcp/compare/v3.4.15...v3.4.16)
+
+</Update>
+
 <Update label="v3.4.12" description="2026-12-02">
 
 **[v3.4.12: Old Faithful](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.12)**
