@@ -981,12 +981,12 @@ class TestMalformedURITemplates:
         assert builds == first_build
 
     def test_build_regex_returns_none_for_duplicate_group_names(self):
-        assert build_regex("test://{a}/{a}/path") is None
+        assert build_regex("test://{a.b}/{a_b}/path") is None
 
     @pytest.mark.parametrize(
         "template",
         [
-            "test://{a}/{a}/path",
+            "test://{a.b}/{a_b}/path",
         ],
         ids=[
             "duplicate_groups",
@@ -2000,6 +2000,22 @@ class TestNonIdentifierTemplateVariableNames:
         assert match_uri_template(
             "resource://dollar/a/b", "resource://dollar/{$top*}"
         ) == {"_top": "a/b"}
+
+    def test_literal_query_value_with_non_identifier_name(self):
+        assert match_uri_template(
+            "search://items?top=5", "search://items?top={$top}"
+        ) == {"_top": "5"}
+
+    def test_literal_query_name_cannot_inject_pattern(self):
+        # A proxied backend controls placeholder names; one carrying pattern
+        # text must not compile into the regex (here a nested quantifier).
+        template = "remote://x?q={a>(a+)+)(?P<b}"
+        regex = build_regex(template)
+        assert regex is not None
+        assert "(a+)+" not in regex.pattern
+        assert match_uri_template("remote://x?q=" + "a" * 30 + "!", template) == {
+            "a__a______P_b": "a" * 30 + "!"
+        }
 
 
 class TestExpandNonIdentifierNames:

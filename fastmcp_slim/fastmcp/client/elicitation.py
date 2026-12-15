@@ -13,6 +13,7 @@ from typing_extensions import TypeVar
 
 from fastmcp.client._sdk_context_shim import LifespanContextT, RequestContext
 from fastmcp.utilities.json_schema_type import json_schema_to_type
+from fastmcp.utilities.types import get_cached_typeadapter
 
 __all__ = ["ElicitRequestParams", "ElicitResult", "ElicitationHandler"]
 
@@ -20,7 +21,7 @@ T = TypeVar("T", default=Any)
 
 
 class ElicitResult(MCPElicitResult, Generic[T]):
-    content: T | None = None  # ty:ignore[invalid-attribute-override]
+    content: T | None = None  # ty:ignore[incompatible-attribute-override]
 
 
 ElicitationHandler: TypeAlias = Callable[
@@ -81,7 +82,17 @@ def create_elicitation_callback(
             # An ElicitResult, including the SDK's own, carries an explicit action.
             if not isinstance(result, MCPElicitResult):
                 result = ElicitResult(action="accept", content=result)
-            content = to_jsonable_python(result.content)
+            if isinstance(response_type, type) and isinstance(
+                result.content, response_type
+            ):
+                # Its fields carry the schema's property names as aliases,
+                # since names like "first-name" or "class" are sanitized into
+                # Python identifiers; dump by alias to send the wire names.
+                content = get_cached_typeadapter(response_type).dump_python(
+                    result.content, mode="json", by_alias=True
+                )
+            else:
+                content = to_jsonable_python(result.content)
             if not isinstance(content, dict | None):
                 # Auto-wrap scalar values for ScalarElicitationType schemas
                 # (single "value" property). This lets handlers return T directly
@@ -95,6 +106,17 @@ def create_elicitation_callback(
                         "Elicitation responses must be serializable as a JSON object (dict). Received: "
                         f"{result.content!r}"
                     )
+            if isinstance(content, dict) and isinstance(
+                params, ElicitRequestFormParams
+            ):
+                # Elicitation properties have no null type: an optional field
+                # without a value is omitted rather than sent as null.
+                required = set(params.requested_schema.get("required", []))
+                content = {
+                    key: value
+                    for key, value in content.items()
+                    if value is not None or key in required
+                }
             if (
                 result.action == "accept"
                 and content is not None

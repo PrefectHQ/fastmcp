@@ -25,12 +25,47 @@ class Reading(BaseModel):
 
 class Counters(BaseModel):
     model_config = ConfigDict(extra="allow")
-    __pydantic_extra__: dict[str, int] = Field(init=False)  # ty:ignore[invalid-mutable-override]
+    __pydantic_extra__: dict[str, int] = Field(init=False)  # ty:ignore[incompatible-mutable-override]
     name: str
 
 
 class CounterCollection(BaseModel):
     counters: list[Counters]
+
+
+@pytest.mark.parametrize("explicit_type", [True, False])
+@pytest.mark.parametrize("extra_schema", [True, {}])
+async def test_unconstrained_extras_survive_tool_result_hydration(
+    explicit_type: bool, extra_schema: bool | dict[str, Any]
+) -> None:
+    mcp = FastMCP()
+    details_schema: dict[str, Any] = {
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+        "additionalProperties": extra_schema,
+    }
+    if explicit_type:
+        details_schema["type"] = "object"
+    payload = {"details": {"name": "cache", "extra": {"hits": 12, "ready": True}}}
+
+    @mcp.tool(
+        output_schema={
+            "type": "object",
+            "properties": {"details": details_schema},
+            "required": ["details"],
+        }
+    )
+    def counters() -> ToolResult:
+        return ToolResult(content=[], structured_content=payload)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("counters")
+
+    assert result.structured_content == payload
+    assert result.data.details.name == "cache"
+    assert result.data.details.extra == {"hits": 12, "ready": True}
+    assert type(result.data.details.extra["hits"]) is int
+    assert type(result.data.details.extra["ready"]) is bool
 
 
 @pytest.mark.parametrize("shape", ["model", "list", "nested"])
@@ -190,6 +225,27 @@ class TestStructuredResultHydration:
         assert data.at == time(1, 2)
         assert data.dur == timedelta(days=1)
         assert data.ident == UUID(int=7)
+
+    async def test_bytes_arrive_as_bytes(self):
+        class Blob(BaseModel):
+            data: bytes
+            label: str
+
+        mcp = FastMCP()
+
+        @mcp.tool
+        def blob() -> Blob:
+            return Blob(data=b"\x00\x01\xc3\xa9t\xc3\xa9", label="x")
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("blob")
+
+        assert result.structured_content == {
+            "data": "\x00\x01\u00e9t\u00e9",
+            "label": "x",
+        }
+        assert result.data.data == b"\x00\x01\xc3\xa9t\xc3\xa9"
+        assert result.data.label == "x"
 
     async def test_fixed_length_tuple_result_keeps_positions(self):
         mcp = FastMCP()

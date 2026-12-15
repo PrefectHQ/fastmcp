@@ -52,6 +52,9 @@ def test_real_base_head_execution_detects_fix_and_independent_regression(
     (repo / "tests/unrelated/test_trap.py").write_text(
         "def test_outside_verification_scope():\n    assert False\n"
     )
+    # A tests/ tree whose full listing is longer than execute() keeps.
+    for index in range(600):
+        (repo / f"tests/unrelated/test_padding_module_number_{index:04}.py").touch()
     subprocess.run(["uv", "lock"], cwd=repo, check=True, capture_output=True)
     base = commit(repo, "Broken value")
     (repo / "implementation.py").write_text("value = 2\nflag = 1\n")
@@ -142,6 +145,50 @@ def test_real_pytest_setup_error_and_skip_do_not_establish_a_fix(tmp_path):
     assert result["status"] == "environment_failure"
     assert {case["state"] for case in result["cases"]} == {"error", "skipped"}
     assert not outcomes(result, result)["fixed_tests"]
+
+
+def test_teardown_error_after_a_failed_test_is_still_a_test_failure(tmp_path):
+    (tmp_path / "test_probe.py").write_text(
+        "import pytest\n@pytest.fixture\ndef strict():\n    yield\n    raise AssertionError('unused mock')\ndef test_fails(strict):\n    assert False\ndef test_passes():\n    pass\n"
+    )
+    report = tmp_path / "junit.xml"
+    command = execute(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(tmp_path / "test_probe.py"),
+            f"--junitxml={report}",
+        ],
+        tmp_path,
+        environment(tmp_path / "home"),
+    )
+    result = pytest_result(command, report)
+    assert result["status"] == "test_failure"
+    assert [(case["id"], case["state"]) for case in result["cases"]] == [
+        ("test_probe::test_fails", "failure"),
+        ("test_probe::test_passes", "passed"),
+    ]
+
+
+def test_teardown_error_after_a_passing_test_is_not_hidden(tmp_path):
+    (tmp_path / "test_probe.py").write_text(
+        "import pytest\n@pytest.fixture\ndef strict():\n    yield\n    raise AssertionError('unused mock')\ndef test_passes(strict):\n    pass\n"
+    )
+    report = tmp_path / "junit.xml"
+    command = execute(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(tmp_path / "test_probe.py"),
+            f"--junitxml={report}",
+        ],
+        tmp_path,
+        environment(tmp_path / "home"),
+    )
+    result = pytest_result(command, report)
+    assert result["status"] == "environment_failure"
 
 
 def test_command_does_not_inherit_credentials_or_global_home(tmp_path):
@@ -433,3 +480,325 @@ def test_author_collection_mutations_cannot_establish_a_fix(tmp_path, mutation):
             assert result["probe_head"]["status"] == "input_mutation"
     else:
         assert "probe_base" not in result
+
+
+@pytest.mark.parametrize("output", ["hypothesis", "ignored"])
+def test_ignored_tool_output_is_a_runner_failure_not_missing_evidence(tmp_path, output):
+    """Tool state in the checkout is ours to isolate, never the contributor's to fix.
+
+    Hypothesis writes `.hypothesis/` next to the code unless told otherwise (#6784).
+    The runner points it elsewhere; anything else ignored that still lands in the
+    checkout makes the run an operational failure instead of an evidence request.
+    """
+    repo = tmp_path / "origin"
+    repo.mkdir()
+    for args in (
+        ("init",),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.invalid"),
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname="verification-fixture"\nversion="0.1"\nrequires-python=">=3.12"\ndependencies=["pytest>=8,<10", "pytest-xdist"]\n[tool.pytest.ini_options]\npythonpath=["."]\n'
+    )
+    (repo / ".gitignore").write_text(".hypothesis/\n.tool-state/\n")
+    (repo / "implementation.py").write_text("value = 1\n")
+    subprocess.run(["uv", "lock"], cwd=repo, check=True, capture_output=True)
+    base = commit(repo, "Broken value")
+    (repo / "implementation.py").write_text("value = 2\n")
+    (repo / "tests").mkdir()
+    if output == "hypothesis":
+        # What Hypothesis does with its example database by default.
+        write = (
+            "import os\nfrom pathlib import Path\n"
+            "def store():\n"
+            "    root = Path(os.environ.get('HYPOTHESIS_STORAGE_DIRECTORY', '.hypothesis'))\n"
+            "    (root / 'examples').mkdir(parents=True, exist_ok=True)\n"
+            "    (root / 'examples' / 'db').write_text('x')\n"
+        )
+    else:
+        write = (
+            "from pathlib import Path\n"
+            "def store():\n"
+            "    Path('.tool-state').mkdir(exist_ok=True)\n"
+            "    Path('.tool-state/db').write_text('x')\n"
+        )
+    (repo / "tests/test_value.py").write_text(
+        write
+        + "import implementation\ndef test_value():\n    store()\n    assert implementation.value == 2\n"
+    )
+    head = commit(repo, "Fix value")
+    spec = VerificationSpec(
+        issue_number=6294,
+        pr_number=6311,
+        head_sha=head,
+        trunk_sha=base,
+        trunk_ref="main",
+        evidence_revision="c" * 64,
+    )
+    directory = tmp_path / "verification"
+    directory.mkdir()
+    result = verify(spec, directory, str(repo))
+    if output == "hypothesis":
+        assert result["status"] == "verification_recorded"
+        assert result["comparison"]["fixed_tests"] == ["tests.test_value::test_value"]
+        assert not (directory / "head" / ".hypothesis").exists()
+        return
+    assert result["status"] == "environment_failure"
+    assert result["head"]["status"] == "environment_failure"
+    assert ".tool-state/db" in result["head"]["input_changes"]
+    assert not result["comparison"]["fixed_tests"]
+
+
+def test_bytecode_from_clean_environment_subprocesses_is_not_a_mutation(tmp_path):
+    """A stdio server started with a clean environment writes bytecode (#644).
+
+    MCP's stdio transport passes the child only a few variables, so the runner's
+    PYTHONDONTWRITEBYTECODE doesn't reach it and `__pycache__/` appears in the
+    checkout and in installed packages. That isn't a changed input.
+    """
+    repo = tmp_path / "origin"
+    repo.mkdir()
+    for args in (
+        ("init",),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.invalid"),
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname="verification-fixture"\nversion="0.1"\nrequires-python=">=3.12"\ndependencies=["pytest>=8,<10", "pytest-xdist"]\n[tool.pytest.ini_options]\npythonpath=["."]\n'
+    )
+    (repo / ".gitignore").write_text("__pycache__/\n")
+    (repo / "implementation.py").write_text("value = 1\n")
+    subprocess.run(["uv", "lock"], cwd=repo, check=True, capture_output=True)
+    base = commit(repo, "Broken value")
+    (repo / "implementation.py").write_text("value = 2\n")
+    (repo / "tests").mkdir()
+    (repo / "tests/test_value.py").write_text(
+        "import os, subprocess, sys\n"
+        "def test_value():\n"
+        "    env = {'PATH': os.environ['PATH']}\n"
+        "    out = subprocess.run([sys.executable, '-c', 'import iniconfig, implementation; print(implementation.value)'], env=env, capture_output=True, text=True, check=True)\n"
+        "    assert out.stdout.strip() == '2'\n"
+    )
+    head = commit(repo, "Fix value")
+    spec = VerificationSpec(
+        issue_number=644,
+        pr_number=6225,
+        head_sha=head,
+        trunk_sha=base,
+        trunk_ref="main",
+        evidence_revision="c" * 64,
+    )
+    directory = tmp_path / "verification"
+    directory.mkdir()
+    result = verify(spec, directory, str(repo))
+    assert (directory / "head" / "__pycache__").exists(), result["head"]
+    assert result["status"] == "verification_recorded", result
+    assert result["comparison"]["fixed_tests"] == ["tests.test_value::test_value"]
+
+
+def test_tracked_changes_stay_mutations_even_when_ignored_patterns_match(tmp_path):
+    from flows.agentic_verification_inputs import VerificationInputs
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    (repo / ".gitignore").write_text("*.cache\n")
+    (repo / "kept.cache").write_text("tracked anyway")
+    subprocess.run(
+        ["git", "add", "-f", ".gitignore", "kept.cache"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+    inputs = VerificationInputs(repo)
+    (repo / "kept.cache").write_text("changed")
+    (repo / "new.cache").write_text("tool output")
+    assert inputs.tool_output(["new.cache"])
+    assert not inputs.tool_output(["kept.cache"])
+    assert not inputs.tool_output(["kept.cache", "new.cache"])
+    assert not inputs.tool_output([".venv/lib/x.pth"])
+    assert not inputs.tool_output(["notignored.txt"])
+
+
+def test_base_hang_is_a_test_outcome_not_a_runner_failure(tmp_path):
+    # The hang swallows the first timeout, as Hypothesis does while shrinking, so
+    # only a timeout that ends the process can stop it.
+    repo = tmp_path / "origin"
+    repo.mkdir()
+    for args in (
+        ("init",),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.invalid"),
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname="verification-fixture"\nversion="0.1"\nrequires-python=">=3.12"\ndependencies=["pytest>=8,<10", "pytest-xdist", "pytest-timeout>=2.4"]\n[tool.pytest.ini_options]\npythonpath=["."]\ntimeout=1\n'
+    )
+    (repo / "implementation.py").write_text("rejects_cycles = False\n")
+    subprocess.run(["uv", "lock"], cwd=repo, check=True, capture_output=True)
+    base = commit(repo, "Accept cycles")
+    (repo / "implementation.py").write_text("rejects_cycles = True\n")
+    (repo / "tests").mkdir()
+    (repo / "tests/test_cycle.py").write_text(
+        "import implementation\n"
+        "def test_cycle_is_rejected():\n"
+        "    while not implementation.rejects_cycles:\n"
+        "        try:\n"
+        "            while True:\n"
+        "                pass\n"
+        "        except BaseException:\n"
+        "            pass\n"
+    )
+    head = commit(repo, "Reject cycles")
+    spec = VerificationSpec(
+        issue_number=6480,
+        pr_number=6784,
+        head_sha=head,
+        trunk_sha=base,
+        trunk_ref="main",
+        evidence_revision="c" * 64,
+    )
+    directory = tmp_path / "verification"
+    directory.mkdir()
+    result = verify(spec, directory, str(repo))
+    assert result["status"] == "verification_recorded"
+    assert result["base"]["status"] == "test_timeout"
+    assert result["base"]["seconds"] < 60
+    assert "Timeout" in result["base"]["output_tail"]
+    assert result["head"]["status"] == "passed"
+    assert result["comparison"]["base_timed_out"]
+    assert not result["comparison"]["head_timed_out"]
+    assert not result["comparison"]["fixed_tests"]
+
+
+def junit(path: Path, cases: list[tuple[str, str, str | None]]) -> Path:
+    """A Vitest-shaped JUnit report: (classname, name, failure message or None)."""
+    body = "".join(
+        f'<testcase classname="{c}" name="{n}">'
+        + (f'<failure message="{m}">{m}</failure>' if m else "")
+        + "</testcase>"
+        for c, n, m in cases
+    )
+    path.write_text(f'<testsuites><testsuite name="s">{body}</testsuite></testsuites>')
+    return path
+
+
+def vitest_command(returncode: int) -> dict:
+    return {"returncode": returncode, "timed_out": False, "output_tail": ""}
+
+
+def test_vitest_report_maps_to_the_same_statuses_as_pytest(tmp_path):
+    from flows.agentic_pr_verification import vitest_result
+
+    passing = junit(tmp_path / "a.xml", [("tests/a.test.ts", "A > works", None)])
+    result = vitest_result(vitest_command(0), passing)
+    assert result["status"] == "passed"
+    assert result["cases"] == [
+        {"id": "tests/a.test.ts::A > works", "state": "passed", "detail": ""}
+    ]
+    failing = junit(
+        tmp_path / "b.xml",
+        [("tests/a.test.ts", "A > works", "Test timed out in 5000ms.")],
+    )
+    assert vitest_result(vitest_command(1), failing)["status"] == "test_failure"
+    # A file that fails to load is one case named after the file.
+    broken = junit(
+        tmp_path / "c.xml",
+        [
+            ("tests/a.test.ts", "tests/a.test.ts", "Cannot find module './nope.js'"),
+            ("tests/b.test.ts", "B > works", None),
+        ],
+    )
+    result = vitest_result(vitest_command(1), broken)
+    assert result["status"] == "collection_failure"
+    assert "Cannot find module" in result["reason"]
+    assert vitest_result(vitest_command(2), passing)["status"] == "environment_failure"
+    missing = tmp_path / "missing.xml"
+    assert vitest_result(vitest_command(0), missing)["status"] == "environment_failure"
+
+
+def test_every_language_has_a_verification_runner():
+    from flows.agentic_languages import keys
+    from flows.agentic_pr_verification import RUNNERS
+
+    assert set(RUNNERS) == set(keys())
+
+
+def test_typescript_tests_run_with_the_typescript_runner(tmp_path, monkeypatch):
+    import flows.agentic_pr_verification as verification
+
+    repo = tmp_path / "origin"
+    repo.mkdir()
+    for args in (
+        ("init",),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.invalid"),
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "ts/tests/server").mkdir(parents=True)
+    (repo / "ts/src").mkdir()
+    (repo / "ts/src/value.ts").write_text("export const value = 1\n")
+    (repo / "ts/tests/server/neighbor.test.ts").write_text("// neighbor\n")
+    (repo / "tests").mkdir()
+    (repo / "tests/test_unrelated.py").write_text("def test_x():\n    pass\n")
+    base = commit(repo, "Base")
+    (repo / "ts/src/value.ts").write_text("export const value = 2\n")
+    (repo / "ts/tests/server/value.test.ts").write_text("// regression\n")
+    head = commit(repo, "Fix")
+
+    calls = []
+
+    class FakeRunner:
+        language = "ts"
+        installed_dirs = ("node_modules", "ts/dist")
+        lockfile = "package-lock.json"
+
+        def setup(self, repo_path, env):
+            (repo_path / "node_modules").mkdir()
+            (repo_path / "node_modules" / "dep.js").write_text("x")
+            return {"returncode": 0}
+
+        def run(self, repo_path, paths, env, report, cache, timeout):
+            calls.append((repo_path.name, list(paths)))
+            fixed = repo_path.name == "head"
+            return {
+                "status": "passed"
+                if fixed or "neighbor" in paths[0]
+                else "test_failure",
+                "cases": [
+                    {
+                        "id": f"{p}::case",
+                        "state": "passed" if fixed else "failure",
+                        "detail": "",
+                    }
+                    for p in paths
+                ],
+                "reason": None,
+            }
+
+    monkeypatch.setitem(verification.RUNNERS, "ts", FakeRunner())
+    spec = VerificationSpec(
+        issue_number=1,
+        pr_number=2,
+        head_sha=head,
+        trunk_sha=base,
+        trunk_ref="main",
+        evidence_revision="d" * 64,
+    )
+    directory = tmp_path / "verification"
+    directory.mkdir()
+    result = verify(spec, directory, str(repo))
+    assert result["language"] == "ts"
+    assert result["changed_tests"] == ["ts/tests/server/value.test.ts"]
+    assert result["adjacent_tests"] == ["ts/tests/server/neighbor.test.ts"]
+    assert calls[:2] == [
+        ("base", ["ts/tests/server/value.test.ts"]),
+        ("head", ["ts/tests/server/value.test.ts"]),
+    ]
+    # Installed dependencies are hashed apart from the source, not reported as edits.
+    assert result["status"] == "verification_recorded", result
+    assert result["comparison"]["fixed_tests"] == [
+        "ts/tests/server/value.test.ts::case"
+    ]

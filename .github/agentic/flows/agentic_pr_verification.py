@@ -3,12 +3,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from prefect import flow
@@ -17,6 +19,7 @@ from prefect.client.schemas.actions import ArtifactCreate
 from prefect.runtime import flow_run
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from flows.agentic_languages import language_of_test_file, languages
 from flows.agentic_stack import digest
 from flows.agentic_validate_patch import install_tools
 from flows.agentic_verification_inputs import VerificationInputs, reject_mutations
@@ -69,11 +72,34 @@ def environment(home: Path) -> dict[str, str]:
         "PYTEST_XDIST_AUTO_NUM_WORKERS": "4",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONNOUSERSITE": "1",
+        "NODE_OPTIONS": "--max-old-space-size=3072",
+        "npm_config_update_notifier": "false",
     }
 
 
+# Address space for each command the runner starts. Node reserves far more
+# virtual memory than it uses (WebAssembly alone wants tens of gigabytes), so
+# Node commands bound their heap with --max-old-space-size instead.
+ADDRESS_SPACE = 4 * 1024**3
+
+
+def limit_address_space(limit: int | None) -> Callable[[], None] | None:
+    if limit is None or sys.platform != "linux":
+        return None
+    import resource
+
+    def apply() -> None:
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+    return apply
+
+
 def execute(
-    command: list[str], directory: Path, env: dict[str, str], timeout: int = 180
+    command: list[str],
+    directory: Path,
+    env: dict[str, str],
+    timeout: int = 180,
+    address_space: int | None = ADDRESS_SPACE,
 ) -> dict:
     started = time.monotonic()
     with tempfile.TemporaryFile() as output:
@@ -84,6 +110,7 @@ def execute(
             stdout=output,
             stderr=subprocess.STDOUT,
             start_new_session=True,
+            preexec_fn=limit_address_space(address_space),
         )
         timed_out = False
         try:
@@ -130,6 +157,9 @@ def merge_base(directory: Path, env: dict[str, str], head: str, trunk: str) -> s
     return result["output_tail"].strip()
 
 
+TIMEOUT_BANNER = re.compile(r"^\+{3,} Timeout \+{3,}$", re.MULTILINE)
+
+
 def pytest_result(command: dict, report: Path) -> dict:
     result = {
         **command,
@@ -139,6 +169,14 @@ def pytest_result(command: dict, report: Path) -> dict:
     }
     if command["timed_out"]:
         result["reason"] = "Pytest timed out"
+        return result
+    # pytest-timeout's thread method prints this banner and the hung stack, then
+    # exits without a report. A test that hangs is a test outcome, not a runner fault.
+    if TIMEOUT_BANNER.search(command["output_tail"]):
+        result["status"] = "test_timeout"
+        result["reason"] = (
+            "A test exceeded the per-test timeout; output_tail holds its stack"
+        )
         return result
     if command["returncode"] not in {0, 1, 2}:
         result["reason"] = f"Pytest exited with code {command['returncode']}"
@@ -154,19 +192,26 @@ def pytest_result(command: dict, report: Path) -> dict:
     for case in root.iter("testcase"):
         state = "passed"
         detail = ""
+        teardown = False
         for kind in ("error", "failure", "skipped"):
             node = case.find(kind)
             if node is not None:
                 state = kind
                 detail = (node.text or node.get("message", ""))[-2000:]
+                teardown = node.get("message", "").startswith("failed on teardown")
                 break
-        result["cases"].append(
-            {
-                "id": f"{case.get('classname', '')}::{case.get('name', '')}",
-                "state": state,
-                "detail": detail,
-            }
-        )
+        case_id = f"{case.get('classname', '')}::{case.get('name', '')}"
+        previous = result["cases"][-1] if result["cases"] else None
+        # Pytest reports a teardown error as a second case with the same id. When
+        # the test body already failed, that error is fallout from the failure.
+        if (
+            teardown
+            and previous is not None
+            and previous["id"] == case_id
+            and previous["state"] == "failure"
+        ):
+            continue
+        result["cases"].append({"id": case_id, "state": state, "detail": detail})
     if command["returncode"] == 2:
         errors = [
             case["detail"] for case in result["cases"] if case["state"] == "error"
@@ -193,6 +238,180 @@ def pytest_result(command: dict, report: Path) -> dict:
     return result
 
 
+def vitest_result(command: dict, report: Path) -> dict:
+    """Read a Vitest JUnit report the way pytest_result reads pytest's.
+
+    Vitest reports a test file that fails to load as one case named after the file
+    itself, so such a case is a collection failure, not a test outcome.
+    """
+    result = {
+        **command,
+        "status": "environment_failure",
+        "cases": [],
+        "reason": "Vitest did not produce a valid completed test report",
+    }
+    if command["timed_out"]:
+        result["reason"] = "Vitest timed out"
+        return result
+    if command["returncode"] not in {0, 1}:
+        result["reason"] = f"Vitest exited with code {command['returncode']}"
+        return result
+    if not report.is_file() or report.stat().st_size > 5_000_000:
+        return result
+    try:
+        root = ET.parse(report).getroot()
+    except ET.ParseError:
+        return result
+    if root.tag != "testsuites":
+        return result
+    collection = []
+    for case in root.iter("testcase"):
+        state = "passed"
+        detail = ""
+        for kind in ("error", "failure", "skipped"):
+            node = case.find(kind)
+            if node is not None:
+                state = kind
+                detail = (node.text or node.get("message", ""))[-2000:]
+                break
+        classname, name = case.get("classname", ""), case.get("name", "")
+        if name == classname and state in {"error", "failure"}:
+            collection.append(f"{classname}: {detail}")
+            continue
+        result["cases"].append(
+            {"id": f"{classname}::{name}", "state": state, "detail": detail}
+        )
+    if collection:
+        result["status"] = "collection_failure"
+        result["reason"] = "Vitest could not load: " + "\n".join(collection)[-6000:]
+        return result
+    states = [case["state"] for case in result["cases"]]
+    ids = [case["id"] for case in result["cases"]]
+    if (
+        not states
+        or "error" in states
+        or len(states) > 5000
+        or len(ids) != len(set(ids))
+    ):
+        return result
+    if command["returncode"] == 1 and "failure" in states:
+        result["status"] = "test_failure"
+    elif command["returncode"] == 0 and "failure" not in states and "passed" in states:
+        result["status"] = "passed"
+    if result["status"] != "environment_failure":
+        result["reason"] = None
+    return result
+
+
+class PythonRunner:
+    """pytest under uv, from the repository root."""
+
+    language = "python"
+    installed_dirs = (".venv",)
+    lockfile = "uv.lock"
+
+    def setup(self, repo: Path, env: dict[str, str]) -> dict:
+        return execute(["uv", "sync", "--frozen"], repo, env, timeout=300)
+
+    def run(
+        self,
+        repo: Path,
+        paths: list[str],
+        env: dict[str, str],
+        report: Path,
+        cache: str,
+        timeout: int,
+    ) -> dict:
+        command = execute(
+            [
+                "uv",
+                "run",
+                "--no-sync",
+                "--no-config",
+                "--no-env-file",
+                "pytest",
+                "-n",
+                "0",
+                "-o",
+                f"cache_dir={cache}",
+                # The signal method fires once per test, so a hang that Hypothesis
+                # retries while shrinking outlives it; the thread method always stops it.
+                "-o",
+                "timeout_method=thread",
+                f"--junitxml={report}",
+                *paths,
+            ],
+            repo,
+            env,
+            timeout=timeout,
+        )
+        return pytest_result(command, report)
+
+
+class TypeScriptRunner:
+    """Vitest in ts/. Setup installs the npm workspace and builds the package,
+    because the test suite's global setup runs the built CLI."""
+
+    language = "ts"
+    installed_dirs = ("node_modules", "ts/node_modules", "ts/dist")
+    lockfile = "package-lock.json"
+    package = "ts"
+
+    def setup(self, repo: Path, env: dict[str, str]) -> dict:
+        steps = []
+        for command in (
+            ["npm", "ci", "--no-audit", "--no-fund"],
+            ["npm", "run", "build"],
+        ):
+            step = execute(
+                command, repo / self.package, env, timeout=300, address_space=None
+            )
+            steps.append(step)
+            if step["returncode"]:
+                break
+        else:
+            # Vite bundles vitest.config.ts into this directory on every run and
+            # deletes the file but not the directory. Made here, it is part of
+            # the installed inputs rather than a change the tests made.
+            (repo / "node_modules" / ".vite-temp").mkdir(exist_ok=True)
+        return {**steps[-1], "steps": steps}
+
+    def run(
+        self,
+        repo: Path,
+        paths: list[str],
+        env: dict[str, str],
+        report: Path,
+        cache: str,
+        timeout: int,
+    ) -> dict:
+        prefix = self.package + "/"
+        command = execute(
+            [
+                "npx",
+                "--no-install",
+                "vitest",
+                "run",
+                # Vitest's result cache lives in node_modules; keep it unwritten.
+                "--cache=false",
+                "--maxWorkers=2",
+                "--reporter=junit",
+                f"--outputFile={report}",
+                *(path.removeprefix(prefix) for path in paths),
+            ],
+            repo / self.package,
+            env,
+            timeout=timeout,
+            address_space=None,
+        )
+        return vitest_result(command, report)
+
+
+# How to run each language's tests. tests/test_agentic_pr_verification.py checks
+# that every language in .github/languages.json has one.
+RUNNERS = {runner.language: runner for runner in (PythonRunner(), TypeScriptRunner())}
+
+
 def run_tests(
     repo: Path,
     paths: list[str],
@@ -201,6 +420,7 @@ def run_tests(
     *,
     setup: dict,
     inputs: VerificationInputs,
+    runner: PythonRunner | TypeScriptRunner = RUNNERS["python"],
     timeout: int = 600,
 ) -> dict:
     if setup["returncode"]:
@@ -212,36 +432,25 @@ def run_tests(
         }
     if changes := inputs.changes():
         return reject_mutations(
-            {"status": "not_run", "cases": [], "setup": setup}, changes
+            {"status": "not_run", "cases": [], "setup": setup}, changes, inputs
         )
-    lock = repo / "uv.lock"
+    lock = repo / runner.lockfile
     lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest() if lock.exists() else None
     stage_home = tempfile.mkdtemp(prefix=report.stem + "-home-", dir=report.parent)
     stage_tmp = tempfile.mkdtemp(prefix=report.stem + "-tmp-", dir=report.parent)
     stage_cache = tempfile.mkdtemp(prefix=report.stem + "-cache-", dir=report.parent)
-    stage_env = {**env, "HOME": stage_home, "TMPDIR": stage_tmp}
-    result = execute(
-        [
-            "uv",
-            "run",
-            "--no-sync",
-            "--no-config",
-            "--no-env-file",
-            "pytest",
-            "-n",
-            "0",
-            "-o",
-            f"cache_dir={stage_cache}",
-            f"--junitxml={report}",
-            *paths,
-        ],
-        repo,
-        stage_env,
-        timeout=timeout,
-    )
+    # Tools that keep state next to the code get it redirected out of the checkout,
+    # so the input check only ever sees what the tests themselves changed.
+    stage_env = {
+        **env,
+        "HOME": stage_home,
+        "TMPDIR": stage_tmp,
+        "HYPOTHESIS_STORAGE_DIRECTORY": os.path.join(stage_cache, "hypothesis"),
+    }
+    result = runner.run(repo, paths, stage_env, report, stage_cache, timeout)
     return reject_mutations(
         {
-            **pytest_result(result, report),
+            **result,
             "setup": setup,
             "lock_sha256": lock_sha,
             "input_sha256": digest(
@@ -253,10 +462,23 @@ def run_tests(
             ),
         },
         inputs.changes(),
+        inputs,
     )
 
 
 def outcomes(base: dict, head: dict) -> dict:
+    if "test_timeout" in {base["status"], head["status"]} and {
+        base["status"],
+        head["status"],
+    } <= {"passed", "test_failure", "test_timeout"}:
+        return {
+            "fixed_tests": [],
+            "regressed_tests": [],
+            "unmatched_tests": [],
+            "base_timed_out": base["status"] == "test_timeout",
+            "head_timed_out": head["status"] == "test_timeout",
+            "interpretation": "A run that hit the per-test timeout hangs on these tests; compare its stack in output_tail with the other run. Test transitions are evidence for review, not proof of the contract or merge readiness.",
+        }
     if base["status"] not in {"passed", "test_failure"} or head["status"] not in {
         "passed",
         "test_failure",
@@ -301,13 +523,21 @@ def verify(
     changed = git(
         head, env, "diff", "--name-only", "--diff-filter=AM", base_sha, spec.head_sha
     ).splitlines()
-    paths = [
-        p
-        for p in changed
-        if p.startswith("tests/")
-        and PurePosixPath(p).name.startswith("test_")
-        and p.endswith(".py")
-    ]
+    # Each language's changed test files, in .github/languages.json order. One
+    # language runs per verification: the one the probes are written in (Python),
+    # else the first with changed tests. CI runs the others.
+    by_language: dict[str, list[str]] = {}
+    for p in changed:
+        if key := language_of_test_file(p):
+            by_language.setdefault(key, []).append(p)
+    language = (
+        "python"
+        if spec.probes
+        else next((key for key in languages() if key in by_language), "python")
+    )
+    runner = RUNNERS[language]
+    paths = by_language.get(language, [])
+    probes = spec.probes
     if len(paths) > 20:
         raise ValueError(
             "More than twenty changed test modules need a narrower verification"
@@ -320,6 +550,7 @@ def verify(
         "spec_sha256": digest(spec.model_dump(mode="json")),
         "merge_base_sha": base_sha,
         "baseline_sha": spec.trunk_sha,
+        "language": language,
         "changed_tests": paths,
         "usage": {
             "model_requests": 0,
@@ -328,7 +559,7 @@ def verify(
             "compute_cost": None,
         },
     }
-    if not paths and not spec.probes:
+    if not paths and not probes:
         return {
             **result,
             "status": "evidence_needed",
@@ -344,32 +575,43 @@ def verify(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((head / path).read_bytes())
     for repo in (base, head):
-        for path, source in spec.probes.items():
+        for path, source in probes.items():
             target = repo / path
             if target.exists() or (repo / "tests/agentic_probes").is_symlink():
                 raise ValueError("Independent probes must not replace existing files")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source)
     parents = sorted({str(PurePosixPath(p).parent) for p in paths})
-    tracked = git(
-        head, env, "ls-tree", "-r", "--name-only", "HEAD", "--", "tests"
-    ).splitlines()
+    # List only the changed tests' own directories: the whole tests/ tree is
+    # longer than execute() keeps, and git() refuses truncated output.
+    tracked = (
+        git(
+            head,
+            env,
+            "ls-tree",
+            "--name-only",
+            "HEAD",
+            "--",
+            *(f"{p}/" for p in parents),
+        ).splitlines()
+        if parents
+        else []
+    )
     neighbors = [
         path
         for path in tracked
         if str(PurePosixPath(path).parent) in parents
-        and PurePosixPath(path).name.startswith("test_")
-        and path.endswith(".py")
+        and language_of_test_file(path) == language
         and path not in paths
     ]
-    base_inputs = VerificationInputs(base)
-    head_inputs = VerificationInputs(head)
+    base_inputs = VerificationInputs(base, runner.installed_dirs)
+    head_inputs = VerificationInputs(head, runner.installed_dirs)
     setups = {}
     for repo, inputs in ((base, base_inputs), (head, head_inputs)):
-        setups[repo] = execute(["uv", "sync", "--frozen"], repo, env, timeout=300)
+        setups[repo] = runner.setup(repo, env)
         inputs.installed_inputs()
     head_inputs.seal_metadata()
-    selected = [*paths, *spec.probes]
+    selected = [*paths, *probes]
     baseline = run_tests(
         base,
         selected,
@@ -377,6 +619,7 @@ def verify(
         directory / "base.xml",
         setup=setups[base],
         inputs=base_inputs,
+        runner=runner,
     )
     candidate = run_tests(
         head,
@@ -385,6 +628,7 @@ def verify(
         directory / "head.xml",
         setup=setups[head],
         inputs=head_inputs,
+        runner=runner,
     )
     probe_results = {}
     comparison = outcomes(baseline, candidate)
@@ -396,10 +640,10 @@ def verify(
         baseline["reason"] += (
             "\nAuthor tests cannot collect on baseline. Supply a standalone baseline-compatible behavior probe; do not copy implementation helpers onto baseline."
         )
-        if spec.probes:
+        if probes:
             probe_base = run_tests(
                 base,
-                list(spec.probes),
+                list(probes),
                 env,
                 directory / "probe-base.xml",
                 setup=baseline["setup"],
@@ -408,7 +652,7 @@ def verify(
             )
             probe_head = run_tests(
                 head,
-                list(spec.probes),
+                list(probes),
                 env,
                 directory / "probe-head.xml",
                 setup=candidate["setup"],
@@ -421,6 +665,12 @@ def verify(
         "Current target-branch composition and full-suite/static validation remain separate checks.",
         "Author tests are not independent contract verification; supplied probes are identified separately.",
     ]
+    for key, other in by_language.items():
+        if key != language:
+            limitations.append(
+                f"Changed {languages()[key]['name']} tests were not run here: {', '.join(other[:5])}. CI runs them."
+            )
+
     if len(neighbors) > 20:
         limitations.append(
             f"Adjacent verification omitted: {len(neighbors)} sibling modules exceeds the twenty-module budget."
@@ -434,6 +684,7 @@ def verify(
             directory / "adjacent.xml",
             setup=setups[head],
             inputs=head_inputs,
+            runner=runner,
         )
         if neighbors
         else {
@@ -444,16 +695,16 @@ def verify(
     )
     base_changes = base_inputs.changes()
     head_changes = head_inputs.changes()
-    baseline = reject_mutations(baseline, base_changes)
-    candidate = reject_mutations(candidate, head_changes)
+    baseline = reject_mutations(baseline, base_changes, base_inputs)
+    candidate = reject_mutations(candidate, head_changes, head_inputs)
     if "probe_base" in probe_results:
         probe_results["probe_base"] = reject_mutations(
-            probe_results["probe_base"], base_changes
+            probe_results["probe_base"], base_changes, base_inputs
         )
         probe_results["probe_head"] = reject_mutations(
-            probe_results["probe_head"], head_changes
+            probe_results["probe_head"], head_changes, head_inputs
         )
-    adjacent = reject_mutations(adjacent, head_changes)
+    adjacent = reject_mutations(adjacent, head_changes, head_inputs)
     status = "verification_recorded"
     reason = None
     if baseline["status"] == "baseline_collection_incompatible" and not probe_results:
@@ -463,13 +714,16 @@ def verify(
     if any(r["status"] == "collection_failure" for r in stages):
         status = "evidence_needed"
         reason = "Test collection failed; repair the test inputs before requesting verification again."
-    if any(r["status"] == "environment_failure" for r in stages):
-        status = "environment_failure"
-        reason = "Verification could not complete; inspect stage diagnostics before retrying."
     if any(r["status"] == "input_mutation" for r in stages):
         status = "evidence_needed"
         reason = "Verification inputs were modified; retained test output cannot establish behavior transitions."
         comparison = outcomes({"status": "input_mutation"}, candidate)
+    # A runner that couldn't finish says so, even when a stage also saw mutated
+    # inputs: asking the contributor for evidence would hide our own failure.
+    if any(r["status"] == "environment_failure" for r in stages):
+        status = "environment_failure"
+        reason = "Verification could not complete; inspect stage diagnostics before retrying."
+        comparison = outcomes({"status": "environment_failure"}, candidate)
     return {
         **result,
         "status": status,
@@ -488,8 +742,9 @@ def verify(
 def verify_contribution(spec: VerificationSpec) -> dict:
     with tempfile.TemporaryDirectory(prefix="fastmcp-contribution-") as temporary:
         directory = Path(temporary)
-        install_tools(directory / "tools")
-        result = isolated_verification(spec, directory)
+        # Node runs TypeScript tests; the isolated runner sees only these tools.
+        tools = install_tools(directory / "tools")
+        result = isolated_verification(spec, directory, tuple(tools))
     with get_client(sync_client=True) as client:
         client.create_artifact(
             ArtifactCreate(
@@ -509,7 +764,8 @@ if __name__ == "__main__":
     if sys.platform == "linux":
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         resource.setrlimit(resource.RLIMIT_CPU, (2400, 2400))
-        resource.setrlimit(resource.RLIMIT_AS, (4 * 1024**3, 4 * 1024**3))
+        # Address space is limited per command (execute), since Node needs more
+        # virtual memory than any useful cap allows.
         resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
         resource.setrlimit(resource.RLIMIT_NOFILE, (512, 512))
         resource.setrlimit(resource.RLIMIT_FSIZE, (128 * 1024**2, 128 * 1024**2))

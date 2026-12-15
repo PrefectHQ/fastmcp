@@ -41,7 +41,7 @@ from fastmcp.tools.base import (
     ToolResult,
 )
 from fastmcp.utilities.logging import get_logger
-from fastmcp.utilities.types import FastMCPBaseModel
+from fastmcp.utilities.types import CacheScope, FastMCPBaseModel
 
 logger: Logger = get_logger(name=__name__)
 
@@ -103,6 +103,8 @@ class CacheableResourceResult(FastMCPBaseModel):
 
     contents: list[CacheableResourceContent]
     meta: dict[str, Any] | None = None
+    ttl_ms: int | None = None
+    cache_scope: CacheScope | None = None
 
     def get_size(self) -> int:
         return len(self.model_dump_json())
@@ -124,6 +126,8 @@ class CacheableResourceResult(FastMCPBaseModel):
                 for item in value.contents
             ],
             meta=value.meta,
+            ttl_ms=value.ttl_ms,
+            cache_scope=value.cache_scope,
         )
 
     def unwrap(self) -> ResourceResult:
@@ -139,6 +143,8 @@ class CacheableResourceResult(FastMCPBaseModel):
                 for item in self.contents
             ],
             meta=self.meta,
+            ttl_ms=self.ttl_ms,
+            cache_scope=self.cache_scope,
         )
 
 
@@ -260,8 +266,7 @@ class ResponseCachingStatistics(FastMCPBaseModel):
 
 
 class ResponseCachingMiddleware(Middleware):
-    """The response caching middleware offers a simple way to cache responses to mcp methods. The Middleware
-    supports cache invalidation via notifications from the server. The Middleware implements TTL-based caching
+    """The response caching middleware offers a simple way to cache responses to mcp methods. The Middleware implements TTL-based caching
     but cache implementations may offer additional features like LRU eviction, size limits, and more.
 
     When items are retrieved from the cache they will no longer be the original objects, but rather no-op objects
@@ -376,7 +381,7 @@ class ResponseCachingMiddleware(Middleware):
         call_next: CallNext[mcp_types.ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         """List tools from the cache, if caching is enabled, and the result is in the cache. Otherwise,
-        otherwise call the next middleware and store the result in the cache if caching is enabled."""
+        call the next middleware and store the result in the cache if caching is enabled."""
         if self._list_tools_settings.get("enabled") is False:
             return await call_next(context)
 
@@ -409,7 +414,7 @@ class ResponseCachingMiddleware(Middleware):
         call_next: CallNext[mcp_types.ListResourcesRequest, Sequence[Resource]],
     ) -> Sequence[Resource]:
         """List resources from the cache, if caching is enabled, and the result is in the cache. Otherwise,
-        otherwise call the next middleware and store the result in the cache if caching is enabled."""
+        call the next middleware and store the result in the cache if caching is enabled."""
         if self._list_resources_settings.get("enabled") is False:
             return await call_next(context)
 
@@ -442,7 +447,7 @@ class ResponseCachingMiddleware(Middleware):
         call_next: CallNext[mcp_types.ListPromptsRequest, Sequence[Prompt]],
     ) -> Sequence[Prompt]:
         """List prompts from the cache, if caching is enabled, and the result is in the cache. Otherwise,
-        otherwise call the next middleware and store the result in the cache if caching is enabled."""
+        call the next middleware and store the result in the cache if caching is enabled."""
         if self._list_prompts_settings.get("enabled") is False:
             return await call_next(context)
 
@@ -473,7 +478,7 @@ class ResponseCachingMiddleware(Middleware):
         call_next: CallNext[mcp_types.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
         """Call a tool from the cache, if caching is enabled, and the result is in the cache. Otherwise,
-        otherwise call the next middleware and store the result in the cache if caching is enabled."""
+        call the next middleware and store the result in the cache if caching is enabled."""
         tool_name = context.message.name
 
         if self._call_tool_settings.get(
@@ -542,7 +547,7 @@ class ResponseCachingMiddleware(Middleware):
         call_next: CallNext[mcp_types.ReadResourceRequestParams, ResourceResult],
     ) -> ResourceResult:
         """Read a resource from the cache, if caching is enabled, and the result is in the cache. Otherwise,
-        otherwise call the next middleware and store the result in the cache if caching is enabled."""
+        call the next middleware and store the result in the cache if caching is enabled."""
         if self._read_resource_settings.get("enabled") is False:
             return await call_next(context)
 
@@ -591,7 +596,7 @@ class ResponseCachingMiddleware(Middleware):
         call_next: CallNext[mcp_types.GetPromptRequestParams, PromptResult],
     ) -> PromptResult:
         """Get a prompt from the cache, if caching is enabled, and the result is in the cache. Otherwise,
-        otherwise call the next middleware and store the result in the cache if caching is enabled."""
+        call the next middleware and store the result in the cache if caching is enabled."""
         if self._get_prompt_settings.get("enabled") is False:
             return await call_next(context)
 

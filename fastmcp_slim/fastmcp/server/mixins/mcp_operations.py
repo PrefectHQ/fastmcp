@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import mcp_types
 from mcp.server.context import ServerRequestContext
@@ -47,32 +46,15 @@ from fastmcp.utilities.async_utils import (
 )
 from fastmcp.utilities.json_schema import is_object_schema
 from fastmcp.utilities.logging import get_logger
-from fastmcp.utilities.pagination import paginate_sequence
+from fastmcp.utilities.pagination import paginate_request
 from fastmcp.utilities.versions import VersionSpec, dedupe_with_versions
 
 if TYPE_CHECKING:
+    from fastmcp.prompts.base import Prompt
+    from fastmcp.resources.template import ResourceTemplate
     from fastmcp.server.server import FastMCP
 
 logger = get_logger(__name__)
-
-PaginateT = TypeVar("PaginateT")
-
-
-def _apply_pagination(
-    items: Sequence[PaginateT],
-    cursor: str | None,
-    page_size: int | None,
-) -> tuple[list[PaginateT], str | None]:
-    """Apply pagination to items, raising MCPError for invalid cursors.
-
-    If page_size is None, returns all items without pagination.
-    """
-    if page_size is None:
-        return list(items), None
-    try:
-        return paginate_sequence(items, cursor, page_size)
-    except ValueError as e:
-        raise MCPError(code=INVALID_PARAMS, message=str(e)) from e
 
 
 def _normalize_call_tool_result(
@@ -207,7 +189,7 @@ class MCPOperationsMixin:
                 }
             )
             cursor = params.cursor if params else None
-            page, next_cursor = _apply_pagination(
+            page, next_cursor = paginate_request(
                 sdk_tools, cursor, self._list_page_size
             )
             return mcp_types.ListToolsResult(tools=page, next_cursor=next_cursor)
@@ -229,7 +211,7 @@ class MCPOperationsMixin:
                 for resource in resources
             ]
             cursor = params.cursor if params else None
-            page, next_cursor = _apply_pagination(
+            page, next_cursor = paginate_request(
                 sdk_resources, cursor, self._list_page_size
             )
             return mcp_types.ListResourcesResult(
@@ -253,7 +235,7 @@ class MCPOperationsMixin:
                 for template in templates
             ]
             cursor = params.cursor if params else None
-            page, next_cursor = _apply_pagination(
+            page, next_cursor = paginate_request(
                 sdk_templates, cursor, self._list_page_size
             )
             return mcp_types.ListResourceTemplatesResult(
@@ -274,7 +256,7 @@ class MCPOperationsMixin:
             )
             sdk_prompts = [prompt.to_mcp_prompt(name=prompt.name) for prompt in prompts]
             cursor = params.cursor if params else None
-            page, next_cursor = _apply_pagination(
+            page, next_cursor = paginate_request(
                 sdk_prompts, cursor, self._list_page_size
             )
             return mcp_types.ListPromptsResult(prompts=page, next_cursor=next_cursor)
@@ -518,17 +500,24 @@ class MCPOperationsMixin:
         and returns candidate values. A handler that does not recognize the
         reference/argument returns ``None`` or an empty sequence, which becomes
         an empty completion rather than an error — an unknown reference is not a
-        protocol failure. This handler is registered on the low-level server
-        only once a completion handler exists, so the completions capability is
-        declared exactly when the server can answer.
+        protocol failure. A reference the caller cannot see (disabled, hidden by
+        a visibility transform, or denied by its own `auth`) gets the same empty
+        completion, so completion never discloses what listing hides. This
+        handler is registered on the low-level server only once a completion
+        handler exists, so the completions capability is declared exactly when
+        the server can answer.
         """
+        empty = mcp_types.CompleteResult(completion=mcp_types.Completion(values=[]))
         with bind_request_context(ctx):
             logger.debug(f"[{self.name}] Handler called: complete %s", params.ref)
             handler = self._completion_handler
             if handler is None:
-                return mcp_types.CompleteResult(
-                    completion=mcp_types.Completion(values=[])
-                )
+                return empty
+
+            ref = params.ref
+            key = ref.name if isinstance(ref, mcp_types.PromptReference) else ref.uri
+            if await self._completion_target(ref.type, key) is None:
+                return empty
 
             if is_coroutine_function(handler):
                 raw = handler(params.ref, params.argument, params.context)
@@ -542,6 +531,29 @@ class MCPOperationsMixin:
             result = await raw if inspect.isawaitable(raw) else raw
             completion = normalize_completion(cast(CompletionValues, result))
             return mcp_types.CompleteResult(completion=completion)
+
+    async def _completion_target(
+        self: FastMCP, ref_type: str, key: str
+    ) -> Prompt | ResourceTemplate | None:
+        """The visible prompt or template a completion reference names, if any.
+
+        Resolves without middleware, so a completion stays one request to rate
+        limits and caches (see test_completions.py).
+        """
+        if ref_type == "ref/prompt":
+            return await self.get_prompt(key)
+        # A template's own identifier does not always match it as a URI
+        # (query-only templates such as `data://search{?q}`), so look for the
+        # template itself before treating the reference as a concrete URI.
+        # Several versions can share the identifier; pick the one clients list.
+        matches = [
+            template
+            for template in await self.list_resource_templates(run_middleware=False)
+            if template.uri_template == key
+        ]
+        if matches:
+            return dedupe_with_versions(matches, lambda t: t.uri_template)[0]
+        return await self.get_resource_template(key)
 
     def _register_completion_handler(self: FastMCP) -> None:
         """Register the low-level ``completion/complete`` handler.

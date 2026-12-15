@@ -20,8 +20,12 @@ class Request(Protocol):
     def model_dump_json(self) -> str: ...
 
 
-def isolated_verification(spec: VerificationSpec, directory: Path) -> dict:
-    return isolated_process(spec, directory, "flows.agentic_pr_verification", 2850)
+def isolated_verification(
+    spec: VerificationSpec, directory: Path, tool_paths: tuple[Path, ...] = ()
+) -> dict:
+    return isolated_process(
+        spec, directory, "flows.agentic_pr_verification", 2850, tool_paths
+    )
 
 
 def isolated_process(
@@ -45,6 +49,12 @@ def isolated_process(
     for source in Path(__file__).parent.glob("*.py"):
         target = package / source.name
         target.write_bytes(source.read_bytes())
+        target.chmod(0o644)
+    # The language map (.github/languages.json) says which tests a PR changed.
+    languages = Path(__file__).resolve().parents[2] / "languages.json"
+    if languages.is_file():
+        target = package / "languages.json"
+        target.write_bytes(languages.read_bytes())
         target.chmod(0o644)
     binaries = trusted / "bin"
     binaries.mkdir(mode=0o755)

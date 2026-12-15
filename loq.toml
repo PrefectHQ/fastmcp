@@ -4,11 +4,11 @@
 default_max_lines = 1000
 respect_gitignore = true
 
-exclude = ["**/uv.lock", ".git/**", "docs/**"]
+exclude = ["**/uv.lock", ".git/**", "docs/**", "ts/**", "package-lock.json"]
 
 [[rules]]
-path = "tests/**"
-max_lines = 1000
+path = "fastmcp_slim/fastmcp/cli/generate.py"
+max_lines = 1048
 
 [[rules]]
 path = "fastmcp_slim/fastmcp/server/context.py"
@@ -49,10 +49,6 @@ max_lines = 1016
 [[rules]]
 path = "tests/server/providers/openapi/test_openapi_features.py"
 max_lines = 1029
-
-[[rules]]
-path = "tests/server/tasks/test_task_mount.py"
-max_lines = 1088
 
 [[rules]]
 path = "tests/server/test_dependencies.py"

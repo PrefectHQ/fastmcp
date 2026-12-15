@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Callable
 from contextvars import ContextVar
 from copy import deepcopy
@@ -22,7 +23,7 @@ from fastmcp.tools.base import (
     Tool,
     ToolResult,
 )
-from fastmcp.tools.function_parsing import ParsedFunction
+from fastmcp.tools.function_parsing import ParsedFunction, _strip_input_required
 from fastmcp.tools.function_tool import FunctionTool, _ToolBodyError, _wrap_body_errors
 from fastmcp.utilities.async_utils import (
     call_sync_fn_in_threadpool,
@@ -178,7 +179,7 @@ async def forward(**kwargs: Any) -> ToolResult:
 
     Raises:
         RuntimeError: If called outside a transformed tool context.
-        TypeError: If provided arguments don't match the transformed schema.
+        ValidationError: If provided arguments don't match the transformed schema.
     """
     tool = _current_tool.get()
     if tool is None:
@@ -642,11 +643,14 @@ class TransformedTool(Tool):
                 # parsed fn is not none here
                 final_output_schema = cast(ParsedFunction, parsed_fn).output_schema
                 if final_output_schema is None:
-                    # Check if function returns ToolResult (or subclass) - if so, don't fall back to parent.
-                    # Use parsed_fn.return_type (resolved via get_type_hints) instead of
-                    # inspect.signature, which returns strings under `from __future__ import annotations`.
-                    return_type = cast(ParsedFunction, parsed_fn).return_type
-                    if issubclass_safe(return_type, ToolResult):
+                    # Explicit no-data returns must not inherit the parent schema.
+                    # Use resolved hints so postponed annotations behave the same way.
+                    return_type = _strip_input_required(
+                        cast(ParsedFunction, parsed_fn).return_type
+                    )
+                    if return_type in (None, type(None)) or issubclass_safe(
+                        return_type, ToolResult
+                    ):
                         final_output_schema = None
                     else:
                         final_output_schema = tool.output_schema
@@ -770,6 +774,7 @@ class TransformedTool(Tool):
             task_config=tool.task_config,
             execution=tool.execution,
         )
+        transformed_tool._result_transforms = tool._result_transforms
 
         return transformed_tool
 
@@ -885,15 +890,17 @@ class TransformedTool(Tool):
             unknown_args = provided_args - valid_args
 
             if unknown_args:
-                raise TypeError(
-                    f"Got unexpected keyword argument(s): {', '.join(sorted(unknown_args))}"
+                raise ValidationError(
+                    f"Got unexpected keyword argument(s): {', '.join(sorted(unknown_args))}",
+                    log_level=logging.WARNING,
                 )
 
             # Check required arguments
             missing_args = new_required - provided_args
             if missing_args:
-                raise TypeError(
-                    f"Missing required argument(s): {', '.join(sorted(missing_args))}"
+                raise ValidationError(
+                    f"Missing required argument(s): {', '.join(sorted(missing_args))}",
+                    log_level=logging.WARNING,
                 )
 
             # Map arguments to parent names

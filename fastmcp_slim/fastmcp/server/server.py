@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import weakref
 from collections.abc import (
     AsyncGenerator,
     Awaitable,
     Callable,
+    Collection,
+    Mapping,
     Sequence,
 )
 from contextlib import (
@@ -29,12 +32,19 @@ from typing import (
     overload,
 )
 
+import anyio
 import httpx2
 import mcp_types
 import pydantic_core
 from mcp.server.lowlevel.server import LifespanResultT
 from mcp.server.request_state import RequestStateSecurity
 from mcp.shared.exceptions import MCPError
+from mcp.shared.subscriptions import (
+    PromptsListChanged,
+    ResourcesListChanged,
+    ResourceUpdated,
+    ToolsListChanged,
+)
 from mcp_types import (
     Annotations,
     CallToolRequestParams,
@@ -74,7 +84,7 @@ from fastmcp.resources.security import (
     InheritSecurity,
     ResourceSecurity,
 )
-from fastmcp.resources.template import ResourceTemplate
+from fastmcp.resources.template import ResourceTemplate, forward_uri
 from fastmcp.server.auth import AuthCheck, AuthContext, AuthProvider, run_auth_checks
 from fastmcp.server.caching import build_cache_hints
 from fastmcp.server.completions import CompletionHandler
@@ -179,6 +189,19 @@ def _version_request_meta(
     return {"fastmcp": {"version": version_value}}
 
 
+def _message_version(
+    meta: Mapping[str, Any] | None, default: VersionSpec | None
+) -> VersionSpec | None:
+    """The version a request carries after middleware, else `default`.
+
+    Middleware may pin a version on a request that named none (see
+    `AuthMiddleware`), so the core path reads it back from the message.
+    """
+    from fastmcp.server.middleware.authorization import _requested_version
+
+    return _requested_version(meta) or default
+
+
 # The MCP SDK warns "Tool X not listed, no validation will be performed"
 # for every call addressed by hashed backend name, since that address is
 # an identity rather than a listed tool name. This fires even when
@@ -199,12 +222,14 @@ ComponentT = TypeVar("ComponentT", bound=FastMCPComponent)
 async def _highest_available_version(
     candidates: Sequence[FastMCPComponent],
     lookup: Callable[[VersionSpec], Awaitable[ComponentT | None]],
+    accept: Callable[[ComponentT], Awaitable[bool]] | None = None,
 ) -> ComponentT | None:
     """Look up each candidate version, highest first, until one is returned.
 
     Each version goes through `lookup`, the same path an explicit version
     request takes, so transforms, `get_*` overrides, and auth decide the
     fallback exactly as they would decide a direct request for that version.
+    When `accept` is given, a version it rejects is passed over too.
     Unversioned candidates are skipped: they have no lower version to fall
     back to.
     """
@@ -214,8 +239,51 @@ async def _highest_available_version(
             continue
         tried.add(candidate.version)
         found = await lookup(VersionSpec(eq=candidate.version))
-        if found is not None:
+        if found is not None and (accept is None or await accept(found)):
             return found
+    return None
+
+
+_ServedT = TypeVar("_ServedT", Tool, Resource, ResourceTemplate, Prompt)
+
+
+async def _shown_twin(
+    hidden: _ServedT, candidates: Sequence[_ServedT]
+) -> _ServedT | None:
+    """Return a shown component with the same identity as a hidden one.
+
+    Providers answer a lookup with one component per identity before the
+    server applies visibility, and the first provider wins a tie. When a
+    server mounted without a namespace holds the same identity (`key`) as the
+    parent and only the parent's is hidden, the lookup returns the hidden one
+    while the listing shows the mounted one. Answer with what the listing
+    shows. Only an identity the lookup itself returned qualifies, and only a
+    mounted server's component: it runs through that server's own lookup when
+    called, so a server or transform that refuses the lookup still refuses
+    it. A plain provider's component would run directly, past any refusal in
+    its own lookup, so it never stands in.
+
+    This lives here rather than in the aggregate's tie-break because the
+    aggregate picks inside the lookup chain: the server's own visibility
+    transforms and the session's rules are applied around it, after the pick.
+    """
+    from fastmcp.server.providers.fastmcp_provider import (
+        FastMCPProviderPrompt,
+        FastMCPProviderResource,
+        FastMCPProviderResourceTemplate,
+        FastMCPProviderTool,
+    )
+
+    delegates = (
+        FastMCPProviderTool,
+        FastMCPProviderResource,
+        FastMCPProviderPrompt,
+        FastMCPProviderResourceTemplate,
+    )
+    twins = [c for c in candidates if c.key == hidden.key and isinstance(c, delegates)]
+    for twin in await apply_session_transforms(twins):
+        if is_enabled(twin) and await _component_auth_allows(twin):
+            return twin
     return None
 
 
@@ -575,6 +643,8 @@ class FastMCP(
         self._shared_context_snapshot: dict[Any, Any] | None = None
         self._lifespan_ref_count: int = 0
         self._lifespan_lock: asyncio.Lock = asyncio.Lock()
+        # Set while the first entry starts the lifespan; others wait on it
+        self._lifespan_starting: anyio.Event | None = None
         self._started: asyncio.Event = asyncio.Event()
 
         # Generate random ID if no name provided
@@ -590,6 +660,12 @@ class FastMCP(
             lifespan=_lifespan_proxy(fastmcp_server=self),
             cache_hints=cache_hints,
         )
+
+        # Servers that serve this one as a provider (`mount`, `add_provider`,
+        # `providers=`), so its `notify_*` reaches their listening clients.
+        # Weak references, compared by identity so subclasses that define
+        # `__eq__` link correctly; dead entries are pruned as links are read.
+        self._mounted_on: list[weakref.ref[FastMCP[Any]]] = []
 
         self.auth: AuthProvider | None = auth
 
@@ -651,6 +727,15 @@ class FastMCP(
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.name!r})"
+
+    def _warm_request_imports(self) -> None:
+        """Load the modules that list requests import lazily.
+
+        Called when the lifespan starts, before the server takes traffic, so
+        the first `tools/list` doesn't import them on the event loop.
+        """
+        self._state_store  # noqa: B018 - builds the adapter, importing key_value
+        import fastmcp.server.providers.prefab_synthesis  # noqa: F401
 
     @property
     def _state_store(self) -> PydanticAdapter[StateValue]:
@@ -802,10 +887,41 @@ class FastMCP(
                 - Tools become "namespace_toolname"
                 - Resources become "protocol://namespace/path"
                 - Prompts become "namespace_promptname"
+
+        Raises:
+            ValueError: If adding the provider would create a composition cycle.
         """
+        self._check_provider_cycle(provider)
         self._validate_provider_extensions(provider)
         self._register_provider_extensions(provider)
         super().add_provider(provider, namespace=namespace)
+        self._link_child_servers(provider)
+
+    def _served_servers(self) -> Sequence[FastMCP]:
+        """Added directly as a provider, a server serves itself."""
+        return (self,)
+
+    def _link_child_servers(self, provider: Provider) -> None:
+        """Record this server on each child server it now serves, so the
+        children's `notify_*` also reaches clients listening here."""
+        for child in provider._served_servers():
+            if child is not self and not any(
+                parent is self for parent in child._live_parents()
+            ):
+                child._mounted_on.append(weakref.ref(self))
+
+    def _live_parents(self) -> list[FastMCP[Any]]:
+        """The servers this one is attached to, in attach order, dropping
+        any that have been collected."""
+        parents = []
+        live_refs = []
+        for ref in self._mounted_on:
+            parent = ref()
+            if parent is not None:
+                parents.append(parent)
+                live_refs.append(ref)
+        self._mounted_on[:] = live_refs
+        return parents
 
     def _rewrite_prefab_uris(self, tools: list[Tool]) -> list[Tool]:
         """Replace placeholder Prefab URIs with shared renderer identities.
@@ -903,10 +1019,9 @@ class FastMCP(
     async def get_tasks(self) -> Sequence[FastMCPComponent]:
         """Get task-eligible components with server-level transforms applied.
 
-        Overrides AggregateProvider.get_tasks() to apply server-level transforms
-        after aggregation. AggregateProvider handles provider-level namespacing.
+        AggregateProvider.get_tasks() aggregates the providers' components and
+        applies this server's transforms; this override adds injected tools.
         """
-        # Get tasks from AggregateProvider (handles aggregation and namespacing)
         components = list(await super().get_tasks())
 
         # An injected tool owns its name, as in `list_tools()` and
@@ -919,7 +1034,7 @@ class FastMCP(
             *[t for t in injected if t.task_config.supports_tasks()],
             *[
                 c
-                for c in await self._apply_task_transforms(components)
+                for c in components
                 if c.task_config.supports_tasks()
                 and not (isinstance(c, Tool) and c.name in claimed)
             ],
@@ -999,6 +1114,112 @@ class FastMCP(
 
                 return [tool for tool in tools if await _component_auth_allows(tool)]
 
+    async def _listed_by_auth_middleware(
+        self, component: FastMCPComponent, upto: Middleware | None = None
+    ) -> bool:
+        """Whether each `AuthMiddleware` on this server lists `component`.
+
+        With `upto`, only that middleware and the ones before it count: the
+        ones after it haven't run yet, so context they depend on may not be
+        set.
+        """
+        from fastmcp.server.middleware.authorization import AuthMiddleware
+
+        for mw in self.middleware:
+            if isinstance(mw, AuthMiddleware) and not await mw.allows(component):
+                return False
+            if mw is upto:
+                break
+        return True
+
+    async def _listed_version(
+        self,
+        found: ComponentT | None,
+        candidates: Callable[[], Awaitable[Sequence[ComponentT]]],
+        lookup: Callable[[VersionSpec], Awaitable[ComponentT | None]],
+        upto: Middleware | None = None,
+    ) -> VersionSpec | None:
+        """The version to pin so a request that names none runs the listed one.
+
+        A request without a version resolves to the highest version, but
+        `AuthMiddleware` lists the highest version the caller may use. When it
+        hides `found`, return the version it lists instead, so every
+        middleware checks, and the core path runs, that one version. Returns
+        None when there is nothing to change, including when no version is
+        listed: the request is then refused as before.
+        """
+        from fastmcp.server.middleware.authorization import AuthMiddleware
+
+        if found is None or found.version is None:
+            return None
+        if not any(isinstance(mw, AuthMiddleware) for mw in self.middleware):
+            return None
+        if await self._listed_by_auth_middleware(found, upto):
+            return None
+        listed = await _highest_available_version(
+            await candidates(),
+            lookup,
+            lambda component: self._listed_by_auth_middleware(component, upto),
+        )
+        if listed is None or listed.version is None:
+            return None
+        return VersionSpec(eq=listed.version)
+
+    async def _listed_tool_version(
+        self, name: str, upto: Middleware | None = None
+    ) -> VersionSpec | None:
+        async def candidates() -> Sequence[Tool]:
+            return [
+                t for t in await self.list_tools(run_middleware=False) if t.name == name
+            ]
+
+        return await self._listed_version(
+            await self.get_tool(name),
+            candidates,
+            lambda spec: self.get_tool(name, spec),
+            upto,
+        )
+
+    async def _listed_resource_version(
+        self, uri: str, upto: Middleware | None = None
+    ) -> VersionSpec | None:
+        # Resolve as AuthMiddleware does: a concrete resource, else a template.
+        resource = await self.get_resource(uri)
+        if resource is not None:
+
+            async def resources() -> Sequence[Resource]:
+                listed = await self.list_resources(run_middleware=False)
+                return [r for r in listed if str(r.uri) == uri]
+
+            return await self._listed_version(
+                resource, resources, lambda spec: self.get_resource(uri, spec), upto
+            )
+
+        async def templates() -> Sequence[ResourceTemplate]:
+            listed = await self.list_resource_templates(run_middleware=False)
+            return [t for t in listed if t.matches(uri) is not None]
+
+        return await self._listed_version(
+            await self.get_resource_template(uri),
+            templates,
+            lambda spec: self.get_resource_template(uri, spec),
+            upto,
+        )
+
+    async def _listed_prompt_version(
+        self, name: str, upto: Middleware | None = None
+    ) -> VersionSpec | None:
+        async def candidates() -> Sequence[Prompt]:
+            listed = await self.list_prompts(run_middleware=False)
+            return [p for p in listed if p.name == name]
+
+        return await self._listed_version(
+            await self.get_prompt(name),
+            candidates,
+            lambda spec: self.get_prompt(name, spec),
+            upto,
+        )
+
     async def _get_tool(
         self, name: str, version: VersionSpec | None = None
     ) -> Tool | None:
@@ -1037,6 +1258,8 @@ class FastMCP(
         When the highest version is disabled or unauthorized and no explicit
         version was requested, falls back to the highest version that is
         both enabled and authorized, matching what the list methods expose.
+        When a server mounted without a namespace holds the same identity and
+        only the first one is hidden, the shown one answers.
 
         A tool from `ToolInjectionMiddleware` takes precedence over a provider
         tool with the same name. It is matched by name alone, so a requested
@@ -1073,12 +1296,14 @@ class FastMCP(
                 return tools[0]
 
         # The highest version is disabled or unauthorized (provider lookups
-        # return None for an unauthorized tool). If an explicit version was
-        # requested, respect that. Otherwise fall back to the highest version
-        # that is both enabled and authorized, consistent with list_tools.
-        if version is not None:
+        # return None for an unauthorized tool). A mounted twin that is shown
+        # answers first. Then, if an explicit version was requested, respect
+        # that. Otherwise fall back to the highest version that is both
+        # enabled and authorized, consistent with list_tools.
+        # An explicit request has nothing to fall back to unless the lookup
+        # found a hidden component that may have a shown twin; skip listing.
+        if version is not None and tool is None:
             return None
-
         candidates = [t for t in await super().list_tools() if t.name == name]
         # During a hashed lookup, only versions of the identity being looked
         # up qualify; another tool listed under the same name does not.
@@ -1086,6 +1311,10 @@ class FastMCP(
         if found is not None:
             identity = tool_identity(found)
             candidates = [t for t in candidates if tool_identity(t) == identity]
+        if tool is not None and (twin := await _shown_twin(tool, candidates)):
+            return twin
+        if version is not None:
+            return None
         return await _highest_available_version(
             candidates, lambda spec: self.get_tool(name, spec)
         )
@@ -1187,6 +1416,8 @@ class FastMCP(
         When the highest version is disabled or unauthorized and no explicit
         version was requested, falls back to the highest version that is
         both enabled and authorized, matching what the list methods expose.
+        When a server mounted without a namespace holds the same identity and
+        only the first one is hidden, the shown one answers.
 
         Args:
             uri: The resource URI.
@@ -1206,6 +1437,7 @@ class FastMCP(
         Also reports whether a concrete resource exists at `uri` at all, so
         reads can tell a hidden resource apart from a missing one.
         """
+        hidden: Resource | None = None
         try:
             resource = await super().get_resource(uri, version)
         except AuthorizationError:
@@ -1214,6 +1446,7 @@ class FastMCP(
         else:
             if resource is None:
                 return None, False
+            hidden = resource
 
             # Apply session transforms to single item
             resources = await apply_session_transforms([resource])
@@ -1224,14 +1457,59 @@ class FastMCP(
             ):
                 return resources[0], True
 
+        # An explicit request has nothing to fall back to unless the lookup
+        # found a hidden component that may have a shown twin; skip listing.
+        if version is not None and hidden is None:
+            return None, True
+        candidates = [r for r in await super().list_resources() if str(r.uri) == uri]
+        if hidden is not None and (twin := await _shown_twin(hidden, candidates)):
+            return twin, True
         if version is not None:
             return None, True
 
-        candidates = [r for r in await super().list_resources() if str(r.uri) == uri]
         resource = await _highest_available_version(
             candidates, lambda spec: self.get_resource(uri, spec)
         )
         return resource, True
+
+    @staticmethod
+    def _respelled_target(
+        uri: str, template: ResourceTemplate, params: dict[str, Any]
+    ) -> str | None:
+        """Return the URI a template read of `uri` forwards, when it differs.
+
+        A template matches other spellings of a URI, such as `%73` for `s`, a
+        `#fragment`, or an empty `?`, and a mount or proxy forwards the decoded
+        form, where a concrete resource or a narrower template may answer.
+        Reads resolve that URI instead, so its visibility and auth apply.
+        """
+        target = forward_uri(template.uri_template, params, uri)
+        return None if target == uri else target
+
+    async def _canonical_resource_uri(
+        self, uri: str, version: VersionSpec | None = None
+    ) -> str:
+        """Return the URI a read of `uri` finally resolves to.
+
+        A forwarded URI can match another template that forwards again, so
+        follow the chain until it settles.
+        """
+        seen = {uri}
+        while True:
+            _, exists = await self._lookup_resource(uri, version=version)
+            if exists:
+                return uri
+            template = await self.get_resource_template(uri, version=version)
+            if template is None:
+                return uri
+            params = template.matches(uri)
+            if params is None:
+                return uri
+            target = self._respelled_target(uri, template, params)
+            if target is None or target in seen:
+                return uri
+            seen.add(target)
+            uri = target
 
     async def list_resource_templates(
         self, *, run_middleware: bool = True
@@ -1331,6 +1609,8 @@ class FastMCP(
         When the highest version is disabled or unauthorized and no explicit
         version was requested, falls back to the highest version that is
         both enabled and authorized, matching what the list methods expose.
+        When a server mounted without a namespace holds the same identity and
+        only the first one is hidden, the shown one answers.
 
         Args:
             uri: The template URI.
@@ -1354,15 +1634,20 @@ class FastMCP(
 
         # The highest version is disabled or unauthorized (provider lookups
         # return None for an unauthorized template).
-
-        if version is not None:
+        # An explicit request has nothing to fall back to unless the lookup
+        # found a hidden component that may have a shown twin; skip listing.
+        if version is not None and template is None:
             return None
-
         candidates = [
             t
             for t in await super().list_resource_templates()
             if t.matches(uri) is not None
         ]
+        if template is not None and (twin := await _shown_twin(template, candidates)):
+            return twin
+        if version is not None:
+            return None
+
         return await _highest_available_version(
             candidates, lambda spec: self.get_resource_template(uri, spec)
         )
@@ -1453,6 +1738,8 @@ class FastMCP(
         When the highest version is disabled or unauthorized and no explicit
         version was requested, falls back to the highest version that is
         both enabled and authorized, matching what the list methods expose.
+        When a server mounted without a namespace holds the same identity and
+        only the first one is hidden, the shown one answers.
 
         Args:
             name: The prompt name.
@@ -1476,11 +1763,16 @@ class FastMCP(
 
         # The highest version is disabled or unauthorized (provider lookups
         # return None for an unauthorized prompt).
-
+        # An explicit request has nothing to fall back to unless the lookup
+        # found a hidden component that may have a shown twin; skip listing.
+        if version is not None and prompt is None:
+            return None
+        candidates = [p for p in await super().list_prompts() if p.name == name]
+        if prompt is not None and (twin := await _shown_twin(prompt, candidates)):
+            return twin
         if version is not None:
             return None
 
-        candidates = [p for p in await super().list_prompts() if p.name == name]
         return await _highest_available_version(
             candidates, lambda spec: self.get_prompt(name, spec)
         )
@@ -1561,7 +1853,7 @@ class FastMCP(
                             lambda context: self.call_tool(
                                 context.message.name,
                                 context.message.arguments or {},
-                                version=version,
+                                version=_message_version(context.message.meta, version),
                                 run_middleware=False,
                             )
                         ),
@@ -1589,13 +1881,16 @@ class FastMCP(
                     hashed = parse_hashed_backend_name(name)
                     if hashed is not None:
                         digest, local_name = hashed
-                        tool = await self.get_tool_by_hash(digest, local_name)
+                        tool = await self.get_tool_by_hash(
+                            digest, local_name, version=version
+                        )
 
                 if tool is None:
                     raise NotFoundError(f"Unknown tool: {name!r}")
                 span.set_attributes(tool.get_span_attributes())
                 try:
-                    return await tool._run(arguments or {})
+                    result = await tool._run(arguments or {})
+                    return tool._apply_result_transforms(result)
                 except ValidationError as e:
                     cause = e.__cause__
                     if isinstance(cause, PydanticValidationError):
@@ -1663,9 +1958,20 @@ class FastMCP(
                     raise ToolError(f"Error calling tool {name!r}: {e}") from e
 
     async def _check_resource_access(
-        self, uri: str, version: VersionSpec | None = None
+        self,
+        uri: str,
+        version: VersionSpec | None = None,
+        *,
+        canonical: bool = False,
     ) -> None:
+        """Run the middleware access checks a read of `uri` would run.
+
+        Pass `canonical=True` when `uri` is already known to be the URI the
+        read resolves to, such as a concrete resource's own URI.
+        """
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
+            if not canonical:
+                uri = await self._canonical_resource_uri(uri, version)
             context = MiddlewareContext(
                 message=mcp_types.ReadResourceRequestParams(
                     uri=uri, _meta=_version_request_meta(version)
@@ -1703,6 +2009,10 @@ class FastMCP(
         """
         async with fastmcp.server.context.Context(fastmcp=self) as ctx:
             if run_middleware:
+                # Middleware authorizes by URI, so give it the URI the read
+                # will reach rather than another spelling of it.
+                if self.middleware:
+                    uri = await self._canonical_resource_uri(str(uri), version)
                 mw_context = MiddlewareContext(
                     message=mcp_types.ReadResourceRequestParams(
                         uri=str(uri),
@@ -1717,7 +2027,7 @@ class FastMCP(
                     context=mw_context,
                     call_next=lambda context: self.read_resource(
                         str(context.message.uri),
-                        version=version,
+                        version=_message_version(context.message.meta, version),
                         run_middleware=False,
                     ),
                 )
@@ -1793,9 +2103,15 @@ class FastMCP(
                     raise NotFoundError(
                         f"Unknown resource: {uri!r} version {version!r}"
                     )
-                span.set_attributes(template.get_span_attributes())
                 params = template.matches(uri)
                 assert params is not None
+
+                target = self._respelled_target(uri, template, params)
+                if target is not None:
+                    return await self.read_resource(
+                        target, version=version, run_middleware=False
+                    )
+                span.set_attributes(template.get_span_attributes())
 
                 # Path-security screening: reject traversal / absolute-path /
                 # null-byte payloads in extracted parameter values BEFORE the
@@ -1894,7 +2210,7 @@ class FastMCP(
                     call_next=lambda context: self.render_prompt(
                         context.message.name,
                         context.message.arguments,
-                        version=version,
+                        version=_message_version(context.message.meta, version),
                         run_middleware=False,
                     ),
                 )
@@ -1914,7 +2230,8 @@ class FastMCP(
                     raise NotFoundError(f"Unknown prompt: {name!r}")
                 span.set_attributes(prompt.get_span_attributes())
                 try:
-                    return await prompt._render(arguments)
+                    result = await prompt._render(arguments)
+                    return prompt._apply_result_transforms(result)
                 except FastMCPError as e:
                     logger.log(
                         e.log_level, f"Error rendering prompt {name!r}", exc_info=True
@@ -1942,6 +2259,63 @@ class FastMCP(
             The tool instance that was added to the server.
         """
         return self._local_provider.add_tool(tool)
+
+    async def notify_tools_changed(self) -> None:
+        """Tell listening clients that this server's tool list changed.
+
+        Publishes to every open `subscriptions/listen` stream that asked for
+        tool changes, so it works from background tasks with no request in
+        flight. A server attached to others with `mount`, `add_provider`, or
+        `providers=` also notifies them.
+        Reaches clients on the 2026-07-28 protocol only; on handshake-era
+        connections, send `notifications/tools/list_changed` from a request with
+        `Context.send_notification`. Adding or removing tools never calls this
+        automatically. Does nothing when `settings.enable_subscriptions_listen`
+        was off as this server was created.
+        """
+        await self._publish_list_changed(ToolsListChanged())
+
+    async def notify_prompts_changed(self) -> None:
+        """Tell listening clients that this server's prompt list changed.
+
+        See `notify_tools_changed` for delivery semantics.
+        """
+        await self._publish_list_changed(PromptsListChanged())
+
+    async def notify_resources_changed(self) -> None:
+        """Tell listening clients that this server's resource list changed.
+
+        See `notify_tools_changed` for delivery semantics.
+        """
+        await self._publish_list_changed(ResourcesListChanged())
+
+    async def notify_resource_updated(self, uri: str | AnyUrl) -> None:
+        """Tell clients listening to `uri` that the resource changed.
+
+        Matches `uri` exactly against the URIs each stream subscribed to, so
+        pass the URI as this server's clients see it. Unlike the list-change
+        methods, this does not propagate to servers this one is attached to,
+        since a namespace can rewrite the URI. See `notify_tools_changed` for
+        delivery semantics.
+        """
+        subscriptions = self._mcp_server.subscriptions
+        if subscriptions is not None:
+            await subscriptions.publish(ResourceUpdated(uri=str(uri)))
+
+    async def _publish_list_changed(
+        self,
+        event: ToolsListChanged | PromptsListChanged | ResourcesListChanged,
+        _seen: set[int] | None = None,
+    ) -> None:
+        seen = _seen if _seen is not None else set()
+        if id(self) in seen:
+            return
+        seen.add(id(self))
+        subscriptions = self._mcp_server.subscriptions
+        if subscriptions is not None:
+            await subscriptions.publish(event)
+        for parent in self._live_parents():
+            await parent._publish_list_changed(event, seen)
 
     def _get_tool_input_schema(self, name: str) -> dict[str, Any] | None:
         """Synchronous lookup served to the SDK's `get_tool_input_schema` hook
@@ -2037,7 +2411,7 @@ class FastMCP(
 
         This decorator supports multiple calling patterns:
         - @server.tool (without parentheses)
-        - @server.tool (with empty parentheses)
+        - @server.tool() (with empty parentheses)
         - @server.tool("custom_name") (with name as first argument)
         - @server.tool(name="custom_name") (with name as keyword argument)
         - server.tool(function, name="custom_name") (direct function call)
@@ -2052,13 +2426,8 @@ class FastMCP(
             meta: Optional meta information about the tool
 
         Examples:
-            Register a tool with a custom name:
+            Register a tool:
             ```python
-            @server.tool
-            def my_tool(x: int) -> str:
-                return str(x)
-
-            # Register a tool with a custom name
             @server.tool
             def my_tool(x: int) -> str:
                 return str(x)
@@ -2176,7 +2545,7 @@ class FastMCP(
                 return "Hello, world!"
 
             @server.resource("resource://my-resource")
-            async get_data() -> str:
+            async def get_data() -> str:
                 data = await fetch_data()
                 return f"Hello, world! {data}"
 
@@ -2503,6 +2872,9 @@ class FastMCP(
             tool_names: Optional mapping of original tool names to custom names. Use this
                 to override namespaced names. Keys are the original tool names from the
                 mounted server.
+
+        Raises:
+            ValueError: If mounting the server would create a composition cycle.
         """
         from fastmcp.server.providers.fastmcp_provider import FastMCPProvider
 
@@ -2545,6 +2917,8 @@ class FastMCP(
         mcp_names: dict[str, str] | None = None,
         tags: set[str] | None = None,
         validate_output: bool = True,
+        forward_client_headers: bool | Collection[str] = True,
+        allow_path_slashes: bool = False,
         **settings: Any,
     ) -> Self:
         """
@@ -2567,6 +2941,15 @@ class FastMCP(
                 extracted from the OpenAPI spec for response validation. If
                 False, a permissive schema is used instead, allowing any
                 response structure while still returning structured JSON.
+            forward_client_headers: Which headers of the incoming MCP request
+                are forwarded to the API. True (default) forwards all but
+                credential, connection and MCP transport headers; False
+                forwards none; a collection of names forwards only those.
+            allow_path_slashes: Whether path parameter values may contain slashes.
+                False (default) rejects them. Many servers decode %2F before
+                routing, so a value like "1/admin" could reach an endpoint the
+                spec doesn't declare. Set True for APIs that need slashes in path
+                values, such as GitLab project paths.
             **settings: Additional settings passed to FastMCP
 
         Returns:
@@ -2583,6 +2966,8 @@ class FastMCP(
             mcp_names=mcp_names,
             tags=tags,
             validate_output=validate_output,
+            forward_client_headers=forward_client_headers,
+            allow_path_slashes=allow_path_slashes,
         )
         return cls(name=name, providers=[provider], **settings)
 
@@ -2597,6 +2982,8 @@ class FastMCP(
         mcp_names: dict[str, str] | None = None,
         httpx_client_kwargs: dict[str, Any] | None = None,
         tags: set[str] | None = None,
+        forward_client_headers: bool | Collection[str] = True,
+        allow_path_slashes: bool = False,
         **settings: Any,
     ) -> Self:
         """
@@ -2612,6 +2999,15 @@ class FastMCP(
             httpx_client_kwargs: Optional kwargs passed to httpx2.AsyncClient.
                 Use this to configure timeout and other client settings.
             tags: Optional set of tags to add to all components
+            forward_client_headers: Which headers of the incoming MCP request
+                are forwarded to the API. True (default) forwards all but
+                credential, connection and MCP transport headers; False
+                forwards none; a collection of names forwards only those.
+            allow_path_slashes: Whether path parameter values may contain slashes.
+                False (default) rejects them. Many servers decode %2F before
+                routing, so a value like "1/admin" could reach an endpoint the
+                spec doesn't declare. Set True for APIs that need slashes in path
+                values, such as GitLab project paths.
             **settings: Additional settings passed to FastMCP
 
         Returns:
@@ -2638,6 +3034,8 @@ class FastMCP(
             mcp_component_fn=mcp_component_fn,
             mcp_names=mcp_names,
             tags=tags,
+            forward_client_headers=forward_client_headers,
+            allow_path_slashes=allow_path_slashes,
         )
         return cls(name=server_name, providers=[provider], **settings)
 

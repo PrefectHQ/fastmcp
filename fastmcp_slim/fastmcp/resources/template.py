@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import logging
 import re
 from collections.abc import Callable, Collection
 from types import UnionType
@@ -21,6 +22,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from fastmcp.exceptions import ValidationError
 from fastmcp.resources.base import (
     Resource,
     ResourceResult,
@@ -187,6 +189,21 @@ def template_param_key(name: str) -> str:
     return key
 
 
+#: Longest path segment matched against a template segment holding two or more
+#: variables. Splitting one segment among several variables backtracks
+#: polynomially in its length, so a longer segment is not a match.
+MAX_SHARED_SEGMENT_LENGTH = 256
+
+
+@functools.lru_cache(maxsize=4096)
+def _has_shared_segment(template: str) -> bool:
+    """Whether any path segment of `template` holds two or more variables."""
+    path = re.sub(r"\{[?&][^}]+\}", "", template).split("?", 1)[0]
+    return any(
+        len(re.findall(r"\{[^}]+\}", segment)) >= 2 for segment in path.split("/")
+    )
+
+
 @functools.lru_cache(maxsize=4096)
 def build_regex(template: str) -> re.Pattern[str] | None:
     """Build regex pattern for URI template, handling RFC 6570 syntax.
@@ -201,9 +218,31 @@ def build_regex(template: str) -> re.Pattern[str] | None:
     `template_param_key` so matched groups are usable and OpenAPI names
     like `{$top}` or `1id` still match instead of disabling the template.
 
+    A variable may appear more than once (RFC 6570 allows it); see
+    `_repeated_groups` for how its later occurrences match.
+
     Returns None if the template produces an invalid regex (e.g. two
-    parameter names that normalize to the same group).
+    different parameter names that normalize to the same group).
     """
+    return _build_path_pattern(template)[0]
+
+
+def _repeated_groups(template: str) -> dict[str, str]:
+    """Extra groups of `build_regex(template)`, mapped to their variable's group.
+
+    A later occurrence of a variable under the same modifier expands to the
+    same text, so it is a backreference. Under the other modifier the text
+    differs (`{t*}` keeps `a/b`, `{t}` encodes `a%2Fb`), so that occurrence
+    gets its own group, matched by its own rule, and `match_uri_template`
+    compares the decoded values.
+    """
+    return _build_path_pattern(template)[1]
+
+
+@functools.lru_cache(maxsize=4096)
+def _build_path_pattern(
+    template: str,
+) -> tuple[re.Pattern[str] | None, dict[str, str]]:
     # Remove query parameter syntax for path matching
     template_without_query = re.sub(r"\{[?&][^}]+\}", "", template)
 
@@ -212,24 +251,64 @@ def build_regex(template: str) -> re.Pattern[str] | None:
     # Past a literal `?` a placeholder is a query value: it may be empty, may
     # hold `/`, and ends at the next `&`.
     in_query = False
+    # The literal between this variable and the previous one, if any.
+    preceding = ""
+    after_variable = False
+    # Group -> (variable name, is wildcard) of its first occurrence.
+    seen: dict[str, tuple[str, bool]] = {}
+    # Group names in use, so an extra group for a repeat avoids them.
+    taken = {
+        template_param_key(part[1:-1].removesuffix("*"))
+        for part in parts
+        if part.startswith("{")
+    }
+    repeated: dict[str, str] = {}
     for part in parts:
         if part.startswith("{") and part.endswith("}"):
-            name = part[1:-1]
-            if in_query:
-                group = name.removesuffix("*").replace("-", "_")
-                pattern += f"(?P<{group}>[^&]*)"
-            elif name.endswith("*"):
-                name = name[:-1]
-                pattern += f"(?P<{template_param_key(name)}>.+)"
+            name = part[1:-1].removesuffix("*")
+            wildcard = part.endswith("*}")
+            group = template_param_key(name)
+            first = seen.get(group)
+            capture = group
+            if first is None:
+                seen[group] = (name, wildcard)
+            elif first[0] == name and first[1] != wildcard:
+                # A repeat under the other modifier gets its own group.
+                n = 2
+                while capture in taken:
+                    capture = f"{group}_{n}"
+                    n += 1
+                taken.add(capture)
+                repeated[capture] = group
+
+            if first == (name, wildcard):
+                # A repeat under the same modifier: a backreference.
+                pattern += f"(?P={group})"
+            elif in_query:
+                pattern += f"(?P<{capture}>[^&]*)"
+            elif wildcard:
+                pattern += f"(?P<{capture}>.+)"
             else:
-                pattern += f"(?P<{template_param_key(name)}>[^/]+)"
+                # A value never holds the delimiter between it and the previous
+                # variable: a greedy match leaves it to the variable on the
+                # left. Excluding it keeps `{a}.{b}.{c}` from backtracking
+                # polynomially.
+                delimiter = preceding[-1:]
+                if delimiter.isalnum() or delimiter in "/%":
+                    delimiter = ""
+                excluded = "/" + delimiter
+                pattern += f"(?P<{capture}>[^{re.escape(excluded)}]+)"
+            preceding = ""
+            after_variable = True
         else:
             pattern += _literal_pattern(part)
             in_query = in_query or "?" in part
+            preceding = part if after_variable else ""
+            after_variable = False
     try:
-        return re.compile(f"^{pattern}$")
+        return re.compile(f"^{pattern}$"), repeated
     except re.error:
-        return None
+        return None, {}
 
 
 def match_uri_template(
@@ -270,11 +349,19 @@ def match_uri_template(
         regex = build_regex(uri_template)
     if regex is None:
         return None
+    if _has_shared_segment(uri_template) and any(
+        len(segment) > MAX_SHARED_SEGMENT_LENGTH
+        for segment in uri_path.split("?", 1)[0].split("/")
+    ):
+        return None
     match = regex.match(uri_path)
     if not match:
         return None
 
     params: dict[str, Any] = {k: unquote(v) for k, v in match.groupdict().items()}
+    for extra, group in _repeated_groups(uri_template).items():
+        if params.pop(extra) != params[group]:
+            return None
 
     # Extract query parameters if present in URI and template
     if query_string:
@@ -633,6 +720,10 @@ class FunctionResourceTemplate(ResourceTemplate):
 
     fn: SkipJsonSchema[Callable[..., Any]]
 
+    # Resolved parameter hints, so string annotations from
+    # `from __future__ import annotations` coerce like real ones in read().
+    _param_hints: dict[str, Any] = PrivateAttr(default_factory=dict)
+
     async def _read(self, uri: str, params: dict[str, Any]) -> ResourceResult:
         """Optimized server entry point that skips ephemeral resource creation.
 
@@ -655,6 +746,7 @@ class FunctionResourceTemplate(ResourceTemplate):
             fn=resource_read_fn,
             uri=uri,
             name=self.name,
+            version=self.version,
             description=self.description,
             mime_type=self.mime_type,
             tags=self.tags,
@@ -673,28 +765,31 @@ class FunctionResourceTemplate(ResourceTemplate):
         for param_name, param_value in list(kwargs.items()):
             if param_name in sig.parameters and isinstance(param_value, str):
                 param = sig.parameters[param_name]
-                annotation = param.annotation
+                annotation = self._param_hints.get(param_name, param.annotation)
 
                 if annotation is inspect.Parameter.empty or annotation is str:
                     continue
 
-                try:
-                    if annotation is int:
-                        kwargs[param_name] = int(param_value)
-                    elif annotation is float:
-                        kwargs[param_name] = float(param_value)
-                    elif annotation is bool:
-                        lower = param_value.lower()
-                        if lower in ("true", "1", "yes"):
-                            kwargs[param_name] = True
-                        elif lower in ("false", "0", "no"):
-                            kwargs[param_name] = False
-                        else:
-                            raise ValueError(
-                                f"Invalid boolean value for {param_name}: {param_value!r}"
-                            )
-                except (ValueError, AttributeError):
-                    raise
+                # An unconvertible parameter is a client error, not a server fault
+                if annotation is int or annotation is float:
+                    try:
+                        kwargs[param_name] = annotation(param_value)
+                    except ValueError:
+                        raise ValidationError(
+                            f"Invalid {annotation.__name__} value for {param_name}: {param_value!r}",
+                            log_level=logging.WARNING,
+                        ) from None
+                elif annotation is bool:
+                    lower = param_value.lower()
+                    if lower in ("true", "1", "yes"):
+                        kwargs[param_name] = True
+                    elif lower in ("false", "0", "no"):
+                        kwargs[param_name] = False
+                    else:
+                        raise ValidationError(
+                            f"Invalid boolean value for {param_name}: {param_value!r}",
+                            log_level=logging.WARNING,
+                        )
 
         # self.fn is wrapped by without_injected_parameters which handles
         # dependency resolution internally
@@ -825,6 +920,27 @@ class FunctionResourceTemplate(ResourceTemplate):
         # Validate RFC 6570 query parameters
         # Query params must be optional (have defaults)
         list_query_params: set[str] = set()
+        # Resolve the hints rather than reading the raw signature: under
+        # `from __future__ import annotations` every annotation is a string,
+        # and `Annotated[...]` wrappers hide the underlying type.
+        from fastmcp.tools.function_tool import _resolve_param_hints
+
+        # A callable instance is invoked through its `__call__`, so resolve the
+        # hints there; the instance itself carries no parameter annotations.
+        hint_target = fn
+        if not inspect.isroutine(fn) and not isinstance(fn, functools.partial):
+            hint_target = fn.__call__
+        if isinstance(hint_target, staticmethod):
+            hint_target = hint_target.__func__
+
+        try:
+            hints = _resolve_param_hints(hint_target)
+        except NameError:
+            # Pydantic resolves annotations against namespaces this doesn't
+            # see, so a name we can't resolve may still be valid. Fall back
+            # to the raw form rather than failing a working registration.
+            hints = {}
+
         if query_params:
             invalid_query_params = query_params - optional_params
             if invalid_query_params:
@@ -834,20 +950,6 @@ class FunctionResourceTemplate(ResourceTemplate):
 
             # A list-typed query parameter reads `{?tags*}` as repeated keys and
             # `{?tags}` as one comma-joined value (RFC 6570 section 3.2.8).
-            #
-            # Resolve the hints rather than reading the raw signature: under
-            # `from __future__ import annotations` every annotation is a string,
-            # and `Annotated[...]` wrappers hide the underlying type.
-            from fastmcp.tools.function_tool import _resolve_param_hints
-
-            try:
-                hints = _resolve_param_hints(fn)
-            except NameError:
-                # Pydantic resolves annotations against namespaces this doesn't
-                # see, so a name we can't resolve may still be valid. Fall back
-                # to the raw form rather than failing a working registration.
-                hints = {}
-
             exploded = {
                 p.replace("-", "_") for p in extract_exploded_query_params(uri_template)
             }
@@ -935,4 +1037,5 @@ class FunctionResourceTemplate(ResourceTemplate):
             security=security,
         )
         template._list_query_params = frozenset(list_query_params)
+        template._param_hints = hints
         return template

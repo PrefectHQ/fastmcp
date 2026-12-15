@@ -319,11 +319,11 @@ class ToolDecoratorMixin:
                 run_in_thread=run_in_thread,
             )
             target = fn.__func__ if hasattr(fn, "__func__") else fn
-            target.__fastmcp__ = metadata  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+            target.__fastmcp__ = metadata  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
             self.add_tool(fn)
             return fn
 
-        if inspect.isroutine(name_or_fn):
+        if inspect.isroutine(name_or_fn) or isinstance(name_or_fn, partial):
             return decorate_and_register(name_or_fn, name)
 
         elif isinstance(name_or_fn, str):

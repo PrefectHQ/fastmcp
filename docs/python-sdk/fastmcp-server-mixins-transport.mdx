@@ -1,6 +1,7 @@
 ---
-title: transport
+title: fastmcp.server.mixins.transport
 sidebarTitle: transport
+description: "Transport-related methods for FastMCP Server."
 ---
 
 # `fastmcp.server.mixins.transport`
@@ -116,7 +117,7 @@ cross-origin responses.
 #### `http_app` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/mixins/transport.py#L367" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
-http_app(self: FastMCP, path: str | None = None, middleware: list[ASGIMiddleware] | None = None, json_response: bool | None = None, stateless_http: bool | None = None, transport: Literal['http', 'streamable-http', 'sse'] = 'http', event_store: EventStore | None = None, retry_interval: int | None = None, host_origin_protection: HostOriginProtection | None = None, allowed_hosts: list[str] | None = None, allowed_origins: list[str] | None = None, session_idle_timeout: float | Literal['auto'] | None = None) -> StarletteWithLifespan
+http_app(self: FastMCP, path: str | None = None, middleware: list[ASGIMiddleware] | None = None, json_response: bool | None = None, stateless_http: bool | None = None, transport: Literal['http', 'streamable-http', 'sse'] = 'http', event_store: EventStore | None = None, retry_interval: int | None = None, host_origin_protection: HostOriginProtection | None = None, allowed_hosts: list[str] | None = None, allowed_origins: list[str] | None = None, session_idle_timeout: float | Literal['auto'] | None = None, max_request_body_size: int | None = None) -> StarletteWithLifespan
 ```
 
 Create a Starlette app using the specified HTTP transport.
@@ -147,6 +148,9 @@ session may remain idle before it is terminated. When None,
 falls back to the `http_session_idle_timeout` setting.
 "auto" uses the MCP SDK's default. To disable the timeout,
 set `FASTMCP_HTTP_SESSION_IDLE_TIMEOUT=none`.
+- `max_request_body_size`: Maximum size in bytes of a request body. Larger
+requests receive a 413 response. When None, uses the MCP SDK's
+default (4 MiB). Only used with streamable-http transport.
 
 **Returns:**
 - A Starlette application configured with the specified transport

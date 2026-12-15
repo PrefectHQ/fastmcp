@@ -1,96 +1,72 @@
 ---
 name: fastmcp-server
-description: Build, extend, or review MCP servers with Python FastMCP, using documentation matched to the project's version.
+description: Build, extend, or review MCP servers with FastMCP in Python or TypeScript, or with another language's MCP SDK, using documentation matched to the project's version.
 ---
 
-# Authoring MCP servers with FastMCP
+# Authoring MCP servers
+
+This skill covers what makes an MCP server good in any language. The
+language-specific details live in a reference file:
+
+| Language | Package | Reference | Documentation index |
+| --- | --- | --- | --- |
+| Python | `fastmcp` | [references/python.md](references/python.md) | https://gofastmcp.com/llms.txt |
+| TypeScript | `@prefecthq/fastmcp-ts` | [references/typescript.md](references/typescript.md) | https://fastmcp-ts.docs.prefect.io/llms.txt |
+
+Use the project's existing language and MCP library. A request for an MCP
+server is not a reason to migrate a project to FastMCP or to another language.
+For a language FastMCP doesn't cover, use that language's official MCP SDK
+(listed at https://modelcontextprotocol.io/docs/sdk) and apply the rest of this
+skill unchanged.
 
 ## Find the current API
 
-Check the project's installed FastMCP version and dependency constraints.
-Fetch [the documentation index](https://gofastmcp.com/llms.txt) and read the
-relevant pages for that version. The index includes versioned documentation;
-select `/v3/` pages for FastMCP 3 and unversioned pages for FastMCP 4. Read
-individual pages through their `.md` URLs instead of loading `llms-full.txt`.
-For APIs newer than the installed release, check that release's source or
-signatures. Preserve the project's dependency constraints unless an upgrade is
-part of the request. For a new project, check the current stable release before
-choosing a dependency.
+Check which version the project has installed and what its dependency
+constraints allow. Read the documentation index for that language and fetch
+only the pages the task needs, through their `.md` URLs. When the docs and the
+installed package disagree, trust the installed source and signatures. Keep the
+project's constraints unless an upgrade is part of the request. For a new
+project, check the current stable release before choosing a version.
 
-Use the standalone `fastmcp` package. Its API differs from
-`mcp.server.fastmcp` in the Python MCP SDK.
+## Design the interface
 
-## Author the server
+Pick the MCP primitive that fits what the server exposes: tools for operations,
+resources for content a client reads by URI, and prompts for reusable message
+templates.
 
-Choose the MCP interface to suit what the server exposes: tools for callable
-operations, resources for addressable content, and prompts for reusable message
-templates. FastMCP derives tool schemas from Python annotations and descriptions;
-use `Literal` or enums for finite choices and `Field` descriptions for parameter
-semantics. SDK wrappers need to preserve signatures and docstrings, for example
-with `functools.wraps`, or discovery loses that information. Inspect the schema
-the client receives, especially after transforms or custom discovery rendering:
-requiredness, enum values, and nested fields can disappear from a summary.
+Let the tasks a client will actually do decide where one tool ends and the next
+begins. Prefer a typed operation such as `search_notes(query, limit)` over a
+generic `execute(action, payload)`. A description should say when to call the
+tool, what it changes, and what the result means. Use enums or literal types for
+closed choices and describe each parameter. Then look at the schema the client
+receives, because wrappers, transforms, and generated code can drop
+requiredness, enum values, or nested fields.
 
-Let the intended client tasks guide tool boundaries, descriptions, and result
-shape. Give clients enough context to use results and recover from errors.
-The right granularity depends on the service; generated API tools, custom tools,
-and compositions can all be appropriate.
+For paginated or bounded results, say whether the answer is complete and how
+to get the rest. An upstream failure is not an empty result: report it as a
+tool error with enough information for the client to recover. Keep secrets and
+backend internals out of error messages the client can see.
 
-For paginated or bounded results, expose whether the answer is complete and how
-to continue. An upstream failure is not an empty result. Return useful recovery
-information through tool errors rather than a successful-looking payload. Use
-`ToolError`, `ResourceError`, or `PromptError` from `fastmcp.exceptions` for
-intentional client-facing messages. With `mask_error_details=True`, ordinary
-exceptions such as `ValueError` lose their messages; do not put sensitive backend
-details in the explicit error types, whose messages remain visible.
+When clients need a repeatable workflow across several operations, ship a skill
+with the server. Put task order and recovery steps in the skill and keep each
+tool description about that tool alone. Check that the target host actually
+reads and uses the skill: being listed is not the same as being used.
 
-When using tool search or code mode, make exact named operations discoverable
-and explain the execution contract: what persists between calls and what becomes
-the result. A short fetch/filter/return example can prevent repeated empty
-outputs. Check the installed implementation before describing that behavior.
+## Verify through a client
 
-Look up FastMCP's relevant facilities as needed: context and dependencies,
-lifespan, authentication, composition, and transports. Use the project's runtime
-and hosting choices to determine configuration.
-
-When clients need a repeatable workflow across the server's capabilities,
-consider shipping a skill alongside those capabilities. Put task selection,
-operation sequencing, and recovery guidance in the skill; keep tool descriptions
-focused on their individual contracts. Read the version-matched Skills docs from
-the index before implementing it. `SkillsDirectoryProvider` and
-`SkillCatalogProvider` serve skill files as resources and also answer the
-experimental Skills extension's `skills/list` and `skills/get`. Check the
-installed release and target host's support before relying on discovery.
-Discovery does not activate a skill: verify that the host reads and uses it in
-the intended workflow. Providers added with transforms are not discoverable;
-mount a server instead.
-
-Verify the server through FastMCP's `Client`, which can connect directly to a
-server instance for in-process testing. Check a representative operation, its
-client-visible schema and result, and a meaningful failure. For composed or
-transformed servers, verify the public names and URIs through the outer server,
-including resource references returned by prompts. Namespace transforms change
-component names and resource URIs, but do not rewrite URI text inside prompt
-messages. When a prompt must work both standalone and mounted, direct the client
-to discover the resource template instead of hardcoding the child's URI.
-Exercise the chosen transport when connection or deployment behavior is part
-of the change.
+Connect a client to the server, in process where the library allows it, and
+check a representative call, the schema and result the client sees, and a
+meaningful failure. For composed or namespaced servers, check the public names
+and URIs through the outer server. Run the real transport and authentication
+when the change touches connection or deployment behavior. An import that
+succeeds, or an agent's final message, does not show the server works.
 
 ## Evaluate agent workflows
 
-When the task includes evaluating how agents use the server, test a representative
-workflow using the project's existing evaluation harness when available.
-Protocol tests show that a tool works; an agent task shows whether the
-interface is usable. Start from a known condition, give an agent a user-level request,
-and check the outcome against independent API or database evidence. For writes,
-check both the intended change and what should remain unchanged. A normal agent
-exit or a plausible final answer is not proof of success.
-
-Use the target client's actual capabilities; exposing resources, sampling, or
-elicitation does not mean that client uses them. To measure the server alone,
-give the agent only that server's capabilities supported by the client. To measure
-the user's workflow, include the other
-capabilities the client really has. Inspect traces for discovery misses, invalid
-arguments, partial-data assumptions, and repeated recovery attempts before
-changing tool descriptions or structure. Compare task success alongside calls,
-latency, and context size; fewer tools or tokens alone is not the objective.
+When the task is about how agents use the server, give an agent a user-level
+request against a known starting state and check the outcome against
+independent evidence, such as the upstream API or database. For writes, check
+both what should change and what should stay the same. Give the agent only the
+capabilities its real client supports. Read the traces for missed discovery,
+invalid arguments, and repeated retries before changing descriptions or tool
+boundaries. Fewer tools or tokens is not the goal; task success is.

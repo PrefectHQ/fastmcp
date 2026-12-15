@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, with_config
 from fastmcp import FastMCP
 from fastmcp.client.client import Client
 from fastmcp.dependencies import CurrentContext, Depends
+from fastmcp.exceptions import ValidationError
 from fastmcp.server.context import Context
 from fastmcp.tools import Tool, forward, forward_raw, tool
 from fastmcp.tools.base import ToolResult
@@ -190,7 +191,7 @@ async def test_dropped_args_error_if_provided(add_tool):
         add_tool, transform_args={"old_y": ArgTransform(hide=True)}
     )
     with pytest.raises(
-        TypeError, match="Got unexpected keyword argument\\(s\\): old_y"
+        ValidationError, match="Got unexpected keyword argument\\(s\\): old_y"
     ):
         await new_tool.run(arguments={"old_x": 1, "old_y": 2})
 
@@ -515,7 +516,8 @@ async def test_forward_with_incorrect_args_raises_error(add_tool):
         },
     )
     with pytest.raises(
-        TypeError, match=re.escape("Got unexpected keyword argument(s): old_x, old_y")
+        ValidationError,
+        match=re.escape("Got unexpected keyword argument(s): old_x, old_y"),
     ):
         await new_tool.run(arguments={"new_x": 2, "new_y": 3})
 
@@ -1131,11 +1133,11 @@ async def test_transform_fn_blocking_sync_generator_does_not_stall_event_loop():
 async def test_transform_fn_generators_are_materialized():
     """Generator transform_fn bodies are consumed like plain tool bodies (#5668)."""
 
-    def gen_sync(**kwargs) -> list[str]:  # ty:ignore[invalid-return-type]
+    def gen_sync(**kwargs) -> list[str]:  # ty: ignore[invalid-generator-return-type]
         yield "a1"
         yield "a2"
 
-    async def gen_async(**kwargs) -> list[str]:  # ty:ignore[invalid-return-type]
+    async def gen_async(**kwargs) -> list[str]:  # ty: ignore[invalid-generator-return-type]
         yield "a1"
         yield "a2"
 
@@ -1163,12 +1165,12 @@ async def test_transform_fn_generators_are_materialized():
 async def test_transform_fn_empty_generators():
     """Empty generators are materialized to empty lists (#5668)."""
 
-    def gen_empty(**kwargs) -> list[str]:  # ty:ignore[invalid-return-type]
+    def gen_empty(**kwargs) -> list[str]:  # ty: ignore[invalid-generator-return-type]
         # Empty generator - no yields, just return
         if False:  # type: ignore[unreachable]
             yield
 
-    async def gen_empty_async(**kwargs) -> list[str]:  # ty:ignore[invalid-return-type]
+    async def gen_empty_async(**kwargs) -> list[str]:  # ty: ignore[invalid-generator-return-type]
         # Empty async generator - no yields, just return
         if False:  # type: ignore[unreachable]
             yield
@@ -1200,12 +1202,12 @@ async def test_transform_fn_generators_with_context_injection():
     def base(x: int) -> int:
         return x
 
-    def gen_with_ctx(x: int, ctx: Context) -> list[int]:  # ty:ignore[invalid-return-type]
+    def gen_with_ctx(x: int, ctx: Context) -> list[int]:  # ty: ignore[invalid-generator-return-type]
         assert isinstance(ctx, Context)
         yield x * 2
         yield x * 3
 
-    async def gen_async_with_ctx(x: int, ctx: Context) -> list[int]:  # ty:ignore[invalid-return-type]
+    async def gen_async_with_ctx(x: int, ctx: Context) -> list[int]:  # ty: ignore[invalid-generator-return-type]
         assert isinstance(ctx, Context)
         yield x * 2
         yield x * 3
