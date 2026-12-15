@@ -25,7 +25,7 @@ import mcp_types
 from mcp_types import Annotations, ContentBlock, ModelPreferences, SamplingMessage
 from pydantic import AnyUrl, BaseModel, ConfigDict, Field, TypeAdapter, UrlConstraints
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
-from pydantic_core import CoreSchema, SchemaValidator, ValidationError, core_schema
+from pydantic_core import CoreSchema, core_schema
 from typing_extensions import TypeVar
 
 T = TypeVar("T", default=Any)
@@ -165,19 +165,81 @@ class ParameterJsonSchema(GenerateJsonSchema):
             json_schema.pop("default")
         return json_schema
 
-    def _accepts_none(self, schema: CoreSchema) -> bool:
-        try:
-            validator = SchemaValidator(
-                core_schema.definitions_schema(schema, self._definitions)
-            )
-        except Exception:
-            # A schema we can't rebuild in isolation keeps its default.
-            return True
-        try:
-            validator.validate_python(None)
-        except ValidationError:
+    def _accepts_none(
+        self, schema: CoreSchema, seen: frozenset[str] = frozenset()
+    ) -> bool:
+        """Whether `schema` accepts `None`, read from its structure.
+
+        Validators are never run here: they are application code and may fail
+        or have side effects on a value nobody sent. Any schema whose answer
+        depends on a validator (or that isn't recognized) counts as accepting
+        `None`, so its default is kept.
+        """
+        kind = schema["type"]
+        if kind in _REJECTS_NONE:
             return False
+        if kind == "literal":
+            return None in schema["expected"]
+        if kind == "union":
+            return any(
+                self._accepts_none(
+                    choice[0] if isinstance(choice, tuple) else choice, seen
+                )
+                for choice in schema["choices"]
+            )
+        if kind in ("default", "function-after", "definitions"):
+            return self._accepts_none(schema["schema"], seen)
+        if kind == "model":
+            if schema.get("root_model"):
+                return self._accepts_none(schema["schema"], seen)
+            return False
+        if kind == "lax-or-strict":
+            return self._accepts_none(schema["lax_schema"], seen)
+        if kind == "json-or-python":
+            return self._accepts_none(schema["python_schema"], seen)
+        if kind == "definition-ref":
+            ref = schema["schema_ref"]
+            if ref in seen:
+                return True
+            for definition in self._definitions:
+                if definition.get("ref") == ref:
+                    return self._accepts_none(definition, seen | {ref})
+            return True
         return True
+
+
+# Core schema types that never accept `None` on their own.
+_REJECTS_NONE = frozenset(
+    {
+        "int",
+        "float",
+        "decimal",
+        "str",
+        "bytes",
+        "bool",
+        "complex",
+        "date",
+        "time",
+        "datetime",
+        "timedelta",
+        "list",
+        "tuple",
+        "set",
+        "frozenset",
+        "dict",
+        "typed-dict",
+        "dataclass",
+        "dataclass-args",
+        "model-fields",
+        "tagged-union",
+        "url",
+        "multi-host-url",
+        "uuid",
+        "enum",
+        "is-instance",
+        "is-subclass",
+    }
+)
 
 
 def issubclass_safe(cls: type, base: type) -> bool:
