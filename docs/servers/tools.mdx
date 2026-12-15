@@ -287,6 +287,33 @@ def search_products(
 
 In this example, the LLM must provide a `query` parameter, while `max_results`, `sort_by`, and `category` will use their default values if not explicitly provided.
 
+#### Optional but not nullable
+
+Sometimes a parameter may be left out, but when a client does send it, it must be a real value rather than `null`. Annotating it as `int | None` would let clients send `null`. Instead, keep the type non-nullable and set the default through `Field`:
+
+```python
+from typing import Annotated
+
+from fastmcp import FastMCP
+from pydantic import Field
+
+mcp = FastMCP()
+
+ORDERS = [{"id": 1}, {"id": 2}, {"id": 3}]
+
+
+@mcp.tool
+def list_orders(limit: Annotated[int, Field(default=None)]) -> list[dict]:
+    """List orders, optionally capped at `limit`."""
+    if limit is None:
+        return ORDERS
+    return ORDERS[:limit]
+```
+
+The schema for `limit` is `{"type": "integer"}`, and `limit` is not in the `required` list. A client can omit it, and the function receives `None`. A client that sends `"limit": null` gets a validation error. FastMCP leaves `"default": null` out of the schema whenever the parameter's type doesn't accept `None`, because that default would contradict the type.
+
+Avoid the shorter `limit: int = None`. It behaves the same at runtime, but type checkers reject a `None` default on an `int` parameter.
+
 ### Validation Modes
 
 <VersionBadge version="2.13.0" />

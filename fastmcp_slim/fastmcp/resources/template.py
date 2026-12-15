@@ -41,7 +41,7 @@ from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.components import FastMCPComponent
 from fastmcp.utilities.json_schema import compress_schema
 from fastmcp.utilities.mime import resolve_ui_mime_type
-from fastmcp.utilities.types import get_cached_typeadapter
+from fastmcp.utilities.types import ParameterJsonSchema, get_cached_typeadapter
 
 
 def extract_query_params(uri_template: str) -> set[str]:
@@ -1104,7 +1104,7 @@ class FunctionResourceTemplate(ResourceTemplate):
 
         wrapper_fn = without_injected_parameters(fn)
         type_adapter = get_cached_typeadapter(wrapper_fn)
-        parameters = type_adapter.json_schema()
+        parameters = type_adapter.json_schema(schema_generator=ParameterJsonSchema)
         parameters = compress_schema(parameters, prune_titles=True)
 
         # Use validate_call on wrapper for runtime type coercion. URI parameters
