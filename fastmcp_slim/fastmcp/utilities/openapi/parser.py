@@ -453,7 +453,7 @@ class OpenAPIParser(
     def _get_primary_success_response(
         self, operation_responses: dict[str, Any]
     ) -> tuple[str, Any] | None:
-        """Get the primary success response for an MCP tool. We only need one success response."""
+        """Get the primary success response for MIME inference and schema ordering."""
         if not operation_responses:
             return None
 
@@ -473,51 +473,26 @@ class OpenAPIParser(
         # If no success codes found, return None (tool will have no output schema)
         return None
 
-    def _extract_unstructured_success_responses(
-        self, operation_responses: dict[str, Any], primary_status_code: str
-    ) -> dict[str, ResponseInfo]:
-        """Extract the other success responses that cannot carry a JSON document.
-
-        Such a response (a 204 next to a 201, or a file next to a JSON 200) means
-        the operation may answer without structured content, so the tool cannot
-        promise structured output. Only the media types are recorded.
-        """
-        responses: dict[str, ResponseInfo] = {}
-        for status_code, resp_or_ref in operation_responses.items():
-            if status_code == primary_status_code or not str(status_code).startswith(
-                "2"
-            ):
-                continue
-            try:
-                response = self._resolve_ref(resp_or_ref)
-            except ValueError as e:
-                logger.debug(f"Skipping unresolved response {status_code}: {e}")
-                continue
-            if not isinstance(response, self.response_cls):
-                continue
-            media_types = list(response.content or {})
-            if media_types and all(_is_json_media_type(m) for m in media_types):
-                continue
-            responses[str(status_code)] = ResponseInfo(
-                description=response.description,
-                content_schema={media_type: {} for media_type in media_types},
-            )
-        return responses
-
     def _extract_responses(
-        self, operation_responses: dict[str, Any] | None
+        self,
+        operation_responses: dict[str, Any] | None,
+        *,
+        json_schemas_only: bool = False,
     ) -> dict[str, ResponseInfo]:
         """Extract and resolve response information.
 
-        Only includes the primary success response for MCP tools, plus any other
-        success response that has no body or a non-JSON body.
+        Keeps the primary response and every other success, without importing
+        error schemas into the tool's output schema. Other successes record
+        non-JSON media types without their schemas, which only need to show the
+        operation can answer without structured content.
         """
         extracted_responses: dict[str, ResponseInfo] = {}
 
         if not operation_responses:
             return extracted_responses
 
-        # For MCP tools, we only need the primary success response
+        # Keep the primary response first for MIME inference and the established
+        # single-response output schema, then collect other declared successes.
         primary_response = self._get_primary_success_response(operation_responses)
         if not primary_response:
             logger.debug("No success responses found, tool will have no output schema")
@@ -542,6 +517,9 @@ class OpenAPIParser(
             # Extract content schemas
             if hasattr(response, "content") and response.content:
                 for media_type_str, media_type_obj in response.content.items():
+                    if json_schemas_only and not _is_json_media_type(media_type_str):
+                        resp_info.content_schema.setdefault(media_type_str, {})
+                        continue
                     if (
                         media_type_obj
                         and hasattr(media_type_obj, "media_type_schema")
@@ -610,11 +588,13 @@ class OpenAPIParser(
                 exc_info=False,
             )
 
-        extracted_responses.update(
-            self._extract_unstructured_success_responses(
-                operation_responses, status_code
-            )
-        )
+        for other_status, other_response in operation_responses.items():
+            if other_status != status_code and str(other_status).startswith("2"):
+                extracted_responses.update(
+                    self._extract_responses(
+                        {other_status: other_response}, json_schemas_only=True
+                    )
+                )
         return extracted_responses
 
     def _extract_schema_dependencies(

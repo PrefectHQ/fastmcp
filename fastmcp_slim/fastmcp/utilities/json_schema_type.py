@@ -405,7 +405,11 @@ def _convert_normalized(schema: dict[str, Any], name: str | None) -> type:
     token = _conversion.set(conversion)
     try:
         # Always use the top-level schema for references
-        if schema.get("type") == "object":
+        if _is_object_union(schema):
+            # An object root whose shape comes only from anyOf converts like
+            # any nested anyOf, so each branch keeps its own class.
+            result = _schema_to_type(schema, schemas=schema)
+        elif schema.get("type") == "object":
             result = _object_schema_to_type(schema, schemas=schema, name=name)
             if not schema.get("properties") and ("const" in schema or "enum" in schema):
                 result = Annotated[
@@ -426,6 +430,18 @@ def _convert_normalized(schema: dict[str, Any], name: str | None) -> type:
         return result  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
     finally:
         _conversion.reset(token)
+
+
+def _is_object_union(schema: Mapping[str, Any]) -> bool:
+    """Whether an object root takes its shape only from its anyOf branches."""
+    return (
+        schema.get("type") == "object"
+        and "anyOf" in schema
+        and not schema.get("properties")
+        and "additionalProperties" not in schema
+        and "const" not in schema
+        and "enum" not in schema
+    )
 
 
 def _root_class_name(schema: Mapping[str, Any], name: str | None) -> str | None:

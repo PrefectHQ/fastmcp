@@ -41,7 +41,7 @@ from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.components import FastMCPComponent
 from fastmcp.utilities.json_schema import compress_schema
 from fastmcp.utilities.mime import resolve_ui_mime_type
-from fastmcp.utilities.types import get_cached_typeadapter
+from fastmcp.utilities.types import ParameterJsonSchema, get_cached_typeadapter
 
 
 def extract_query_params(uri_template: str) -> set[str]:
@@ -110,6 +110,43 @@ def extract_exploded_query_params(uri_template: str) -> set[str]:
 def _has_literal_query(uri_template: str) -> bool:
     """Whether the template writes `?` as literal text, outside a `{?...}` block."""
     return uri_template.count("?") > uri_template.count("{?")
+
+
+def _continuation_pattern(spec: str) -> str | None:
+    """Regex matching zero or more `&key=value` pairs for a `{&...}` block.
+
+    Only keys declared in this block are accepted, preserving the strict
+    literal-query contract while allowing values to be omitted, repeated
+    (for exploded params), or passed in any order within the block.
+    """
+    key_patterns: list[str] = []
+    seen: set[str] = set()
+    for raw in spec.split(","):
+        name = raw.strip().removesuffix("*")
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        encoded = quote(name, safe="")
+        if encoded == name:
+            key_patterns.append(re.escape(name))
+        else:
+            key_patterns.append(f"(?:{re.escape(name)}|(?i:{re.escape(encoded)}))")
+    if not key_patterns:
+        return None
+    keys = "|".join(key_patterns)
+    return f"((?:&(?:{keys})=[^&#]*)*)"
+
+
+def _extract_continuation_captures(
+    regex: re.Pattern[str], match: re.Match[str]
+) -> list[str]:
+    """Return captured `{&...}` slices from a literal-query regex match."""
+    named_indices = set(regex.groupindex.values())
+    return [
+        value or ""
+        for idx, value in enumerate(match.groups(), start=1)
+        if idx not in named_indices
+    ]
 
 
 # RFC 3986 reserved characters, which stay as written in a template literal.
@@ -243,13 +280,18 @@ def _repeated_groups(template: str) -> dict[str, str]:
 def _build_path_pattern(
     template: str,
 ) -> tuple[re.Pattern[str] | None, dict[str, str]]:
-    # Remove query parameter syntax for path matching
-    template_without_query = re.sub(r"\{[?&][^}]+\}", "", template)
+    has_literal_query = _has_literal_query(template)
+    # Remove RFC 6570 query expressions for non-literal templates; for templates
+    # with a literal `?`, keep `{&...}` continuations in their declared position
+    # so only declared keys are matched and trailing literals/fragments work.
+    template_to_parse = (
+        template if has_literal_query else re.sub(r"\{[?&][^}]+\}", "", template)
+    )
 
-    parts = re.split(r"(\{[^}]+\})", template_without_query)
+    parts = re.split(r"(\{[^}]+\})", template_to_parse)
     pattern = ""
-    # Past a literal `?` a placeholder is a query value: it may be empty, may
-    # hold `/`, and ends at the next `&`.
+    # Past a literal `?` (and before a trailing `#`), a placeholder is a query
+    # value: it may be empty, may hold `/`, and ends at `&` or `#`.
     in_query = False
     # The literal between this variable and the previous one, if any.
     preceding = ""
@@ -260,11 +302,17 @@ def _build_path_pattern(
     taken = {
         template_param_key(part[1:-1].removesuffix("*"))
         for part in parts
-        if part.startswith("{")
+        if part.startswith("{") and part[1] not in "?&"
     }
     repeated: dict[str, str] = {}
     for part in parts:
         if part.startswith("{") and part.endswith("}"):
+            if part[1] in "?&":
+                if has_literal_query and in_query and part[1] == "&":
+                    cont_pattern = _continuation_pattern(part[2:-1])
+                    if cont_pattern is not None:
+                        pattern += cont_pattern
+                continue
             name = part[1:-1].removesuffix("*")
             wildcard = part.endswith("*}")
             group = template_param_key(name)
@@ -285,7 +333,7 @@ def _build_path_pattern(
                 # A repeat under the same modifier: a backreference.
                 pattern += f"(?P={group})"
             elif in_query:
-                pattern += f"(?P<{capture}>[^&]*)"
+                pattern += f"(?P<{capture}>[^&#]*)"
             elif wildcard:
                 pattern += f"(?P<{capture}>.+)"
             else:
@@ -302,7 +350,10 @@ def _build_path_pattern(
             after_variable = True
         else:
             pattern += _literal_pattern(part)
-            in_query = in_query or "?" in part
+            if "#" in part:
+                in_query = "?" in part.partition("#")[2]
+            elif "?" in part:
+                in_query = True
             preceding = part if after_variable else ""
             after_variable = False
     try:
@@ -339,7 +390,8 @@ def match_uri_template(
         uri = uri.partition("#")[0]
     # Likewise a template that spells out a literal `?` (`search://items?q={q}`)
     # carries its query in the path pattern, so there is nothing to split off.
-    if _has_literal_query(uri_template):
+    has_literal_query = _has_literal_query(uri_template)
+    if has_literal_query:
         uri_path, query_string = uri, ""
     else:
         uri_path, _, query_string = uri.partition("?")
@@ -362,6 +414,13 @@ def match_uri_template(
     for extra, group in _repeated_groups(uri_template).items():
         if params.pop(extra) != params[group]:
             return None
+    if has_literal_query:
+        continuation_parts = [
+            part.lstrip("&")
+            for part in _extract_continuation_captures(regex, match)
+            if part
+        ]
+        query_string = "&".join(continuation_parts)
 
     # Extract query parameters if present in URI and template
     if query_string:
@@ -489,6 +548,40 @@ def expand_uri_template(uri_template: str, params: dict[str, Any]) -> str:
     return result
 
 
+def _forward_literal_query_uri(
+    uri_template: str, params: dict[str, Any], uri: str
+) -> str:
+    """Expand a literal-query template while preserving `{&...}` slices in place."""
+    template_path, _, template_tail = uri_template.partition("?")
+    clean_uri = uri.partition("#")[0] if "#" not in uri_template else uri
+    _, incoming_q_sep, incoming_tail = clean_uri.partition("?")
+
+    captures: list[str] = []
+    if incoming_q_sep:
+        tail_regex = build_regex(f"?{template_tail}")
+        if tail_regex is not None:
+            tail_match = tail_regex.match(f"?{incoming_tail}")
+            if tail_match is not None:
+                captures = _extract_continuation_captures(tail_regex, tail_match)
+
+    capture_iter = iter(captures)
+    forwarded_path = expand_uri_template(
+        re.sub(r"\{[?&][^}]+\}", "", template_path), params
+    )
+
+    tail_parts: list[str] = []
+    for part in re.split(r"(\{[^}]+\})", template_tail):
+        if part.startswith("{&") and part.endswith("}"):
+            if _continuation_pattern(part[2:-1]) is not None:
+                tail_parts.append(next(capture_iter, ""))
+        elif part.startswith("{?") and part.endswith("}"):
+            continue
+        elif part:
+            tail_parts.append(expand_uri_template(part, params))
+
+    return f"{forwarded_path}?{''.join(tail_parts)}"
+
+
 def forward_uri(uri_template: str, params: dict[str, Any], uri: str) -> str:
     """Build the URI a forwarding layer (mount or proxy) sends to the server behind it.
 
@@ -498,11 +591,12 @@ def forward_uri(uri_template: str, params: dict[str, Any], uri: str) -> str:
     `{?name}` params hold comma-joined lists, so `?tags=a%2Cb,c` would arrive as
     one item instead of two.
     """
+    if _has_literal_query(uri_template):
+        if not extract_query_params(uri_template):
+            return expand_uri_template(uri_template, params)
+        return _forward_literal_query_uri(uri_template, params, uri)
     path_template = re.sub(r"\{[?&][^}]+\}", "", uri_template)
     forwarded = expand_uri_template(path_template, params)
-    if _has_literal_query(uri_template):
-        # The query is literal template text, so the expansion already has it.
-        return forwarded
     _, _, query = uri.partition("?")
     return f"{forwarded}?{query}" if query else forwarded
 
@@ -1010,7 +1104,7 @@ class FunctionResourceTemplate(ResourceTemplate):
 
         wrapper_fn = without_injected_parameters(fn)
         type_adapter = get_cached_typeadapter(wrapper_fn)
-        parameters = type_adapter.json_schema()
+        parameters = type_adapter.json_schema(schema_generator=ParameterJsonSchema)
         parameters = compress_schema(parameters, prune_titles=True)
 
         # Use validate_call on wrapper for runtime type coercion. URI parameters
