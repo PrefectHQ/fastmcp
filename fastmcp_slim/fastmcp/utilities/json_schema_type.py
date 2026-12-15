@@ -1356,7 +1356,10 @@ def _convert_union(
     parent = _without(schema, keyword)
     if not set(parent) <= _ANNOTATION_KEYWORDS | {"type"}:
         # Sibling keywords such as properties and required apply alongside
-        # every branch, so each branch becomes the allOf of both.
+        # every branch, so each branch becomes the allOf of both. Properties
+        # without a type make an object schema here, as they do on their own.
+        if "properties" in parent and "type" not in parent:
+            parent = {**parent, "type": "object"}
         branches = [
             {**parent, "allOf": [*parent.get("allOf", []), branch]}
             for branch in branches
@@ -1496,10 +1499,15 @@ def _merge_object_members(
     it becomes the allOf of them. The merged schema forbids additional
     properties when any member does: a key outside every member's properties
     fails that member too.
+
+    Object keywords only apply to objects, so the members merge only when one
+    of them declares `"type": "object"`; otherwise non-object values still
+    satisfy every member and the composition can't be merged.
     """
     properties: dict[str, list[Any]] = {}
     required: list[str] = []
     additional: bool | None = None
+    is_object = False
     for member in members:
         if member is True:
             continue
@@ -1509,6 +1517,7 @@ def _merge_object_members(
             raise _Unmergeable
         if member.get("type", "object") != "object":
             raise _Unmergeable
+        is_object = is_object or member.get("type") == "object"
         member_properties = member.get("properties", {})
         member_required = member.get("required", [])
         if not isinstance(member_properties, Mapping) or not isinstance(
@@ -1528,6 +1537,8 @@ def _merge_object_members(
                 additional = True
         elif additional_props is not None:
             raise _Unmergeable
+    if not is_object:
+        raise _Unmergeable
 
     merged: dict[str, Any] = {
         "type": "object",
