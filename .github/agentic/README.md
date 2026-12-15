@@ -99,9 +99,10 @@ digest say which have waited too long.
 ## Configuration
 
 The Prefect Variable `fastmcp_triage_config` is read on every run, so changing it
-needs no deploy. `github_writes` gates every GitHub write with "off", "dry_run" or "on",
-either once for everything or per feature (`labels`, `assign`, `sweep`, `backlog`);
-the default is "dry_run". It also holds the sweep and backlog settings, the `burst`
+needs no deploy. `github_writes` gates labels, assignments, sweep closes and backlog
+writes with "off", "dry_run" or "on", either once for all of them or per feature
+(`labels`, `assign`, `sweep`, `backlog`); the default is "dry_run". It doesn't gate
+reviews: those post whenever a reviewer app is configured. It also holds the sweep and backlog settings, the `burst`
 limit, `memory` and `work` switches, the contributor graph settings under `vouch`, and
 the plan and app pins for the PR reviewer and the scheduled plans. Writes go out as the
 triage GitHub App.
