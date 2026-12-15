@@ -22,6 +22,17 @@ page and `/docs` proxy. Two hand-maintained docs files mirror every release and 
 tagged commit, so the docs PR always lands first. PyPI releases are immutable; a bad
 one gets a follow-up patch, never a re-tag.
 
+## Security fixes
+
+A fix for an unpublished advisory stays in the advisory's private fork until the
+release that ships it is being cut. Land it on the release branch only as part of
+that release, then publish the release and the advisory the same day. A security
+fix merged to a public branch with no release behind it tells everyone where the
+hole is while users still have no version to upgrade to. If the private fork is
+broken and the fix has to go up as a public PR, open it only once the maintainer
+has agreed to the release that ships it, and cut that release right after it merges.
+This applies to `@prefecthq/fastmcp-ts` the same way, with npm in place of PyPI.
+
 ## Approvals
 
 Whenever a release needs the maintainer to act (sign off on the title and notes,
