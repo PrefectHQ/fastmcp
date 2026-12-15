@@ -232,6 +232,21 @@ def test_already_fixed_needs_a_merged_fix():
     assert plans[0]["act"] == "close"
 
 
+def test_superseded_close_waits_for_the_replacement_to_merge():
+    target = issue(10)
+    replacement = issue(5, pull_request={"merged_at": None})
+    state = {f"{ROOT}/issues/10": target, f"{ROOT}/issues/5": replacement}
+    proposal = disposition(
+        close_reason="superseded", public_note="Superseded by #5, which carries it."
+    )
+    args = (context(target), batch(proposal), challenges(10))
+    plans = plan_writes(*args, reader(state), never_assign, set(), NOW)
+    assert "hasn't merged" in plans[0]["held"]
+    state[f"{ROOT}/issues/5"] = issue(5, pull_request={"merged_at": OLD})
+    plans = plan_writes(*args, reader(state), never_assign, set(), NOW)
+    assert plans[0]["act"] == "close"
+
+
 def test_abandoned_close_is_only_for_idle_drafts_and_unlinked_prs():
     pull = issue(
         10, pull_request={"merged_at": None}, labels=[{"name": "missing-issue-link"}]
@@ -643,3 +658,53 @@ def test_backlog_code_nodes_install_the_client_work_claims_use():
     for name in ("gather", "deliver"):
         assert '"fastmcp[events]>=4.2.6,<5"' in nodes[name]["script"]
     assert "fastmcp[" not in plans["digest"]["plan"]["nodes"]["gather"]["script"]
+
+
+def test_a_note_that_links_this_repo_is_posted_with_short_links():
+    target = issue(10)
+    fix = issue(5, pull_request={"merged_at": "2026-12-01T00:00:00Z"})
+    state = {f"{ROOT}/issues/10": target, f"{ROOT}/issues/5": fix}
+    calls = []
+
+    def request(path, body, method=None):
+        calls.append((path, body, method))
+        if method == "PATCH":
+            state[path] = {**state[path], "state": "closed"}
+
+    plans = plan_writes(
+        context(target),
+        batch(
+            disposition(
+                close_reason="already_fixed",
+                public_note="Fixed by https://github.com/PrefectHQ/fastmcp/pull/5.",
+            )
+        ),
+        challenges(10),
+        reader(state),
+        never_assign,
+        set(),
+        NOW,
+    )
+    assert plans[0]["held"] is None
+    deliver_plans(plans, "on", request, reader(state), {10: "issue"}, NOW)
+    assert calls[0][1] == {"body": "Fixed by #5."}
+
+
+def test_a_note_naming_the_company_is_still_held():
+    target = issue(10)
+    fix = issue(5, pull_request={"merged_at": "2026-12-01T00:00:00Z"})
+    plans = plan_writes(
+        context(target),
+        batch(
+            disposition(
+                close_reason="already_fixed",
+                public_note="Fixed by #5, see prefect.io for more.",
+            )
+        ),
+        challenges(10),
+        reader({f"{ROOT}/issues/10": target, f"{ROOT}/issues/5": fix}),
+        never_assign,
+        set(),
+        NOW,
+    )
+    assert plans[0]["held"] == "the public note is empty, too long or not plain"
