@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-14T21:30:13+00:00",
- "source_commit": "789685f9262e53c6b8ffee60bdeb41fa21be0cce",
+ "generated_at": "2026-12-15T08:01:21+00:00",
+ "source_commit": "e8edbccad826440c4b25731bef9c9fd43b840a8f",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -505,6 +505,18 @@
    "test_ids": []
   },
   {
+   "module": "fastmcp.cli.install.codex_cli",
+   "path": "fastmcp_slim/fastmcp/cli/install/codex_cli.py",
+   "public": false,
+   "statements": 34,
+   "hit": 0,
+   "functions": 3,
+   "functions_hit": 0,
+   "symbols": [],
+   "tests": 0,
+   "test_ids": []
+  },
+  {
    "module": "fastmcp.cli.install.cursor",
    "path": "fastmcp_slim/fastmcp/cli/install/cursor.py",
    "public": false,
@@ -920,9 +932,9 @@
    "path": "fastmcp_slim/fastmcp/client/mixins/resources.py",
    "public": false,
    "statements": 69,
-   "hit": 41,
+   "hit": 56,
    "functions": 9,
-   "functions_hit": 6,
+   "functions_hit": 9,
    "symbols": [],
    "tests": 4,
    "test_ids": [
@@ -3236,9 +3248,9 @@
    "module": "fastmcp.server.mixins.lifespan",
    "path": "fastmcp_slim/fastmcp/server/mixins/lifespan.py",
    "public": false,
-   "statements": 90,
+   "statements": 92,
    "hit": 82,
-   "functions": 7,
+   "functions": 8,
    "functions_hit": 6,
    "symbols": [],
    "tests": 8,
@@ -3258,9 +3270,9 @@
    "path": "fastmcp_slim/fastmcp/server/mixins/mcp_operations.py",
    "public": false,
    "statements": 140,
-   "hit": 85,
+   "hit": 92,
    "functions": 14,
-   "functions_hit": 9,
+   "functions_hit": 10,
    "symbols": [],
    "tests": 11,
    "test_ids": [
@@ -3278,7 +3290,7 @@
    "module": "fastmcp.server.mixins.transport",
    "path": "fastmcp_slim/fastmcp/server/mixins/transport.py",
    "public": false,
-   "statements": 100,
+   "statements": 101,
    "hit": 0,
    "functions": 14,
    "functions_hit": 0,
@@ -3342,7 +3354,7 @@
    "path": "fastmcp_slim/fastmcp/server/providers/base.py",
    "public": true,
    "statements": 167,
-   "hit": 76,
+   "hit": 77,
    "functions": 41,
    "functions_hit": 25,
    "symbols": [
@@ -3350,7 +3362,7 @@
      "name": "Provider",
      "kind": "class",
      "statements": 148,
-     "hit": 72
+     "hit": 73
     }
    ],
    "tests": 11,
@@ -3667,10 +3679,10 @@
    "module": "fastmcp.server.providers.proxy",
    "path": "fastmcp_slim/fastmcp/server/providers/proxy.py",
    "public": true,
-   "statements": 622,
-   "hit": 214,
-   "functions": 98,
-   "functions_hit": 40,
+   "statements": 652,
+   "hit": 270,
+   "functions": 100,
+   "functions_hit": 47,
    "symbols": [
     {
      "name": "FastMCPProxy",
@@ -3693,8 +3705,8 @@
     {
      "name": "ProxyProvider",
      "kind": "class",
-     "statements": 148,
-     "hit": 75
+     "statements": 168,
+     "hit": 112
     }
    ],
    "tests": 1,
@@ -3791,9 +3803,9 @@
    "path": "fastmcp_slim/fastmcp/server/providers/wrapped_provider.py",
    "public": false,
    "statements": 22,
-   "hit": 17,
+   "hit": 18,
    "functions": 17,
-   "functions_hit": 12,
+   "functions_hit": 13,
    "symbols": [],
    "tests": 1,
    "test_ids": [
@@ -3805,7 +3817,7 @@
    "path": "fastmcp_slim/fastmcp/server/server.py",
    "public": true,
    "statements": 691,
-   "hit": 433,
+   "hit": 425,
    "functions": 94,
    "functions_hit": 64,
    "symbols": [
@@ -3813,7 +3825,7 @@
      "name": "FastMCP",
      "kind": "class",
      "statements": 608,
-     "hit": 376
+     "hit": 368
     },
     {
      "name": "create_proxy",
@@ -4857,11 +4869,10 @@
      "hit": 2
     }
    ],
-   "tests": 7,
+   "tests": 6,
    "test_ids": [
     "tests/pbt/test_auth_url_guards.py::test_cache_headers_never_break_a_fetch",
     "tests/pbt/test_auth_url_guards.py::test_document_scopes_never_widen_the_servers",
-    "tests/pbt/test_components_machine.py::TestComponents::runTest",
     "tests/pbt/test_middleware.py::test_a_cached_server_answers_like_an_uncached_one",
     "tests/pbt/test_middleware.py::test_listing_and_calling_agree",
     "tests/pbt/test_oauth_proxy_machine.py::TestOAuthProxy::runTest",
@@ -5319,8 +5330,8 @@
    "module": "fastmcp.utilities.versions",
    "path": "fastmcp_slim/fastmcp/utilities/versions.py",
    "public": true,
-   "statements": 93,
-   "hit": 44,
+   "statements": 104,
+   "hit": 55,
    "functions": 13,
    "functions_hit": 7,
    "symbols": [
