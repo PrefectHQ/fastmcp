@@ -123,7 +123,9 @@ options: `WithElicitationHandler`, `WithSamplingHandler`,
 `WithLogHandler`, `WithProgressHandler` (Python FastMCP's callback names
 and arguments), `WithRoots` (`file://` URIs only), the list-changed
 handlers with `WithListenEnded`, `WithTimeout` (per response, per round
-of an input request), `WithExtension`, and `WithMiddleware`.
+of an input request), `WithExtension`, and `WithMiddleware`. Even on
+custom transports the timeout excludes local input handlers. Retries
+without handlers share the limit when the transport hides raw messages.
 `client.HTTP(url, ...)` takes `WithBearerToken`, `WithHeader` (an
 `Mcp-`, `Accept`, or `Content-Type` header is an `ErrReservedHeader`),
 and `WithOAuth` (an SDK `auth.OAuthHandler`; the package runs no OAuth
@@ -245,7 +247,10 @@ components live through `parent`, as `weather_forecast` and
 and its handlers see the client's request. `WithToolNames` renames tools
 before the namespace. `AddProvider` takes the same options, and the
 server checks a provider tool's arguments and `Mcp-Param-*` headers as it
-checks its own. A component added under a taken name replaces the earlier
+checks its own. Middleware that renames a call to an SDK tool keeps the
+target tool's header checks against the original arguments. Each alias
+serves its newest visible version through nested and transformed mounts.
+A component added under a taken name replaces the earlier
 one and logs a warning; `fastmcp.WithOnDuplicate(fastmcp.DuplicateError)`
 panics instead, as Python's `on_duplicate="error"` raises.
 `fastmcp.Mounted(ctx)` reports whether a request reached a mounted

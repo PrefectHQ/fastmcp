@@ -297,7 +297,7 @@ func (l lister[P, R, T]) listFrom(ctx context.Context, s *Server, req *mcp.Serve
 	list, _ := res.(R)
 	lists := [][]T{*l.items(list)}
 	for _, p := range providers {
-		items, listErr := l.provided(ctx, p)
+		items, listErr := mountedAliasesFor(ctx, s, p, l.provided)
 		if listErr != nil {
 			responsecache.PreventStorage(ctx)
 			// Python FastMCP's default: one failing provider does not take

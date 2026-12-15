@@ -67,13 +67,13 @@ alone. When a transform lists several aliases for the same component,
 the server checks each alias separately. Disabling one leaves the others
 available. The original name counts only if the transform lists it too.
 
-For a local registration or a direct mount of a server without transforms,
-each alias lists its own available versions and serves the newest of those
-by default. An explicit version or range selects one version and fails
-if that version is hidden under the requested alias. The server reruns
-the full list transforms once per alias whose versions differ from the
-source's. For a direct mount it also asks the child to list that version
-through its middleware, so the alias gets the correct schema.
+Each alias lists its own available versions and serves the newest of
+those by default. This also applies through nested mounts, namespaces,
+tool renames and transforms on a child or mount. An explicit version or
+range selects one version and fails if that version is hidden under the
+requested alias. The server can rerun the list transforms for each alias
+and ask the child to list the selected version through its middleware,
+so the alias gets the correct schema.
 
 When a transform fails or panics on that one-component list, or on an
 empty one, and any rule applies, the component is disabled. A component
@@ -95,12 +95,14 @@ below the server's transforms, so an extension that keys its settings by
 tool name, as the tasks extension does, finds the setting for a renamed
 tool.
 
-A call over HTTP has its `Mcp-Param-*` headers checked once: against the
-tool the client called, as the transforms serve it, with the arguments
-the client sent. A renamed argument keeps its header binding, also on a
-mounted server's tool, and a tool the transforms hide, or serve under
-another name, answers a mismatched header as an unknown tool does. A
-handler's own `CallTool` is not checked against the client's headers.
+The server checks `Mcp-Param-*` headers once per HTTP call, using the
+transformed tool and the arguments the client sent. If middleware
+renames a call to a tool registered through `Server.MCP()`, the server
+checks the target tool's bindings against the original arguments. A
+renamed argument keeps its binding even on a mounted tool. A tool that
+transforms hide or rename answers a mismatched header under its old
+name as an unknown tool does. A handler's own `CallTool` is not checked
+against the client's headers.
 
 ## Changing tools
 
@@ -308,10 +310,6 @@ server with `fastmcp.CallTool`.
 
 ## What differs from Python FastMCP
 
-- When a mount uses options, the child has transforms of its own, or
-  the component comes from a deeper mount, a parent transform sees
-  only the version the child lists. Apply alias and visibility rules
-  where the component is registered to select versions independently.
 - `ToolConfig.Fn` takes the arguments as a map, checked against the
   transformed schema; Python builds the schema from the function's
   signature.

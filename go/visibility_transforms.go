@@ -21,12 +21,19 @@ import (
 // when a search transform passes calls through. A failure or panic leaves
 // no forms, so the server disables the component.
 func (s *Server) transformedViews(ctx context.Context, item any) []componentView {
-	own := viewOf(item)
-	ts := s.currentTransforms()
-	if len(ts) == 0 {
-		return []componentView{own}
+	forms := transformedForms(ctx, s.currentTransforms(), item)
+	views := make([]componentView, len(forms))
+	for i, form := range forms {
+		views[i] = viewOf(form)
 	}
-	var forms []componentView
+	return views
+}
+
+func transformedForms(ctx context.Context, ts []Transform, item any) []any {
+	if len(ts) == 0 {
+		return []any{item}
+	}
+	var forms []any
 	var ok bool
 	switch c := item.(type) {
 	case *mcp.Tool:
@@ -40,7 +47,7 @@ func (s *Server) transformedViews(ctx context.Context, item any) []componentView
 		forms, ok = formsThrough(ctx, ts, t, Transform.ListResourceTemplates)
 	}
 	if ok && len(forms) == 0 {
-		return []componentView{own}
+		return []any{item}
 	}
 	return forms
 }
@@ -49,7 +56,7 @@ func (s *Server) transformedViews(ctx context.Context, item any) []componentView
 // empty list, and false when a transform fails or panics.
 func formsThrough[T any](ctx context.Context, ts []Transform, item T,
 	list func(Transform, context.Context, []T) ([]T, error),
-) ([]componentView, bool) {
+) ([]any, bool) {
 	empty, err := listSafely(ctx, ts, nil, list)
 	if err != nil {
 		return nil, false
@@ -62,10 +69,10 @@ func formsThrough[T any](ctx context.Context, ts []Transform, item T,
 	for _, e := range empty {
 		added[viewKey(viewOf(any(e)))] = true
 	}
-	var forms []componentView
+	var forms []any
 	for _, l := range listed {
 		if v := viewOf(any(l)); !added[viewKey(v)] {
-			forms = append(forms, v)
+			forms = append(forms, l)
 		}
 	}
 	return forms, true

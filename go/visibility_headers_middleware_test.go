@@ -124,3 +124,28 @@ func TestAHeaderKeywordInAnotherCaseBindsNoHeader(t *testing.T) {
 		})
 	}
 }
+
+type renameDeploy struct{ fastmcp.BaseMiddleware }
+
+func (renameDeploy) OnCallTool(ctx context.Context, req *mcp.CallToolRequest, next fastmcp.CallNext[*mcp.CallToolRequest, mcp.Result]) (mcp.Result, error) {
+	params := *req.Params
+	params.Name = "deploy"
+	renamed := *req
+	renamed.Params = &params
+	return next(ctx, &renamed)
+}
+
+func TestMiddlewareRenameChecksTheTargetToolsHeaderBindings(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("deploy", withTestStateKey(), quiet())
+	addDirectDeploy(s)
+	s.AddMiddleware(renameDeploy{})
+	web := httptest.NewServer(s.Handler())
+	t.Cleanup(web.Close)
+
+	body := strings.Replace(deployCall, `"deploy"`, `"release"`, 1)
+	got := postCall(t, web.URL, body, http.Header{"Mcp-Name": {"release"}, "Mcp-Param-Region": {"eu-west1"}})
+	if !strings.HasPrefix(got, "Bad Request") || !strings.Contains(got, "-32020") {
+		t.Fatalf("got %s, want HTTP 400 and a header mismatch", got)
+	}
+}

@@ -158,3 +158,80 @@ func TestParentAliasWithNoVisibilityRuleListsOnlyItsVersions(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+func TestAliasesAcrossNestedAndTransformedMounts(t *testing.T) {
+	t.Parallel()
+	for name, mount := range map[string]func(*fastmcp.Server, *fastmcp.Server){
+		"grandchild": func(parent, child *fastmcp.Server) {
+			middle := fastmcp.New("middle", quiet())
+			middle.Mount(child)
+			parent.Mount(middle)
+			parent.AddTransform(aliasVersions{})
+		},
+		"child transform": func(parent, child *fastmcp.Server) {
+			child.AddTransform(fastmcp.BaseTransform{})
+			parent.Mount(child)
+			parent.AddTransform(aliasVersions{})
+		},
+		"mount transform": func(parent, child *fastmcp.Server) {
+			parent.Mount(child, fastmcp.WithTransforms(fastmcp.BaseTransform{}))
+			parent.AddTransform(aliasVersions{})
+		},
+		"child aliases": func(parent, child *fastmcp.Server) {
+			child.AddTransform(aliasVersions{})
+			parent.Mount(child)
+		},
+		"mount aliases": func(parent, child *fastmcp.Server) {
+			parent.Mount(child, fastmcp.WithTransforms(aliasVersions{}))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			parent := fastmcp.New("parent", quiet())
+			mount(parent, versionedServer(false))
+			parent.Disable(fastmcp.Match{Keys: []string{"tool:t@2.0", "prompt:p@2.0", "resource:data://r@2.0", "template:data://t/{id}@2.0"}})
+			cs := connect(t, parent)
+			checkVersionLists(t, cs)
+			if got := reached(t, cs, "2.0"); !slices.Equal(got, []string{"unknown", "unknown", "unknown", "unknown"}) {
+				t.Errorf("versions = %q, want all hidden", got)
+			}
+			if got := reached(t, cs, nil); !slices.Equal(got, []string{"1.0", "1.0", "1.0", "1.0"}) {
+				t.Errorf("versions = %q, want 1.0 for each", got)
+			}
+		})
+	}
+}
+
+func TestParentAliasesOfNamespacedComponents(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("parent", quiet())
+	s.Mount(versionedServer(false), fastmcp.WithToolNames(map[string]string{"t": "calc"}), fastmcp.WithNamespace("api"))
+	s.AddTransform(aliasVersions{})
+	s.Disable(fastmcp.Match{Keys: []string{
+		"tool:api_calc@2.0", "prompt:api_p@2.0", "resource:data://api/r@2.0", "template:data://api/t/{id}@2.0",
+	}})
+	cs := connect(t, s)
+	checkVersionLists(t, cs)
+	if got := textOf(t, callTool(t, cs, "api_calc", map[string]any{})); got != "1.0" {
+		t.Errorf("got %s, want 1.0", got)
+	}
+}
+
+func TestAllAliasesFallBackWhenTheParentDisablesTheNewestVersion(t *testing.T) {
+	t.Parallel()
+	s := fastmcp.New("parent", quiet())
+	s.Mount(versionedServer(false), fastmcp.WithNamespace("api"))
+	s.AddTransform(aliasVersions{})
+	s.Disable(fastmcp.Match{Version: &fastmcp.VersionSpec{EQ: "2.0"}})
+	cs := connect(t, s)
+	list, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := toolNames(list.Tools); !slices.Equal(got, []string{"api_t", "t_api_t"}) {
+		t.Fatalf("got %q", got)
+	}
+	if a, b := fastmcp.ComponentVersion(list.Tools[0].Meta), fastmcp.ComponentVersion(list.Tools[1].Meta); a != "1.0" || b != "1.0" {
+		t.Errorf("versions = %q, %q, want 1.0 for both", a, b)
+	}
+}

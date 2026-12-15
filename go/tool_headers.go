@@ -97,16 +97,16 @@ func (s *Server) listBoundTools(next mcp.MethodHandler) mcp.MethodHandler {
 }
 
 // checkOwnHeaders checks the Mcp-Param-* headers of a call that the SDK's
-// registry serves, as go-sdk checks them: against the bindings of the
-// server's own tool, which the SDK holds without them, or, for a call
-// whose name screenParamHeaders took, against the tool added through
-// [Server.MCP] that the call now reaches.
+// registry serves. The SDK checks bindings on tools added through
+// [Server.MCP] only for the name it received. A screened call or a
+// middleware rename can reach a different tool.
 func (s *Server) checkOwnHeaders(ctx context.Context, req *mcp.CallToolRequest) error {
 	s.mu.Lock()
 	b, bound := s.boundTools[req.Params.Name]
 	s.mu.Unlock()
-	sc, screened := ctx.Value(screenedKey{}).(*screenedCall)
-	if !bound && (!screened || sc.server != s || sc.name != req.Params.Name) {
+	sent, _ := ctx.Value(sentKey{}).(*sentCall)
+	renamed := sent != nil && sent.req.Params.Name != req.Params.Name
+	if !bound && !renamed && ctx.Value(screenedKey{}) == nil {
 		return nil
 	}
 	tool, found := s.sdkTool(ctx, req.Session, req.Extra, req.Params.Name)

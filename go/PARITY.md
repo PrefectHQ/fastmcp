@@ -121,6 +121,16 @@ Chris decided (D-numbers are from the decisions record):
 - Stdio shutdown cancels in-flight handlers after `ShutdownTimeout` (30 s) from
   stdin's end, so `echo req | server` still replies; Python cancels at once.
 
+## Transport behavior
+
+- Invalid params require HTTP 400 under MCP 2026-07-28. The SDK appends
+  `rejected by transport: Bad Request` to the error string. The wrapped
+  `*jsonrpc.Error` preserves the server's -32602 and message, as
+  `TestHTTPInvalidParamsPreservesTheServersRPCError` checks.
+- HTTP and stdio cancel handlers at `ShutdownTimeout`. By design, `Run`
+  waits for every handler to return before stopping providers. A handler
+  that ignores cancellation can keep the server running indefinitely.
+
 ## Credential redaction
 
 Printed snapshots match Rust's credential header names and treat `_` as
@@ -150,29 +160,20 @@ skips invalid external references with a warning. The default tool title
 differs from Python's root component listing.
 
 Wire parity:
-- Per-alias version selection covers local registrations and direct
-  mounts of servers without transforms. A parent adding aliases through
-  mount options, a child transform or another mount still sees only the
-  version the child lists.
 - Regex search checks its one-second budget between tools. A single match
   can run past it. `transform/search.go` limits the pattern length and text
   size but has no separate limit on the compiled program.
 - Check `skills/scan.go` for a symlink swap between resolving and opening
   a folder.
-- Over HTTP, invalid params arrive as HTTP 400 with the go-sdk's
-  `rejected by transport: Bad Request` message. Handle this in the port
-  per D6/D7. Legacy HTTP version errors now include the requested version.
-  The SDK leaves `data.requested` empty on a legacy stdio handshake.
-- `client.WithTimeout` counts local handler time on opaque transports.
-  Transports that expose raw messages get a timeout per input round.
+- The SDK leaves `data.requested` empty on a legacy stdio handshake.
+- On opaque transports, `client.WithTimeout` resets after the last local
+  input handler finishes. Retries with only `requestState` invoke no
+  handler, so they still share the preceding round's timeout.
 - Tools added through `Server.MCP()` keep go-sdk header bindings. The
   header check in `visibility_headers.go` screens disabled tools and
-  recognises only a top-level `*AuthMiddleware`. When middleware renames
-  a tool, the check uses the client's original arguments.
+  recognises only a top-level `*AuthMiddleware`.
 - A stdio server waits up to `ShutdownTimeout` for open subscriptions after
-  stdin EOF. Both stdio and HTTP cancel handlers at the timeout but wait
-  for them to return, so a handler that ignores cancellation can block
-  `Run` indefinitely (see `run.go`).
+  stdin EOF.
 - An unreadable stored rules record blocks that caller until expiry (same
   as Python). The session index covers creation and renewal through the
   state write. Concurrent updates across replicas can still lose index
