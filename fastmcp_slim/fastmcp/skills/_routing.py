@@ -142,9 +142,10 @@ async def _listed_reads(server: FastMCP) -> _ListedReads:
     resolve it as a read would.
 
     A provider that may answer a lookup for a URI it doesn't list, such as a
-    mounted server, can shadow a listed resource, so it is asked about each URI
-    instead of being listed. When the server's own lookup may differ from its
-    listing, the map is empty and every URI is resolved as a read.
+    mounted server, can shadow a listed resource. It isn't listed: `get` asks
+    it about each URI, and checks the resource's own auth. When the server's
+    own lookup may differ from its listing, the map is empty and every URI is
+    resolved as a read.
     """
     from fastmcp.server.server import FastMCP
     from fastmcp.server.transforms.visibility import (

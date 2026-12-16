@@ -36,10 +36,6 @@ FILES = {
 }
 ONE_FILE = frozenset({"skill://a/x.md"})
 
-# ---------------------------------------------------------------------------
-# what can stand between a listed file and its read
-# ---------------------------------------------------------------------------
-
 
 class Unlisted(Provider):
     """Serves URIs it never lists."""

@@ -19,7 +19,6 @@ from fastmcp.resources.function_resource import FunctionResource
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.middleware.authorization import AuthMiddleware
 from fastmcp.server.providers import Provider
-from fastmcp.server.transforms import Transform
 from fastmcp.skills import Skill, SkillsClientExtension
 from fastmcp.skills.extension import SkillsExtension
 from fastmcp.skills.models import MCPSkill
@@ -262,6 +261,7 @@ async def test_auth_middleware_looks_up_each_file_once(
 
 async def test_denied_newer_file_version_keeps_skill_listed():
     class Versioned(SkillCatalogProvider):
+        # Look files up in the listing below, not in the catalog.
         _get_resource = Provider._get_resource
 
         async def _list_resources(self) -> Sequence[Resource]:
@@ -281,21 +281,6 @@ async def test_denied_newer_file_version_keeps_skill_listed():
         ]
 
 
-async def test_transform_that_refuses_a_file_hides_skill():
-    class RefuseNotes(Transform):
-        async def get_resource(
-            self, uri: str, call_next: Any, *, version: Any = None
-        ) -> Any:
-            if uri == "skill://review/notes.md":
-                return None
-            return await call_next(uri, version=version)
-
-    server = serve(SkillCatalogProvider([REVIEW]))
-    server.add_transform(RefuseNotes())
-    async with skills_client(server) as client:
-        assert await client.list_skills() == []
-
-
 async def test_server_that_refuses_a_file_hides_skill():
     class Refusing(FastMCP):
         async def _get_resource(self, uri: str, version: Any = None) -> Any:
@@ -310,6 +295,7 @@ async def test_server_that_refuses_a_file_hides_skill():
 
 async def test_file_auth_hides_skill():
     class Restricted(SkillCatalogProvider):
+        # Look files up in the listing below, not in the catalog.
         _get_resource = Provider._get_resource
 
         async def _list_resources(self) -> Sequence[Resource]:

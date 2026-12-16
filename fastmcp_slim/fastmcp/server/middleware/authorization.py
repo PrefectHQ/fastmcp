@@ -451,9 +451,7 @@ class AuthMiddleware(Middleware):
         # cases are indistinguishable here. Keep the message ambiguous to avoid
         # disclosing existence of resources the caller is not authorized to see.
         version = _requested_version(context.message.meta)
-        component: (
-            Resource | ResourceTemplate | None
-        ) = await fastmcp.fastmcp.get_resource(str(uri), version=version)
+        component = await fastmcp.fastmcp.get_resource(str(uri), version=version)
         if component is None or component.version is not None:
             # The caller's list may show a lower version, or this may be a template.
             context = await self._pin_resource_version(context)
