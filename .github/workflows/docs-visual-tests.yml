@@ -34,6 +34,10 @@ env:
 jobs:
   capture:
     name: Capture docs (shard ${{ matrix.shard }})
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -46,10 +50,6 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
-      - name: Record start time
-        working-directory: .
-        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -60,84 +60,12 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Capture screenshots
-        run: |
-          started=$(date +%s)
-          npx playwright test --shard="${{ matrix.shard }}/$SHARDS"
-          echo "CAPTURE_SECONDS=$(( $(date +%s) - started ))" >> "$GITHUB_ENV"
+        run: npx playwright test --shard="${{ matrix.shard }}/$SHARDS"
 
       - name: Upload to visualtests
         if: >-
           vars.VISUALTESTS_ENABLED == 'true' &&
-          (github.event_name == 'pull_request' &&
-           github.event.pull_request.head.repo.full_name == github.repository &&
-           github.event.pull_request.user.login != 'dependabot[bot]' ||
-           github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+          (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
         run: |
-          set -o pipefail
-          started=$(date +%s)
-          status=0
           npx visualtests upload test-results --suite docs \
-            --shard "$(( ${{ matrix.shard }} - 1 ))" --shards "$SHARDS" 2>&1 | tee upload.log || status=$?
-          echo "UPLOAD_SECONDS=$(( $(date +%s) - started ))" >> "$GITHUB_ENV"
-          exit "$status"
-
-      - name: Save screenshots for fork pull requests
-        if: >-
-          github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name != github.repository
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: docs-screenshots-${{ matrix.shard }}
-          path: tests/visual/test-results/**/*.png
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Record run numbers
-        if: ${{ !cancelled() }}
-        run: |
-          node scripts/cogs.mjs collect --shard "${{ matrix.shard }}/$SHARDS" \
-            --out "stats-${{ matrix.shard }}.json" --started-at "$JOB_STARTED" \
-            --capture-seconds "${CAPTURE_SECONDS:-0}" \
-            --upload-seconds "${UPLOAD_SECONDS:-0}" --upload-log upload.log
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: ${{ !cancelled() }}
-        with:
-          name: docs-visual-stats-${{ matrix.shard }}
-          path: tests/visual/stats-${{ matrix.shard }}.json
-          retention-days: 30
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: ${{ failure() }}
-        with:
-          name: docs-visual-test-results-${{ matrix.shard }}
-          path: tests/visual/test-results/**/trace.zip
-          if-no-files-found: ignore
-          retention-days: 3
-
-  summary:
-    name: Run numbers
-    needs: capture
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: tests/visual
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22"
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: docs-visual-stats-*
-          path: tests/visual/stats
-          merge-multiple: true
-
-      - name: Combine shard numbers into the job summary
-        run: node scripts/cogs.mjs combine stats/*.json
+            --shard "$(( ${{ matrix.shard }} - 1 ))" --shards "$SHARDS"

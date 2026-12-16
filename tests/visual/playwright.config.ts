@@ -30,7 +30,6 @@ export default defineConfig<VisualtestsOptions>({
 		timezoneId: "UTC",
 		reducedMotion: "reduce",
 		serviceWorkers: "block",
-		trace: "retain-on-failure",
 		launchOptions: {
 			// Chromium rasterises a full-page capture in tiles within a GPU memory budget; on the
 			// longest pages (servers/tools is ~42,000 px) the default budget drops tiles near the

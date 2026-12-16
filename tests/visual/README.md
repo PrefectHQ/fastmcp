@@ -8,14 +8,12 @@ cd tests/visual
 npm ci
 npm exec -- playwright install chromium
 npm test                         # starts the local Mintlify server
-npm run cogs -- collect          # summarizes the PNGs in test-results/
 ```
 
 ## CI
 
-The **Docs visual tests** workflow runs when docs or the screenshot suite change.
-Fork pull requests get downloadable `docs-screenshots-*` artifacts for manual
-review.
+The **Docs visual tests** workflow runs on same-repository pull requests and
+pushes to `main` that change the docs or the screenshot suite.
 
 To enable visual comparisons, install the [Visualtests GitHub App](https://visualtests.dev)
 for the repository, set the Actions repository variable `VISUALTESTS_ENABLED` to
