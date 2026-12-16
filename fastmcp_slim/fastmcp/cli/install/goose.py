@@ -192,16 +192,29 @@ async def goose_command(
         )
         sys.exit(1)
 
-    file, server_object, name, with_packages, _env_dict = await process_common_args(
-        server_spec, server_name, with_packages, env_vars, env_file
+    file, server_object, name, environment, _env_dict = await process_common_args(
+        server_spec, server_name, with_packages, env_vars, env_file, python=python
     )
+
+    unsupported = [
+        field
+        for field in ("project", "requirements", "editable")
+        if getattr(environment, field)
+    ]
+    if unsupported:
+        print(
+            "[yellow]Goose runs servers with uvx, which cannot use these fastmcp.json "
+            f"environment fields: {', '.join(unsupported)}. If your server needs them, "
+            "use `fastmcp install mcp-json` to generate a config, then add it to your "
+            "Goose config file.[/yellow]"
+        )
 
     success = install_goose(
         file=file,
         server_object=server_object,
         name=name,
-        with_packages=with_packages,
-        python_version=python,
+        with_packages=environment.dependencies,
+        python_version=environment.python,
     )
 
     if not success:

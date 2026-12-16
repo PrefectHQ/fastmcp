@@ -195,20 +195,28 @@ async def claude_desktop_command(
     with_editable = with_editable or []
     with_packages = with_packages or []
     env_vars = env_vars or []
-    file, server_object, name, with_packages, env_dict = await process_common_args(
-        server_spec, server_name, with_packages, env_vars, env_file
+    file, server_object, name, environment, env_dict = await process_common_args(
+        server_spec,
+        server_name,
+        with_packages,
+        env_vars,
+        env_file,
+        python=python,
+        with_requirements=with_requirements,
+        project=project,
+        with_editable=with_editable,
     )
 
     success = install_claude_desktop(
         file=file,
         server_object=server_object,
         name=name,
-        with_editable=with_editable,
-        with_packages=with_packages,
+        with_editable=environment.editable,
+        with_packages=environment.dependencies,
         env_vars=env_dict,
-        python_version=python,
-        with_requirements=with_requirements,
-        project=project,
+        python_version=environment.python,
+        with_requirements=environment.requirements,
+        project=environment.project,
         config_path=config_path,
     )
 

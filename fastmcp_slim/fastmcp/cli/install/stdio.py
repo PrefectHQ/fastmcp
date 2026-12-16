@@ -137,19 +137,27 @@ async def stdio_command(
     """
     with_editable = with_editable or []
     with_packages = with_packages or []
-    file, server_object, _name, packages, _env_dict = await process_common_args(
-        server_spec, server_name, with_packages, [], None
+    file, server_object, _name, environment, _env_dict = await process_common_args(
+        server_spec,
+        server_name,
+        with_packages,
+        [],
+        None,
+        python=python,
+        with_requirements=with_requirements,
+        project=project,
+        with_editable=with_editable,
     )
 
     success = install_stdio(
         file=file,
         server_object=server_object,
-        with_editable=with_editable,
-        with_packages=packages,
+        with_editable=environment.editable,
+        with_packages=environment.dependencies,
         copy=copy,
-        python_version=python,
-        with_requirements=with_requirements,
-        project=project,
+        python_version=environment.python,
+        with_requirements=environment.requirements,
+        project=environment.project,
     )
 
     if not success:

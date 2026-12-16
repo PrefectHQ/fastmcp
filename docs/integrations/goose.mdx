@@ -103,7 +103,7 @@ fastmcp install goose server.py --python 3.11
 ```
 
 <Note>
-The Goose install uses `uvx`, which does not support `--project`, `--with-requirements`, or `--with-editable`. If you need these options, use `fastmcp install mcp-json` to generate a full configuration and add it to Goose manually.
+The Goose install uses `uvx`, which does not support `--project`, `--with-requirements`, or `--with-editable`. The `project`, `requirements`, and `editable` fields of a `fastmcp.json` are left out with a warning. If you need these options, use `fastmcp install mcp-json` to generate a full configuration and add it to Goose manually.
 </Note>
 
 #### Environment Variables

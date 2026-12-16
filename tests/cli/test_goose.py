@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlparse
@@ -11,6 +12,7 @@ from fastmcp.cli.install.goose import (
     goose_command,
     install_goose,
 )
+from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
 
 class TestSlugify:
@@ -277,22 +279,89 @@ class TestGooseCommand:
     @patch("fastmcp.cli.install.goose.install_goose")
     @patch("fastmcp.cli.install.goose.process_common_args")
     async def test_basic(self, mock_process, mock_install):
-        mock_process.return_value = (Path("server.py"), None, "test-server", [], {})
+        mock_process.return_value = (
+            Path("server.py"),
+            None,
+            "test-server",
+            UVEnvironment(),
+            {},
+        )
         mock_install.return_value = True
         await goose_command("server.py")
         mock_install.assert_called_once_with(
             file=Path("server.py"),
             server_object=None,
             name="test-server",
-            with_packages=[],
+            with_packages=None,
             python_version=None,
         )
 
     @patch("fastmcp.cli.install.goose.install_goose")
     @patch("fastmcp.cli.install.goose.process_common_args")
     async def test_failure_exits(self, mock_process, mock_install):
-        mock_process.return_value = (Path("server.py"), None, "test-server", [], {})
+        mock_process.return_value = (
+            Path("server.py"),
+            None,
+            "test-server",
+            UVEnvironment(),
+            {},
+        )
         mock_install.return_value = False
         with pytest.raises(SystemExit) as exc_info:
             await goose_command("server.py")
         assert exc_info.value.code == 1
+
+    @pytest.mark.parametrize(
+        "environment,ignored",
+        [
+            ({}, None),
+            (
+                {
+                    "project": ".",
+                    "requirements": "requirements.txt",
+                    "editable": ["lib"],
+                },
+                "project, requirements, editable",
+            ),
+        ],
+        ids=["supported", "unsupported"],
+    )
+    @patch("fastmcp.cli.install.goose.open_deeplink", return_value=True)
+    async def test_config_environment(
+        self,
+        mock_open,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        environment: dict[str, object],
+        ignored: str | None,
+    ):
+        """uvx takes the config's python and dependencies; other fields are reported."""
+        (tmp_path / "server.py").write_text(
+            "from fastmcp import FastMCP\n\nmcp = FastMCP('demo')\n"
+        )
+        environment = {"python": "3.12", "dependencies": ["rich"], **environment}
+        config = tmp_path / "fastmcp.json"
+        config.write_text(
+            json.dumps({"source": {"path": "server.py"}, "environment": environment})
+        )
+
+        await goose_command(str(config))
+
+        arguments = parse_qs(urlparse(mock_open.call_args.args[0]).query)["arg"]
+        assert arguments == [
+            "--python",
+            "3.12",
+            "--with",
+            "rich",
+            "fastmcp",
+            "run",
+            str((tmp_path / "server.py").resolve()),
+        ]
+        output = " ".join(capsys.readouterr().out.split())
+        if ignored is None:
+            assert "cannot use" not in output
+        else:
+            assert (
+                f"cannot use these fastmcp.json environment fields: {ignored}" in output
+            )
+            assert "fastmcp install mcp-json" in output

@@ -18,6 +18,7 @@ from rich import print
 
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config import MCPServerConfig
+from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 from fastmcp.utilities.mcp_server_config.v1.sources.filesystem import FileSystemSource
 
 logger = get_logger(__name__)
@@ -185,10 +186,17 @@ async def process_common_args(
     with_packages: list[str] | None,
     env_vars: list[str] | None,
     env_file: Path | None,
-) -> tuple[Path, str | None, str, list[str], dict[str, str] | None]:
+    *,
+    python: str | None = None,
+    with_requirements: Path | None = None,
+    project: Path | None = None,
+    with_editable: list[Path] | None = None,
+) -> tuple[Path, str | None, str, UVEnvironment, dict[str, str] | None]:
     """Process common arguments shared by all install commands.
 
     Handles both fastmcp.json config files and traditional file.py:object syntax.
+    The returned environment combines the config's with the command line's, which
+    takes precedence as in `fastmcp run`. Its paths are absolute.
     """
     # Convert None to empty lists for list parameters
     with_packages = with_packages or []
@@ -214,12 +222,6 @@ async def process_common_args(
             else:
                 # It's a MCPServerConfig
                 config = MCPServerConfig.from_file(config_path)
-
-                # Merge packages from config if not overridden
-                if config.environment.dependencies:
-                    # Merge with CLI packages (CLI takes precedence)
-                    config_packages = list(config.environment.dependencies)
-                    with_packages = list(set(with_packages + config_packages))
         except (json.JSONDecodeError, ValidationError) as e:
             print(f"[red]Invalid configuration file: {e}[/red]")
             sys.exit(1)
@@ -227,6 +229,20 @@ async def process_common_args(
         # Create config from file path
         source = FileSystemSource(path=server_spec)
         config = MCPServerConfig(source=source)
+
+    # Command-line values override the config's environment, and packages are merged.
+    # Paths are resolved here because importing the server below can change the
+    # working directory; from_file() already made the config's paths absolute.
+    environment = config.environment
+    environment.dependencies = list({*with_packages, *(environment.dependencies or [])})
+    if python:
+        environment.python = python
+    if with_requirements:
+        environment.requirements = with_requirements.resolve()
+    if project:
+        environment.project = project.resolve()
+    if with_editable:
+        environment.editable = [path.resolve() for path in with_editable]
 
     # Extract file and server_object from the source
     # The FileSystemSource handles parsing path:object syntax
@@ -248,7 +264,7 @@ async def process_common_args(
             "file": str(file),
             "server_name": server_name,
             "server_object": server_object,
-            "with_packages": with_packages,
+            "with_packages": environment.dependencies,
         },
     )
 
@@ -296,7 +312,7 @@ async def process_common_args(
             key, value = parse_env_var(env_var)
             env_dict[key] = value
 
-    return file, server_object, name, with_packages, env_dict
+    return file, server_object, name, environment, env_dict
 
 
 def open_deeplink(url: str, *, expected_scheme: str) -> bool:
