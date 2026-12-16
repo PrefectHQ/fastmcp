@@ -555,3 +555,17 @@ def test_skeptical_authors_get_the_heavy_review():
     assert below_minimum("standard", "heavy")
     assert not below_minimum("heavy", "heavy")
     assert not below_minimum("light", None)
+
+
+@pytest.mark.parametrize("days", [7, 180])
+def test_reassess_moves_a_merge_vouch_when_its_length_changes(days):
+    store = MemoryStore()
+    items = [merged(40, BOB)]
+    sync_graph(store, items, lambda path: {}, CONFIG, NOW, complete=True)
+    changed = CONFIG.model_copy(update={"merge_vouch_days": days})
+    again = sync_graph(
+        store, items, lambda path: {}, changed, NOW, complete=True, reassess=True
+    )
+    assert again["vouches"] == 1
+    ends = datetime(2026, 11, 22, tzinfo=UTC) + timedelta(days=days)
+    assert Graph(store.records()).triage_edge(2)["expiresAt"] == stamp(ends)

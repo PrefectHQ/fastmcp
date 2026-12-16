@@ -489,10 +489,16 @@ def decide(
         expires = newest_merge + timedelta(days=config.merge_vouch_days)
     else:
         kind, reason = "hold", "held: " + ", ".join(reasons)
+    # A merge vouch's end date follows from the merge, so a changed
+    # `merge_vouch_days` rewrites it; skepticism's runs from when triage saw it.
+    same_end = kind != "vouch" or edge.get("expiresAt") == (
+        stamp(expires) if expires else None
+    )
     if (
         edge.get("kind") == kind
         and edge.get("reason") == reason
         and set(numbers) <= set(edge.get("merged", []))
+        and same_end
         and not lapsed(edge, now)
     ):
         return None
