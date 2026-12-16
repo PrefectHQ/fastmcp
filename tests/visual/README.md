@@ -18,8 +18,8 @@ pushes to `main` that change the docs or the screenshot suite.
 To enable visual comparisons, install the [Visualtests GitHub App](https://visualtests.dev)
 for the repository, set the Actions repository variable `VISUALTESTS_ENABLED` to
 `true`, and run **Docs visual tests** on `main` to create the baseline. Future
-runs on `main` update it, and same-repository pull requests get a comparison
-through GitHub OIDC.
+runs on `main` update it, and same-repository pull requests get a comparison.
+The Visualtests action uploads the screenshots using GitHub OIDC.
 
 ## Which pages
 

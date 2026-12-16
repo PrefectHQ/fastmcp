@@ -28,9 +28,6 @@ defaults:
     shell: bash
     working-directory: tests/visual
 
-env:
-  SHARDS: 2
-
 jobs:
   capture:
     name: Capture docs (shard ${{ matrix.shard }})
@@ -60,12 +57,14 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Capture screenshots
-        run: npx playwright test --shard="${{ matrix.shard }}/$SHARDS"
+        run: npm test -- --shard="${{ matrix.shard }}/${{ strategy.job-total }}"
 
       - name: Upload to visualtests
         if: >-
           vars.VISUALTESTS_ENABLED == 'true' &&
           (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
-        run: |
-          npx visualtests upload test-results --suite docs \
-            --shard "$(( ${{ matrix.shard }} - 1 ))" --shards "$SHARDS"
+        uses: visualtests-dev/action@25b374cbaeb284735ee27e5ebda9572ce36ea6ac
+        with:
+          working-directory: tests/visual
+          suite: docs
+          shard: ${{ matrix.shard }}/${{ strategy.job-total }}
