@@ -427,7 +427,7 @@ class TransportMixin:
                         await server.serve()
                 except anyio.get_cancelled_exc_class():
                     # Cancelling serve() skips the shutdown that closes uvicorn's listeners.
-                    for listener in server.servers:
+                    for listener in getattr(server, "servers", ()):
                         listener.close()
                     raise
 

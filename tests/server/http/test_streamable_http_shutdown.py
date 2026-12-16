@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock
 
 import anyio
 import pytest
+from starlette.middleware import Middleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from fastmcp.server import FastMCP
 from fastmcp.utilities.http import find_available_port
@@ -58,3 +60,36 @@ async def test_cancelled_run_http_async_stops_listening():
 
     with pytest.raises(ConnectionRefusedError):
         await asyncio.open_connection("127.0.0.1", port)
+
+
+class _HoldLifespanStartup:
+    def __init__(self, app: ASGIApp, entered: anyio.Event) -> None:
+        self.app = app
+        self.entered = entered
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan":
+            self.entered.set()
+            await anyio.sleep_forever()
+        await self.app(scope, receive, send)
+
+
+async def test_cancelling_run_http_async_during_startup_preserves_cancellation():
+    server = FastMCP(name="CancelDuringStartupTest")
+    port = find_available_port()
+    entered = anyio.Event()
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(
+            partial(
+                server.run_http_async,
+                host="127.0.0.1",
+                port=port,
+                show_banner=False,
+                middleware=[Middleware(_HoldLifespanStartup, entered=entered)],
+            )
+        )
+        await entered.wait()
+        tg.cancel_scope.cancel()
+
+    assert tg.cancel_scope.cancelled_caught
