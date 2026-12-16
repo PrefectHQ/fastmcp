@@ -13,13 +13,25 @@ export const MARKER = "<!-- fastmcp-format-check -->";
 const GUIDE =
   "https://github.com/PrefectHQ/fastmcp/blob/main/CONTRIBUTING.md#issue-and-pr-format";
 
+// Drops HTML comments; an unclosed one runs to the end. The result is only
+// tested for being empty, never rendered.
+function withoutComments(text) {
+  let kept = "";
+  let at = 0;
+  for (;;) {
+    const open = text.indexOf("<!--", at);
+    if (open === -1) return kept + text.slice(at);
+    kept += text.slice(at, open);
+    const close = text.indexOf("-->", open + 4);
+    if (close === -1) return kept;
+    at = close + 3;
+  }
+}
+
 // Text a person wrote: no HTML comments, headings, checklist lines, issue-closing
 // lines or the issue forms' "_No response_" placeholder.
 export function prose(text) {
-  return (text || "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    // An unclosed comment marker is not prose either.
-    .replace(/<!--|-->/g, "")
+  return withoutComments(text || "")
     .split("\n")
     .map((line) => line.trim())
     .filter(
