@@ -652,7 +652,7 @@ class ProxyResource(Resource):
     ) -> ProxyResource:
         """Factory method to create a ProxyResource from a raw MCP resource schema."""
 
-        return cls(
+        resource = cls(
             client_factory=client_factory,
             identity=identity,
             uri=mcp_resource.uri,
@@ -667,6 +667,12 @@ class ProxyResource(Resource):
             tags=get_fastmcp_metadata(mcp_resource.meta).get("tags", []),
             task_config=TaskConfig(mode="forbidden"),
         )
+        # Same AnyUrl rewrite as FastMCPProviderResource.wrap(). The backend only
+        # knows the URI it listed, so list and read with that one.
+        if str(resource.uri) != mcp_resource.uri:
+            resource._backend_uri = mcp_resource.uri
+            resource = resource.model_copy(update={"uri": mcp_resource.uri})
+        return resource
 
     async def read(self) -> ResourceResult:
         """Read the resource content from the remote server."""

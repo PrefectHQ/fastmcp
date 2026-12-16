@@ -150,9 +150,10 @@ class FastMCPProviderResource(Resource):
     @classmethod
     def wrap(cls, server: Any, resource: Resource) -> FastMCPProviderResource:
         """Wrap a Resource to delegate reading to the server's middleware."""
-        return cls(
+        uri = str(resource.uri)
+        wrapped = cls(
             server=server,
-            original_uri=str(resource.uri),
+            original_uri=uri,
             uri=resource.uri,
             version=resource.version,
             name=resource.name,
@@ -165,6 +166,11 @@ class FastMCPProviderResource(Resource):
             title=resource.title,
             icons=resource.icons,
         )
+        # AnyUrl turns file://ns//docs/a.txt into file://ns/docs/a.txt, which the
+        # namespace can't reverse. Put the listed string back.
+        if str(wrapped.uri) != uri:
+            wrapped = wrapped.model_copy(update={"uri": uri})
+        return wrapped
 
     async def _read(self) -> ResourceResult:
         """Delegate to the child server's read_resource().
