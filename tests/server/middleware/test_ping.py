@@ -147,27 +147,25 @@ class TestPingLoop:
     """Test the ping loop behavior."""
 
     async def test_ping_loop_sends_pings_at_interval(self):
-        """Test that ping loop sends pings at configured interval."""
+        """Test that ping loop keeps sending pings until the session closes."""
         middleware = PingMiddleware(interval_ms=50)
 
         mock_session = MagicMock()
-        mock_session.send_ping = AsyncMock()
+        # Two pings succeed, the third finds the stream closed and ends the
+        # loop. Counting pings instead of timing a window keeps this from
+        # flaking when a loaded runner stalls the event loop.
+        mock_session.send_ping = AsyncMock(
+            side_effect=[None, None, anyio.ClosedResourceError()]
+        )
 
         session_id = id(mock_session)
         middleware._active_sessions.add(session_id)
 
-        # Run ping loop for a short time then cancel. A generous 1s window
-        # keeps the >=2-ping assertion robust against CI runner stalls: at a
-        # 50ms interval ~18 pings are expected, so even a multi-hundred-ms
-        # starvation pause leaves ample headroom. The old 0.35s window left
-        # only ~250ms of slack and flaked on loaded runners (Python 3.14
-        # lane on main, actions run 47227306245: the second ping landed after
-        # the deadline and only 1 ping was counted).
-        with anyio.move_on_after(1.0):
+        with anyio.fail_after(10):
             await middleware._ping_loop(mock_session, session_id)
 
-        # Should have sent at least 2 pings in 1s with 50ms interval
-        assert mock_session.send_ping.call_count >= 2
+        assert mock_session.send_ping.call_count == 3
+        assert session_id not in middleware._active_sessions
 
     async def test_ping_loop_cleans_up_on_cancellation(self):
         """Test that session is removed from active sessions on cancellation."""

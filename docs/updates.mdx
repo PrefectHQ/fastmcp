@@ -6,6 +6,18 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.10" description="December 15, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.10: Hang Ten"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.10"
+cta="Read the release notes"
+>
+This release ships security fixes, and two of them change behavior. OpenAPI tools now reject path parameter values that contain slashes, as they already rejected dot segments; APIs that need slashes in path values, such as GitLab project paths, pass `allow_path_slashes=True` to `from_openapi`, `from_fastapi` or `OpenAPIProvider`. Object arguments sent as separate query parameters or cookies can no longer carry keys their schema forbids, or undeclared keys that would override another parameter of the request, including one pinned on the HTTP client. Multi-round-trip `input_responses` and `request_state` are read only by their wire names, and the `fastmcp dev apps` host keeps the app frame on the app's page.
+
+Thanks to our 65 contributors, including 40 first-time contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 3.4.15" description="December 12, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v3.4.15: Token Resistance"
