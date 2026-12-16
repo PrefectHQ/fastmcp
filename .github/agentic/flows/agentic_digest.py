@@ -56,7 +56,8 @@ GATE_WINDOW = timedelta(days=30)
 GATE_PAGES = 5
 GATE_SENDERS = 10
 GATE_PER_SENDER = 5
-STANDING_ORDER = {"vouched": 0, "denounced": 2}
+# Trusted contributors first, watched ones last; ignored ones are left out.
+STANDING_ORDER = {"vouched": 0, "skeptical": 2}
 # Every number written as an issue reference, in any form `directly_addresses` reads.
 ISSUE_NUMBER = re.compile(r"(?:#|/issues/)(\d+)")
 
@@ -185,7 +186,8 @@ def gate_closed(
     no maintainer has answered on the PR since it was closed. Assigning the author
     reopens the PR and assigning anyone else decides it, so either drops it from
     here. Grouped by contributor: reproduced issues first, then contributors the
-    contributor graph vouches for.
+    contributor graph vouches for, with the ones it is skeptical of last and the
+    ones it denounces left out.
     """
     groups: dict[str, list[dict]] = {}
     issues: dict[int, dict | None] = {}
@@ -232,6 +234,8 @@ def gate_closed(
         prs.sort(key=lambda pr: pr["closed_at"], reverse=True)
         prs.sort(key=lambda pr: not pr["reproduced"])
         known = standing(sender)["standing"] if standing else "unknown"
+        if known == "denounced":
+            continue
         entries.append(
             {
                 "sender": sender,
