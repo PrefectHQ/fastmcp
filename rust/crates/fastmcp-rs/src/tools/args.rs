@@ -3,7 +3,7 @@
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 use crate::{protocol::JsonObject, tools::ToolError};
 
@@ -21,16 +21,76 @@ impl<T: DeserializeOwned + JsonSchema> ToolArgument for T {}
 /// the argument and what it must be, read from the input `schema`, so the
 /// model sees what was wrong and can retry.
 pub(crate) fn parse<A: DeserializeOwned>(
-    arguments: &Value,
+    mut arguments: Value,
     schema: &JsonObject,
 ) -> Result<A, ToolError> {
-    match unknown(arguments, schema) {
-        Some(name) => Err(ToolError::new(format!(
+    if let Some(name) = unknown(&arguments, schema) {
+        return Err(ToolError::new(format!(
             "invalid arguments: {} is not in the schema",
             quoted(name)
-        ))),
-        None => A::deserialize(arguments).map_err(|error| invalid(&error, arguments, schema)),
+        )));
     }
+
+    normalize_integers(&mut arguments, schema);
+    A::deserialize(&arguments).map_err(|error| invalid(&error, &arguments, schema))
+}
+
+fn normalize_integers(value: &mut Value, schema: &JsonObject) {
+    match value {
+        Value::Number(number) if number.is_f64() && expects_integer(schema) => {
+            if let Some(integer) = whole_float(number).and_then(integer_number) {
+                *number = integer;
+            }
+        }
+        Value::Object(object) => {
+            let properties = schema.get("properties").and_then(Value::as_object);
+            let additional = schema.get("additionalProperties");
+            for (name, value) in object {
+                let property = properties
+                    .and_then(|properties| properties.get(name))
+                    .or(additional);
+                if let Some(schema) = property.and_then(Value::as_object) {
+                    normalize_integers(value, schema);
+                }
+            }
+        }
+        Value::Array(items) => {
+            let prefix = schema.get("prefixItems").and_then(Value::as_array);
+            let rest = schema.get("items");
+            for (index, item) in items.iter_mut().enumerate() {
+                let item_schema = prefix.and_then(|prefix| prefix.get(index)).or(rest);
+                if let Some(schema) = item_schema.and_then(Value::as_object) {
+                    normalize_integers(item, schema);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn expects_integer(schema: &JsonObject) -> bool {
+    match schema.get("type") {
+        Some(Value::String(name)) => name == "integer",
+        Some(Value::Array(names)) => {
+            let has_type = |name| names.iter().any(|item| item.as_str() == Some(name));
+            has_type("integer") && !has_type("number")
+        }
+        _ => false,
+    }
+}
+
+fn whole_float(number: &Number) -> Option<f64> {
+    number.as_f64().filter(|value| value.fract() == 0.0)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the caller supplies a whole float"
+)]
+fn integer_number(value: f64) -> Option<Number> {
+    // Python FastMCP excludes both endpoints. This also keeps an out-of-range
+    // integer rounded to -2^63 by serde_json from becoming i64::MIN.
+    (value.abs() < 9_223_372_036_854_775_808.0).then(|| Number::from(value as i64))
 }
 
 /// What is wrong with `arguments` for the input `schema`, in the words of
@@ -135,7 +195,9 @@ fn wrong_type(path: &str, value: &Value, schema: &JsonObject) -> Option<String> 
 
 fn has_type(value: &Value, name: &str) -> bool {
     match (name, value) {
-        ("integer", Value::Number(number)) => number.is_i64() || number.is_u64(),
+        ("integer", Value::Number(number)) => {
+            number.is_i64() || number.is_u64() || whole_float(number).is_some()
+        }
         ("number", Value::Number(_))
         | ("string", Value::String(_))
         | ("boolean", Value::Bool(_))
@@ -192,6 +254,8 @@ fn out_of_bounds(path: &str, value: &Value, schema: &JsonObject) -> Option<Strin
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use rstest::rstest;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -211,16 +275,83 @@ mod tests {
     #[case::from_serde(json!({ "letter": "ab" }), r#"invalid arguments: invalid value: string "ab", expected a character"#)]
     #[case::unknown(json!({ "letter": "a", "extra": 1 }), r#"invalid arguments: "extra" is not in the schema"#)]
     fn bad_arguments_are_tool_errors(#[case] arguments: Value, #[case] message: &str) {
-        let error = parse::<Letter>(&arguments, &input_schema::<Letter>("t")).unwrap_err();
+        let error = parse::<Letter>(arguments, &input_schema::<Letter>("t")).unwrap_err();
 
         assert_eq!(error.to_string(), message);
     }
 
     #[test]
     fn arguments_that_fit_are_parsed() {
-        let parsed = parse::<Letter>(&json!({ "letter": "a" }), &input_schema::<Letter>("t"));
+        let parsed = parse::<Letter>(json!({ "letter": "a" }), &input_schema::<Letter>("t"));
 
         assert!(parsed.is_ok());
+    }
+
+    #[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+    struct Counts {
+        signed: i64,
+        unsigned: u64,
+        nested: Vec<Count>,
+        map: BTreeMap<String, i64>,
+        pair: (i64, Value),
+        ratio: Value,
+    }
+
+    #[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+    struct Count {
+        value: Option<i64>,
+    }
+
+    #[test]
+    fn whole_floats_are_parsed_at_integer_positions() {
+        let arguments = json!({
+            "signed": -9_223_372_036_854_774_784.0,
+            "unsigned": 9_223_372_036_854_774_784.0,
+            "nested": [{ "value": -0.0 }, { "value": null }, { "value": i64::MAX }, { "value": i64::MIN }],
+            "map": { "hey": 2.0 },
+            "pair": [3.0, 4.0],
+            "ratio": 3.0
+        });
+
+        let parsed = parse::<Counts>(arguments, &input_schema::<Counts>("t")).unwrap();
+
+        assert_eq!(
+            parsed,
+            Counts {
+                signed: i64::MIN + 1024,
+                unsigned: (1 << 63) - 1024,
+                nested: vec![
+                    Count { value: Some(0) },
+                    Count { value: None },
+                    Count {
+                        value: Some(i64::MAX)
+                    },
+                    Count {
+                        value: Some(i64::MIN)
+                    },
+                ],
+                map: BTreeMap::from([("hey".to_owned(), 2)]),
+                pair: (3, json!(4.0)),
+                ratio: json!(3.0),
+            }
+        );
+    }
+
+    #[rstest]
+    #[case::positive_boundary("0", "9223372036854775808.0")]
+    #[case::negative_boundary("-9223372036854775808.0", "0")]
+    #[case::raw_underflow("-9223372036854775809", "0")]
+    #[case::unsigned_overflow("0", "18446744073709551616.0")]
+    fn whole_floats_outside_integer_range_are_rejected(
+        #[case] signed: &str,
+        #[case] unsigned: &str,
+    ) {
+        let arguments = serde_json::from_str(&format!(
+            r#"{{"signed":{signed},"unsigned":{unsigned},"nested":[],"map":{{}},"pair":[0,0],"ratio":0}}"#
+        ))
+        .unwrap();
+
+        assert!(parse::<Counts>(arguments, &input_schema::<Counts>("t")).is_err());
     }
 
     fn schema() -> JsonObject {
@@ -249,8 +380,19 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn whole_floats_keep_their_representation_outside_integer_fields() {
+        let arguments = json!({ "count": 3.0, "ratio": 3.0, "any": 3.0 });
+
+        let parsed = parse::<Value>(arguments, &schema()).unwrap();
+
+        assert_eq!(parsed, json!({ "count": 3, "ratio": 3.0, "any": 3.0 }));
+    }
+
     #[rstest]
     #[case::fits(json!({ "count": 3 }), None)]
+    #[case::whole_float(json!({ "count": 3.0 }), None)]
+    #[case::whole_float_above(json!({ "count": 101.0 }), Some(r#""count" must be at most 100"#))]
     #[case::missing(json!({}), Some(r#""count" is required"#))]
     #[case::string_for_integer(json!({ "count": "3" }), Some(r#""count" must be an integer, not a string"#))]
     #[case::float_for_integer(json!({ "count": 2.5 }), Some(r#""count" must be an integer, not 2.5"#))]

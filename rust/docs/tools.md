@@ -217,7 +217,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-serde is strict: it does not turn the string `"2"` into the integer 2.
+For an integer argument, FastMCP converts `3.0` to `3` and `1e2` to `100`.
+Like Python FastMCP, it converts only whole floats strictly between −2⁶³
+and 2⁶³. The result must fit the Rust type. Integer literals keep their
+full range. Fractions and strings such as `"3"` are rejected.
 
 ### Owned arguments and clippy
 
