@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, Generator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from pydantic import AnyUrl
 
@@ -167,8 +168,14 @@ class FastMCPProviderResource(Resource):
             icons=resource.icons,
         )
         # AnyUrl turns file://ns//docs/a.txt into file://ns/docs/a.txt, which the
-        # namespace can't reverse. Put the listed string back.
-        if str(wrapped.uri) != uri:
+        # namespace can't reverse. Put the listed string back for that form only.
+        listed = urlsplit(uri)
+        if (
+            listed.scheme == "file"
+            and listed.netloc
+            and listed.path.startswith("//")
+            and str(wrapped.uri) != uri
+        ):
             wrapped = wrapped.model_copy(update={"uri": uri})
         return wrapped
 

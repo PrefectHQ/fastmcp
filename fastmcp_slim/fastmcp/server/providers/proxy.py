@@ -18,6 +18,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast
+from urllib.parse import urlsplit
 
 import anyio
 import httpx2
@@ -667,9 +668,16 @@ class ProxyResource(Resource):
             tags=get_fastmcp_metadata(mcp_resource.meta).get("tags", []),
             task_config=TaskConfig(mode="forbidden"),
         )
-        # Same AnyUrl rewrite as FastMCPProviderResource.wrap(). The backend only
-        # knows the URI it listed, so list and read with that one.
-        if str(resource.uri) != mcp_resource.uri:
+        # Same AnyUrl rewrite as FastMCPProviderResource.wrap(). Clients send a
+        # file://ns//path URI as listed, so keep that one form; everything else
+        # stays canonical because clients normalize it before reading.
+        listed = urlsplit(mcp_resource.uri)
+        if (
+            listed.scheme == "file"
+            and listed.netloc
+            and listed.path.startswith("//")
+            and str(resource.uri) != mcp_resource.uri
+        ):
             resource._backend_uri = mcp_resource.uri
             resource = resource.model_copy(update={"uri": mcp_resource.uri})
         return resource
