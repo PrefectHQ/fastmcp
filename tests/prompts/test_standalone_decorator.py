@@ -5,6 +5,7 @@ to a server. Functions can be added explicitly via server.add_prompt() or
 discovered by FileSystemProvider.
 """
 
+from functools import partial
 from typing import cast
 
 import pytest
@@ -135,6 +136,39 @@ class TestPromptDecorator:
             @prompt("name1", name="name2")  # type: ignore[call-overload]  # ty:ignore[invalid-argument-type]
             def my_prompt() -> str:
                 return "hello"
+
+    def test_prompt_accepts_partial(self):
+        """The standalone decorator accepts functools.partial like @mcp.prompt."""
+
+        def greet(greeting: str, name: str) -> str:
+            """Greet someone."""
+            return f"{greeting}, {name}!"
+
+        decorated = prompt(partial(greet, "Hi"))
+        metadata = cast(DecoratedPrompt, decorated).__fastmcp__
+        assert isinstance(metadata, PromptMeta)
+        assert metadata.name is None
+
+        mcp = FastMCP("Test")
+        registered = mcp.add_prompt(decorated)
+        assert registered.name == "greet"
+        assert registered.description == "Greet someone."
+
+    async def test_prompt_partial_added_to_server(self):
+        """A partial decorated by the standalone decorator is renderable."""
+
+        def greet(greeting: str, name: str) -> str:
+            """Greet someone."""
+            return f"{greeting}, {name}!"
+
+        decorated = prompt(partial(greet, "Hi"))
+        mcp = FastMCP("Test")
+        mcp.add_prompt(decorated)
+
+        async with Client(mcp) as client:
+            result = await client.get_prompt("greet", {"name": "Ada"})
+
+        assert result.messages[0].content.text == "Hi, Ada!"
 
     async def test_prompt_added_to_server(self):
         """Prompt created by @prompt should work when added to a server."""

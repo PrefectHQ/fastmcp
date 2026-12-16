@@ -7,6 +7,7 @@ discovered by FileSystemProvider.
 
 import subprocess
 import sys
+from functools import partial
 from typing import cast
 
 import pytest
@@ -183,6 +184,40 @@ class TestToolDecorator:
             @tool("name1", name="name2")  # type: ignore[call-overload]  # ty:ignore[invalid-argument-type]
             def my_tool() -> str:
                 return "hello"
+
+    def test_tool_accepts_partial(self):
+        """The standalone decorator accepts functools.partial like @mcp.tool."""
+
+        def add(x: int, y: int) -> int:
+            """Add two numbers."""
+            return x + y
+
+        decorated = tool(partial(add, y=10))
+        metadata = cast(DecoratedTool, decorated).__fastmcp__
+        assert isinstance(metadata, ToolMeta)
+        assert metadata.name is None
+
+        mcp = FastMCP("Test")
+        registered = mcp.add_tool(decorated)
+        assert registered.name == "add"
+        assert registered.description == "Add two numbers."
+        assert registered.parameters["required"] == ["x"]
+
+    async def test_tool_partial_added_to_server(self):
+        """A partial decorated by the standalone decorator is callable."""
+
+        def add(x: int, y: int) -> int:
+            """Add two numbers."""
+            return x + y
+
+        decorated = tool(partial(add, y=10))
+        mcp = FastMCP("Test")
+        mcp.add_tool(decorated)
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("add", {"x": 1})
+
+        assert result.data == 11
 
     async def test_tool_added_to_server(self):
         """Tool created by @tool should work when added to a server."""
