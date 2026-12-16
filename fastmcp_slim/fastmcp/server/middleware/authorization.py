@@ -457,8 +457,12 @@ class AuthMiddleware(Middleware):
         if component is None or component.version is not None:
             # The caller's list may show a lower version, or this may be a template.
             context = await self._pin_resource_version(context)
-            version = _requested_version(context.message.meta)
-            component = await fastmcp.fastmcp.get_resource(str(uri), version=version)
+            pinned = _requested_version(context.message.meta)
+            if pinned != version:
+                version = pinned
+                component = await fastmcp.fastmcp.get_resource(
+                    str(uri), version=version
+                )
         if component is None:
             component = await fastmcp.fastmcp.get_resource_template(
                 str(uri),
