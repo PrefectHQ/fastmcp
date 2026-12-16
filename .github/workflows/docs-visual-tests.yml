@@ -1,0 +1,143 @@
+name: Docs visual tests
+
+# Capture the current Mintlify guides. Repositories that enable Visualtests can
+# compare same-repository pull requests against the baseline from main.
+
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "tests/visual/**"
+      - ".github/workflows/docs-visual-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "tests/visual/**"
+      - ".github/workflows/docs-visual-tests.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: docs-visual-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: tests/visual
+
+env:
+  SHARDS: 2
+
+jobs:
+  capture:
+    name: Capture docs (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # visualtests upload authenticates with the job's OIDC token
+    # Browser, fonts and OS fixed by the image, so screenshots don't change with the runner image.
+    container: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Record start time
+        working-directory: .
+        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The upload finds its reference build among the last 200 commits.
+          fetch-depth: 201
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Capture screenshots
+        run: |
+          started=$(date +%s)
+          npx playwright test --shard="${{ matrix.shard }}/$SHARDS"
+          echo "CAPTURE_SECONDS=$(( $(date +%s) - started ))" >> "$GITHUB_ENV"
+
+      - name: Upload to visualtests
+        if: >-
+          vars.VISUALTESTS_ENABLED == 'true' &&
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.event.pull_request.user.login != 'dependabot[bot]' ||
+           github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+        run: |
+          set -o pipefail
+          started=$(date +%s)
+          status=0
+          npx visualtests upload test-results --suite docs \
+            --shard "$(( ${{ matrix.shard }} - 1 ))" --shards "$SHARDS" 2>&1 | tee upload.log || status=$?
+          echo "UPLOAD_SECONDS=$(( $(date +%s) - started ))" >> "$GITHUB_ENV"
+          exit "$status"
+
+      - name: Save screenshots for fork pull requests
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name != github.repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: docs-screenshots-${{ matrix.shard }}
+          path: tests/visual/test-results/**/*.png
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Record run numbers
+        if: ${{ !cancelled() }}
+        run: |
+          node scripts/cogs.mjs collect --shard "${{ matrix.shard }}/$SHARDS" \
+            --out "stats-${{ matrix.shard }}.json" --started-at "$JOB_STARTED" \
+            --capture-seconds "${CAPTURE_SECONDS:-0}" \
+            --upload-seconds "${UPLOAD_SECONDS:-0}" --upload-log upload.log
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: docs-visual-stats-${{ matrix.shard }}
+          path: tests/visual/stats-${{ matrix.shard }}.json
+          retention-days: 30
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ failure() }}
+        with:
+          name: docs-visual-test-results-${{ matrix.shard }}
+          path: tests/visual/test-results/**/trace.zip
+          if-no-files-found: ignore
+          retention-days: 3
+
+  summary:
+    name: Run numbers
+    needs: capture
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/visual
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: docs-visual-stats-*
+          path: tests/visual/stats
+          merge-multiple: true
+
+      - name: Combine shard numbers into the job summary
+        run: node scripts/cogs.mjs combine stats/*.json
