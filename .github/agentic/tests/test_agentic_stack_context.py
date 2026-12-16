@@ -260,3 +260,55 @@ def test_fixing_and_canonical_prs_outrank_prs_that_only_mention_the_issue():
     kept = contributions(prs, evidence)
     assert [row["number"] for row in kept] == [2, 3, 13, 14, 15, 16]
     assert [row["number"] for row in evidence["other_linked_prs"]] == [11, 12]
+
+
+def budget_case(responses, states, comment):
+    raw = {
+        "complete": True,
+        "issue": {"number": 1},
+        "comments": [{"id": 1, "body": comment, "user": {"login": "reporter"}}],
+        "timeline": [],
+        "prs": [],
+    }
+    for number, state in enumerate(states, start=10):
+        head = f"{number:040d}"
+        responses[f"/repos/PrefectHQ/fastmcp/compare/{BASE}...{head}?per_page=100"] = (
+            change("+" + "x" * 20000)
+        )
+        responses[f"/repos/PrefectHQ/fastmcp/pulls/{number}"] = {
+            "head": {"sha": head},
+            "updated_at": "now",
+        }
+        raw["prs"].append(
+            {
+                "number": number,
+                "state": state,
+                "merged": False,
+                "base_sha": BASE,
+                "head_sha": head,
+                "updated_at": "now",
+                "body": "Fixes #1",
+                "reviews": [],
+                "review_comments": [],
+            }
+        )
+    return {"evidence": raw, "route": {}, "group_rationale": "budget"}
+
+
+def test_closed_attempt_diffs_give_way_before_the_budget_fails(source):
+    responses, read = source
+    item = budget_case(responses, ["closed"] * 5 + ["open"], "x" * 100000)
+    result = assessment_context(item, read)
+    prs = {pr["number"]: pr for pr in result["evidence"]["prs"]}
+    omitted = result["evidence"]["omitted_revision_evidence"]
+    assert len(json.dumps(result).encode()) <= 160000
+    assert omitted and omitted == list(range(10, 10 + len(omitted)))
+    assert all("revision_evidence" not in prs[n] for n in omitted)
+    assert "revision_evidence" in prs[15]
+
+
+def test_context_still_fails_when_closed_diffs_are_not_enough(source):
+    responses, read = source
+    item = budget_case(responses, ["closed", "open"], "x" * 170000)
+    with pytest.raises(ValueError, match="160 KB"):
+        assessment_context(item, read)
