@@ -128,7 +128,8 @@ jobs:
     permissions:
       contents: read
       issues: write
-      pull-requests: read
+      # Adding a label to a pull request needs write access to pull requests.
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
