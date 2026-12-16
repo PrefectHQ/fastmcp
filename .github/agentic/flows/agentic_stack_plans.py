@@ -362,6 +362,10 @@ adversarial-review skill in instructions.files; it holds the review standards. R
 actionable disposition, not another investigation summary. context.outcome contains executed
 reproduction or contribution checks; context.evidence contains current contribution history.
 Report actual commands and results in reason. Never claim checks you did not execute.
+A people card's graph is the maintainers' private contributor graph: when it says skeptical,
+hold a review_existing for that author to a higher bar (the scenario must reproduce for
+someone else and the fix must be checked, not taken on the author's word). Never mention it
+or its reason in anything public.
 Return prepare_fix only for a worthwhile reproduced supported bug without competing work or
 unresolved consequential findings. Return review_existing for a supplied contribution and name
 the exact PR and revision in next_action. Return repair_evidence for invalid/incomplete evidence,
