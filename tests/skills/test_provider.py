@@ -296,6 +296,45 @@ async def test_transform_that_refuses_a_file_hides_skill():
         assert await client.list_skills() == []
 
 
+async def test_server_that_refuses_a_file_hides_skill():
+    class Refusing(FastMCP):
+        async def _get_resource(self, uri: str, version: Any = None) -> Any:
+            if uri == "skill://review/notes.md":
+                return None
+            return await super()._get_resource(uri, version)
+
+    server = Refusing("Skills", providers=[SkillCatalogProvider([REVIEW])])
+    async with skills_client(server) as client:
+        assert await client.list_skills() == []
+
+
+async def test_file_auth_hides_skill():
+    class Restricted(SkillCatalogProvider):
+        _get_resource = Provider._get_resource
+
+        async def _list_resources(self) -> Sequence[Resource]:
+            return [
+                resource.model_copy(update={"auth": lambda ctx: False})
+                for resource in await super()._list_resources()
+            ]
+
+    async with skills_client(serve(Restricted([REVIEW]))) as client:
+        assert await client.list_skills() == []
+
+
+async def test_failing_provider_fails_list_skills_in_strict_mode():
+    class Broken(Provider):
+        async def _get_resource(self, uri: str, version: Any = None) -> None:
+            raise RuntimeError("down")
+
+    server = serve(SkillCatalogProvider([REVIEW]))
+    server.add_provider(Broken())
+    server.provider_error_strategy = "raise"
+    async with skills_client(server) as client:
+        with pytest.raises(MCPError):
+            await client.list_skills()
+
+
 async def test_unlisted_file_is_resolved_as_a_read():
     class UnlistedNotes(SkillCatalogProvider):
         async def _list_resources(self):

@@ -34,6 +34,7 @@ FILES = {
     for skill in SKILLS
     for path, data in skill.files.items()
 }
+ONE_FILE = frozenset({"skill://a/x.md"})
 
 # ---------------------------------------------------------------------------
 # what can stand between a listed file and its read
@@ -75,6 +76,22 @@ class RefuseLookups(Transform):
         return None if uri in self.uris else await call_next(uri, version=version)
 
 
+class ShadowLookups(Transform):
+    def __init__(self, uris: frozenset[str]) -> None:
+        self.uris = uris
+
+    async def get_resource(
+        self,
+        uri: str,
+        call_next: GetResourceNext,
+        *,
+        version: VersionSpec | None = None,
+    ) -> Resource | None:
+        if uri in self.uris:
+            return shadow(uri)
+        return await call_next(uri, version=version)
+
+
 def shadow(uri: str) -> Resource:
     return Resource.from_function(lambda: "shadow", uri=uri, name="shadow")
 
@@ -104,6 +121,10 @@ class Layer:
                 provider = shadows(uris)
                 provider.add_transform(HideFromListings(uris))
                 server.add_provider(provider)
+            case "lookup-only shadow":
+                provider = LocalProvider()
+                provider.add_transform(ShadowLookups(uris))
+                server.add_provider(provider)
             case "hide":
                 server.add_transform(HideFromListings(uris))
             case "refuse":
@@ -125,6 +146,7 @@ KINDS = [
     "unlisted",
     "shadow",
     "hidden shadow",
+    "lookup-only shadow",
     "hide",
     "refuse",
     "disable",
@@ -153,16 +175,10 @@ async def reads_as_authored(client: Client, uri: str) -> bool:
 
 
 @given(before=layers, after=layers, mounted=st.booleans())
-@example(
-    before=[],
-    after=[Layer("refuse", frozenset({"skill://a/x.md"}))],
-    mounted=False,
-)
-@example(
-    before=[Layer("hidden shadow", frozenset({"skill://a/x.md"}))],
-    after=[],
-    mounted=False,
-)
+@example(before=[], after=[Layer("refuse", ONE_FILE)], mounted=False)
+@example(before=[], after=[Layer("disable", ONE_FILE)], mounted=False)
+@example(before=[Layer("hidden shadow", ONE_FILE)], after=[], mounted=False)
+@example(before=[Layer("lookup-only shadow", ONE_FILE)], after=[], mounted=False)
 def test_a_skill_is_listed_when_every_file_can_be_read(before, after, mounted):
     note(f"before={before} after={after} mounted={mounted}")
     server = FastMCP("s")

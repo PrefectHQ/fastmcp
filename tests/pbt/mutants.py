@@ -59,6 +59,13 @@ MUTANTS: dict[str, list[dict[str, str]]] = {
             "test": SKILLS,
         },
         {
+            "name": "lookup-only transforms on a provider trusted",
+            "file": ROUTING,
+            "old": "if not _look_up_as_they_list(provider.transforms):",
+            "new": "if False:",
+            "test": SKILLS,
+        },
+        {
             "name": "first of several listed resources trusted",
             "file": ROUTING,
             "old": "if counts[str(r.uri)] == 1",
