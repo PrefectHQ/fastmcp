@@ -273,3 +273,52 @@ async def test_json_or_file_alternatives_both_return(
     (resource,) = [c for c in file_result.content if isinstance(c, EmbeddedResource)]
     assert resource.resource.mime_type == "application/zip"
     assert base64.b64decode(resource.resource.blob) == ZIP_BYTES
+
+
+async def _call_text_route(body: str) -> Any:
+    """Call a tool whose route is declared and served as `text/plain`."""
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Text", "version": "1"},
+        "paths": {
+            "/value": {
+                "get": {
+                    "operationId": "get_value",
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {"text/plain": {"schema": {"type": "string"}}},
+                        }
+                    },
+                }
+            }
+        },
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200, content=body, headers={"content-type": "text/plain"}
+        )
+
+    async with httpx2.AsyncClient(
+        base_url="http://test", transport=httpx2.MockTransport(handler)
+    ) as http:
+        server = FastMCP.from_openapi(openapi_spec=spec, client=http)
+        async with Client(server) as client:
+            return await client.call_tool("get_value", {})
+
+
+@pytest.mark.parametrize(
+    "body", ["1.10", "20261216", "1e3", "true", "null", '"quoted"', "NaN"]
+)
+async def test_text_body_that_is_a_json_scalar_is_returned_unchanged(body: str):
+    result = await _call_text_route(body)
+
+    assert [c.text for c in result.content if isinstance(c, TextContent)] == [body]
+    assert result.structured_content is None
+
+
+async def test_json_object_served_as_text_keeps_structured_content():
+    result = await _call_text_route('{"name": "a"}')
+
+    assert result.structured_content == {"name": "a"}
