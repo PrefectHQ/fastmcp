@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import inspect
+import json
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -164,6 +165,24 @@ class EventRegistration:
                 + (f"{where}: {first['msg']}" if where else first["msg"]),
             ) from None
 
+    def _validate_event_data(self, data: dict[str, Any]) -> BaseModel:
+        """Rebuild `self.model` from Python values or JSON-dumped event payloads.
+
+        Emitted events are dumped with ``mode="json"``, which encodes types such
+        as ``date``, ``datetime``, ``UUID``, and ``Decimal`` as JSON values.
+        ``ConfigDict(strict=True)`` models reject those JSON encodings under
+        Python-mode ``model_validate()``, so fall back to JSON validation when
+        possible while keeping strict JSON rules and reader Python objects.
+        """
+        try:
+            return self.model.model_validate(copy.deepcopy(data))
+        except ValidationError as exc:
+            try:
+                raw = json.dumps(data)
+            except TypeError:
+                raise exc from None
+            return self.model.model_validate_json(raw)
+
     def deliver(
         self, event: Event, arguments: dict[str, Any], *, validate: bool
     ) -> Event | None:
@@ -177,7 +196,7 @@ class EventRegistration:
         # A fresh instance from a copy of the data on every call: the hook
         # sees the event as it came, and a change it makes, even deep inside
         # a nested value, reaches only this subscription.
-        instance = self.model.model_validate(copy.deepcopy(event.data))
+        instance = self._validate_event_data(event.data)
         result = instance if self._hook is None else self._hook(instance, **arguments)
         if result is None:
             return None

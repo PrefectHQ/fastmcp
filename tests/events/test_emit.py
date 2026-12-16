@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from enum import Enum
 from typing import Any
 
@@ -10,7 +10,7 @@ import anyio
 import pytest
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from fastmcp import Client, FastMCP
 from fastmcp_events import (
@@ -379,3 +379,57 @@ async def test_an_inherited_for_subscription_is_the_hook():
         (listed,) = await list_events(c)
     assert listed.input_schema is not None
     assert set(listed.input_schema["properties"]) == {"redact"}
+
+
+class StrictDay(BaseModel):
+    model_config = ConfigDict(strict=True)
+    day: date
+    count: int = 1
+
+    def for_subscription(self, only_day: date | None = None) -> StrictDay | None:
+        if only_day is not None and self.day != only_day:
+            return None
+        return self
+
+
+async def test_strict_model_with_date_and_for_subscription_replays():
+    server = FastMCP("dates")
+    events = EventsExtension()
+    server.add_extension(events)
+    events.event("day.recorded")(StrictDay)
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "day.recorded")
+        await events.emit(StrictDay(day=date(2026, 12, 14), count=2), event_id="d-match")
+        await events.emit(StrictDay(day=date(2026, 12, 15), count=3), event_id="d-other")
+        all_events = await poll_events_mcp(c, "day.recorded", cursor=start.cursor)
+        filtered = await poll_events_mcp(
+            c, "day.recorded", {"only_day": "2026-12-14"}, cursor=start.cursor
+        )
+    assert [e.data for e in all_events.events] == [
+        {"day": "2026-12-14", "count": 2},
+        {"day": "2026-12-15", "count": 3},
+    ]
+    assert [e.event_id for e in filtered.events] == ["d-match"]
+
+
+async def test_strict_model_still_rejects_invalid_json_coercion_in_reader():
+    from fastmcp_events import Event, EventBatch, EventPoll
+
+    server = FastMCP("dates")
+    events = EventsExtension()
+    server.add_extension(events)
+    events.event("day.read")(StrictDay)
+
+    @events.reader(StrictDay)
+    def read(poll: EventPoll) -> EventBatch:
+        if poll.cursor is None:
+            return EventBatch(cursor="0")
+        return EventBatch(
+            events=[Event(data={"day": "2026-12-14", "count": "2"}, event_id="bad")],
+            cursor="1",
+        )
+
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "day.read")
+        with pytest.raises(MCPError):
+            await poll_events_mcp(c, "day.read", cursor=start.cursor)
