@@ -19,6 +19,8 @@ const MAINTAINERS = ["OWNER", "MEMBER", "COLLABORATOR"];
 export function prose(text) {
   return (text || "")
     .replace(/<!--[\s\S]*?-->/g, "")
+    // An unclosed comment marker is not prose either.
+    .replace(/<!--|-->/g, "")
     .split("\n")
     .map((line) => line.trim())
     .filter(
