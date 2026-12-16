@@ -150,8 +150,7 @@ def gh_json(*args: str):
 
 
 MAIN_WORKFLOWS = (
-    "Tests",
-    "Run static analysis",
+    "CI",
     "CodeQL",
     "Downstream smoke",
     "Schema Crash Test",

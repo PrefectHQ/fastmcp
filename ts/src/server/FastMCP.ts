@@ -2,7 +2,7 @@ import type { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/no
 import { hostHeaderValidation, originValidation } from "@modelcontextprotocol/node";
 import type { OAuthServerProvider } from "@modelcontextprotocol/server-legacy/auth";
 import { ProtocolError, ProtocolErrorCode, ResourceNotFoundError, Server, createMcpHandler, legacyStatelessFallback, isLegacyRequest, isJsonContentType, createRequestStateCodec, localhostAllowedHostnames, localhostAllowedOrigins, getOAuthProtectedResourceMetadataUrl, assertCompleteRequestPrompt, assertCompleteRequestResourceTemplate } from "@modelcontextprotocol/server";
-import type { Transport, AuthInfo, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus } from "@modelcontextprotocol/server";
+import type { Transport, AuthInfo, Icon, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus } from "@modelcontextprotocol/server";
 
 // Not exported by @modelcontextprotocol/server (CacheableResultMethod is internal-only);
 // mirrors its CACHEABLE_RESULT_METHODS literal union (SEP-2549 cacheable operations).
@@ -21,7 +21,7 @@ import { parseTemplate as expandTemplate } from 'url-template'
 import { randomUUID } from 'node:crypto'
 import type { Readable, Writable } from 'node:stream'
 import type { Server as HttpServer, IncomingMessage, ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { AuthorizationError } from './auth/types'
 import { writeVerifierError } from './auth/httpError'
 import type { TokenVerifier, AccessToken } from './auth/types'
@@ -83,6 +83,21 @@ export interface OAuthConfig {
 export interface FastMCPOptions {
   name: string
   version?: string
+  /**
+   * Human-readable display name for clients and directories, such as
+   * "Weather Service" for a server named `weather`. Clients fall back to
+   * `name` when unset.
+   */
+  title?: string
+  /** Short description of what the server helps an agent do. */
+  description?: string
+  /** Public website or documentation page for the server. */
+  websiteUrl?: string
+  /**
+   * Icons clients can show for the server. A vector icon, or a raster icon of
+   * at least 128px, renders well at every size.
+   */
+  icons?: Icon[]
   /**
    * Guidance for clients on how to use this server, such as which tools to
    * call first. Clients may add it to the model's context. Served on the
@@ -476,9 +491,16 @@ async function runAuthCheck(check: AuthCheck, token: AccessToken | undefined): P
   }
 }
 
+/** How long close() lets already-ended HTTP responses flush before dropping them. */
+const HTTP_CLOSE_FLUSH_GRACE_MS = 2000
+
 export class FastMCP {
   readonly name: string
   readonly version: string
+  readonly title: string | undefined
+  readonly description: string | undefined
+  readonly websiteUrl: string | undefined
+  readonly icons: Icon[] | undefined
   readonly instructions: string | undefined
 
   private _auth: TokenVerifier | RequestVerifier | undefined
@@ -522,6 +544,8 @@ export class FastMCP {
   private _originGuard: ((req: IncomingMessage, res: ServerResponse) => boolean) | null = null
   private _primaryState = new Map<string, unknown>()
   private _httpServer: HttpServer | null = null
+  private readonly _openResponses = new Set<ServerResponse>()
+  private readonly _openSockets = new Set<Socket>()
   private _address: ServerAddress | null = null
   private _isRunning = false
   private _sessions = new Map<string, Session>()
@@ -554,6 +578,10 @@ export class FastMCP {
     this._skillsErrorStrategy = options.skillsErrorStrategy ?? 'warn'
     this.name = options.name
     this.version = options.version ?? '0.0.1'
+    this.title = options.title
+    this.description = options.description
+    this.websiteUrl = options.websiteUrl
+    this.icons = options.icons
     this.instructions = options.instructions
     this._logger = resolveLogger(options.logger, options.logLevel)
     this._auth = options.auth
@@ -628,7 +656,14 @@ export class FastMCP {
       ...(this._skillRegistry.enabled ? { [SKILLS_EXTENSION_ID]: {} } : {}),
     }
     const server = new TracedServer(
-      { name: this.name, version: this.version },
+      {
+        name: this.name,
+        version: this.version,
+        title: this.title,
+        description: this.description,
+        websiteUrl: this.websiteUrl,
+        icons: this.icons,
+      },
       {
         capabilities: { tools: { listChanged: this._listChanged }, resources: { listChanged: this._listChanged, ...(opts?.stateless ? {} : { subscribe: true }) }, prompts: { listChanged: this._listChanged }, logging: {}, completions: {}, ...(Object.keys(extensions).length ? { extensions } : {}) },
         ...(this.instructions !== undefined ? { instructions: this.instructions } : {}),
@@ -2481,6 +2516,7 @@ export class FastMCP {
     )
 
     this._httpServer = httpServer
+    this._trackResponses(httpServer)
     this._address = { host: bound.address, port: bound.port, path }
     const url = `http://${bound.address}:${bound.port}${path}`
     this._logger.startupBanner({ name: this.name, version: this.version, transport: 'http', url })
@@ -2597,6 +2633,7 @@ export class FastMCP {
     })
 
     this._httpServer = httpServer
+    this._trackResponses(httpServer)
 
     await new Promise<void>((resolve, reject) => {
       httpServer.once('error', reject)
@@ -2642,12 +2679,44 @@ export class FastMCP {
     this._unregisterProtectedResourceRoute()
     if (this._httpServer) {
       await new Promise<void>((resolve, reject) => {
-        this._httpServer!.close((err) => (err != null ? reject(err) : resolve()))
+        // A connection whose last response we already ended can stay open while
+        // the peer is not reading the final bytes (a proxy's idle GET event
+        // stream, for one), and server.close() would wait on it forever. Give
+        // those a grace period to flush, then drop them. Connections still
+        // serving a request are left to finish.
+        const flushGrace = setTimeout(() => {
+          const busy = new Set<unknown>()
+          for (const res of this._openResponses) {
+            if (!res.writableEnded) busy.add(res.socket)
+          }
+          for (const socket of this._openSockets) {
+            if (!busy.has(socket)) socket.destroy()
+          }
+        }, HTTP_CLOSE_FLUSH_GRACE_MS)
+        flushGrace.unref()
+        this._httpServer!.close((err) => {
+          clearTimeout(flushGrace)
+          if (err != null) reject(err)
+          else resolve()
+        })
       })
       this._httpServer = null
+      this._openResponses.clear()
+      this._openSockets.clear()
     }
     this._address = null
     await this._primaryServer.close()
+  }
+
+  private _trackResponses(httpServer: HttpServer): void {
+    httpServer.on('request', (_req: IncomingMessage, res: ServerResponse) => {
+      this._openResponses.add(res)
+      res.once('close', () => this._openResponses.delete(res))
+    })
+    httpServer.on('connection', (socket: Socket) => {
+      this._openSockets.add(socket)
+      socket.once('close', () => this._openSockets.delete(socket))
+    })
   }
 
   private _unregisterProtectedResourceRoute(): void {

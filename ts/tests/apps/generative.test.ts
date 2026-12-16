@@ -75,6 +75,83 @@ describe('Apps — Generative UI', () => {
     })
   })
 
+  describe('interpreter isolation', () => {
+    async function generate(code: string) {
+      const server = new FastMCP({ name: 'test' })
+      server.addProvider(new GenerativeUI())
+      const { client, close } = await createUiTestClient(server)
+      try {
+        const result = await client.callTool({ name: 'generate_ui', arguments: { code } })
+        const [content] = result.content as { text: string }[]
+        return { isError: result.isError ?? false, text: content?.text, tree: result.structuredContent }
+      } finally {
+        await close()
+      }
+    }
+
+    it.each([
+      "Text.constructor('return typeof process')()",
+      "If.constructor('return typeof process')()",
+      "Text('x').constructor.constructor('return typeof process')()",
+      "If('a', Text('x')).elif.constructor('return typeof process')()",
+      "this.constructor.constructor('return typeof process')()",
+      "(() => { try { Text(1n) } catch (e) { return e.constructor.constructor('return typeof process')() } })()",
+      "(() => { try { null.x } catch (e) { return e.constructor.constructor('return typeof process')() } })()",
+    ])('%s cannot reach the host process', async (code) => {
+      expect(await generate(code)).toMatchObject({ isError: false, text: 'undefined' })
+    })
+
+    it('keeps changes to globals inside one call', async () => {
+      await generate("Object.prototype.leaked = 1; globalThis.Text = () => ({ type: 'fake' }); Text()")
+      expect(({} as Record<string, unknown>).leaked).toBeUndefined()
+      expect((await generate("Text('x')")).tree).toEqual({ type: 'text', props: { content: 'x' } })
+    })
+
+    it.each([
+      "Promise.resolve(Text('x'))",
+      "Promise.reject(new Error('no'))",
+      'new Promise(() => {})',
+      "(async () => Text('x'))()",
+    ])('rejects the promise from %s', async (code) => {
+      expect(await generate(code)).toMatchObject({
+        isError: true,
+        text: expect.stringContaining('only synchronous expressions are supported'),
+      })
+    })
+
+    it('supports JavaScript around the builders', async () => {
+      const { tree } = await generate(
+        "const names = ['a', 'b']; Column({ gap: 2 }, names.map((n) => If(n, Text(n)).elif('c', Badge('c')).else(Text('d'))))",
+      )
+      const branches = (name: string) => [
+        { condition: name, node: { type: 'text', props: { content: name } } },
+        { condition: 'c', node: { type: 'badge', props: { text: 'c' } } },
+      ]
+      const fallback = { type: 'text', props: { content: 'd' } }
+      expect(tree).toEqual({
+        type: 'column',
+        props: { gap: 2 },
+        children: [
+          { type: 'if', branches: branches('a'), fallback },
+          { type: 'if', branches: branches('b'), fallback },
+        ],
+      })
+    })
+
+    it.each([
+      ['a loop of slow built-ins', "while (true) Text('a'.repeat(1e6))", /timed out/],
+      ['unbounded allocation', 'new Uint8Array(3e8)', /out of memory/],
+      ['unbounded recursion', '(function f() { return f() })()', /stack overflow/],
+      ['deeply nested source', "eval('('.repeat(1e6))", /exhausted the interpreter/],
+    ])('stops %s and stays usable', async (_name, code, message) => {
+      const [stopped, concurrent] = await Promise.all([generate(code), generate("Text('concurrent')")])
+      expect(stopped.isError).toBe(true)
+      expect(stopped.text).toMatch(message)
+      expect(concurrent.tree).toEqual({ type: 'text', props: { content: 'concurrent' } })
+      expect((await generate("Text('after')")).tree).toEqual({ type: 'text', props: { content: 'after' } })
+    }, 10_000)
+  })
+
   describe('server integration', () => {
     it('GenerativeUI can be registered as a provider on a FastMCP server', async () => {
       const genUI = new GenerativeUI()

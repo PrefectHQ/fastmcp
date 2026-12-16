@@ -671,3 +671,134 @@ def test_base_hang_is_a_test_outcome_not_a_runner_failure(tmp_path):
     assert result["comparison"]["base_timed_out"]
     assert not result["comparison"]["head_timed_out"]
     assert not result["comparison"]["fixed_tests"]
+
+
+def junit(path: Path, cases: list[tuple[str, str, str | None]]) -> Path:
+    """A Vitest-shaped JUnit report: (classname, name, failure message or None)."""
+    body = "".join(
+        f'<testcase classname="{c}" name="{n}">'
+        + (f'<failure message="{m}">{m}</failure>' if m else "")
+        + "</testcase>"
+        for c, n, m in cases
+    )
+    path.write_text(f'<testsuites><testsuite name="s">{body}</testsuite></testsuites>')
+    return path
+
+
+def vitest_command(returncode: int) -> dict:
+    return {"returncode": returncode, "timed_out": False, "output_tail": ""}
+
+
+def test_vitest_report_maps_to_the_same_statuses_as_pytest(tmp_path):
+    from flows.agentic_pr_verification import vitest_result
+
+    passing = junit(tmp_path / "a.xml", [("tests/a.test.ts", "A > works", None)])
+    result = vitest_result(vitest_command(0), passing)
+    assert result["status"] == "passed"
+    assert result["cases"] == [
+        {"id": "tests/a.test.ts::A > works", "state": "passed", "detail": ""}
+    ]
+    failing = junit(
+        tmp_path / "b.xml",
+        [("tests/a.test.ts", "A > works", "Test timed out in 5000ms.")],
+    )
+    assert vitest_result(vitest_command(1), failing)["status"] == "test_failure"
+    # A file that fails to load is one case named after the file.
+    broken = junit(
+        tmp_path / "c.xml",
+        [
+            ("tests/a.test.ts", "tests/a.test.ts", "Cannot find module './nope.js'"),
+            ("tests/b.test.ts", "B > works", None),
+        ],
+    )
+    result = vitest_result(vitest_command(1), broken)
+    assert result["status"] == "collection_failure"
+    assert "Cannot find module" in result["reason"]
+    assert vitest_result(vitest_command(2), passing)["status"] == "environment_failure"
+    missing = tmp_path / "missing.xml"
+    assert vitest_result(vitest_command(0), missing)["status"] == "environment_failure"
+
+
+def test_every_language_has_a_verification_runner():
+    from flows.agentic_languages import keys
+    from flows.agentic_pr_verification import RUNNERS
+
+    assert set(RUNNERS) == set(keys())
+
+
+def test_typescript_tests_run_with_the_typescript_runner(tmp_path, monkeypatch):
+    import flows.agentic_pr_verification as verification
+
+    repo = tmp_path / "origin"
+    repo.mkdir()
+    for args in (
+        ("init",),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.invalid"),
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "ts/tests/server").mkdir(parents=True)
+    (repo / "ts/src").mkdir()
+    (repo / "ts/src/value.ts").write_text("export const value = 1\n")
+    (repo / "ts/tests/server/neighbor.test.ts").write_text("// neighbor\n")
+    (repo / "tests").mkdir()
+    (repo / "tests/test_unrelated.py").write_text("def test_x():\n    pass\n")
+    base = commit(repo, "Base")
+    (repo / "ts/src/value.ts").write_text("export const value = 2\n")
+    (repo / "ts/tests/server/value.test.ts").write_text("// regression\n")
+    head = commit(repo, "Fix")
+
+    calls = []
+
+    class FakeRunner:
+        language = "ts"
+        installed_dirs = ("node_modules", "ts/dist")
+        lockfile = "package-lock.json"
+
+        def setup(self, repo_path, env):
+            (repo_path / "node_modules").mkdir()
+            (repo_path / "node_modules" / "dep.js").write_text("x")
+            return {"returncode": 0}
+
+        def run(self, repo_path, paths, env, report, cache, timeout):
+            calls.append((repo_path.name, list(paths)))
+            fixed = repo_path.name == "head"
+            return {
+                "status": "passed"
+                if fixed or "neighbor" in paths[0]
+                else "test_failure",
+                "cases": [
+                    {
+                        "id": f"{p}::case",
+                        "state": "passed" if fixed else "failure",
+                        "detail": "",
+                    }
+                    for p in paths
+                ],
+                "reason": None,
+            }
+
+    monkeypatch.setitem(verification.RUNNERS, "ts", FakeRunner())
+    spec = VerificationSpec(
+        issue_number=1,
+        pr_number=2,
+        head_sha=head,
+        trunk_sha=base,
+        trunk_ref="main",
+        evidence_revision="d" * 64,
+    )
+    directory = tmp_path / "verification"
+    directory.mkdir()
+    result = verify(spec, directory, str(repo))
+    assert result["language"] == "ts"
+    assert result["changed_tests"] == ["ts/tests/server/value.test.ts"]
+    assert result["adjacent_tests"] == ["ts/tests/server/neighbor.test.ts"]
+    assert calls[:2] == [
+        ("base", ["ts/tests/server/value.test.ts"]),
+        ("head", ["ts/tests/server/value.test.ts"]),
+    ]
+    # Installed dependencies are hashed apart from the source, not reported as edits.
+    assert result["status"] == "verification_recorded", result
+    assert result["comparison"]["fixed_tests"] == [
+        "ts/tests/server/value.test.ts::case"
+    ]

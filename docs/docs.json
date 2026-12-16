@@ -293,6 +293,7 @@
                     "group": "Auth",
                     "icon": "key",
                     "pages": [
+                      "integrations/arcade",
                       "integrations/auth0",
                       "integrations/authkit",
                       "integrations/authplane",
@@ -330,6 +331,8 @@
                       "integrations/chatgpt",
                       "integrations/claude-code",
                       "integrations/claude-desktop",
+                      "integrations/codex-cli",
+                      "integrations/copilot-studio",
                       "integrations/cursor",
                       "integrations/gemini-cli",
                       "integrations/goose"

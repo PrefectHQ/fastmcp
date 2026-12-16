@@ -8,6 +8,11 @@ it in a maintainer's queue: the triage GitHub App assigns the author, and the
 gate's own `issues.assigned` path reopens the PR for normal review. Assignment is a
 commitment to review, never a merge.
 
+GitHub won't assign someone who never commented on the issue, and drops the
+assignee without an error. Then the App does what a maintainer does by hand: it
+labels the PR `bypass-issue-check` (the gate's own sticky override), clears the
+gate's label, and reopens the PR.
+
 Only the reviewer's own proposal counts, and only when every check it names passed
 and these hold on GitHub right now:
 
@@ -41,6 +46,8 @@ from flows.agentic_digest import maintainer_answered
 from flows.agentic_intake import directly_addresses, hold_reason
 from flows.agentic_labels import labels_of, writable
 from flows.agentic_outcome import GATE_LABEL
+
+BYPASS_LABEL = "bypass-issue-check"
 
 REPOSITORY = "PrefectHQ/fastmcp"
 # Checks a reviewer must have passed, by name, before its proposal is carried out.
@@ -146,9 +153,34 @@ def refusal(
     """
     if not checks_passed(recommendation):
         return "the reviewer's checks didn't all pass"
-    number = recommendation["target_number"]
-    pr_number = recommendation["related_pr"]
-    login = str(recommendation["assignee"])
+    return live_refusal(
+        read,
+        standing,
+        burst_limits,
+        now,
+        number=recommendation["target_number"],
+        pr_number=recommendation["related_pr"],
+        login=str(recommendation["assignee"]),
+        head_sha=recommendation["head_sha"],
+        pending=pending,
+    )
+
+
+def live_refusal(
+    read: Read,
+    standing: Standing,
+    burst_limits: BurstConfig,
+    now: datetime,
+    *,
+    number: int,
+    pr_number: int,
+    login: str,
+    head_sha: str,
+    pending: int = 0,
+) -> str | None:
+    """Why assigning `login` to `number` for gate-closed PR `pr_number` can't happen
+    now, from GitHub as it is, or None when it can. `head_sha` is the head that was
+    reviewed."""
     issue = read(f"repos/{REPOSITORY}/issues/{number}")
     if not isinstance(issue, dict) or not writable(issue):
         return "the issue is closed or unreadable"
@@ -169,7 +201,7 @@ def refusal(
         or str(author.get("login", "")).lower() != login.lower()
     ):
         return "the proposed assignee didn't write the PR"
-    if (pull.get("head") or {}).get("sha") != recommendation["head_sha"]:
+    if (pull.get("head") or {}).get("sha") != head_sha:
         return "the PR changed since the review"
     if not directly_addresses(pull.get("body") or "", number):
         return "the PR doesn't say it fixes the issue"
@@ -242,10 +274,13 @@ def plan_assignments(
 
 
 def apply_assignments(
-    assignments: list[dict], request: Callable[..., object], read: Read
+    assignments: list[dict],
+    request: Callable[..., object],
+    read: Read,
+    rerun: Callable[[str], None] | None = None,
 ) -> list[dict]:
     """Assign each author, then read the issue back: GitHub drops an assignee it
-    won't accept without an error."""
+    won't accept without an error. A dropped one gets the gate's bypass instead."""
     results = []
     for entry in assignments:
         number = entry["issue_number"]
@@ -262,14 +297,71 @@ def apply_assignments(
             if isinstance(current, dict)
             else set()
         )
-        results.append({**entry, "assigned": entry["assignee"].lower() in logins})
+        assigned = entry["assignee"].lower() in logins
+        result = {**entry, "assigned": assigned}
+        if not assigned:
+            result["bypassed"] = bypass(entry["pr_number"], request, read, rerun)
+        results.append(result)
     return results
+
+
+def bypass(
+    pr: int,
+    request: Callable[..., object],
+    read: Read,
+    rerun: Callable[[str], None] | None = None,
+) -> bool:
+    """Reopen a gate-closed PR the way a maintainer would, then read it back.
+
+    The gate skips events from bots and PRs carrying its bypass label, so neither
+    the reopen nor its hourly sweep closes the PR again. The gate's label comes off
+    only once the PR is open, so a failed reopen leaves the PR as the gate left it
+    and the next intake can try again. Then the gate's failed runs on the head are
+    re-run, which turns its check green as the gate's own reopen would.
+    """
+    path = f"repos/{REPOSITORY}/issues/{pr}/labels"
+    try:
+        request(path, {"labels": [BYPASS_LABEL]})
+        request(f"repos/{REPOSITORY}/pulls/{pr}", {"state": "open"}, method="PATCH")
+    except Exception:  # noqa: BLE001 - undone below, read back decides
+        pass
+    pull = read(f"repos/{REPOSITORY}/pulls/{pr}")
+    if not isinstance(pull, dict) or pull.get("state") != "open":
+        try:
+            request(f"{path}/{BYPASS_LABEL}", method="DELETE")
+        except Exception:  # noqa: BLE001 - the PR stays closed either way
+            pass
+        return False
+    try:
+        request(f"{path}/{GATE_LABEL}", method="DELETE")
+        if rerun is not None and (pull.get("head") or {}).get("sha"):
+            rerun(pull["head"]["sha"])
+    except Exception:  # noqa: BLE001 - the PR is open; leftovers are cosmetic
+        pass
+    return BYPASS_LABEL in labels_of(pull)
+
+
+def failed_gate_runs(read: Read, head_sha: str) -> list[int]:
+    """The issue-link gate's failed runs on a head, to re-run after a bypass."""
+    found = read(
+        f"repos/{REPOSITORY}/actions/workflows/require-issue-link.yml/runs"
+        f"?head_sha={head_sha}&per_page=100"
+    )
+    runs = found.get("workflow_runs") if isinstance(found, dict) else None
+    return [
+        run["id"]
+        for run in runs or []
+        if run.get("status") == "completed"
+        and run.get("conclusion") in {"failure", "timed_out", "cancelled"}
+    ]
 
 
 def next_step(result: dict) -> str:
     who, pr = result["assignee"], result["pr_number"]
     if result.get("assigned"):
         return f"assigned @{who}, PR #{pr} reopens: review it"
+    if result.get("bypassed"):
+        return f"reopened PR #{pr} by @{who} (GitHub refused the assignment): review it"
     return f"GitHub didn't take the assignment of @{who}: assign by hand or decline PR #{pr}"
 
 
@@ -279,7 +371,13 @@ def summary(made: list[dict], held: list[dict], current_mode: str) -> str:
         if current_mode != "on":
             verb = "Would assign"
         else:
-            verb = "Assigned" if entry.get("assigned") else "GitHub dropped"
+            verb = (
+                "Assigned"
+                if entry.get("assigned")
+                else "Reopened the PR of"
+                if entry.get("bypassed")
+                else "GitHub dropped"
+            )
         lines.append(
             f"- {verb} @{entry['assignee']} to #{entry['issue_number']} "
             f"(PR #{entry['pr_number']})"
@@ -303,6 +401,7 @@ def decision_record(result: dict, standing: str, now: datetime) -> dict:
         "pr_number": result["pr_number"],
         "assignee": result["assignee"],
         "assigned": bool(result.get("assigned")),
+        "bypassed": bool(result.get("bypassed")),
         "standing": standing,
         **(result.get("evidence") or {}),
     }

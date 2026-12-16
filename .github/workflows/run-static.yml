@@ -3,20 +3,9 @@ name: Run static analysis
 env:
   PY_COLORS: 1
 
+# Called by ci.yml on every run: these checks cover the whole repository.
 on:
-  push:
-    branches: ["main"]
-
-  # run on all pull requests because these checks are required and will block merges otherwise
-  pull_request:
-
-  workflow_dispatch:
-
-# Only newer revisions of the same PR supersede a run. Main and manual runs
-# use unique groups so they always complete.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
 
 permissions:
   contents: read

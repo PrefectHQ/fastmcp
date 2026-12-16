@@ -19,6 +19,17 @@ body:
         - ✂️ **Keep it short.** A motivating description and a concrete use case is the ideal request — aim to fit in a single screen. Skip proposed implementations, API designs, or multi-option analyses — maintainers will figure out the approach. Requests that are difficult to parse will be labeled `too-long` and not triaged until condensed.
         - 🤖 **Using an LLM?** Great — but it must follow these guidelines. Generic LLM output that ignores our contributing conventions will be closed. See [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
+  - type: dropdown
+    id: library
+    attributes:
+      label: Library
+      description: Which FastMCP library is this about?
+      options:
+        - Python
+        - TypeScript
+    validations:
+      required: true
+
   - type: textarea
     id: description
     attributes:
