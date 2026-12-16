@@ -22,7 +22,7 @@ and these hold on GitHub right now:
   author isn't holding it back;
 - the PR changes nothing under `.github/`;
 - no maintainer has answered on the PR since the gate closed it (usually a decline);
-- the contributor graph doesn't denounce the author;
+- the contributor graph neither denounces the author nor is skeptical of them;
 - unless the graph vouches for the author: their account is at least
   `MIN_ACCOUNT_DAYS` old, they aren't in a burst of new issues and PRs, and they
   don't already hold `MAX_OPEN_ASSIGNMENTS` open assignments.
@@ -214,6 +214,8 @@ def live_refusal(
     known = standing(login)
     if known == "denounced":
         return "the contributor graph denounces the author"
+    if known == "skeptical":
+        return "the contributor graph is skeptical of the author"
     if known != "vouched":
         if account_days(read, login, now) < MIN_ACCOUNT_DAYS:
             return f"the author's account is under {MIN_ACCOUNT_DAYS} days old"
