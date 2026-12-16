@@ -240,6 +240,47 @@ async def test_list_skills_does_not_list_other_providers():
     assert calls == ["skill://deploy/SKILL.md"]
 
 
+async def test_auth_middleware_looks_up_each_file_once(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    server = serve(
+        SkillCatalogProvider([REVIEW]),
+        middleware=[AuthMiddleware(auth=lambda ctx: True)],
+    )
+    lookup = server._lookup_resource
+    calls: list[str] = []
+
+    async def counting_lookup(uri: str, version: Any = None) -> Any:
+        calls.append(uri)
+        return await lookup(uri, version)
+
+    monkeypatch.setattr(server, "_lookup_resource", counting_lookup)
+    async with skills_client(server) as client:
+        assert len(await client.list_skills()) == 1
+    assert calls == [f"skill://review/{path}" for path in REVIEW.files]
+
+
+async def test_denied_newer_file_version_keeps_skill_listed():
+    class Versioned(SkillCatalogProvider):
+        _get_resource = Provider._get_resource
+
+        async def _list_resources(self) -> Sequence[Resource]:
+            return [
+                resource.model_copy(update={"version": version})
+                for resource in await super()._list_resources()
+                for version in ("1", "2")
+            ]
+
+    server = serve(
+        Versioned([REVIEW]),
+        middleware=[AuthMiddleware(auth=lambda ctx: ctx.component.version != "2")],
+    )
+    async with skills_client(server) as client:
+        assert [e.uri for e in await client.list_skills()] == [
+            "skill://review/SKILL.md"
+        ]
+
+
 async def test_transform_that_refuses_a_file_hides_skill():
     class RefuseNotes(Transform):
         async def get_resource(

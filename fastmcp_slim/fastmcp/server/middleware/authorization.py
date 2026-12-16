@@ -445,14 +445,20 @@ class AuthMiddleware(Middleware):
             raise AuthorizationError(
                 f"Authorization failed for resource '{uri}': missing context"
             )
-        context = await self._pin_resource_version(context)
 
         # get_resource/get_resource_template return None both when the resource
         # does not exist and when component-level auth denied access, so the two
         # cases are indistinguishable here. Keep the message ambiguous to avoid
         # disclosing existence of resources the caller is not authorized to see.
         version = _requested_version(context.message.meta)
-        component = await fastmcp.fastmcp.get_resource(str(uri), version=version)
+        component: (
+            Resource | ResourceTemplate | None
+        ) = await fastmcp.fastmcp.get_resource(str(uri), version=version)
+        if component is None or component.version is not None:
+            # The caller's list may show a lower version, or this may be a template.
+            context = await self._pin_resource_version(context)
+            version = _requested_version(context.message.meta)
+            component = await fastmcp.fastmcp.get_resource(str(uri), version=version)
         if component is None:
             component = await fastmcp.fastmcp.get_resource_template(
                 str(uri),
