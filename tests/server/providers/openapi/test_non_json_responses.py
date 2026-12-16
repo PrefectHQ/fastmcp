@@ -273,3 +273,93 @@ async def test_json_or_file_alternatives_both_return(
     (resource,) = [c for c in file_result.content if isinstance(c, EmbeddedResource)]
     assert resource.resource.mime_type == "application/zip"
     assert base64.b64decode(resource.resource.blob) == ZIP_BYTES
+
+
+@pytest.mark.parametrize("body", ["1.10", "true", "NaN", '"quoted"', "null"])
+async def test_text_plain_body_is_not_parsed_as_json(body: str):
+    """A text/plain body that happens to be valid JSON stays text."""
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "text api", "version": "1"},
+        "paths": {
+            "/version": {
+                "get": {
+                    "operationId": "version",
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {"text/plain": {"schema": {"type": "string"}}},
+                        }
+                    },
+                }
+            }
+        },
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200, content=body, headers={"content-type": "text/plain"}
+        )
+
+    async with httpx2.AsyncClient(
+        base_url="http://api.test", transport=httpx2.MockTransport(handler)
+    ) as http:
+        server = FastMCP.from_openapi(openapi_spec=spec, client=http)
+        async with Client(server) as client:
+            result = await client.call_tool("version", {}, raise_on_error=False)
+
+    assert result.is_error is False
+    assert [c.text for c in result.content if isinstance(c, TextContent)] == [body]
+    assert result.structured_content is None
+
+
+@pytest.mark.parametrize(
+    ("declared_media_type", "response_media_type"),
+    [
+        ("text/json", "text/json"),
+        ("application/json", "text/plain"),
+    ],
+)
+async def test_json_declared_route_still_parses_json_body(
+    declared_media_type: str, response_media_type: str
+):
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "json api", "version": "1"},
+        "paths": {
+            "/item": {
+                "get": {
+                    "operationId": "item",
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {
+                                declared_media_type: {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {"a": {"type": "integer"}},
+                                    }
+                                }
+                            },
+                        }
+                    },
+                }
+            }
+        },
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            content=b'{"a": 1}',
+            headers={"content-type": response_media_type},
+        )
+
+    async with httpx2.AsyncClient(
+        base_url="http://api.test", transport=httpx2.MockTransport(handler)
+    ) as http:
+        server = FastMCP.from_openapi(openapi_spec=spec, client=http)
+        async with Client(server) as client:
+            result = await client.call_tool("item", {})
+
+    assert result.structured_content == {"a": 1}
