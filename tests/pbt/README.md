@@ -23,6 +23,7 @@ bugs (mutants) show it can fail.
 | `test_elicitation.py` | a form `ctx.elicit()` requests is one the MCP spec's primitive shapes describe, and what the user fills in reaches the server as the value they chose |
 | `test_openapi_params.py` | path, header, cookie and object query parameters, under drawn `style`/`explode`, read back as sent by a decoder written from the OpenAPI rules |
 | `test_webhook_signing.py` | fastmcp-events webhook signatures match the `standardwebhooks` reference both ways; any change to body, id, timestamp or secret fails; hostile headers only ever raise `WebhookVerificationError` |
+| `test_skills.py` | `skills/list` shows a skill exactly when a client can read each of its files as authored, whatever shadows, hides, refuses, disables or denies them |
 | `mutants.py` | planted bugs and their catch rate across seeds (not collected by pytest) |
 
 ## profiles

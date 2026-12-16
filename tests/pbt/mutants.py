@@ -32,8 +32,54 @@ RATE = "fastmcp_slim/fastmcp/server/middleware/rate_limiting.py"
 MW = "tests/pbt/test_middleware.py"
 WEBHOOKS = "fastmcp_events/fastmcp_events/webhooks.py"
 WEBHOOKS_TEST = "tests/pbt/test_webhook_signing.py"
+ROUTING = "fastmcp_slim/fastmcp/skills/_routing.py"
+SKILLS = "tests/pbt/test_skills.py"
 
 MUTANTS: dict[str, list[dict[str, str]]] = {
+    "skills": [
+        {
+            "name": "providers that serve unlisted URIs not asked",
+            "file": ROUTING,
+            "old": "if self.others:",
+            "new": "if False:",
+            "test": SKILLS,
+        },
+        {
+            "name": "list-only transforms applied to the listing",
+            "file": ROUTING,
+            "old": "for transform in filter(_changes_lookups, transforms):",
+            "new": "for transform in transforms:",
+            "test": SKILLS,
+        },
+        {
+            "name": "lookup-only transforms trusted",
+            "file": ROUTING,
+            "old": "for t in transforms\n        if _changes_lookups(t)",
+            "new": "for t in ()",
+            "test": SKILLS,
+        },
+        {
+            "name": "first of several listed resources trusted",
+            "file": ROUTING,
+            "old": "if counts[str(r.uri)] == 1",
+            "new": "",
+            "test": SKILLS,
+        },
+        {
+            "name": "disabled resources trusted",
+            "file": ROUTING,
+            "old": " if is_enabled(r)}",
+            "new": "}",
+            "test": SKILLS,
+        },
+        {
+            "name": "access checks ignored",
+            "file": ROUTING,
+            "old": "    except AuthorizationError:\n        return False",
+            "new": "    except AuthorizationError:\n        return True",
+            "test": SKILLS,
+        },
+    ],
     "webhook_signing": [
         {
             "name": "timestamp left out of the signed string",

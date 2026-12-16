@@ -123,7 +123,7 @@ class _MountedSkills:
 
     async def _routes_to_child(self, uri: str, child_uri: str) -> bool:
         parent = get_context().fastmcp
-        component = await _resolve_read(parent, uri)
+        served = component = await _resolve_read(parent, uri)
         if isinstance(component, FastMCPProviderResourceTemplate):
             params = component.matches(uri)
             if params is None:
@@ -133,7 +133,7 @@ class _MountedSkills:
             isinstance(component, FastMCPProviderResource)
             and component._server is self._server
             and component._original_uri == child_uri
-            and await _may_read(parent, uri)
+            and await _may_read(parent, uri, served)
         )
 
 

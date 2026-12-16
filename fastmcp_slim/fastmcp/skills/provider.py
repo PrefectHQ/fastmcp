@@ -19,7 +19,12 @@ from pydantic import AnyUrl, ConfigDict, Field, ValidationError
 from fastmcp.resources.base import Resource, ResourceContent, ResourceResult
 from fastmcp.server.dependencies import get_context
 from fastmcp.server.providers.base import Provider
-from fastmcp.skills._routing import _listed_reads, _may_read, _resolve_read
+from fastmcp.skills._routing import (
+    _listed_reads,
+    _ListedReads,
+    _may_read,
+    _resolve_read,
+)
 from fastmcp.skills.models import MCPSkill
 from fastmcp.skills.skill import (
     Skill,
@@ -171,27 +176,24 @@ class SkillManifestProvider(Provider):
         self,
         path: str,
         manifest: SkillManifest,
-        listed: Mapping[str, Resource] | None = None,
+        listed: _ListedReads | None = None,
     ) -> bool:
         """Advertise a skill only when this caller can read every file as listed.
 
         `listed` is one resource listing shared by a whole `skills/list`, so
-        most files cost a map lookup instead of a read resolution. A file
-        missing from it is resolved as a read would resolve it.
+        most files need no read resolution. A file it doesn't settle is
+        resolved as a read would resolve it.
         """
         server = get_context().fastmcp
         for file_path, file in manifest.files.items():
             uri = _file_uri(path, file_path)
-            served = None if listed is None else listed.get(uri)
-            # A listed resource is read at its own URI; anything else may be
-            # respelled or forwarded, so the access check resolves it first.
-            canonical = served is not None
+            served = None if listed is None else await listed.get(uri)
             if served is None:
                 served = await _resolve_read(server, uri)
             if not (
                 isinstance(served, SkillFileResource)
                 and served.file == file
-                and await _may_read(server, uri, canonical=canonical)
+                and await _may_read(server, uri, served)
             ):
                 return False
         return True
