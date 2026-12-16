@@ -46,11 +46,15 @@ class UVEnvironment(Environment):
         examples=[[".", "../my-package"], ["/path/to/package"]],
     )
 
-    def build_command(self, command: list[str]) -> list[str]:
+    def build_command(
+        self, command: list[str], *, python_overrides_project: bool = False
+    ) -> list[str]:
         """Build complete uv run command with environment args and command to execute.
 
         Args:
             command: Command to execute (e.g., ["fastmcp", "run", "server.py"])
+            python_overrides_project: Run the project with `python` instead of the
+                version it defines
 
         Returns:
             Complete command ready for subprocess.run, including "uv" prefix if needed.
@@ -66,8 +70,8 @@ class UVEnvironment(Environment):
         if self.project:
             args.extend(["--project", str(self.project.resolve())])
 
-        # Add Python version if specified (only if no project, as project has its own Python)
-        if self.python and not self.project:
+        # Add Python version if specified (a project has its own unless overridden)
+        if self.python and (python_overrides_project or not self.project):
             args.extend(["--python", self.python])
 
         # Always add dependencies, requirements, and editable packages

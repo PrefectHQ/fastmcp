@@ -483,6 +483,7 @@ class TestCursorCommand:
             python_version=None,
             with_requirements=None,
             project=None,
+            python_overrides_project=False,
             workspace=None,
         )
         mock_exit.assert_not_called()

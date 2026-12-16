@@ -195,8 +195,8 @@ async def process_common_args(
     """Process common arguments shared by all install commands.
 
     Handles both fastmcp.json config files and traditional file.py:object syntax.
-    The returned environment combines the config's with the command line's, which
-    takes precedence as in `fastmcp run`. Its paths are absolute.
+    The returned environment is the command line's, on top of the config's if there
+    is one.
     """
     # Convert None to empty lists for list parameters
     with_packages = with_packages or []
@@ -222,27 +222,36 @@ async def process_common_args(
             else:
                 # It's a MCPServerConfig
                 config = MCPServerConfig.from_file(config_path)
+
+                # Command-line values override the config's, and packages are merged.
+                # Importing the server below can change the working directory, so
+                # resolve paths now; from_file() already did for the config's.
+                environment = config.environment
+                environment.dependencies = list(
+                    dict.fromkeys([*with_packages, *(environment.dependencies or [])])
+                )
+                if python:
+                    environment.python = python
+                if with_requirements:
+                    environment.requirements = with_requirements.resolve()
+                if project:
+                    environment.project = project.resolve()
+                if with_editable:
+                    environment.editable = [path.resolve() for path in with_editable]
         except (json.JSONDecodeError, ValidationError) as e:
             print(f"[red]Invalid configuration file: {e}[/red]")
             sys.exit(1)
     else:
         # Create config from file path
         source = FileSystemSource(path=server_spec)
-        config = MCPServerConfig(source=source)
-
-    # Command-line values override the config's environment, and packages are merged.
-    # Paths are resolved here because importing the server below can change the
-    # working directory; from_file() already made the config's paths absolute.
-    environment = config.environment
-    environment.dependencies = list({*with_packages, *(environment.dependencies or [])})
-    if python:
-        environment.python = python
-    if with_requirements:
-        environment.requirements = with_requirements.resolve()
-    if project:
-        environment.project = project.resolve()
-    if with_editable:
-        environment.editable = [path.resolve() for path in with_editable]
+        environment = UVEnvironment(
+            python=python,
+            dependencies=with_packages,
+            requirements=with_requirements,
+            project=project,
+            editable=with_editable,
+        )
+        config = MCPServerConfig(source=source, environment=environment)
 
     # Extract file and server_object from the source
     # The FileSystemSource handles parsing path:object syntax

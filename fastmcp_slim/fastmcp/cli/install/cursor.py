@@ -68,6 +68,7 @@ def install_cursor_workspace(
     python_version: str | None = None,
     with_requirements: Path | None = None,
     project: Path | None = None,
+    python_overrides_project: bool = False,
 ) -> bool:
     """Install FastMCP server to workspace-specific Cursor configuration.
 
@@ -82,6 +83,8 @@ def install_cursor_workspace(
         python_version: Optional Python version to use
         with_requirements: Optional requirements file to install from
         project: Optional project directory to run within
+        python_overrides_project: Run the project with python_version instead of
+            the version it defines
 
     Returns:
         True if installation was successful, False otherwise
@@ -115,7 +118,10 @@ def install_cursor_workspace(
         server_spec = str(file.resolve())
 
     # Build the full command
-    full_command = env_config.build_command(["fastmcp", "run", server_spec])
+    full_command = env_config.build_command(
+        ["fastmcp", "run", server_spec],
+        python_overrides_project=python_overrides_project,
+    )
 
     # Create server configuration
     server_config = StdioMCPServer(
@@ -151,6 +157,7 @@ def install_cursor(
     python_version: str | None = None,
     with_requirements: Path | None = None,
     project: Path | None = None,
+    python_overrides_project: bool = False,
     workspace: Path | None = None,
 ) -> bool:
     """Install FastMCP server in Cursor.
@@ -165,6 +172,8 @@ def install_cursor(
         python_version: Optional Python version to use
         with_requirements: Optional requirements file to install from
         project: Optional project directory to run within
+        python_overrides_project: Run the project with python_version instead of
+            the version it defines
         workspace: Optional workspace directory for project-specific installation
 
     Returns:
@@ -185,7 +194,10 @@ def install_cursor(
         server_spec = str(file.resolve())
 
     # Build the full command
-    full_command = env_config.build_command(["fastmcp", "run", server_spec])
+    full_command = env_config.build_command(
+        ["fastmcp", "run", server_spec],
+        python_overrides_project=python_overrides_project,
+    )
 
     # If workspace is specified, install to workspace-specific config
     if workspace:
@@ -200,6 +212,7 @@ def install_cursor(
             python_version=python_version,
             with_requirements=with_requirements,
             project=project,
+            python_overrides_project=python_overrides_project,
         )
 
     # Create server configuration
@@ -322,6 +335,8 @@ async def cursor_command(
         python_version=environment.python,
         with_requirements=environment.requirements,
         project=environment.project,
+        # An explicit --python also applies to a project from the config
+        python_overrides_project=bool(python and not project),
         workspace=workspace,
     )
 

@@ -81,6 +81,7 @@ def install_claude_code(
     python_version: str | None = None,
     with_requirements: Path | None = None,
     project: Path | None = None,
+    python_overrides_project: bool = False,
 ) -> bool:
     """Install FastMCP server in Claude Code.
 
@@ -94,6 +95,8 @@ def install_claude_code(
         python_version: Optional Python version to use
         with_requirements: Optional requirements file to install from
         project: Optional project directory to run within
+        python_overrides_project: Run the project with python_version instead of
+            the version it defines
 
     Returns:
         True if installation was successful, False otherwise
@@ -122,7 +125,10 @@ def install_claude_code(
         server_spec = str(file.resolve())
 
     # Build the full command
-    full_command = env_config.build_command(["fastmcp", "run", server_spec])
+    full_command = env_config.build_command(
+        ["fastmcp", "run", server_spec],
+        python_overrides_project=python_overrides_project,
+    )
 
     validate_server_name(name)
 
@@ -242,6 +248,8 @@ async def claude_code_command(
         python_version=environment.python,
         with_requirements=environment.requirements,
         project=environment.project,
+        # An explicit --python also applies to a project from the config
+        python_overrides_project=bool(python and not project),
     )
 
     if success:

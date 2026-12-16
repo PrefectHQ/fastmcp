@@ -401,7 +401,7 @@ Output:
 }
 ```
 
-When you install from a `fastmcp.json` file, `fastmcp install mcp-json` reads its `source` and `environment`, so a file that sets `environment.project` needs no `--project` flag. Relative paths in the file resolve from the file's directory. Command-line flags override the matching `environment` fields, and `--with` packages are added to `dependencies`. When a project is set, its own Python version is used and `python` (or `--python`) has no effect, as with `fastmcp run`.
+When you install from a `fastmcp.json` file, `fastmcp install mcp-json` reads its `source` and `environment`, so a file that sets `environment.project` needs no `--project` flag. Relative paths in the file resolve from the file's directory. Command-line flags override the matching `environment` fields, and `--with` packages are added to `dependencies`. If the file sets both `project` and `python`, the project's own Python version is used, as with `fastmcp run`; pass `--python` to run the project with a different one.
 
 If your server needs additional packages beyond those in `pyproject.toml`, add them via the `dependencies` array or `--with`.
 
