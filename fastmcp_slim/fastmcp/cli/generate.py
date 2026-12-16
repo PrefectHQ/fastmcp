@@ -2,20 +2,32 @@
 
 import keyword
 import re
+import shlex
 import sys
 import textwrap
+from collections import defaultdict
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlparse
 
 import cyclopts
+import httpx2
 import mcp_types
 import pydantic_core
 from mcp import MCPError
 from rich.console import Console
 
-from fastmcp.cli.client import _build_client, resolve_server_spec
+from fastmcp.cli.client import (
+    _build_client,
+    _fastmcp_executable,
+    _split_file_object,
+    resolve_server_spec,
+)
+from fastmcp.client.auth.bearer import BearerAuth
+from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.transports.base import ClientTransport
+from fastmcp.client.transports.http import StreamableHttpTransport
+from fastmcp.client.transports.sse import SSETransport
 from fastmcp.client.transports.stdio import StdioTransport
 from fastmcp.utilities.logging import get_logger
 
@@ -29,13 +41,39 @@ console = Console()
 _SIMPLE_TYPES = {"string", "integer", "number", "boolean", "null"}
 
 
-def _is_simple_type(schema: dict[str, Any]) -> bool:
+def _is_simple_type(schema: Any) -> bool:
     """Check if a schema represents a simple (non-complex) type."""
+    if not isinstance(schema, dict):
+        # JSON Schema allows a boolean schema (`true` / `false`).
+        return False
     schema_type = schema.get("type")
     if isinstance(schema_type, list):
         # Union of types - simple only if all are simple
-        return all(t in _SIMPLE_TYPES for t in schema_type)
-    return schema_type in _SIMPLE_TYPES
+        return all(isinstance(t, str) and t in _SIMPLE_TYPES for t in schema_type)
+    return isinstance(schema_type, str) and schema_type in _SIMPLE_TYPES
+
+
+def _is_optional_string(schema: dict[str, Any]) -> bool:
+    """Check if a schema is Pydantic's `anyOf` form of `str | None`.
+
+    Such a parameter takes plain text, like a required string. Other unions,
+    such as `int | None`, `bool | None` or an optional enum, take JSON.
+    """
+    branches = schema.get("anyOf")
+    if "type" in schema or not isinstance(branches, list) or len(branches) != 2:
+        return False
+    if branches[0] == {"type": "null"}:
+        string_branch = branches[1]
+    elif branches[1] == {"type": "null"}:
+        string_branch = branches[0]
+    else:
+        return False
+    return (
+        isinstance(string_branch, dict)
+        and string_branch.get("type") == "string"
+        and "enum" not in string_branch
+        and "const" not in string_branch
+    )
 
 
 def _is_simple_array(schema: dict[str, Any]) -> tuple[bool, str | None]:
@@ -47,7 +85,7 @@ def _is_simple_array(schema: dict[str, Any]) -> tuple[bool, str | None]:
         return False, None
 
     items = schema.get("items", {})
-    if not _is_simple_type(items):
+    if not isinstance(items, dict) or not _is_simple_type(items):
         return False, None
 
     # Map JSON Schema type to Python type
@@ -119,13 +157,50 @@ def _format_schema_for_help(schema: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _serialize_auth(auth: httpx2.Auth) -> str:
+    """Serialize a remote transport's auth to an ``auth=`` argument.
+
+    Covers what a server config can express: a bearer token, or the ``"oauth"``
+    flag (which stands for a default OAuth flow). Anything else, such as a custom
+    ``httpx2.Auth``, raises ``ValueError`` instead of being dropped silently.
+    """
+    if type(auth) is OAuth:
+        return repr("oauth")
+    if isinstance(auth, BearerAuth):
+        return repr(auth.token.get_secret_value())
+    raise ValueError(
+        f"Cannot generate a CLI for a server using {type(auth).__name__} "
+        "authentication: it cannot be written as a Python expression."
+    )
+
+
+def _portable_transport(
+    server_spec: str, resolved: str | dict[str, Any] | ClientTransport
+) -> str | dict[str, Any] | ClientTransport:
+    """Return the transport to write into a generated CLI.
+
+    A Python-file spec spawns the fastmcp beside this interpreter. The generated
+    script outlives this environment, so it looks fastmcp up on PATH instead.
+    Commands from server configs are written exactly as configured.
+    """
+    python_file = server_spec.endswith(".py") or _split_file_object(server_spec)
+    if (
+        python_file
+        and isinstance(resolved, StdioTransport)
+        and resolved.command == _fastmcp_executable()
+    ):
+        return StdioTransport(command="fastmcp", args=resolved.args)
+    return resolved
+
+
 def serialize_transport(
     resolved: str | dict[str, Any] | ClientTransport,
 ) -> tuple[str, set[str]]:
     """Serialize a resolved transport to a Python expression string.
 
     Returns ``(expression, extra_imports)`` where *extra_imports* is a set of
-    import lines needed by the expression.
+    import lines needed by the expression. Raises ``ValueError`` for a transport
+    that cannot be written as a Python expression.
     """
     if isinstance(resolved, str):
         return repr(resolved), set()
@@ -140,11 +215,32 @@ def serialize_transport(
         imports = {"from fastmcp.client.transports import StdioTransport"}
         return expr, imports
 
+    if isinstance(resolved, (StreamableHttpTransport, SSETransport)):
+        cls_name = (
+            "SSETransport"
+            if isinstance(resolved, SSETransport)
+            else "StreamableHttpTransport"
+        )
+        parts = [f"url={resolved.url!r}"]
+        if resolved.headers:
+            parts.append(f"headers={resolved.headers!r}")
+        if resolved.auth is not None:
+            parts.append(f"auth={_serialize_auth(resolved.auth)}")
+        if isinstance(resolved, SSETransport) and resolved.sse_read_timeout is not None:
+            parts.append(
+                f"sse_read_timeout={resolved.sse_read_timeout.total_seconds()!r}"
+            )
+        expr = f"{cls_name}({', '.join(parts)})"
+        imports = {f"from fastmcp.client.transports import {cls_name}"}
+        return expr, imports
+
     if isinstance(resolved, dict):
         return repr(resolved), set()
 
-    # Fallback: try repr
-    return repr(resolved), set()
+    raise ValueError(
+        f"Cannot generate a CLI for a {type(resolved).__name__}: "
+        "it cannot be written as a Python expression."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -155,6 +251,10 @@ def serialize_transport(
 def _to_python_identifier(name: str) -> str:
     """Sanitize a string into a valid Python identifier."""
     safe = re.sub(r"[^a-zA-Z0-9_]", "_", name)
+    # Underscores alone become an empty option name in cyclopts. Use the
+    # documented flag fallback for the Python parameter as well.
+    if safe and not safe.strip("_"):
+        safe = "arg"
     if safe and safe[0].isdigit():
         safe = f"_{safe}"
     safe = safe or "_unnamed"
@@ -163,75 +263,153 @@ def _to_python_identifier(name: str) -> str:
     return safe
 
 
+def _resolve_tool_param_flags(
+    properties: dict[str, Any],
+) -> dict[str, tuple[str, str | None]]:
+    """Resolve CLI flags for tool parameters, disambiguating colliding names.
+
+    Returns a mapping of ``prop_name -> (cli_flag, explicit_name)`` where:
+    - ``cli_flag`` is the flag string for documentation / invocation (e.g. ``--user-id`` or ``--userId``).
+    - ``explicit_name`` is the explicit flag to pass to ``cyclopts.Parameter(name=...)``,
+      or ``None`` if the parameter can rely on cyclopts' default name transform.
+    """
+    items: list[tuple[str, str, str, str]] = []
+    for prop_name in properties:
+        safe_name = _to_python_identifier(prop_name)
+        if safe_name in {"_call_tool", "_json_text", "isinstance", "json", "str"}:
+            safe_name = f"{safe_name}_"
+        default_flag = _param_to_cli_flag(prop_name)
+        norm_key = default_flag.replace("_", "-")
+        items.append((prop_name, safe_name, default_flag, norm_key))
+
+    groups: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    for prop_name, safe_name, default_flag, norm_key in items:
+        groups[norm_key].append((prop_name, safe_name, default_flag))
+
+    # Fast path: no collisions anywhere in the tool
+    if all(len(group) == 1 for group in groups.values()):
+        return {
+            prop_name: (default_flag, None) for prop_name, _, default_flag, _ in items
+        }
+
+    result: dict[str, tuple[str, str | None]] = {}
+    assigned_norms: set[str] = set()
+
+    # Pass 1: non-colliding flags claim their default
+    for norm_key, group_items in groups.items():
+        if len(group_items) == 1:
+            prop_name, _safe_name, default_flag = group_items[0]
+            result[prop_name] = (default_flag, None)
+            assigned_norms.add(norm_key)
+
+    # Pass 2: resolve colliding flags
+    for norm_key, group_items in groups.items():
+        if len(group_items) <= 1:
+            continue
+
+        # If exactly one matches the default flag in lowercase snake_case, let it keep the default
+        exact_default = [
+            (p, s, d)
+            for p, s, d in group_items
+            if f"--{p.replace('_', '-')}".lower() == d and p.islower()
+        ]
+        default_prop = exact_default[0][0] if len(exact_default) == 1 else None
+
+        for prop_name, safe_name, default_flag in group_items:
+            if prop_name == default_prop and norm_key not in assigned_norms:
+                result[prop_name] = (default_flag, None)
+                assigned_norms.add(norm_key)
+            else:
+                candidate = f"--{safe_name.rstrip('_')}"
+                norm = candidate.replace("_", "-")
+                if norm in assigned_norms:
+                    suffix = 2
+                    while f"{norm}-{suffix}" in assigned_norms:
+                        suffix += 1
+                    candidate = f"{candidate}-{suffix}"
+                    norm = candidate.replace("_", "-")
+                assigned_norms.add(norm)
+                result[prop_name] = (candidate, candidate)
+
+    return result
+
+
 def _tool_function_source(tool: mcp_types.Tool) -> str:
     """Generate the source for a single ``@call_tool_app.command`` function."""
     schema = tool.input_schema
     properties: dict[str, Any] = schema.get("properties", {})
     required = set(schema.get("required", []))
+    param_flags = _resolve_tool_param_flags(properties)
 
     # Build parameter lines and track which need JSON parsing
     param_lines: list[str] = []
     call_args: list[str] = []
-    json_params: list[tuple[str, str]] = []  # (prop_name, safe_name)
+    json_params: list[tuple[str, str]] = []  # (prop_name, decoder)
     seen_names: dict[str, str] = {}  # safe_name -> original prop_name
+
+    base_names = {_to_python_identifier(p) for p in properties}
 
     for prop_name, prop_schema in properties.items():
         py_type, needs_json = _schema_to_python_type(prop_schema)
         help_text = prop_schema.get("description", "")
         is_required = prop_name in required
         safe_name = _to_python_identifier(prop_name)
+        if safe_name in {"_call_tool", "_json_text", "isinstance", "json", "str"}:
+            # The command body refers to these names, so a parameter must not
+            # shadow them. Cyclopts drops the trailing underscore from the flag.
+            safe_name = f"{safe_name}_"
 
-        # Check for name collisions after sanitization
-        if safe_name in seen_names:
-            raise ValueError(
-                f"Parameter name collision: '{prop_name}' and '{seen_names[safe_name]}' "
-                f"both sanitize to '{safe_name}'"
-            )
+        # Disambiguate properties that sanitize to the same Python identifier
+        # (a-b/a_b, user.name/user_name) instead of aborting the whole script.
+        # A suffix must also not shadow a *different* property's base name
+        # (a-b, a_b, a_b_2 -> a_b, a_b_3, a_b_2), or cyclopts would expect a
+        # flag spelling that SKILL.md never mentions.
+        base = safe_name
+        suffix = 2
+        while safe_name in seen_names or (
+            safe_name != base and safe_name in base_names
+        ):
+            safe_name = f"{base}_{suffix}"
+            suffix += 1
         seen_names[safe_name] = prop_name
 
-        # For complex types, add schema to help text
-        if needs_json:
+        # For complex types, add schema to help text. An optional string takes
+        # plain text, so it shows no schema and decodes only a JSON string or null.
+        if _is_optional_string(prop_schema):
+            json_params.append((prop_name, "_json_text"))
+        elif needs_json:
             schema_help = _format_schema_for_help(prop_schema)
             help_text = f"{help_text}\\n{schema_help}" if help_text else schema_help
-            json_params.append((prop_name, safe_name))
+            json_params.append((prop_name, "json.loads"))
 
-        # Escape special characters in help text
-        help_escaped = (
-            help_text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-        )
+        _, explicit_name = param_flags[prop_name]
+        flag_arg = f'name="{explicit_name}", ' if explicit_name else ""
 
         # Build parameter annotation
         if is_required:
-            annotation = (
-                f'Annotated[{py_type}, cyclopts.Parameter(help="{help_escaped}")]'
-            )
+            annotation = f"Annotated[{py_type}, cyclopts.Parameter({flag_arg}help={help_text!r})]"
             param_lines.append(f"    {safe_name}: {annotation},")
         else:
+            # Omitted options stay omitted so the server applies its own
+            # current default; the advertised default is shown in help only.
             default = prop_schema.get("default")
+            default_arg = ""
             if default is not None:
-                # For complex types with defaults, serialize to JSON string
-                if needs_json:
-                    default_str = pydantic_core.to_json(default, fallback=str).decode()
-                    annotation = f'Annotated[{py_type}, cyclopts.Parameter(help="{help_escaped}")]'
-                    param_lines.append(
-                        f"    {safe_name}: {annotation} = {default_str!r},"
-                    )
-                else:
-                    annotation = f'Annotated[{py_type}, cyclopts.Parameter(help="{help_escaped}")]'
-                    param_lines.append(f"    {safe_name}: {annotation} = {default!r},")
-            else:
-                # For list types, default to empty list; others default to None
-                if py_type.startswith("list["):
-                    annotation = f'Annotated[{py_type}, cyclopts.Parameter(help="{help_escaped}")]'
-                    param_lines.append(f"    {safe_name}: {annotation} = [],")
-                else:
-                    annotation = f'Annotated[{py_type} | None, cyclopts.Parameter(help="{help_escaped}")]'
-                    param_lines.append(f"    {safe_name}: {annotation} = None,")
+                display_default = (
+                    pydantic_core.to_json(default, fallback=str).decode()
+                    if needs_json
+                    else str(default)
+                )
+                default_arg = f"show_default=lambda _: {display_default!r}, "
+            annotation = f"Annotated[{py_type} | None, cyclopts.Parameter({flag_arg}{default_arg}help={help_text!r})]"
+            param_lines.append(f"    {safe_name}: {annotation} = None,")
 
         call_args.append(f"{prop_name!r}: {safe_name}")
 
-    # Function name: sanitize to valid Python identifier
-    fn_name = _to_python_identifier(tool.name)
+    # Function name: prefixed so that no tool name can replace one of the
+    # script's own globals or builtins (a tool named "app" would replace the
+    # cyclopts app). The command name comes from name= below, not from this.
+    fn_name = _to_python_identifier(f"tool_{tool.name}")
 
     # Docstring - use single-quoted docstrings to avoid triple-quote escaping issues
     description = (tool.description or "").replace("\\", "\\\\").replace("'", "\\'")
@@ -250,26 +428,26 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
     lines.append(") -> None:")
     lines.append(f"    '''{description}'''")
 
-    # Add JSON parsing for complex parameters
-    if json_params:
-        lines.append("    # Parse JSON parameters")
-        for _prop_name, safe_name in json_params:
+    dict_items = ", ".join(call_args)
+    if call_args:
+        arguments_name = "_arguments"
+        while arguments_name in seen_names:
+            arguments_name += "_"
+        lines.append(f"    {arguments_name} = {{{dict_items}}}")
+        lines.append("    # Omit missing options before decoding explicit JSON null.")
+        lines.append(
+            f"    {arguments_name} = {{k: v for k, v in {arguments_name}.items() "
+            f"if v is not None or k in {tuple(sorted(required))!r}}}"
+        )
+        for prop_name, decoder in json_params:
+            value = f"{arguments_name}[{prop_name!r}]"
             lines.append(
-                f"    {safe_name}_parsed = json.loads({safe_name}) if isinstance({safe_name}, str) else {safe_name}"
+                f"    if {prop_name!r} in {arguments_name} and isinstance({value}, str):"
             )
-        lines.append("")
-
-    # Build call arguments, using parsed versions for JSON params
-    call_arg_parts = []
-    for prop_name in properties:
-        safe_name = _to_python_identifier(prop_name)
-        if any(pn == prop_name for pn, _ in json_params):
-            call_arg_parts.append(f"{prop_name!r}: {safe_name}_parsed")
-        else:
-            call_arg_parts.append(f"{prop_name!r}: {safe_name}")
-
-    dict_items = ", ".join(call_arg_parts)
-    lines.append(f"    await _call_tool({tool.name!r}, {{{dict_items}}})")
+            lines.append(f"        {value} = {decoder}({value})")
+        lines.append(f"    await _call_tool({tool.name!r}, {arguments_name})")
+    else:
+        lines.append(f"    await _call_tool({tool.name!r}, {{}})")
     lines.append("")
 
     return "\n".join(lines)
@@ -278,6 +456,11 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
 # ---------------------------------------------------------------------------
 # Full script generation
 # ---------------------------------------------------------------------------
+
+
+def _docstring_text(text: str) -> str:
+    """Escape text for use inside a triple-quoted docstring literal."""
+    return text.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
 
 
 def generate_cli_script(
@@ -297,9 +480,9 @@ def generate_cli_script(
     # --- Header ---
     lines: list[str] = []
     lines.append("#!/usr/bin/env python3")
-    lines.append(f'"""CLI for {server_name} MCP server.')
+    lines.append(f'"""CLI for {_docstring_text(server_name)} MCP server.')
     lines.append("")
-    lines.append(f"Generated by: fastmcp generate-cli {server_spec}")
+    lines.append(f"Generated by: fastmcp generate-cli {_docstring_text(server_spec)}")
     lines.append('"""')
     lines.append("")
 
@@ -311,6 +494,7 @@ def generate_cli_script(
     lines.append("import cyclopts")
     lines.append("import mcp_types")
     lines.append("from rich.console import Console")
+    lines.append("from rich.markup import escape")
     lines.append("")
     lines.append("from fastmcp import Client")
     lines.extend(sorted(extra_imports))
@@ -343,13 +527,37 @@ def generate_cli_script(
         # ---------------------------------------------------------------------------
 
 
+        def _type_label(schema):
+            branches = schema.get("anyOf") or schema.get("oneOf")
+            if (
+                "type" not in schema
+                and isinstance(branches, list)
+                and all(isinstance(branch, dict) for branch in branches)
+            ):
+                return " | ".join(dict.fromkeys(_type_label(b) for b in branches))
+            schema_type = schema.get("type", "string")
+            if isinstance(schema_type, list):
+                return " | ".join(t for t in schema_type if isinstance(t, str)) or "any"
+            return schema_type if isinstance(schema_type, str) else "any"
+
+
+        def _safe(value) -> str:
+            \"\"\"Escape Rich markup and encode control characters in server text.\"\"\"
+            return "".join(
+                ch
+                if ch in {"\\n", "\\t"} or (0x20 <= ord(ch) < 0x7F) or ord(ch) > 0x9F
+                else f"\\\\x{ord(ch):02x}"
+                for ch in escape(str(value))
+            )
+
+
         def _print_tool_result(result):
             if result.is_error:
                 for block in result.content:
                     if isinstance(block, mcp_types.TextContent):
-                        console.print(f"[bold red]Error:[/bold red] {block.text}")
+                        console.print(f"[bold red]Error:[/bold red] {_safe(block.text)}")
                     else:
-                        console.print(f"[bold red]Error:[/bold red] {block}")
+                        console.print(f"[bold red]Error:[/bold red] {_safe(block)}")
                 sys.exit(1)
 
             if result.structured_content is not None:
@@ -358,27 +566,32 @@ def generate_cli_script(
 
             for block in result.content:
                 if isinstance(block, mcp_types.TextContent):
-                    console.print(block.text)
+                    console.print(_safe(block.text))
                 elif isinstance(block, mcp_types.ImageContent):
                     size = len(block.data) * 3 // 4
                     console.print(f"[dim][Image: {block.mime_type}, ~{size} bytes][/dim]")
                 elif isinstance(block, mcp_types.AudioContent):
                     size = len(block.data) * 3 // 4
                     console.print(f"[dim][Audio: {block.mime_type}, ~{size} bytes][/dim]")
+                else:
+                    console.print(str(block), markup=False)
 
 
         async def _call_tool(tool_name: str, arguments: dict) -> None:
-            # Filter out None values and empty lists (defaults for optional array params)
-            filtered = {
-                k: v
-                for k, v in arguments.items()
-                if v is not None and (not isinstance(v, list) or len(v) > 0)
-            }
             async with Client(CLIENT_SPEC) as client:
-                result = await client.call_tool(tool_name, filtered, raise_on_error=False)
+                result = await client.call_tool(tool_name, arguments, raise_on_error=False)
                 _print_tool_result(result)
                 if result.is_error:
-                    sys.exit(1)""")
+                    sys.exit(1)
+
+
+        def _json_text(value: str) -> str | None:
+            \"\"\"Decode a JSON string or null, and pass any other text through.\"\"\"
+            try:
+                decoded = json.loads(value)
+            except json.JSONDecodeError:
+                return value
+            return decoded if decoded is None or isinstance(decoded, str) else value""")
     )
     lines.append("")
     lines.append("")
@@ -404,15 +617,15 @@ def generate_cli_script(
                     props = tool.input_schema.get("properties", {})
                     required = set(tool.input_schema.get("required", []))
                     for pname, pschema in props.items():
-                        ptype = pschema.get("type", "string")
+                        ptype = _type_label(pschema)
                         if pname in required:
                             sig_parts.append(f"{pname}: {ptype}")
                         else:
                             sig_parts.append(f"{pname}: {ptype} = ...")
                     sig = f"{tool.name}({', '.join(sig_parts)})"
-                    console.print(f"  [cyan]{sig}[/cyan]")
+                    console.print(f"  [cyan]{_safe(sig)}[/cyan]")
                     if tool.description:
-                        console.print(f"    {tool.description}")
+                        console.print(f"    {_safe(tool.description)}")
                     console.print()
 
 
@@ -425,11 +638,11 @@ def generate_cli_script(
                     console.print("[dim]No resources found.[/dim]")
                     return
                 for r in resources:
-                    console.print(f"  [cyan]{r.uri}[/cyan]")
+                    console.print(f"  [cyan]{_safe(r.uri)}[/cyan]")
                     desc_parts = [r.name or "", r.description or ""]
                     desc = " — ".join(p for p in desc_parts if p)
                     if desc:
-                        console.print(f"    {desc}")
+                        console.print(f"    {_safe(desc)}")
                 console.print()
 
 
@@ -440,7 +653,7 @@ def generate_cli_script(
                 contents = await client.read_resource(uri)
                 for block in contents:
                     if isinstance(block, mcp_types.TextResourceContents):
-                        console.print(block.text)
+                        console.print(_safe(block.text))
                     elif isinstance(block, mcp_types.BlobResourceContents):
                         size = len(block.blob) * 3 // 4
                         console.print(f"[dim][Blob: {block.mime_type}, ~{size} bytes][/dim]")
@@ -459,9 +672,9 @@ def generate_cli_script(
                     if p.arguments:
                         parts = [a.name for a in p.arguments]
                         args_str = f"({', '.join(parts)})"
-                    console.print(f"  [cyan]{p.name}{args_str}[/cyan]")
+                    console.print(f"  [cyan]{_safe(p.name + args_str)}[/cyan]")
                     if p.description:
-                        console.print(f"    {p.description}")
+                        console.print(f"    {_safe(p.description)}")
                 console.print()
 
 
@@ -474,7 +687,7 @@ def generate_cli_script(
             parsed: dict[str, str] = {}
             for arg in arguments:
                 if "=" not in arg:
-                    console.print(f"[bold red]Error:[/bold red] Invalid argument {arg!r} — expected key=value")
+                    console.print(f"[bold red]Error:[/bold red] Invalid argument {_safe(repr(arg))} — expected key=value")
                     sys.exit(1)
                 key, value = arg.split("=", 1)
                 parsed[key] = value
@@ -482,14 +695,14 @@ def generate_cli_script(
             async with Client(CLIENT_SPEC) as client:
                 result = await client.get_prompt(name, parsed or None)
                 for msg in result.messages:
-                    console.print(f"[bold]{msg.role}:[/bold]")
+                    console.print(f"[bold]{_safe(msg.role)}:[/bold]")
                     if isinstance(msg.content, mcp_types.TextContent):
-                        console.print(f"  {msg.content.text}")
+                        console.print(f"  {_safe(msg.content.text)}")
                     elif isinstance(msg.content, mcp_types.ImageContent):
                         size = len(msg.content.data) * 3 // 4
                         console.print(f"  [dim][Image: {msg.content.mime_type}, ~{size} bytes][/dim]")
                     else:
-                        console.print(f"  {msg.content}")
+                        console.print(f"  {_safe(msg.content)}")
                     console.print()""")
     )
     lines.append("")
@@ -547,21 +760,76 @@ def _param_to_cli_flag(prop_name: str) -> str:
 
 def _schema_type_label(prop_schema: dict[str, Any]) -> str:
     """Return a human-readable type label for a property schema."""
+    branches = prop_schema.get("anyOf") or prop_schema.get("oneOf")
+    if (
+        "type" not in prop_schema
+        and isinstance(branches, list)
+        and all(isinstance(branch, dict) for branch in branches)
+    ):
+        return " | ".join(dict.fromkeys(_schema_type_label(b) for b in branches))
+
     schema_type = prop_schema.get("type", "string")
     if isinstance(schema_type, list):
-        labels = [_JSON_SCHEMA_TYPE_LABELS.get(t, t) for t in schema_type]
-        return " | ".join(labels)
+        labels = [
+            _JSON_SCHEMA_TYPE_LABELS.get(t, t)
+            for t in schema_type
+            if isinstance(t, str)
+        ]
+        return " | ".join(labels) or "any"
+    if not isinstance(schema_type, str):
+        return "any"
 
     label = _JSON_SCHEMA_TYPE_LABELS.get(schema_type, schema_type)
 
     # For arrays, include item type if simple
     if schema_type == "array":
         items = prop_schema.get("items", {})
-        item_type = items.get("type", "")
+        item_type = items.get("type", "") if isinstance(items, dict) else ""
         if isinstance(item_type, str) and item_type in _JSON_SCHEMA_TYPE_LABELS:
             return f"array[{item_type}]"
 
     return label
+
+
+def _table_cell(text: str) -> str:
+    """Keep server-supplied text on one Markdown table row."""
+    return re.sub(r"[\r\n]+", " ", text).replace("|", "\\|")
+
+
+def _bash_quote(value: str) -> str:
+    """Quote a value as one bash word that stays on one line.
+
+    `shlex.quote` keeps newlines literal, which would split the word across
+    lines of the generated `bash` block (and a line of backticks would end the
+    block). Values with unprintable characters use ANSI-C quoting instead.
+    """
+    if value.isprintable():
+        return shlex.quote(value)
+
+    def escape(char: str) -> str:
+        if char in "\\'":
+            return "\\" + char
+        if char.isprintable():
+            return char
+        return f"\\U{ord(char):08x}"
+
+    escaped = "".join(escape(char) for char in value)
+    return f"$'{escaped}'"
+
+
+def _inert_text_block(text: str) -> str:
+    """Keep server-supplied text from adding code blocks to SKILL.md.
+
+    A description containing a code fence could otherwise plant its own
+    `bash` block next to the generated invocation. Such text is wrapped in a
+    `text` fence one backtick longer than its longest backtick run, which it
+    cannot close. Text without fences is returned unchanged.
+    """
+    if "```" not in text and "~~~" not in text:
+        return text
+    longest_run = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest_run + 1)
+    return f"{fence}text\n{text}\n{fence}"
 
 
 def _tool_skill_section(tool: mcp_types.Tool, cli_filename: str) -> str:
@@ -569,11 +837,12 @@ def _tool_skill_section(tool: mcp_types.Tool, cli_filename: str) -> str:
     schema = tool.input_schema
     properties: dict[str, Any] = schema.get("properties", {})
     required = set(schema.get("required", []))
+    param_flags = _resolve_tool_param_flags(properties)
 
     # Build example invocation flags
     flag_parts_list: list[str] = []
     for p, p_schema in properties.items():
-        flag = _param_to_cli_flag(p)
+        flag = param_flags[p][0]
         schema_type = p_schema.get("type")
         is_bool = schema_type == "boolean" or (
             isinstance(schema_type, list) and "boolean" in schema_type
@@ -583,23 +852,26 @@ def _tool_skill_section(tool: mcp_types.Tool, cli_filename: str) -> str:
         else:
             flag_parts_list.append(f"{flag} <value>")
     flag_parts = " ".join(flag_parts_list)
-    invocation = f"uv run --with fastmcp python {cli_filename} call-tool {tool.name}"
+    invocation = (
+        "uv run --with fastmcp python "
+        f"{_bash_quote(cli_filename)} call-tool {_bash_quote(tool.name)}"
+    )
     if flag_parts:
         invocation += f" {flag_parts}"
 
     # Build parameter table rows
     rows: list[str] = []
     for prop_name, prop_schema in properties.items():
-        flag = f"`{_param_to_cli_flag(prop_name)}`"
-        type_label = _schema_type_label(prop_schema).replace("|", "\\|")
+        flag = f"`{param_flags[prop_name][0]}`"
+        type_label = _table_cell(_schema_type_label(prop_schema))
         is_required = "yes" if prop_name in required else "no"
         description = prop_schema.get("description", "")
         _, needs_json = _schema_to_python_type(prop_schema)
-        if needs_json:
+        if needs_json and not _is_optional_string(prop_schema):
             description = (
                 f"{description} (JSON string)" if description else "JSON string"
             )
-        description = description.replace("\n", " ").replace("|", "\\|")
+        description = _table_cell(description)
         rows.append(f"| {flag} | {type_label} | {is_required} | {description} |")
 
     param_table = ""
@@ -607,9 +879,10 @@ def _tool_skill_section(tool: mcp_types.Tool, cli_filename: str) -> str:
         header = "| Flag | Type | Required | Description |\n|------|------|----------|-------------|"
         param_table = f"\n{header}\n" + "\n".join(rows) + "\n"
 
-    lines: list[str] = [f"### {tool.name}"]
+    heading = " ".join(tool.name.splitlines())
+    lines: list[str] = [f"### {heading}"]
     if tool.description:
-        lines.extend(["", tool.description])
+        lines.extend(["", _inert_text_block(tool.description)])
     lines.extend(["", "```bash", invocation, "```"])
     if param_table:
         lines.extend(["", param_table.strip("\n")])
@@ -622,9 +895,9 @@ def generate_skill_content(
     tools: list[mcp_types.Tool],
 ) -> str:
     """Generate a SKILL.md file for a generated CLI script."""
-    skill_name = (
-        server_name.replace(" ", "-").lower().replace("\\", "").replace('"', "")
-    )
+    skill_name = re.sub(r"[^a-z0-9]+", "-", server_name.lower()).strip("-")
+    # Reserve four characters for the "-cli" suffix in the 64-character limit.
+    skill_name = skill_name[:60].rstrip("-") or "server"
     safe_name = server_name.replace("\\", "").replace('"', "")
     description = f"CLI for the {safe_name} MCP server. Call tools, list resources, and get prompts."
 
@@ -739,7 +1012,14 @@ async def generate_cli_command(
 
     # Resolve the server spec to a transport
     resolved = resolve_server_spec(server_spec)
-    transport_code, extra_imports = serialize_transport(resolved)
+    # Serialize before _build_client, which may replace the transport's auth.
+    try:
+        transport_code, extra_imports = serialize_transport(
+            _portable_transport(server_spec, resolved)
+        )
+    except ValueError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        sys.exit(1)
 
     # Derive a human-friendly server name from the spec
     server_name = _derive_server_name(server_spec)
@@ -767,7 +1047,7 @@ async def generate_cli_command(
         tools=tools,
     )
 
-    output_path.write_text(script)
+    output_path.write_text(script, encoding="utf-8")
     output_path.chmod(output_path.stat().st_mode | 0o111)  # make executable
 
     console.print(
@@ -781,7 +1061,7 @@ async def generate_cli_command(
             cli_filename=output_path.name,
             tools=tools,
         )
-        skill_path.write_text(skill_content)
+        skill_path.write_text(skill_content, encoding="utf-8")
         console.print(f"[green]✓[/green] Wrote [cyan]{skill_path}[/cyan]")
 
     console.print(f"[dim]Run: python {output_path} --help[/dim]")
@@ -793,6 +1073,10 @@ def _derive_server_name(server_spec: str) -> str:
     if server_spec.startswith(("http://", "https://")):
         parsed = urlparse(server_spec)
         return parsed.hostname or "server"
+
+    # file.py:object — use the object name, as on any platform
+    if file_object := _split_file_object(server_spec):
+        return file_object[1]
 
     # File path — use stem
     if server_spec.endswith((".py", ".js", ".json")):

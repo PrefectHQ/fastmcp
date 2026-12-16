@@ -1,6 +1,7 @@
 ---
-title: directory_provider
+title: fastmcp.server.providers.skills.directory_provider
 sidebarTitle: directory_provider
+description: "Directory scanning provider for discovering multiple skills."
 ---
 
 # `fastmcp.server.providers.skills.directory_provider`
@@ -10,10 +11,15 @@ Directory scanning provider for discovering multiple skills.
 
 ## Classes
 
-### `SkillsDirectoryProvider` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/skills/directory_provider.py#L19" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `SkillsDirectoryProvider` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/skills/directory_provider.py#L24" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 
 Provider that scans directories and creates a SkillProvider per skill folder.
+
+Deprecated since 4.2 and removed in 4.3: use
+`fastmcp.skills.provider.SkillsDirectoryProvider`, which also serves the MCP
+skills extension. Constructing this provider warns with the replacement call
+and the folders that would stop the replacement from starting.
 
 This extends AggregateProvider to combine multiple SkillProviders into one.
 Each subdirectory containing a main file (default: SKILL.md) becomes a skill.
@@ -28,4 +34,7 @@ or a sequence of paths.
 - `supporting_files`: How supporting files are exposed in child SkillProviders\:
 - "template"\: Accessed via ResourceTemplate, hidden from list_resources().
 - "resources"\: Each file exposed as individual Resource in list_resources().
+- `experimental_skills`: Returns the replacement provider instead, with a
+deprecation warning. The replacement fails at startup on folders
+that are not valid Agent Skills.
 

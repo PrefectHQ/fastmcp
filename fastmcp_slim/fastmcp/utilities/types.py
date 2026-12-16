@@ -11,24 +11,30 @@ from types import EllipsisType, UnionType
 from typing import (
     Annotated,
     Any,
+    Literal,
     Protocol,
     TypeAlias,
     Union,
+    cast,
     get_args,
     get_origin,
     get_type_hints,
 )
+from urllib.parse import quote
 
 import mcp_types
 from mcp_types import Annotations, ContentBlock, ModelPreferences, SamplingMessage
 from pydantic import AnyUrl, BaseModel, ConfigDict, Field, TypeAdapter, UrlConstraints
+from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
+from pydantic_core import CoreSchema, core_schema
 from typing_extensions import TypeVar
 
 T = TypeVar("T", default=Any)
 
-# TODO(sdkv2): the SDK's `mcp.types.AnyFunction` alias was removed with the
-# mcp.types module. FastMCP owns it now; keep the same `Callable[..., Any]`
-# meaning used by tool/prompt/resource decorators.
+CacheScope = Literal["public", "private"]
+"""Whether a cached result may be shared across authorization contexts ("public") or reused only within the one that produced it ("private")."""
+
+# MCP SDK v2 dropped the `AnyFunction` alias; FastMCP owns it now with the same `Callable[..., Any]` meaning.
 AnyFunction: TypeAlias = Callable[..., Any]
 
 # sentinel values for optional arguments
@@ -37,13 +43,18 @@ NotSetT: TypeAlias = EllipsisType
 
 
 def get_fn_name(fn: Callable[..., Any]) -> str:
-    return fn.__name__  # ty: ignore[unresolved-attribute]
+    return fn.__name__  # ty: ignore[missing-attribute]
 
 
 class FastMCPBaseModel(BaseModel):
     """Base model for FastMCP models."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+def get_function_type_hints(fn: Callable[..., Any]) -> dict[str, Any]:
+    """Resolve a function's type hints, keeping `Annotated` metadata."""
+    return get_type_hints(fn, include_extras=True)
 
 
 @lru_cache(maxsize=5000)
@@ -60,7 +71,7 @@ def get_cached_typeadapter(cls: T) -> TypeAdapter[T]:
         if hasattr(cls, "__annotations__") and cls.__annotations__:
             try:
                 # Resolve forward references first
-                resolved_hints = get_type_hints(cls, include_extras=True)
+                resolved_hints = get_function_type_hints(cls)
             except Exception:
                 # If forward reference resolution fails, use original annotations
                 resolved_hints = cls.__annotations__
@@ -89,12 +100,12 @@ def get_cached_typeadapter(cls: T) -> TypeAdapter[T]:
                 # Handle both functions and methods
                 if inspect.ismethod(cls):
                     actual_func = cls.__func__
-                    code = actual_func.__code__  # ty: ignore[unresolved-attribute]
-                    globals_dict = actual_func.__globals__  # ty: ignore[unresolved-attribute]
-                    name = actual_func.__name__  # ty: ignore[unresolved-attribute]
-                    defaults = actual_func.__defaults__  # ty: ignore[unresolved-attribute]
-                    kwdefaults = actual_func.__kwdefaults__  # ty: ignore[unresolved-attribute]
-                    closure = actual_func.__closure__  # ty: ignore[unresolved-attribute]
+                    code = actual_func.__code__  # ty: ignore[missing-attribute]
+                    globals_dict = actual_func.__globals__  # ty: ignore[missing-attribute]
+                    name = actual_func.__name__  # ty: ignore[missing-attribute]
+                    defaults = actual_func.__defaults__  # ty: ignore[missing-attribute]
+                    kwdefaults = actual_func.__kwdefaults__  # ty: ignore[missing-attribute]
+                    closure = actual_func.__closure__  # ty: ignore[missing-attribute]
                 else:
                     code = cls.__code__
                     globals_dict = cls.__globals__
@@ -118,11 +129,120 @@ def get_cached_typeadapter(cls: T) -> TypeAdapter[T]:
 
                 if inspect.ismethod(cls):
                     new_method = types.MethodType(new_func, cls.__self__)
-                    return TypeAdapter(new_method)
+                    return TypeAdapter(new_method)  # ty:ignore[invalid-type-form]
                 else:
-                    return TypeAdapter(new_func)
+                    return TypeAdapter(new_func)  # ty:ignore[invalid-type-form]
 
     return TypeAdapter(cls)
+
+
+class ParameterJsonSchema(GenerateJsonSchema):
+    """JSON schema generator for the parameters of tools, prompts and templates.
+
+    A parameter can default to `None` without accepting `None`, as in
+    `Annotated[int, Field(default=None)]`: callers may omit it, but may not send
+    null. Pydantic still writes `"default": null` next to `"type": "integer"`,
+    advertising a default the schema itself rejects. This generator leaves
+    `"default": null` out whenever the value's own schema rejects `None`, so the
+    parameter reads as optional and non-nullable. Defaults of types that do
+    accept `None` (`int | None`, `Any`) are kept.
+    """
+
+    _definitions: list[CoreSchema]
+
+    def generate(
+        self, schema: CoreSchema, mode: JsonSchemaMode = "validation"
+    ) -> JsonSchemaValue:
+        self._definitions = (
+            list(schema["definitions"]) if schema["type"] == "definitions" else []
+        )
+        return super().generate(schema, mode=mode)
+
+    def default_schema(self, schema: core_schema.WithDefaultSchema) -> JsonSchemaValue:
+        json_schema = super().default_schema(schema)
+        if json_schema.get("default", ...) is None and not self._accepts_none(
+            schema["schema"]
+        ):
+            json_schema.pop("default")
+        return json_schema
+
+    def _accepts_none(
+        self, core: CoreSchema, seen: frozenset[str] = frozenset()
+    ) -> bool:
+        """Whether `core` accepts `None`, read from its structure.
+
+        Validators are never run here: they are application code and may fail
+        or have side effects on a value nobody sent. Any schema whose answer
+        depends on a validator (or that isn't recognized) counts as accepting
+        `None`, so its default is kept.
+        """
+        # Read as a plain mapping: the keys checked depend on the schema type.
+        schema = cast(dict[str, Any], core)
+        kind = schema["type"]
+        if kind in _REJECTS_NONE:
+            return False
+        if kind == "literal":
+            return None in schema["expected"]
+        if kind == "union":
+            return any(
+                self._accepts_none(
+                    choice[0] if isinstance(choice, tuple) else choice, seen
+                )
+                for choice in schema["choices"]
+            )
+        if kind in ("default", "function-after", "definitions"):
+            return self._accepts_none(schema["schema"], seen)
+        if kind == "model":
+            if schema.get("root_model"):
+                return self._accepts_none(schema["schema"], seen)
+            return False
+        if kind == "lax-or-strict":
+            return self._accepts_none(schema["lax_schema"], seen)
+        if kind == "json-or-python":
+            return self._accepts_none(schema["python_schema"], seen)
+        if kind == "definition-ref":
+            ref = schema["schema_ref"]
+            if ref in seen:
+                return True
+            for definition in self._definitions:
+                if definition.get("ref") == ref:
+                    return self._accepts_none(definition, seen | {ref})
+            return True
+        return True
+
+
+# Core schema types that never accept `None` on their own.
+_REJECTS_NONE = frozenset(
+    {
+        "int",
+        "float",
+        "decimal",
+        "str",
+        "bytes",
+        "bool",
+        "complex",
+        "date",
+        "time",
+        "datetime",
+        "timedelta",
+        "list",
+        "tuple",
+        "set",
+        "frozenset",
+        "dict",
+        "typed-dict",
+        "dataclass",
+        "dataclass-args",
+        "model-fields",
+        "tagged-union",
+        "url",
+        "multi-host-url",
+        "uuid",
+        "enum",
+        "is-instance",
+        "is-subclass",
+    }
+)
 
 
 def issubclass_safe(cls: type, base: type) -> bool:
@@ -196,17 +316,17 @@ def create_function_without_params(
 
     if inspect.ismethod(fn):
         actual_func = fn.__func__
-        code = actual_func.__code__  # ty: ignore[unresolved-attribute]
-        globals_dict = actual_func.__globals__  # ty: ignore[unresolved-attribute]
-        name = actual_func.__name__  # ty: ignore[unresolved-attribute]
-        defaults = actual_func.__defaults__  # ty: ignore[unresolved-attribute]
-        closure = actual_func.__closure__  # ty: ignore[unresolved-attribute]
+        code = actual_func.__code__  # ty: ignore[missing-attribute]
+        globals_dict = actual_func.__globals__  # ty: ignore[missing-attribute]
+        name = actual_func.__name__  # ty: ignore[missing-attribute]
+        defaults = actual_func.__defaults__  # ty: ignore[missing-attribute]
+        closure = actual_func.__closure__  # ty: ignore[missing-attribute]
     else:
-        code = fn.__code__  # ty: ignore[unresolved-attribute]
-        globals_dict = fn.__globals__  # ty: ignore[unresolved-attribute]
-        name = fn.__name__  # ty: ignore[unresolved-attribute]
-        defaults = fn.__defaults__  # ty: ignore[unresolved-attribute]
-        closure = fn.__closure__  # ty: ignore[unresolved-attribute]
+        code = fn.__code__  # ty: ignore[missing-attribute]
+        globals_dict = fn.__globals__  # ty: ignore[missing-attribute]
+        name = fn.__name__  # ty: ignore[missing-attribute]
+        defaults = fn.__defaults__  # ty: ignore[missing-attribute]
+        closure = fn.__closure__  # ty: ignore[missing-attribute]
 
     # Create a copy of annotations without the excluded parameters
     original_annotations = getattr(fn, "__annotations__", {})
@@ -230,9 +350,9 @@ def create_function_without_params(
     )
     new_func.__dict__.update(fn.__dict__)
     new_func.__module__ = fn.__module__
-    new_func.__qualname__ = getattr(fn, "__qualname__", fn.__name__)  # ty: ignore[unresolved-attribute]
+    new_func.__qualname__ = getattr(fn, "__qualname__", fn.__name__)  # ty: ignore[missing-attribute]
     new_func.__annotations__ = new_annotations
-    new_func.__signature__ = new_sig  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+    new_func.__signature__ = new_sig  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
 
     if inspect.ismethod(fn):
         return types.MethodType(new_func, fn.__self__)
@@ -268,15 +388,21 @@ class Image:
 
     def _get_mime_type(self) -> str:
         """Get MIME type from format or guess from file extension."""
+        mapping = {
+            "jpg": "image/jpeg",
+            "svg": "image/svg+xml",
+            "tif": "image/tiff",
+        }
+
         if self._format:
-            return f"image/{self._format.lower()}"
+            return mapping.get(self._format.lower(), f"image/{self._format.lower()}")
 
         if self.path:
             # Workaround for WEBP in Py3.10
             mimetypes.add_type("image/webp", ".webp")
-            resp = mimetypes.guess_type(self.path, strict=False)
-            if resp and resp[0] is not None:
-                return resp[0]
+            mime_type, _ = mimetypes.guess_type(self.path, strict=False)
+            if mime_type is not None:
+                return mime_type
             return "application/octet-stream"
         return "image/png"  # default for raw binary data
 
@@ -341,6 +467,11 @@ class Audio:
             "ogg": "audio/ogg",
             "m4a": "audio/mp4",
             "flac": "audio/flac",
+            "opus": "audio/ogg",
+            "aac": "audio/aac",
+            "webm": "audio/webm",
+            "aiff": "audio/aiff",
+            "aif": "audio/aiff",
         }
 
         if self._format:
@@ -398,12 +529,21 @@ class File:
 
     def _get_mime_type(self) -> str:
         """Get MIME type from format or guess from file extension."""
+        # Text formats whose canonical MIME type is text/*, not application/*
+        mapping = {
+            "plain": "text/plain",
+            "txt": "text/plain",
+            "text": "text/plain",
+            "csv": "text/csv",
+            "html": "text/html",
+            "htm": "text/html",
+            "md": "text/markdown",
+            "markdown": "text/markdown",
+        }
+
         if self._format:
             fmt = self._format.lower()
-            # Map common text formats to text/plain
-            if fmt in {"plain", "txt", "text"}:
-                return "text/plain"
-            return f"application/{fmt}"
+            return mapping.get(fmt, f"application/{fmt}")
 
         if self.path:
             mime_type, _ = mimetypes.guess_type(self.path)
@@ -423,15 +563,20 @@ class File:
                 uri_str = self.path.resolve().as_uri()
         elif self.data is not None:
             raw_data = self.data
+            # The URI extension follows the requested format, not the MIME
+            # subtype (format="txt" is text/plain but should stay .txt).
+            extension = (
+                f".{self._format.lower()}"
+                if self._format
+                else f".{self._mime_type.split('/')[1]}"
+            )
             if self._name:
-                extension = (
-                    ""
-                    if Path(self._name).suffix
-                    else f".{self._mime_type.split('/')[1]}"
-                )
-                uri_str = f"file:///{self._name}{extension}"
+                if Path(self._name).suffix:
+                    uri_str = f"file:///{quote(self._name)}"
+                else:
+                    uri_str = f"file:///{quote(self._name + extension)}"
             else:
-                uri_str = f"file:///resource.{self._mime_type.split('/')[1]}"
+                uri_str = f"file:///resource{extension}"
         else:
             raise ValueError("No resource data available")
 

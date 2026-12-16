@@ -1,6 +1,6 @@
 name: 🐛 Bug Report
 description: Report a bug or unexpected behavior in FastMCP
-labels: [bug, pending]
+labels: [bug]
 
 body:
   - type: markdown
@@ -10,6 +10,8 @@ body:
 
         A good bug report is one of the most valuable contributions you can make — see [CONTRIBUTING.md](../../CONTRIBUTING.md). If the fix is straightforward, a PR is also welcome.
 
+        **Contributor credit:** If your report leads to a merged fix implemented by a maintainer, we'll credit you as a co-author of the merged commit and in the release notes, including as a new contributor if this is your first contribution. You don't need to write the fix. Opening an issue does not guarantee implementation.
+
         ### Before you submit
 
         - Make sure you're testing on the **latest version** of FastMCP — many issues are already fixed in newer releases
@@ -18,6 +20,17 @@ body:
         - **The ideal issue is a clear problem description and an MRE — that's it.** If you've done genuine investigation and have a non-obvious insight into the root cause, include it. But please don't speculate or ask an LLM to generate a diagnosis. We have LLMs too, and an incorrect analysis is harder to work with than none at all.
         - **Keep it short.** A clear description plus a concise MRE is ideal — aim to fit in a single screen. Issues that include unsolicited root cause analysis, proposed fixes, or multi-section diagnostic writeups will be labeled `too-long` and not triaged until condensed.
         - **Using an LLM?** Great — but it must follow these guidelines. Generic LLM output that ignores our contributing conventions will be closed. See [CONTRIBUTING.md](../../CONTRIBUTING.md).
+
+  - type: dropdown
+    id: library
+    attributes:
+      label: Library
+      description: Which FastMCP library is this about?
+      options:
+        - Python
+        - TypeScript
+    validations:
+      required: true
 
   - type: textarea
     id: description
@@ -38,6 +51,7 @@ body:
         If applicable, please provide a self-contained,
         [minimal, reproducible example](https://stackoverflow.com/help/minimal-reproducible-example)
         demonstrating the bug. If possible, your example should be a single-file script.
+        The placeholder is Python; for TypeScript, show the same thing with `fastmcp-ts`.
 
       placeholder: |
         import asyncio
@@ -58,13 +72,15 @@ body:
     attributes:
       label: Version Information
       description: |
-        Please tell us about your FastMCP version, MCP version, Python version, and OS, as well as any other relevant details about your environment.
+        Please tell us about your FastMCP version, MCP version, Python or Node.js version, and OS, as well as any other relevant details about your environment.
 
-        To get the basic information, run the following command in your terminal and paste the output below:
+        For Python, run the following command in your terminal and paste the output below:
 
         ```bash
         fastmcp version --copy
         ```
+
+        For TypeScript, paste the output of `npm ls @prefecthq/fastmcp-ts` and `node --version`.
       render: Text
     validations:
       required: true

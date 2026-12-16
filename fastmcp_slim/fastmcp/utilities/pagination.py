@@ -36,7 +36,17 @@ class CursorState:
         """
         try:
             data = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
-            return cls(offset=data["o"])
+            offset = data["o"]
+            # The offset reaches a slice and an addition, so a string or a float
+            # surfaces as a TypeError the caller reports as an internal error, and
+            # a negative one slices from the end and returns a valid-looking page
+            # the client never asked for. A cursor is ours to produce, so anything
+            # but a whole non-negative count means it was tampered with.
+            if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+                raise ValueError(
+                    f"cursor offset must be a non-negative integer: {offset!r}"
+                )
+            return cls(offset=offset)
         except (
             json.JSONDecodeError,
             KeyError,
@@ -78,3 +88,24 @@ def paginate_sequence(
         next_cursor = CursorState(offset=end).encode()
 
     return page, next_cursor
+
+
+def paginate_request(
+    items: Sequence[T],
+    cursor: str | None,
+    page_size: int | None,
+) -> tuple[list[T], str | None]:
+    """One page of `items` for a list request, or all of them when `page_size` is None.
+
+    An invalid cursor raises an `MCPError` with `INVALID_PARAMS`, so a handler
+    can let it reach the client as is.
+    """
+    if page_size is None:
+        return list(items), None
+    try:
+        return paginate_sequence(items, cursor, page_size)
+    except ValueError as e:
+        from mcp.shared.exceptions import MCPError
+        from mcp_types import INVALID_PARAMS
+
+        raise MCPError(code=INVALID_PARAMS, message=str(e)) from e

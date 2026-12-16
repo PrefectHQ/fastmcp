@@ -44,7 +44,7 @@ class Deployment(BaseModel):
     host: str | None = Field(
         default=None,
         description="Host to bind to when using HTTP transport",
-        examples=["127.0.0.1", "0.0.0.0", "localhost"],
+        examples=["127.0.0.1", "0.0.0.0", "localhost"],  # noqa: S104 - schema example values, not a bind default
     )
 
     port: int | None = Field(
@@ -192,7 +192,7 @@ class MCPServerConfig(BaseModel):
         """
         if isinstance(v, dict):
             return FileSystemSource(**v)
-        return v  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+        return v  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -223,6 +223,10 @@ class MCPServerConfig(BaseModel):
     def from_file(cls, file_path: Path) -> MCPServerConfig:
         """Load configuration from a JSON file.
 
+        Relative `source.path`, `environment.requirements`,
+        `environment.project`, and `environment.editable` values are
+        anchored to the configuration file's directory (see `anchor_paths`).
+
         Args:
             file_path: Path to the configuration file
 
@@ -237,10 +241,46 @@ class MCPServerConfig(BaseModel):
         if not file_path.exists():
             raise FileNotFoundError(f"Configuration file not found: {file_path}")
 
-        with file_path.open("r", encoding="utf-8") as f:
+        with file_path.open("r", encoding="utf-8-sig") as f:
             data = json.load(f)
 
-        return cls.model_validate(data)
+        config = cls.model_validate(data)
+        config.anchor_paths(file_path.parent)
+        return config
+
+    def anchor_paths(self, config_dir: Path) -> None:
+        """Make relative file paths absolute against the config file's directory.
+
+        Anchors `source.path`, `environment.requirements`,
+        `environment.project`, and `environment.editable`, so a config loaded
+        from another working directory still finds its files. Paths are made
+        absolute without following symlinks, so a symlinked `fastmcp.json`
+        resolves paths beside the link. Other paths, such as `deployment.cwd`,
+        keep their own resolution rules.
+
+        Args:
+            config_dir: Directory containing the configuration file
+        """
+        config_dir = Path(os.path.abspath(config_dir.expanduser()))
+
+        def _anchor(path: Path) -> Path:
+            expanded = path.expanduser()
+            if not expanded.is_absolute():
+                return Path(os.path.abspath(config_dir / expanded))
+            return expanded
+
+        self.source.path = str(_anchor(Path(self.source.path)))
+
+        if self.environment.requirements is not None:
+            self.environment.requirements = _anchor(self.environment.requirements)
+
+        if self.environment.project is not None:
+            self.environment.project = _anchor(self.environment.project)
+
+        if self.environment.editable is not None:
+            self.environment.editable = [
+                _anchor(path) for path in self.environment.editable
+            ]
 
     @classmethod
     def from_cli_args(
@@ -298,7 +338,7 @@ class MCPServerConfig(BaseModel):
 
         # Build deployment config if any deployment args provided
         deployment = None
-        if any([transport, host, port, path, log_level, env, cwd, args]):
+        if any([transport, host, path, log_level, env, cwd, args]) or port is not None:
             # Convert streamable-http to http for backward compatibility
             if transport == "streamable-http":
                 transport = "http"
@@ -399,7 +439,7 @@ class MCPServerConfig(BaseModel):
                 run_args["transport"] = self.deployment.transport
             if self.deployment.host:
                 run_args["host"] = self.deployment.host
-            if self.deployment.port:
+            if self.deployment.port is not None:
                 run_args["port"] = self.deployment.port
             if self.deployment.path:
                 run_args["path"] = self.deployment.path

@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 from mcp.server.streamable_http import EventMessage
-from mcp_types import JSONRPCRequest
+from mcp_types import ErrorData, JSONRPCError, JSONRPCNotification, JSONRPCRequest
 
 from fastmcp.server.event_store import (
     _LOCK_STRIPES,
@@ -47,6 +47,13 @@ class TestStreamEventList:
 
 
 class TestEventStore:
+    @pytest.mark.parametrize("max_events_per_stream", [0, -1])
+    def test_max_events_per_stream_must_be_positive(self, max_events_per_stream):
+        with pytest.raises(
+            ValueError, match="max_events_per_stream must be at least 1"
+        ):
+            EventStore(max_events_per_stream=max_events_per_stream)
+
     @pytest.fixture
     def event_store(self):
         return EventStore(max_events_per_stream=5, ttl=3600)
@@ -383,3 +390,36 @@ class TestEventStoreIntegration:
         assert isinstance(replayed[0].message, JSONRPCRequest)
         assert replayed[0].message.method == "tools/call"
         assert replayed[0].message.id == "request-456"
+
+    async def test_replay_matches_the_live_wire_format(self):
+        """A replayed message is serialized as it was sent live, without the
+        unset fields as nulls (no `"params": null` on a parameterless
+        notification)."""
+        event_store = EventStore()
+        messages = [
+            JSONRPCNotification(
+                jsonrpc="2.0", method="notifications/tools/list_changed"
+            ),
+            JSONRPCError(
+                jsonrpc="2.0", id=1, error=ErrorData(code=-32000, message="boom")
+            ),
+        ]
+        priming = await event_store.store_event("stream-1", None)
+        for message in messages:
+            await event_store.store_event("stream-1", message)
+
+        replayed: list[EventMessage] = []
+
+        async def callback(event: EventMessage):
+            replayed.append(event)
+
+        await event_store.replay_events_after(priming, callback)
+
+        # The streamable HTTP transport writes each event this way.
+        assert [
+            event.message.model_dump_json(by_alias=True, exclude_unset=True)
+            for event in replayed
+        ] == [
+            message.model_dump_json(by_alias=True, exclude_unset=True)
+            for message in messages
+        ]

@@ -1,7 +1,6 @@
 """Unit tests for RequestDirector."""
 
 import json
-from urllib.parse import unquote
 
 import pytest
 from jsonschema_path import SchemaPath
@@ -325,7 +324,22 @@ class TestRequestDirector:
         request3 = director.build(basic_route, flat_args, "https://api.example.com/v1")
         assert request3.url == "https://api.example.com/v1/users/123"
 
-    def test_body_construction_single_value(self, director):
+    @pytest.mark.parametrize(
+        ("media_type", "body", "expected"),
+        [
+            ("text/plain", "£10", b"\xc2\xa310"),
+            ("text/plain; charset=utf-8", "£10", b"\xc2\xa310"),
+            ('text/plain; charset="iso-8859-1"', "£10", b"\xa310"),
+            (
+                "application/xml",
+                "<message>Hello</message>",
+                b"<message>Hello</message>",
+            ),
+            ("application/octet-stream", "Hello", b"Hello"),
+            ("application/octet-stream", b"\x00\xff", b"\x00\xff"),
+        ],
+    )
+    def test_body_construction_single_value(self, director, media_type, body, expected):
         """Test body construction when body schema is not an object."""
         route = HTTPRoute(
             path="/upload",
@@ -333,20 +347,53 @@ class TestRequestDirector:
             operation_id="upload_file",
             request_body=RequestBodyInfo(
                 required=True,
-                content_schema={"text/plain": {"type": "string"}},
+                content_schema={media_type: {"type": "string"}},
             ),
             parameter_map={
                 "content": {"location": "body", "openapi_name": "content"},
             },
         )
 
-        flat_args = {"content": "Hello, World!"}
+        flat_args = {"content": body}
 
         request = director.build(route, flat_args, "https://api.example.com")
 
         assert request.method == "POST"
         # For non-JSON content, httpx uses 'content' parameter which becomes bytes
-        assert request.content == b"Hello, World!"
+        assert request.content == expected
+        assert request.headers["content-type"] == media_type
+
+    @pytest.mark.parametrize(
+        ("schema_type", "media_type", "body", "expected"),
+        [
+            ("integer", "text/plain", 42, b"42"),
+            ("number", "text/plain", 1.5, b"1.5"),
+            ("boolean", "text/plain", True, b"true"),
+            ("boolean", "text/plain", False, b"false"),
+            ("integer", "text/plain; charset=utf-8", 7, b"7"),
+        ],
+    )
+    def test_body_construction_scalar_raw_body(
+        self, director, schema_type, media_type, body, expected
+    ):
+        """A numeric or boolean body for a non-JSON media type is sent as text."""
+        route = HTTPRoute(
+            path="/value",
+            method="POST",
+            operation_id="set_value",
+            request_body=RequestBodyInfo(
+                required=True,
+                content_schema={media_type: {"type": schema_type}},
+            ),
+            parameter_map={
+                "content": {"location": "body", "openapi_name": "content"},
+            },
+        )
+
+        request = director.build(route, {"content": body}, "https://api.example.com")
+
+        assert request.content == expected
+        assert request.headers["content-type"] == media_type
 
     def test_body_construction_multiple_properties_non_object_schema(self, director):
         """Test body construction with multiple properties but non-object schema."""
@@ -1138,28 +1185,16 @@ class TestPathTraversalPrevention:
         ],
     )
     def test_path_traversal_encoded(self, director, path_route, malicious_id: str):
-        request = director.build(
-            path_route, {"id": malicious_id}, "https://api.example.com"
-        )
-        url = str(request.url)
-        assert "/admin" not in url
-        assert "/secret" not in url
-        assert "/etc/passwd" not in url
-        assert url.startswith("https://api.example.com/api/v1/users/")
+        with pytest.raises(ValueError, match="dot segments"):
+            director.build(path_route, {"id": malicious_id}, "https://api.example.com")
 
-    def test_slash_in_param_is_encoded(self, director, path_route):
-        request = director.build(path_route, {"id": "a/b"}, "https://api.example.com")
-        url = str(request.url)
-        assert "/a/b/" not in url
-        assert "a%2Fb" in url
+    def test_slash_in_param_is_rejected(self, director, path_route):
+        with pytest.raises(ValueError, match="cannot contain slashes"):
+            director.build(path_route, {"id": "a/b"}, "https://api.example.com")
 
     def test_dot_dot_slash_is_encoded(self, director, path_route):
-        request = director.build(
-            path_route, {"id": "../admin"}, "https://api.example.com"
-        )
-        url = str(request.url)
-        assert "%2E%2E%2Fadmin" in url or "%2e%2e%2fadmin" in url
-        assert url.startswith("https://api.example.com/api/v1/users/")
+        with pytest.raises(ValueError, match="dot segments"):
+            director.build(path_route, {"id": "../admin"}, "https://api.example.com")
 
     def test_question_mark_encoded(self, director, path_route):
         request = director.build(
@@ -1197,30 +1232,18 @@ class TestPathTraversalPrevention:
         assert str(request.url) == "https://api.example.com/api/v1/users/42/profile"
 
     def test_bare_single_dot_encoded(self, director, path_route):
-        """Bare '.' must be encoded so urljoin doesn't normalize it away."""
-        request = director.build(path_route, {"id": "."}, "https://api.example.com")
-        url = str(request.url)
-        assert "%2E" in url
-        assert url.startswith("https://api.example.com/api/v1/users/")
+        with pytest.raises(ValueError, match="dot segments"):
+            director.build(path_route, {"id": "."}, "https://api.example.com")
 
     def test_bare_dotdot_encoded(self, director, path_route):
-        """Bare '..' must be encoded so urljoin doesn't resolve it as traversal."""
-        request = director.build(path_route, {"id": ".."}, "https://api.example.com")
-        url = str(request.url)
-        assert "%2E%2E" in url or "%2e%2e" in url
-        assert url.startswith("https://api.example.com/api/v1/users/")
+        with pytest.raises(ValueError, match="dot segments"):
+            director.build(path_route, {"id": ".."}, "https://api.example.com")
 
     def test_double_encoded_traversal(self, director, path_route):
-        request = director.build(
-            path_route,
-            {"id": "..%2F..%2Fadmin"},
-            "https://api.example.com",
-        )
-        url = str(request.url)
-        decoded = unquote(unquote(url))
-        # Verify traversal didn't escape the users/ prefix
-        assert decoded.startswith("https://api.example.com/api/v1/users/")
-        assert url.startswith("https://api.example.com/api/v1/users/")
+        with pytest.raises(ValueError, match="dot segments"):
+            director.build(
+                path_route, {"id": "..%2F..%2Fadmin"}, "https://api.example.com"
+            )
 
 
 class TestContentTypeDispatch:
@@ -1434,6 +1457,39 @@ class TestContentTypeDispatch:
         body = json.loads(request.content.decode("utf-8"))
         assert body == {"name": "widget"}
 
+    def test_form_urlencoded_allof_additional_properties_json_encoded(self, director):
+        """allOf-wrapped additionalProperties schemas drive JSON encoding."""
+        route = HTTPRoute(
+            path="/submit",
+            method="POST",
+            operation_id="submit",
+            request_body=RequestBodyInfo(
+                required=True,
+                content_schema={
+                    "application/x-www-form-urlencoded": {
+                        "allOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "object",
+                                    "properties": {"name": {"type": "string"}},
+                                },
+                            }
+                        ]
+                    }
+                },
+            ),
+            parameter_map={
+                "body": {"location": "body", "openapi_name": "body"},
+            },
+        )
+
+        request = director.build(route, {"body": {"team": {"name": "infra"}}})
+
+        body = request.content.decode("utf-8")
+        assert "team=%7B%22name%22%3A+%22infra%22%7D" in body
+        assert "%27name%27" not in body
+
 
 class TestCookieParameters:
     """Test that cookie parameters are properly routed."""
@@ -1533,3 +1589,129 @@ class TestCookieParameters:
         assert "version=3" in cookie
         # Booleans use OpenAPI convention (true/false, not True/False)
         assert "debug=true" in cookie
+
+    def _collection_cookie_route(self, explode: bool | None) -> HTTPRoute:
+        return HTTPRoute(
+            path="/things",
+            method="GET",
+            operation_id="get_things",
+            parameters=[
+                ParameterInfo(
+                    name="session_tags",
+                    location="cookie",
+                    required=False,
+                    schema={"type": "array", "items": {"type": "string"}},
+                    explode=explode,
+                ),
+                ParameterInfo(
+                    name="prefs",
+                    location="cookie",
+                    required=False,
+                    schema={
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                    },
+                    explode=explode,
+                ),
+            ],
+            parameter_map={
+                "session_tags": {
+                    "location": "cookie",
+                    "openapi_name": "session_tags",
+                },
+                "prefs": {"location": "cookie", "openapi_name": "prefs"},
+            },
+        )
+
+    @pytest.mark.parametrize("explode", [None, True])
+    def test_cookie_array_explodes_by_default_and_true(self, director, explode):
+        """Exploded arrays repeat the cookie name once per item."""
+        request = director.build(
+            self._collection_cookie_route(explode),
+            {"session_tags": ["a", "b"]},
+        )
+        assert request.headers["cookie"] == "session_tags=a; session_tags=b"
+
+    def test_cookie_array_with_explode_false_joins_with_commas(self, director):
+        """Non-exploded arrays use one comma-joined cookie value."""
+        request = director.build(
+            self._collection_cookie_route(False),
+            {"session_tags": ["a", "b"]},
+        )
+        assert request.headers["cookie"] == "session_tags=a,b"
+
+    @pytest.mark.parametrize("explode", [None, True])
+    def test_cookie_object_explodes_by_default_and_true(self, director, explode):
+        """Exploded objects use one cookie pair per property."""
+        request = director.build(
+            self._collection_cookie_route(explode),
+            {"prefs": {"theme": "dark", "density": "compact"}},
+        )
+        assert request.headers["cookie"] == "theme=dark; density=compact"
+
+    def test_cookie_object_with_explode_false_joins_key_value_pairs(self, director):
+        """Non-exploded objects alternate property names and values."""
+        request = director.build(
+            self._collection_cookie_route(False),
+            {"prefs": {"theme": "dark", "density": "compact"}},
+        )
+        assert request.headers["cookie"] == "prefs=theme,dark,density,compact"
+
+    def test_cookie_values_merge_with_existing_cookie_header(self, director):
+        """Generated cookies are appended to a Cookie header parameter."""
+        route = HTTPRoute(
+            path="/things",
+            method="GET",
+            operation_id="get_things",
+            parameters=[
+                ParameterInfo(
+                    name="Cookie",
+                    location="header",
+                    required=False,
+                    schema={"type": "string"},
+                ),
+                ParameterInfo(
+                    name="session_tags",
+                    location="cookie",
+                    required=False,
+                    schema={"type": "array", "items": {"type": "string"}},
+                ),
+            ],
+            parameter_map={
+                "Cookie": {"location": "header", "openapi_name": "Cookie"},
+                "session_tags": {
+                    "location": "cookie",
+                    "openapi_name": "session_tags",
+                },
+            },
+        )
+        request = director.build(
+            route,
+            {"Cookie": "keep=1", "session_tags": ["a", "b"]},
+        )
+        assert request.headers["cookie"] == ("keep=1; session_tags=a; session_tags=b")
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            pytest.param({"session_tags": [["nested"]]}, id="array-item"),
+            pytest.param({"prefs": {"nested": {"value": "x"}}}, id="object-value"),
+        ],
+    )
+    def test_cookie_nested_collection_values_raise(self, director, arguments):
+        """Nested values have no form-style cookie representation."""
+        with pytest.raises(ValueError, match="nested"):
+            director.build(self._collection_cookie_route(None), arguments)
+
+    def test_cookie_non_exploded_values_encode_separators(self, director):
+        """Comma-joined items stay distinct when their values contain separators."""
+        route = self._collection_cookie_route(False)
+
+        request = director.build(route, {"session_tags": ["a,b", "c"]})
+        assert request.headers["cookie"] == "session_tags=a%2Cb,c"
+
+        request = director.build(route, {"session_tags": ["a", "b,c"]})
+        assert request.headers["cookie"] == "session_tags=a,b%2Cc"
+
+        request = director.build(route, {"prefs": {"theme": "dark=night"}})
+        assert request.headers["cookie"] == "prefs=theme,dark%3Dnight"

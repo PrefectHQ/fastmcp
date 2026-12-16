@@ -1,7 +1,8 @@
 """Tests for server_lifespan and session_lifespan behavior."""
 
 import asyncio
-from collections.abc import AsyncIterator
+import sys
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -10,6 +11,7 @@ import pytest
 
 from fastmcp import Client, FastMCP
 from fastmcp.server.context import Context
+from fastmcp.server.extensions import ServerExtension
 from fastmcp.server.lifespan import ContextManagerLifespan, lifespan
 from fastmcp.server.providers import Provider
 from fastmcp.utilities.lifespan import combine_lifespans
@@ -23,7 +25,7 @@ class TestServerLifespan:
         lifespan_events: list[str] = []
 
         @asynccontextmanager
-        async def server_lifespan(mcp: FastMCP) -> AsyncIterator[dict[str, Any]]:
+        async def server_lifespan(mcp: FastMCP) -> AsyncGenerator[dict[str, Any], None]:
             lifespan_events.append("enter")
             try:
                 yield {"initialized": True}
@@ -64,7 +66,7 @@ class TestServerLifespan:
         resource_state = "missing"
 
         @asynccontextmanager
-        async def server_lifespan(mcp: FastMCP) -> AsyncIterator[dict[str, Any]]:
+        async def server_lifespan(mcp: FastMCP) -> AsyncGenerator[dict[str, Any], None]:
             nonlocal resource_state
             lifespan_events.append("enter")
             resource_state = "open"
@@ -95,11 +97,141 @@ class TestServerLifespan:
 
         assert lifespan_events == ["enter", "exit"]
 
+    async def test_concurrent_first_entries_share_one_lifespan(self):
+        """Two clients connecting at once start the lifespan once (#5515)."""
+        lifespan_events: list[str] = []
+        release = anyio.Event()
+
+        @asynccontextmanager
+        async def server_lifespan(mcp: FastMCP) -> AsyncGenerator[None, None]:
+            lifespan_events.append("enter")
+            await anyio.sleep(0.05)
+            try:
+                yield
+            finally:
+                lifespan_events.append("exit")
+
+        mcp = FastMCP("TestServer", lifespan=server_lifespan)
+
+        async def connect() -> None:
+            async with mcp._lifespan_manager():
+                await release.wait()
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(connect)
+            tg.start_soon(connect)
+            await anyio.sleep(0.2)
+            assert lifespan_events == ["enter"]
+            release.set()
+
+        assert lifespan_events == ["enter", "exit"]
+
+    async def test_concurrent_entry_waits_for_mounted_provider_lifespan(self):
+        """A second client is not served before a mounted server has started."""
+        state: dict[str, bool] = {"ready": False}
+
+        @asynccontextmanager
+        async def child_lifespan(mcp: FastMCP) -> AsyncGenerator[None, None]:
+            await anyio.sleep(0.1)
+            state["ready"] = True
+            try:
+                yield
+            finally:
+                state["ready"] = False
+
+        child = FastMCP("Child", lifespan=child_lifespan)
+
+        @child.tool
+        def child_ready() -> bool:
+            return state["ready"]
+
+        parent = FastMCP("Parent")
+        parent.mount(child)
+        results: list[bool] = []
+        both_called = anyio.Event()
+
+        async def connect() -> None:
+            async with Client(parent) as client:
+                result = await client.call_tool("child_ready")
+                results.append(result.data)
+                if len(results) == 2:
+                    both_called.set()
+                # Stay connected: an owner exiting early still tears down
+                # the lifespan under the other client (rest of #5515).
+                await both_called.wait()
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(connect)
+            tg.start_soon(connect)
+
+        assert results == [True, True]
+
+    async def test_entry_waiting_on_a_failed_provider_start_starts_the_lifespan(
+        self,
+    ):
+        """A waiter sees a failed provider start instead of a half-started server."""
+        attempts: list[str] = []
+
+        class FlakyProvider(Provider):
+            @asynccontextmanager
+            async def lifespan(self) -> AsyncGenerator[None, None]:
+                attempts.append("enter")
+                await anyio.sleep(0.05)
+                if len(attempts) == 1:
+                    raise RuntimeError("first provider start fails")
+                yield
+
+        mcp = FastMCP("TestServer")
+        mcp.add_provider(FlakyProvider())
+        outcomes: list[str] = []
+
+        async def connect() -> None:
+            try:
+                async with mcp._lifespan_manager():
+                    outcomes.append("started")
+            except RuntimeError:
+                outcomes.append("failed")
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(connect)
+            tg.start_soon(connect)
+
+        assert attempts == ["enter", "enter"]
+        assert sorted(outcomes) == ["failed", "started"]
+
+    async def test_entry_waiting_on_a_failed_start_starts_the_lifespan(self):
+        attempts: list[str] = []
+
+        @asynccontextmanager
+        async def server_lifespan(mcp: FastMCP) -> AsyncGenerator[None, None]:
+            attempts.append("enter")
+            await anyio.sleep(0.05)
+            if len(attempts) == 1:
+                raise RuntimeError("first start fails")
+            yield
+
+        mcp = FastMCP("TestServer", lifespan=server_lifespan)
+        outcomes: list[str] = []
+
+        async def connect() -> None:
+            try:
+                async with mcp._lifespan_manager():
+                    outcomes.append("started")
+            except RuntimeError:
+                outcomes.append("failed")
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(connect)
+            tg.start_soon(connect)
+
+        assert attempts == ["enter", "enter"]
+        assert sorted(outcomes) == ["failed", "started"]
+
     async def test_server_lifespan_context_available(self):
         """Test that server_lifespan context is available to tools."""
 
         @asynccontextmanager
-        async def server_lifespan(mcp: FastMCP) -> AsyncIterator[dict]:
+        async def server_lifespan(mcp: FastMCP) -> AsyncGenerator[dict, None]:
             yield {"db_connection": "mock_db"}
 
         mcp = FastMCP("TestServer", lifespan=server_lifespan)
@@ -114,6 +246,30 @@ class TestServerLifespan:
         async with Client(mcp) as client:
             result = await client.call_tool("get_db_info", {})
             assert result.data == "mock_db"
+
+    async def test_explicit_lifespan_owner_restarts_after_error(self):
+        events: list[str] = []
+
+        @asynccontextmanager
+        async def resources(server: FastMCP) -> AsyncGenerator[dict[str, Any], None]:
+            events.append("enter")
+            try:
+                yield {"initialized": True}
+            finally:
+                events.append("exit")
+
+        server = FastMCP("explicit-owner", lifespan=resources)
+
+        for cycle in range(2):
+            with pytest.raises(ValueError, match="application failed"):
+                async with server.lifespan_context():
+                    assert events == ["enter", "exit"] * cycle + ["enter"]
+                    async with server.lifespan_context():
+                        assert events == ["enter", "exit"] * cycle + ["enter"]
+                    assert events == ["enter", "exit"] * cycle + ["enter"]
+                    raise ValueError("application failed")
+
+            assert events == ["enter", "exit"] * (cycle + 1)
 
 
 class TestComposableLifespans:
@@ -269,7 +425,9 @@ class TestComposableLifespans:
         events: list[str] = []
 
         @asynccontextmanager
-        async def legacy_lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
+        async def legacy_lifespan(
+            server: FastMCP,
+        ) -> AsyncGenerator[dict[str, Any], None]:
             events.append("legacy_enter")
             try:
                 yield {"legacy": True}
@@ -308,7 +466,9 @@ class TestComposableLifespans:
         """Test that existing @asynccontextmanager lifespans still work."""
 
         @asynccontextmanager
-        async def old_style_lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
+        async def old_style_lifespan(
+            server: FastMCP,
+        ) -> AsyncGenerator[dict[str, Any], None]:
             yield {"old_style": True}
 
         mcp = FastMCP("TestServer", lifespan=old_style_lifespan)
@@ -330,7 +490,9 @@ class TestComposableLifespans:
             yield {"key": "value"}
 
         @asynccontextmanager
-        async def regular_lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
+        async def regular_lifespan(
+            server: FastMCP,
+        ) -> AsyncGenerator[dict[str, Any], None]:
             yield {"regular": True}
 
         # Composing with non-Lifespan should raise TypeError with helpful message
@@ -348,7 +510,7 @@ class TestCombineLifespans:
         events: list[str] = []
 
         @asynccontextmanager
-        async def first_lifespan(app: Any) -> AsyncIterator[None]:
+        async def first_lifespan(app: Any) -> AsyncGenerator[None, None]:
             events.append("first_enter")
             try:
                 yield
@@ -356,7 +518,7 @@ class TestCombineLifespans:
                 events.append("first_exit")
 
         @asynccontextmanager
-        async def second_lifespan(app: Any) -> AsyncIterator[None]:
+        async def second_lifespan(app: Any) -> AsyncGenerator[None, None]:
             events.append("second_enter")
             try:
                 yield
@@ -377,7 +539,7 @@ class TestCombineLifespans:
         events: list[str] = []
 
         @asynccontextmanager
-        async def db_lifespan(app: Any) -> AsyncIterator[dict[str, Any]]:
+        async def db_lifespan(app: Any) -> AsyncGenerator[dict[str, Any], None]:
             events.append("db_enter")
             try:
                 yield {"db": "connected"}
@@ -385,7 +547,7 @@ class TestCombineLifespans:
                 events.append("db_exit")
 
         @asynccontextmanager
-        async def cache_lifespan(app: Any) -> AsyncIterator[dict[str, Any]]:
+        async def cache_lifespan(app: Any) -> AsyncGenerator[dict[str, Any], None]:
             events.append("cache_enter")
             try:
                 yield {"cache": "ready"}
@@ -405,7 +567,7 @@ class TestCombineLifespans:
         events: list[str] = []
 
         @asynccontextmanager
-        async def fastapi_lifespan(app: Any) -> AsyncIterator[None]:
+        async def fastapi_lifespan(app: Any) -> AsyncGenerator[None, None]:
             events.append("fastapi_enter")
             try:
                 yield  # FastAPI-style: yield None
@@ -413,7 +575,7 @@ class TestCombineLifespans:
                 events.append("fastapi_exit")
 
         @asynccontextmanager
-        async def fastmcp_lifespan(app: Any) -> AsyncIterator[dict[str, Any]]:
+        async def fastmcp_lifespan(app: Any) -> AsyncGenerator[dict[str, Any], None]:
             events.append("fastmcp_enter")
             try:
                 yield {"mcp": "initialized"}  # FastMCP-style: yield dict
@@ -438,11 +600,11 @@ class TestCombineLifespans:
         """Test that later lifespans overwrite earlier ones on key conflict."""
 
         @asynccontextmanager
-        async def first(app: Any) -> AsyncIterator[dict[str, Any]]:
+        async def first(app: Any) -> AsyncGenerator[dict[str, Any], None]:
             yield {"key": "first", "only_first": "yes"}
 
         @asynccontextmanager
-        async def second(app: Any) -> AsyncIterator[dict[str, Any]]:
+        async def second(app: Any) -> AsyncGenerator[dict[str, Any], None]:
             yield {"key": "second", "only_second": "yes"}
 
         combined = combine_lifespans(first, second)
@@ -459,7 +621,7 @@ class TestCombineLifespans:
         events: list[str] = []
 
         @asynccontextmanager
-        async def ls_a(app: Any) -> AsyncIterator[dict[str, Any]]:
+        async def ls_a(app: Any) -> AsyncGenerator[dict[str, Any], None]:
             events.append("a_enter")
             try:
                 yield {"a": 1}
@@ -467,7 +629,7 @@ class TestCombineLifespans:
                 events.append("a_exit")
 
         @asynccontextmanager
-        async def ls_b(app: Any) -> AsyncIterator[dict[str, Any]]:
+        async def ls_b(app: Any) -> AsyncGenerator[dict[str, Any], None]:
             events.append("b_enter")
             try:
                 yield {"b": 2}
@@ -475,7 +637,7 @@ class TestCombineLifespans:
                 events.append("b_exit")
 
         @asynccontextmanager
-        async def ls_c(app: Any) -> AsyncIterator[dict[str, Any]]:
+        async def ls_c(app: Any) -> AsyncGenerator[dict[str, Any], None]:
             events.append("c_enter")
             try:
                 yield {"c": 3}
@@ -515,7 +677,7 @@ class TestCombineLifespans:
         events: list[str] = []
 
         @asynccontextmanager
-        async def mapping_lifespan(app: Any) -> AsyncIterator[Mapping[str, Any]]:
+        async def mapping_lifespan(app: Any) -> AsyncGenerator[Mapping[str, Any], None]:
             """Simulates a Starlette-style lifespan that yields a Mapping."""
             events.append("mapping_enter")
             try:
@@ -524,7 +686,7 @@ class TestCombineLifespans:
                 events.append("mapping_exit")
 
         @asynccontextmanager
-        async def dict_lifespan(app: Any) -> AsyncIterator[dict[str, Any]]:
+        async def dict_lifespan(app: Any) -> AsyncGenerator[dict[str, Any], None]:
             events.append("dict_enter")
             try:
                 yield {"fastmcp_state": "ready"}
@@ -561,7 +723,7 @@ class TestLifespanTeardownShielding:
         events: list[str] = []
 
         @asynccontextmanager
-        async def server_lifespan(mcp: FastMCP) -> AsyncIterator[dict[str, Any]]:
+        async def server_lifespan(mcp: FastMCP) -> AsyncGenerator[dict[str, Any], None]:
             events.append("setup")
             try:
                 yield {}
@@ -590,7 +752,7 @@ class TestLifespanTeardownShielding:
 
         class TestProvider(Provider):
             @asynccontextmanager
-            async def lifespan(self) -> AsyncIterator[None]:
+            async def lifespan(self) -> AsyncGenerator[None, None]:
                 events.append("provider_setup")
                 try:
                     yield
@@ -618,7 +780,7 @@ class TestLifespanTeardownShielding:
         events: list[str] = []
 
         @asynccontextmanager
-        async def server_lifespan(mcp: FastMCP) -> AsyncIterator[dict[str, Any]]:
+        async def server_lifespan(mcp: FastMCP) -> AsyncGenerator[dict[str, Any], None]:
             events.append("server_setup")
             try:
                 yield {}
@@ -629,7 +791,7 @@ class TestLifespanTeardownShielding:
 
         class TestProvider(Provider):
             @asynccontextmanager
-            async def lifespan(self) -> AsyncIterator[None]:
+            async def lifespan(self) -> AsyncGenerator[None, None]:
                 events.append("provider_setup")
                 try:
                     yield
@@ -660,3 +822,83 @@ class TestLifespanTeardownShielding:
             "server_teardown_start",
             "server_teardown_complete",
         ]
+
+
+class TestLifespanHoldingTaskGroup:
+    """Lifespans may hold an anyio task group open across their yield.
+
+    The shielded teardown must not sit on top of that task group's cancel
+    scope, or exiting it fails with "Attempted to exit a cancel scope that
+    isn't the current task's current cancel scope".
+    """
+
+    @staticmethod
+    def _server(holder: str, events: list[str]) -> FastMCP:
+        @asynccontextmanager
+        async def background() -> AsyncGenerator[None, None]:
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(anyio.sleep_forever)
+                try:
+                    yield
+                finally:
+                    await asyncio.sleep(0)
+                    events.append("teardown_complete")
+                    tg.cancel_scope.cancel()
+
+        @asynccontextmanager
+        async def server_lifespan(mcp: FastMCP) -> AsyncGenerator[dict[str, Any], None]:
+            async with background():
+                yield {}
+
+        class BackgroundProvider(Provider):
+            def lifespan(self):
+                return background()
+
+        class BackgroundExtension(ServerExtension):
+            identifier = "com.example/background"
+
+            def lifespan(self):
+                return background()
+
+        if holder == "server":
+            return FastMCP("TestServer", lifespan=server_lifespan)
+        if holder == "provider":
+            return FastMCP("TestServer", providers=[BackgroundProvider()])
+        mcp = FastMCP("TestServer")
+        mcp.add_extension(BackgroundExtension())
+        return mcp
+
+    @pytest.mark.parametrize("holder", ["server", "provider", "extension"])
+    async def test_clean_shutdown(self, holder: str):
+        events: list[str] = []
+        mcp = self._server(holder, events)
+
+        async with Client(mcp) as client:
+            await client.list_tools()
+
+        assert events == ["teardown_complete"]
+
+    @pytest.mark.parametrize("holder", ["server", "provider", "extension"])
+    async def test_shutdown_under_cancellation(self, holder: str):
+        events: list[str] = []
+        mcp = self._server(holder, events)
+
+        async with anyio.create_task_group() as tg:
+
+            async def run_and_cancel() -> None:
+                async with mcp._lifespan_manager():
+                    tg.cancel_scope.cancel()
+
+            tg.start_soon(run_and_cancel)
+
+        assert events == ["teardown_complete"]
+
+
+async def test_lifespan_start_loads_what_list_requests_import():
+    """The first list request shouldn't import modules on the event loop (#6841)."""
+    mcp = FastMCP("warm")
+    assert getattr(mcp, "_FastMCP__state_store") is None
+
+    async with mcp._lifespan_manager():
+        assert getattr(mcp, "_FastMCP__state_store") is not None
+        assert "fastmcp.server.providers.prefab_synthesis" in sys.modules

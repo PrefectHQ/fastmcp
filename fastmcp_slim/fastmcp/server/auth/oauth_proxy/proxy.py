@@ -18,12 +18,13 @@ production use with enterprise identity providers.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 import time
 from base64 import urlsafe_b64encode
 from collections import OrderedDict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any, Literal
@@ -31,7 +32,6 @@ from urllib.parse import urlencode
 
 import anyio
 import httpx2
-from authlib.common.security import generate_token
 from cryptography.fernet import Fernet
 from joserfc.errors import JoseError
 from key_value.aio.adapters.pydantic import PydanticAdapter
@@ -55,7 +55,7 @@ from mcp.server.auth.provider import (
     RegistrationError,
     TokenError,
 )
-from mcp.server.auth.routes import build_metadata, cors_middleware
+from mcp.server.auth.routes import build_metadata, cors_middleware, create_auth_routes
 from mcp.server.auth.settings import (
     ClientRegistrationOptions,
     RevocationOptions,
@@ -76,6 +76,7 @@ from fastmcp.server.auth.auth import (
     OAuthProvider,
     PrivateKeyJWTClientAuthenticator,
     TokenHandler,
+    TokenVerificationError,
     TokenVerifier,
 )
 from fastmcp.server.auth.cimd import CIMDClientManager
@@ -101,15 +102,21 @@ from fastmcp.server.auth.oauth_proxy.models import (
     HTTP_TIMEOUT_SECONDS,
     ClientCode,
     ConsentCSRFToken,
+    EndedGrant,
     JTIMapping,
     OAuthTransaction,
     ProxyDCRClient,
     RefreshTokenMetadata,
+    RotatedRefreshToken,
     UpstreamTokenSet,
     _hash_token,
 )
+from fastmcp.server.auth.oauth_proxy.revocation import (
+    RevocableAccessToken,
+    RevocationProvider,
+)
 from fastmcp.server.auth.oauth_proxy.ui import create_error_html
-from fastmcp.server.auth.oauth_proxy.upstream import AsyncOAuth2Client
+from fastmcp.server.auth.oauth_proxy.upstream import AsyncOAuth2Client, OAuthError
 from fastmcp.server.auth.redirect_validation import (
     build_client_redirect,
     is_redirect_uri_allowed_for_application_type,
@@ -121,6 +128,11 @@ from fastmcp.utilities.logging import get_logger
 logger = get_logger(__name__)
 
 _REFRESH_LOCK_CACHE_SIZE = 10_000
+
+# A rotated refresh token presented again within this many seconds is taken
+# as a duplicate (concurrent refreshes, a retry after a lost response) and
+# only rejected; later, it is a replay and ends the grant (OAuth 2.1 §4.3.1).
+_REFRESH_REUSE_GRACE_SECONDS = 60.0
 
 #: SEP-837: the client's declared `application_type`, recovered from the raw DCR
 #: request body by `_ApplicationTypeRegistrationHandler` before the SDK's
@@ -187,6 +199,16 @@ def _assertion_granted_scopes(claims: dict[str, Any]) -> list[str]:
     return []
 
 
+def _log_cull_failure(task: asyncio.Task[None]) -> None:
+    """Log an exception from a background state cull, if any."""
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        logger.warning("Failed to cull expired OAuth proxy state: %s", exc)
+
+
+# Minimum seconds between culls of the default on-disk OAuth state store.
+_STATE_CULL_INTERVAL_SECONDS = 3600.0
+
+
 class OAuthProxy(OAuthProvider, ConsentMixin):
     """OAuth provider that presents a DCR-compliant interface while proxying to non-DCR IDPs.
 
@@ -235,7 +257,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
     5. Token Management:
        - Clients may expect different token formats/claims than upstream provides
        - Need to track tokens for revocation and refresh
-       - Solution: Store token relationships, forward upstream tokens transparently
+       - Solution: Issue FastMCP-signed JWTs and map their JTIs to the stored upstream tokens
 
     OAuth Flow Implementation
     ------------------------
@@ -255,7 +277,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
 
     4. Token Exchange:
        - Validate client's code and PKCE verifier
-       - Return previously obtained upstream tokens
+       - Issue FastMCP access/refresh tokens backed by the stored upstream tokens
        - Clean up one-time use authorization code
 
     5. Token Refresh:
@@ -266,8 +288,9 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
     State Management
     ---------------
     The proxy maintains minimal but crucial state via pluggable storage (client_storage):
-    - _oauth_transactions: Active authorization flows with client context
-    - _client_codes: Authorization codes with PKCE challenges and upstream tokens
+    - _transaction_store: Active authorization flows with client context
+    - _code_store: Authorization codes with PKCE challenges and upstream tokens
+    - _upstream_token_store: Upstream token sets
     - _jti_mapping_store: Maps FastMCP token JTIs to upstream token IDs
     - _refresh_token_store: Refresh token metadata (keyed by token hash)
 
@@ -341,6 +364,8 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         fastmcp_access_token_expiry_seconds: int | None = None,
         # Token refresh threshold
         token_expiry_threshold_seconds: int = 0,
+        # Dynamic client registration lifetime
+        client_registration_ttl_seconds: int | None = None,
         # CIMD (Client ID Metadata Document) support
         enable_cimd: bool = True,
         # Identity assertion (SEP-990 ID-JAG) support
@@ -373,11 +398,14 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             valid_scopes: List of all the possible valid scopes for a client.
                 These are advertised to clients through the `/.well-known` endpoints. Defaults to `required_scopes` if not provided.
             forward_pkce: Whether to forward PKCE to upstream server (default True).
+                False removes protection against authorization-code interception
+                on the upstream exchange; client-to-proxy PKCE still applies.
                 Enable for providers that support/require PKCE (Google, Azure, AWS, etc.).
                 Disable only if upstream provider doesn't support PKCE.
             token_endpoint_auth_method: Token endpoint authentication method for upstream server.
                 Common values: "client_secret_basic", "client_secret_post", "none".
-                Defaults to "client_secret_basic".
+                Defaults to "client_secret_basic" when a client secret is configured
+                and to "none" (public client, no secret sent) otherwise.
             extra_authorize_params: Additional parameters to forward to the upstream authorization endpoint.
                 Useful for provider-specific parameters like Auth0's "audience".
                 Example: {"audience": "https://api.example.com"}
@@ -402,14 +430,25 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                   suppress the warning as an operator acknowledgment that equivalent
                   consent and transaction-binding protections are enforced externally.
                   FastMCP does not provide or verify those external protections.
+                  Both False and "external" remove FastMCP's consent and browser
+                  binding checks, reducing security unless equivalent checks exist
+                  elsewhere; ordinary upstream consent is not equivalent.
                 - False: skip consent entirely. SECURITY WARNING: only set to
                   False for local development or testing environments.
             consent_csp_policy: Content Security Policy for the consent page.
                 If None (default), uses the built-in CSP policy with appropriate directives.
                 If empty string "", disables CSP entirely (no meta tag is rendered).
                 If a non-empty string, uses that as the CSP policy value.
+                Disabling or weakening CSP reduces browser content-injection
+                protections unless the deployment supplies an equivalent CSP header.
                 This allows organizations with their own CSP policies to override or disable
                 the built-in CSP directives.
+            client_registration_ttl_seconds: How long a dynamically registered client
+                is kept in `client_storage` without getting tokens. Each successful
+                token exchange or refresh renews it, so active clients keep their
+                registration while abandoned ones expire. Registration is
+                unauthenticated, so without a lifetime every registration stays in a
+                persistent store forever. Defaults to None (never expire).
             fallback_access_token_expiry_seconds: Expiry time to use when upstream provider
                 doesn't return `expires_in` in the token response. If not set, uses smart
                 defaults: 1 hour if a refresh token is available (since we can refresh),
@@ -443,7 +482,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             enable_cimd: Enable CIMD (Client ID Metadata Document) support for URL-based
                 client IDs. When True, clients can authenticate using HTTPS URLs as client
                 IDs, with metadata fetched from the URL. Supports private_key_jwt auth.
-            identity_assertion: Optional SEP-990 identity assertion (ID-JAG) configuration.
+            identity_assertion: Beta. Optional SEP-990 identity assertion (ID-JAG) configuration.
                 When provided, the token endpoint accepts the RFC 7523 jwt-bearer grant
                 carrying an ID-JAG issued by one of the configured trusted issuers, and
                 mints a short-lived access token (no refresh token) for the asserted
@@ -540,6 +579,14 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         self._extra_authorize_params: dict[str, str] = extra_authorize_params or {}
         self._extra_token_params: dict[str, str] = extra_token_params or {}
 
+        if client_registration_ttl_seconds is not None and (
+            client_registration_ttl_seconds <= 0
+        ):
+            raise ValueError("client_registration_ttl_seconds must be positive")
+        self._client_registration_ttl_seconds: int | None = (
+            client_registration_ttl_seconds
+        )
+
         # Token expiry fallback (None means use smart default based on refresh token)
         self._fallback_access_token_expiry_seconds: int | None = (
             fallback_access_token_expiry_seconds
@@ -568,7 +615,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         if isinstance(jwt_signing_key, str):
             if len(jwt_signing_key) < 12:
                 logger.warning(
-                    "jwt_signing_key is less than 12 characters; it is recommended to use a longer. "
+                    "jwt_signing_key is less than 12 characters; it is recommended to use a longer "
                     "string for the key derivation."
                 )
             jwt_signing_key = derive_jwt_key(
@@ -586,6 +633,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # keys get isolated directories (e.g. two servers on the same machine with
         # different keys won't collide). Decryption errors are treated as cache misses
         # rather than hard failures, so key rotation just causes re-registration.
+        default_file_store: FileTreeStore | None = None
         if client_storage is None:
             storage_encryption_key = derive_jwt_key(
                 high_entropy_material=jwt_signing_key.decode(),
@@ -596,7 +644,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             storage_dir = settings.home / "oauth-proxy" / key_fingerprint
             storage_dir.mkdir(parents=True, exist_ok=True)
 
-            file_store = FileTreeStore(
+            default_file_store = FileTreeStore(
                 data_directory=storage_dir,
                 key_sanitization_strategy=FileTreeV1KeySanitizationStrategy(
                     storage_dir
@@ -607,11 +655,16 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             )
 
             client_storage = FernetEncryptionWrapper(
-                key_value=file_store,
+                key_value=default_file_store,
                 fernet=Fernet(key=storage_encryption_key),
                 raise_on_decryption_error=False,
             )
 
+        # The store FastMCP created itself, if any. Expired entries are only ever
+        # reaped from this store: a user-provided client_storage is never culled.
+        self._default_file_store: FileTreeStore | None = default_file_store
+        self._cull_task: asyncio.Task[None] | None = None
+        self._last_cull_started: float | None = None
         self._client_storage: AsyncKeyValue = client_storage
 
         # Cache HTTPS check to avoid repeated logging
@@ -692,6 +745,28 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             )
         )
 
+        # Refresh tokens that were already rotated, keyed by token hash, so a
+        # later replay can end the grant (OAuth 2.1 §4.3.1).
+        self._rotated_refresh_store: PydanticAdapter[RotatedRefreshToken] = (
+            PydanticAdapter[RotatedRefreshToken](
+                key_value=self._client_storage,
+                pydantic_model=RotatedRefreshToken,
+                default_collection="mcp-rotated-refresh-tokens",
+                raise_on_validation_error=True,
+            )
+        )
+
+        # Grants ended by revocation or refresh-token reuse, so an in-flight
+        # refresh cannot bring one back by rewriting its upstream record.
+        self._ended_grant_store: PydanticAdapter[EndedGrant] = PydanticAdapter[
+            EndedGrant
+        ](
+            key_value=self._client_storage,
+            pydantic_model=EndedGrant,
+            default_collection="mcp-ended-grants",
+            raise_on_validation_error=True,
+        )
+
         # Use the provided token validator
         self._token_validator: TokenVerifier = token_verifier
 
@@ -701,6 +776,9 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             self._cimd_manager = CIMDClientManager(
                 enable_cimd=True,
                 default_scope=self._default_scope_str,
+                valid_scopes=(
+                    list(default_scopes) if default_scopes is not None else None
+                ),
                 allowed_redirect_uri_patterns=self._allowed_client_redirect_uris,
             )
 
@@ -733,6 +811,37 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             self._upstream_authorization_endpoint,
         )
 
+    def _maybe_cull_expired_state(self) -> None:
+        """Reap expired entries from the default on-disk store, at most hourly.
+
+        Called on the OAuth write paths, so a long-running server keeps its
+        state directory bounded without a dedicated scheduler, and the first
+        flow after a restart clears what previous runs left behind. The cull
+        runs as a background task so it never delays the request that
+        triggered it. A custom `client_storage` is never culled: FastMCP only
+        reaps the store it created itself, and entries without a TTL (e.g.
+        DCR client registrations) are left untouched.
+
+        See https://github.com/PrefectHQ/fastmcp/issues/5718.
+        """
+        if self._default_file_store is None:
+            return
+        if self._cull_task is not None and not self._cull_task.done():
+            return
+        now = time.monotonic()
+        if (
+            self._last_cull_started is not None
+            and now - self._last_cull_started < _STATE_CULL_INTERVAL_SECONDS
+        ):
+            return
+        self._last_cull_started = now
+        # Keep a strong reference: the loop only holds tasks weakly.
+        self._cull_task = asyncio.get_running_loop().create_task(
+            self._default_file_store.cull(),
+            name="fastmcp-oauth-proxy-state-cull",
+        )
+        self._cull_task.add_done_callback(_log_cull_failure)
+
     # -------------------------------------------------------------------------
     # Scope Management
     # -------------------------------------------------------------------------
@@ -745,7 +854,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
 
         This updates all internal state derived from scopes:
         - The default scope string used for DCR client registration fallback
-        - The CIMD manager's default scope (if CIMD is enabled)
+        - The CIMD manager's default and allowed scopes (if CIMD is enabled)
         - The client registration options default_scopes and valid_scopes (if registration options exist)
 
         Args:
@@ -755,6 +864,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         self._default_scope_str = " ".join(scopes)
         if self._cimd_manager is not None:
             self._cimd_manager.default_scope = self._default_scope_str
+            self._cimd_manager.valid_scopes = list(scopes)
         if self.client_registration_options is not None:
             self.client_registration_options.default_scopes = list(scopes)
             self.client_registration_options.valid_scopes = list(scopes)
@@ -839,7 +949,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         )
 
     @asynccontextmanager
-    async def _upstream_oauth_client(self) -> AsyncIterator[AsyncOAuth2Client]:
+    async def _upstream_oauth_client(self) -> AsyncGenerator[AsyncOAuth2Client, None]:
         oauth_client = self._create_upstream_oauth_client()
         try:
             yield oauth_client
@@ -869,7 +979,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             Tuple of (code_verifier, code_challenge) using S256 method
         """
         # Generate code verifier: 43-128 characters from unreserved set
-        code_verifier = generate_token(48)
+        code_verifier = secrets.token_urlsafe(36)
 
         # Generate code challenge using S256 (SHA256 + base64url)
         challenge_bytes = hashlib.sha256(code_verifier.encode()).digest()
@@ -947,6 +1057,12 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                     await self._client_store.delete(key=client_id)
                 return cimd_client
             if client is not None:
+                # A record persisted by an older version still carries its
+                # verbatim document scope. Constrain it with the same
+                # allowlist as freshly fetched documents before returning it
+                # as a fallback.
+                if client.cimd_document is not None:
+                    client.scope = self._cimd_manager.restrict_scope(client.scope)
                 return client
 
         # Some MCP clients (e.g. claude.ai) skip Dynamic Client Registration and
@@ -1073,6 +1189,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         await self._client_store.put(
             key=client_info.client_id,
             value=proxy_client,
+            ttl=self._client_registration_ttl_seconds,
         )
 
         # The SDK's RegistrationHandler serializes this same `client_info` object
@@ -1124,6 +1241,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         "remember" mode, still route through /consent so the cookie lookup and
         Sec-Fetch-Site gating can run.
         """
+        self._maybe_cull_expired_state()
         # Security check: validate client's requested resource matches this server
         # This prevents tokens intended for one server from being used on another
         #
@@ -1207,7 +1325,9 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             ttl=15 * 60,  # Auto-expire after 15 minutes
         )
 
-        # If consent is disabled or handled externally, skip consent screen.
+        # False and "external" both remove FastMCP's consent and browser-binding
+        # protections against confused deputy attacks. "external" only suppresses
+        # the warning; FastMCP does not provide or verify external enforcement.
         # "remember" mode still routes through /consent so cookie lookup and
         # Sec-Fetch-Site gating can run.
         if self._require_authorization_consent in (False, "external"):
@@ -1284,6 +1404,21 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             code_challenge=code_model.code_challenge or "",
         )
 
+    async def _renew_client_registration(
+        self, client: OAuthClientInformationFull
+    ) -> None:
+        """Restart a stored registration's lifetime after the client got tokens."""
+        if self._client_registration_ttl_seconds is None or client.client_id is None:
+            return
+        stored = await self._client_store.get(key=client.client_id)
+        if stored is None or stored.cimd_document is not None:
+            return
+        await self._client_store.put(
+            key=client.client_id,
+            value=stored,
+            ttl=self._client_registration_ttl_seconds,
+        )
+
     @override
     async def exchange_authorization_code(
         self,
@@ -1301,6 +1436,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
 
         PKCE validation is handled by the MCP framework before this method is called.
         """
+        self._maybe_cull_expired_state()
         # Look up stored code data
         code_model = await self._code_store.get(key=authorization_code.code)
         if not code_model:
@@ -1312,6 +1448,15 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
 
         # Get stored upstream tokens
         idp_tokens = code_model.idp_tokens
+
+        # A non-positive lifetime means the upstream access token is already
+        # unusable. Reject it as an OAuth error before consuming our one-time
+        # authorization code instead of passing an invalid TTL to storage.
+        if "expires_in" in idp_tokens and int(idp_tokens["expires_in"]) <= 0:
+            raise TokenError(
+                "invalid_grant",
+                "Upstream access token has a non-positive expires_in",
+            )
 
         # Use IdP-granted scopes when available (RFC 6749 §5.1: the IdP MUST
         # include a scope parameter when the granted scope differs from the
@@ -1328,8 +1473,11 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # identifier_uri prefix Azure echoes back on custom API scopes.
         granted_scopes = self._translate_scopes_from_idp(granted_scopes)
 
-        # Clean up client code (one-time use)
-        await self._code_store.delete(key=authorization_code.code)
+        # Consume the code before issuing anything. delete() reports whether
+        # this call removed the key, so of two concurrent redemptions only one
+        # wins, including across replicas sharing a store.
+        if not await self._code_store.delete(key=authorization_code.code):
+            raise TokenError("invalid_grant", "Authorization code already used")
 
         # Generate IDs for token storage
         upstream_token_id = secrets.token_urlsafe(32)
@@ -1451,6 +1599,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 jti=refresh_jti,
                 expires_in=refresh_expires_in,
                 upstream_claims=upstream_claims,
+                grant_id=upstream_token_id,
             )
 
         # Store JTI mappings
@@ -1493,6 +1642,8 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             access_jti[:8],
             refresh_jti[:8] if refresh_jti else "none",
         )
+
+        await self._renew_client_registration(client)
 
         # Return FastMCP-issued tokens (NOT upstream tokens!)
         return OAuthToken(
@@ -1620,6 +1771,8 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             access_jti[:8],
         )
 
+        await self._renew_client_registration(client)
+
         # SEP-990: no refresh token — the IdP controls session lifetime.
         return OAuthToken(
             access_token=access_token,
@@ -1635,8 +1788,11 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
     def _prepare_scopes_for_token_exchange(self, scopes: list[str]) -> list[str]:
         """Prepare scopes for initial token exchange (auth code -> tokens).
 
-        Override this method to provide scopes during the authorization
-        code exchange. Some providers (like Azure) require scopes to be sent.
+        The default omits the `scope` parameter from the upstream code
+        exchange, because the scopes were already negotiated at the
+        authorization endpoint and some OIDC providers reject them on the
+        token request. Override this method to send scopes during the
+        exchange; providers that require them (like Azure) do so.
 
         Args:
             scopes: Scopes from the authorization request
@@ -1644,7 +1800,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         Returns:
             List of scopes to send, or empty list to omit scope parameter
         """
-        return scopes
+        return []
 
     def _translate_scopes_from_idp(self, scopes: list[str]) -> list[str]:
         """Translate IdP-returned scopes into the client-facing form.
@@ -1732,6 +1888,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         token_hash = _hash_token(refresh_token)
         metadata = await self._refresh_token_store.get(key=token_hash)
         if not metadata:
+            await self._end_grant_on_refresh_reuse(client, token_hash)
             logger.warning(
                 "Refresh token not found for client=%s (token_hash=%s); it was "
                 "already rotated, expired, or revoked. Rejecting with invalid_grant, "
@@ -1755,6 +1912,71 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             expires_at=metadata.expires_at,
         )
 
+    async def _end_grant(self, upstream_token_id: str) -> None:
+        """End a grant so every FastMCP token that maps to it stops working.
+
+        The marker is written before the record is deleted, and writers check
+        it after they store the record (`_store_upstream_token_set`), so a
+        refresh racing with this call cannot leave the grant alive.
+        """
+        await self._ended_grant_store.put(
+            key=upstream_token_id,
+            value=EndedGrant(ended_at=time.time()),
+            ttl=self._fallback_refresh_token_expiry_seconds,
+        )
+        await self._upstream_token_store.delete(key=upstream_token_id)
+
+    async def _store_upstream_token_set(
+        self, upstream_token_set: UpstreamTokenSet, ttl: int
+    ) -> bool:
+        """Store a refreshed upstream record unless its grant has ended.
+
+        Returns False, with the record removed again, when the grant was
+        ended while the refresh was in flight.
+        """
+        await self._upstream_token_store.put(
+            key=upstream_token_set.upstream_token_id,
+            value=upstream_token_set,
+            ttl=ttl,
+        )
+        if await self._ended_grant_store.get(key=upstream_token_set.upstream_token_id):
+            await self._upstream_token_store.delete(
+                key=upstream_token_set.upstream_token_id
+            )
+            return False
+        return True
+
+    async def _end_grant_on_refresh_reuse(
+        self, client: OAuthClientInformationFull, token_hash: str
+    ) -> None:
+        """End the grant of a rotated refresh token that is presented again.
+
+        OAuth 2.1 §4.3.1: a server that rotates refresh tokens should treat a
+        reused one as possibly stolen and revoke the tokens issued from it.
+        A reuse within `_REFRESH_REUSE_GRACE_SECONDS` of the rotation is taken
+        as a duplicate (two concurrent refreshes, or a retry after a lost
+        response) and only rejected; after it, the grant ends, so the
+        newer access and refresh tokens stop working for whoever holds them.
+        """
+        rotated = await self._rotated_refresh_store.get(key=token_hash)
+        if rotated is None or rotated.client_id != client.client_id:
+            return
+        if time.time() - rotated.rotated_at <= _REFRESH_REUSE_GRACE_SECONDS:
+            return
+
+        upstream_token_set = await self._upstream_token_store.get(
+            key=rotated.upstream_token_id
+        )
+        if upstream_token_set is not None and upstream_token_set.refresh_token:
+            await self._revoke_upstream(upstream_token_set.refresh_token)
+        await self._end_grant(rotated.upstream_token_id)
+        logger.warning(
+            "Rotated refresh token reused for client=%s (token_hash=%s); ended "
+            "its grant",
+            client.client_id,
+            token_hash[:8],
+        )
+
     async def exchange_refresh_token(
         self,
         client: OAuthClientInformationFull,
@@ -1771,6 +1993,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         5. Issue new FastMCP access token
         6. Keep same FastMCP refresh token (unless upstream rotates)
         """
+        self._maybe_cull_expired_state()
         # Verify FastMCP refresh token
         try:
             refresh_payload = self.jwt_issuer.verify_token(
@@ -1816,9 +2039,21 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                     **self._extra_token_params,
                 )
             logger.debug("Successfully refreshed upstream token")
-        except Exception as e:
-            logger.error("Upstream token refresh failed: %s", e)
-            raise TokenError("invalid_grant", f"Upstream refresh failed: {e}") from e
+        except OAuthError as e:
+            logger.warning("Upstream OAuth token refresh failed: %s", e.error)
+            if e.error == "invalid_grant":
+                raise TokenError(
+                    "invalid_grant", "Upstream refresh token was rejected"
+                ) from e
+            raise
+
+        # A refresh response with a non-positive lifetime is equally unusable.
+        # Reject it before mutating stored upstream state or rotating JTI mappings.
+        if "expires_in" in token_response and int(token_response["expires_in"]) <= 0:
+            raise TokenError(
+                "invalid_grant",
+                "Upstream access token has a non-positive expires_in",
+            )
 
         # Update stored upstream token
         # In refresh flow, we know there's a refresh token, so default to 1 hour
@@ -1908,18 +2143,36 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # Guard against past expiry (e.g. existing upstream refresh has already
         # ticked past its recorded expiry). Storage TTL must be > 0.
         refresh_ttl = max(refresh_ttl, 1)
-        await self._upstream_token_store.put(
-            key=upstream_token_set.upstream_token_id,
-            value=upstream_token_set,
-            ttl=max(
-                refresh_ttl, new_expires_in, fastmcp_access_expires_in, 1
-            ),  # Keep until longest-lived token expires (min 1s for safety)
-        )
 
-        # Re-extract upstream claims from refreshed token response
-        upstream_claims = await self._extract_upstream_claims(
-            upstream_token_set.raw_token_data
-        )
+        # Re-extract upstream claims from refreshed token response. Record them
+        # on the token set as well, so load_access_token serves them for every
+        # FastMCP token that points at this upstream session. The refreshed
+        # (possibly rotated) upstream tokens are persisted even if the
+        # extraction raises.
+        grant_alive = True
+        try:
+            upstream_claims = await self._extract_upstream_claims(
+                upstream_token_set.raw_token_data
+            )
+            upstream_token_set.upstream_claims = upstream_claims or {}
+        finally:
+            grant_alive = await self._store_upstream_token_set(
+                upstream_token_set,
+                # Keep until longest-lived token expires (min 1s for safety)
+                ttl=max(refresh_ttl, new_expires_in, fastmcp_access_expires_in, 1),
+            )
+        if not grant_alive:
+            raise TokenError("invalid_grant", "Grant was revoked")
+
+        # Consume the FastMCP refresh token before issuing successors.
+        # delete() reports whether this call removed the key, so of two
+        # concurrent refreshes only one wins, including across replicas sharing
+        # a store. Claiming this late means a failed upstream refresh or claims
+        # extraction leaves the token usable for a retry.
+        if not await self._refresh_token_store.delete(
+            key=_hash_token(refresh_token.token)
+        ):
+            raise TokenError("invalid_grant", "Refresh token already used")
 
         # Issue new minimal FastMCP access token (just a reference via JTI)
         if client.client_id is None:
@@ -1956,6 +2209,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             jti=new_refresh_jti,
             expires_in=refresh_ttl,
             upstream_claims=upstream_claims,
+            grant_id=upstream_token_set.upstream_token_id,
         )
 
         # Store new refresh token JTI mapping with aligned expiry
@@ -1972,6 +2226,16 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
 
         # Invalidate old refresh token (refresh token rotation - enforces one-time use)
         await self._jti_mapping_store.delete(key=refresh_jti)
+        # Remember it was rotated so a later replay ends the grant.
+        await self._rotated_refresh_store.put(
+            key=_hash_token(refresh_token.token),
+            value=RotatedRefreshToken(
+                client_id=client.client_id,
+                upstream_token_id=upstream_token_set.upstream_token_id,
+                rotated_at=time.time(),
+            ),
+            ttl=refresh_ttl,
+        )
         logger.debug(
             "Rotated refresh token (old JTI invalidated - one-time use enforced)"
         )
@@ -1988,15 +2252,14 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             ttl=refresh_ttl,
         )
 
-        # Delete old refresh token (by hash)
-        await self._refresh_token_store.delete(key=_hash_token(refresh_token.token))
-
         logger.info(
             "Issued new FastMCP tokens (rotated refresh) for client=%s (access_jti=%s, refresh_jti=%s)",
             client.client_id,
             new_access_jti[:8],
             new_refresh_jti[:8],
         )
+
+        await self._renew_client_registration(client)
 
         # Return new FastMCP tokens (both access AND refresh are new)
         return OAuthToken(
@@ -2112,14 +2375,28 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             **token_response,
         }
 
+        # Re-extract upstream claims from the refreshed token response, as the
+        # refresh grant does. The FastMCP JWT cannot be re-issued here, so the
+        # claims are recorded on the token set and load_access_token prefers
+        # them over the copy embedded in the JWT at issuance. A failed
+        # extraction must not lose the (possibly rotated) upstream tokens, so
+        # it drops the claims instead of raising.
+        try:
+            refreshed_claims = await self._extract_upstream_claims(
+                upstream_token_set.raw_token_data
+            )
+        except Exception as e:
+            logger.debug("Upstream claim extraction failed after refresh: %s", e)
+            refreshed_claims = None
+        upstream_token_set.upstream_claims = refreshed_claims or {}
+
         refresh_ttl = new_refresh_expires_in or (
             int(upstream_token_set.refresh_token_expires_at - time.time())
             if upstream_token_set.refresh_token_expires_at
             else self._fallback_refresh_token_expiry_seconds
         )
-        await self._upstream_token_store.put(
-            key=upstream_token_set.upstream_token_id,
-            value=upstream_token_set,
+        if not await self._store_upstream_token_set(
+            upstream_token_set,
             # Include the configured FastMCP lifetime so the upstream token never
             # expires before an extended access JTI mapping that still points at it.
             ttl=max(
@@ -2128,11 +2405,12 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 self._fastmcp_access_token_expiry_seconds or 0,
                 1,
             ),
-        )
+        ):
+            raise TokenError("invalid_grant", "Grant was revoked")
 
         return upstream_token_set
 
-    async def load_access_token(self, token: str) -> AccessToken | None:  # type: ignore[override]  # ty:ignore[invalid-method-override]
+    async def load_access_token(self, token: str) -> AccessToken | None:  # type: ignore[override]  # ty:ignore[incompatible-method-override]
         """Validate FastMCP JWT by swapping for upstream token.
 
         This implements the token swap pattern:
@@ -2157,17 +2435,28 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             # swap for. Return directly from the verified claims, unless the
             # token was revoked (tracked by jti until natural expiry).
             if payload.get("fastmcp_grant") == _ID_JAG_GRANT_MARKER:
+                if self._identity_assertion is None:
+                    logger.warning(
+                        "Rejected ID-JAG token: identity assertion is not configured (jti=%s)",
+                        jti[:16],
+                    )
+                    return None
                 if jti in self._revoked_id_jag_jtis:
                     logger.info("Rejected revoked ID-JAG access token jti=%s", jti[:16])
                     return None
                 scope = payload.get("scope", "")
+                # `sub` is unique only per asserting IdP, and the principal is
+                # derived from `iss`, so report that IdP rather than ourselves.
+                claims = dict(payload)
+                if payload.get("assertion_iss"):
+                    claims["iss"] = str(payload["assertion_iss"])
                 return AccessToken(
                     token=token,
                     client_id=str(payload.get("client_id", "")),
                     scopes=scope.split() if scope else [],
                     expires_at=int(payload["exp"]) if payload.get("exp") else None,
                     subject=str(payload["sub"]) if payload.get("sub") else None,
-                    claims=payload,
+                    claims=claims,
                 )
 
             # 2. Look up upstream token via JTI mapping
@@ -2186,6 +2475,11 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 logger.debug(
                     "Upstream token not found: %s", jti_mapping.upstream_token_id
                 )
+                return None
+            # A refresh that raced the grant's end can leave its record behind
+            # (`_store_upstream_token_set`), so the marker has the last word.
+            if await self._ended_grant_store.get(key=jti_mapping.upstream_token_id):
+                logger.debug("Grant has ended: %s", jti_mapping.upstream_token_id)
                 return None
 
             # 3. Validate with upstream provider (delegated to TokenVerifier)
@@ -2249,6 +2543,8 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                                 validated = await self._token_validator.verify_token(
                                     verification_token
                                 )
+                except TokenVerificationError:
+                    raise
                 except Exception as e:
                     logger.debug("Transparent upstream refresh failed: %s", e)
                     # In a distributed deployment, another worker may have
@@ -2266,8 +2562,13 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                                 )
                                 if validated:
                                     upstream_token_set = reloaded
-                    except Exception:
-                        pass
+                    except TokenVerificationError:
+                        raise
+                    except Exception as reload_error:
+                        logger.debug(
+                            "Re-read of upstream token after refresh failure also failed: %s",
+                            reload_error,
+                        )
 
             if not validated:
                 logger.debug("Upstream token validation failed")
@@ -2290,10 +2591,34 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                         "expires_at": int(upstream_token_set.expires_at),
                     }
                 )
+                # A verifier without its own required_scopes (e.g. one that
+                # checks an opaque token via userinfo, or an id_token) cannot
+                # enforce the provider's required_scopes. Check them here
+                # against the patched upstream scopes, so the requirement
+                # holds even when an outer layer (e.g. MultiAuth with
+                # required_scopes=[]) does not enforce it.
+                missing_scopes = (
+                    set()
+                    if self._token_validator.required_scopes
+                    else set(self.required_scopes or []) - set(validated.scopes)
+                )
+                if missing_scopes:
+                    logger.debug(
+                        "Upstream token is missing required scopes: %s",
+                        sorted(missing_scopes),
+                    )
+                    return None
 
-            # Propagate upstream claims from the verified FastMCP JWT into the
+            # The upstream session may have been refreshed since this JWT was
+            # issued. The claims extracted at that refresh are the current ones;
+            # the copy embedded in the JWT dates from issuance.
+            if upstream_token_set.upstream_claims is not None:
+                upstream_claims = upstream_token_set.upstream_claims
+
+            # Propagate upstream claims (recorded at the latest refresh, or
+            # else embedded in the verified FastMCP JWT at issuance) into the
             # final AccessToken object. This allows subclasses to access custom
-            # identity data extracted during the initial authorization flow.
+            # identity data extracted from the upstream token response.
             # We perform a model copy to avoid mutating a potentially cached
             # reference shared across concurrent requests.
             if validated and upstream_claims:
@@ -2307,6 +2632,8 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             )
             return validated
 
+        except TokenVerificationError:
+            raise
         except Exception as e:
             logger.debug("Token swap validation failed: %s", e)
             return None
@@ -2318,13 +2645,24 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         """Revoke token locally and with upstream server if supported.
 
-        For refresh tokens, removes from local storage by hash.
-        For all tokens, attempts upstream revocation if endpoint is configured.
-        Access token JTI mappings expire via TTL.
+        For refresh tokens, ends the grant, so the access tokens issued
+        alongside it stop validating too (RFC 7009 section 2.1), then removes
+        the token from local storage. The grant is ended first so that a
+        revocation interrupted by a store failure can be completed by a retry.
+        A refresh token that was already rotated still names its grant, so
+        revoking it ends the grant as well. For an access
+        token presented to the revocation route, removes its JTI mapping, so
+        the token cannot validate again after a refresh puts a new upstream
+        token behind its grant. An `AccessToken` from `load_access_token`
+        carries only the upstream token, so revoking one directly revokes
+        upstream but cannot retire the FastMCP token. For all tokens,
+        attempts upstream revocation if endpoint is configured.
         """
         # For refresh tokens, delete from local storage by hash
         if isinstance(token, RefreshToken):
+            await self._revoke_refresh_grant(token)
             await self._refresh_token_store.delete(key=_hash_token(token.token))
+            return
 
         # ID-JAG access tokens are self-contained and never known upstream, so
         # upstream revocation cannot invalidate them. Track the jti locally so
@@ -2348,40 +2686,91 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 logger.debug("Revoked ID-JAG access token jti=%s", jti[:16])
             return
 
-        # Attempt upstream revocation if endpoint is configured
-        if self._upstream_revocation_endpoint:
-            try:
-                async with httpx2.AsyncClient(
-                    timeout=HTTP_TIMEOUT_SECONDS
-                ) as http_client:
-                    revocation_data: dict[str, str] = {"token": token.token}
-                    request_kwargs: dict[str, Any] = {"data": revocation_data}
+        # Every FastMCP access token of a grant maps to the grant's one
+        # upstream record, which a refresh rewrites. Revoking upstream alone
+        # would let this token validate again against the next upstream
+        # token, so retire its mapping too.
+        if isinstance(token, RevocableAccessToken):
+            await self._jti_mapping_store.delete(key=token.fastmcp_jti)
+            if not token.upstream_live:
+                logger.debug("Retired access token; its upstream token is gone")
+                return
 
-                    # Use the factory method when available (supports alternative auth like
-                    # client assertions for managed identity), falling back to basic auth
-                    # or client_id-only for public clients per RFC 7009
-                    async with self._upstream_oauth_client() as oauth_client:
-                        if oauth_client.client_secret is not None:
-                            # Client secret is available, use HTTP Basic auth
-                            request_kwargs["auth"] = (
-                                self._upstream_client_id,
-                                oauth_client.client_secret,
-                            )
-                        else:
-                            # No secret; public client must still identify itself per RFC 7009
-                            revocation_data["client_id"] = self._upstream_client_id
-
-                    await http_client.post(
-                        self._upstream_revocation_endpoint,
-                        **request_kwargs,
-                    )
-                    logger.debug("Successfully revoked token with upstream server")
-            except Exception as e:
-                logger.warning("Failed to revoke token with upstream server: %s", e)
-        else:
-            logger.debug("No upstream revocation endpoint configured")
-
+        await self._revoke_upstream(token.token)
         logger.debug("Token revoked successfully")
+
+    async def _revoke_refresh_grant(self, token: RefreshToken) -> None:
+        """Revoke a refresh token's grant upstream and end it locally.
+
+        RFC 7009 says revoking a refresh token should also invalidate the
+        access tokens of the same grant. Every FastMCP token of a grant maps
+        to one upstream record, so removing that record ends them all.
+
+        The token names its grant in its signed `grant` claim, so this works
+        whatever a concurrent refresh has done to the token's records.
+        Tokens issued before the claim existed are resolved by their JTI
+        mapping.
+        """
+        try:
+            refresh_payload = self.jwt_issuer.verify_token(
+                token.token, expected_token_use="refresh"
+            )
+            refresh_jti = refresh_payload["jti"]
+        except (JoseError, ValueError, KeyError) as e:
+            logger.warning("Failed to revoke token with upstream server: %s", e)
+            return
+
+        grant_id = refresh_payload.get("grant")
+        if not isinstance(grant_id, str) or not grant_id:
+            jti_mapping = await self._jti_mapping_store.get(key=refresh_jti)
+            if jti_mapping is None:
+                logger.warning("No JTI mapping found for refresh token")
+                return
+            grant_id = jti_mapping.upstream_token_id
+
+        upstream_token_set = await self._upstream_token_store.get(key=grant_id)
+        if upstream_token_set is None or not upstream_token_set.refresh_token:
+            logger.warning("No upstream refresh token found")
+        else:
+            # Revoke the token the authorization server actually issued, not
+            # the FastMCP-issued JWT wrapper.
+            await self._revoke_upstream(upstream_token_set.refresh_token)
+
+        await self._end_grant(grant_id)
+        await self._jti_mapping_store.delete(key=refresh_jti)
+        logger.debug("Revoked refresh token and ended its grant")
+
+    async def _revoke_upstream(self, upstream_token: str) -> None:
+        """Best-effort revocation of an upstream token, when supported."""
+        if not self._upstream_revocation_endpoint:
+            logger.debug("No upstream revocation endpoint configured")
+            return
+        try:
+            async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS) as http_client:
+                revocation_data: dict[str, str] = {"token": upstream_token}
+                request_kwargs: dict[str, Any] = {"data": revocation_data}
+
+                # Use the factory method when available (supports alternative auth like
+                # client assertions for managed identity), falling back to basic auth
+                # or client_id-only for public clients per RFC 7009
+                async with self._upstream_oauth_client() as oauth_client:
+                    if oauth_client.client_secret is not None:
+                        # Client secret is available, use HTTP Basic auth
+                        request_kwargs["auth"] = (
+                            self._upstream_client_id,
+                            oauth_client.client_secret,
+                        )
+                    else:
+                        # No secret; public client must still identify itself per RFC 7009
+                        revocation_data["client_id"] = self._upstream_client_id
+
+                await http_client.post(
+                    self._upstream_revocation_endpoint,
+                    **request_kwargs,
+                )
+                logger.debug("Successfully revoked token with upstream server")
+        except Exception as e:
+            logger.warning("Failed to revoke token with upstream server: %s", e)
 
     def get_routes(
         self,
@@ -2392,6 +2781,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         This method creates standard OAuth routes and replaces:
         - /authorize endpoint: Enhanced error responses for unregistered clients
         - /token endpoint: OAuth 2.1 compliant error codes
+        - /revoke endpoint: Downstream client ownership without changing user identity
 
         Args:
             mcp_path: The path where the MCP endpoint is mounted (e.g., "/mcp")
@@ -2468,6 +2858,24 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                         ),
                         methods=["POST", "OPTIONS"],
                     )
+                )
+            elif (
+                isinstance(route, Route)
+                and route.path == "/revoke"
+                and route.methods is not None
+                and "POST" in route.methods
+            ):
+                # Let the SDK retain its request-size limit, CORS, and other
+                # endpoint protections; only token ownership needs adapting.
+                revocation_routes = create_auth_routes(
+                    provider=RevocationProvider(self),
+                    issuer_url=self.base_url,  # ty: ignore[invalid-argument-type]
+                    revocation_options=self.revocation_options,
+                )
+                custom_routes.extend(
+                    candidate
+                    for candidate in revocation_routes
+                    if candidate.path == route.path
                 )
             elif (
                 isinstance(route, Route)
@@ -2675,6 +3083,8 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             # IdP URL) won't have this cookie and will be rejected. "remember"
             # mode still issues consent tokens (on silent approval or HTML
             # approval), so both code paths need binding verification.
+            # False and "external" intentionally skip this security check, so
+            # those modes require equivalent protection outside FastMCP.
             if self._require_authorization_consent in (True, "remember"):
                 consent_token = transaction_model.consent_token
                 if not consent_token:
@@ -2811,7 +3221,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             logger.debug(f"Forwarding to client callback for transaction {txn_id}")
 
             response = RedirectResponse(url=client_callback_url, status_code=302)
-            self._clear_consent_binding_cookie(request, response, txn_id)
+            self._clear_consent_binding_cookie(response, txn_id)
             return response
 
         except Exception as e:

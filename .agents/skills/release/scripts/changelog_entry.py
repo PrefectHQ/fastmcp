@@ -5,20 +5,64 @@ Usage:
     uv run .agents/skills/release/scripts/changelog_entry.py ... --print   # render only
 
 Reads the maintainer-approved notes file for the intro paragraph and pulls the
-PR list from GitHub's generate-notes API, so the docs entry matches what
-`gh release create --generate-notes` will append. Each block is inserted above
+PR list from GitHub's generate-notes API, or reads completed notes supplied with
+`--release-notes PATH`. Supply completed notes when supplementing contributor
+credit so the docs entry matches the GitHub release. Each block is inserted above
 the newest existing `<Update` in its file. Run from the repository root.
 """
 
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 REPO = "PrefectHQ/fastmcp"
+
+# The intro tells users what changed. How the release was made (test runs, retries,
+# smoke results, reverts) is process history and stays out of public notes.
+PROCESS_NARRATIVE = re.compile(
+    r"\b(?:"
+    r"(?:pass(?:ed|es)?|green|succeeded|worked) (?:on|after) (?:the |a )?"
+    r"(?:second|third|another|next|re-?)?\s?(?:run|try|attempt|retry)"
+    r"|re-?ran|flak(?:y|e|iness)|smoke(?: test)?s?|CI"
+    r"|we (?:ran|re-?ran|tested|verified|checked)"
+    r"|(?:tested|verified) (?:locally|end to end|by hand)"
+    r"|(?:were|was) reverted"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def check_intro(intro: str) -> None:
+    found = sorted({m.group(0) for m in PROCESS_NARRATIVE.finditer(intro)})
+    if found:
+        raise SystemExit(
+            "notes intro reads as process history, not a change: "
+            + ", ".join(repr(f) for f in found)
+        )
+
+
+def read_intro(text: str) -> tuple[str, str]:
+    """Return the changelog intro and the shorter updates-card text.
+
+    Paragraphs (separated by blank lines) are kept; lines within a paragraph are
+    joined. The updates card carries the first paragraph and, when the intro ends
+    with one, the closing `Thanks to our N contributors` line, so both files agree.
+    """
+    paragraphs = [
+        " ".join(line.strip() for line in chunk.splitlines() if line.strip())
+        for chunk in re.split(r"\n\s*\n", text)
+    ]
+    paragraphs = [p for p in paragraphs if p]
+    if not paragraphs:
+        raise SystemExit("notes intro is empty")
+    card = [paragraphs[0]]
+    if len(paragraphs) > 1 and paragraphs[-1].startswith("Thanks to our "):
+        card.append(paragraphs[-1])
+    return "\n\n".join(paragraphs), "\n\n".join(card)
 
 
 def generate_notes(tag: str, previous: str, target: str) -> str:
@@ -47,10 +91,14 @@ def linkify(body: str) -> str:
     body = re.sub(r"<!--.*?-->\n?", "", body, flags=re.S)
     body = body.replace("## What's Changed\n", "")
     body = re.sub(
-        r"by @([\w-]+) in https://github\.com/" + re.escape(REPO) + r"/pull/(\d+)",
-        r"by [@\1](https://github.com/\1) in [#\2](https://github.com/"
-        + REPO
-        + r"/pull/\2)",
+        r"by ((?:@[\w-]+(?:, (?:and )?| and )?)+) in https://github\.com/"
+        + re.escape(REPO)
+        + r"/pull/(\d+)",
+        lambda match: (
+            "by "
+            + re.sub(r"@([\w-]+)", r"[@\1](https://github.com/\1)", match[1])
+            + f" in [#{match[2]}](https://github.com/{REPO}/pull/{match[2]})"
+        ),
         body,
     )
     body = re.sub(
@@ -73,7 +121,10 @@ def linkify(body: str) -> str:
 
 
 def escape_mdx(text: str) -> str:
-    """Backtick-wrap bare `<digit`, `{`, `}` outside code spans; MDX reads them as JSX."""
+    """Backtick-wrap MDX-sensitive text outside code spans.
+
+    MDX reads bare `<digit`, `{`, and `}` as JSX, and `__name__` as bold.
+    """
 
     def fix(line: str) -> str:
         parts = line.split("`")
@@ -81,6 +132,9 @@ def escape_mdx(text: str) -> str:
             parts[i] = re.sub(r"(<\d[^\s`]*)", r"`\1`", parts[i])
             parts[i] = re.sub(r"(\{[^{}]*\})", r"`\1`", parts[i])
             parts[i] = re.sub(r"(?<!`)([{}])(?!`)", r"`\1`", parts[i])
+            parts[i] = re.sub(
+                r"(?<![\w`/])(__\w+?__(?:\.\w+)?)(?![\w`])", r"`\1`", parts[i]
+            )
         return "`".join(parts)
 
     return "\n".join(fix(line) for line in text.splitlines())
@@ -97,18 +151,26 @@ def insert_above_newest(path: Path, block: str) -> None:
 
 
 def main() -> None:
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    render_only = "--print" in sys.argv
-    if len(args) < 4:
-        raise SystemExit(__doc__)
-    tag, previous, pun, notes_path = args[:4]
-    target = args[4] if len(args) > 4 else "main"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("tag")
+    parser.add_argument("previous")
+    parser.add_argument("pun")
+    parser.add_argument("notes_path", type=Path)
+    parser.add_argument("target", nargs="?", default="main")
+    parser.add_argument("--print", dest="render_only", action="store_true")
+    parser.add_argument("--release-notes", type=Path)
+    args = parser.parse_args()
+    tag, previous, pun, target = args.tag, args.previous, args.pun, args.target
     version = tag.lstrip("v")
     today = dt.date.today()
-    intro = " ".join(
-        line.strip() for line in open(notes_path).read().split("\n") if line.strip()
+    intro, card = read_intro(args.notes_path.read_text())
+    check_intro(intro)
+    release_notes = (
+        args.release_notes.read_text()
+        if args.release_notes is not None
+        else generate_notes(tag, previous, target)
     )
-    body = escape_mdx(linkify(generate_notes(tag, previous, target)))
+    body = escape_mdx(linkify(release_notes))
     url = f"https://github.com/{REPO}/releases/tag/{tag}"
 
     changelog = f'''<Update label="{tag}" description="{today.isoformat()}">
@@ -127,11 +189,11 @@ title="FastMCP {tag}: {pun}"
 href="{url}"
 cta="Read the release notes"
 >
-{intro}
+{card}
 </Card>
 </Update>
 '''
-    if render_only:
+    if args.render_only:
         print(changelog)
         print(updates)
         return

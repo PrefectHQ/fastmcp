@@ -1,0 +1,97 @@
+---
+title: "InMemoryStore"
+---
+
+Defined in: [client/auth.ts:63](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L63)
+
+## Implements
+
+- [`KeyValueStore`](/api/client/type-aliases/KeyValueStore)
+
+## Constructors
+
+### Constructor
+
+```ts
+new InMemoryStore(): InMemoryStore;
+```
+
+#### Returns
+
+`InMemoryStore`
+
+## Methods
+
+### delete()
+
+```ts
+delete(key): Promise<void>;
+```
+
+Defined in: [client/auth.ts:74](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L74)
+
+#### Parameters
+
+##### key
+
+`string`
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+#### Implementation of
+
+`KeyValueStore.delete`
+
+***
+
+### get()
+
+```ts
+get(key): Promise<string | null>;
+```
+
+Defined in: [client/auth.ts:66](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L66)
+
+#### Parameters
+
+##### key
+
+`string`
+
+#### Returns
+
+`Promise`&lt;`string` \| `null`&gt;
+
+#### Implementation of
+
+`KeyValueStore.get`
+
+***
+
+### set()
+
+```ts
+set(key, value): Promise<void>;
+```
+
+Defined in: [client/auth.ts:70](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L70)
+
+#### Parameters
+
+##### key
+
+`string`
+
+##### value
+
+`string`
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+#### Implementation of
+
+`KeyValueStore.set`

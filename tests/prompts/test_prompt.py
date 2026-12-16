@@ -1,10 +1,20 @@
+from functools import partial
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import pytest
-from mcp_types import EmbeddedResource, TextResourceContents
-from pydantic import Field
+from mcp import MCPError
+from mcp_types import (
+    INTERNAL_ERROR,
+    INVALID_PARAMS,
+    EmbeddedResource,
+    ResourceLink,
+    TextResourceContents,
+)
+from pydantic import BeforeValidator, Field
 
+from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ValidationError
 from fastmcp.prompts.base import (
     Message,
     Prompt,
@@ -13,6 +23,23 @@ from fastmcp.prompts.base import (
 
 
 class TestRenderPrompt:
+    async def test_fn_with_postponed_annotations(self):
+        namespace = {}
+        exec(
+            "from __future__ import annotations\n"
+            "from pydantic import BaseModel\n"
+            "class Config(BaseModel):\n"
+            "    key: str\n"
+            "def show_config(cfg: Config) -> str:\n"
+            "    return f'config={cfg.key}'\n",
+            namespace,
+        )
+
+        prompt = Prompt.from_function(namespace["show_config"])
+        result = await prompt.render({"cfg": '{"key": "v"}'})
+
+        assert result.messages == [Message("config=v")]
+
     async def test_basic_fn(self):
         def fn() -> str:
             return "Hello, world!"
@@ -60,8 +87,31 @@ class TestRenderPrompt:
             return f"Hello, {name}! You're {age} years old."
 
         prompt = Prompt.from_function(fn)
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValidationError, match="Missing required arguments: {'name'}"
+        ):
             await prompt.render(arguments=dict(age=40))
+
+    async def test_fn_with_positional_only_parameters_not_allowed(self):
+        def fn(name: str, /, age: int = 30) -> str:
+            return f"Hello, {name}! You're {age} years old."
+
+        with pytest.raises(
+            ValueError,
+            match=(
+                "Functions with positional-only parameters are not supported as "
+                "prompts.*standard parameters"
+            ),
+        ):
+            Prompt.from_function(fn)
+
+    async def test_fn_with_keyword_only_parameters(self):
+        def fn(name: str, *, age: int = 30) -> str:
+            return f"Hello, {name}! You're {age} years old."
+
+        prompt = Prompt.from_function(fn)
+        result = await prompt.render(arguments=dict(name="World", age=40))
+        assert result.messages == [Message("Hello, World! You're 40 years old.")]
 
     async def test_fn_returns_message_list(self):
         async def fn() -> list[Message]:
@@ -269,18 +319,15 @@ class TestPromptTypeConversion:
 
     async def test_type_conversion_error_handling(self):
         """Test that informative errors are raised for invalid type conversions."""
-        from fastmcp.exceptions import PromptError
 
         def typed_prompt(numbers: list[int]) -> str:
             return f"Got {len(numbers)} numbers"
 
         prompt = Prompt.from_function(typed_prompt)
 
-        # Test with invalid JSON - should raise PromptError with type conversion details
-        with pytest.raises(PromptError) as exc_info:
+        with pytest.raises(ValidationError) as exc_info:
             await prompt.render(arguments={"numbers": "not valid json"})
 
-        # PromptError passes through unchanged
         assert "Could not convert argument 'numbers'" in str(exc_info.value)
         assert "list[int]" in str(exc_info.value)
 
@@ -502,6 +549,53 @@ class TestPromptArgumentDescriptions:
                     not in arg.description
                 )
 
+    def test_string_parameters_no_enhancement_with_postponed_annotations(self):
+        """String annotations, as `from __future__ import annotations` leaves them."""
+
+        def greet(name: "str", count: "int") -> str:
+            return name * count
+
+        prompt = Prompt.from_function(greet)
+
+        assert prompt.arguments is not None
+        arguments = {arg.name: arg for arg in prompt.arguments}
+        assert arguments["name"].description is None
+        assert arguments["count"].description == (
+            'Provide a value matching the following JSON schema: {"type":"integer"}. '
+            "Encode non-string values as JSON."
+        )
+
+    def test_callable_postponed_string_parameters_no_enhancement(self):
+        class Greeter:
+            def __call__(self, name: "str", count: "int") -> str:
+                return name * count
+
+        prompt = Prompt.from_function(Greeter())
+
+        assert prompt.arguments is not None
+        arguments = {arg.name: arg for arg in prompt.arguments}
+        assert arguments["name"].description is None
+        assert arguments["count"].description == (
+            'Provide a value matching the following JSON schema: {"type":"integer"}. '
+            "Encode non-string values as JSON."
+        )
+
+    def test_partial_postponed_string_parameters_no_enhancement(self):
+        def greet(name: "str", count: "int") -> str:
+            return name * count
+
+        prompt = Prompt.from_function(partial(greet, count=2))
+
+        assert prompt.arguments is not None
+        arguments = {arg.name: arg for arg in prompt.arguments}
+        assert arguments["name"].description is None
+        assert arguments["count"].description == (
+            'Provide a value matching the following JSON schema: {"type":"integer"}. '
+            "Encode non-string values as JSON."
+        )
+        assert arguments["name"].required is True
+        assert arguments["count"].required is False
+
     def test_docstring_populates_argument_descriptions(self):
         """Google-style docstrings should populate PromptArgument descriptions."""
 
@@ -646,6 +740,24 @@ class TestPromptArgumentDescriptions:
         assert mcp_prompt.meta is not None
         assert meta_data.items() <= mcp_prompt.meta.items()
 
+    def test_argument_titles_from_field(self):
+        """An explicit Field(title=...) becomes the argument's MCP title."""
+        from pydantic import Field
+
+        def test_prompt(
+            name: Annotated[str, Field(title="Your name")],
+            tone: str = Field(default="playful", title="Tone of voice"),
+            topic: str = "dogs",
+        ) -> str:
+            return f"Hello, {name}!"
+
+        arguments = Prompt.from_function(test_prompt).to_mcp_prompt().arguments or []
+        assert {arg.name: arg.title for arg in arguments} == {
+            "name": "Your name",
+            "tone": "Tone of voice",
+            "topic": None,
+        }
+
 
 class TestMessage:
     def test_message_string_content(self):
@@ -724,6 +836,33 @@ class TestMessage:
         assert isinstance(mcp_msg.content, ImageContent)
         assert mcp_msg.content.data == "base64data"
 
+    def test_message_passthrough_resource_link(self):
+        """Test Message passes through ResourceLink without JSON serialization."""
+        link = ResourceLink(
+            type="resource_link",
+            uri="docs://guide",
+            name="guide",
+            mime_type="text/markdown",
+        )
+        msg = Message(link, role="user")
+        assert isinstance(msg.content, ResourceLink)
+        assert msg.content == link
+        assert msg.to_mcp_prompt_message().content == link
+
+    async def test_message_resource_link_reaches_client(self):
+        """Test a ResourceLink message is delivered as a resource_link block."""
+        mcp = FastMCP()
+        link = ResourceLink(type="resource_link", uri="docs://guide", name="guide")
+
+        @mcp.prompt
+        def review_guide() -> list[Message]:
+            return [Message("Please review this document:"), Message(link)]
+
+        async with Client(mcp) as client:
+            result = await client.get_prompt("review_guide")
+
+        assert result.messages[1].content == link
+
 
 class TestPromptResult:
     def test_promptresult_from_string(self):
@@ -781,6 +920,104 @@ class TestPromptResult:
         assert len(mcp_result.messages) == 2
         assert mcp_result.description == "Test"
         assert mcp_result.meta == {"key": "value"}
+
+
+class TestInternalMetaNotLeaked:
+    """FastMCP's private visibility marker must never reach the wire."""
+
+    async def test_visibility_marker_stripped_from_result_meta(self):
+        mcp = FastMCP()
+
+        @mcp.prompt(meta={"team": "infra", "fastmcp": {"owner": "docs"}})
+        def greet(name: str) -> str:
+            return f"Hello {name}"
+
+        # Applying any visibility rule stamps the internal marker on meta
+        mcp.enable(names={"greet"})
+
+        async with Client(mcp) as client:
+            result = await client.get_prompt("greet", {"name": "Ada"})
+
+        assert result.meta is not None
+        assert result.meta["team"] == "infra"
+        assert result.meta["fastmcp"] == {"owner": "docs"}
+
+
+class TestMissingRequiredArguments:
+    """Omitting a required argument is a client error, not a server fault."""
+
+    @pytest.mark.parametrize("mask_error_details", [False, True])
+    async def test_get_prompt_missing_required_argument_is_invalid_params(
+        self, mask_error_details: bool
+    ):
+        mcp = FastMCP(mask_error_details=mask_error_details)
+
+        @mcp.prompt
+        def summarize(topic: str) -> str:
+            return f"Summarize {topic}"
+
+        async with Client(mcp) as client:
+            with pytest.raises(MCPError) as exc_info:
+                await client.get_prompt("summarize", {})
+
+        assert exc_info.value.error.code == INVALID_PARAMS
+        assert exc_info.value.error.message == "Missing required arguments: {'topic'}"
+
+
+class TestUnconvertibleArguments:
+    """An argument that can't be converted to its type is a client error."""
+
+    @pytest.mark.parametrize("mask_error_details", [False, True])
+    @pytest.mark.parametrize(
+        "arguments",
+        [{"count": "zz", "mode": "a"}, {"count": "1", "mode": "zzz"}],
+    )
+    async def test_get_prompt_unconvertible_argument_is_invalid_params(
+        self, mask_error_details: bool, arguments: dict[str, str]
+    ):
+        mcp = FastMCP(mask_error_details=mask_error_details)
+
+        @mcp.prompt
+        def summarize(count: int, mode: Literal["a", "b"]) -> str:
+            return f"{count} {mode}"
+
+        async with Client(mcp) as client:
+            with pytest.raises(MCPError) as exc_info:
+                await client.get_prompt("summarize", arguments)
+
+        assert exc_info.value.error.code == INVALID_PARAMS
+        assert exc_info.value.error.message.startswith("Could not convert argument")
+
+    @pytest.mark.parametrize("value", ["1", "hello"])
+    async def test_get_prompt_validator_type_error_remains_internal(self, value: str):
+        def broken(value: str) -> int:
+            raise TypeError("validator bug")
+
+        mcp = FastMCP()
+
+        @mcp.prompt
+        def summarize(count: Annotated[int, BeforeValidator(broken)]) -> str:
+            return str(count)
+
+        async with Client(mcp) as client:
+            with pytest.raises(MCPError) as exc_info:
+                await client.get_prompt("summarize", {"count": value})
+
+        assert exc_info.value.error.code == INTERNAL_ERROR
+
+    async def test_get_prompt_validator_expecting_json_input_still_converts(self):
+        mcp = FastMCP()
+
+        @mcp.prompt
+        def summarize(
+            amount: Annotated[float, BeforeValidator(lambda v: round(v, 2))],
+        ) -> str:
+            return str(amount)
+
+        async with Client(mcp) as client:
+            result = await client.get_prompt("summarize", {"amount": "1.2345"})
+
+        assert result.messages[0].content.text == "1.23"
 
 
 class TestPromptFieldDefaults:

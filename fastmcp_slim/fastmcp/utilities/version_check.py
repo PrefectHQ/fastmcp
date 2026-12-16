@@ -38,8 +38,16 @@ def _read_cache(include_prereleases: bool = False) -> tuple[str | None, float]:
 
     try:
         data = json.loads(cache_path.read_text())
-        return data.get("latest_version"), data.get("timestamp", 0)
-    except (json.JSONDecodeError, OSError):
+        version = data.get("latest_version")
+        timestamp = data.get("timestamp", 0)
+        if (
+            not isinstance(version, str)
+            or isinstance(timestamp, bool)
+            or not isinstance(timestamp, int | float)
+        ):
+            return None, 0
+        return version, timestamp
+    except (json.JSONDecodeError, OSError, AttributeError):
         return None, 0
 
 
@@ -75,11 +83,23 @@ def _fetch_latest_version(include_prereleases: bool = False) -> str | None:
             return None
 
         versions = []
-        for version_str in releases:
+        for version_str, files in releases.items():
             try:
                 v = Version(version_str)
                 # Skip prereleases if not requested
                 if not include_prereleases and v.is_prerelease:
+                    continue
+                # Skip releases pip and uv refuse to resolve: when every file
+                # of a release is yanked it installs only via a direct pin,
+                # and PyPI keeps such releases in this map forever.
+                if (
+                    isinstance(files, list)
+                    and files
+                    and all(
+                        isinstance(file, dict) and file.get("yanked", False)
+                        for file in files
+                    )
+                ):
                     continue
                 versions.append(v)
             except ValueError:
@@ -91,7 +111,7 @@ def _fetch_latest_version(include_prereleases: bool = False) -> str | None:
 
         return str(max(versions))
 
-    except (httpx2.HTTPError, json.JSONDecodeError, KeyError):
+    except (httpx2.HTTPError, httpx2.InvalidURL, json.JSONDecodeError, KeyError):
         return None
 
 

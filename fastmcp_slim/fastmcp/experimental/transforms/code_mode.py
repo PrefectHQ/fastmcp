@@ -1,17 +1,21 @@
 import asyncio
 import importlib
 import json
+import sys
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from pydantic_monty import ResourceLimits
 
+
 import anyio
 from mcp_types import TextContent
 from pydantic import Field
+from pydantic import ValidationError as PydanticValidationError
 
-from fastmcp.exceptions import NotFoundError, ToolError
+from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.context import Context
 from fastmcp.server.transforms import GetToolNext
 from fastmcp.server.transforms.catalog import CatalogTransform
@@ -50,6 +54,64 @@ def _ensure_async(fn: Callable[..., Any]) -> Callable[..., Any]:
         return fn(*args, **kwargs)
 
     return wrapper
+
+
+_VALIDATION_ERROR_MARKERS = (
+    "validation error for",
+    "unexpected keyword argument",
+    "missing required argument",
+)
+
+
+def _legible_call_error(
+    tool_name: str, tool: Tool, error: dict[str, Any] | str | Exception
+) -> str:
+    """Rewrite a failed call's error for the model that wrote the code.
+
+    A failed `call_tool` raises so the failure interrupts the chain instead of
+    flowing onward as a return value. Validation failures get the tool's
+    parameter list appended — the error names what was wrong, the schema names
+    what would be right — and always speak in the name the caller used, not
+    the backend's internal identity.
+    """
+    validation = isinstance(error, ValidationError)
+    if validation and isinstance(error.__cause__, PydanticValidationError):
+        text = "; ".join(
+            f"{'.'.join(str(part) for part in item['loc']) or 'arguments'}: {item['msg']}"
+            for item in error.__cause__.errors(include_url=False)
+        )
+    else:
+        text = json.dumps(error) if isinstance(error, dict) else str(error)
+    message = f"call_tool({tool_name!r}) failed: {text}"
+    if validation or any(
+        marker in text.lower() for marker in _VALIDATION_ERROR_MARKERS
+    ):
+        properties = (tool.parameters or {}).get("properties")
+        if isinstance(properties, dict) and properties:
+            required = set((tool.parameters or {}).get("required") or [])
+            params = ", ".join(
+                name + ("*" if name in required else "") for name in properties
+            )
+            message += f"\nValid parameters for {tool_name} (* = required): {params}"
+    return message
+
+
+def _error_detail(result: ToolResult) -> dict[str, Any] | str:
+    """What an `is_error` result tells the model: text, else structured, else generic.
+
+    Non-text blocks are never stringified; an image's base64 payload would
+    swamp the model's context without explaining the failure.
+    """
+    text = "\n".join(
+        item.text
+        for item in result.content
+        if isinstance(item, TextContent) and item.text
+    )
+    if text:
+        return text
+    if result.structured_content is not None:
+        return result.structured_content
+    return "tool returned an error"
 
 
 def _unwrap_tool_result(result: ToolResult) -> dict[str, Any] | str:
@@ -104,7 +166,7 @@ _UNSET = _UnsetType()
 
 
 _DEFAULT_LIMITS: "ResourceLimits" = {
-    "max_duration_secs": 30.0,
+    "max_feed_duration_secs": 30.0,
     "max_memory": 100_000_000,  # 100 MB
 }
 """Baseline limits applied when ``MontySandboxProvider`` is constructed
@@ -117,15 +179,19 @@ class MontySandboxProvider:
 
     Args:
         limits: Resource limits for sandbox execution. Supported keys:
-            `max_duration_secs` (float), `max_memory` (int),
+            `max_feed_duration_secs` (float), `max_turn_duration_secs` (float),
+            `max_memory` (int),
             `max_recursion_depth` (int), and `gc_interval` (int).
             Time, memory, and GC limits are optional; omit a key to disable
             it. Recursion depth defaults to Monty's standard maximum of 1,000.
+            Duration limits measure sandbox execution time, excluding time
+            waiting on host callbacks. The feed limit covers the whole execution;
+            the turn limit resets after each host round trip.
             Unsupported keys raise `ValueError` rather than being silently
             ignored.
 
             When the argument is omitted entirely, a conservative baseline
-            is applied (``max_duration_secs=30``, ``max_memory=100 MB``) so
+            is applied (``max_feed_duration_secs=30``, ``max_memory=100 MB``) so
             the out-of-box configuration is not unbounded. Pass
             ``limits=None`` to disable configurable time, memory, and GC
             limits, or a dict to set your own. Monty's standard recursion
@@ -257,7 +323,7 @@ ToolDetailLevel = Literal["brief", "detailed", "full"]
 """Detail level for discovery tool output.
 
 - ``"brief"``: tool names and one-line descriptions
-- ``"detailed"``: compact markdown with parameter names, types, and required markers
+- ``"detailed"``: compact markdown with parameter names, types, literal values, defaults, and required markers
 - ``"full"``: complete JSON schema
 """
 
@@ -311,7 +377,8 @@ class Search:
         if search_fn is None:
             from fastmcp.server.transforms.search.bm25 import BM25SearchTransform
 
-            _bm25 = BM25SearchTransform(max_results=default_limit or 50)
+            # Search applies the per-call limit after ranking all matches.
+            _bm25 = BM25SearchTransform(max_results=sys.maxsize)
             search_fn = _bm25._search
         self._search_fn = search_fn
         self._name = name
@@ -357,7 +424,9 @@ class Search:
                 ]
             results = await search_fn(tools, query)
             if limit is not None:
-                results = results[:limit]
+                # A limit is a maximum count, not a slice offset: clamp negatives
+                # so ``limit=-1`` does not mean "all but the last match".
+                results = results[: max(limit, 0)]
             rendered = _render_tools(results, detail)
             if len(results) < catalog_size and detail != "full":
                 n = len(results)
@@ -544,6 +613,35 @@ def _default_discovery_tools() -> list[DiscoveryToolFactory]:
     return [Search(), GetSchemas()]
 
 
+_DEFAULT_EXECUTE_DESCRIPTION = (
+    "Chain `await call_tool(...)` calls in one Python block; prefer returning the final answer from a single block.\n"
+    "Use `return` to produce output.\n"
+    "Only `call_tool(tool_name: str, params: dict) -> Any` is available in scope."
+)
+
+_EXECUTE_CODE_DESCRIPTION = (
+    "Python async code to execute tool calls via call_tool(name, arguments)"
+)
+
+
+def _build_discovery_tools(
+    factories: Sequence[DiscoveryToolFactory],
+    get_catalog: GetToolCatalog,
+    execute_tool_name: str,
+) -> list[Tool]:
+    """Build discovery tools and reject names that would shadow each other."""
+    tools = [factory(get_catalog) for factory in factories]
+    names = {t.name for t in tools}
+    if execute_tool_name in names:
+        raise ValueError(
+            f"Discovery tool name '{execute_tool_name}' "
+            f"collides with execute_tool_name."
+        )
+    if len(names) != len(tools):
+        raise ValueError("Discovery tools must have unique names.")
+    return tools
+
+
 class CodeMode(CatalogTransform):
     """Transform that collapses all tools into discovery + execute meta-tools.
 
@@ -565,11 +663,13 @@ class CodeMode(CatalogTransform):
         execute_tool_name: str = "execute",
         execute_description: str | None = None,
         max_tool_calls: int | None = 50,
+        wall_clock_timeout_secs: float | None = None,
     ) -> None:
         super().__init__()
         self.execute_tool_name = execute_tool_name
         self.execute_description = execute_description
         self.max_tool_calls = max_tool_calls
+        self.wall_clock_timeout_secs = wall_clock_timeout_secs
         self.sandbox_provider = sandbox_provider or MontySandboxProvider()
 
         self._discovery_factories = (
@@ -579,21 +679,19 @@ class CodeMode(CatalogTransform):
         )
         self._built_discovery_tools: list[Tool] | None = None
         self._cached_execute_tool: Tool | None = None
+        # Collects the meta-tools `get_tool` serves while `_shadowing_meta_tool`
+        # resolves a name, so the check follows the server's own lookup path.
+        self._meta_tool_hits: ContextVar[list[str] | None] = ContextVar(
+            f"_code_mode_meta_tool_hits_{id(self)}", default=None
+        )
 
     def _build_discovery_tools(self) -> list[Tool]:
         if self._built_discovery_tools is None:
-            tools = [
-                factory(self.get_tool_catalog) for factory in self._discovery_factories
-            ]
-            names = {t.name for t in tools}
-            if self.execute_tool_name in names:
-                raise ValueError(
-                    f"Discovery tool name '{self.execute_tool_name}' "
-                    f"collides with execute_tool_name."
-                )
-            if len(names) != len(tools):
-                raise ValueError("Discovery tools must have unique names.")
-            self._built_discovery_tools = tools
+            self._built_discovery_tools = _build_discovery_tools(
+                self._discovery_factories,
+                self.get_tool_catalog,
+                self.execute_tool_name,
+            )
         return self._built_discovery_tools
 
     async def transform_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
@@ -606,22 +704,43 @@ class CodeMode(CatalogTransform):
         *,
         version: VersionSpec | None = None,
     ) -> Tool | None:
+        meta_tool = self._get_meta_tool(name)
+        if meta_tool is not None:
+            hits = self._meta_tool_hits.get()
+            if hits is not None:
+                hits.append(meta_tool.name)
+            return meta_tool
+        return await call_next(name, version=version)
+
+    def _get_meta_tool(self, name: str) -> Tool | None:
         for tool in self._build_discovery_tools():
             if tool.name == name:
                 return tool
         if name == self.execute_tool_name:
             return self._get_execute_tool()
-        return await call_next(name, version=version)
+        return None
+
+    async def _shadowing_meta_tool(self, ctx: Context, name: str) -> str | None:
+        """Return the meta-tool a server-level call to `name` would reach.
+
+        Catalog names are server-level: transforms added after CodeMode (a
+        `Namespace`, say) have already renamed them. Resolving the name through
+        the server walks those transforms back down to CodeMode's layer, so a
+        backend tool clashes only when CodeMode would actually serve its own
+        tool in its place.
+        """
+        hits: list[str] = []
+        token = self._meta_tool_hits.set(hits)
+        try:
+            await ctx.fastmcp.get_tool(name)
+        finally:
+            self._meta_tool_hits.reset(token)
+        return hits[0] if hits else None
 
     def _build_execute_description(self) -> str:
         if self.execute_description is not None:
             return self.execute_description
-
-        return (
-            "Chain `await call_tool(...)` calls in one Python block; prefer returning the final answer from a single block.\n"
-            "Use `return` to produce output.\n"
-            "Only `call_tool(tool_name: str, params: dict) -> Any` is available in scope."
-        )
+        return _DEFAULT_EXECUTE_DESCRIPTION
 
     @staticmethod
     def _find_tool(name: str, tools: Sequence[Tool]) -> Tool | None:
@@ -641,14 +760,7 @@ class CodeMode(CatalogTransform):
         max_tool_calls = self.max_tool_calls
 
         async def execute(
-            code: Annotated[
-                str,
-                Field(
-                    description=(
-                        "Python async code to execute tool calls via call_tool(name, arguments)"
-                    )
-                ),
-            ],
+            code: Annotated[str, Field(description=_EXECUTE_CODE_DESCRIPTION)],
             ctx: Context = None,  # type: ignore[assignment]  # ty:ignore[invalid-parameter-default]
         ) -> Any:
             """Execute tool calls using Python code."""
@@ -669,14 +781,41 @@ class CodeMode(CatalogTransform):
                 tool = transform._find_tool(tool_name, backend_tools)
                 if tool is None:
                     raise NotFoundError(f"Unknown tool: {tool_name}")
+                meta_name = await transform._shadowing_meta_tool(ctx, tool.name)
+                if meta_name is not None:
+                    raise ToolError(
+                        f"call_tool({tool_name!r}) can't reach the backend tool "
+                        f"{tool.name!r}: CodeMode's own {meta_name!r} tool uses "
+                        "that name. Rename the backend tool, or give CodeMode's "
+                        "tool another name (Search(name=...), "
+                        "GetSchemas(name=...), or execute_tool_name=...)."
+                    )
 
-                result = await ctx.fastmcp.call_tool(tool.name, params)
+                try:
+                    result = await ctx.fastmcp.call_tool(tool.name, params)
+                except (ToolError, ValidationError) as exc:
+                    raise ToolError(_legible_call_error(tool_name, tool, exc)) from exc
+                if result.is_error:
+                    raise ToolError(
+                        _legible_call_error(tool_name, tool, _error_detail(result))
+                    )
                 return _unwrap_tool_result(result)
 
-            return await transform.sandbox_provider.run(
+            # Sandbox duration limits exclude time spent awaiting host
+            # callbacks, so bound the whole execution on the wall clock.
+            timeout = transform.wall_clock_timeout_secs
+            run = transform.sandbox_provider.run(
                 code,
                 external_functions={"call_tool": call_tool},
             )
+            if timeout is None:
+                return await run
+            try:
+                return await asyncio.wait_for(run, timeout)
+            except TimeoutError as exc:
+                raise ToolError(
+                    f"Execution exceeded the wall-clock limit of {timeout} seconds."
+                ) from exc
 
         return Tool.from_function(
             fn=execute,

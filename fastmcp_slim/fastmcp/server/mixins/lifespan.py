@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import weakref
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
@@ -39,6 +39,26 @@ _lifespan_root_active: ContextVar[bool] = ContextVar(
 class LifespanMixin:
     """Mixin providing lifespan infrastructure for FastMCP."""
 
+    @asynccontextmanager
+    async def lifespan_context(self: FastMCP) -> AsyncGenerator[None, None]:
+        """Own the server's resources without starting a transport.
+
+        Use this context when several HTTP apps share one server. Enter it
+        before starting any app lifespans, and exit it only after every app
+        has stopped. The user lifespan, providers, and extensions start once
+        and remain available throughout the enclosing context.
+
+        Each HTTP app's lifespan must still run to manage its own transport.
+        Nested entries reuse the active server resources; independent,
+        overlapping contexts without an enclosing owner are not supported
+        by this API. Enter and exit the context in the same async task.
+
+        A single app manages the server lifespan automatically and does not
+        need this explicit owner.
+        """
+        async with self._lifespan_manager():
+            yield
+
     @property
     def docket(self: FastMCP) -> Docket | None:
         """The Docket instance owned by this server, if the tasks extension is active.
@@ -52,7 +72,7 @@ class LifespanMixin:
         return self._docket
 
     @asynccontextmanager
-    async def _shared_context_lifespan(self: FastMCP) -> AsyncIterator[None]:
+    async def _shared_context_lifespan(self: FastMCP) -> AsyncGenerator[None, None]:
         """Set up the process-level ``SharedContext`` and server ContextVar.
 
         ``SharedContext`` backs app-scoped ``Shared()`` dependencies and is
@@ -84,7 +104,7 @@ class LifespanMixin:
             _current_server.reset(server_token)
 
     @asynccontextmanager
-    async def _extensions_lifespan(self: FastMCP) -> AsyncIterator[None]:
+    async def _extensions_lifespan(self: FastMCP) -> AsyncGenerator[None, None]:
         """Enter each registered extension's lifespan, exit them on shutdown.
 
         Extension lifespans are entered once per runtime tree, at the root. A
@@ -97,14 +117,25 @@ class LifespanMixin:
         Extensions are entered in registration order; the ``AsyncExitStack``
         exits them in reverse on teardown.
         """
-        if _lifespan_root_active.get() or not self._extensions:
-            yield
-            return
+        # Mounts and aggregates remain live during setup. Reconcile once more
+        # after the user lifespan, before any extension lifespan is entered.
+        for provider in self.providers:
+            self._register_provider_extensions(provider)
+        self._extensions_started = True
+        try:
+            if _lifespan_root_active.get():
+                yield
+                return
 
-        async with AsyncExitStack() as stack:
-            for extension in self._extensions.values():
-                await stack.enter_async_context(extension.lifespan())
-            yield
+            # Each root tracks the complete provider tree, even when mounted
+            # children reuse a resource lifespan started by another root.
+            with self._extension_runtime(frozenset(self._extensions), root=self):
+                async with AsyncExitStack() as stack:
+                    for extension in self._extensions.values():
+                        await stack.enter_async_context(extension.lifespan())
+                    yield
+        finally:
+            self._extensions_started = False
 
     async def _validate_task_extension_registered(self: FastMCP) -> None:
         """Fail loudly if a task-enabled tool has no tasks extension registered.
@@ -166,18 +197,35 @@ class LifespanMixin:
             self._shared_context_snapshot = None
 
     @asynccontextmanager
-    async def _lifespan_manager(self: FastMCP) -> AsyncIterator[None]:
-        async with self._lifespan_lock:
-            if self._lifespan_result_set:
-                self._lifespan_ref_count += 1
-                should_enter_lifespan = False
-            else:
-                self._lifespan_ref_count = 1
-                should_enter_lifespan = True
+    async def _lifespan_manager(self: FastMCP) -> AsyncGenerator[None, None]:
+        while True:
+            async with self._lifespan_lock:
+                starting = self._lifespan_starting
+                if starting is None:
+                    if self._lifespan_result_set:
+                        self._lifespan_ref_count += 1
+                        should_enter_lifespan = False
+                    else:
+                        self._lifespan_ref_count = 1
+                        self._lifespan_starting = anyio.Event()
+                        should_enter_lifespan = True
+                    break
+            # Another entry is starting the lifespan: share it once it is up,
+            # or start it ourselves if that attempt failed.
+            await starting.wait()
 
         if not should_enter_lifespan:
             try:
-                yield
+                # A server can also start standalone after a mounted entry
+                # owns its resource lifespan. Track that independent runtime
+                # even though its setup is reused.
+                runtime = (
+                    nullcontext()
+                    if _lifespan_root_active.get()
+                    else self._extension_runtime(frozenset(self._extensions), root=self)
+                )
+                with runtime:
+                    yield
             finally:
                 async with self._lifespan_lock:
                     self._lifespan_ref_count -= 1
@@ -186,37 +234,62 @@ class LifespanMixin:
                         self._lifespan_result = None
             return
 
-        # Use an explicit AsyncExitStack so we can shield teardown from
-        # cancellation. Without this, Ctrl-C causes CancelledError to
-        # propagate into lifespan finally blocks, preventing any async
-        # cleanup (e.g. closing DB connections, flushing buffers).
-        stack = AsyncExitStack()
-        try:
-            user_lifespan_result = await stack.enter_async_context(self._lifespan(self))
-            await stack.enter_async_context(self._shared_context_lifespan())
-            await stack.enter_async_context(self._extensions_lifespan())
-
-            self._lifespan_result = user_lifespan_result
-            self._lifespan_result_set = True
-
-            # Start lifespans for all providers
-            for provider in self.providers:
-                await stack.enter_async_context(provider.lifespan())
-
-            await self._validate_task_extension_registered()
-
-            self._started.set()
+        # Shield teardown from cancellation so Ctrl-C doesn't abort async
+        # cleanup in lifespan finally blocks (closing DB connections,
+        # flushing buffers). The scope is opened before anything is entered
+        # and only flipped to shielded at teardown: a fresh shielded scope
+        # around `stack.aclose()` would sit on top of any cancel scope a
+        # lifespan holds across its yield (e.g. an anyio task group), and
+        # exiting that inner scope would then fail with "Attempted to exit a
+        # cancel scope that isn't the current task's current cancel scope".
+        # Pay for imports the first list request would otherwise run on the
+        # event loop, stalling every other request while they load.
+        self._warm_request_imports()
+        with anyio.CancelScope() as teardown_scope:
+            stack = AsyncExitStack()
             try:
-                yield
+                user_lifespan_result = await stack.enter_async_context(
+                    self._lifespan(self)
+                )
+                await stack.enter_async_context(self._shared_context_lifespan())
+                await stack.enter_async_context(self._extensions_lifespan())
+
+                self._lifespan_result = user_lifespan_result
+                self._lifespan_result_set = True
+
+                # Start lifespans for all providers. An earlier provider's lifespan
+                # can add bundled providers to a later one, so reconcile against
+                # each provider immediately before it starts.
+                for provider in self.providers:
+                    self._register_provider_extensions(provider)
+                    await stack.enter_async_context(provider.lifespan())
+
+                await self._validate_task_extension_registered()
+
+                # Only now is the server ready for the entries waiting on it.
+                self._end_lifespan_start()
+                self._started.set()
+                try:
+                    yield
+                finally:
+                    self._started.clear()
             finally:
-                self._started.clear()
-        finally:
-            try:
-                with anyio.CancelScope(shield=True):
+                teardown_scope.shield = True
+                try:
                     await stack.aclose()
-            finally:
-                async with self._lifespan_lock:
-                    self._lifespan_ref_count -= 1
-                    if self._lifespan_ref_count == 0:
-                        self._lifespan_result_set = False
-                        self._lifespan_result = None
+                finally:
+                    async with self._lifespan_lock:
+                        self._lifespan_ref_count -= 1
+                        if self._lifespan_ref_count == 0:
+                            self._lifespan_result_set = False
+                            self._lifespan_result = None
+                    # If startup failed or was cancelled, release the waiters
+                    # only now, so they retry the start instead of sharing a
+                    # lifespan that is being torn down.
+                    self._end_lifespan_start()
+
+    def _end_lifespan_start(self: FastMCP) -> None:
+        """Release the entries waiting for this lifespan to start."""
+        if self._lifespan_starting is not None:
+            self._lifespan_starting.set()
+            self._lifespan_starting = None

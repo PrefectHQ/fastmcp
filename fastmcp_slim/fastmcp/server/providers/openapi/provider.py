@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import warnings
 from collections import Counter
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, Literal, cast
 
@@ -16,6 +16,7 @@ from fastmcp.prompts import Prompt
 from fastmcp.resources import Resource, ResourceTemplate
 from fastmcp.server.providers.base import Provider
 from fastmcp.server.providers.openapi.components import (
+    ForwardClientHeaders,
     OpenAPIResource,
     OpenAPIResourceTemplate,
     OpenAPITool,
@@ -89,6 +90,8 @@ class OpenAPIProvider(Provider):
         mcp_names: dict[str, str] | None = None,
         tags: set[str] | None = None,
         validate_output: bool = True,
+        forward_client_headers: ForwardClientHeaders = True,
+        allow_path_slashes: bool = False,
     ):
         """Initialize provider by parsing OpenAPI spec and creating components.
 
@@ -109,6 +112,16 @@ class OpenAPIProvider(Provider):
                 extracted from the OpenAPI spec for response validation. If
                 False, a permissive schema is used instead, allowing any
                 response structure while still returning structured JSON.
+            forward_client_headers: Which headers of the incoming MCP request
+                are forwarded to the API when the outgoing request does not
+                set them. True (default) forwards all but credential,
+                connection and MCP transport headers; False forwards none; a
+                collection of names forwards only those.
+            allow_path_slashes: Whether path parameter values may contain slashes.
+                False (default) rejects them. Many servers decode %2F before
+                routing, so a value like "1/admin" could reach an endpoint the
+                spec doesn't declare. Set True for APIs that need slashes in path
+                values, such as GitLab project paths.
         """
         super().__init__()
 
@@ -126,6 +139,7 @@ class OpenAPIProvider(Provider):
         self._client = client
         self._mcp_component_fn = mcp_component_fn
         self._validate_output = validate_output
+        self._forward_client_headers = forward_client_headers
 
         # Keep track of names to detect collisions
         self._used_names: dict[str, Counter[str]] = {
@@ -143,7 +157,9 @@ class OpenAPIProvider(Provider):
         # Create openapi-core Spec and RequestDirector
         try:
             self._spec = SchemaPath.from_dict(cast(Any, openapi_spec))
-            self._director = RequestDirector(self._spec)
+            self._director = RequestDirector(
+                self._spec, allow_path_slashes=allow_path_slashes
+            )
         except Exception as e:
             logger.exception("Failed to initialize RequestDirector")
             raise ValueError(f"Invalid OpenAPI specification: {e}") from e
@@ -201,13 +217,33 @@ class OpenAPIProvider(Provider):
         return httpx2.AsyncClient(base_url=base_url, timeout=DEFAULT_TIMEOUT)
 
     @asynccontextmanager
-    async def lifespan(self) -> AsyncIterator[None]:
-        """Manage the lifecycle of the auto-created httpx client."""
-        if self._owns_client:
-            async with self._client:
-                yield
-        else:
+    async def lifespan(self) -> AsyncGenerator[None, None]:
+        """Manage the lifecycle of the auto-created httpx client.
+
+        A closed httpx client cannot be reopened, so each lifespan after the
+        first gets a fresh default client.
+        """
+        if not self._owns_client:
             yield
+            return
+        if self._client.is_closed:
+            self._replace_client(
+                httpx2.AsyncClient(
+                    base_url=self._client.base_url, timeout=self._client.timeout
+                )
+            )
+        async with self._client:
+            yield
+
+    def _replace_client(self, client: httpx2.AsyncClient) -> None:
+        """Point the provider and its components at a new client."""
+        self._client = client
+        for component in (
+            *self._tools.values(),
+            *self._resources.values(),
+            *self._templates.values(),
+        ):
+            component._client = client
 
     def _generate_default_name(
         self, route: HTTPRoute, mcp_names_map: dict[str, str] | None = None
@@ -224,6 +260,9 @@ class OpenAPIProvider(Provider):
             name = route.summary or f"{route.method}_{route.path}"
 
         name = _slugify(name)
+        if not name:
+            # Nothing usable survived slugging, e.g. a summary with no ASCII letters
+            name = _slugify(f"{route.method}_{route.path}")
 
         if len(name) > 56:
             name = name[:56]
@@ -236,11 +275,18 @@ class OpenAPIProvider(Provider):
         component_type: Literal["tool", "resource", "resource_template", "prompt"],
     ) -> str:
         """Ensure the name is unique by appending numbers if needed."""
-        self._used_names[component_type][name] += 1
-        if self._used_names[component_type][name] == 1:
+        used_names = self._used_names[component_type]
+        used_names[name] += 1
+        if used_names[name] == 1:
             return name
 
-        new_name = f"{name}_{self._used_names[component_type][name]}"
+        # Skip suffixed names that are already taken, such as an operation
+        # whose own name is `name_2`, and reserve the one we hand out.
+        new_name = f"{name}_{used_names[name]}"
+        while new_name in used_names:
+            used_names[name] += 1
+            new_name = f"{name}_{used_names[name]}"
+        used_names[new_name] += 1
         logger.debug(
             f"Name collision: '{name}' exists as {component_type}. Using '{new_name}'."
         )
@@ -254,21 +300,36 @@ class OpenAPIProvider(Provider):
     ) -> None:
         """Create and register an OpenAPITool."""
         combined_schema = route.flat_param_schema
+        responses = route.responses
+        if not self._validate_output and responses:
+            # The parser keeps the primary response first. With validation
+            # disabled, retain its existing wrapping behavior (and the
+            # schema-free behavior of operations with a bodiless success).
+            primary_status = next(iter(responses))
+            responses = {
+                status: response
+                for status, response in responses.items()
+                if status == primary_status or not response.content_schema
+            }
         output_schema = extract_output_schema_from_responses(
-            route.responses,
+            responses,
             route.response_schemas,
             route.openapi_version,
         )
 
         if not self._validate_output and output_schema is not None:
             # Use a permissive schema that accepts any object, preserving
-            # the wrap-result flag so non-object responses still get wrapped
+            # the wrap-result flag so non-object responses still get wrapped.
+            # For wrapped results the permissive schema must keep the wrapper
+            # shape: the client unwraps `result` and validates it against
+            # properties.result, so a missing entry breaks result.data.
             permissive: dict[str, Any] = {
                 "type": "object",
                 "additionalProperties": True,
             }
             if output_schema.get("x-fastmcp-wrap-result"):
                 permissive["x-fastmcp-wrap-result"] = True
+                permissive["properties"] = {"result": {}}
             output_schema = permissive
 
         tool_name = self._get_unique_name(name, "tool")
@@ -287,6 +348,7 @@ class OpenAPIProvider(Provider):
             parameters=combined_schema,
             output_schema=output_schema,
             tags=set(route.tags or []) | tags,
+            forward_client_headers=self._forward_client_headers,
         )
 
         if self._mcp_component_fn is not None:
@@ -320,6 +382,7 @@ class OpenAPIProvider(Provider):
             description=base_description,
             mime_type=_extract_mime_type_from_route(route),
             tags=set(route.tags or []) | tags,
+            forward_client_headers=self._forward_client_headers,
         )
 
         if self._mcp_component_fn is not None:
@@ -383,6 +446,7 @@ class OpenAPIProvider(Provider):
             parameters=template_params_schema,
             tags=set(route.tags or []) | tags,
             mime_type=_extract_mime_type_from_route(route),
+            forward_client_headers=self._forward_client_headers,
         )
 
         if self._mcp_component_fn is not None:
