@@ -21,6 +21,9 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
 
 ### Fixed
 
+- Integer tool arguments accept whole floats such as `3.0` when the
+  value fits the Rust type and lies strictly between −2⁶³ and 2⁶³.
+
 - Disabling the newest version of a renamed tool, prompt, resource or local
   template leaves older versions available. Custom providers can list all versions
   and use the default lookups to select the newest visible one.

@@ -105,7 +105,7 @@ impl Tool {
             let schema = Arc::clone(&input_schema);
             let name = ctx.component().to_owned();
             let call = async move {
-                let arguments = args::parse(&Value::Object(arguments), &schema)?;
+                let arguments = args::parse(Value::Object(arguments), &schema)?;
                 handler(ctx, arguments).await.into_tool_result()
             };
             let call = AssertUnwindSafe(call).catch_unwind();

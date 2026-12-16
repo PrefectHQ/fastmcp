@@ -104,6 +104,11 @@ For non-object schemas, including arrays, numbers, booleans, `String` and
 `&'static str`, the tool wraps structured content as `{"result": value}`.
 Without a schema, as with `Json<serde_json::Value>`, only objects get
 automatic structured content. Use `ToolResult` to set it explicitly.
+
+An integer argument accepts whole floats such as `3.0` when they fit the
+Rust type and lie strictly between −2⁶³ and 2⁶³. Fractions and numeric
+strings are rejected.
+
 Arguments are deserialized before the function runs, and a call with a
 missing argument, an unknown enum value, or an argument the function does
 not take fails without running it, with a message that names the
