@@ -43,17 +43,17 @@ test("an issue without the Library answer or a description is flagged", () => {
 });
 
 test("an outside PR needs the template's Description", () => {
-  assert.deepEqual(pullProblems({ author_association: "CONTRIBUTOR", body: TEMPLATE_PR }), []);
-  assert.equal(pullProblems({ author_association: "NONE", body: EMPTY_TEMPLATE_PR }).length, 1);
+  assert.deepEqual(pullProblems({ body: TEMPLATE_PR }, false), []);
+  assert.equal(pullProblems({ body: EMPTY_TEMPLATE_PR }, false).length, 1);
   assert.equal(
-    pullProblems({ author_association: "FIRST_TIME_CONTRIBUTOR", body: "Fixes #7423\n\nReserve flags." }).length,
+    pullProblems({ body: "Fixes #7423\n\nReserve flags." }, false).length,
     1,
   );
 });
 
 test("a maintainer PR needs only a description", () => {
-  assert.deepEqual(pullProblems({ author_association: "MEMBER", body: "Drops closed diffs first." }), []);
-  assert.equal(pullProblems({ author_association: "OWNER", body: "<!-- x -->\nCloses #12" }).length, 1);
+  assert.deepEqual(pullProblems({ body: "Drops closed diffs first." }, true), []);
+  assert.equal(pullProblems({ body: "<!-- x -->\nCloses #12" }, true).length, 1);
 });
 
 function event(kind, action, item) {
@@ -65,30 +65,38 @@ function event(kind, action, item) {
 }
 const person = { type: "User" };
 
-test("only new items, or items already flagged, are checked", () => {
-  const issue = { number: 1, user: person, labels: [], body: "" };
-  assert.equal(shouldCheck(event("issue", "opened", issue)), true);
-  assert.equal(shouldCheck(event("issue", "edited", issue)), false);
-  assert.equal(
-    shouldCheck(event("issue", "edited", { ...issue, labels: [{ name: FORMAT_LABEL }] })),
-    true,
-  );
-  assert.equal(shouldCheck(event("issue", "opened", { ...issue, user: { type: "Bot" } })), false);
-  const pull = { number: 2, user: person, labels: [], body: "", draft: false };
-  assert.equal(shouldCheck(event("pull", "opened", pull)), true);
-  assert.equal(shouldCheck(event("pull", "ready_for_review", pull)), true);
-  assert.equal(shouldCheck(event("pull", "synchronize", pull)), false);
-  assert.equal(shouldCheck(event("pull", "opened", { ...pull, draft: true })), false);
+const OLD = "2026-11-01T00:00:00Z";
+const NOW = Date.parse("2026-12-16T12:00:00Z");
+
+test("new items, recent edits and flagged items are checked; old edits are not", () => {
+  const issue = { number: 1, user: person, body: "", created_at: OLD };
+  assert.equal(shouldCheck(event("issue", "opened", issue), [], NOW), true);
+  assert.equal(shouldCheck(event("issue", "edited", issue), [], NOW), false);
+  assert.equal(shouldCheck(event("issue", "edited", issue), [FORMAT_LABEL], NOW), true);
+  const fresh = { ...issue, created_at: "2026-12-16T11:59:00Z" };
+  assert.equal(shouldCheck(event("issue", "edited", fresh), [], NOW), true);
+  assert.equal(shouldCheck(event("issue", "opened", { ...issue, user: { type: "Bot" } }), [], NOW), false);
+  const pull = { number: 2, user: person, body: "", draft: false, created_at: OLD };
+  assert.equal(shouldCheck(event("pull", "opened", pull), [], NOW), true);
+  assert.equal(shouldCheck(event("pull", "ready_for_review", pull), [], NOW), true);
+  assert.equal(shouldCheck(event("pull", "synchronize", pull), [], NOW), false);
+  assert.equal(shouldCheck(event("pull", "opened", { ...pull, draft: true }), [], NOW), false);
 });
 
-function fakeGithub(comments = []) {
+function fakeGithub(current, comments = [], collaborator = false) {
   const calls = [];
   const record = (name) => async (args) => calls.push([name, args]);
   return {
     calls,
     paginate: async () => comments,
     rest: {
+      repos: {
+        checkCollaborator: async () => {
+          if (!collaborator) throw Object.assign(new Error("Not Found"), { status: 404 });
+        },
+      },
       issues: {
+        get: async () => ({ data: current }),
         listComments: () => {},
         addLabels: record("addLabels"),
         removeLabel: record("removeLabel"),
@@ -102,8 +110,8 @@ function fakeGithub(comments = []) {
 const core = { info() {} };
 
 test("a flagged issue gets the label and one comment, never a close", async () => {
-  const github = fakeGithub();
-  const issue = { number: 7, user: person, labels: [], body: NO_LIBRARY };
+  const issue = { number: 7, state: "open", user: person, labels: [], body: NO_LIBRARY, created_at: OLD };
+  const github = fakeGithub(issue);
   await checkFormat(github, event("issue", "opened", issue), core);
   assert.deepEqual(github.calls.map(([name]) => name), ["addLabels", "createComment"]);
   assert.deepEqual(github.calls[0][1].labels, [FORMAT_LABEL]);
@@ -112,17 +120,32 @@ test("a flagged issue gets the label and one comment, never a close", async () =
 });
 
 test("fixing the description clears the label and the comment", async () => {
-  const github = fakeGithub([{ id: 9, user: { type: "Bot" }, body: `${MARKER}\nold` }]);
-  const issue = { number: 7, user: person, labels: [{ name: FORMAT_LABEL }], body: FORM_BUG };
+  const issue = { number: 7, state: "open", user: person, labels: [{ name: FORMAT_LABEL }], body: FORM_BUG, created_at: OLD };
+  const github = fakeGithub(issue, [{ id: 9, user: { type: "Bot" }, body: `${MARKER}\nold` }]);
   await checkFormat(github, event("issue", "edited", issue), core);
   assert.deepEqual(github.calls.map(([name]) => name), ["removeLabel", "deleteComment"]);
 });
 
 test("a still-incomplete edit updates the comment instead of adding another", async () => {
-  const github = fakeGithub([{ id: 9, user: { type: "Bot" }, body: `${MARKER}\nold` }]);
-  const issue = { number: 7, user: person, labels: [{ name: FORMAT_LABEL }], body: NO_LIBRARY };
+  const issue = { number: 7, state: "open", user: person, labels: [{ name: FORMAT_LABEL }], body: NO_LIBRARY, created_at: OLD };
+  const github = fakeGithub(issue, [{ id: 9, user: { type: "Bot" }, body: `${MARKER}\nold` }]);
   await checkFormat(github, event("issue", "edited", issue), core);
   assert.deepEqual(github.calls.map(([name]) => name), ["updateComment"]);
+});
+
+test("the run reads the item's current body, not the event's", async () => {
+  const stale = { number: 8, user: person, labels: [], body: NO_LIBRARY, created_at: OLD };
+  const github = fakeGithub({ ...stale, state: "open", body: FORM_BUG });
+  assert.deepEqual(await checkFormat(github, event("issue", "opened", stale), core), []);
+  assert.deepEqual(github.calls, []);
+});
+
+test("a PR author with repository access counts as a maintainer", async () => {
+  const pull = { number: 9, state: "open", user: { type: "User", login: "m" }, labels: [], body: "Short and clear.", draft: false, created_at: OLD };
+  const member = fakeGithub(pull, [], true);
+  assert.deepEqual(await checkFormat(member, event("pull", "opened", pull), core), []);
+  const outside = fakeGithub(pull, [], false);
+  assert.equal((await checkFormat(outside, event("pull", "opened", pull), core)).length, 1);
 });
 
 test("backfill labels old issues Python, reads forms and PR files, skips labeled and bots", async () => {
