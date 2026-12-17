@@ -217,23 +217,21 @@ When `run()` serves OAuth, the global preflight also answers for OAuth endpoints
 
 ### CORS with a fetch handler
 
-When you mount `server.fetch(request)` in another HTTP app, that app owns routing, Host and Origin validation, authentication, and CORS. The `http.cors` settings above apply to the listener started by `run()`. The fetch handler bypasses the `auth` verifier from the `FastMCP` constructor, so validate credentials in the embedding app.
+Use your router's CORS middleware on the MCP route that calls `server.fetch()`. The `http.cors` settings apply to `run()`, and `server.fetch()` bypasses the `FastMCP` constructor's `auth` verifier.
 
-Use your HTTP framework's CORS middleware on the MCP route. For a frontend on a different origin, apply the checks in this order.
+1. Validate `Host` against the MCP endpoint's hostnames. Match any `Origin` against an exact frontend origin, including scheme, host, and any non-default port. Reject mismatches with `403` on preflight and actual requests.
+2. Answer allowed `OPTIONS` preflights before checking credentials.
+3. Authenticate actual requests, including those without `Origin`, before calling `server.fetch(request)`. If tools use `ctx.auth`, pass the verified identity as `server.fetch(request, { authInfo })`.
+4. On responses to allowed origins, including errors, set `Access-Control-Allow-Origin` to the requesting origin and add `Vary: Origin`.
 
-1. Validate `Host` against the MCP endpoint's hostnames. If the request has an `Origin`, require an exact match against your frontend origins, including the scheme and any non-default port. Reject an unlisted origin with `403` on both preflight and actual requests. Clients that omit `Origin` still go through authentication.
-2. Let the CORS middleware answer an allowed `OPTIONS` preflight before checking credentials. Browsers ask whether they can send the `Authorization` header on the actual request.
-3. Authenticate the actual request and pass it to `server.fetch(request)`. If tools use `ctx.auth`, pass the identity returned by your verifier as `server.fetch(request, { authInfo })`.
-4. Include CORS headers on actual responses for allowed origins, including errors from authentication and rate limiting. Set `Access-Control-Allow-Origin` to the allowed origin and include `Vary: Origin` so caches can tell the responses apart.
-
-For an endpoint that serves both [protocol eras](/concepts/protocol-eras), configure your middleware with the relevant request and response headers.
+For both [protocol eras](/concepts/protocol-eras), configure the headers your endpoint uses.
 
 | CORS setting | Header names |
 | --- | --- |
 | Allow request headers | `Accept`, `Authorization`, `Content-Type`, `Mcp-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Session-Id`, `Last-Event-ID` |
 | Expose response headers | `WWW-Authenticate` for authentication challenges, `Retry-After` for backoff, and `Mcp-Protocol-Version` and `Mcp-Session-Id` when present |
 
-Allow the HTTP methods your MCP endpoint serves, typically `POST`, `GET`, and `DELETE`. If a tool declares an MCP parameter carried in a header, add its exact `Mcp-Param-<name>` header to the allowlist. The [Cloudflare Workers guide](/servers/cloudflare-workers) links to a runnable example using this order with Hono.
+Allow the HTTP methods your endpoint serves, typically `POST`, `GET`, and `DELETE`. Add the exact `Mcp-Param-<name>` header for each tool parameter carried in a header. The [Cloudflare Workers guide](/servers/cloudflare-workers) shows this setup with Hono.
 
 ## DNS-rebinding protection
 
