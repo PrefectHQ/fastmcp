@@ -40,7 +40,7 @@ const server = new FastMCP({ name: 'my-server' })
 server.use(new CachingMiddleware(30_000))   // serve identical calls from cache for 30s
 ```
 
-The cache key decides which calls count as identical, and its default is built to be safe under [authentication](/servers/auth/authorization). The default key is the method, plus an auth partition, plus the serialized request params. The auth partition keeps identities apart: an anonymous request — one with no bearer token — uses the single `anon` partition, and an authenticated request is partitioned by the SHA-256 hash of its bearer token. A result computed for one identity is therefore never served to another, in either direction, so auth-filtered results such as a per-caller `tools/list` stay correct. The key holds the token's hash, never the raw token.
+The cache key decides which calls count as identical, and its default is built to be safe under [authentication](/servers/auth/authorization). The default key is the method, plus an auth partition, plus the serialized request params, leaving out the per-request `_meta.progressToken`. The auth partition keeps identities apart: an anonymous request — one with no bearer token — uses the single `anon` partition, and an authenticated request is partitioned by the SHA-256 hash of its bearer token. A result computed for one identity is therefore never served to another, in either direction, so auth-filtered results such as a per-caller `tools/list` stay correct. The key holds the token's hash, never the raw token.
 
 ## Custom cache keys
 
