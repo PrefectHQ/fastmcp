@@ -150,6 +150,39 @@ describe('Client — Multi-server', () => {
       await expect(client.connect()).rejects.toThrow()
       expect(client.isConnected()).toBe(false)
     })
+
+    it('closes a server whose connection succeeds after connect() has already failed', async () => {
+      const good = makeServerA()
+      const serverSideClose: Array<ReturnType<typeof vi.fn>> = []
+      let releaseGood!: () => void
+      const gate = new Promise<void>((resolve) => (releaseGood = resolve))
+      // In-process server whose handshake is held until the test releases it.
+      const lateGood = {
+        connect: async (transport: { close: () => Promise<void> }) => {
+          serverSideClose.push(vi.spyOn(transport, 'close'))
+          await gate
+          await good.connect(transport as never)
+        },
+      }
+      const client = new MultiServerClient(
+        {
+          mcpServers: {
+            good: lateGood as never,
+            bad: { url: 'http://127.0.0.1:1' } as never,
+          },
+        },
+        { versionNegotiation: { mode: 'legacy' } },
+      )
+      await expect(client.connect()).rejects.toThrow()
+
+      releaseGood()
+      // Closing the late client's transport closes its in-memory peer.
+      await vi.waitFor(() => {
+        expect(serverSideClose).toHaveLength(1)
+        expect(serverSideClose[0]).toHaveBeenCalled()
+      })
+      expect(client.isConnected()).toBe(false)
+    })
   })
 
   // -------------------------------------------------------------------------
