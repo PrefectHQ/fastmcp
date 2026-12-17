@@ -668,16 +668,10 @@ class ProxyResource(Resource):
             tags=get_fastmcp_metadata(mcp_resource.meta).get("tags", []),
             task_config=TaskConfig(mode="forbidden"),
         )
-        # Same AnyUrl rewrite as FastMCPProviderResource.wrap(). Clients send a
-        # file://ns//path URI as listed, so keep that one form; everything else
-        # stays canonical because clients normalize it before reading.
+        # Same rewrite as FastMCPProviderResource.wrap(); the backend only knows
+        # the URI it listed.
         listed = urlsplit(mcp_resource.uri)
-        if (
-            listed.scheme == "file"
-            and listed.netloc
-            and listed.path.startswith("//")
-            and str(resource.uri) != mcp_resource.uri
-        ):
+        if listed.scheme == "file" and listed.netloc and listed.path.startswith("//"):
             resource._backend_uri = mcp_resource.uri
             resource = resource.model_copy(update={"uri": mcp_resource.uri})
         return resource

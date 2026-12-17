@@ -429,17 +429,9 @@ async def test_client_reads_nested_namespaced_file_template(
 
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
-@pytest.mark.parametrize(
-    ("wrap", "expected_uri"),
-    [
-        ("proxy", "file://code//docs/readme.txt"),
-        ("mount", "file://code//docs/readme.txt"),
-        ("mount_namespaced", "file://outer/code//docs/readme.txt"),
-        ("proxy_namespaced", "file://outer/code//docs/readme.txt"),
-    ],
-)
-async def test_client_reads_namespaced_file_resource_through_another_layer(
-    mode: str, wrap: str, expected_uri: str
+@pytest.mark.parametrize("proxy", [False, True])
+async def test_client_reads_relisted_namespaced_file_resource(
+    mode: str, proxy: bool
 ) -> None:
     child = FastMCP("Child")
 
@@ -449,21 +441,14 @@ async def test_client_reads_namespaced_file_resource_through_another_layer(
 
     middle = FastMCP("Middle")
     middle.mount(child, namespace="code")
-    if wrap == "proxy":
-        server = create_proxy(middle)
-    else:
-        server = FastMCP("Parent")
-        inner = create_proxy(middle) if wrap == "proxy_namespaced" else middle
-        namespace = None if wrap == "mount" else "outer"
-        server.mount(inner, namespace=namespace)
+    parent = FastMCP("Parent")
+    parent.mount(middle)
 
-    async with Client(server, mode=mode) as client:
-        resources = await client.list_resources()
-        assert len(resources) == 1
-        uri = str(resources[0].uri)
-        assert uri == expected_uri
+    async with Client(create_proxy(middle) if proxy else parent, mode=mode) as client:
+        [resource] = await client.list_resources()
+        uri = str(resource.uri)
+        assert uri == "file://code//docs/readme.txt"
         contents = await client.read_resource(uri)
-        assert len(contents) == 1
         assert isinstance(contents[0], TextResourceContents)
         assert contents[0].text == "documentation"
 

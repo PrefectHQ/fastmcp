@@ -170,12 +170,7 @@ class FastMCPProviderResource(Resource):
         # AnyUrl turns file://ns//docs/a.txt into file://ns/docs/a.txt, which the
         # namespace can't reverse. Put the listed string back for that form only.
         listed = urlsplit(uri)
-        if (
-            listed.scheme == "file"
-            and listed.netloc
-            and listed.path.startswith("//")
-            and str(wrapped.uri) != uri
-        ):
+        if listed.scheme == "file" and listed.netloc and listed.path.startswith("//"):
             wrapped = wrapped.model_copy(update={"uri": uri})
         return wrapped
 

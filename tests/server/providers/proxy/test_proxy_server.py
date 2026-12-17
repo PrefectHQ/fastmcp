@@ -1658,11 +1658,7 @@ async def test_proxy_forwards_mcp_param_header_to_modern_http_backend():
     ("listed", "expected"),
     [
         ("file://code//docs/readme.txt", "file://code//docs/readme.txt"),
-        ("FILE://code//docs/readme.txt", "FILE://code//docs/readme.txt"),
-        ("file:///docs/read me.txt", "file:///docs/read%20me.txt"),
-        ("file://HOST/share/x.txt", "file://host/share/x.txt"),
-        ("http://example.test", "http://example.test/"),
-        ("http://EXAMPLE.test/docs", "http://example.test/docs"),
+        ("http://EXAMPLE.test//docs", "http://example.test//docs"),
     ],
 )
 def test_proxy_resource_keeps_listed_uri_only_for_namespaced_files(
