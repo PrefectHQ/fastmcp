@@ -239,11 +239,6 @@ def checks(read: Read, head: str) -> dict:
 
 
 MAX_FIX_PULLS = 3
-# prefect-technologies/fastmcp-oss, for local dry runs only.
-LOCAL_PREFECT_API = (
-    "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab"
-    "/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581"
-)
 
 
 def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
@@ -976,7 +971,7 @@ def main() -> None:
             from flows.digest import next_key
 
             request = urllib.request.Request(
-                f"{LOCAL_PREFECT_API}/artifacts/latest/filter",
+                os.environ["PREFECT_API_URL"] + "/artifacts/latest/filter",
                 data=json.dumps(
                     {"artifacts": {"key": {"any_": [next_key(number)]}}, "limit": 1}
                 ).encode(),

@@ -75,7 +75,9 @@ publish_code_plans() {
   for file in code-plans/*.json; do
     jq '{name: .flow}' "$file" > "$work/flow.json"
     flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
-    jq --arg sha "$revision" '{plan: (.plan | tojson | gsub("__FASTMCP_SOURCE_SHA__"; $sha) | fromjson)}' "$file" > "$work/plan.json"
+    jq --arg sha "$revision" --arg api "$PREFECT_API_URL" \
+      '{plan: (.plan | tojson | gsub("__FASTMCP_SOURCE_SHA__"; $sha) | gsub("__PREFECT_API_URL__"; $api) | fromjson)}' \
+      "$file" > "$work/plan.json"
     version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
     api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
     api GET "/flows/$flow/execution-plan/schedules" > "$work/existing.json"
