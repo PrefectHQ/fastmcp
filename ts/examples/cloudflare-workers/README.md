@@ -2,9 +2,11 @@
 
 This Worker serves a FastMCP echo tool at `/mcp` using `server.fetch()`. Hono checks the endpoint hostname and browser origin before answering preflight. An allowed preflight completes before bearer authentication, and an allowed browser can read the authentication challenge on a `401`. A native MCP client can connect without sending an `Origin` header.
 
-## Run locally
+The [Cloudflare Workers guide](../../docs/servers/cloudflare-workers.mdx) shows how to use the published package in a Worker project.
 
-From the repository root, use Node.js 22.22 or newer.
+## Run from source
+
+To try the example against this checkout, start at the repository root with Node.js 22.22 or newer.
 
 ```sh
 cd ts
@@ -12,15 +14,18 @@ npm ci
 npm run build
 cd examples/cloudflare-workers
 npm ci
-printf 'DEMO_TOKEN=local-example\n' > .dev.vars
+```
+
+Create `.dev.vars` next to `wrangler.json` with `DEMO_TOKEN=local-example`, then start the Worker.
+
+```sh
 npm start
 ```
 
 In another terminal in the example directory, list the tools. The response includes `echo`.
 
 ```sh
-. ./.dev.vars
-npx fastmcp list --url http://127.0.0.1:8787/mcp --auth "$DEMO_TOKEN"
+npx fastmcp list --url http://127.0.0.1:8787/mcp --auth local-example
 ```
 
 ## Use the pattern in your app
@@ -31,7 +36,7 @@ If your tools declare MCP parameters carried in headers, add their exact `Mcp-Pa
 
 ## Verify
 
-From this directory, run the smoke tests against a local Worker. They exercise both MCP protocol eras from Chromium and Node.
+After setting up the source checkout above, run the smoke tests from this example directory. They exercise both MCP protocol eras from Chromium and Node.
 
 ```sh
 npx playwright install chromium
