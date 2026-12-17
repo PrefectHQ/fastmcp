@@ -26,11 +26,28 @@ DRAIN=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake clo
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
 json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
+# Committed plans hold placeholders for the commit, this workspace's API URL and
+# the memory server URL (fastmcp_triage_config.memory_server.url), so no workspace
+# detail is committed. `fill FILTER FILE SHA` prints {plan} with them filled in.
+MEMORY_SERVER_URL=${MEMORY_SERVER_URL:-}
+load_memory_url() {
+  [[ -n $MEMORY_SERVER_URL ]] || MEMORY_SERVER_URL=$(
+    api GET /variables/name/fastmcp_triage_config | jq -er '.value.memory_server.url'
+  )
+}
+fill() {
+  load_memory_url
+  jq --arg sha "$3" --arg api "$PREFECT_API_URL" --arg memory "$MEMORY_SERVER_URL" \
+    "{plan: ($1 | tojson | gsub(\"__FASTMCP_SOURCE_SHA__\"; \$sha) | gsub(\"__PREFECT_API_URL__\"; \$api) | gsub(\"__MEMORY_SERVER_URL__\"; \$memory) | fromjson)}" \
+    "$2"
+}
+UNPINNED=__FASTMCP_SOURCE_SHA__
+
 validate() {
   local scratch role
   scratch=$(mktemp -d)
   for role in assess reproduce triage_review pr_review; do
-    jq '{plan: .}' "workflows/fastmcp-stack-$role.plan.json" > "$scratch/$role.json"
+    fill . "workflows/fastmcp-stack-$role.plan.json" "$UNPINNED" > "$scratch/$role.json"
     api POST /execution-plans/validate --data "@$scratch/$role.json" | jq -e '.valid == true'
   done
   rm -rf "$scratch"
@@ -58,7 +75,7 @@ validate_code_plans() {
   [[ -f ${files[0]} ]] || { echo 'No code-node plans in code-plans/' >&2; exit 1; }
   work=$(mktemp -d)
   for file in "${files[@]}"; do
-    jq '{plan: .plan}' "$file" > "$work/validate.json"
+    fill .plan "$file" "$UNPINNED" > "$work/validate.json"
     api POST /execution-plans/validate --data "@$work/validate.json" | jq -e '.valid == true' >/dev/null || {
       echo "$file is not a valid plan" >&2; exit 1;
     }
@@ -75,9 +92,7 @@ publish_code_plans() {
   for file in code-plans/*.json; do
     jq '{name: .flow}' "$file" > "$work/flow.json"
     flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
-    jq --arg sha "$revision" --arg api "$PREFECT_API_URL" \
-      '{plan: (.plan | tojson | gsub("__FASTMCP_SOURCE_SHA__"; $sha) | gsub("__PREFECT_API_URL__"; $api) | fromjson)}' \
-      "$file" > "$work/plan.json"
+    fill .plan "$file" "$revision" > "$work/plan.json"
     version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
     api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
     api GET "/flows/$flow/execution-plan/schedules" > "$work/existing.json"
@@ -133,7 +148,7 @@ publish_plans() {
   while read -r file; do
     role=$(plan_role "$file")
     flow=$(jq -er --arg role "$role" '.[$role].flow_id' "$pins")
-    jq '{plan: .}' "$file" > "$work/plan.json"
+    fill . "$file" "$UNPINNED" > "$work/plan.json"
     version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
     api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
     result=$(jq -c --arg role "$role" --arg flow "$flow" --arg version "$version" \
@@ -193,7 +208,7 @@ case "${1:-}" in
         jq -e --arg role "$role" '.[$role].flow_id' "$scratch/pins.json" >/dev/null || {
           echo "No pinned flow for $file" >&2; exit 1;
         }
-        jq '{plan: .}' "$file" > "$scratch/plan.json"
+        fill . "$file" "$UNPINNED" > "$scratch/plan.json"
         api POST /execution-plans/validate --data "@$scratch/plan.json" | jq -e '.valid == true' >/dev/null || {
           echo "$file is not a valid plan" >&2; exit 1;
         }

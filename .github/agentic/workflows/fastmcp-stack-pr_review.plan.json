@@ -108,7 +108,7 @@
         "mcpServers": {
           "triage_memory": {
             "type": "http",
-            "url": "https://fastmcp-oss-triage-memory.fastmcp.app/mcp",
+            "url": "__MEMORY_SERVER_URL__",
             "headers": {
               "Authorization": {
                 "$ref": {

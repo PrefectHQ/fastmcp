@@ -631,3 +631,5 @@ def test_work_records_fit_their_lexicons():
         assert record["$type"] == collection
         assert set(schema["required"]) <= set(record), rkey
         assert set(record) - {"$type"} <= set(schema["properties"]), rkey
+    # Claims need the server URL from the config; without it they stay off.
+    assert work_claims({"work": {"mode": "on"}}, "owner")._call is None

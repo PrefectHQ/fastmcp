@@ -773,19 +773,30 @@ MODELS = Path(__file__).resolve().parents[1] / "workflows" / "stack-models.json"
 def work_claims(config: object, owner: object) -> WorkClaims:
     """Claims for a triage run, on when `fastmcp_triage_config.work.mode` is on.
 
-    The run reaches the triage MCP server with the same Horizon key the assess
-    agent's memory tools use (stack-models.json `memory_server`).
+    The run reaches the triage MCP server at `fastmcp_triage_config.memory_server.url`
+    with the same key the assess agent's memory tools use (stack-models.json
+    `memory_server`).
     """
-    settings = config.get("work") if isinstance(config, dict) else None
+    if not isinstance(config, dict):
+        return WorkClaims(None, str(owner))
+    settings = config.get("work")
     if not isinstance(settings, dict) or settings.get("mode") != "on":
         return WorkClaims(None, str(owner))
     server = json.loads(MODELS.read_text()).get("memory_server") or {}
     try:
+        url = config["memory_server"]["url"]
         authorization = load_block_value(server["header_block_id"])
-    except (KeyError, ValueError, RuntimeError, OSError, httpx.HTTPError) as error:
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        RuntimeError,
+        OSError,
+        httpx.HTTPError,
+    ) as error:
         logger.warning("Work claims are off: %s", type(error).__name__)
         return WorkClaims(None, str(owner))
-    return WorkClaims(mcp_caller(server["url"], authorization), str(owner))
+    return WorkClaims(mcp_caller(url, authorization), str(owner))
 
 
 def load_block_value(block_id: str) -> str:

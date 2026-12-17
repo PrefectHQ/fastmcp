@@ -784,7 +784,10 @@ def memory_leads(raw: dict) -> Callable[[dict], list[dict]]:
         return lambda item: []
     # The memory search tools live on the same triage MCP server as claims, behind
     # the same key, so reuse its caller (which turns itself off on a failure).
-    claims = work_claims({"work": {"mode": "on"}}, "backlog-memory")
+    claims = work_claims(
+        {"work": {"mode": "on"}, "memory_server": raw.get("memory_server")},
+        "backlog-memory",
+    )
 
     def leads(item: dict) -> list[dict]:
         query = f"{item.get('title') or ''}\n{(item.get('body') or '')[:500]}"

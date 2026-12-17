@@ -1,9 +1,8 @@
 # fastmcp triage
 
 the automation that triages [FastMCP](https://github.com/PrefectHQ/fastmcp)'s issues and
-pull requests. it runs as Python flows on Prefect Cloud, in the
-`prefect-technologies/fastmcp-oss` workspace, and every run checks out a pinned commit of
-this repository.
+pull requests. it runs as Python flows on Prefect Cloud, and every run checks out a
+pinned commit of this repository.
 
 **live:** the [triage floor](https://sites.wisp.place/prefect.io/triage-floor/) shows open
 work, what triage decided about it, and who holds it.
