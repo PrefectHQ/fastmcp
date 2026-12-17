@@ -35,32 +35,55 @@ def feedback_body(
     )
 
 
-@pytest.mark.parametrize("changed", ["head", "base", "both", "wording"])
+@pytest.mark.parametrize("changed", ["base", "wording"])
 def test_completed_equivalent_review_does_not_repost(endpoint, changed):
     state, url, _ = endpoint
     client = GitHub("test-installation", url)
     first = post_review(client, 7, HEAD, BASE, BOT, feedback_body(), lambda: None)
-    head = "c" * 40 if changed in {"head", "both"} else HEAD
-    base = "d" * 40 if changed in {"base", "both"} else BASE
-    state["pr"]["head"]["sha"] = head
+    base = "d" * 40 if changed == "base" else BASE
     guards = []
     result = post_review(
         client,
         7,
-        head,
+        HEAD,
         base,
         BOT,
-        feedback_body(head, base, summary="The focused review found no defects."),
+        feedback_body(HEAD, base, summary="The focused review found no defects."),
         lambda: guards.append(True),
     )
     assert result["status"] == "unchanged_feedback"
-    assert result["verified_head_sha"] == head
+    assert result["verified_head_sha"] == HEAD
     assert result["verified_baseline_sha"] == base
     assert result["previous_review"]["review_id"] == first["review_id"]
     assert result["previous_review"]["head_sha"] == HEAD
     assert "review_id" not in result and "head_sha" not in result
     assert len(state["reviews"]) == 1
     assert guards == [True]
+    assert state["minimized"] == []
+
+
+def test_new_head_gets_its_own_review_and_hides_the_older_one(endpoint):
+    """One visible review per PR: the latest commit's, whatever it says."""
+    state, url, _ = endpoint
+    client = GitHub("test-installation", url)
+    first = post_review(client, 7, HEAD, BASE, BOT, feedback_body(), lambda: None)
+    head = "c" * 40
+    state["pr"]["head"]["sha"] = head
+    second = post_review(client, 7, head, BASE, BOT, feedback_body(head), lambda: None)
+    assert second["status"] == "posted" and second["head_sha"] == head
+    assert state["minimized"] == [f"PRR_{first['review_id']}"]
+
+
+def test_a_review_that_cannot_be_hidden_still_leaves_the_new_one(endpoint):
+    state, url, _ = endpoint
+    state["minimize_fails"] = True
+    client = GitHub("test-installation", url)
+    post_review(client, 7, HEAD, BASE, BOT, feedback_body(), lambda: None)
+    head = "c" * 40
+    state["pr"]["head"]["sha"] = head
+    second = post_review(client, 7, head, BASE, BOT, feedback_body(head), lambda: None)
+    assert second["status"] == "posted"
+    assert len(state["reviews"]) == 2 and state["minimized"] == []
 
 
 @pytest.mark.parametrize(
@@ -267,7 +290,7 @@ def test_suppression_retains_fresh_verification_without_relabeling_old_review(
     state, url, _ = endpoint
     client = GitHub("test-installation", url)
     previous = post_review(client, 7, HEAD, BASE, BOT, feedback_body(), lambda: None)
-    head = "c" * 40
+    head = HEAD
     base = "d" * 40
     state["pr"]["head"]["sha"] = head
     original = {

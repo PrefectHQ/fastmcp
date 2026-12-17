@@ -60,6 +60,7 @@ def endpoint():
         "comments": [],
         "review_comments": [],
         "posts": [],
+        "minimized": [],
         "revoked": False,
         "disconnect": False,
         "app_id": 42,
@@ -112,9 +113,17 @@ def endpoint():
                 self.respond({"token": "test-installation"})
                 return
             assert self.headers["Authorization"] == "Bearer test-installation"
+            if self.path == "/graphql":
+                if state.get("minimize_fails"):
+                    self.respond({"errors": [{"message": "forbidden"}]})
+                    return
+                state["minimized"].append(body["variables"]["id"])
+                self.respond({"data": {"minimizeComment": {}}})
+                return
             assert body["event"] == "COMMENT"
             review = {
                 "id": len(state["reviews"]) + 1,
+                "node_id": f"PRR_{len(state['reviews']) + 1}",
                 "commit_id": body["commit_id"],
                 "state": "COMMENTED",
                 "body": body["body"],
@@ -172,7 +181,8 @@ def body():
 def test_review_keeps_only_public_feedback():
     rendered = body()
     visible, details = rendered.split("<details>", 1)
-    assert "FastMCP triage reviewer bot" in visible
+    assert "reviewer bot" not in visible
+    assert visible.split("-->\n\n")[-1].startswith("**Couldn't finish this review.**")
     assert "The supplied value now survives rendering." in visible
     assert "Focused regression and controls pass." in details
     assert "Base fails" not in rendered and "Run static checks" not in rendered

@@ -198,7 +198,8 @@ def test_review_text_carries_marker_tier_and_change():
     first = body.split("\n\n", 1)[0]
     marker = MARKER.fullmatch(first)
     assert marker is not None and marker[2] == HEAD and marker[3] == BASE
-    assert "**Heavy · findings.**" in body
+    assert body.split("-->\n\n")[2].startswith("**Needs changes.**")
+    assert pr_review.review_state(body)[:2] == ("heavy", "findings")
     assert "Shield the inner scope." in body
     assert "private detail" not in body
 
@@ -319,3 +320,13 @@ def test_an_inconclusive_review_never_narrows_the_next_one():
     )
     assert found["previous_review"]["outcome"] == "inconclusive"
     assert "changed_since" not in found and github.asked == []
+
+
+def test_review_state_reads_reviews_posted_before_the_hidden_line():
+    legacy = "<!-- marker -->\n\n**Light · no findings.** Checked the parser."
+    assert pr_review.review_state(legacy) == (
+        "light",
+        "no_findings",
+        "**Light · no findings.** Checked the parser.",
+    )
+    assert pr_review.review_state("free text") == (None, None, "free text")
