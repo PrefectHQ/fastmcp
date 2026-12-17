@@ -224,15 +224,27 @@ def _strip_remote_refs(obj: Any) -> Any:
     external resource.  This prevents SSRF / LFI when proxying schemas
     from untrusted servers.
     """
-    if isinstance(obj, dict):
-        ref = obj.get("$ref")
-        if isinstance(ref, str) and not ref.startswith("#"):
-            # Drop the remote $ref key; keep all other keys.
-            return {k: _strip_remote_refs(v) for k, v in obj.items() if k != "$ref"}
-        return {k: _strip_remote_refs(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_strip_remote_refs(item) for item in obj]
-    return obj
+    root: list[Any] = [None]
+    stack: list[tuple[Any, Any, Any]] = [(obj, root, 0)]
+    while stack:
+        value, parent, slot = stack.pop()
+        if isinstance(value, dict):
+            ref = value.get("$ref")
+            strip_ref = isinstance(ref, str) and not ref.startswith("#")
+            result: dict[str, Any] = {}
+            parent[slot] = result
+            for key, child in value.items():
+                if strip_ref and key == "$ref":
+                    continue
+                result[key] = None
+                stack.append((child, result, key))
+        elif isinstance(value, list):
+            items: list[Any] = [None] * len(value)
+            parent[slot] = items
+            stack.extend((item, items, i) for i, item in enumerate(value))
+        else:
+            parent[slot] = value
+    return root[0]
 
 
 def _strip_discriminator(obj: Any, *, copy_data: bool = False) -> Any:
