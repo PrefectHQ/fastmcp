@@ -153,6 +153,7 @@ def revisions(pr: dict, read: Read) -> dict:
 
 
 MAX_CONTRIBUTIONS = 6
+MAX_CONTEXT_BYTES = 160000
 
 
 def contributions(prs: list[dict], evidence: dict) -> list[dict]:
@@ -231,8 +232,20 @@ def assessment_context(item: dict, read: Read, now: datetime | None = None) -> d
         "group_rationale": item["group_rationale"],
         "retained_intake_sha256": digest(raw),
         "people": people(evidence, read, now or datetime.now(UTC), load_standing()),
-        "context_policy": "Full discussion text is preserved. Timelines contain event and source identities rather than repeated issue bodies; successful checks are counted. The complete original intake is retained separately. Revision evidence covers open and closed unmerged contributions; closure does not supersede current-head review. Missing or bounded patches are explicit. Verification work belongs to agents, not maintainer questions.",
+        "context_policy": "Full discussion text is preserved. Timelines contain event and source identities rather than repeated issue bodies; successful checks are counted. The complete original intake is retained separately. Revision evidence covers open and closed unmerged contributions; closure does not supersede current-head review. Missing or bounded patches are explicit; closed contributions in omitted_revision_evidence lost their diffs to the size budget. Verification work belongs to agents, not maintainer questions.",
     }
-    if len(json.dumps(projected).encode()) > 160000:
-        raise ValueError("Assessment context exceeds 160 KB; narrow the investigation")
+    # An issue that collected many closed attempts can outgrow the budget on their
+    # diffs alone. Drop those first, oldest attempt first; open work keeps its diff.
+    closed = sorted(
+        (pr for pr in evidence["prs"] if pr.get("state") != "open"),
+        key=lambda pr: pr["number"],
+    )
+    while len(json.dumps(projected).encode()) > MAX_CONTEXT_BYTES:
+        pr = next((pr for pr in closed if "revision_evidence" in pr), None)
+        if pr is None:
+            raise ValueError(
+                "Assessment context exceeds 160 KB; narrow the investigation"
+            )
+        del pr["revision_evidence"]
+        evidence.setdefault("omitted_revision_evidence", []).append(pr["number"])
     return projected
