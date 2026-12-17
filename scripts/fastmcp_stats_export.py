@@ -1,7 +1,7 @@
 """Copy the latest fastmcp-stats flow results from Prefect Cloud into stats.json.
 
 The daily `fastmcp-stats` flow in the fastmcp-oss workspace
-(.github/agentic/flows/fastmcp_stats.py) collects downloads from PyPI and npm
+(.github/agentic/flows/stats.py) collects downloads from PyPI and npm
 and the repository's GitHub counts, and keeps them as artifacts. This reads the
 latest of them and writes the file the status page's lifetime chart reads:
 

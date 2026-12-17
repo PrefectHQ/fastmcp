@@ -9,7 +9,7 @@ Horizon service-account key and the server itself has no auth of its own.
 Environment:
     TURBOPUFFER_API_KEY   turbopuffer key (server side only)
     WORK_ATPROTO_PASSWORD  app password for fastmcp-triage.prefect.io, where claims are kept
-                          (see flows/agentic_work.py); without it the claim
+                          (see flows/memory.py); without it the claim
                           tools answer that claims are off
     GITHUB_TOKEN          optional, raises GitHub's rate limit for `read`
 
@@ -32,25 +32,23 @@ from pydantic import BaseModel, Field
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from flows.agentic_memory import (  # noqa: E402
+from flows.memory import (  # noqa: E402  # noqa: E402
+    REASONS,
     REPOSITORY,
+    TARGET_PATTERN,
+    Agent,
+    Board,
     Index,
     MemoryConfig,
+    Outcome,
+    Phase,
+    Reason,
+    Repo,
     best_per_item,
     is_bot,
     render,
     status_of,
     url_of,
-)
-from flows.agentic_work import (  # noqa: E402
-    REASONS,
-    TARGET_PATTERN,
-    Agent,
-    Board,
-    Outcome,
-    Phase,
-    Reason,
-    Repo,
 )
 
 SNIPPET = 600
