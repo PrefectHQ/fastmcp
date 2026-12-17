@@ -99,6 +99,21 @@ class ToolTransform(Transform):
                 )
             return None
 
+    async def _fallback_tool(
+        self,
+        name: str,
+        original_name: str,
+        call_next: GetToolNext,
+        version: VersionSpec | None,
+    ) -> Tool | None:
+        # When the renamed source tool is missing, filtered, or inapplicable, its
+        # new name is free: a tool of that name listed in its place must answer calls too.
+        if original_name != name and name not in self._transforms:
+            fallback = await call_next(name, version=version)
+            if fallback is not None and fallback.name == name:
+                return fallback
+        return None
+
     async def get_tool(
         self, name: str, call_next: GetToolNext, *, version: VersionSpec | None = None
     ) -> Tool | None:
@@ -116,24 +131,22 @@ class ToolTransform(Transform):
         # source is resolved the same way as an unversioned request.
         if config is not None and "version" in config.model_fields_set:
             if version is not None and not version.matches(config.version):
-                return None
+                return await self._fallback_tool(
+                    name, original_name, call_next, version
+                )
             if tool is None and version is not None:
                 tool = await call_next(original_name, version=None)
 
         if tool is None:
-            return None
+            return await self._fallback_tool(name, original_name, call_next, version)
 
         # Apply transform if applicable
         if config is not None:
             transformed = self._apply(config, tool)
             if transformed is None:
-                # The transformed tool is hidden, so its new name is free: a
-                # tool of that name listed in its place must answer calls too.
-                if original_name != name and name not in self._transforms:
-                    fallback = await call_next(name, version=version)
-                    if fallback is not None and fallback.name == name:
-                        return fallback
-                return None
+                return await self._fallback_tool(
+                    name, original_name, call_next, version
+                )
             # Only return if requested name matches transformed name
             if transformed.name == name:
                 return transformed
