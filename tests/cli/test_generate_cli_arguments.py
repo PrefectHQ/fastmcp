@@ -55,12 +55,13 @@ async def test_builtin_flags_do_not_hide_tool_parameters(
     ]
 
     namespace = await generated_cli(server)
+    expected_flag = f"--{parameter_name}{builtin_parameter_suffix}"
     await namespace["app"].run_async(
-        ["call-tool", "echo", flag, "value"], result_action="return_value"
+        ["call-tool", "echo", expected_flag, "value"], result_action="return_value"
     )
 
     assert received == ["value"]
-    assert flag == f"--{parameter_name}{builtin_parameter_suffix}"
+    assert flag == expected_flag
     assert flag in generate_skill_content("reserved", "cli.py", tools)
 
 
@@ -124,7 +125,7 @@ async def test_reserved_boolean_flag_preserves_values_and_default(
 
 @pytest.mark.parametrize("flag", ["--help", "-h", "--version"])
 async def test_builtin_flags_remain_available(
-    flag: str, capsys: pytest.CaptureFixture[str]
+    flag: str, capsys: pytest.CaptureFixture[str], builtin_parameter_suffix: str
 ) -> None:
     server = FastMCP("Builtin flags")
     received: list[str] = []
@@ -134,9 +135,14 @@ async def test_builtin_flags_remain_available(
         received.append(version)
 
     namespace = await generated_cli(server)
-    await namespace["app"].run_async(
-        ["call-tool", "echo", flag], result_action="return_value"
+    # Cyclopts 5 gives a tool's --version parameter precedence. The root
+    # version action remains available without sacrificing that parameter.
+    arguments = (
+        ["--version"]
+        if flag == "--version" and not builtin_parameter_suffix
+        else ["call-tool", "echo", flag]
     )
+    await namespace["app"].run_async(arguments, result_action="return_value")
     assert received == []
     assert capsys.readouterr().out
 
