@@ -1,6 +1,6 @@
 """A page for maintainers to see the contributor graph and change it by hand.
 
-The graph lives in a private space on the zds PDS (see flows/agentic_vouch.py).
+The graph lives in a private space on the zds PDS (see flows/vouch.py).
 This server is the only way to look at it in a browser. People sign in with
 GitHub; only someone with write access to PrefectHQ/fastmcp can see the graph
 or add to it. A vouch can carry an end date, so a maintainer can trust someone
@@ -57,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-from flows.agentic_vouch import (  # noqa: E402
+from flows.vouch import (  # noqa: E402
     VOUCH,
     Graph,
     SpaceStore,

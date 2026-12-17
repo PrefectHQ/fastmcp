@@ -57,9 +57,9 @@ with tempfile.TemporaryDirectory(prefix="verification-canary-") as temporary:
     root.chmod(0o755)
     package = root / "source"
     package.mkdir(mode=0o755)
-    helper = package / "agentic_verification_process.py"
-    shutil.copyfile(ROOT / "flows/agentic_verification_process.py", helper)
-    (package / "agentic_pr_verification.py").write_text(RUNNER)
+    helper = package / "sandbox.py"
+    shutil.copyfile(ROOT / "flows/sandbox.py", helper)
+    (package / "verification.py").write_text(RUNNER)
     private = root / "supervisor-private"
     private.write_text("dummy-private-data")
     private.chmod(0o600)
