@@ -2054,3 +2054,19 @@ class TestExpandNonIdentifierNames:
     def test_forward_uri_keeps_literal_when_unresolved(self):
         result = forward_uri("resource://dollar/{$top}", {}, "resource://dollar/x")
         assert result == "resource://dollar/{$top}"
+
+    def test_forward_uri_ignores_query_only_in_fragment(self):
+        result = forward_uri(
+            "test://items/{id}{?filter}",
+            {"id": "42"},
+            "test://items/42#section?filter=evil",
+        )
+        assert result == "test://items/42"
+
+    def test_forward_uri_strips_fragment_after_query(self):
+        result = forward_uri(
+            "test://items/{id}{?filter}",
+            {"id": "42", "filter": "active"},
+            "test://items/42?filter=active#section",
+        )
+        assert result == "test://items/42?filter=active"

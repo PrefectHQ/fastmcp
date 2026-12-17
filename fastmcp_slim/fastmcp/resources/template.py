@@ -597,7 +597,8 @@ def forward_uri(uri_template: str, params: dict[str, Any], uri: str) -> str:
         return _forward_literal_query_uri(uri_template, params, uri)
     path_template = re.sub(r"\{[?&][^}]+\}", "", uri_template)
     forwarded = expand_uri_template(path_template, params)
-    _, _, query = uri.partition("?")
+    clean_uri = uri.partition("#")[0] if "#" not in uri_template else uri
+    _, _, query = clean_uri.partition("?")
     return f"{forwarded}?{query}" if query else forwarded
 
 
