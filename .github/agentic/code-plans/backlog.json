@@ -52,7 +52,7 @@
         },
         "runtime": {
           "env": {
-            "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581",
+            "PREFECT_API_URL": "__PREFECT_API_URL__",
             "PREFECT_API_KEY": {
               "$ref": {
                 "block_document_id": "5ba21768-79e0-456f-bd8c-f27598e148be"
@@ -777,7 +777,7 @@
         },
         "runtime": {
           "env": {
-            "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581",
+            "PREFECT_API_URL": "__PREFECT_API_URL__",
             "PREFECT_API_KEY": {
               "$ref": {
                 "block_document_id": "5ba21768-79e0-456f-bd8c-f27598e148be"
