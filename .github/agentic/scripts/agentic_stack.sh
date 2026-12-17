@@ -124,16 +124,14 @@ plan_role() {
   esac
 }
 
-# Publish and activate each changed plan on its flow; print the new pins.
+# Publish and activate each changed plan on its flow; print the new pins. The
+# plans were validated before registration.
 publish_plans() {
   local changed=$1 pins=$2 work=$3 file role flow version result='{}'
   while read -r file; do
     role=$(plan_role "$file")
     flow=$(jq -er --arg role "$role" '.[$role].flow_id' "$pins")
     jq '{plan: .}' "$file" > "$work/plan.json"
-    api POST /execution-plans/validate --data "@$work/plan.json" | jq -e '.valid == true' >/dev/null || {
-      echo "$file is not a valid plan" >&2; exit 1;
-    }
     version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
     api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
     result=$(jq -c --arg role "$role" --arg flow "$flow" --arg version "$version" \
@@ -192,6 +190,10 @@ case "${1:-}" in
         role=$(plan_role "$file")
         jq -e --arg role "$role" '.[$role].flow_id' "$scratch/pins.json" >/dev/null || {
           echo "No pinned flow for $file" >&2; exit 1;
+        }
+        jq '{plan: .}' "$file" > "$scratch/plan.json"
+        api POST /execution-plans/validate --data "@$scratch/plan.json" | jq -e '.valid == true' >/dev/null || {
+          echo "$file is not a valid plan" >&2; exit 1;
         }
       done < "$scratch/changed-plans"
     fi

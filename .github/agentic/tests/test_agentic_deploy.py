@@ -29,7 +29,7 @@ body = json.loads(pathlib.Path(args[4][1:]).read_text()) if len(args) > 4 else N
 with (state / "calls.jsonl").open("a") as calls:
     calls.write(json.dumps({"method": method, "path": path, "body": body}) + "\\n")
 if path == "/execution-plans/validate":
-    print(json.dumps({"valid": True}))
+    print(json.dumps({"valid": body["plan"] != {"invalid": True}}))
 elif path == "/automations/filter":
     print(json.dumps(automations))
 elif path == "/flow_runs/filter":
@@ -457,3 +457,16 @@ def test_deploy_refuses_a_changed_plan_without_a_pinned_flow(stack):
         "No pinned flow for workflows/fastmcp-stack-newrole.plan.json" in result.stderr
     )
     assert not (state / "deploy.json").exists()
+
+
+def test_deploy_refuses_an_invalid_changed_plan_before_registering(stack):
+    commit, deploy, state, _ = stack
+    commit("workflows/fastmcp-stack-assess.plan.json", '{"changed": "assess"}')
+    commit("workflows/fastmcp-triage.plan.json", '{"invalid": true}')
+
+    result = deploy()
+
+    assert result.returncode == 1
+    assert "workflows/fastmcp-triage.plan.json is not a valid plan" in result.stderr
+    assert not (state / "deploy.json").exists()
+    assert not any(call["path"].endswith("/activate") for call in calls(state))
