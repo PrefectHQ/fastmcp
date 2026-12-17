@@ -526,10 +526,15 @@ def coerce_value(
     unwrapped = _unwrap_nullable(schema)
 
     # Unions with several non-null branches (``int | list[int]``, a
-    # discriminated ``Cat | Dog``) have no top-level type. When no branch can
-    # be a string, decode raw arrays and objects as JSON; anything else is
-    # passed through for the server to validate.
-    if _union_branches(unwrapped) is not None and "type" not in unwrapped:
+    # discriminated ``Cat | Dog``) have no top-level type, and a ``type`` list
+    # such as ``["array", "object"]`` with no ``anyOf``/``oneOf`` beside it is
+    # the same union. When no branch can be a string, decode raw arrays and
+    # objects as JSON; anything else is passed through for the server to
+    # validate.
+    branches = _union_branches(unwrapped)
+    if (branches is not None and "type" not in unwrapped) or (
+        branches is None and isinstance(unwrapped.get("type"), list)
+    ):
         if not _schema_may_be_string(unwrapped) and raw[:1] in ("[", "{"):
             try:
                 return json.loads(raw)
