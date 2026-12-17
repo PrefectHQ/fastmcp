@@ -147,7 +147,13 @@ def stack(tmp_path):
     automations = [automation(name, i, live) for i, name in enumerate(TRIGGERS, 1)]
     (state / "automations.json").write_text(json.dumps(automations))
     pr_review_plan = {"flow_id": "pr_review-flow", "version_id": "old"}
-    config = {"value": {"github_writes": "on", "pr_review": {"plan": pr_review_plan}}}
+    config = {
+        "value": {
+            "github_writes": "on",
+            "pr_review": {"plan": pr_review_plan},
+            "memory_server": {"url": "https://memory.example/mcp"},
+        }
+    }
     (state / "config.json").write_text(json.dumps(config))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -258,6 +264,11 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
             if node["kind"] == "CodeNode"
         ]
         assert scripts and all(f'SOURCE_SHA = "{revision}"' in s for s in scripts)
+        # No workspace detail is committed; deploy fills it in.
+        text = json.dumps(plan)
+        assert "__PREFECT_API_URL__" not in text
+        assert "__MEMORY_SERVER_URL__" not in text
+        assert "https://api.prefect.cloud/api/accounts/a/workspaces/w" in text
     schedules = [
         (
             call["method"],
@@ -375,7 +386,10 @@ def calls(state: Path) -> list[dict]:
 
 def test_deploy_publishes_activates_and_pins_changed_plans(stack):
     commit, deploy, state, _ = stack
-    commit("workflows/fastmcp-stack-assess.plan.json", '{"changed": "assess"}')
+    commit(
+        "workflows/fastmcp-stack-assess.plan.json",
+        '{"changed": "assess", "url": "__MEMORY_SERVER_URL__"}',
+    )
     commit("workflows/fastmcp-stack-pr_review.plan.json", '{"changed": "pr"}')
     revision = commit("workflows/fastmcp-triage.plan.json", '{"changed": "triage"}')
 
@@ -391,7 +405,7 @@ def test_deploy_publishes_activates_and_pins_changed_plans(stack):
         and not call["path"].startswith("/flows/flow-")
     }
     assert published == {
-        "assess-flow": {"changed": "assess"},
+        "assess-flow": {"changed": "assess", "url": "https://memory.example/mcp"},
         "pr_review-flow": {"changed": "pr"},
         "triage-flow": {"changed": "triage"},
     }
@@ -436,9 +450,14 @@ def test_deploy_leaves_plans_alone_when_none_changed(stack):
     result = deploy()
 
     assert result.returncode == 0, result.stderr
+    made = calls(state)
     assert not any(
-        call["path"].startswith(("/variables/", "/flows/assess", "/flows/triage"))
-        for call in calls(state)
+        call["path"].startswith(("/flows/assess", "/flows/triage")) for call in made
+    )
+    # The config is read for the memory server URL, never changed.
+    assert not any(
+        call["path"].startswith("/variables/") and call["method"] != "GET"
+        for call in made
     )
     for put in sorted(state.glob("put-*.json")):
         runtime = json.loads(put.read_text())["actions"][0]["parameters"]["runtime"]

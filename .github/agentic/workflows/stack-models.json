@@ -41,7 +41,7 @@
     }
   },
   "memory_server": {
-    "url": "https://fastmcp-oss-triage-memory.fastmcp.app/mcp",
+    "url": "__MEMORY_SERVER_URL__",
     "header_block_id": "2bcc6295-de4c-4c67-9da0-8d76afd78d71"
   },
   "code_nodes": {
