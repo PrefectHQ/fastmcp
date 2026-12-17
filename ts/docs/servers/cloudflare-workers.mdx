@@ -4,7 +4,9 @@ description: "Mount a stateless FastMCP endpoint in a TypeScript Worker and try 
 icon: "cloud"
 ---
 
-This recipe serves an echo tool on `/mcp` using a Worker's Fetch API handler. The example exercises both [MCP protocol eras](/concepts/protocol-eras) in Wrangler's local Worker runtime. FastMCP handles each request through `server.fetch(request)` without keeping MCP sessions between requests.
+Cloudflare passes each HTTP request to your Worker. Your router decides which requests reach `/mcp`, validates Host and Origin, handles browser CORS, and checks credentials. FastMCP then serves the MCP request through `server.fetch(request)` without keeping sessions between requests.
+
+This recipe serves an echo tool and exercises both [MCP protocol eras](/concepts/protocol-eras) in Wrangler's local Worker runtime.
 
 ## Try the echo tool
 
@@ -43,6 +45,15 @@ From a second terminal in the Worker project, list the tools. The output include
 npx fastmcp list --url http://127.0.0.1:8787/mcp --auth local-example
 ```
 
+To check the browser preflight, send an `OPTIONS` request with the example's allowed origin. The Worker returns `204` and an `Access-Control-Allow-Origin` header matching that origin, before it looks for credentials.
+
+```sh
+curl -i -X OPTIONS http://127.0.0.1:8787/mcp \
+  -H 'Origin: http://127.0.0.1:4173' \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: authorization, content-type, mcp-protocol-version, mcp-method, mcp-name'
+```
+
 ## Mount in your router
 
 Register your FastMCP tools at module scope. On the MCP route, apply [Host and Origin validation, CORS, and authentication](/servers/running#cors-with-a-fetch-handler), then pass the original request to `server.fetch()`. Return its response directly to preserve streaming. In Hono, the last step looks like this.
@@ -53,9 +64,18 @@ app.all('/mcp', (c) => server.fetch(c.req.raw))
 export default app
 ```
 
+## Protect the endpoint
+
+The example's `DEMO_TOKEN` is a shared credential for local testing. Before deploying, choose an authentication layer for actual MCP requests.
+
+- For clients that already have a bearer token, verify it in your Worker or through your existing authentication middleware.
+- For clients that need to sign users in, set up MCP OAuth. [Cloudflare's Workers OAuth Provider](https://developers.cloudflare.com/agents/model-context-protocol/protocol/authorization/) can issue and validate tokens when you configure the authorization and resource servers.
+
+If tools need the caller's identity, pass the verified result to `server.fetch(request, { authInfo })` and use that identity to enforce tool permissions. For browser clients on a separate origin, [answer preflight before requiring credentials](/servers/running#cors-with-a-fetch-handler) and include CORS headers on actual responses, including authentication errors.
+
 ## Deployment
 
-Set `endpointHosts` to your public MCP hostname and `browserOrigins` to any frontend origins that will call it directly. Use your application's credential verifier and supply sensitive values through [Workers secrets](https://developers.cloudflare.com/workers/configuration/secrets/). To check that Wrangler can bundle the Worker before deploying, run a dry run.
+Set `endpointHosts` to your public MCP hostname and `browserOrigins` to any frontend origins that will call it directly. Supply sensitive values through [Workers secrets](https://developers.cloudflare.com/workers/configuration/secrets/). To check that Wrangler can bundle the Worker before deploying, run a dry run.
 
 ```sh
 npx wrangler deploy --dry-run
