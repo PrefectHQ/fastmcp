@@ -93,21 +93,11 @@ it. Repository-wide configuration changes may also need `uv run prek run --all-f
 
 Document new capabilities and changes to public behavior alongside the implementation. Explain the use case before the code, include imports, and keep examples runnable. Add new pages to `docs/docs.json` so they appear in navigation. When a setting changes, update `docs/more/settings.mdx`.
 
-### What belongs in the docs
+### What the docs are for
 
-The docs teach people how to use FastMCP. A page belongs in the docs when it answers a question users ask while building with FastMCP (such as one raised in an issue or discussion): what a feature does, when to reach for it, and how to configure it. An example is the smallest runnable code that shows one idea, written with the names and APIs a reader will type.
+The docs are for people building with FastMCP. Each page helps a reader do something with the library or understand how it behaves. Each example is the smallest runnable snippet that shows the idea.
 
-Leave these out of the docs:
-
-- Comparisons with other frameworks or vendors, and pages arguing for or against using FastMCP.
-- Invented scenarios, customers, or companies standing in for a real use case.
-- Pinned versions, timings, benchmark numbers, and other figures that go stale. A `VersionBadge` already records when a feature arrived.
-- Plugs for products or services.
-- Text written for search or answer engines, such as quotable summaries, FAQ blocks that restate the page, or keyword-driven titles.
-
-Comparisons, case studies, story-driven tutorials, and other marketing content belong on the blog.
-
-Keep internal tracker IDs, board links, and other internal references out of public pages, pull requests, and commits.
+More documentation is not better documentation. A page earns its place by answering a question readers actually have, usually one that has come up in an issue or discussion. Opinions about FastMCP, comparisons with other tools, and stories about who uses it belong on the blog.
 
 Edit source docstrings for API-reference changes. Do not manually edit `docs/python-sdk/`, `docs/public/schemas/`, or the generated MCP server configuration schema; automation maintains those outputs. The `docs/v2/` and `docs/v3/` trees are frozen version snapshots, apart from maintenance release changelog entries.
 

@@ -4,7 +4,7 @@ Identifying a real problem is often the most valuable contribution you can make 
 
 Read the [contributing guide](docs/development/contributing.mdx) for accepted contributions, issue assignment, development setup, tests, and review expectations. The same guide is [published on gofastmcp.com](https://gofastmcp.com/development/contributing).
 
-Docs changes follow [What belongs in the docs](docs/development/contributing.mdx#what-belongs-in-the-docs): pages answer questions users ask while building with FastMCP, and marketing or comparison content goes on the blog.
+Docs changes follow [What the docs are for](docs/development/contributing.mdx#what-the-docs-are-for).
 
 ## Issue and PR format
 
