@@ -215,6 +215,8 @@ The permissive default suits local development and server-to-server deployments,
 
 `fetch()` is unaffected either way: a framework embedding `fetch()` owns CORS at its HTTP boundary, exactly as it owns Host and Origin validation. On the OAuth serve path the MCP endpoint gets this same CORS handling, and the global preflight answers `OPTIONS` for every path — the OAuth endpoints (`/authorize`, `/token`, `/register`, metadata) included, so narrowing `origin` gates them at preflight too. Their non-preflight response headers still come from the MCP SDK's own permissive CORS wrapping.
 
+If your browser client calls an embedded server from another origin, validate the request's Host and Origin on the MCP route before handling preflight. Answer an allowed preflight before checking credentials, then include CORS headers on the responses to actual requests so the browser can read authentication challenges and retry hints. The [Cloudflare Workers example](https://github.com/PrefectHQ/fastmcp/tree/main/ts/examples/cloudflare-workers) shows this setup with Hono and `server.fetch()`.
+
 ## DNS-rebinding protection
 
 An HTTP server that binds a loopback address is a target for DNS rebinding: a malicious web page can rebind its own hostname to `127.0.0.1` and reach a server meant only for the local machine. FastMCP's `dnsRebinding` option defends against this by validating the `Host` and `Origin` headers of each HTTP request — by hostname, port-agnostic — and rejecting a mismatch with `403`. It affects the HTTP transport only; stdio has no headers to check.

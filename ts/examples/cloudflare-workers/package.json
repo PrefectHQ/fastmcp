@@ -1,0 +1,19 @@
+{
+  "name": "cloudflare-workers-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "wrangler dev --local",
+    "test": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@prefecthq/fastmcp-ts": "file:../..",
+    "hono": "^4.13.24",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}
