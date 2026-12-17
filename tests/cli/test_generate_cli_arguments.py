@@ -4,8 +4,10 @@ from datetime import date, datetime
 from typing import Any
 from unittest.mock import AsyncMock
 
+import cyclopts
 import mcp_types
 import pytest
+from packaging.version import Version
 from pydantic import Field
 
 from fastmcp import Client, FastMCP
@@ -15,6 +17,12 @@ from fastmcp.cli.generate import (
     generate_cli_script,
     generate_skill_content,
 )
+
+
+@pytest.fixture
+def builtin_parameter_suffix() -> str:
+    # Exercise the public spelling for each supported parser generation in CI.
+    return "-2" if Version(cyclopts.__version__).major < 5 else ""
 
 
 async def generated_cli(server: FastMCP) -> dict[str, Any]:
@@ -30,7 +38,9 @@ async def generated_cli(server: FastMCP) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("parameter_name", ["help", "version"])
-async def test_builtin_flags_do_not_hide_tool_parameters(parameter_name: str) -> None:
+async def test_builtin_flags_do_not_hide_tool_parameters(
+    parameter_name: str, builtin_parameter_suffix: str
+) -> None:
     server = FastMCP("Reserved flags")
     received: list[str] = []
 
@@ -50,11 +60,13 @@ async def test_builtin_flags_do_not_hide_tool_parameters(parameter_name: str) ->
     )
 
     assert received == ["value"]
-    assert flag == f"--{parameter_name}-2"
+    assert flag == f"--{parameter_name}{builtin_parameter_suffix}"
     assert flag in generate_skill_content("reserved", "cli.py", tools)
 
 
-async def test_reserved_flag_suffix_does_not_hide_another_parameter() -> None:
+async def test_reserved_flag_suffix_does_not_hide_another_parameter(
+    builtin_parameter_suffix: str,
+) -> None:
     server = FastMCP("Reserved flag collision")
     received: list[tuple[str, str]] = []
 
@@ -71,16 +83,18 @@ async def test_reserved_flag_suffix_does_not_hide_another_parameter() -> None:
         result_action="return_value",
     )
     assert received == [("first", "second")]
-    assert flags["help"][0] == "--help-3"
+    assert flags["help"][0] == ("--help-3" if builtin_parameter_suffix else "--help")
 
 
-def test_reserved_flag_suffix_preserves_existing_collision_assignments() -> None:
+def test_reserved_flag_suffix_preserves_existing_collision_assignments(
+    builtin_parameter_suffix: str,
+) -> None:
     properties = {"help-2": {"type": "string"}, "help_2": {"type": "string"}}
     existing_flags = _resolve_tool_param_flags(properties)
     flags = _resolve_tool_param_flags({"help": {"type": "string"}, **properties})
 
     assert {name: flags[name] for name in properties} == existing_flags
-    assert flags["help"][0] == "--help-3"
+    assert flags["help"][0] == ("--help-3" if builtin_parameter_suffix else "--help")
 
 
 @pytest.mark.parametrize(
@@ -88,8 +102,11 @@ def test_reserved_flag_suffix_preserves_existing_collision_assignments() -> None
     [([], True), (["--help-2"], True), (["--no-help-2"], False)],
 )
 async def test_reserved_boolean_flag_preserves_values_and_default(
-    arguments: list[str], expected: bool
+    arguments: list[str], expected: bool, builtin_parameter_suffix: str
 ) -> None:
+    arguments = [
+        argument.replace("-2", builtin_parameter_suffix) for argument in arguments
+    ]
     server = FastMCP("Reserved boolean flag")
     received: list[bool] = []
 

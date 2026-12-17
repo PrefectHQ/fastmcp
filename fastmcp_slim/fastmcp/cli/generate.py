@@ -15,6 +15,7 @@ import httpx2
 import mcp_types
 import pydantic_core
 from mcp import MCPError
+from packaging.version import Version
 from rich.console import Console
 
 from fastmcp.cli.client import (
@@ -286,7 +287,11 @@ def _resolve_tool_param_flags(
     for prop_name, safe_name, default_flag, norm_key in items:
         groups[norm_key].append((prop_name, safe_name, default_flag))
 
-    reserved_flags = {"--help", "--version"}
+    # Cyclopts 5 disambiguates parameter values from built-in actions.
+    # Preserve those working flag names, reserving them only for older parsers.
+    reserved_flags = (
+        {"--help", "--version"} if Version(cyclopts.__version__).major < 5 else set()
+    )
 
     # Built-in flags must remain available even when a tool uses their names.
     if all(
