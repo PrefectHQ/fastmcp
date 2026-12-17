@@ -7,6 +7,7 @@ import httpx2
 import pytest
 
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
 
 
 def make_spec(version: str, content_type: str = "application/json") -> dict[str, Any]:
@@ -134,3 +135,40 @@ async def test_referenced_parameter_preserves_json_encoding() -> None:
     parameters[0] = {"$ref": "#/components/parameters/Filter"}
     queries = await capture_queries(spec, [{"filter": {"q": [1, 2]}}])
     assert json.loads(queries[0]["filter"]) == {"q": [1, 2]}
+
+
+@pytest.mark.parametrize(
+    "arguments, page",
+    [
+        ({"filter": {"page": 2}, "page": 3}, "3"),
+        ({"filter": {"page": 2}}, "1"),
+    ],
+)
+async def test_json_query_keys_stay_inside_the_value(
+    arguments: dict[str, Any], page: str
+) -> None:
+    queries = await capture_queries(make_spec("3.1.0"), [arguments])
+    assert json.loads(queries[0]["filter"]) == {"page": 2}
+    assert queries[0].get_list("page") == [page]
+
+
+async def test_json_content_cookie_cannot_set_another_cookie() -> None:
+    spec = make_spec("3.1.0")
+    spec["paths"]["/items"]["get"]["parameters"][0]["in"] = "cookie"
+    requests: list[httpx2.Request] = []
+
+    def capture(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, json={"ok": True})
+
+    async with httpx2.AsyncClient(
+        base_url="https://example.test",
+        cookies={"session": "configured"},
+        transport=httpx2.MockTransport(capture),
+    ) as http:
+        async with Client(
+            FastMCP.from_openapi(openapi_spec=spec, client=http)
+        ) as client:
+            with pytest.raises(ToolError, match="would set another cookie parameter"):
+                await client.call_tool("list_items", {"filter": {"session": "x"}})
+    assert requests == []

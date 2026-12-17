@@ -876,7 +876,11 @@ class RequestDirector:
             info = declared.get(name)
             if not isinstance(value, dict) or (
                 info is not None
-                and (info.explode is False or info.style == "deepObject")
+                and (
+                    info.explode is False
+                    or info.style == "deepObject"
+                    or (location == "query" and _is_json_media_type(info.content_type))
+                )
             ):
                 continue
             schema = info.schema_ if info is not None else {}
