@@ -93,6 +93,12 @@ it. Repository-wide configuration changes may also need `uv run prek run --all-f
 
 Document new capabilities and changes to public behavior alongside the implementation. Explain the use case before the code, include imports, and keep examples runnable. Add new pages to `docs/docs.json` so they appear in navigation. When a setting changes, update `docs/more/settings.mdx`.
 
+### What the docs are for
+
+The docs are for people building with FastMCP. Each page helps a reader do something with the library or understand how it behaves. Each example is the smallest runnable snippet that shows the idea.
+
+More documentation is not better documentation. A page earns its place by answering a question readers actually have, usually one that has come up in an issue or discussion. Opinions about FastMCP, comparisons with other tools, and stories about who uses it belong on the blog.
+
 Edit source docstrings for API-reference changes. Do not manually edit `docs/python-sdk/`, `docs/public/schemas/`, or the generated MCP server configuration schema; automation maintains those outputs. The `docs/v2/` and `docs/v3/` trees are frozen version snapshots, apart from maintenance release changelog entries.
 
 Check documentation links and examples from the repository root:
