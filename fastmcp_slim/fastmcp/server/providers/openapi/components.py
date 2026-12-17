@@ -352,6 +352,11 @@ class OpenAPITool(Tool):
         wrap_result = bool(
             self.output_schema and self.output_schema.get("x-fastmcp-wrap-result")
         )
+        if not response.content:
+            return ToolResult(
+                content="",
+                structured_content={"result": ""} if wrap_result else None,
+            )
         try:
             result = response.json()
         except ValueError:
