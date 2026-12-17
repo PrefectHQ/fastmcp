@@ -166,10 +166,9 @@ to finish, registers the deployments, publishes the scheduled plans and repins
 `source_sha` in both triage automations right away. Flows refuse to run when their
 deployment version doesn't match the pin, so those steps stay back to back.
 
-`deploy` refuses when a committed execution plan (`workflows/*.plan.json`) or
-`stack-models.json` changed since the live commit. Then, from a clean checkout of the
-new commit, rebuild the plans with `uv run python -m flows.agentic_stack_plans` and
-`uv run python -m flows.agentic_triage_plan --output workflows/fastmcp-triage.plan.json`,
-publish them, run `agentic_stack.sh register`, and update `source_sha` and the plan
-versions in both automations. Rolling back across a plan change works the same way
-from the older commit.
+When a committed execution plan (`workflows/*.plan.json`) changed since the live
+commit, `deploy` also publishes each changed plan to the flow it is pinned to, makes it
+the flow's active version, and pins the new version in both automations (the PR
+reviewer's in `fastmcp_triage_config`), right after registration. A batch refuses to
+run a plan that isn't its flow's active version, so those steps stay back to back too.
+Rolling back across a plan change works the same way from the older commit.
