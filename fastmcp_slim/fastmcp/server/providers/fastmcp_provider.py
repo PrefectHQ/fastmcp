@@ -14,8 +14,6 @@ from collections.abc import AsyncGenerator, Generator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any
 
-from pydantic import AnyUrl
-
 from fastmcp.prompts.base import Prompt, PromptResult
 from fastmcp.resources.base import Resource, ResourceResult
 from fastmcp.resources.template import ResourceTemplate, forward_uri
@@ -134,6 +132,13 @@ class FastMCPProviderResource(Resource):
     `read_resource()` method, ensuring the server's middleware chain is executed.
     """
 
+    # Override the parent's AnyUrl field with a plain str so that URI strings
+    # received from the child server are stored verbatim.  pydantic.AnyUrl
+    # collapses double-slash authority separators (e.g. "file://ns//path"
+    # becomes "file://ns/path"), which breaks namespace-transform reversal and
+    # causes mismatches between advertised and readable URIs.
+    uri: str  # type: ignore[assignment]
+
     _server: Any = None  # FastMCP, but Any to avoid circular import
     _original_uri: str | None = None
 
@@ -153,7 +158,7 @@ class FastMCPProviderResource(Resource):
         return cls(
             server=server,
             original_uri=str(resource.uri),
-            uri=resource.uri,
+            uri=str(resource.uri),
             version=resource.version,
             name=resource.name,
             description=resource.description,
@@ -326,7 +331,7 @@ class FastMCPProviderResourceTemplate(ResourceTemplate):
         return FastMCPProviderResource(
             server=self._server,
             original_uri=original_uri,
-            uri=AnyUrl(uri),
+            uri=uri,
             name=self.name,
             version=self.version,
             description=self.description,

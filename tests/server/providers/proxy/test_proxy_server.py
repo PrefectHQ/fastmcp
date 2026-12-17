@@ -523,9 +523,9 @@ class TestTools:
 class TestResources:
     async def test_get_resources(self, proxy_server):
         resources = await proxy_server.list_resources()
-        assert [r.uri for r in resources] == Contains(
-            AnyUrl("data://users"),
-            AnyUrl("resource://wave"),
+        assert [str(r.uri) for r in resources] == Contains(
+            "data://users",
+            "resource://wave",
         )
         assert [r.name for r in resources] == Contains("get_users", "wave")
 
@@ -1020,9 +1020,9 @@ async def test_proxy_handles_multiple_concurrent_tasks_correctly(
 
     assert list(results) == Contains("resources", "prompts", "tools")
     assert [p.name for p in results["prompts"]] == Contains("welcome")
-    assert [r.uri for r in results["resources"]] == Contains(
-        AnyUrl("data://users"),
-        AnyUrl("resource://wave"),
+    assert [str(r.uri) for r in results["resources"]] == Contains(
+        "data://users",
+        "resource://wave",
     )
     assert [r.name for r in results["resources"]] == Contains("get_users", "wave")
     assert [t.name for t in results["tools"]] == Contains(

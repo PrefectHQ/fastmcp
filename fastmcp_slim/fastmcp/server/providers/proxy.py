@@ -608,6 +608,13 @@ class ProxyTool(Tool):
 class ProxyResource(Resource):
     """A Resource that represents and reads a resource from a remote server."""
 
+    # Override the parent's AnyUrl field with a plain str so that URI strings
+    # received from the backend are stored verbatim.  pydantic.AnyUrl collapses
+    # double-slash authority separators (e.g. "file://ns//path" becomes
+    # "file://ns/path"), which breaks namespace-transform reversal and causes
+    # mismatches between advertised and readable URIs.
+    uri: str  # type: ignore[assignment]
+
     task_config: TaskConfig = TaskConfig(mode="forbidden")
     _cached_content: ResourceResult | None = None
     _backend_uri: str | None = None
