@@ -1581,6 +1581,19 @@ def before_delivery(evidence: dict, receipts: list[dict], reviewer: str) -> dict
     return result
 
 
+# The first words of every review, whichever lane wrote it, so a reader sees the
+# verdict before anything else and both lanes read the same way.
+VERDICTS = {
+    "no_findings": "No blocking issues.",
+    "findings": "Needs changes.",
+    "inconclusive": "Couldn't finish this review.",
+}
+
+
+def verdict(outcome: str) -> str:
+    return f"**{VERDICTS[outcome]}**"
+
+
 def format_review(
     number: int, head: str, baseline: str, summary: str, details: str
 ) -> str:
@@ -1593,7 +1606,6 @@ def format_review(
     return "\n\n".join(
         [
             f"<!-- fastmcp-triage-review:v1 pr:{number} head:{head} base:{baseline} -->",
-            "Automated review by the **FastMCP triage reviewer bot**.",
             summary,
             "<details>\n<summary>Checks</summary>",
             details,
@@ -1614,7 +1626,7 @@ def review_body(number: int, head: str, baseline: str, result: dict) -> str:
     if len(candidates) != 1:
         raise ValueError("Review needs one retained public-feedback entry for this PR")
     public = PublicReview.model_validate(candidates[0])
-    summary = public.summary
+    summary = verdict(public.outcome) + " " + public.summary
     if public.requested_change:
         summary += "\n\n" + public.requested_change
     body = format_review(number, head, baseline, summary, public.evidence)
@@ -1687,8 +1699,15 @@ def post_review(
         )
         guard()
         current()
+        # Unchanged findings on the head already reviewed need no new post. A new
+        # head always gets its own review, even when nothing changed: a reader
+        # (and the merge check) needs the latest review to name the latest
+        # commit, and when this lane stayed silent the PR review lane's catch-up
+        # posted a second review in its own format an hour later. Older
+        # reviews are folded instead, so the PR shows one current review.
         if (
             latest is not None
+            and latest.get("commit_id") == head
             and feedback is not None
             and feedback["outcome"] != "inconclusive"
             and feedback == previous
@@ -1736,10 +1755,49 @@ def post_review(
         raise ValueError(
             "Published review differs from its expected identity or revision"
         )
+    if not existing:
+        hide_older_reviews(github, number, review["id"], reviews)
     return {
         **review_receipt(number, review, reviewer),
         "status": "already_posted" if existing else "posted",
     }
+
+
+MINIMIZE = """mutation($id: ID!) {
+  minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) {
+    minimizedComment { isMinimized }
+  }
+}"""
+
+
+def hide_older_reviews(
+    github: GitHub, number: int, current: int, reviews: list[dict]
+) -> int:
+    """Fold this reviewer's earlier reviews of the PR as outdated.
+
+    Each review stays in the PR's history and keeps its marker, so nothing that
+    reads reviews loses a record; GitHub just folds it, and the PR shows one
+    expanded review from the bot: the current one. Best effort: a review that
+    can't be folded is left as it was, and the new review stands either way.
+    """
+    prefix = f"<!-- fastmcp-triage-review:v1 pr:{number} "
+    hidden = 0
+    for review in reviews:
+        if (
+            review["id"] == current
+            or not review.get("node_id")
+            or not (review.get("body") or "").startswith(prefix)
+        ):
+            continue
+        try:
+            result = github.request(
+                "graphql", {"query": MINIMIZE, "variables": {"id": review["node_id"]}}
+            )
+        except (OSError, ValueError):
+            continue
+        if isinstance(result, dict) and not result.get("errors"):
+            hidden += 1
+    return hidden
 
 
 def review_receipt(number: int, review: dict, reviewer: str) -> dict:
