@@ -532,7 +532,12 @@ class OpenAPIResource(Resource):
                     ResourceContent(content=json.dumps(result), mime_type=media_type)
                 ]
             )
-        elif any(ct in content_type for ct in ["text/", "application/xml"]):
+        elif (
+            media_type.startswith("text/")
+            or media_type in _TEXT_MEDIA_TYPES
+            or media_type.endswith(("+xml", "+yaml"))
+        ):
+            # The same text media types an OpenAPI tool returns as text.
             return ResourceResult(
                 contents=[
                     ResourceContent(content=response.text, mime_type=self.mime_type)

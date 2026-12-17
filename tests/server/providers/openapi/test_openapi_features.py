@@ -1142,6 +1142,57 @@ class TestResourceMimeType:
         assert json.loads(content.text) == {"ok": True}
         assert content.mime_type == "application/hal+json"
 
+    @pytest.mark.parametrize(
+        "media_type, body",
+        [
+            ("application/yaml", "name: demo\nreplicas: 3\n"),
+            ("application/atom+xml", "<feed><title>demo</title></feed>"),
+            ("application/problem+xml", "<problem><title>x</title></problem>"),
+            ("application/x-ndjson", '{"id": 1}\n{"id": 2}\n'),
+        ],
+    )
+    async def test_resource_text_media_types_are_text(self, media_type, body):
+        """YAML, +xml and NDJSON responses are read as text, as tools read them."""
+        spec = {
+            "openapi": "3.0.0",
+            "info": {"title": "Docs API", "version": "1.0.0"},
+            "servers": [{"url": "https://api.example.com"}],
+            "paths": {
+                "/doc": {
+                    "get": {
+                        "operationId": "get_doc",
+                        "responses": {
+                            "200": {
+                                "description": "Doc",
+                                "content": {media_type: {"schema": {"type": "string"}}},
+                            }
+                        },
+                    }
+                }
+            },
+        }
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(
+                200, content=body.encode(), headers={"content-type": media_type}
+            )
+
+        route_maps = [RouteMap(methods=["GET"], mcp_type=MCPType.RESOURCE)]
+        async with httpx2.AsyncClient(
+            base_url="https://api.example.com",
+            transport=httpx2.MockTransport(handler),
+        ) as client:
+            provider = OpenAPIProvider(
+                openapi_spec=spec, client=client, route_maps=route_maps
+            )
+            mcp = FastMCP("Test")
+            mcp.add_provider(provider)
+            async with Client(mcp) as mcp_client:
+                [content] = await mcp_client.read_resource("resource://get_doc")
+
+        assert isinstance(content, TextResourceContents)
+        assert content.text == body
+
 
 class TestValidateOutput:
     """Tests for the validate_output option on OpenAPIProvider."""
