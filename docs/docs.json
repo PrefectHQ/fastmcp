@@ -293,7 +293,6 @@
                     "group": "Auth",
                     "icon": "key",
                     "pages": [
-                      "integrations/arcade",
                       "integrations/auth0",
                       "integrations/authkit",
                       "integrations/authplane",
