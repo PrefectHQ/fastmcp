@@ -1,5 +1,11 @@
 # @prefecthq/fastmcp-ts
 
+## 1.19.1
+
+### Patch Changes
+
+- 8ebf135: `introspectionVerifier`'s `timeoutMs` now bounds the response body read as well as the request, even when the body stream ignores the abort signal.
+
 ## 1.19.0
 
 ### Minor Changes

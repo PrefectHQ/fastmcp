@@ -16,6 +16,7 @@ from flows.agentic_vouch import (
     VouchConfig,
     affiliation_changes,
     assess,
+    burst_record,
     decide,
     due_for_refresh,
     merged_authors,
@@ -25,6 +26,7 @@ from flows.agentic_vouch import (
     vouch_config,
     vouch_record,
 )
+from flows.agentic_work import stamp
 
 NOW = datetime(2026, 11, 23, tzinfo=UTC)
 ALICE = {"id": 1, "login": "alice", "type": "User"}
@@ -151,15 +153,91 @@ def test_bots_are_never_assessed():
     assert merged_authors([merged(5, bot)]) == {}
 
 
-def test_a_vouch_that_goes_bad_becomes_a_hold():
+def test_a_vouch_that_goes_bad_becomes_skeptical_for_a_while():
     graph = Graph(
         store_with(
             (VOUCH, decide(Graph([]), ALICE, [10, 11, 12], [], False, NOW))
         ).records()
     )
-    record = decide(graph, ALICE, [10, 11, 12, 13], ["burst"], False, NOW)
-    assert record["kind"] == "hold"
+    record = decide(
+        graph, ALICE, [10, 11, 12, 13], ["short", "burst", "prebaked"], False, NOW
+    )
+    assert record["kind"] == "skeptical"
+    assert record["reason"] == "skeptical: burst"
     assert record["merged"] == [10, 11, 12, 13]
+    assert record["expiresAt"] == stamp(NOW + timedelta(days=CONFIG.skeptical_days))
+
+
+def test_a_newcomer_whose_pr_a_maintainer_merged_is_vouched_for_a_while():
+    record = decide(
+        Graph([]), ALICE, [40], ["short"], False, NOW, CONFIG, NOW - timedelta(days=1)
+    )
+    assert record["kind"] == "vouch"
+    assert record["reason"] == "new here; a maintainer merged #40"
+    ends = NOW - timedelta(days=1) + timedelta(days=CONFIG.merge_vouch_days)
+    assert record["expiresAt"] == stamp(ends)
+    graph = Graph(store_with((VOUCH, record)).records())
+    assert graph.standing("alice", now=NOW)["standing"] == "vouched"
+    assert graph.standing("alice", now=ends)["standing"] == "unknown"
+
+
+def test_an_old_merge_is_only_a_hold():
+    record = decide(
+        Graph([]), ALICE, [40], ["short"], False, NOW, CONFIG, NOW - timedelta(days=400)
+    )
+    assert record["kind"] == "hold"
+    assert record["reason"] == "held: short"
+
+
+def test_a_maintainer_skeptical_outweighs_triage_and_runs_out():
+    store = store_with(
+        (VOUCH, vouch_record(ALICE, "vouch", "triage", NOW, evidence=[10])),
+        (
+            VOUCH,
+            vouch_record(
+                ALICE,
+                "skeptical",
+                "nate",
+                NOW,
+                reason="farming assignments",
+                expires=NOW + timedelta(days=30),
+            ),
+        ),
+    )
+    graph = Graph(store.records())
+    found = graph.standing("alice", now=NOW)
+    assert found["standing"] == "skeptical"
+    assert found["decided_by"] == "maintainer"
+    assert found["skeptical_by"] == ["nate"]
+    assert found["reason"] == "nate: farming assignments"
+    assert found["until"] == stamp(NOW + timedelta(days=30))
+    # Once it runs out, triage's own edge speaks again.
+    later = graph.standing("alice", now=NOW + timedelta(days=31))
+    assert later["standing"] == "vouched"
+    assert later["decided_by"] == "triage"
+
+
+def test_a_maintainer_vouch_outweighs_triage_skepticism():
+    store = store_with(
+        (
+            VOUCH,
+            vouch_record(ALICE, "skeptical", "triage", NOW, reason="skeptical: burst"),
+        ),
+        (VOUCH, vouch_record(ALICE, "vouch", "nate", NOW)),
+    )
+    assert Graph(store.records()).standing("alice", now=NOW)["standing"] == "vouched"
+
+
+def test_a_burst_makes_triage_skeptical_for_a_month():
+    record = burst_record(ALICE, {"count": 12, "crossing": 77}, NOW, CONFIG)
+    assert record["kind"] == "skeptical"
+    assert record["by"] == "triage"
+    assert record["evidence"] == [77]
+    assert record["expiresAt"] == stamp(
+        NOW + timedelta(days=CONFIG.burst_skeptical_days)
+    )
+    graph = Graph(store_with((VOUCH, record)).records())
+    assert graph.standing("alice", now=NOW)["standing"] == "skeptical"
 
 
 def test_maintainer_logins_are_one_edge_whatever_the_case():
@@ -277,15 +355,32 @@ def test_backfill_assesses_from_the_listing_then_looks_up_affiliations():
     result = sync_graph(store, items, read, CONFIG, NOW, complete=True)
     assert result == {
         "assessed": 2,
-        "vouches": 1,
-        "holds": 1,
+        "vouches": 2,
+        "skeptical": 0,
+        "holds": 0,
         "affiliations_refreshed": 1,
     }
     graph = Graph(store.records())
     assert graph.standing("alice", {"PrefectHQ": "maintainer"})["tier"] == "maintainer"
-    assert graph.standing("bob")["held"] == "held: short"
+    # Bob is new here, but a maintainer merged his PR yesterday.
+    bob = graph.standing("bob", now=NOW)
+    assert bob["standing"] == "vouched"
+    assert bob["until"] is not None
     again = sync_graph(store, items, read, CONFIG, NOW, complete=True)
     assert again["assessed"] == 0
+
+
+def test_reassess_writes_only_edges_that_change():
+    store = MemoryStore()
+    items = steady(ALICE) + [merged(40, BOB)]
+    sync_graph(store, items, lambda path: {}, CONFIG, NOW, complete=True)
+    before = len(store.records())
+    again = sync_graph(
+        store, items, lambda path: {}, CONFIG, NOW, complete=True, reassess=True
+    )
+    assert again["assessed"] == 2
+    assert again["vouches"] == 0
+    assert len(store.records()) == before
 
 
 def test_incremental_runs_look_authors_up_with_search():
@@ -433,3 +528,44 @@ def test_space_uses_the_at_space_uri_form():
     )
     store = SpaceStore(config, password=lambda: "pw")
     assert store.space == "at:space/did:plc:abc/io.prefect.fastmcp.contributors/self"
+
+
+def test_triage_closes_only_open_issues_from_denounced_authors():
+    from flows.agentic_triage import ignored_items
+
+    items = {
+        1: {"state": "open", "user": {"login": "spammer"}},
+        2: {"state": "closed", "user": {"login": "spammer"}},
+        3: {"state": "open", "user": {"login": "spammer"}, "pull_request": {}},
+        4: {"state": "open", "user": {"login": "alice"}},
+    }
+    standing = {"spammer": "denounced"}.get
+    writes = ignored_items(
+        [1, 2, 3, 4, 5], items.get, lambda login: standing(login, "unknown")
+    )
+    assert writes == [{"issue_number": 1, "author": "spammer"}]
+
+
+def test_skeptical_authors_get_the_heavy_review():
+    from flows.agentic_pr_review import below_minimum, minimum_tier
+
+    assert minimum_tier("skeptical") == "heavy"
+    assert minimum_tier("vouched") is None
+    assert minimum_tier("unknown") is None
+    assert below_minimum("standard", "heavy")
+    assert not below_minimum("heavy", "heavy")
+    assert not below_minimum("light", None)
+
+
+@pytest.mark.parametrize("days", [7, 180])
+def test_reassess_moves_a_merge_vouch_when_its_length_changes(days):
+    store = MemoryStore()
+    items = [merged(40, BOB)]
+    sync_graph(store, items, lambda path: {}, CONFIG, NOW, complete=True)
+    changed = CONFIG.model_copy(update={"merge_vouch_days": days})
+    again = sync_graph(
+        store, items, lambda path: {}, changed, NOW, complete=True, reassess=True
+    )
+    assert again["vouches"] == 1
+    ends = datetime(2026, 11, 22, tzinfo=UTC) + timedelta(days=days)
+    assert Graph(store.records()).triage_edge(2)["expiresAt"] == stamp(ends)

@@ -181,6 +181,7 @@ def test_holds_when_maintainer_answered_on_pr() -> None:
 
 def test_holds_denounced_and_busy_authors_but_not_vouched_ones() -> None:
     assert "denounces" in held_reason(recommendation(), standing="denounced")
+    assert "skeptical" in held_reason(recommendation(), standing="skeptical")
     busy = github(
         **{
             "repos/PrefectHQ/fastmcp/issues?assignee=yosefther&state=open&per_page=100": [
