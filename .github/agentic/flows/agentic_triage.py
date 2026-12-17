@@ -36,7 +36,7 @@ from flows.agentic_assign import (
 from flows.agentic_assign import (
     next_step as assignment_step,
 )
-from flows.agentic_assign import summary as assignment_summary
+from flows.agentic_assign import assignment_summary
 from flows.agentic_backlog import (
     Intake,
     due,

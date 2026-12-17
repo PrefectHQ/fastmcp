@@ -4,7 +4,7 @@ import hashlib
 import tempfile
 from pathlib import Path
 
-from flows.agentic_stack import git
+from flows.agentic_stack import git as stack_git
 from flows.agentic_validate_patch import apply_patch, fetch_source
 
 
@@ -22,7 +22,7 @@ def validate_reproduction_patch(outcome: dict) -> dict:
 
 def materialize_regression(repository: Path, outcome: dict) -> dict:
     patch = outcome["regression_patch"]
-    if git(repository, "rev-parse", "HEAD") != outcome["base_sha"]:
+    if stack_git(repository, "rev-parse", "HEAD") != outcome["base_sha"]:
         raise ValueError("Regression checkout differs from its reported baseline")
     try:
         paths = apply_patch(repository, patch)

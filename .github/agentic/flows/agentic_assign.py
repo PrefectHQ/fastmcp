@@ -367,7 +367,7 @@ def next_step(result: dict) -> str:
     return f"GitHub didn't take the assignment of @{who}: assign by hand or decline PR #{pr}"
 
 
-def summary(made: list[dict], held: list[dict], current_mode: str) -> str:
+def assignment_summary(made: list[dict], held: list[dict], current_mode: str) -> str:
     lines = [f"# Contributor assignments ({current_mode})", ""]
     for entry in made:
         if current_mode != "on":
