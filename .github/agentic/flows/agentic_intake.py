@@ -7,7 +7,7 @@ from copy import deepcopy
 from datetime import datetime
 
 POLICY_VERSION = "fastmcp-stacks-2"
-AREA_LABELS = {
+EVIDENCE_AREAS = {
     "auth",
     "client",
     "server",
@@ -172,7 +172,7 @@ def route_intake(evidence: dict) -> dict:
         "issue_number": issue["number"],
         "revision": evidence_revision(evidence),
         "policy_version": POLICY_VERSION,
-        "areas": sorted(labels & AREA_LABELS),
+        "areas": sorted(labels & EVIDENCE_AREAS),
         "control_labels": sorted(labels & CONTROL_LABELS),
         "label_writes": [],
     }

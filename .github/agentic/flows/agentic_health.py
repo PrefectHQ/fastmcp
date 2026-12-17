@@ -107,7 +107,7 @@ NEXT_STEP_GRACE = timedelta(hours=24)
 CI_APPROVAL_GRACE = timedelta(hours=6)
 REVIEW_GRACE = timedelta(hours=2)
 # Older heads are backlog from before the reviewer ran, not a review it dropped.
-REVIEW_WINDOW = timedelta(days=7)
+HEALTH_REVIEW_WINDOW = timedelta(days=7)
 
 # When Slack may hear about problems, and how long a cleared problem is remembered
 # so that one that flickers (a bad run aging out of RUN_WINDOW, a record re-run that
@@ -371,7 +371,7 @@ def unreviewed_prs(
         if why not in (None, "held") or not head or reviewed_head(number) == head:
             continue
         pushed = pushed_at(number, head)
-        if pushed is None or not REVIEW_GRACE <= now - pushed <= REVIEW_WINDOW:
+        if pushed is None or not REVIEW_GRACE <= now - pushed <= HEALTH_REVIEW_WINDOW:
             continue
         link = f"https://github.com/{REPOSITORY}/pull/{number}"
         if why == "held":
@@ -633,7 +633,7 @@ def health_check() -> dict:
     previous = latest(HEALTH_KEY) or {}
     # When each unreviewed head was first seen, since a commit's own date says
     # nothing about when it was pushed. The first run after this was added seeds
-    # it from commit dates so old backlog heads stay outside REVIEW_WINDOW.
+    # it from commit dates so old backlog heads stay outside HEALTH_REVIEW_WINDOW.
     before = previous.get("heads")
     seeding = not isinstance(before, dict)
     heads: dict[str, list[str]] = {}

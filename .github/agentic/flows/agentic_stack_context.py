@@ -203,7 +203,7 @@ def contributions(prs: list[dict], evidence: dict) -> list[dict]:
     return sorted(linked + matches[:room], key=lambda pr: pr["number"])
 
 
-def assessment_context(item: dict, read: Read, now: datetime | None = None) -> dict:
+def project_assessment(item: dict, read: Read, now: datetime | None = None) -> dict:
     raw = item["evidence"]
     if raw.get("complete") is not True:
         raise ValueError("Assessment requires complete retained intake")

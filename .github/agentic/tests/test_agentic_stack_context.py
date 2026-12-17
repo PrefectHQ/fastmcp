@@ -9,7 +9,7 @@ from urllib.request import urlopen
 import pytest
 
 from flows.agentic_stack_context import (
-    assessment_context,
+    project_assessment,
     checks,
     comparison,
     contributions,
@@ -110,7 +110,7 @@ def test_original_review_revision_and_human_history_survive_projection(source, s
         ],
     }
     original = deepcopy(raw)
-    result = assessment_context(
+    result = project_assessment(
         {"evidence": raw, "route": {"held": True}, "group_rationale": "schemas"}, read
     )
     pr = result["evidence"]["prs"][0]
@@ -125,7 +125,7 @@ def test_original_review_revision_and_human_history_survive_projection(source, s
     assert raw == original
     responses["/repos/PrefectHQ/fastmcp/pulls/10"]["head"]["sha"] = BASE
     with pytest.raises(ValueError, match="changed"):
-        assessment_context(
+        project_assessment(
             {"evidence": raw, "route": {}, "group_rationale": "schemas"}, read
         )
 
@@ -298,7 +298,7 @@ def budget_case(responses, states, comment):
 def test_closed_attempt_diffs_give_way_before_the_budget_fails(source):
     responses, read = source
     item = budget_case(responses, ["closed"] * 5 + ["open"], "x" * 100000)
-    result = assessment_context(item, read)
+    result = project_assessment(item, read)
     prs = {pr["number"]: pr for pr in result["evidence"]["prs"]}
     omitted = result["evidence"]["omitted_revision_evidence"]
     assert len(json.dumps(result).encode()) <= 160000
@@ -311,4 +311,4 @@ def test_context_still_fails_when_closed_diffs_are_not_enough(source):
     responses, read = source
     item = budget_case(responses, ["closed", "open"], "x" * 170000)
     with pytest.raises(ValueError, match="160 KB"):
-        assessment_context(item, read)
+        project_assessment(item, read)

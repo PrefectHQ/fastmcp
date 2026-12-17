@@ -29,7 +29,7 @@ from flows.agentic_memory import SECRET_BLOCK as MEMORY_SECRET
 from flows.agentic_memory import Index, memory_config, related
 from flows.agentic_review_app import ReviewApp
 from flows.agentic_stack import digest, same_json
-from flows.agentic_stack_context import assessment_context as project_assessment
+from flows.agentic_stack_context import project_assessment
 from flows.agentic_stack_plans import OUTPUTS, STANDALONE_ROLES
 
 ROOT = Path(__file__).resolve().parents[1]
