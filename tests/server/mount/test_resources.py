@@ -501,3 +501,35 @@ async def test_client_normalizes_file_uri_without_authority(
         assert len(contents) == 1
         assert isinstance(contents[0], TextResourceContents)
         assert contents[0].text == expected
+
+
+@pytest.mark.parametrize("via_proxy", [False, True])
+async def test_namespaced_empty_authority_uri_listed_uri_is_readable(
+    via_proxy: bool,
+) -> None:
+    """A namespaced `file:///` resource stays readable through another mount/proxy.
+
+    Namespace transform lists it as `file://a//tmp/report.txt`, which URL
+    serialization normalizes to `file://a/tmp/report.txt`; reading the
+    listed URI back must still resolve (#7472).
+    """
+    child = FastMCP("Child")
+
+    @child.resource("file:///tmp/report.txt")
+    def report() -> str:
+        return "report body"
+
+    mid = FastMCP("Mid")
+    mid.mount(child, namespace="a")
+
+    outer = FastMCP("Outer")
+    outer.mount(mid)
+
+    server = create_proxy(mid) if via_proxy else outer
+
+    async with Client(server) as client:
+        uri = str((await client.list_resources())[0].uri)
+        contents = await client.read_resource(uri)
+        assert len(contents) == 1
+        assert isinstance(contents[0], TextResourceContents)
+        assert contents[0].text == "report body"
