@@ -34,6 +34,7 @@ from fastmcp.resources.base import (
 )
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.providers.addressing import parse_hashed_backend_name
 from fastmcp.tools.base import (
     InputRequiredToolResult,
     RawStructuredToolResult,
@@ -630,14 +631,22 @@ class ResponseCachingMiddleware(Middleware):
         return cached_value.unwrap()
 
     def _matches_tool_cache_settings(self, tool_name: str) -> bool:
-        """Check if the tool matches the cache settings for tool calls."""
+        """Check if the tool matches the cache settings for tool calls.
+
+        A FastMCPApp backend tool can be called by its display name or by
+        its hashed backend name (`__<hash>_<local_name>`); both address the
+        same tool, so the settings match against either name.
+        """
+        names = {tool_name}
+        if hashed := parse_hashed_backend_name(tool_name):
+            names.add(hashed[1])
 
         if included_tools := self._call_tool_settings.get("included_tools"):
-            if tool_name not in included_tools:
+            if names.isdisjoint(included_tools):
                 return False
 
         if excluded_tools := self._call_tool_settings.get("excluded_tools"):
-            if tool_name in excluded_tools:
+            if not names.isdisjoint(excluded_tools):
                 return False
 
         return True
