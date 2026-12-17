@@ -33,7 +33,9 @@ from fastmcp.resources.base import (
     ResourceResult,
 )
 from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.middleware.authorization import _requested_version
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.providers.addressing import parse_hashed_backend_name
 from fastmcp.tools.base import (
     InputRequiredToolResult,
     RawStructuredToolResult,
@@ -65,6 +67,58 @@ def _is_continuation_leg(context: MiddlewareContext[Any]) -> bool:
     return (
         fastmcp_ctx.input_responses is not None or fastmcp_ctx.request_state is not None
     )
+
+
+# A cached answer is only valid while the component that produced it can still
+# be reached. The lookups below apply the same visibility, session transforms
+# and component auth as the core path, so a component disabled after its result
+# was cached is refused instead of replayed. A lookup that cannot resolve the
+# request falls through to `call_next`, which raises or resolves as usual.
+
+
+async def _tool_is_available(
+    context: MiddlewareContext[mcp_types.CallToolRequestParams],
+) -> bool:
+    fastmcp_ctx = context.fastmcp_context
+    if fastmcp_ctx is None:
+        return True
+    server = fastmcp_ctx.fastmcp
+    name = context.message.name
+    version = _requested_version(context.message.meta)
+    if await server.get_tool(name, version=version) is not None:
+        return True
+    hashed = parse_hashed_backend_name(name)
+    if hashed is None:
+        return False
+    digest, local_name = hashed
+    return (
+        await server.get_tool_by_hash(digest, local_name, version=version) is not None
+    )
+
+
+async def _resource_is_available(
+    context: MiddlewareContext[mcp_types.ReadResourceRequestParams],
+) -> bool:
+    fastmcp_ctx = context.fastmcp_context
+    if fastmcp_ctx is None:
+        return True
+    server = fastmcp_ctx.fastmcp
+    uri = str(context.message.uri)
+    version = _requested_version(context.message.meta)
+    if await server.get_resource(uri, version=version) is not None:
+        return True
+    return await server.get_resource_template(uri, version=version) is not None
+
+
+async def _prompt_is_available(
+    context: MiddlewareContext[mcp_types.GetPromptRequestParams],
+) -> bool:
+    fastmcp_ctx = context.fastmcp_context
+    if fastmcp_ctx is None:
+        return True
+    version = _requested_version(context.message.meta)
+    prompt = await fastmcp_ctx.fastmcp.get_prompt(context.message.name, version)
+    return prompt is not None
 
 
 # Constants
@@ -498,7 +552,9 @@ class ResponseCachingMiddleware(Middleware):
             ),
         )
 
-        if cached_value := await self._call_tool_cache.get(key=cache_key):
+        if (
+            cached_value := await self._call_tool_cache.get(key=cache_key)
+        ) and await _tool_is_available(context):
             return cached_value.unwrap()
 
         tool_result: ToolResult = await call_next(context)
@@ -567,7 +623,9 @@ class ResponseCachingMiddleware(Middleware):
         )
         cached_value: CacheableResourceResult | None
 
-        if cached_value := await self._read_resource_cache.get(key=cache_key):
+        if (
+            cached_value := await self._read_resource_cache.get(key=cache_key)
+        ) and await _resource_is_available(context):
             return cached_value.unwrap()
 
         value: ResourceResult = await call_next(context)
@@ -607,7 +665,9 @@ class ResponseCachingMiddleware(Middleware):
             msg=context.message, auth_key=_get_auth_partition_key()
         )
 
-        if cached_value := await self._get_prompt_cache.get(key=cache_key):
+        if (
+            cached_value := await self._get_prompt_cache.get(key=cache_key)
+        ) and await _prompt_is_available(context):
             return cached_value.unwrap()
 
         value: PromptResult = await call_next(context)
