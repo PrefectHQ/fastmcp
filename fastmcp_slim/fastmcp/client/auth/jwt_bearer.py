@@ -10,6 +10,7 @@ needed.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -21,9 +22,9 @@ from fastmcp.client.auth.client_credentials import PrivateKeyJWTOAuthProvider
 
 __all__ = ["JWTBearerOAuthProvider"]
 
-#: Stands in for the client ID the SDK's flow expects. Never sent: this grant
-#: carries no client authentication.
-_NO_CLIENT_ID = "jwt-bearer"
+#: Prefix of the client ID the SDK's flow expects. Never sent: this grant
+#: carries no client authentication. It only namespaces the token cache.
+_CACHE_ID_PREFIX = "jwt-bearer"
 
 
 class JWTBearerOAuthProvider(PrivateKeyJWTOAuthProvider):
@@ -64,6 +65,7 @@ class JWTBearerOAuthProvider(PrivateKeyJWTOAuthProvider):
         scopes: str | list[str] | None = None,
         issuer: str | None = None,
         token_storage: AsyncKeyValue | None = None,
+        cache_key: str | None = None,
     ) -> None:
         """Initialize a JWT bearer grant OAuth provider.
 
@@ -84,10 +86,17 @@ class JWTBearerOAuthProvider(PrivateKeyJWTOAuthProvider):
                 so always pass it.
             token_storage: An AsyncKeyValue-compatible token store. Tokens are kept
                 in memory if not provided.
+            cache_key: Names the workload whose tokens this provider caches in
+                ``token_storage``, such as its agent or workload ID. Providers
+                that share a store only reuse each other's tokens when they pass
+                the same key. Without one, each provider caches under its own
+                random key, so a token is never reused across providers or
+                restarts.
         """
+        identity = cache_key if cache_key is not None else uuid.uuid4().hex
         super().__init__(
             mcp_url,
-            client_id=_NO_CLIENT_ID,
+            client_id=f"{_CACHE_ID_PREFIX}:{identity}",
             assertion_provider=assertion_provider,
             scopes=scopes,
             issuer=issuer,
