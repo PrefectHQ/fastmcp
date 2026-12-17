@@ -293,6 +293,44 @@ class TestResponseCachingMiddleware:
         assert middleware1._matches_tool_cache_settings(tool_name=tool_name) is result
 
     @pytest.mark.parametrize(
+        ("settings", "expect_cached"),
+        [
+            (CallToolSettings(excluded_tools=["save"]), False),
+            (CallToolSettings(included_tools=["save"]), True),
+        ],
+        ids=["excluded", "included"],
+    )
+    async def test_tool_lists_match_hashed_backend_name(
+        self, settings: CallToolSettings, expect_cached: bool
+    ):
+        """A FastMCPApp tool called by its hashed backend name matches the
+        included/excluded lists by its listed name."""
+        from fastmcp import FastMCPApp
+        from fastmcp.server.providers.addressing import hashed_backend_name
+
+        calls = 0
+        app = FastMCPApp("contacts")
+
+        @app.tool
+        def save(name: str) -> str:
+            nonlocal calls
+            calls += 1
+            return f"saved:{name}#{calls}"
+
+        mcp = FastMCP("Gateway")
+        mcp.add_provider(app)
+        mcp.add_middleware(ResponseCachingMiddleware(call_tool_settings=settings))
+
+        hashed = hashed_backend_name("contacts", "save")
+        async with Client(mcp) as client:
+            first = await client.call_tool(hashed, {"name": "b"})
+            second = await client.call_tool(hashed, {"name": "b"})
+
+        assert first.data == "saved:b#1"
+        assert second.data == ("saved:b#1" if expect_cached else "saved:b#2")
+        assert calls == (1 if expect_cached else 2)
+
+    @pytest.mark.parametrize(
         ("first", "second"),
         [
             ({"a": 5, "b": 3}, {"b": 3, "a": 5}),

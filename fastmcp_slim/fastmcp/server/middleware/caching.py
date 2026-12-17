@@ -34,6 +34,7 @@ from fastmcp.resources.base import (
 )
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.providers.addressing import parse_hashed_backend_name
 from fastmcp.tools.base import (
     InputRequiredToolResult,
     RawStructuredToolResult,
@@ -481,9 +482,13 @@ class ResponseCachingMiddleware(Middleware):
         call the next middleware and store the result in the cache if caching is enabled."""
         tool_name = context.message.name
 
-        if self._call_tool_settings.get(
-            "enabled"
-        ) is False or not self._matches_tool_cache_settings(tool_name=tool_name):
+        if self._call_tool_settings.get("enabled") is False:
+            return await call_next(context)
+
+        if not self._matches_tool_cache_settings(
+            tool_name=tool_name,
+            listed_name=await self._listed_name_for_hashed_call(context),
+        ):
             return await call_next(context)
 
         if _is_continuation_leg(context):
@@ -629,15 +634,52 @@ class ResponseCachingMiddleware(Middleware):
 
         return cached_value.unwrap()
 
-    def _matches_tool_cache_settings(self, tool_name: str) -> bool:
-        """Check if the tool matches the cache settings for tool calls."""
+    async def _listed_name_for_hashed_call(
+        self, context: MiddlewareContext[mcp_types.CallToolRequestParams]
+    ) -> str | None:
+        """Resolve a `__<hash>_<local_name>` call to the tool's listed name.
+
+        Backend tools of a `FastMCPApp` are also callable by their hashed
+        backend name. Core routing resolves that name through
+        `get_tool_by_hash` when no tool is listed under it; mirror that here so
+        `included_tools` and `excluded_tools` apply to the same tool however it
+        was addressed. Only runs when one of those lists is configured.
+        """
+        if not (
+            self._call_tool_settings.get("included_tools")
+            or self._call_tool_settings.get("excluded_tools")
+        ):
+            return None
+
+        tool_name = context.message.name
+        hashed = parse_hashed_backend_name(tool_name)
+        if hashed is None or context.fastmcp_context is None:
+            return None
+
+        server = context.fastmcp_context.fastmcp
+        if await server.get_tool(tool_name) is not None:
+            return None
+
+        digest, local_name = hashed
+        tool = await server.get_tool_by_hash(digest, local_name)
+        return tool.name if tool is not None else None
+
+    def _matches_tool_cache_settings(
+        self, tool_name: str, listed_name: str | None = None
+    ) -> bool:
+        """Check if the tool matches the cache settings for tool calls.
+
+        `listed_name` is the tool's listed name when it was called by another
+        name, such as a hashed backend name; either name matches the lists.
+        """
+        names = {tool_name} if listed_name is None else {tool_name, listed_name}
 
         if included_tools := self._call_tool_settings.get("included_tools"):
-            if tool_name not in included_tools:
+            if names.isdisjoint(included_tools):
                 return False
 
         if excluded_tools := self._call_tool_settings.get("excluded_tools"):
-            if tool_name in excluded_tools:
+            if not names.isdisjoint(excluded_tools):
                 return False
 
         return True
