@@ -613,7 +613,7 @@ class ProxyResource(Resource):
     # double-slash authority separators (e.g. "file://ns//path" becomes
     # "file://ns/path"), which breaks namespace-transform reversal and causes
     # mismatches between advertised and readable URIs.
-    uri: str  # type: ignore[assignment]
+    uri: str  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
 
     task_config: TaskConfig = TaskConfig(mode="forbidden")
     _cached_content: ResourceResult | None = None

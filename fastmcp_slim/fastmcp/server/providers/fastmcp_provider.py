@@ -137,7 +137,7 @@ class FastMCPProviderResource(Resource):
     # collapses double-slash authority separators (e.g. "file://ns//path"
     # becomes "file://ns/path"), which breaks namespace-transform reversal and
     # causes mismatches between advertised and readable URIs.
-    uri: str  # type: ignore[assignment]
+    uri: str  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
 
     _server: Any = None  # FastMCP, but Any to avoid circular import
     _original_uri: str | None = None

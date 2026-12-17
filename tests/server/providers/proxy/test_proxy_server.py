@@ -12,7 +12,6 @@ from dirty_equals import Contains
 from mcp import MCPError
 from mcp_types import Annotations, Icon, TextContent, TextResourceContents
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import AnyUrl
 
 from fastmcp import FastMCP
 from fastmcp.client import Client
