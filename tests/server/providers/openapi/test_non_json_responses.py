@@ -6,10 +6,11 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi import FastAPI, Response
-from mcp_types import EmbeddedResource, ImageContent, TextContent
+from mcp_types import EmbeddedResource, ImageContent, TextContent, TextResourceContents
 
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.providers.openapi import MCPType, RouteMap
 
 ZIP_BYTES = b"PK\x03\x04\x14\x00\x00\x00\xff\xfe"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff"
@@ -273,3 +274,66 @@ async def test_json_or_file_alternatives_both_return(
     (resource,) = [c for c in file_result.content if isinstance(c, EmbeddedResource)]
     assert resource.resource.mime_type == "application/zip"
     assert base64.b64decode(resource.resource.blob) == ZIP_BYTES
+
+
+
+async def test_bodiless_success_is_not_returned_as_a_blob():
+    """FastAPI labels an empty 204 as JSON; the tool must not wrap it in a blob."""
+    app = FastAPI()
+
+    @app.delete("/items/{item_id}", status_code=204, operation_id="delete_item")
+    def delete_item(item_id: int) -> None:
+        return None
+
+    async with Client(FastMCP.from_fastapi(app)) as client:
+        result = await client.call_tool("delete_item", {"item_id": 1})
+
+    assert not [c for c in result.content if isinstance(c, EmbeddedResource)]
+
+@pytest.mark.parametrize(
+    ("media_type", "body"),
+    [
+        ("application/yaml", "name: demo\n"),
+        ("application/x-yaml", "name: demo\n"),
+        ("application/atom+xml", "<feed/>"),
+        ("application/problem+xml", "<problem/>"),
+        ("application/x-ndjson", '{"id": 1}\n'),
+    ],
+)
+async def test_text_like_resource_body_is_returned_as_text(media_type: str, body: str):
+    """Resources return YAML, +xml, and NDJSON bodies as text, like tools do."""
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "docs", "version": "1"},
+        "paths": {
+            "/data": {
+                "get": {
+                    "operationId": "get_data",
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {media_type: {"schema": {"type": "string"}}},
+                        }
+                    },
+                }
+            }
+        },
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200, content=body.encode(), headers={"content-type": media_type}
+        )
+
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(handler), base_url="http://api.test"
+    ) as http:
+        server = FastMCP.from_openapi(
+            spec, client=http, route_maps=[RouteMap(mcp_type=MCPType.RESOURCE)]
+        )
+        async with Client(server) as client:
+            (resource,) = await client.list_resources()
+            (content,) = await client.read_resource(str(resource.uri))
+
+    assert isinstance(content, TextResourceContents)
+    assert content.text == body
