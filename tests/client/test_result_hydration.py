@@ -100,6 +100,35 @@ async def test_typed_extra_fields_survive_tool_result_hydration(shape: str) -> N
     assert data.misses == 3
 
 
+@pytest.mark.parametrize("literal", [{"const": 0}, {"enum": [0, "offline"]}])
+@pytest.mark.parametrize("kind", ["string", ["string", "null"]])
+async def test_referenced_readings_keep_float(
+    literal: dict[str, Any], kind: str | list[str]
+) -> None:
+    mcp = FastMCP()
+    schema = {
+        "type": "object",
+        "$defs": {
+            "reading": {"anyOf": [{"type": kind, **literal}, {"type": "number"}]}
+        },
+        "properties": {
+            "samples": {"type": "array", "items": {"$ref": "#/$defs/reading"}}
+        },
+        "required": ["samples"],
+    }
+
+    @mcp.tool(output_schema=schema)
+    def readings() -> dict[str, Any]:
+        return {"samples": [0.0, 0.5, 0.0]}
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("readings")
+
+    assert result.data.samples == [0.0, 0.5, 0.0]
+    assert all(type(x) is float for x in result.structured_content["samples"])
+    assert all(type(x) is float for x in result.data.samples)
+
+
 class Item(BaseModel):
     name: str
     when: date
