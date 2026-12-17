@@ -1,9 +1,13 @@
-"""A maintainer's vouch, denounce or retract, written to the contributor graph.
+"""A maintainer's vouch, skeptical, denounce or retract, written to the contributor graph.
 
 Run `contributor-vouch` with the maintainer's own login as `by`. It checks that
 `by` has write access to the repository and that `login` is a real GitHub
 account, then appends one record. Nothing is posted anywhere public. Pass
-`days` for a vouch that runs out on its own, such as trust for one PR.
+`days` for an edge that runs out on its own, such as trust for one PR.
+
+`contributor-reassess` runs triage's own assessment again for every merge author
+in the repository, for after its rules change; only edges that come out
+different are written.
 
 This is a flow rather than a tool on the triage MCP server because triage
 agents can call that server's tools, and only people decide denounces.
@@ -54,6 +58,33 @@ def maintainer_vouch(
     )
     store.append(VOUCH, record)
     return record
+
+
+@flow(name="contributor-reassess", log_prints=False)
+def contributor_reassess() -> dict:
+    from flows.agentic_memory import changed_since
+    from flows.agentic_memory_sync import all_pages, writer
+    from flows.agentic_vouch import sync_graph
+
+    config = vouch_config(Variable.get(CONFIG_VARIABLE, default={}))
+    if config.mode == "off":
+        return {"skipped": "the contributor graph is off"}
+    github = GitHub(secret_sync("fastmcp-triage-gh-token"))
+    items = changed_since(
+        lambda path: all_pages(github, path), datetime(2000, 1, 1, tzinfo=UTC)
+    )
+    result = sync_graph(
+        SpaceStore(config, lambda: secret_sync(PASSWORD_BLOCK)),
+        items,
+        github.request,
+        config,
+        datetime.now(UTC),
+        complete=True,
+        maintainer=lambda login: writer(github, login),
+        reassess=True,
+    )
+    get_run_logger().info("Contributor graph reassessed: %s", result)
+    return result
 
 
 @flow(name="contributor-vouch", log_prints=False)
