@@ -1,25 +1,30 @@
 import contextlib
 import ssl
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, Callable
+from pathlib import Path
 from ssl import VerifyMode
 from typing import Any, cast
+from unittest.mock import Mock
 
 import httpx2
 import pytest
 from mcp.shared._httpx_utils import McpHttpClientFactory
 
-from fastmcp import Client
+from fastmcp import Client, FastMCP
 from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.transports import (
     ClientTransport,
+    MCPConfigTransport,
+    PythonStdioTransport,
     SSETransport,
+    StdioTransport,
     StreamableHttpTransport,
 )
 
 
 class BasicTransport(ClientTransport):
     @contextlib.asynccontextmanager
-    async def connect_session(self, **session_kwargs: Any) -> AsyncIterator[Any]:
+    async def connect_session(self, **session_kwargs: Any) -> AsyncGenerator[Any, None]:
         raise AssertionError("BasicTransport does not create sessions")
         yield
 
@@ -54,7 +59,7 @@ async def test_oauth_uses_same_client_as_transport_streamable_http():
     async with transport.auth.httpx_client_factory() as httpx_client:
         assert httpx_client._transport is not None
         assert (
-            httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+            httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
             == VerifyMode.CERT_NONE
         )
 
@@ -72,7 +77,7 @@ async def test_oauth_uses_same_client_as_transport_sse():
     async with transport.auth.httpx_client_factory() as httpx_client:
         assert httpx_client._transport is not None
         assert (
-            httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+            httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
             == VerifyMode.CERT_NONE
         )
 
@@ -171,7 +176,7 @@ class TestSSLVerify:
         assert isinstance(transport.auth, OAuth)
         async with transport.auth.httpx_client_factory() as httpx_client:
             assert (
-                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
                 == VerifyMode.CERT_NONE
             )
 
@@ -184,7 +189,7 @@ class TestSSLVerify:
         assert isinstance(transport.auth, OAuth)
         async with transport.auth.httpx_client_factory() as httpx_client:
             assert (
-                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
                 == VerifyMode.CERT_NONE
             )
 
@@ -198,7 +203,7 @@ class TestSSLVerify:
         assert isinstance(client.transport.auth, OAuth)
         async with client.transport.auth.httpx_client_factory() as httpx_client:
             assert (
-                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
                 == VerifyMode.CERT_NONE
             )
 
@@ -211,7 +216,7 @@ class TestSSLVerify:
         assert isinstance(transport.auth, OAuth)
         async with transport.auth.httpx_client_factory() as httpx_client:
             assert (
-                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
                 == VerifyMode.CERT_NONE
             )
 
@@ -224,7 +229,7 @@ class TestSSLVerify:
         # OAuth was created without verify — factory should be default
         async with transport.auth.httpx_client_factory() as httpx_client:
             assert (
-                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
                 != VerifyMode.CERT_NONE
             )
 
@@ -233,7 +238,7 @@ class TestSSLVerify:
         assert isinstance(client.transport.auth, OAuth)
         async with client.transport.auth.httpx_client_factory() as httpx_client:
             assert (
-                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
                 == VerifyMode.CERT_NONE
             )
 
@@ -247,7 +252,7 @@ class TestSSLVerify:
         # OAuth should initially have verify=False
         async with transport.auth.httpx_client_factory() as httpx_client:
             assert (
-                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
                 == VerifyMode.CERT_NONE
             )
 
@@ -256,7 +261,7 @@ class TestSSLVerify:
         assert isinstance(client.transport.auth, OAuth)
         async with client.transport.auth.httpx_client_factory() as httpx_client:
             assert (
-                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
                 != VerifyMode.CERT_NONE
             )
 
@@ -273,6 +278,120 @@ class TestSSLVerify:
         )
         assert isinstance(transport.auth, OAuth)
         assert transport.auth.httpx_client_factory is custom_factory
+
+    @pytest.mark.parametrize(
+        ("transport_cls", "url"),
+        [
+            (StreamableHttpTransport, "https://example.com/mcp"),
+            (SSETransport, "https://example.com/sse"),
+        ],
+    )
+    async def test_client_verify_preserves_custom_oauth_factory(
+        self,
+        transport_cls: type[StreamableHttpTransport] | type[SSETransport],
+        url: str,
+    ):
+        custom_factory = cast(
+            McpHttpClientFactory,
+            lambda **kwargs: httpx2.AsyncClient(verify=False, **kwargs),
+        )
+        transport = transport_cls(url, auth=OAuth(httpx_client_factory=custom_factory))
+        assert isinstance(transport.auth, OAuth)
+        assert transport.auth.httpx_client_factory is custom_factory
+
+        # Wrapping the transport must not replace the caller's factory with a
+        # verify-only one; the custom factory (proxy/mTLS/headers) still wins.
+        client = Client(transport, verify=True)
+        assert isinstance(client.transport, StreamableHttpTransport | SSETransport)
+        assert isinstance(client.transport.auth, OAuth)
+        assert client.transport.auth.httpx_client_factory is custom_factory
+        async with client.transport.auth.httpx_client_factory() as httpx_client:
+            assert (
+                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
+                == VerifyMode.CERT_NONE
+            )
+
+    @pytest.mark.parametrize(
+        ("transport_cls", "url"),
+        [
+            (StreamableHttpTransport, "https://example.com/mcp"),
+            (SSETransport, "https://example.com/sse"),
+        ],
+    )
+    def test_client_verify_preserves_factory_with_dynamic_attributes(
+        self,
+        transport_cls: type[StreamableHttpTransport] | type[SSETransport],
+        url: str,
+    ):
+        # Mock-style callables fabricate every attribute lookup, including the
+        # private marker. Those dynamic values must not be mistaken for the
+        # exact marker set on transport-generated factories.
+        mock_factory = Mock(
+            side_effect=lambda **kwargs: httpx2.AsyncClient(verify=False, **kwargs)
+        )
+        assert mock_factory._fastmcp_verify_factory
+
+        transport = transport_cls(
+            url,
+            auth=OAuth(httpx_client_factory=cast(McpHttpClientFactory, mock_factory)),
+        )
+        assert isinstance(transport.auth, OAuth)
+        assert transport.auth.httpx_client_factory is mock_factory
+
+        client = Client(transport, verify=True)
+        assert isinstance(client.transport, StreamableHttpTransport | SSETransport)
+        assert isinstance(client.transport.auth, OAuth)
+        assert client.transport.auth.httpx_client_factory is mock_factory
+
+    @pytest.mark.parametrize(
+        ("transport_cls", "url"),
+        [
+            (StreamableHttpTransport, "https://example.com/mcp"),
+            (SSETransport, "https://example.com/sse"),
+        ],
+    )
+    async def test_client_verify_resyncs_default_oauth_factory(
+        self,
+        transport_cls: type[StreamableHttpTransport] | type[SSETransport],
+        url: str,
+    ):
+        transport = transport_cls(url, auth="oauth")
+        assert isinstance(transport.auth, OAuth)
+        assert transport.auth.httpx_client_factory is httpx2.AsyncClient
+
+        client = Client(transport, verify=False)
+        assert isinstance(client.transport, StreamableHttpTransport | SSETransport)
+        assert isinstance(client.transport.auth, OAuth)
+        assert client.transport.auth.httpx_client_factory is not httpx2.AsyncClient
+        async with client.transport.auth.httpx_client_factory() as httpx_client:
+            assert (
+                httpx_client._transport._pool._ssl_context.verify_mode  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
+                == VerifyMode.CERT_NONE
+            )
+
+    @pytest.mark.parametrize(
+        ("transport_cls", "url"),
+        [
+            (StreamableHttpTransport, "https://example.com/mcp"),
+            (SSETransport, "https://example.com/sse"),
+        ],
+    )
+    def test_client_verify_leaves_no_auth_transport_unchanged(
+        self,
+        transport_cls: type[StreamableHttpTransport] | type[SSETransport],
+        url: str,
+    ):
+        custom_factory = cast(
+            McpHttpClientFactory,
+            lambda **kwargs: httpx2.AsyncClient(verify=False, **kwargs),
+        )
+        transport = transport_cls(url, httpx_client_factory=custom_factory)
+
+        client = Client(transport, verify=True)
+        assert isinstance(client.transport, StreamableHttpTransport | SSETransport)
+        assert client.transport.verify is True
+        assert client.transport.httpx_client_factory is custom_factory
+        assert client.transport.auth is None
 
     def test_warns_when_both_factory_and_verify_provided_streamable(self):
         factory = cast(McpHttpClientFactory, httpx2.AsyncClient)
@@ -291,3 +410,67 @@ class TestSSLVerify:
                 httpx_client_factory=factory,
                 verify=False,
             )
+
+
+def test_single_server_config_transport_reports_inner_session_id(monkeypatch):
+    transport = MCPConfigTransport(
+        {"mcpServers": {"only": {"url": "http://localhost:8000/mcp"}}}
+    )
+    monkeypatch.setattr(transport.transport, "get_session_id", lambda: "abc123")
+
+    assert transport.get_session_id() == "abc123"
+
+
+def test_multi_server_config_transport_has_no_session_id():
+    transport = MCPConfigTransport(
+        {
+            "mcpServers": {
+                "a": {"url": "http://localhost:8000/mcp"},
+                "b": {"url": "http://localhost:8001/mcp"},
+            }
+        }
+    )
+
+    assert transport.get_session_id() is None
+
+
+class TestClientKeepAlive:
+    def test_client_passes_keep_alive_to_inferred_stdio_transport(self, tmp_path: Path):
+        script = tmp_path / "server.py"
+        script.write_text("")
+
+        client = Client(script, keep_alive=False)
+
+        assert isinstance(client.transport, PythonStdioTransport)
+        assert client.transport.keep_alive is False
+
+    def test_client_keep_alive_overrides_transport_setting(self):
+        transport = StdioTransport(command="python", args=[""], keep_alive=False)
+
+        client = Client(transport, keep_alive=True)
+
+        assert client.transport.keep_alive is True
+
+    def test_client_keep_alive_none_leaves_transport_setting(self):
+        transport = StdioTransport(command="python", args=[""], keep_alive=False)
+
+        client = Client(transport)
+
+        assert client.transport.keep_alive is False
+
+    @pytest.mark.parametrize(
+        "make_transport",
+        [
+            lambda: "https://example.com/mcp",
+            lambda: "https://example.com/sse",
+            lambda: FastMCP("test"),
+            lambda: {"mcpServers": {"local": {"command": "python", "args": [""]}}},
+            BasicTransport,
+        ],
+        ids=["streamable_http", "sse", "in_memory", "mcp_config", "custom"],
+    )
+    def test_client_keep_alive_raises_for_non_stdio_transport(
+        self, make_transport: Callable[[], Any]
+    ):
+        with pytest.raises(ValueError, match="only supported for stdio transports"):
+            Client(make_transport(), keep_alive=False)

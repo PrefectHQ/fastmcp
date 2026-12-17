@@ -73,6 +73,21 @@ class TestReadCache:
         assert version is None
         assert timestamp == 0
 
+    @pytest.mark.parametrize("timestamp", ["invalid", None, [], {}, True])
+    def test_invalid_cache_timestamp_is_ignored(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timestamp: object
+    ):
+        cache_file = tmp_path / "version_cache.json"
+        cache_file.write_text(
+            json.dumps({"latest_version": "4.0.0", "timestamp": timestamp})
+        )
+        monkeypatch.setattr(
+            "fastmcp.utilities.version_check._get_cache_path",
+            lambda include_prereleases=False: cache_file,
+        )
+
+        assert _read_cache() == (None, 0)
+
 
 class TestWriteCache:
     def test_write_cache_creates_file(
@@ -115,6 +130,11 @@ class TestFetchLatestVersion:
         with patch("httpx2.get", side_effect=httpx2.HTTPError("Network error")):
             version = _fetch_latest_version()
             assert version is None
+
+    def test_fetch_invalid_url(self):
+        """Invalid URL errors during client setup return None (#5638)."""
+        with patch("httpx2.get", side_effect=httpx2.InvalidURL("Invalid proxy URL")):
+            assert _fetch_latest_version() is None
 
     def test_fetch_invalid_response(self):
         """Invalid response returns None."""
@@ -313,3 +333,74 @@ class TestCheckForNewerVersion:
             result = check_for_newer_version()
             assert result == "2.5.0"
             mock_get.assert_called_once_with(False)
+
+
+class TestFetchLatestVersionYanked:
+    def test_fully_yanked_release_is_not_recommended(self):
+        """A release whose every file is yanked must not be recommended.
+
+        PyPI keeps yanked releases in the ``releases`` map forever, but pip
+        and uv refuse to resolve them (they install only via a direct pin,
+        with a warning). Recommending one would nag users indefinitely about
+        an upgrade they cannot take.
+        """
+        mock_response = MagicMock()
+        mock_response.json.return_value = {
+            "info": {"version": "2.5.0"},
+            "releases": {
+                "2.5.0": [{"yanked": False}],
+                "2.6.0": [
+                    {
+                        "yanked": True,
+                        "url": "https://files.pythonhosted.org/a",
+                    },
+                    {
+                        "yanked": True,
+                        "url": "https://files.pythonhosted.org/b",
+                    },
+                ],
+            },
+        }
+
+        with patch("httpx2.get", return_value=mock_response):
+            assert _fetch_latest_version() == "2.5.0"
+
+    def test_prerelease_mode_also_skips_yanked(self):
+        """The prerelease scan skips yanked candidates too.
+
+        Release candidates are the versions most likely to be yanked, so
+        ``include_prereleases=True`` must filter them the same way.
+        """
+        mock_response = MagicMock()
+        mock_response.json.return_value = {
+            "info": {"version": "2.5.0"},
+            "releases": {
+                "2.5.0": [{"yanked": False}],
+                "2.6.0rc1": [{"yanked": True}],
+            },
+        }
+
+        with patch("httpx2.get", return_value=mock_response):
+            version = _fetch_latest_version(include_prereleases=True)
+            assert version == "2.5.0"
+
+    def test_partially_yanked_release_stays_a_candidate(self):
+        """A release with at least one non-yanked file is still installable.
+
+        pip filters yanked files during resolution; as long as one file of
+        the release survives, the version can be selected.
+        """
+        mock_response = MagicMock()
+        mock_response.json.return_value = {
+            "info": {"version": "2.5.0"},
+            "releases": {
+                "2.5.0": [{"yanked": False}],
+                "2.6.0": [
+                    {"yanked": True, "url": "https://files.pythonhosted.org/a"},
+                    {"yanked": False, "url": "https://files.pythonhosted.org/b"},
+                ],
+            },
+        }
+
+        with patch("httpx2.get", return_value=mock_response):
+            assert _fetch_latest_version() == "2.6.0"

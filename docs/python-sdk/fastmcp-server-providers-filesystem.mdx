@@ -1,6 +1,7 @@
 ---
-title: filesystem
+title: fastmcp.server.providers.filesystem
 sidebarTitle: filesystem
+description: "FileSystemProvider for filesystem-based component discovery."
 ---
 
 # `fastmcp.server.providers.filesystem`
@@ -35,7 +36,7 @@ Example:
 
 ## Classes
 
-### `FileSystemProvider` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/filesystem.py#L48" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `FileSystemProvider` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/filesystem.py#L50" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 
 Provider that discovers components from the filesystem.
@@ -51,4 +52,20 @@ the standalone decorators:
 - `root`: Root directory to scan. Defaults to current directory.
 - `reload`: If True, re-scan files on every request (dev mode).
 Defaults to False (scan once at init, cache results).
+
+
+**Methods:**
+
+#### `failed_files` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/providers/filesystem.py#L169" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+failed_files(self) -> Mapping[Path, str]
+```
+
+Files that failed to import, construct, or register components.
+
+The returned mapping is a snapshot of the most recent load. Import and
+construction failures are logged as warnings, registration failures as
+errors. Applications that need a strict startup policy can inspect this
+property without importing the modules again.
 

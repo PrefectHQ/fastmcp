@@ -2,11 +2,11 @@ name: Marvin Test Failure Analysis
 
 on:
   workflow_run:
-    workflows: ["Tests", "Run static analysis"]
+    workflows: ["CI"]
     types: [completed]
 
-# Serialize sibling completions and reruns without cancelling a diagnosis.
-# The script coalesces both workflows and skips an already-published CI state.
+# Serialize reruns without cancelling a diagnosis. The script skips an
+# already-published CI state.
 concurrency:
   group: marvin-ci-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
@@ -19,21 +19,20 @@ permissions:
 
 jobs:
   marvin-test-failure:
-    # A successful sibling completion can be the event that makes all failed
-    # jobs available. Classification happens before any model call.
+    # Only PR runs get a diagnosis. Classification happens before any model call.
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout trusted workflow code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
       - name: Collect investigation context
         id: collect
-        uses: actions/github-script@v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const { collect } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/analyze-ci-failure.mjs`);
@@ -41,7 +40,7 @@ jobs:
 
       - name: Checkout PR source for reading
         if: steps.collect.outputs.ready == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ steps.collect.outputs.repository }}
           ref: ${{ steps.collect.outputs.sha }}
@@ -100,7 +99,7 @@ jobs:
       - name: Validate investigation result
         if: steps.collect.outputs.ready == 'true'
         id: analyze
-        uses: actions/github-script@v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const { acceptResult } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/analyze-ci-failure.mjs`);
@@ -109,7 +108,7 @@ jobs:
       - name: Generate narrowly scoped publishing token
         if: steps.analyze.outputs.publish == 'true'
         id: marvin-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ secrets.MARVIN_APP_ID }}
           private-key: ${{ secrets.MARVIN_APP_PRIVATE_KEY }}
@@ -120,7 +119,7 @@ jobs:
 
       - name: Publish current diagnosis
         if: steps.analyze.outputs.publish == 'true'
-        uses: actions/github-script@v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           github-token: ${{ steps.marvin-token.outputs.token }}
           script: |

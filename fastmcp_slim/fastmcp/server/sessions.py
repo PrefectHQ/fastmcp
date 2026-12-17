@@ -56,7 +56,7 @@ from typing import (
 from uuid import uuid4
 
 from mcp.server.auth.provider import principal_components
-from uncalled_for import Dependency
+from uncalled_for import Provider as DependencyProvider
 
 from fastmcp.exceptions import FastMCPError
 from fastmcp.server.dependencies import get_access_token, get_server, get_session
@@ -142,11 +142,23 @@ def current_principal() -> str | None:
     Returns the `(client_id, issuer, subject)` triple encoded as compact JSON, or
     `None` on an unauthenticated request. Two users of one OAuth client are
     distinct principals whenever the token verifier supplies a subject.
+
+    A token without a subject (e.g. an introspection response that omits `sub`)
+    does not say which user of the client it belongs to, so the triple alone
+    would put every such user of one client in a single shared namespace.
+    Instead the principal is narrowed to that access token, identified by its
+    SHA-256 digest: state is never shared between tokens, at the cost of not
+    carrying over to the same user's next token.
     """
     token = get_access_token()
     if token is None:
         return None
-    return json.dumps(principal_components(token), separators=(",", ":"))
+    components: list[str | None] = list(principal_components(token))
+    if not token.subject:
+        components.append(
+            hashlib.sha256(token.token.encode("utf-8", "surrogatepass")).hexdigest()
+        )
+    return json.dumps(components, separators=(",", ":"))
 
 
 def _principal_segment(principal: str | None) -> str:
@@ -401,7 +413,7 @@ def _current_user_session() -> UserSession | None:
     )
 
 
-class _CurrentSession(Dependency["Session"]):
+class _CurrentSession(DependencyProvider["Session"]):
     """Dependency that injects a per-user `Session` keyed by the request principal.
 
     Mirrors `_CurrentContext`: a `session: UserSession` parameter is rewritten to
@@ -425,7 +437,7 @@ class _CurrentSession(Dependency["Session"]):
         return None
 
 
-class _OptionalCurrentSession(Dependency["Session | None"]):
+class _OptionalCurrentSession(DependencyProvider["Session | None"]):
     """Dependency for an *optional* per-user session (`session: UserSession | None`).
 
     Mirrors `_OptionalCurrentContext`: when the request carries no authenticated

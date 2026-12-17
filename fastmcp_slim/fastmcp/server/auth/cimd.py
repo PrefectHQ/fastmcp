@@ -21,7 +21,7 @@ import json
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
@@ -37,12 +37,19 @@ from fastmcp.server.auth.ssrf import (
     ssrf_safe_fetch_response,
     validate_url,
 )
+from fastmcp.utilities.auth import decode_jwt_header
 from fastmcp.utilities.logging import get_logger
 
 if TYPE_CHECKING:
     from fastmcp.server.auth.providers.jwt import JWTVerifier
 
 logger = get_logger(__name__)
+
+# Signing algorithms accepted for private_key_jwt assertions: the RSA and EC
+# families whose public keys can be published in a client's JWKS.
+ASSERTION_ALGORITHMS = frozenset(
+    {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"}
+)
 
 
 def _jwk_to_pem(key_data: dict[str, Any]) -> str:
@@ -158,7 +165,9 @@ class CIMDDocument(BaseModel):
                 raise ValueError(
                     f"CIMD redirect_uri must have a scheme (e.g. http:// or https://): {uri!r}"
                 )
-            if not parsed.netloc and not uri.startswith("urn:"):
+            # Private-use schemes (RFC 8252 section 7.1, e.g. com.example.app:/cb)
+            # have no host, so only http(s) redirects must name one.
+            if parsed.scheme in ("http", "https") and not parsed.netloc:
                 raise ValueError(f"CIMD redirect_uri must have a host: {uri!r}")
         return v
 
@@ -269,7 +278,7 @@ class CIMDFetcher:
             try:
                 dt = parsedate_to_datetime(normalized["expires"])
                 if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
+                    dt = dt.replace(tzinfo=UTC)
                 expires_at = dt.timestamp()
             except (TypeError, ValueError):
                 logger.debug(
@@ -550,16 +559,27 @@ class CIMDAssertionValidator:
         # Periodic cleanup of expired JTIs
         self._maybe_cleanup()
 
-        # 1. Validate CIMD document has key material and get/create verifier
+        # 1. Validate CIMD document has key material and get/create verifier.
+        # The verifier only accepts keys of the type its algorithm needs, so
+        # taking the algorithm from the header cannot widen what the client's
+        # own JWKS permits.
+        try:
+            algorithm = decode_jwt_header(assertion).get("alg")
+        except (ValueError, AttributeError) as e:
+            raise ValueError(f"Invalid JWT assertion: {e}") from e
+        if not isinstance(algorithm, str) or algorithm not in ASSERTION_ALGORITHMS:
+            raise ValueError(f"Unsupported assertion algorithm: {algorithm!r}")
+
         if cimd_doc.jwks_uri:
             jwks_uri_str = str(cimd_doc.jwks_uri)
-            cache_key = f"{jwks_uri_str}|{client_id}|{token_endpoint}"
+            cache_key = f"{jwks_uri_str}|{client_id}|{token_endpoint}|{algorithm}"
             verifier = self._verifier_cache.get(cache_key)
             if verifier is None:
                 verifier = _JWTVerifier(
                     jwks_uri=jwks_uri_str,
                     issuer=client_id,
                     audience=token_endpoint,
+                    algorithm=algorithm,
                     ssrf_safe=True,
                 )
                 if len(self._verifier_cache) >= self._verifier_cache_max_size:
@@ -573,6 +593,7 @@ class CIMDAssertionValidator:
                 public_key=public_key,
                 issuer=client_id,
                 audience=token_endpoint,
+                algorithm=algorithm,
             )
         else:
             raise ValueError(
@@ -718,6 +739,8 @@ class CIMDClientManager:
         enable_cimd: bool = True,
         default_scope: str = "",
         allowed_redirect_uri_patterns: list[str] | None = None,
+        *,
+        valid_scopes: list[str] | None = None,
     ):
         """Initialize CIMD client manager.
 
@@ -725,14 +748,32 @@ class CIMDClientManager:
             enable_cimd: Whether CIMD support is enabled
             default_scope: Default scope for CIMD clients if not specified in document
             allowed_redirect_uri_patterns: Allowed redirect URI patterns (proxy's config)
+            valid_scopes: Scopes the server allows clients to request. When set,
+                document-declared scopes are intersected with this allowlist.
+                Keyword-only so the existing positional signature is unchanged.
         """
         self.enabled = enable_cimd
         self.default_scope = default_scope
+        self.valid_scopes = valid_scopes
         self.allowed_redirect_uri_patterns = allowed_redirect_uri_patterns
 
         self._fetcher = CIMDFetcher()
         self._assertion_validator = CIMDAssertionValidator()
         self.logger = get_logger(__name__)
+
+    def restrict_scope(self, scope: str | None) -> str | None:
+        """Intersect a scope string with the server's valid_scopes allowlist.
+
+        CIMD documents are client-controlled, so a declared scope must never
+        widen the server's policy. Returns None when no requested scope
+        survives the intersection. When valid_scopes is unset (direct manager
+        use), the input is returned unchanged.
+        """
+        if scope is None or self.valid_scopes is None:
+            return scope
+        allowed = set(self.valid_scopes)
+        filtered = " ".join(s for s in scope.split(" ") if s and s in allowed)
+        return filtered or None
 
     def is_cimd_client_id(self, client_id: str) -> bool:
         """Check if client_id is a CIMD URL.
@@ -771,6 +812,16 @@ class CIMDClientManager:
         from fastmcp.server.auth.oauth_proxy.models import ProxyDCRClient
 
         # Create synthetic client from CIMD document.
+        # The document is client-controlled, so its declared scope must not
+        # widen the server's allowlist: only grant scopes that are also in
+        # valid_scopes. A deliberately out-of-policy scope then fails the SDK
+        # scope gate instead of being forwarded upstream. When the document
+        # omits scope, fall back to the manager's default unchanged.
+        if cimd_doc.scope:
+            scope = self.restrict_scope(cimd_doc.scope)
+        else:
+            scope = self.default_scope
+
         # Keep CIMD redirect_uris as strings on the document itself so wildcard
         # patterns like http://localhost:*/callback remain valid.
         redirect_uris = None
@@ -779,7 +830,7 @@ class CIMDClientManager:
             client_secret=None,
             redirect_uris=redirect_uris,
             grant_types=cimd_doc.grant_types,
-            scope=cimd_doc.scope or self.default_scope,
+            scope=scope,
             token_endpoint_auth_method=cimd_doc.token_endpoint_auth_method,
             allowed_redirect_uri_patterns=self.allowed_redirect_uri_patterns,
             client_name=cimd_doc.client_name,

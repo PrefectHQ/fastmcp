@@ -13,6 +13,8 @@ from mcp_types import (
     SamplingMessage,
     TextContent,
     TextResourceContents,
+    ToolChoice,
+    ToolResultContent,
     ToolUseContent,
 )
 from openai import AsyncOpenAI
@@ -24,6 +26,7 @@ from openai.types.chat import (
     ChatCompletionContentPartTextParam,
     ChatCompletionMessage,
     ChatCompletionSystemMessageParam,
+    ChatCompletionToolMessageParam,
     ChatCompletionUserMessageParam,
 )
 from openai.types.chat.chat_completion import Choice
@@ -174,6 +177,99 @@ def test_convert_list_content_with_image_and_text():
     )
 
 
+def test_convert_tool_result_preserves_text():
+    msgs = OpenAISamplingHandler._convert_to_openai_messages(
+        system_prompt=None,
+        messages=[
+            SamplingMessage(
+                role="user",
+                content=ToolResultContent(
+                    type="tool_result",
+                    tool_use_id="call_1",
+                    content=[TextContent(type="text", text="result")],
+                ),
+            )
+        ],
+    )
+
+    assert msgs == [
+        {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": "result",
+        }
+    ]
+
+
+@pytest.mark.parametrize("as_block_list", [False, True], ids=["single", "list"])
+@pytest.mark.parametrize(
+    "result_content",
+    [
+        pytest.param(
+            [ImageContent(type="image", data="YWJj", mime_type="image/png")],
+            id="image-only",
+        ),
+        pytest.param(
+            [
+                TextContent(type="text", text="caption"),
+                ImageContent(type="image", data="YWJj", mime_type="image/png"),
+            ],
+            id="text-and-image",
+        ),
+    ],
+)
+def test_convert_tool_result_rejects_unsupported_images(
+    as_block_list: bool, result_content: list[TextContent | ImageContent]
+):
+    tool_result = ToolResultContent(
+        type="tool_result", tool_use_id="call_1", content=result_content
+    )
+    message_content = [tool_result] if as_block_list else tool_result
+
+    with pytest.raises(
+        ValueError, match="ImageContent in tool results is not supported"
+    ):
+        OpenAISamplingHandler._convert_to_openai_messages(
+            system_prompt=None,
+            messages=[SamplingMessage(role="user", content=message_content)],
+        )
+
+
+@pytest.mark.parametrize(
+    "result_content",
+    [
+        pytest.param(
+            [AudioContent(type="audio", data="YWJj", mime_type="audio/wav")],
+            id="audio-only",
+        ),
+        pytest.param(
+            [
+                TextContent(type="text", text="caption"),
+                AudioContent(type="audio", data="YWJj", mime_type="audio/wav"),
+            ],
+            id="text-and-audio",
+        ),
+    ],
+)
+@pytest.mark.parametrize("as_block_list", [False, True], ids=["single", "list"])
+def test_convert_tool_result_rejects_audio(
+    as_block_list: bool, result_content: list[TextContent | AudioContent]
+):
+    """Audio nested in a tool result must fail loudly instead of being dropped."""
+    tool_result = ToolResultContent(
+        type="tool_result", tool_use_id="call_1", content=result_content
+    )
+    message_content = [tool_result] if as_block_list else tool_result
+
+    with pytest.raises(
+        ValueError, match="AudioContent in tool results is not supported by OpenAI"
+    ):
+        OpenAISamplingHandler._convert_to_openai_messages(
+            system_prompt=None,
+            messages=[SamplingMessage(role="user", content=message_content)],
+        )
+
+
 def test_convert_image_in_assistant_message_raises():
     with pytest.raises(ValueError, match="ImageContent is only supported in user"):
         OpenAISamplingHandler._convert_to_openai_messages(
@@ -317,7 +413,52 @@ async def test_chat_completion_to_create_message_result():
         content=TextContent(type="text", text="HELPFUL CONTENT FROM A VERY SMART LLM"),
         role="assistant",
         model="gpt-4o-mini",
+        stop_reason="endTurn",
     )
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "expected"),
+    [("stop", "endTurn"), ("length", "maxTokens")],
+)
+def test_chat_completion_to_create_message_result_maps_stop_reason(
+    finish_reason: Any, expected: str
+):
+    """Without tools, a reply cut off at max_tokens must say so too."""
+    chat_completion = ChatCompletion(
+        id="123",
+        created=123,
+        model="gpt-4o-mini",
+        object="chat.completion",
+        choices=[
+            Choice(
+                message=ChatCompletionMessage(content="partial", role="assistant"),
+                finish_reason=finish_reason,
+                index=0,
+            )
+        ],
+    )
+
+    result = OpenAISamplingHandler._chat_completion_to_create_message_result(
+        chat_completion
+    )
+
+    assert result.stop_reason == expected
+
+
+@pytest.mark.parametrize(
+    ("tool_choice", "expected"),
+    [
+        (ToolChoice(mode="auto"), "auto"),
+        (ToolChoice(mode="required"), "required"),
+        (ToolChoice(mode="none"), "none"),
+        # `mode` is optional in the MCP schema; leaving it out means auto.
+        (ToolChoice(), "auto"),
+    ],
+    ids=["auto", "required", "none", "omitted"],
+)
+def test_convert_tool_choice_to_openai(tool_choice: ToolChoice, expected: str):
+    assert OpenAISamplingHandler._convert_tool_choice_to_openai(tool_choice) == expected
 
 
 def test_convert_messages_raises_on_unsupported_content_type():
@@ -340,3 +481,129 @@ def test_convert_messages_raises_on_unsupported_content_type():
 
     with pytest.raises(ValueError, match="Unsupported content type for OpenAI"):
         OpenAISamplingHandler._convert_to_openai_messages(None, [msg])
+
+
+def test_convert_user_message_with_tool_result_and_text():
+    """A user message mixing ToolResultContent with follow-up text must emit
+    the tool message before the user text.
+
+    https://github.com/PrefectHQ/fastmcp/issues/5182 — the tool result was
+    silently dropped, leaving an assistant tool_calls message with no
+    responding tool message (an OpenAI API error) and hiding the tool output
+    from the model.
+    """
+    msgs = OpenAISamplingHandler._convert_to_openai_messages(
+        system_prompt=None,
+        messages=[
+            SamplingMessage(
+                role="assistant",
+                content=[
+                    ToolUseContent(
+                        type="tool_use",
+                        id="call_1",
+                        name="get_weather",
+                        input={"city": "Paris"},
+                    )
+                ],
+            ),
+            SamplingMessage(
+                role="user",
+                content=[
+                    ToolResultContent(
+                        type="tool_result",
+                        tool_use_id="call_1",
+                        content=[TextContent(type="text", text="18C sunny")],
+                    ),
+                    TextContent(type="text", text="Now write the forecast."),
+                ],
+            ),
+        ],
+    )
+
+    assert [m["role"] for m in msgs] == ["assistant", "tool", "user"]
+    assert msgs[1] == ChatCompletionToolMessageParam(
+        role="tool", tool_call_id="call_1", content="18C sunny"
+    )
+    assert msgs[2] == ChatCompletionUserMessageParam(
+        role="user",
+        content=[
+            ChatCompletionContentPartTextParam(
+                type="text", text="Now write the forecast."
+            )
+        ],
+    )
+
+
+def test_convert_user_message_with_tool_result_and_image():
+    """Mixed tool result + image content also emits the tool message first."""
+    msgs = OpenAISamplingHandler._convert_to_openai_messages(
+        system_prompt=None,
+        messages=[
+            SamplingMessage(
+                role="assistant",
+                content=[
+                    ToolUseContent(
+                        type="tool_use",
+                        id="call_1",
+                        name="capture",
+                        input={},
+                    )
+                ],
+            ),
+            SamplingMessage(
+                role="user",
+                content=[
+                    ToolResultContent(
+                        type="tool_result",
+                        tool_use_id="call_1",
+                        content=[TextContent(type="text", text="done")],
+                    ),
+                    ImageContent(
+                        type="image",
+                        data="aGVsbG8=",
+                        mime_type="image/png",
+                    ),
+                ],
+            ),
+        ],
+    )
+
+    assert [m["role"] for m in msgs] == ["assistant", "tool", "user"]
+    assert msgs[1] == ChatCompletionToolMessageParam(
+        role="tool", tool_call_id="call_1", content="done"
+    )
+    assert msgs[2] == ChatCompletionUserMessageParam(
+        role="user",
+        content=[
+            ChatCompletionContentPartImageParam(
+                type="image_url",
+                image_url={"url": "data:image/png;base64,aGVsbG8="},
+            )
+        ],
+    )
+
+
+def test_convert_tool_result_only_user_message_unchanged():
+    """A user message with only a tool result still emits just the tool
+    message (assistant tool_calls message came in a previous message)."""
+    msgs = OpenAISamplingHandler._convert_to_openai_messages(
+        system_prompt=None,
+        messages=[
+            SamplingMessage(
+                role="user",
+                content=[
+                    ToolResultContent(
+                        type="tool_result",
+                        tool_use_id="call_1",
+                        content=[TextContent(type="text", text="18C sunny")],
+                    )
+                ],
+            ),
+        ],
+    )
+
+    assert msgs == [
+        ChatCompletionToolMessageParam(
+            role="tool", tool_call_id="call_1", content="18C sunny"
+        )
+    ]

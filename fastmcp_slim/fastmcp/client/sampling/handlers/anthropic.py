@@ -1,7 +1,7 @@
 """Anthropic sampling handler for FastMCP."""
 
 from collections.abc import Iterator, Sequence
-from typing import Any
+from typing import Any, cast
 
 from mcp_types import (
     AudioContent,
@@ -52,6 +52,18 @@ _ANTHROPIC_IMAGE_MEDIA_TYPES = frozenset(
 )
 
 
+def _stop_reason(message: Message) -> StopReason:
+    """Map Anthropic's stop reason to MCP's, so a caller can tell a reply cut off
+    at max_tokens from a finished one."""
+    if message.stop_reason == "tool_use":
+        return "toolUse"
+    if message.stop_reason == "max_tokens":
+        return "maxTokens"
+    if message.stop_reason == "stop_sequence":
+        return "stopSequence"
+    return "endTurn"
+
+
 def _image_content_to_anthropic_block(content: ImageContent) -> ImageBlockParam:
     """Convert MCP ImageContent to Anthropic ImageBlockParam."""
     if content.mime_type not in _ANTHROPIC_IMAGE_MEDIA_TYPES:
@@ -67,6 +79,32 @@ def _image_content_to_anthropic_block(content: ImageContent) -> ImageBlockParam:
             data=content.data,
         ),
     )
+
+
+def _tool_result_content_to_anthropic(
+    content: Sequence[Any],
+) -> str | list[TextBlockParam | ImageBlockParam]:
+    """Preserve text and image blocks inside Anthropic tool results.
+
+    Anthropic tool results accept text and image blocks only, so audio is
+    rejected rather than silently dropped.
+    """
+    content_blocks: list[TextBlockParam | ImageBlockParam] = []
+    for item in content:
+        if isinstance(item, TextContent):
+            content_blocks.append(TextBlockParam(type="text", text=item.text))
+        elif isinstance(item, ImageContent):
+            content_blocks.append(_image_content_to_anthropic_block(item))
+        elif isinstance(item, AudioContent):
+            raise ValueError(
+                "AudioContent in tool results is not supported by Anthropic"
+            )
+
+    if not content_blocks:
+        return ""
+    if len(content_blocks) == 1 and isinstance(content[0], TextContent):
+        return content[0].text
+    return content_blocks
 
 
 class AnthropicSamplingHandler:
@@ -114,16 +152,19 @@ class AnthropicSamplingHandler:
         if params.tools:
             anthropic_tools = self._convert_tools_to_anthropic(params.tools)
 
-        # Convert tool_choice to Anthropic format
-        # Returns None if mode is "none", signaling tools should be omitted
+        # Convert tool_choice to Anthropic format. Tools are always sent
+        # when provided: dropping them while the history still holds
+        # tool_use/tool_result blocks makes Anthropic reject the request,
+        # so "none" is expressed as tool_choice {"type": "none"} instead.
+        # Conversely, tool_choice is only sent alongside tool definitions:
+        # Anthropic rejects a request that specifies tool_choice without
+        # tools, so a plain completion (tools omitted or empty) must not
+        # carry one.
         anthropic_tool_choice: ToolChoiceParam | None = None
-        if params.tool_choice:
-            converted = self._convert_tool_choice_to_anthropic(params.tool_choice)
-            if converted is None:
-                # tool_choice="none" means don't use tools
-                anthropic_tools = None
-            else:
-                anthropic_tool_choice = converted
+        if params.tool_choice and anthropic_tools is not None:
+            anthropic_tool_choice = self._convert_tool_choice_to_anthropic(
+                params.tool_choice
+            )
 
         # Build kwargs to avoid sentinel type compatibility issues across
         # anthropic SDK versions (NotGiven vs Omit)
@@ -217,18 +258,7 @@ class AnthropicSamplingHandler:
                             "AudioContent is not supported by the Anthropic API"
                         )
                     elif isinstance(item, ToolResultContent):
-                        # Extract text content from the result
-                        result_content: str | list[TextBlockParam] = ""
-                        if item.content:
-                            text_blocks: list[TextBlockParam] = [
-                                TextBlockParam(type="text", text=sub_item.text)
-                                for sub_item in item.content
-                                if isinstance(sub_item, TextContent)
-                            ]
-                            if len(text_blocks) == 1:
-                                result_content = text_blocks[0]["text"]
-                            elif text_blocks:
-                                result_content = text_blocks
+                        result_content = _tool_result_content_to_anthropic(item.content)
 
                         content_blocks.append(
                             ToolResultBlockParam(
@@ -271,17 +301,7 @@ class AnthropicSamplingHandler:
 
             # Handle ToolResultContent (user's tool results)
             if isinstance(content, ToolResultContent):
-                result_content_str: str | list[TextBlockParam] = ""
-                if content.content:
-                    text_parts: list[TextBlockParam] = [
-                        TextBlockParam(type="text", text=item.text)
-                        for item in content.content
-                        if isinstance(item, TextContent)
-                    ]
-                    if len(text_parts) == 1:
-                        result_content_str = text_parts[0]["text"]
-                    elif text_parts:
-                        result_content_str = text_parts
+                result_content = _tool_result_content_to_anthropic(content.content)
 
                 anthropic_messages.append(
                     MessageParam(
@@ -290,7 +310,7 @@ class AnthropicSamplingHandler:
                             ToolResultBlockParam(
                                 type="tool_result",
                                 tool_use_id=content.tool_use_id,
-                                content=result_content_str,
+                                content=result_content,
                                 is_error=content.is_error
                                 if content.is_error
                                 else False,
@@ -348,6 +368,7 @@ class AnthropicSamplingHandler:
                 content=TextContent(type="text", text=text),
                 role="assistant",
                 model=message.model,
+                stop_reason=_stop_reason(message),
             )
 
         raise ValueError(
@@ -386,20 +407,20 @@ class AnthropicSamplingHandler:
     @staticmethod
     def _convert_tool_choice_to_anthropic(
         tool_choice: ToolChoice,
-    ) -> ToolChoiceParam | None:
-        """Convert MCP tool_choice to Anthropic format.
-
-        Returns None for "none" mode, signaling that tools should be omitted
-        from the request entirely (Anthropic doesn't have an explicit "none" option).
-        """
-        if tool_choice.mode == "auto":
+    ) -> ToolChoiceParam:
+        """Convert MCP tool_choice to Anthropic format."""
+        # `mode` is optional in the MCP schema; an omitted mode means "auto".
+        if tool_choice.mode in ("auto", None):
             return ToolChoiceAutoParam(type="auto")
         elif tool_choice.mode == "required":
             return ToolChoiceAnyParam(type="any")
         elif tool_choice.mode == "none":
-            # Anthropic doesn't have a "none" option - return None to signal
-            # that tools should be omitted from the request entirely
-            return None
+            # Plain dict, not ToolChoiceNoneParam: that type only exists in
+            # anthropic>=0.49.0, while the handler supports 0.48.0 through
+            # 1.x. A TypedDict is wire-identical to its dict at runtime, so
+            # this keeps "none" working on the 0.48.0 floor too; the cast
+            # covers SDKs whose ToolChoiceParam union has no "none" member.
+            return cast(ToolChoiceParam, {"type": "none"})
         else:
             raise ValueError(f"Unsupported tool_choice mode: {tool_choice.mode!r}")
 
@@ -410,19 +431,6 @@ class AnthropicSamplingHandler:
         """Convert Anthropic response to CreateMessageResultWithTools."""
         if len(message.content) == 0:
             raise ValueError("No content in response from Anthropic")
-
-        # Determine stop reason
-        stop_reason: StopReason
-        if message.stop_reason == "tool_use":
-            stop_reason = "toolUse"
-        elif message.stop_reason == "end_turn":
-            stop_reason = "endTurn"
-        elif message.stop_reason == "max_tokens":
-            stop_reason = "maxTokens"
-        elif message.stop_reason == "stop_sequence":
-            stop_reason = "endTurn"
-        else:
-            stop_reason = "endTurn"
 
         # Build content list
         content: list[SamplingMessageContentBlock] = []
@@ -451,5 +459,5 @@ class AnthropicSamplingHandler:
             content=content,
             role="assistant",
             model=message.model,
-            stop_reason=stop_reason,
+            stop_reason=_stop_reason(message),
         )

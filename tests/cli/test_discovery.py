@@ -182,8 +182,8 @@ class TestParseMcpConfig:
         original_read_text = Path.read_text
 
         def _tracking_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
-            assert kwargs.get("encoding") == "utf-8", (
-                "path.read_text() must pass encoding='utf-8' explicitly"
+            assert kwargs.get("encoding") == "utf-8-sig", (
+                "path.read_text() must pass encoding='utf-8-sig' explicitly"
             )
             return original_read_text(self, *args, **kwargs)
 
@@ -322,6 +322,50 @@ class TestScanClaudeCode:
         assert len(servers) == 1
         assert servers[0].name == "api"
 
+    def test_project_servers_match_posix_path_key(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Claude Code on Windows stores project keys with forward slashes."""
+        monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
+        project_dir = tmp_path / "my-project"
+        project_dir.mkdir()
+        config_path = tmp_path / ".claude.json"
+        _write_config(
+            config_path,
+            _claude_code_config(
+                project_path=project_dir.resolve().as_posix(),
+                project_servers={"api": {"url": "http://localhost:8000/mcp"}},
+            ),
+        )
+        servers = _scan_claude_code(project_dir)
+        assert len(servers) == 1
+        assert servers[0].name == "api"
+
+    def test_duplicate_project_key_spellings_use_one_entry(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
+        project_dir = tmp_path / "my-project"
+        project_dir.mkdir()
+        posix_dir = project_dir.resolve().as_posix()
+        config_path = tmp_path / ".claude.json"
+        _write_config(
+            config_path,
+            {
+                "projects": {
+                    f"{posix_dir}/": {
+                        "mcpServers": {"api": {"url": "http://localhost:8000/mcp"}}
+                    },
+                    posix_dir.replace("/my-project", "/./my-project"): {
+                        "mcpServers": {"api": {"url": "http://localhost:9000/mcp"}}
+                    },
+                }
+            },
+        )
+        servers = _scan_claude_code(project_dir)
+        assert len(servers) == 1
+        assert servers[0].name == "api"
+
     def test_global_and_project_combined(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
@@ -388,14 +432,22 @@ class TestScanClaudeCode:
 
 
 class TestScanCursorWorkspace:
-    def test_finds_config_in_cwd(self, tmp_path: Path):
+    def test_finds_config_in_cwd(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(
+            "fastmcp.cli.discovery.Path.home", lambda: tmp_path / "home"
+        )
         cursor_path = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_path, _STDIO_CONFIG)
         servers = _scan_cursor_workspace(tmp_path)
         assert len(servers) == 2
         assert all(s.source == "cursor" for s in servers)
 
-    def test_finds_config_in_parent(self, tmp_path: Path):
+    def test_finds_config_in_parent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(
+            "fastmcp.cli.discovery.Path.home", lambda: tmp_path / "home"
+        )
         cursor_path = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_path, _STDIO_CONFIG)
         child = tmp_path / "src" / "deep"
@@ -463,6 +515,108 @@ class TestScanGemini:
         servers = _scan_gemini(project_dir)
         assert len(servers) == 2
 
+    @pytest.mark.parametrize("name", ["weather", "gemini:weather"])
+    def test_project_overrides_user(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    ):
+        home = tmp_path / "home"
+        project = home / "project"
+        monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: home)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+        user_path = home / ".gemini" / "settings.json"
+        project_path = project / ".gemini" / "settings.json"
+        _write_config(
+            user_path,
+            {
+                "mcpServers": {
+                    "weather": {"httpUrl": "https://user.example/mcp"},
+                    "user-only": {"command": "user-command"},
+                }
+            },
+        )
+        _write_config(
+            project_path,
+            {
+                "mcpServers": {
+                    "weather": {"httpUrl": "https://project.example/mcp"},
+                    "project-only": {"command": "project-command"},
+                }
+            },
+        )
+
+        servers = _scan_gemini(project)
+        assert len(servers) == 3
+        by_name = {server.name: server for server in servers}
+        assert set(by_name) == {"weather", "user-only", "project-only"}
+        assert by_name["weather"].config_path == project_path
+        assert by_name["user-only"].config_path == user_path
+        assert by_name["project-only"].config_path == project_path
+        transport = resolve_name(name, project)
+        assert isinstance(transport, StreamableHttpTransport)
+        assert transport.url == "https://project.example/mcp"
+
+    def test_project_replaces_entire_stdio_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
+        project = tmp_path / "project"
+        _write_config(
+            tmp_path / ".gemini" / "settings.json",
+            {
+                "mcpServers": {
+                    "weather": {
+                        "command": "user-command",
+                        "args": ["user-arg"],
+                        "env": {"USER_ONLY": "user-value"},
+                    },
+                }
+            },
+        )
+        project_path = project / ".gemini" / "settings.json"
+        _write_config(
+            project_path,
+            {
+                "mcpServers": {
+                    "weather": {"command": "project-command"},
+                }
+            },
+        )
+
+        servers = _scan_gemini(project)
+        assert len(servers) == 1
+        assert servers[0].config_path == project_path
+        assert isinstance(servers[0].config, StdioMCPServer)
+        assert servers[0].config.command == "project-command"
+        assert servers[0].config.args == []
+        assert servers[0].config.env == {}
+
+    @pytest.mark.parametrize(
+        "project_contents", ["{", '{"mcpServers": {"weather": {}}}']
+    )
+    def test_invalid_project_preserves_user_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project_contents: str
+    ):
+        monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
+        user_path = tmp_path / ".gemini" / "settings.json"
+        _write_config(
+            user_path,
+            {
+                "mcpServers": {
+                    "weather": {"command": "user-command"},
+                }
+            },
+        )
+        project = tmp_path / "project"
+        project_path = project / ".gemini" / "settings.json"
+        project_path.parent.mkdir(parents=True)
+        project_path.write_text(project_contents)
+
+        servers = _scan_gemini(project)
+        assert len(servers) == 1
+        assert servers[0].config_path == user_path
+        assert isinstance(servers[0].config, StdioMCPServer)
+        assert servers[0].config.command == "user-command"
+
     def test_http_url_normalized(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         """Gemini uses ``httpUrl`` — verify it becomes ``url``."""
         monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
@@ -515,6 +669,90 @@ _GOOSE_CONFIG = {
 
 
 class TestScanGoose:
+    @pytest.fixture(params=["linux", "win32"])
+    def goose_config_path(
+        self,
+        request: pytest.FixtureRequest,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> Path:
+        monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
+        monkeypatch.setattr("fastmcp.cli.discovery.sys.platform", request.param)
+        config_root = tmp_path / "config-root"
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(config_root))
+        monkeypatch.setenv("APPDATA", str(config_root))
+        if request.param == "win32":
+            path = config_root / "Block" / "goose" / "config" / "config.yaml"
+        else:
+            path = config_root / "goose" / "config.yaml"
+        path.parent.mkdir(parents=True)
+        return path
+
+    @pytest.mark.parametrize(
+        "url", ["https://example.com/mcp", "https://example.com/sse"]
+    )
+    @pytest.mark.parametrize("headers", [None, {"X-Tenant": "test-only"}])
+    def test_streamable_http_discovery_and_resolution(
+        self,
+        goose_config_path: Path,
+        tmp_path: Path,
+        url: str,
+        headers: dict[str, str] | None,
+    ):
+        extension: dict[str, Any] = {
+            "enabled": True,
+            "type": "streamable_http",
+            "uri": url,
+        }
+        if headers is not None:
+            extension["headers"] = headers
+        config = {"extensions": {**_GOOSE_CONFIG["extensions"], "remote": extension}}
+        goose_config_path.write_text(yaml.dump(config), encoding="utf-8")
+
+        servers = {s.name: s for s in _scan_goose()}
+        assert set(servers) == {"tavily", "remote"}
+        remote = servers["remote"]
+        assert remote.qualified_name == "goose:remote"
+        assert remote.config_path == goose_config_path
+        assert isinstance(remote.config, RemoteMCPServer)
+        assert remote.config.url == url
+        assert remote.config.transport == "http"
+        assert remote.config.headers == (headers or {})
+        assert isinstance(servers["tavily"].config, StdioMCPServer)
+
+        transport = resolve_name("goose:remote", start_dir=tmp_path)
+        assert isinstance(transport, StreamableHttpTransport)
+        assert transport.url == url
+        assert transport.headers == (headers or {})
+
+    def test_skips_disabled_and_invalid_http_extensions(self, goose_config_path: Path):
+        goose_config_path.write_text(
+            yaml.dump(
+                {
+                    "extensions": {
+                        **_GOOSE_CONFIG["extensions"],
+                        "disabled-remote": {
+                            "enabled": False,
+                            "type": "streamable_http",
+                            "uri": "https://example.com/mcp",
+                        },
+                        "missing-uri": {"type": "streamable_http"},
+                        "invalid-headers": {
+                            "type": "streamable_http",
+                            "uri": "https://example.com/mcp",
+                            "headers": {"X-Tenant": []},
+                        },
+                        "legacy": {"type": "sse", "uri": "https://example.com/sse"},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        servers = {s.name: s for s in _scan_goose()}
+        assert set(servers) == {"tavily", "legacy"}
+        assert isinstance(servers["legacy"].config, RemoteMCPServer)
+        assert isinstance(servers["legacy"].config.to_transport(), SSETransport)
+
     def test_finds_stdio_extensions(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
@@ -560,8 +798,9 @@ class TestScanGoose:
 # ---------------------------------------------------------------------------
 
 
-def _suppress_user_scanners(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Suppress all scanners that read real user config files."""
+def _suppress_user_scanners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Suppress user scanners and confine the Cursor home read to the test tree."""
+    monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
     monkeypatch.setattr("fastmcp.cli.discovery._scan_claude_desktop", lambda: [])
     monkeypatch.setattr("fastmcp.cli.discovery._scan_claude_code", lambda start_dir: [])
     monkeypatch.setattr("fastmcp.cli.discovery._scan_gemini", lambda start_dir: [])
@@ -569,6 +808,46 @@ def _suppress_user_scanners(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestDiscoverServers:
+    def test_skips_non_utf8_cursor_config(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        _write_config(tmp_path / "mcp.json", _STDIO_CONFIG)
+        cursor_config = tmp_path / ".cursor" / "mcp.json"
+        cursor_config.parent.mkdir()
+        cursor_config.write_text(
+            '{"mcpServers": {"café": {"command": "python"}}}', encoding="cp1252"
+        )
+        _suppress_user_scanners(monkeypatch, tmp_path)
+
+        servers = discover_servers(start_dir=tmp_path)
+
+        assert f"Invalid UTF-8 in {cursor_config}" in caplog.text
+        assert {(server.source, server.name) for server in servers} == {
+            ("project", "weather"),
+            ("project", "github"),
+        }
+
+    def test_non_utf8_global_cursor_config_keeps_workspace_servers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        global_config = tmp_path / ".cursor" / "mcp.json"
+        global_config.parent.mkdir()
+        global_config.write_text(
+            '{"mcpServers": {"café": {"command": "python"}}}', encoding="cp1252"
+        )
+        workspace = tmp_path / "project"
+        _write_config(workspace / ".cursor" / "mcp.json", _REMOTE_CONFIG)
+        _suppress_user_scanners(monkeypatch, tmp_path)
+
+        servers = discover_servers(start_dir=workspace)
+        assert [(s.source, s.name) for s in servers] == [
+            ("cursor", name) for name in _REMOTE_CONFIG["mcpServers"]
+        ]
+        assert resolve_name(servers[0].name, start_dir=workspace) is not None
+
     def test_combines_sources(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         # Set up project mcp.json
         project_config = tmp_path / "mcp.json"
@@ -578,7 +857,7 @@ class TestDiscoverServers:
         cursor_config = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_config, _REMOTE_CONFIG)
 
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
 
         servers = discover_servers(start_dir=tmp_path)
         sources = {s.source for s in servers}
@@ -596,7 +875,7 @@ class TestDiscoverServers:
         cursor_config = tmp_path / ".cursor" / "mcp.json"
         _write_config(cursor_config, _STDIO_CONFIG)
 
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
 
         servers = discover_servers(start_dir=tmp_path)
         weather_servers = [s for s in servers if s.name == "weather"]
@@ -613,7 +892,7 @@ class TestResolveName:
     @pytest.fixture(autouse=True)
     def _isolate_scanners(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         """Suppress scanners that read real user configs and confine walks to tmp_path."""
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
         monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
 
     def test_unique_match(self, tmp_path: Path):
@@ -678,7 +957,7 @@ class TestResolveServerSpecNameFallback:
     def test_bare_name_resolves(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         config_path = tmp_path / "mcp.json"
         _write_config(config_path, _STDIO_CONFIG)
-        _suppress_user_scanners(monkeypatch)
+        _suppress_user_scanners(monkeypatch, tmp_path)
         monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
 
         # Monkeypatch resolve_name in client module to use our tmp_path

@@ -32,7 +32,7 @@ For page-by-page control over large catalogs, `list_tools_mcp()` returns one raw
 ```python
 async with client:
     page = await client.list_tools_mcp()
-    while page.next_cursor:
+    while page.next_cursor is not None:
         page = await client.list_tools_mcp(cursor=page.next_cursor)
 ```
 
@@ -75,11 +75,78 @@ async with client:
     )
 ```
 
+### Handle a two-second timeout
+
+When a tool call outlives its `timeout`, the client raises `MCPError` with the JSON-RPC code `REQUEST_TIMEOUT` (-32001). It does not raise `ToolError`, which is only for tools that report a failure. A bare `call_tool(..., timeout=2.0)` therefore ends the script with an unhandled `MCPError` when the tool is slow. Catch `MCPError`, report the timeout when the code matches, and re-raise everything else so real failures are not hidden.
+
+This server has one tool that takes five seconds:
+
+```python server.py
+import asyncio
+
+from fastmcp import FastMCP
+
+mcp = FastMCP("Slow Server")
+
+
+@mcp.tool
+async def slow_task() -> str:
+    """Take longer than the client is willing to wait."""
+    await asyncio.sleep(5)
+    return "done"
+
+
+if __name__ == "__main__":
+    mcp.run(show_banner=False)
+```
+
+This client starts that server over stdio, calls the tool with a two-second timeout, and reports the expected timeout:
+
+```python client.py
+import asyncio
+from pathlib import Path
+
+from mcp import MCPError
+from mcp_types import REQUEST_TIMEOUT
+
+from fastmcp import Client
+
+
+async def main():
+    async with Client(Path("server.py")) as client:
+        try:
+            result = await client.call_tool("slow_task", timeout=2.0)
+            print(result.data)
+        except MCPError as exc:
+            if exc.code != REQUEST_TIMEOUT:
+                raise
+            print(f"Timed out as expected: {exc.message}")
+
+
+asyncio.run(main())
+```
+
+Run it with `python client.py`. On FastMCP 4.2.8 the output is the following, and the process exits with code 0:
+
+```text
+Timed out as expected: Request 'tools/call' timed out
+```
+
+The same handler works when the client sets the timeout for every request with `Client(..., timeout=2.0)`, and over HTTP with `Client("http://127.0.0.1:8000/mcp")`. A per-call `timeout` takes precedence over the client-level one.
+
 ## Structured Results
 
 <VersionBadge version="2.10.0" />
 
 Tool execution returns a `CallToolResult` object. The `.data` property provides fully hydrated Python objects including complex types like datetimes and UUIDs, reconstructed from the server's output schema.
+
+Pydantic models can combine named fields with typed additional properties. The client retains those additional fields in `.data` and hydrates their values using the advertised schema, including inside nested objects and lists.
+
+Output schemas built from `anyOf`, `oneOf`, or `allOf`, such as a Pydantic discriminated union, are hydrated too: `anyOf` and `oneOf` become a union of the branch types, and `allOf` becomes one type with the merged fields.
+
+<Note>
+**Upgrading to 4.3:** before 4.3, a tool whose output schema used `oneOf` or `allOf` returned a plain `dict` in `.data`. It now returns a typed object, as `anyOf` already did, so `result.data["value"]` becomes `result.data.value`. The raw JSON is still available as a dictionary in `.structured_content`.
+</Note>
 
 ```python
 from datetime import datetime
@@ -116,9 +183,13 @@ async with client:
 <ResponseField name=".is_error" type="bool">
   Boolean indicating if the tool execution failed.
 </ResponseField>
+
+<ResponseField name=".meta" type="dict[str, Any] | None">
+  The `_meta` object the server attached to the result, if any.
+</ResponseField>
 </Card>
 
-For tools without output schemas or when deserialization fails, `.data` will be `None`. Fall back to content blocks in that case:
+Structured content without an output schema is returned as a dictionary in `.data`, including an empty object (`{}`). When structured content is absent or deserialization fails, `.data` is `None`. Fall back to content blocks in that case:
 
 ```python
 async with client:
@@ -190,6 +261,19 @@ async with client:
 ```
 
 See [Client Metadata](/servers/context#client-metadata) to learn how servers access this data.
+
+## Version Selection
+
+<VersionBadge version="3.0.0" />
+
+When a server exposes multiple versions of a tool, `call_tool()` runs the highest by default. Pass `version` to call a specific one:
+
+```python
+async with client:
+    result = await client.call_tool("calculate", {"x": 1, "y": 2}, version="1.0")
+```
+
+See [Version Discovery](/servers/versioning#version-discovery) for how to discover available versions.
 
 ## Raw Protocol Access
 

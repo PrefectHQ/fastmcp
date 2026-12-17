@@ -9,7 +9,7 @@ import { VersionBadge } from '/snippets/version-badge.mdx'
 
 <VersionBadge version="2.0.0" />
 
-FastMCP can automatically generate an MCP server from any OpenAPI specification, allowing AI models to interact with existing APIs through the MCP protocol. Instead of manually creating tools and resources, you provide an OpenAPI spec and FastMCP intelligently converts API endpoints into the appropriate MCP components.
+FastMCP can automatically generate an MCP server from any OpenAPI specification, allowing AI models to interact with existing APIs through the MCP protocol. Instead of manually creating tools and resources, you provide an OpenAPI spec and FastMCP converts API endpoints into the appropriate MCP components.
 
 <Note>
 Under the hood, OpenAPI integration uses OpenAPIProvider (v3.0.0+) to source tools from the specification. See [Providers](/servers/providers/overview) to understand how FastMCP sources components.
@@ -32,12 +32,12 @@ from fastmcp import FastMCP
 # Create an HTTP client for your API
 client = httpx2.AsyncClient(base_url="https://api.example.com")
 
-# Load your OpenAPI spec 
-openapi_spec = httpx2.get("https://api.example.com/openapi.json").json()
+# Load your OpenAPI spec
+spec = httpx2.get("https://api.example.com/openapi.json").json()
 
 # Create the MCP server
 mcp = FastMCP.from_openapi(
-    openapi_spec=openapi_spec,
+    openapi_spec=spec,
     client=client,
     name="My API Server"
 )
@@ -45,6 +45,8 @@ mcp = FastMCP.from_openapi(
 if __name__ == "__main__":
     mcp.run()
 ```
+
+Later examples that call `FastMCP.from_openapi()` reuse `spec` and `client` from this example.
 
 ### Authentication
 
@@ -67,17 +69,52 @@ mcp = FastMCP.from_openapi(
 )
 ```
 
+### Timeouts
+
+Requests from generated tools, resources, and resource templates use the timeout configured on the HTTP client you pass to `FastMCP.from_openapi()`. An `httpx2.AsyncClient` uses a five-second timeout for network inactivity by default. If your API takes longer to respond, configure the client before creating the MCP server:
+
+```python
+import httpx2
+from fastmcp import FastMCP
+
+api_client = httpx2.AsyncClient(
+    base_url="https://api.example.com",
+    timeout=30.0,
+)
+
+mcp = FastMCP.from_openapi(
+    openapi_spec=spec,
+    client=api_client,
+)
+```
+
+Use `timeout=None` on the HTTP client to disable timeouts, or an `httpx2.Timeout` instance to configure connect, read, write, and pool timeouts separately. See the [HTTPX2 timeout guide](https://pydantic.dev/docs/httpx2/advanced/timeouts/) for details.
+
+If you omit the `client` argument, FastMCP creates an HTTP client with a 30-second timeout using the first server URL in your OpenAPI specification.
+
+### Successful response schemas
+
+With output validation enabled (the default), generated tools accept the JSON schemas of all declared successful responses. For example, an operation can return a completed report with HTTP 200 or a job identifier with HTTP 202, even when those bodies have different fields. Error and `default` response schemas do not broaden the tool's output schema. An operation that also declares a bodiless success, such as HTTP 204, has no output schema because it may return without structured content.
+
+The primary response keeps its existing result format. If it is an object, object responses appear directly in `structured_content`; non-object alternatives use a `{"result": value}` wrapper, also present in `Client.call_tool(...).data`. If the primary response is non-object, all results use that wrapper and `.data` exposes the unwrapped value. `Client.call_tool(...).data` hydrates each object response to its own dataclass, so `result.data.report_id` keeps working for the HTTP 200 response and `result.data.job_id` works for the HTTP 202 response. Setting `validate_output=False` retains the primary response's existing behavior.
+
+## Upstream HTTP errors
+
+When an OpenAPI request receives a non-success status, FastMCP reports the status and reason to the MCP caller. HTTP 429 retains the rate-limit message, "Rate limited by upstream API, please retry later". If your HTTP client returns a redirect response, the error includes its `Location` header. Redirect following is controlled by the HTTP client configuration.
+
+JSON error bodies are rendered as JSON; HTML pages are omitted, and other response text is limited to 1,000 characters with a truncation marker. These details are shared by generated tools, resources, and resource templates. Configure `mask_error_details=True` on `FastMCP.from_openapi()` when callers should not see upstream error details.
+
 ## Route Mapping
 
 By default, FastMCP converts **every endpoint** in your OpenAPI specification into an MCP **Tool**. This provides a simple, predictable starting point that ensures all your API's functionality is immediately available to the vast majority of LLM clients which only support MCP tools.
 
 While this is a pragmatic default for maximum compatibility, you can easily customize this behavior. Internally, FastMCP uses an ordered list of `RouteMap` objects to determine how to map OpenAPI routes to various MCP component types.
 
-Each `RouteMap` specifies a combination of methods, patterns, and tags, as well as a corresponding MCP component type. Each OpenAPI route is checked against each `RouteMap` in order, and the first one that matches every criteria is used to determine its converted MCP type. A special type, `EXCLUDE`, can be used to exclude routes from the MCP server entirely.
+Each `RouteMap` specifies a combination of methods, patterns, and tags, as well as a corresponding MCP component type. Each OpenAPI route is checked against each `RouteMap` in order, and the first one that matches every criterion is used to determine its converted MCP type. A special type, `EXCLUDE`, can be used to exclude routes from the MCP server entirely.
 
 - **Methods**: HTTP methods to match (e.g. `["GET", "POST"]` or `"*"` for all)
 - **Pattern**: Regex pattern to match the route path (e.g. `r"^/users/.*"` or `r".*"` for all)
-- **Tags**: A set of OpenAPI tags that must all be present. An empty set (`{}`) means no tag filtering, so the route matches regardless of its tags.
+- **Tags**: A set of OpenAPI tags that must all be present. An empty set (`set()`, the default) means no tag filtering, so the route matches regardless of its tags.
 - **MCP type**: What MCP component type to create (`TOOL`, `RESOURCE`, `RESOURCE_TEMPLATE`, or `EXCLUDE`)
 - **MCP tags**: A set of custom tags to add to components created from matching routes
 
@@ -243,7 +280,7 @@ mcp = FastMCP.from_openapi(
 
 <VersionBadge version="2.5.0" />
 
-FastMCP automatically generates names for MCP components based on the OpenAPI specification. By default, it uses the `operationId` from your OpenAPI spec, up to the first double underscore (`__`).
+FastMCP automatically generates names for MCP components based on the OpenAPI specification. By default, it uses the `operationId` from your OpenAPI spec, up to the first double underscore (`__`). Routes without an `operationId` use their summary, or the HTTP method and path when there is no summary.
 
 All component names are automatically:
 - **Slugified**: Spaces and special characters are converted to underscores or removed
@@ -253,6 +290,8 @@ All component names are automatically:
 For more control over component names, you can provide an `mcp_names` dictionary that maps `operationId` values to your desired names. The `operationId` must be exactly as it appears in the OpenAPI spec. The provided name will always be slugified and truncated.
 
 ```python
+from fastmcp import FastMCP
+
 mcp = FastMCP.from_openapi(
     openapi_spec=spec,
     client=client,
@@ -277,6 +316,7 @@ FastMCP provides several ways to add tags to your MCP components, allowing you t
 You can add custom tags to components created from specific routes using the `mcp_tags` parameter in `RouteMap`. These tags will be applied to all components created from routes that match that particular route map.
 
 ```python
+from fastmcp import FastMCP
 from fastmcp.server.providers.openapi import RouteMap, MCPType
 
 mcp = FastMCP.from_openapi(
@@ -315,6 +355,8 @@ mcp = FastMCP.from_openapi(
 You can add tags to **all** components by providing a `tags` parameter when creating your MCP server. These global tags will be applied to every component created from your OpenAPI specification.
 
 ```python
+from fastmcp import FastMCP
+
 mcp = FastMCP.from_openapi(
     openapi_spec=spec,
     client=client,
@@ -368,6 +410,7 @@ Your `mcp_component_fn` is expected to modify the component in-place, not to ret
 </Tip>
 
 ```python
+from fastmcp import FastMCP
 from fastmcp.server.providers.openapi import (
     OpenAPITool,
     OpenAPIResource,
@@ -399,7 +442,25 @@ mcp = FastMCP.from_openapi(
 
 ## Request Parameter Handling
 
-FastMCP intelligently handles different types of parameters in OpenAPI requests:
+Tool arguments map to the parameters and request body that the operation declares. By default, FastMCP logs a warning and drops any other arguments. With [strict input validation](/servers/tools#validation-modes) enabled, the call fails instead, with an error naming the unknown arguments and the accepted ones, and no request is sent.
+
+The exception is a JSON request body whose schema allows `additionalProperties`, such as a Pydantic model with `extra="allow"`. Its tool schema allows additional properties too, and any argument that is not a declared parameter or body property is sent as an extra field of the body, in both modes.
+
+A header parameter that the operation declares takes the value the tool call supplies. Otherwise, headers you configure on the HTTP client are sent with each request, except `Host`, which FastMCP takes from the request URL. When the MCP server runs over HTTP, FastMCP also forwards headers from the incoming MCP request. Only `Authorization`, `Cookie`, connection headers such as `Host`, and MCP transport headers (`Mcp-Session-Id`, `Mcp-Protocol-Version`, ...) are left out, so any other header the client sends, including a custom credential like `X-Api-Key`, reaches the API. Forwarded headers only fill in headers that the outgoing request does not already set.
+
+Set `forward_client_headers` on `FastMCP.from_openapi`, `FastMCP.from_fastapi` or `OpenAPIProvider` to narrow this: `False` forwards no client headers, and a list of names forwards only those.
+
+```python
+mcp = FastMCP.from_openapi(
+    openapi_spec=spec,
+    client=client,
+    forward_client_headers=["X-Request-Id", "traceparent"],
+)
+```
+
+All of this applies to tools, resources, and resource templates.
+
+FastMCP handles each parameter location as follows.
 
 ### Query Parameters
 
@@ -417,12 +478,23 @@ await client.call_tool("search_products", {
 # The HTTP request will be: GET /products?category=electronics&min_price=100&brand=
 ```
 
+A query parameter declared as an object sends each of its keys as a separate parameter by default, and so does an object cookie parameter. FastMCP rejects a call when a key that the object's schema doesn't list:
+
+- is forbidden by the schema, with `additionalProperties: false`
+- would replace or repeat another parameter of the operation, or a query parameter or cookie you set on the HTTP client
+
+To keep a value such as a tenant ID out of callers' hands, set it with `params`, `cookies` or `headers` on the HTTP client, and leave it out of the spec you pass to FastMCP. A parameter or object property that the spec declares is the caller's to set, and it replaces the client's value.
+
 ### Path Parameters
 
 Path parameters are typically required by REST APIs. FastMCP:
 - Filters out `None` values
 - Validates that all required path parameters are provided
 - Raises clear errors for missing required parameters
+
+Path values must not contain `.` or `..` segments, including percent-encoded forms. Ordinary dotted names such as `report.json` are accepted.
+
+They must not contain slashes either, encoded or not. Many servers decode `%2F` before routing, so a `user_id` of `1/admin` could reach `/users/1/admin`, an endpoint your spec doesn't declare. If your API needs slashes in path values, such as GitLab project paths, pass `allow_path_slashes=True` to `FastMCP.from_openapi`, `FastMCP.from_fastapi` or `OpenAPIProvider`.
 
 ```python
 # ✅ This works
@@ -450,11 +522,52 @@ FastMCP handles array parameters according to OpenAPI specifications:
 # /items/red,blue,green
 ```
 
+OpenAPI's query styles define encodings for one level of values only. When a query array item or a query object property is itself an object or array, FastMCP sends that nested value as JSON, the same way it encodes nested values in form-urlencoded bodies. Scalar items and properties keep their usual encoding.
+
+```python
+# Object query parameter with style=deepObject, explode=true
+# {"filter": {"status": "open", "tags": ["a", "b"]}}
+# ?filter[status]=open&filter[tags]=["a", "b"]  (before URL encoding)
+```
+
 ### Headers
 
 Header parameters are automatically converted to strings and included in the HTTP request.
 
+### Cookies
+
+Cookie parameters use the OpenAPI `form` style, where `explode` defaults to `true`. Exploded arrays repeat the parameter name and exploded objects send one pair per property. With `explode=false`, arrays join with commas and objects use alternating key/value pairs. In that non-exploded form, commas, semicolons, and equals signs inside an item are percent-encoded so item boundaries stay unambiguous. Nested arrays and objects are rejected because form-style cookies carry only scalar values.
+
+```text
+# Array cookie, explode omitted or true
+Cookie: tags=red; tags=blue
+
+# Array cookie, explode=false
+Cookie: tags=red,blue
+
+# Object cookie, explode=false
+Cookie: prefs=theme,dark
+```
+
+### Multipart Request Bodies
+
+For `multipart/form-data`, non-empty string arrays use one form field per element. Calling a tool with `{"tags": ["a", "b"]}` sends two `tags` fields, so a backend reading repeated fields receives `["a", "b"]`.
+
+This applies when the property's `encoding` is omitted or explicitly uses the defaults: `style: form`, `explode: true`, `contentType: text/plain`, `allowReserved: false`, and no custom headers. Existing scalar fields and binary file parts keep their serialization.
+
+Object properties are sent as a JSON part with `Content-Type: application/json`, or the JSON `contentType` the property's `encoding` declares. Non-empty arrays of objects use one same-named JSON part per object. The property's schema decides this, so an empty array for an array-of-objects property is sent as the single JSON part `[]`. An `encoding` with a non-JSON `contentType` keeps the field as a Python string.
+
+Other arrays are sent as a single field holding the list's Python string representation. That covers other empty arrays (sent as `[]`), non-string arrays, and string arrays whose property declares a custom encoding such as `explode: false`, a JSON part, or a charset override.
+
+If a backend depended on Python list strings for non-empty string arrays, adapt it to read repeated fields.
+
 ### JSON Request Bodies
+
+Dictionary bodies without named properties use one tool argument containing the entire dictionary. For a dictionary schema titled `Labels`, calling the tool with `{"labels": {"team": "infra"}}` sends `{"team": "infra"}` to the API. Schemas without a title use the argument name `body`.
+
+When a whole-body JSON schema accepts `null`, passing `{"body": null}` sends the JSON document `null` with the declared JSON Content-Type. Omitting an optional whole-body argument sends no request body.
+
+If a whole-body argument shares a name with a path, query, header, or cookie parameter, the HTTP parameter receives a location suffix. For example, an array body titled `Values` and a query parameter named `values` become `values` and `values__query`; calling with `{"values": [1, 2], "values__query": "active"}` sends `[1, 2]` as the body and `?values=active` in the URL.
 
 For request bodies declared as `application/json` or a `+json` media type, pass strings, numbers, and booleans as their actual values. FastMCP JSON-encodes them and preserves the declared Content-Type, including media-type parameters. Do not JSON-encode a string yourself: passing `"true"` sends the JSON string `"true"`, while passing `True` sends the JSON boolean `true`.
 
@@ -476,3 +589,14 @@ await client.call_tool("create_pet", {
 The discriminator stays required; every variant field is optional, because only one variant applies to any given call.
 
 This trades local strictness for a schema models complete accurately. The generated schema permits any combination of variant fields, so sending `packSize` with `petType: "cat"` passes FastMCP's validation and is rejected by the API itself, exactly as it would be for any other HTTP client. Where two variants declare the same field differently, the declarations are combined with `anyOf` so that neither variant's constraints are advertised as applying to both.
+
+## Response Handling
+
+A tool returns a successful response according to its body. JSON bodies become structured content, validated against the output schema derived from the operation's success response. Text bodies (`text/*`, XML, YAML) are returned as text. Images and audio are returned as image and audio content, and any other binary body, such as a ZIP archive or PDF, as an embedded resource with base64 data and the response's media type. A body served as `application/octet-stream` or without a `Content-Type` is returned as text when it is valid UTF-8, and as binary otherwise.
+
+Only operations whose success responses all declare a JSON document get an output schema. Operations that can return a file or text, whether as an alternative media type or under another success status, don't, and neither do operations that describe a JSON response as `type: string, format: binary`, since that describes file content rather than a JSON document.
+
+```python
+result = await client.call_tool("download_report", {"report_id": "q3"})
+# result.content[0] is an EmbeddedResource whose blob holds the base64-encoded file
+```

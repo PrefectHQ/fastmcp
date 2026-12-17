@@ -4,6 +4,8 @@ This module tests the ssrf.py module which provides SSRF-protected HTTP fetching
 """
 
 import socket
+import threading
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
@@ -14,6 +16,7 @@ from fastmcp.server.auth.ssrf import (
     SSRFError,
     SSRFFetchError,
     is_ip_allowed,
+    resolve_hostname,
     ssrf_safe_fetch,
     validate_url,
 )
@@ -139,10 +142,50 @@ class TestValidateURL:
         with pytest.raises(SSRFError, match="must use HTTPS"):
             await validate_url("http://example.com/path")
 
+    async def test_resolve_hostname_preserves_resolver_order(self):
+        """Resolved addresses should keep getaddrinfo order after deduplication."""
+        infos = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+            (
+                socket.AF_INET6,
+                socket.SOCK_STREAM,
+                6,
+                "",
+                ("2001:4860:4860::8888", 443, 0, 0),
+            ),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+        ]
+
+        with patch("socket.getaddrinfo", return_value=infos):
+            assert await resolve_hostname("example.com") == [
+                "93.184.216.34",
+                "2001:4860:4860::8888",
+            ]
+
     async def test_missing_host_rejected(self):
         """URLs without host should be rejected."""
         with pytest.raises(SSRFError, match="must have a host"):
             await validate_url("https:///path")
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            pytest.param("https://example.com:70000/path", id="port-out-of-range"),
+            pytest.param("https://example.com:abc/path", id="port-non-numeric"),
+            pytest.param("https://example.com:0/path", id="port-zero"),
+        ],
+    )
+    async def test_malformed_port_rejected_as_ssrf_error(self, url: str):
+        """Malformed ports must surface as SSRFError, not a bare ValueError.
+
+        Regression test: reading parsed.port outside the urlparse guard let
+        urllib's ValueError escape, which callers (e.g. the OAuth proxy CIMD
+        path) only translate SSRFError from — surfacing as HTTP 500 instead
+        of a clean client error. Port 0 is likewise rejected instead of being
+        silently pinned to 443.
+        """
+        with pytest.raises(SSRFError, match="Invalid URL"):
+            await validate_url(url)
 
     async def test_root_path_rejected_when_required(self):
         """Root paths should be rejected when require_path=True."""
@@ -349,6 +392,27 @@ class TestSSRFSafeFetch:
 
             with pytest.raises(SSRFFetchError, match="too large"):
                 await ssrf_safe_fetch("https://example.com/api")
+
+    async def test_overall_timeout_bounds_dns_resolution(self):
+        """A slow DNS lookup must not outlive overall_timeout."""
+
+        release = threading.Event()
+
+        def slow_getaddrinfo(*args, **kwargs):
+            release.wait(timeout=0.5)
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+        with patch("socket.getaddrinfo", side_effect=slow_getaddrinfo):
+            start = time.monotonic()
+            try:
+                with pytest.raises(SSRFFetchError, match="Overall timeout exceeded"):
+                    await ssrf_safe_fetch(
+                        "https://slow-dns.example.com/api", overall_timeout=0.05
+                    )
+                elapsed = time.monotonic() - start
+            finally:
+                release.set()
+        assert elapsed < 0.3
 
 
 class TestJWKSSSRFProtection:

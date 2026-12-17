@@ -31,9 +31,10 @@ from fastmcp.client.client import CallToolResult, Client
 from fastmcp.client.transports import FastMCPTransport
 from fastmcp.prompts.base import Message, Prompt
 from fastmcp.prompts.function_prompt import FunctionPrompt
-from fastmcp.resources.base import Resource
+from fastmcp.resources.base import Resource, ResourceContent, ResourceResult
 from fastmcp.server.middleware.caching import (
     ANONYMOUS_AUTH_KEY,
+    CacheableResourceResult,
     CacheableToolResult,
     CallToolSettings,
     ResponseCachingMiddleware,
@@ -49,6 +50,7 @@ from fastmcp.server.middleware.middleware import (
 )
 from fastmcp.tools.base import Tool, ToolResult
 from fastmcp.utilities.tasks import TaskConfig
+from tests.conftest import user_meta
 
 TEST_URI = AnyUrl("https://test_uri")
 
@@ -395,6 +397,71 @@ class TestResponseCachingMiddlewareIntegration:
 
             assert pre_tool_list == post_tool_list
 
+    @pytest.mark.parametrize(
+        "contents",
+        [
+            b"",
+            b"hello",
+            b"\x89PNG\r\n\x1a\n",
+            bytes(range(256)),
+            "",
+            "hello",
+            "coffee \u2615",
+            "aGVsbG8=",
+            [
+                ResourceContent("text", meta={"item": "text"}),
+                ResourceContent(b"\xff\x00", meta={"item": "binary"}),
+                ResourceContent(b"hello", mime_type="text/plain"),
+            ],
+        ],
+        ids=[
+            "empty-bytes",
+            "ascii-bytes",
+            "png-header",
+            "all-bytes",
+            "empty-text",
+            "ascii-text",
+            "unicode-text",
+            "base64-like-text",
+            "mixed",
+        ],
+    )
+    async def test_resource_contents_survive_cache(
+        self,
+        caching_server: FastMCP,
+        contents: str | bytes | list[ResourceContent],
+    ) -> None:
+        expected = ResourceResult(
+            contents
+            if isinstance(contents, list)
+            else [
+                ResourceContent(
+                    contents,
+                    mime_type="application/octet-stream",
+                    meta={"item": "sample"},
+                )
+            ],
+            meta={"result": "sample"},
+        )
+        calls = 0
+
+        @caching_server.resource("data://cached-content")
+        def sample() -> ResourceResult:
+            nonlocal calls
+            calls += 1
+            return expected
+
+        async with Client(caching_server) as client:
+            for _ in range(2):
+                result = await client.read_resource_mcp("data://cached-content")
+                assert (
+                    result.contents
+                    == expected.to_mcp_result("data://cached-content").contents
+                )
+                assert user_meta(result.meta) == expected.meta
+
+        assert calls == 1
+
     async def test_list_operations_preserve_component_metadata(self):
         """Base component fields should survive conversion through the cache."""
         from fastmcp.server.extensions import ServerExtension
@@ -657,6 +724,100 @@ class TestCacheableToolResult:
 
         assert cached_tool_result.is_error is True
 
+    def test_cached_raw_mcp_result_uses_edited_public_fields(self):
+        original = mcp_types.CallToolResult(
+            content=[mcp_types.TextContent(type="text", text="secret")],
+            structured_content={"secret": "original"},
+            _meta={"source": "backend"},
+        )
+        cached = CacheableToolResult.wrap(ToolResult.from_mcp_result(original)).unwrap()
+        edited = cached.model_copy(
+            update={
+                "content": [mcp_types.TextContent(type="text", text="redacted")],
+                "structured_content": {"secret": "redacted"},
+                "meta": {"source": "middleware"},
+            }
+        )
+
+        wire = edited.to_mcp_result()
+        assert isinstance(wire, mcp_types.CallToolResult)
+        assert isinstance(wire.content[0], mcp_types.TextContent)
+        assert wire.content[0].text == "redacted"
+        assert wire.structured_content == {"secret": "redacted"}
+        assert wire.meta == {"source": "middleware"}
+
+
+class TestCachedPromptResult:
+    async def test_resource_link_survives_cache(self):
+        link = mcp_types.ResourceLink(
+            type="resource_link", uri="docs://guide", name="guide"
+        )
+        mcp = FastMCP("PromptCachingTestServer")
+        mcp.add_middleware(ResponseCachingMiddleware(cache_storage=MemoryStore()))
+
+        call_count = 0
+
+        @mcp.prompt
+        def review_guide() -> list[Message]:
+            nonlocal call_count
+            call_count += 1
+            return [Message(link)]
+
+        async with Client(mcp) as client:
+            first = await client.get_prompt("review_guide")
+            second = await client.get_prompt("review_guide")
+
+        assert call_count == 1
+        assert first.messages[0].content == link
+        assert second.messages[0].content == link
+
+
+class TestCacheableResourceResult:
+    def test_wrap_and_unwrap_preserves_hints(self):
+        resource_result = ResourceResult("hello", ttl_ms=5000, cache_scope="public")
+        cached = CacheableResourceResult.wrap(resource_result).unwrap()
+        assert cached.ttl_ms == 5000
+        assert cached.cache_scope == "public"
+
+    def test_old_serialized_entry_without_new_fields_deserializes(self):
+        old_json = {
+            "contents": [
+                {
+                    "content": "hello",
+                    "mime_type": "text/plain",
+                    "meta": None,
+                    "is_binary": False,
+                }
+            ],
+            "meta": None,
+        }
+        entry = CacheableResourceResult.model_validate(old_json)
+        assert entry.ttl_ms is None
+        assert entry.cache_scope is None
+        unwrapped = entry.unwrap()
+        assert unwrapped.ttl_ms is None
+        assert unwrapped.cache_scope is None
+
+    async def test_middleware_cached_second_read_preserves_ttl_zero(self):
+        mcp = FastMCP("CachingTestServer", cache_ttl=3600)
+        mcp.add_middleware(ResponseCachingMiddleware(cache_storage=MemoryStore()))
+
+        calls = 0
+
+        @mcp.resource("data://dynamic-stale")
+        def dynamic_stale() -> ResourceResult:
+            nonlocal calls
+            calls += 1
+            return ResourceResult(f"read-{calls}", ttl_ms=0)
+
+        async with Client(mcp, mode="auto") as client:
+            first = await client.session.read_resource("data://dynamic-stale")
+            second = await client.session.read_resource("data://dynamic-stale")
+
+        assert calls == 1  # ttl_ms=0 does NOT bypass the server-side middleware cache
+        assert first.ttl_ms == 0
+        assert second.ttl_ms == 0
+
 
 class TestErrorResultsAreNotCached:
     """Regression tests for issue #4395: an error result was cached for the full
@@ -797,6 +958,31 @@ class TestCachingWithImportedServerPrefixes:
             result = await client.call_tool("child_add", {"a": 5, "b": 3})
             assert not result.is_error
             assert tracking_calculator.add_calls == 1
+
+
+def test_resource_cache_accepts_existing_text_entries() -> None:
+    cached = CacheableResourceResult.model_validate(
+        {
+            "contents": [
+                {
+                    "content": "aGVsbG8=",
+                    "mime_type": "application/octet-stream",
+                    "meta": {"item": "sample"},
+                }
+            ],
+            "meta": {"result": "sample"},
+        }
+    )
+    assert cached.unwrap() == ResourceResult(
+        [
+            ResourceContent(
+                "aGVsbG8=",
+                mime_type="application/octet-stream",
+                meta={"item": "sample"},
+            )
+        ],
+        meta={"result": "sample"},
+    )
 
 
 class TestCacheKeyGeneration:

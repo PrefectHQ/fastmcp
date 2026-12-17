@@ -1,6 +1,7 @@
 ---
-title: asgi_transport
+title: fastmcp.utilities.asgi_transport
 sidebarTitle: asgi_transport
+description: "An in-process, full-duplex HTTP transport for driving ASGI applications from httpx."
 ---
 
 # `fastmcp.utilities.asgi_transport`
@@ -42,7 +43,7 @@ is what the legacy SSE transport relies on for resource cleanup.
 ### `run_asgi_lifespan` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/utilities/asgi_transport.py#L224" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
-run_asgi_lifespan(app: ASGIApp) -> AsyncIterator[None]
+run_asgi_lifespan(app: ASGIApp) -> AsyncGenerator[None, None]
 ```
 
 

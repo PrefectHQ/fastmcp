@@ -298,12 +298,51 @@ class TestMCPServerConfig:
 
         # When loaded from JSON with entrypoint format, it becomes EntrypointConfig
         assert isinstance(config.source, FileSystemSource)
-        assert config.source.path == "src/server.py"
+        assert config.source.path == os.path.abspath(tmp_path / "src/server.py")
         assert config.source.entrypoint == "app"
         assert config.environment.python == "3.12"
         assert config.environment.dependencies == ["requests"]
         assert config.deployment.transport == "http"
         assert config.deployment.port == 8000
+
+    def test_from_file_anchors_project_and_editable_relative_to_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Relative project and editable paths resolve against fastmcp.json's directory."""
+        proj_dir = tmp_path / "proj"
+        proj_dir.mkdir()
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+
+        config_data = {
+            "source": {"path": "server.py"},
+            "environment": {
+                "project": ".",
+                "editable": [".", "../shared_pkg"],
+                "requirements": "requirements.txt",
+            },
+        }
+        config_file = proj_dir / "fastmcp.json"
+        config_file.write_text(json.dumps(config_data))
+
+        monkeypatch.chdir(elsewhere)
+        config = MCPServerConfig.from_file(config_file)
+
+        assert config.environment.project == Path(os.path.abspath(proj_dir))
+        assert config.environment.editable == [
+            Path(os.path.abspath(proj_dir)),
+            Path(os.path.abspath(tmp_path / "shared_pkg")),
+        ]
+        assert config.environment.requirements == Path(
+            os.path.abspath(proj_dir / "requirements.txt")
+        )
+        cmd = config.environment.build_command(["fastmcp", "run", config.source.path])
+        assert "--project" in cmd
+        assert cmd[cmd.index("--project") + 1] == str(
+            Path(os.path.abspath(proj_dir)).resolve()
+        )
+        assert "--with-editable" in cmd
+        assert str(Path(os.path.abspath(tmp_path / "shared_pkg")).resolve()) in cmd
 
     def test_from_file_with_string_entrypoint(self, tmp_path):
         """Test loading config with dict source format."""
@@ -318,7 +357,7 @@ class TestMCPServerConfig:
         config = MCPServerConfig.from_file(config_file)
         # String entrypoint with : should be converted to EntrypointConfig
         assert isinstance(config.source, FileSystemSource)
-        assert config.source.path == "server.py"
+        assert config.source.path == os.path.abspath(tmp_path / "server.py")
         assert config.source.entrypoint == "mcp"
 
     def test_string_entrypoint_with_entrypoint_and_environment(self, tmp_path):
@@ -336,7 +375,7 @@ class TestMCPServerConfig:
 
         # Should be parsed into EntrypointConfig
         assert isinstance(config.source, FileSystemSource)
-        assert config.source.path == "src/server.py"
+        assert config.source.path == os.path.abspath(tmp_path / "src/server.py")
         assert config.source.entrypoint == "app"
 
         # Environment config should still work
@@ -346,6 +385,57 @@ class TestMCPServerConfig:
         # Deployment config should still work
         assert config.deployment.transport == "http"
         assert config.deployment.port == 8000
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            {"path": "../src/server.py", "entrypoint": "mcp"},
+            {"type": "filesystem", "path": "../src/server.py", "entrypoint": "mcp"},
+        ],
+    )
+    def test_from_file_resolves_paths_from_config_directory(
+        self, tmp_path, monkeypatch, source
+    ):
+        config_dir = tmp_path / "project" / "config"
+        config_dir.mkdir(parents=True)
+        caller_dir = tmp_path / "caller"
+        caller_dir.mkdir()
+        config_file = config_dir / "fastmcp.json"
+        config_file.write_text(
+            json.dumps(
+                {
+                    "source": source,
+                    "environment": {"requirements": "requirements.txt"},
+                    "deployment": {"cwd": "runtime"},
+                }
+            )
+        )
+        monkeypatch.chdir(caller_dir)
+
+        config = MCPServerConfig.from_file(config_file)
+
+        assert config.source.path == os.path.abspath(tmp_path / "project/src/server.py")
+        assert config.source.entrypoint == "mcp"
+        assert config.environment.requirements == config_dir / "requirements.txt"
+        assert config.deployment.cwd == "runtime"
+
+    def test_from_file_preserves_absolute_paths(self, tmp_path):
+        source_path = (tmp_path / "server.py").resolve()
+        requirements = (tmp_path / "requirements.txt").resolve()
+        config_file = tmp_path / "fastmcp.json"
+        config_file.write_text(
+            json.dumps(
+                {
+                    "source": {"path": str(source_path)},
+                    "environment": {"requirements": str(requirements)},
+                }
+            )
+        )
+
+        config = MCPServerConfig.from_file(config_file)
+
+        assert config.source.path == str(source_path)
+        assert config.environment.requirements == requirements
 
     def test_find_config_in_current_dir(self, tmp_path):
         """Test finding config in current directory."""

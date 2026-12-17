@@ -11,7 +11,7 @@ import { VersionBadge } from '/snippets/version-badge.mdx'
 
 The `Namespace` transform prefixes all component names, preventing conflicts when composing multiple servers.
 
-Tools and prompts receive an underscore-separated prefix. Resources and templates receive a path-segment prefix in their URIs.
+Tools and prompts receive an underscore-separated prefix. Resources and templates with `scheme://` URIs receive a path-segment prefix. URIs without `://`, such as `urn:example:config`, remain unchanged for both listing and reading. They can collide across namespaces; equal identifiers follow the normal [provider resolution order](/servers/composition#conflict-resolution).
 
 | Component | Original | With `Namespace("api")` |
 |-----------|----------|-------------------------|
@@ -19,6 +19,8 @@ Tools and prompts receive an underscore-separated prefix. Resources and template
 | Prompt | `my_prompt` | `api_my_prompt` |
 | Resource | `data://info` | `data://api/info` |
 | Template | `data://{id}` | `data://api/{id}` |
+
+Resource links that a namespaced tool or prompt returns get the same URI prefix, so a client can read a returned link through the server that returned it. A tool or prompt on a server mounted with `namespace="api"` that returns a `ResourceLink` to `data://info` reaches the client as a link to `data://api/info`. Every `scheme://` link is rewritten this way, including URLs the server doesn't serve, so a namespaced tool's or prompt's link to `https://example.com/x` becomes `https://api/example.com/x`. Return an external URL as text if it must reach the client unchanged.
 
 The most common use is through the `mount()` method's `namespace` parameter.
 

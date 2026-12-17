@@ -3,21 +3,24 @@
 from __future__ import annotations
 
 import socket
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager, nullcontext
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
 import anyio
 import uvicorn
-from mcp.server.lowlevel.server import NotificationOptions
 from mcp.server.stdio import stdio_server
 from mcp.server.streamable_http import EventStore
+from mcp.shared.message import SessionMessage
+from mcp_types import JSONRPCNotification
 from starlette.middleware import Middleware as ASGIMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import BaseRoute, Route
 
 import fastmcp
+from fastmcp.server.auth import AuthProvider
 from fastmcp.server.http import (
     HostOriginProtection,
     StarletteWithLifespan,
@@ -29,8 +32,11 @@ from fastmcp.server.providers.base import Provider
 from fastmcp.server.providers.fastmcp_provider import FastMCPProvider
 from fastmcp.server.providers.wrapped_provider import _WrappedProvider
 from fastmcp.utilities.logging import get_logger, temporary_log_level
+from fastmcp.utilities.types import NotSet, NotSetT
 
 if TYPE_CHECKING:
+    from mcp.shared._stream_protocols import ReadStream
+
     from fastmcp.server.server import FastMCP, Transport
 
 logger = get_logger(__name__)
@@ -49,6 +55,20 @@ def _format_host_for_url(host: str) -> str:
     return host
 
 
+def _resolve_host_origin_protection_for_run(
+    *,
+    host: str,
+    host_origin_protection: HostOriginProtection | None,
+    configured: HostOriginProtection | None,
+) -> HostOriginProtection:
+    """An explicit argument or setting wins; otherwise guard loopback binds."""
+    if host_origin_protection is not None:
+        return host_origin_protection
+    if configured is not None:
+        return configured
+    return "auto" if _is_loopback_host(host) else False
+
+
 def _resolve_allowed_hosts_for_run(
     *,
     host: str,
@@ -63,6 +83,39 @@ def _resolve_allowed_hosts_for_run(
         return [*(configured_allowed_hosts or []), host]
 
     return configured_allowed_hosts
+
+
+@asynccontextmanager
+async def _born_initialized(
+    read_stream: ReadStream[SessionMessage | Exception],
+) -> AsyncGenerator[ReadStream[SessionMessage | Exception], None]:
+    """`read_stream` preceded by a `notifications/initialized` the client never sent.
+
+    A stateless stdio server serves requests that arrive without a handshake,
+    for example after `fastmcp run --reload` restarts it under a client that
+    already initialized. The notification opens the connection's request gate
+    without choosing a protocol era: the client's first request still does.
+    """
+    send, receive = anyio.create_memory_object_stream[SessionMessage | Exception](0)
+
+    async def relay() -> None:
+        async with send:
+            await send.send(
+                SessionMessage(
+                    JSONRPCNotification(
+                        jsonrpc="2.0", method="notifications/initialized"
+                    )
+                )
+            )
+            async for message in read_stream:
+                await send.send(message)
+
+    async with anyio.create_task_group() as tg, receive:
+        tg.start_soon(relay)
+        try:
+            yield receive
+        finally:
+            tg.cancel_scope.cancel()
 
 
 class TransportMixin:
@@ -243,15 +296,16 @@ class TransportMixin:
                             f"Starting MCP server {self.name!r} with transport 'stdio'{mode}"
                         )
 
-                        await self._mcp_server.run(
-                            read_stream,
-                            write_stream,
-                            self._mcp_server.create_initialization_options(
-                                notification_options=NotificationOptions(
-                                    tools_changed=True
-                                ),
-                            ),
-                        )
+                        async with (
+                            _born_initialized(read_stream)
+                            if stateless
+                            else nullcontext(read_stream)
+                        ) as served_stream:
+                            await self._mcp_server.run(
+                                served_stream,
+                                write_stream,
+                                self._mcp_server.create_initialization_options(),
+                            )
         finally:
             reset_transport(token)
 
@@ -288,8 +342,10 @@ class TransportMixin:
             stateless: Alias for stateless_http for CLI consistency
             host_origin_protection: Whether to validate Host and Origin headers
                 before requests reach the MCP endpoint. Defaults to
-                settings.http_host_origin_protection. "auto" protects
-                localhost-bound servers and explicit host/origin allowlists.
+                settings.http_host_origin_protection; when that is unset too,
+                a server bound to a loopback host uses "auto" and any other
+                server uses False. "auto" protects localhost-bound servers and
+                explicit host/origin allowlists.
             allowed_hosts: Additional hostnames that may appear in the Host header.
             allowed_origins: Additional browser origins trusted by the request guard.
                 Configure CORS separately when browser JavaScript must read
@@ -310,10 +366,10 @@ class TransportMixin:
 
         host = host if host is not None else fastmcp.settings.host
         port = port if port is not None else fastmcp.settings.port
-        resolved_host_origin_protection = (
-            host_origin_protection
-            if host_origin_protection is not None
-            else fastmcp.settings.http_host_origin_protection
+        resolved_host_origin_protection = _resolve_host_origin_protection_for_run(
+            host=host,
+            host_origin_protection=host_origin_protection,
+            configured=fastmcp.settings.http_host_origin_protection,
         )
         resolved_allowed_hosts = _resolve_allowed_hosts_for_run(
             host=host,
@@ -381,7 +437,10 @@ class TransportMixin:
         host_origin_protection: HostOriginProtection | None = None,
         allowed_hosts: list[str] | None = None,
         allowed_origins: list[str] | None = None,
-        session_idle_timeout: float | None = None,
+        session_idle_timeout: float | Literal["auto"] | None = None,
+        max_request_body_size: int | None = None,
+        *,
+        auth: AuthProvider | None | NotSetT = NotSet,
     ) -> StarletteWithLifespan:
         """Create a Starlette app using the specified HTTP transport.
 
@@ -408,11 +467,20 @@ class TransportMixin:
                 cross-origin responses.
             session_idle_timeout: Maximum time in seconds a streamable-HTTP
                 session may remain idle before it is terminated. When None,
-                falls back to the ``http_session_idle_timeout`` setting.
+                falls back to the `http_session_idle_timeout` setting.
+                "auto" uses the MCP SDK's default. To disable the timeout,
+                set `FASTMCP_HTTP_SESSION_IDLE_TIMEOUT=none`.
+            max_request_body_size: Maximum size in bytes of a request body. Larger
+                requests receive a 413 response. When None, uses the MCP SDK's
+                default (4 MiB). Only used with streamable-http transport.
+            auth: Authentication provider for this app. If omitted, uses the
+                server's provider. Pass None to disable authentication for this
+                app only. Does not change the server's auth configuration.
 
         Returns:
             A Starlette application configured with the specified transport
         """
+        resolved_auth = self.auth if isinstance(auth, NotSetT) else auth
 
         if transport in ("streamable-http", "http"):
             return create_streamable_http_app(
@@ -422,7 +490,7 @@ class TransportMixin:
                 else fastmcp.settings.streamable_http_path,
                 event_store=event_store,
                 retry_interval=retry_interval,
-                auth=self.auth,
+                auth=resolved_auth,
                 json_response=(
                     json_response
                     if json_response is not None
@@ -438,7 +506,7 @@ class TransportMixin:
                 host_origin_protection=(
                     host_origin_protection
                     if host_origin_protection is not None
-                    else fastmcp.settings.http_host_origin_protection
+                    else fastmcp.settings.http_host_origin_protection or False
                 ),
                 allowed_hosts=(
                     allowed_hosts
@@ -455,15 +523,31 @@ class TransportMixin:
                     if session_idle_timeout is not None
                     else fastmcp.settings.http_session_idle_timeout
                 ),
+                max_request_body_size=max_request_body_size,
             )
         elif transport == "sse":
             return create_sse_app(
                 server=self,
                 message_path=fastmcp.settings.message_path,
                 sse_path=path if path is not None else fastmcp.settings.sse_path,
-                auth=self.auth,
+                auth=resolved_auth,
                 debug=fastmcp.settings.debug,
                 middleware=middleware,
+                host_origin_protection=(
+                    host_origin_protection
+                    if host_origin_protection is not None
+                    else fastmcp.settings.http_host_origin_protection or False
+                ),
+                allowed_hosts=(
+                    allowed_hosts
+                    if allowed_hosts is not None
+                    else fastmcp.settings.http_allowed_hosts
+                ),
+                allowed_origins=(
+                    allowed_origins
+                    if allowed_origins is not None
+                    else fastmcp.settings.http_allowed_origins
+                ),
             )
         else:
             raise ValueError(f"Unknown transport: {transport}")

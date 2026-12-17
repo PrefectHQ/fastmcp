@@ -6,7 +6,7 @@ Covers the principal helpers, the `(principal, session_id)` key scheme, and the
 
 import functools
 import json
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 from mcp.server.auth.middleware.auth_context import auth_context_var
@@ -41,7 +41,7 @@ def principal_string(token: SDKAccessToken) -> str:
 
 
 @contextmanager
-def as_principal(token: SDKAccessToken | None) -> Iterator[None]:
+def as_principal(token: SDKAccessToken | None) -> Generator[None, None, None]:
     if token is None:
         yield
         return
@@ -66,6 +66,18 @@ class TestPrincipalHelpers:
         token = make_token()
         with as_principal(token):
             assert current_principal() == principal_string(token)
+
+    def test_subjectless_tokens_of_one_client_are_distinct_principals(self):
+        token_a = SDKAccessToken(token="token-a", client_id="client-1", scopes=[])
+        token_b = SDKAccessToken(token="token-b", client_id="client-1", scopes=[])
+        with as_principal(token_a):
+            principal_a = current_principal()
+        with as_principal(token_b):
+            principal_b = current_principal()
+
+        assert principal_a is not None and principal_b is not None
+        assert principal_a != principal_b
+        assert "token-a" not in principal_a
 
 
 class TestStorageKey:

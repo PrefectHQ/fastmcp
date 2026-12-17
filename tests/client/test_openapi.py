@@ -8,7 +8,7 @@ from fastmcp import Client, FastMCP
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from fastmcp.server import create_proxy
 from fastmcp.server.providers.openapi import MCPType, RouteMap
-from fastmcp.utilities.tests import run_server_async
+from fastmcp.utilities.tests import run_server_async, temporary_settings
 
 
 def create_fastmcp_server_for_headers() -> FastMCP:
@@ -59,6 +59,15 @@ async def sse_server():
     server = create_fastmcp_server_for_headers()
     async with run_server_async(server, transport="sse") as url:
         yield url
+
+
+@pytest.fixture
+async def sse_server_accepting_any_host():
+    """An SSE test server whose clients may send a foreign Host header."""
+    server = create_fastmcp_server_for_headers()
+    with temporary_settings(http_host_origin_protection=False):
+        async with run_server_async(server, transport="sse") as url:
+            yield url
 
 
 @pytest.fixture
@@ -161,7 +170,7 @@ async def test_client_headers_shttp_tool(shttp_server: str):
         assert headers["x-test"] == "test-123"
 
 
-async def test_client_overrides_server_headers(shttp_server: str):
+async def test_server_headers_take_precedence_over_client_headers(shttp_server: str):
     async with Client(
         transport=StreamableHttpTransport(
             shttp_server, headers={"x-server-header": "test-client"}
@@ -170,13 +179,15 @@ async def test_client_overrides_server_headers(shttp_server: str):
         result = await client.read_resource("resource://get_headers_headers_get")
         assert isinstance(result[0], TextResourceContents)
         headers = json.loads(result[0].text)
-        assert headers["x-server-header"] == "test-client"
+        assert headers["x-server-header"] == "test-abc"
 
 
-async def test_client_with_excluded_header_is_ignored(sse_server: str):
+async def test_client_with_excluded_header_is_ignored(
+    sse_server_accepting_any_host: str,
+):
     async with Client(
         transport=SSETransport(
-            sse_server,
+            sse_server_accepting_any_host,
             headers={
                 "x-server-header": "test-client",
                 "host": "1.2.3.4",
@@ -201,3 +212,43 @@ async def test_client_headers_proxy(proxy_server: str):
         assert isinstance(result[0], TextResourceContents)
         headers = json.loads(result[0].text)
         assert headers["x-server-header"] == "test-abc"
+
+
+async def test_mcp_transport_headers_are_not_forwarded(shttp_server: str):
+    async with Client(transport=StreamableHttpTransport(shttp_server)) as client:
+        result = await client.read_resource("resource://get_headers_headers_get")
+        assert isinstance(result[0], TextResourceContents)
+        headers = json.loads(result[0].text)
+        assert not [name for name in headers if name.startswith("mcp-")]
+
+
+@pytest.mark.parametrize(
+    ("forward", "expected"),
+    [
+        (True, {"x-test": "test-123", "x-other": "other"}),
+        (False, {}),
+        (["X-Test"], {"x-test": "test-123"}),
+    ],
+)
+async def test_forward_client_headers_option(forward, expected):
+    app = FastAPI()
+
+    @app.get("/headers")
+    def get_headers(request: Request):
+        return request.headers
+
+    server = FastMCP.from_fastapi(
+        app,
+        forward_client_headers=forward,
+        route_maps=[RouteMap(methods=["GET"], mcp_type=MCPType.TOOL)],
+    )
+    async with run_server_async(server, transport="http") as url:
+        async with Client(
+            transport=StreamableHttpTransport(
+                url, headers={"X-TEST": "test-123", "X-Other": "other"}
+            )
+        ) as client:
+            result = await client.call_tool("get_headers_headers_get")
+    headers: dict[str, str] = result.data
+    forwarded = {k: v for k, v in headers.items() if k in ("x-test", "x-other")}
+    assert forwarded == expected

@@ -7,14 +7,15 @@ import os
 import platform
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import cyclopts
 import pyperclip
 from cyclopts import Parameter
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 import fastmcp
@@ -37,7 +38,41 @@ from fastmcp.utilities.version_check import check_for_newer_version
 logger = get_logger("cli")
 console = Console()
 
-app = cyclopts.App(
+
+def _configure_output_streams() -> None:
+    """Use UTF-8 for redirected standard streams on Windows.
+
+    Redirected stdout/stderr on Windows default to the legacy ANSI code page
+    (for example cp1252).  The CLI prints characters such as the checkmark in
+    success messages, which that code page cannot encode, so the command exits
+    with ``UnicodeEncodeError`` after doing its work.  Switching to UTF-8 at
+    CLI entry preserves the text instead of replacing it or emitting escapes.
+
+    Streams that cannot be reconfigured (for example test capture objects) and
+    streams that already use UTF-8 are left alone.
+    """
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        encoding = getattr(stream, "encoding", None)
+        if not callable(reconfigure) or not isinstance(encoding, str):
+            continue
+        if encoding.lower().replace("_", "-").startswith("utf"):
+            continue
+        with suppress(OSError, ValueError):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+class _FastMCPApp(cyclopts.App):
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        # Configure streams before a command prints anything, but only when the
+        # CLI actually runs; importing the package should not change the process.
+        _configure_output_streams()
+        return super().__call__(*args, **kwargs)
+
+
+app = _FastMCPApp(
     name="fastmcp",
     help="FastMCP - The fast, Pythonic way to build MCP servers and clients.",
     version=fastmcp.__version__,
@@ -58,18 +93,6 @@ def _get_npx_command():
                 continue
         return None
     return "npx"  # On Unix-like systems, just use npx
-
-
-def _parse_env_var(env_var: str) -> tuple[str, str]:
-    """Parse environment variable string in format KEY=VALUE."""
-    if "=" not in env_var:
-        logger.error("Invalid environment variable format. Must be KEY=VALUE")
-        sys.exit(1)
-    key, value = env_var.split("=", 1)
-    if not key.strip():
-        logger.error("Invalid environment variable format. KEY cannot be empty")
-        sys.exit(1)
-    return key.strip(), value.strip()
 
 
 @contextmanager
@@ -183,7 +206,7 @@ async def inspector(
         str | None,
         cyclopts.Parameter(
             "--python",
-            help="Python version to use (e.g., 3.10, 3.11)",
+            help="Python version to use (e.g., 3.12, 3.13)",
         ),
     ] = None,
     with_requirements: Annotated[
@@ -238,13 +261,7 @@ async def inspector(
             with_requirements=with_requirements,
             project=project,
             editable=[str(p) for p in with_editable] if with_editable else None,
-            port=server_port,  # Use deployment config for server port
         )
-
-        # Get server port from config if not specified via CLI
-        if not server_port:
-            server_port = config.deployment.port
-
     except FileNotFoundError:
         sys.exit(1)
 
@@ -265,10 +282,9 @@ async def inspector(
             sys.exit(1)
         assert config is not None  # For type checker
 
-        # Skip server-object validation in module mode — the module
-        # manages its own startup and may not expose an importable server.
-        if not module:
-            await config.source.load_server()
+        # Let the child server load the source. Importing it here would happen
+        # outside the configured uv environment and would invoke factories a
+        # second time when `fastmcp run` starts.
 
         env_vars = {}
         if ui_port:
@@ -292,9 +308,12 @@ async def inspector(
         # Build the fastmcp run command
         fastmcp_cmd = ["fastmcp", "run", server_spec, "--no-banner"]
 
-        # Forward module mode flag
+        # The Inspector connects over stdio, so a fastmcp.json deployment
+        # must not make the child serve HTTP. Module mode ignores --transport.
         if module:
             fastmcp_cmd.append("--module")
+        else:
+            fastmcp_cmd.extend(["--transport", "stdio"])
 
         # Add reload flags if enabled - the server will handle reloading
         if reload:
@@ -453,7 +472,7 @@ async def run(
         str | None,
         cyclopts.Parameter(
             "--python",
-            help="Python version to use (e.g., 3.10, 3.11)",
+            help="Python version to use (e.g., 3.12, 3.13)",
         ),
     ] = None,
     with_packages: Annotated[
@@ -681,6 +700,8 @@ async def run(
                 reload_cmd.extend(["--log-level", final_log_level])
             if final_no_banner:
                 reload_cmd.append("--no-banner")
+            if skip_source:
+                reload_cmd.append("--skip-source")
             reload_cmd.append("--no-reload")  # Prevent infinite spawning
             reload_cmd.append("--stateless")  # Stateless mode for reload compatibility
 
@@ -732,6 +753,8 @@ async def run(
             inner_cmd.append("--no-banner")
         if stateless:
             inner_cmd.append("--stateless")
+        if skip_source:
+            inner_cmd.append("--skip-source")
         # Add skip-env flag to prevent infinite recursion
         inner_cmd.append("--skip-env")
 
@@ -809,7 +832,7 @@ async def inspect(
         str | None,
         cyclopts.Parameter(
             "--python",
-            help="Python version to use (e.g., 3.10, 3.11)",
+            help="Python version to use (e.g., 3.12, 3.13)",
         ),
     ] = None,
     with_packages: Annotated[
@@ -881,7 +904,7 @@ async def inspect(
         if server_spec.endswith(".json") and config is None:
             # This might be an MCPConfig, check the file
             try:
-                with open(Path(server_spec)) as f:
+                with open(Path(server_spec), encoding="utf-8-sig") as f:
                     data = json.load(f)
                 if "mcpServers" in data:
                     logger.error("MCPConfig files are not supported by inspect command")
@@ -936,7 +959,8 @@ async def inspect(
             logger.error("No configuration available")
             sys.exit(1)
         assert config is not None  # For type checker
-        server = await config.source.load_server()
+        with with_argv(config.deployment.args):
+            server = await config.source.load_server()
 
         # Get basic server information
         info = await inspect_fastmcp(server)
@@ -958,16 +982,16 @@ async def inspect(
 
             # Server section
             console.print("[bold]Server[/bold]")
-            console.print(f"  Name:         {info.name}")
+            console.print(f"  Name:         {escape(info.name)}")
             if info.version:
-                console.print(f"  Version:      {info.version}")
+                console.print(f"  Version:      {escape(info.version)}")
             if info.website_url:
-                console.print(f"  Website:      {info.website_url}")
+                console.print(f"  Website:      {escape(str(info.website_url))}")
             if info.icons:
                 console.print(f"  Icons:        {len(info.icons)}")
             console.print(f"  Generation:   {info.server_generation}")
             if info.instructions:
-                console.print(f"  Instructions: {info.instructions}")
+                console.print(f"  Instructions: {escape(info.instructions)}")
             console.print()
 
             # Components section
@@ -1005,13 +1029,14 @@ async def inspect(
 
             # Print confirmation to console
             console.print(
-                f"[bold green]✓[/bold green] Server inspection saved to: [cyan]{output}[/cyan]"
+                f"[bold green]✓[/bold green] Server inspection saved to: [cyan]{escape(str(output))}[/cyan]"
             )
-            console.print(f"  Server: [bold]{info.name}[/bold]")
+            console.print(f"  Server: [bold]{escape(info.name)}[/bold]")
             console.print(f"  Format: {format.value}")
         else:
-            # Output JSON to stdout
-            console.print(formatted_json.decode("utf-8"))
+            # Output JSON to stdout. The console would wrap long lines and
+            # interpret [markup], corrupting the JSON.
+            print(formatted_json.decode("utf-8"))
 
     except Exception as e:
         logger.exception(
@@ -1021,7 +1046,9 @@ async def inspect(
                 "error": str(e),
             },
         )
-        console.print(f"[bold red]✗[/bold red] Failed to inspect server: {e}")
+        console.print(
+            f"[bold red]✗[/bold red] Failed to inspect server: {escape(str(e))}"
+        )
         sys.exit(1)
 
 
@@ -1131,6 +1158,29 @@ app.command(list_command, name="list")
 app.command(call_command, name="call")
 app.command(discover_command, name="discover")
 app.command(generate_cli_command, name="generate-cli")
+
+# Experimental commands may change in any release without a deprecation period
+experimental_app = cyclopts.App(
+    name="experimental",
+    help="Experimental commands that may change in any release",
+)
+if importlib.util.find_spec("fastmcp_events") is not None:
+    # Lazy, so `fastmcp` startup does not import the events package; cyclopts
+    # 4.0 refuses extra settings such as `help=` on a lazily imported App.
+    experimental_app.command("fastmcp_events.cli:events_app", name="events")
+else:
+
+    @experimental_app.command(name="events")
+    def events_not_installed(*_tokens: str) -> None:
+        """Subscribe to a server's events (needs the `events` extra)."""
+        console.print(
+            "[bold red]Error:[/bold red] [cyan]fastmcp experimental events[/cyan] "
+            'needs fastmcp-events: [cyan]pip install "fastmcp\\[events]"[/cyan]'
+        )
+        sys.exit(1)
+
+
+app.command(experimental_app)
 
 # Add auth subcommand group (includes CIMD commands)
 app.command(auth_app)

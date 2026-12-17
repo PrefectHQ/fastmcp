@@ -371,6 +371,64 @@ class TestInstallCursor:
 
         assert result is False
 
+    def test_install_cursor_workspace_empty_config_file(self, tmp_path):
+        """Test that an empty .cursor/mcp.json is filled in instead of rejected."""
+        config_file = tmp_path / ".cursor" / "mcp.json"
+        config_file.parent.mkdir()
+        config_file.write_text("")
+
+        result = install_cursor_workspace(
+            file=Path("/path/to/server.py"),
+            server_object=None,
+            name="test-server",
+            workspace_path=tmp_path,
+        )
+
+        assert result is True
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert list(saved["mcpServers"]) == ["test-server"]
+
+    @pytest.mark.parametrize(
+        ("env_vars", "expected"),
+        [
+            (None, {"EXISTING": "kept", "CHANGE": "old"}),
+            (
+                {"ADDED": "new", "CHANGE": "new"},
+                {"EXISTING": "kept", "CHANGE": "new", "ADDED": "new"},
+            ),
+        ],
+    )
+    def test_install_cursor_workspace_keeps_existing_env(
+        self, tmp_path, env_vars, expected
+    ):
+        """Reinstalling keeps a server's env vars; new values override same keys."""
+        config_file = tmp_path / ".cursor" / "mcp.json"
+        config_file.parent.mkdir()
+        config_file.write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "demo": {
+                            "command": "old-command",
+                            "env": {"EXISTING": "kept", "CHANGE": "old"},
+                        }
+                    }
+                }
+            )
+        )
+
+        result = install_cursor_workspace(
+            file=Path("/path/to/server.py"),
+            server_object=None,
+            name="demo",
+            workspace_path=tmp_path,
+            env_vars=env_vars,
+        )
+
+        assert result is True
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert saved["mcpServers"]["demo"]["env"] == expected
+
     def test_install_cursor_deduplicate_packages(self):
         """Test that duplicate packages are deduplicated."""
         with patch("fastmcp.cli.install.cursor.open_deeplink") as mock_open:

@@ -39,13 +39,12 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-import httpx2
 from key_value.aio.protocols import AsyncKeyValue
 from pydantic import AnyHttpUrl
-from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from fastmcp.server.auth import RemoteAuthProvider, TokenVerifier
+from fastmcp.server.auth.identity_assertion import IdentityAssertion
 from fastmcp.server.auth.oidc_proxy import (
     DEFAULT_OIDC_DISCOVERY_TIMEOUT_SECONDS,
     OIDCConfiguration,
@@ -105,6 +104,8 @@ class Auth0Provider(OIDCProxy):
         fastmcp_access_token_expiry_seconds: int | None = None,
         token_expiry_threshold_seconds: int = 0,
         enable_cimd: bool = True,
+        identity_assertion: IdentityAssertion | None = None,
+        client_registration_ttl_seconds: int | None = None,
     ) -> None:
         """Initialize Auth0 OAuth provider.
 
@@ -152,6 +153,11 @@ class Auth0Provider(OIDCProxy):
                 treat a token as expired, refreshing early to avoid races. Defaults to 0.
             enable_cimd: Enable CIMD (Client ID Metadata Document) support for URL-based
                 client IDs (default True). Set to False to disable.
+            identity_assertion: Beta. Optional SEP-990 ID-JAG configuration for
+                identity-bound token exchange. Disabled by default.
+            client_registration_ttl_seconds: How long a dynamically registered client is
+                kept before it expires. Defaults to None (never expires). See `OAuthProxy`
+                for details.
         """
         # Parse scopes if provided as string
         auth0_required_scopes = (
@@ -179,6 +185,8 @@ class Auth0Provider(OIDCProxy):
             fastmcp_access_token_expiry_seconds=fastmcp_access_token_expiry_seconds,
             token_expiry_threshold_seconds=token_expiry_threshold_seconds,
             enable_cimd=enable_cimd,
+            identity_assertion=identity_assertion,
+            client_registration_ttl_seconds=client_registration_ttl_seconds,
         )
 
         logger.debug(
@@ -281,6 +289,7 @@ class Auth0MCPProvider(RemoteAuthProvider):
             scopes_supported=scopes_supported,
             resource_name=resource_name,
             resource_documentation=resource_documentation,
+            required_scopes=parsed_scopes,
         )
 
     def set_mcp_path(self, mcp_path: str | None) -> None:
@@ -309,19 +318,9 @@ class Auth0MCPProvider(RemoteAuthProvider):
         metadata_url = f"{self.issuer}/.well-known/oauth-authorization-server"
 
         async def oauth_authorization_server_metadata(request):
-            try:
-                async with httpx2.AsyncClient() as client:
-                    response = await client.get(metadata_url)
-                    response.raise_for_status()
-                    return JSONResponse(response.json())
-            except Exception as e:
-                return JSONResponse(
-                    {
-                        "error": "server_error",
-                        "error_description": f"Failed to fetch Auth0 metadata: {e}",
-                    },
-                    status_code=500,
-                )
+            return await self._forward_authorization_server_metadata(
+                [metadata_url], "Auth0"
+            )
 
         routes.append(
             Route(

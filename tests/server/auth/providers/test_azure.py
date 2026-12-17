@@ -1,6 +1,7 @@
 """Tests for Azure (Microsoft Entra) OAuth provider."""
 
 import time
+from typing import Any, Literal
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
@@ -305,6 +306,69 @@ class TestAzureProvider:
             subject="test-user",
             issuer="https://login.microsoftonline.com/my-tenant/v2.0",
             audience="wrong-app-id",
+            additional_claims={"scp": "read"},
+        )
+        result = await verifier.load_access_token(token)
+        assert result is None
+
+    @pytest.mark.parametrize("tenant_id", ["organizations", "consumers", "common"])
+    async def test_multi_tenant_authority_accepts_tenant_guid_issuer(
+        self,
+        memory_storage: MemoryStore,
+        rsa_key_pair: RSAKeyPair,
+        tenant_id: str,
+    ):
+        """Multi-tenant authorities issue tokens whose iss is the user's tenant GUID."""
+        key_pair = rsa_key_pair
+        provider = AzureProvider(
+            client_id="test_client",
+            client_secret="test_secret",
+            tenant_id=tenant_id,
+            base_url="https://myserver.com",
+            required_scopes=["read"],
+            jwt_signing_key="test-secret",
+            client_storage=memory_storage,
+        )
+
+        assert isinstance(provider._token_validator, JWTVerifier)
+        verifier = provider._token_validator
+        verifier.public_key = key_pair.public_key
+        verifier.jwks_uri = None
+
+        token = key_pair.create_token(
+            subject="test-user",
+            issuer="https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0",
+            audience="test_client",
+            additional_claims={"scp": "read"},
+        )
+        result = await verifier.load_access_token(token)
+        assert result is not None
+
+    async def test_multi_tenant_authority_honors_explicit_token_issuer(
+        self, memory_storage: MemoryStore, rsa_key_pair: RSAKeyPair
+    ):
+        """An explicit token_issuer is still enforced for multi-tenant authorities."""
+        key_pair = rsa_key_pair
+        provider = AzureProvider(
+            client_id="test_client",
+            client_secret="test_secret",
+            tenant_id="organizations",
+            base_url="https://myserver.com",
+            required_scopes=["read"],
+            token_issuer="https://login.microsoftonline.com/my-tenant/v2.0",
+            jwt_signing_key="test-secret",
+            client_storage=memory_storage,
+        )
+
+        assert isinstance(provider._token_validator, JWTVerifier)
+        verifier = provider._token_validator
+        verifier.public_key = key_pair.public_key
+        verifier.jwks_uri = None
+
+        token = key_pair.create_token(
+            subject="test-user",
+            issuer="https://login.microsoftonline.com/other-tenant/v2.0",
+            audience="test_client",
             additional_claims={"scp": "read"},
         )
         result = await verifier.load_access_token(token)
@@ -848,6 +912,174 @@ class TestAzureProvider:
         # Should have 3 items (read deduplicated, plus offline_access)
         assert len(result) == 3
         assert result.count("api://my-api/read") == 1
+
+
+class TestAzureProviderPrompt:
+    """Tests that prompt reaches Azure rather than FastMCP's own consent page."""
+
+    @pytest.fixture
+    def client(self) -> OAuthClientInformationFull:
+        return OAuthClientInformationFull(
+            client_id="dummy",
+            client_secret="secret",
+            redirect_uris=[AnyUrl("http://localhost:12345/callback")],
+        )
+
+    @pytest.fixture
+    def params(self) -> AuthorizationParams:
+        return AuthorizationParams(
+            redirect_uri=AnyUrl("http://localhost:12345/callback"),
+            redirect_uri_provided_explicitly=True,
+            scopes=["read"],
+            state="abc",
+            code_challenge="xyz",
+        )
+
+    @pytest.mark.parametrize("consent", [True, "remember"])
+    async def test_prompt_reaches_azure_not_the_consent_url(
+        self,
+        memory_storage: MemoryStore,
+        client: OAuthClientInformationFull,
+        params: AuthorizationParams,
+        consent: bool | Literal["remember"],
+    ):
+        """With the consent screen in the loop, prompt belongs on the Azure URL."""
+        provider = AzureProvider(
+            client_id="test_client",
+            client_secret="test_secret",
+            tenant_id="common",
+            required_scopes=["read"],
+            base_url="https://srv.example",
+            jwt_signing_key="test-secret",
+            client_storage=memory_storage,
+            require_authorization_consent=consent,
+        )
+        await provider.register_client(client)
+
+        url = await provider.authorize(client, params)
+
+        # authorize() returns the local consent page, which must stay clean
+        assert url.startswith("https://srv.example/consent?")
+        assert "prompt" not in url
+
+        txn_id = parse_qs(urlparse(url).query)["txn_id"][0]
+        transaction = await provider._transaction_store.get(key=txn_id)
+        assert transaction is not None
+
+        upstream_url = provider._build_upstream_authorize_url(
+            txn_id, transaction.model_dump()
+        )
+        assert upstream_url.startswith("https://login.microsoftonline.com/")
+        assert "prompt=select_account" in upstream_url
+
+    async def test_prompt_sent_once_when_consent_disabled(
+        self,
+        memory_storage: MemoryStore,
+        client: OAuthClientInformationFull,
+        params: AuthorizationParams,
+    ):
+        """Without the consent screen, authorize() returns the Azure URL directly."""
+        provider = AzureProvider(
+            client_id="test_client",
+            client_secret="test_secret",
+            tenant_id="common",
+            required_scopes=["read"],
+            base_url="https://srv.example",
+            jwt_signing_key="test-secret",
+            client_storage=memory_storage,
+            require_authorization_consent=False,
+        )
+        await provider.register_client(client)
+
+        url = await provider.authorize(client, params)
+
+        assert url.startswith("https://login.microsoftonline.com/")
+        assert "prompt=select_account" in url
+        assert url.count("prompt=") == 1
+
+    async def test_extra_authorize_params_override_default_prompt(
+        self,
+        memory_storage: MemoryStore,
+        client: OAuthClientInformationFull,
+        params: AuthorizationParams,
+    ):
+        """Caller-supplied params win over the select_account default."""
+        provider = AzureProvider(
+            client_id="test_client",
+            client_secret="test_secret",
+            tenant_id="common",
+            required_scopes=["read"],
+            base_url="https://srv.example",
+            jwt_signing_key="test-secret",
+            client_storage=memory_storage,
+            require_authorization_consent=False,
+            extra_authorize_params={
+                "prompt": "login",
+                "domain_hint": "contoso.com",
+            },
+        )
+        await provider.register_client(client)
+
+        url = await provider.authorize(client, params)
+
+        assert "prompt=login" in url
+        assert "domain_hint=contoso.com" in url
+        assert "select_account" not in url
+
+    @pytest.mark.parametrize(
+        "extra_authorize_params", [{}, {"extra_authorize_params": None}]
+    )
+    async def test_b2c_does_not_send_select_account(
+        self,
+        memory_storage: MemoryStore,
+        client: OAuthClientInformationFull,
+        params: AuthorizationParams,
+        extra_authorize_params: dict[str, Any],
+    ):
+        """B2C user flows only support prompt=login, so send no prompt by default."""
+        provider = AzureProvider.from_b2c(
+            tenant_name="mytenant",
+            policy_name="B2C_1_susi",
+            client_id="test_client",
+            client_secret="test_secret",
+            required_scopes=["read"],
+            base_url="https://srv.example",
+            jwt_signing_key="test-secret",
+            client_storage=memory_storage,
+            require_authorization_consent=False,
+            **extra_authorize_params,
+        )
+        await provider.register_client(client)
+
+        url = await provider.authorize(client, params)
+
+        assert url.startswith("https://mytenant.b2clogin.com/")
+        assert "prompt=" not in url
+
+    async def test_b2c_accepts_an_explicit_prompt(
+        self,
+        memory_storage: MemoryStore,
+        client: OAuthClientInformationFull,
+        params: AuthorizationParams,
+    ):
+        """The B2C opt-out is a default, not a restriction."""
+        provider = AzureProvider.from_b2c(
+            tenant_name="mytenant",
+            policy_name="B2C_1_susi",
+            client_id="test_client",
+            client_secret="test_secret",
+            required_scopes=["read"],
+            base_url="https://srv.example",
+            jwt_signing_key="test-secret",
+            client_storage=memory_storage,
+            require_authorization_consent=False,
+            extra_authorize_params={"prompt": "login"},
+        )
+        await provider.register_client(client)
+
+        url = await provider.authorize(client, params)
+
+        assert "prompt=login" in url
 
 
 class TestAzureProviderTokenIssuer:

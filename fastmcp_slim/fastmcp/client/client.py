@@ -7,10 +7,22 @@ import hashlib
 import secrets
 import ssl
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
-from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from collections.abc import (
+    AsyncGenerator,
+    Callable,
+    Coroutine,
+    Mapping,
+    Sequence,
+)
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    asynccontextmanager,
+    suppress,
+)
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import TracebackType
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast, overload
 
 import anyio
@@ -46,6 +58,9 @@ from mcp.client.session import (
     ElicitationFnT,
     MessageHandlerFnT,
 )
+from mcp.client.subscriptions import Subscription
+from mcp.client.subscriptions import listen as _sdk_listen
+from mcp.shared.subscriptions import ServerEvent, event_to_notification
 from mcp_types.methods import validate_server_result
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, MODERN_PROTOCOL_VERSIONS
 from pydantic import AnyUrl, ValidationError
@@ -66,6 +81,7 @@ from fastmcp.client.messages import MessageHandler, MessageHandlerT
 from fastmcp.client.mixins import (
     ClientPromptsMixin,
     ClientResourcesMixin,
+    ClientSkillsMixin,
     ClientToolsMixin,
 )
 from fastmcp.client.progress import ProgressHandler, default_progress_handler
@@ -98,10 +114,11 @@ from .transports import (
     SDKServer,
     SessionKwargs,
     SSETransport,
+    StdioTransport,
     StreamableHttpTransport,
     infer_transport,
 )
-from .transports.base import TransportOptions
+from .transports.base import TransportOptions, _is_verify_replaceable_factory
 
 __all__ = [
     "Client",
@@ -139,7 +156,7 @@ The ``str`` arm is only for the version-pin case; ``Client.__init__`` rejects an
 @asynccontextmanager
 async def _conformant_discover_only(
     session: ClientSession,
-) -> AsyncIterator[None]:
+) -> AsyncGenerator[None, None]:
     """Hold ``session.send_discover`` to the same wire schema every later reply must meet.
 
     ``negotiate_auto`` accepts a probe that parses as the version-free
@@ -188,12 +205,12 @@ async def _conformant_discover_only(
     # A transport may itself have installed a `send_discover` override, so restore
     # whatever was there rather than assuming the class attribute.
     had_own = "send_discover" in vars(session)
-    session.send_discover = _checked_send_discover  # ty: ignore[invalid-assignment]
+    session.send_discover = _checked_send_discover
     try:
         yield
     finally:
         if had_own:
-            session.send_discover = send_discover  # ty: ignore[invalid-assignment]
+            session.send_discover = send_discover
         else:
             del session.send_discover
 
@@ -261,6 +278,7 @@ class CallToolResult:
 
 class Client(
     Generic[ClientTransportT],
+    ClientSkillsMixin,
     ClientResourcesMixin,
     ClientPromptsMixin,
     ClientToolsMixin,
@@ -297,7 +315,7 @@ class Client(
                 - ClientTransport: Direct transport instance
                 - FastMCP: In-process FastMCP server
                 - AnyUrl or str: URL to connect to
-                - Path: File path for local socket
+                - Path: Python (.py) or Node (.js) script to run over stdio
                 - MCPConfig: MCP server configuration
                 - dict: Transport configuration
 
@@ -309,6 +327,8 @@ class Client(
         timeout: Optional timeout for requests (seconds or timedelta)
         init_timeout: Optional timeout for initial connection (seconds or timedelta).
             Set to 0 to disable. If None, uses the value in the FastMCP global settings.
+        client_info: The identity this client declares to servers. Defaults to
+            `fastmcp` and the installed FastMCP version.
         mode: Protocol-era negotiation at connect time. `"auto"` (the default) probes
             `server/discover` and negotiates the modern era, denylist-falling-back to the
             initialize handshake for any server that is not positive evidence of a modern
@@ -340,6 +360,10 @@ class Client(
             extension's own claims. Rarely needed directly; prefer declaring claims on
             the extension itself. Claimed shapes are modern-only and inert on a legacy
             connection.
+        keep_alive: Whether a stdio transport keeps its subprocess running between
+            connections. Only stdio transports have this option, so passing it with
+            any other transport raises `ValueError`. `None` (the default) leaves the
+            transport's own setting in place, which is `True` for stdio.
 
     Examples:
         ```python
@@ -442,6 +466,7 @@ class Client(
         cache: CacheConfig | bool | None = None,
         extensions: Sequence[ClientExtension] | None = None,
         result_claims: Mapping[str, Sequence[ResultClaim[Any]]] | None = None,
+        keep_alive: bool | None = None,
     ) -> None:
         self.name = name or self.generate_name()
 
@@ -469,12 +494,16 @@ class Client(
             if isinstance(self.transport, StreamableHttpTransport | SSETransport):
                 self.transport.verify = verify
                 # Re-sync existing OAuth auth with the new verify setting,
-                # but only if the transport doesn't have a custom factory
-                # (which takes precedence and was already applied to OAuth).
+                # but only if neither the transport nor the auth provider has
+                # a custom factory (which takes precedence and was already
+                # applied to OAuth).
                 if (
                     isinstance(self.transport.auth, OAuth)
                     and auth is None
                     and self.transport.httpx_client_factory is None
+                    and _is_verify_replaceable_factory(
+                        self.transport.auth.httpx_client_factory
+                    )
                 ):
                     verify_factory = self.transport._make_verify_factory()
                     if verify_factory is not None:
@@ -482,6 +511,14 @@ class Client(
             else:
                 raise ValueError(
                     "The 'verify' parameter is only supported for HTTP transports."
+                )
+
+        if keep_alive is not None:
+            if isinstance(self.transport, StdioTransport):
+                self.transport.keep_alive = keep_alive
+            else:
+                raise ValueError(
+                    "The 'keep_alive' parameter is only supported for stdio transports."
                 )
 
         if auth is not None:
@@ -556,7 +593,8 @@ class Client(
             "log_level": "debug",
             "message_handler": effective_message_handler,
             "read_timeout_seconds": read_timeout_seconds,
-            "client_info": client_info,
+            "client_info": client_info
+            or mcp_types.Implementation(name="fastmcp", version=fastmcp.__version__),
             **self._build_extension_kwargs(),
         }
 
@@ -580,6 +618,14 @@ class Client(
         # Normally disconnects complete in <100ms; this is a safety net for
         # unresponsive servers.
         self._disconnect_timeout: float = fastmcp.settings.client_disconnect_timeout
+        # Session stops handed off by exiting contexts; referenced until done.
+        self._stoppers: set[asyncio.Task[None]] = set()
+        # Context-manager holds belong to the task that entered them. Keeping
+        # the session task lets an exit from an older connection avoid
+        # decrementing the reference count of a connection opened afterward.
+        self._context_session_tasks: dict[
+            asyncio.Task[Any], list[asyncio.Task[Any]]
+        ] = {}
 
         # Session context management - see class docstring for detailed explanation
         self._session_state = ClientSessionState()
@@ -651,6 +697,19 @@ class Client(
     def session(self) -> ClientSession:
         """Get the current active session. Raises RuntimeError if not connected."""
         if self._session_state.session is None:
+            # Inside a held context, a missing session means the connection was
+            # lost, not that the caller forgot to connect. Report that failure:
+            # the transport's own error once the session task has finished, and
+            # the SDK's closed-connection error while it is still unwinding.
+            session_task = self._session_state.session_task
+            if self._session_state.nesting_counter > 0 and session_task is not None:
+                if session_task.done() and not session_task.cancelled():
+                    exc = session_task.exception()
+                    if exc is not None:
+                        raise exc
+                raise MCPError(
+                    code=mcp_types.CONNECTION_CLOSED, message="Connection closed"
+                )
             raise RuntimeError(
                 "Client is not connected. Use the 'async with client:' context manager first."
             )
@@ -715,7 +774,11 @@ class Client(
         return session.instructions if session is not None else None
 
     def set_roots(self, roots: RootsList | RootsHandler) -> None:
-        """Set the roots for the client. This does not automatically call `send_roots_list_changed`."""
+        """Set the roots for the client. This does not automatically call `send_roots_list_changed`.
+
+        A connected session that was opened with roots answers with the new roots
+        immediately; otherwise they apply from the next connection.
+        """
         self._session_kwargs["list_roots_callback"] = create_roots_callback(roots)
 
     def set_sampling_callback(
@@ -723,7 +786,12 @@ class Client(
         sampling_callback: SamplingHandler,
         sampling_capabilities: mcp_types.SamplingCapability | None = None,
     ) -> None:
-        """Set the sampling callback for the client."""
+        """Set the sampling callback for the client.
+
+        A connected session that was opened with a sampling handler uses the new
+        one immediately; otherwise, and for `sampling_capabilities`, the change
+        applies from the next connection.
+        """
         self._session_kwargs["sampling_callback"] = create_sampling_callback(
             sampling_callback
         )
@@ -736,13 +804,72 @@ class Client(
     def set_elicitation_callback(
         self, elicitation_callback: ElicitationHandler
     ) -> None:
-        """Set the elicitation callback for the client."""
+        """Set the elicitation callback for the client.
+
+        A connected session that was opened with an elicitation handler uses the
+        new one immediately; otherwise it applies from the next connection.
+        """
         self._elicitation_callback = create_elicitation_callback(elicitation_callback)
         self._session_kwargs["elicitation_callback"] = self._elicitation_callback
         # Rebuild internal extensions (e.g. the tasks extension) so a background
         # task's in-task input is answered through the newly-set handler, not the
         # one captured when the client was constructed.
         self._session_kwargs.update(self._build_extension_kwargs())
+
+    def _late_bound_session_kwargs(self) -> SessionKwargs:
+        """Session kwargs whose server-request callbacks look up the current handler.
+
+        The SDK session keeps the callbacks it was constructed with, so each one
+        configured at connect time is handed over as a stable trampoline that
+        reads `_session_kwargs` per request. `set_roots`,
+        `set_sampling_callback`, and `set_elicitation_callback` then reach a
+        live session. A callback absent at connect stays absent: the session's
+        negotiated capabilities do not change until the next connection.
+
+        The trampolines close over the `_session_kwargs` dict, not the client:
+        a kept-alive session outlives the client, and a reference back to it
+        would keep the client and its transport from ever being collected.
+        """
+        live = self._session_kwargs
+        kwargs: SessionKwargs = {**live}
+
+        if (sampling := kwargs.get("sampling_callback")) is not None:
+
+            async def sampling_callback(
+                context: ClientRequestContext,
+                params: mcp_types.CreateMessageRequestParams,
+            ) -> (
+                mcp_types.CreateMessageResult
+                | mcp_types.CreateMessageResultWithTools
+                | mcp_types.ErrorData
+            ):
+                callback = live.get("sampling_callback") or sampling
+                return await callback(context, params)
+
+            kwargs["sampling_callback"] = sampling_callback
+
+        if (elicitation := kwargs.get("elicitation_callback")) is not None:
+
+            async def elicitation_callback(
+                context: ClientRequestContext,
+                params: mcp_types.ElicitRequestParams,
+            ) -> mcp_types.ElicitResult | mcp_types.ErrorData:
+                callback = live.get("elicitation_callback") or elicitation
+                return await callback(context, params)
+
+            kwargs["elicitation_callback"] = elicitation_callback
+
+        if (roots := kwargs.get("list_roots_callback")) is not None:
+
+            async def list_roots_callback(
+                context: ClientRequestContext,
+            ) -> mcp_types.ListRootsResult | mcp_types.ErrorData:
+                callback = live.get("list_roots_callback") or roots
+                return await callback(context)
+
+            kwargs["list_roots_callback"] = list_roots_callback
+
+        return kwargs
 
     def is_connected(self) -> bool:
         """Check if the client is currently connected."""
@@ -767,11 +894,13 @@ class Client(
             ```
         """
         new_client = copy.copy(self)
+        new_client.transport = self.transport._for_new_client()
 
         # Always reset session state so cloned clients start disconnected and do not
         # share lifecycle state with the original instance.
         new_client._session_state = ClientSessionState()
         new_client._transport_options = self._transport_options
+        new_client._context_session_tasks = {}
 
         # Give the clone its own response cache so cached entries are not shared
         # across independent sessions, and rebuild the negotiated_version closure
@@ -809,17 +938,21 @@ class Client(
             # both `Client.mode` and an MCPConfig's server set may change before
             # the client connects. Preserve options contributed by other layers.
             transport_options = replace(
-                transport_options or TransportOptions(), backend_mode=self.mode
+                transport_options or TransportOptions(),
+                backend_mode=self.mode,
+                # 0 (not None) so a disabled timeout is not replaced by the global setting
+                backend_init_timeout=self._init_timeout or 0,
             )
 
+        session_kwargs = self._late_bound_session_kwargs()
         # Only passed when this client actually wants non-default settings, so an
         # ordinary client never sends an argument a transport might not accept.
         if transport_options is not None:
             connection = self.transport.connect_session(
-                transport_options=transport_options, **self._session_kwargs
+                transport_options=transport_options, **session_kwargs
             )
         else:
-            connection = self.transport.connect_session(**self._session_kwargs)
+            connection = self.transport.connect_session(**session_kwargs)
 
         with catch(get_catch_handlers()):
             async with connection as session:
@@ -945,11 +1078,73 @@ class Client(
             )
         return self.initialize_result
 
+    async def _enter_context(self) -> asyncio.Task[Any]:
+        """Connect and return the session held by this context."""
+        await self._connect()
+        session_task = self._session_state.session_task
+        if session_task is None:
+            raise RuntimeError("Client connected without a session task")
+        return session_task
+
     async def __aenter__(self):
-        return await self._connect()
+        session_task = await self._enter_context()
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("Client context entered outside an asyncio task")
+        # A finished task can never run its own exit, so its holds are dead.
+        # They remain when a context is released by close() or exited from
+        # another task.
+        for done in [t for t in self._context_session_tasks if t.done()]:
+            del self._context_session_tasks[done]
+        self._context_session_tasks.setdefault(task, []).append(session_task)
+        return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        await self._disconnect()
+        task = asyncio.current_task()
+        session_task = None
+        if task is not None:
+            session_tasks = self._context_session_tasks.get(task)
+            if session_tasks:
+                session_task = session_tasks.pop()
+                if not session_tasks:
+                    del self._context_session_tasks[task]
+        await self._disconnect(held=session_task)
+
+    async def _exit_context(
+        self,
+        held: asyncio.Task[Any] | None,
+        entered_task: asyncio.Task[Any] | None,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool | None:
+        """Exit a context entered by another task, preserving its session hold."""
+        if entered_task is not None and held is not None:
+            self._remove_context_session(entered_task, held)
+
+        task = asyncio.current_task()
+        if task is None or held is None:
+            return await self.__aexit__(exc_type, exc_val, exc_tb)
+
+        self._context_session_tasks.setdefault(task, []).append(held)
+        try:
+            return await self.__aexit__(exc_type, exc_val, exc_tb)
+        finally:
+            self._remove_context_session(task, held)
+
+    def _remove_context_session(
+        self, task: asyncio.Task[Any], held: asyncio.Task[Any]
+    ) -> None:
+        """Remove one matching context hold from a task's pending exits."""
+        session_tasks = self._context_session_tasks.get(task)
+        if session_tasks is None:
+            return
+        for index in range(len(session_tasks) - 1, -1, -1):
+            if session_tasks[index] is held:
+                del session_tasks[index]
+                break
+        if not session_tasks:
+            del self._context_session_tasks[task]
 
     async def _connect(self):
         """
@@ -1049,7 +1244,9 @@ class Client(
 
         return self
 
-    async def _disconnect(self, force: bool = False):
+    async def _disconnect(
+        self, force: bool = False, held: asyncio.Task[Any] | None = None
+    ):
         """
         Disconnect from session using reference counting.
 
@@ -1063,39 +1260,74 @@ class Client(
         that was resetting events outside the lock, causing race conditions.
         Event recreation now happens only in _connect() when actually needed.
         """
+        if force:
+            # An explicit close stops the session it finds, in order with the
+            # contexts around it, so it runs here under the lock as before.
+            await self._stop_session(None, force=True)
+            return
+
+        # A context entered before an explicit close owns the old session. If
+        # the client has since reconnected, its exit must not release the new
+        # session's hold. There is no await between this check and the counter
+        # update, so another task cannot replace the session in between.
+        if held is not None and self._session_state.session_task is not held:
+            return
+
+        # Release this context's hold before any await. A context that exits
+        # because it was cancelled can be interrupted at every await below, by
+        # an enclosing anyio scope or by a native cancellation that repeats
+        # while it unwinds (as when a caller runs each tool call in its own
+        # task). A hold that is never released keeps the client connected for
+        # good, so a nested exit finishes here without awaiting at all.
+        self._session_state.nesting_counter = max(
+            0, self._session_state.nesting_counter - 1
+        )
+        if self._session_state.nesting_counter > 0:
+            return
+
+        held = self._session_state.session_task
+        if held is None:
+            return
+        # Stop the session in its own task. The exiting context never waits on
+        # the session lock itself, since another task can hold it through a
+        # reconnect that is slow or never finishes: a cancelled exit returns at
+        # once through the shield, and the stop still runs to completion.
+        stopper = asyncio.create_task(self._stop_session(held, force=False))
+        self._stoppers.add(stopper)
+        stopper.add_done_callback(self._stoppers.discard)
+        await asyncio.shield(stopper)
+
+    async def _stop_session(
+        self, held: asyncio.Task[Any] | None, *, force: bool
+    ) -> None:
+        """Stop the session. A last exit passes the session it held, and the stop is
+        skipped if another context now uses it; a forced stop takes whatever is current."""
         # ensure only one session is running at a time to avoid race conditions
         async with self._session_state.lock:
-            # if we are forcing a disconnect, reset the nesting counter
             if force:
                 self._session_state.nesting_counter = 0
-
-            # otherwise decrement to check if we are done nesting
+                session_task = self._session_state.session_task
+            elif (
+                self._session_state.session_task is not held
+                or self._session_state.nesting_counter > 0
+            ):
+                # Stopped already, or another context connected while we waited.
+                return
             else:
-                self._session_state.nesting_counter = max(
-                    0, self._session_state.nesting_counter - 1
-                )
-
-            # if we are still nested, return
-            if self._session_state.nesting_counter > 0:
+                session_task = held
+            if session_task is None:
                 return
-
-            # stop the active session
-            if self._session_state.session_task is None:
-                return
-            session_task = self._session_state.session_task
             self._session_state.stop_event.set()
             # Wait (bounded) for the runner to unwind gracefully. If it
             # overruns — e.g. the transport's termination POST is blocked on
             # a stale HTTP keep-alive connection — cancel the background
             # task so transport resources (httpx connections, subprocess
             # pipes) are actually released instead of leaking into the
-            # event loop. Force paths additionally shield the wait so an
-            # outer cancellation can't abandon cleanup half-done.
+            # event loop.
             try:
-                with anyio.CancelScope(shield=force):
-                    with anyio.move_on_after(self._disconnect_timeout):
-                        with suppress(asyncio.CancelledError):
-                            await session_task
+                with anyio.move_on_after(self._disconnect_timeout):
+                    with suppress(asyncio.CancelledError):
+                        await session_task
             finally:
                 if not session_task.done():
                     session_task.cancel()
@@ -1200,17 +1432,18 @@ class Client(
         method: str,
         *,
         cursor: str | None,
+        params_key: str = "",
         cache_mode: CacheMode,
         send: Callable[[], Coroutine[Any, Any, CacheableT]],
         absorb: Callable[[CacheableT], CacheableT] | None = None,
     ) -> CacheableT:
-        """Serve one of the cacheable list verbs through the response cache.
+        """Serve a cacheable request through the response cache.
 
-        Mirrors the SDK Client's `_cached_fetch`: cursorless `use` calls are served
-        from (and stored to) the cache; a cursor page skips the cache (and evicts on
-        an expired-cursor `INVALID_PARAMS`, which signals the listing changed). The
-        cache is inert on legacy connections because the SDK cache reads no TTL/scope
-        hints below the modern era, so nothing is ever stored to serve.
+        Mirrors the SDK Client's list caching while also supporting cacheable
+        extension methods whose request parameters form part of the cache key.
+        Cursor pages skip the cache and evict a listing on an expired-cursor
+        `INVALID_PARAMS`. The cache is inert on legacy connections because the SDK
+        cache reads no TTL/scope hints below the modern era.
 
         `absorb` (tools/list only) re-applies the session's derived per-tool state to a
         served cache hit, since a hit skips `session.list_tools`.
@@ -1220,6 +1453,8 @@ class Client(
             return await send()
         # A closed (or never-entered) client must raise, never serve cached entries.
         _ = self.session
+        if self.protocol_version not in MODERN_PROTOCOL_VERSIONS:
+            return await send()
         if cursor is not None:
             # Continuation pages skip the cache; an expired cursor means the listing
             # changed, so evict (spec SHOULD) and re-raise.
@@ -1229,12 +1464,15 @@ class Client(
                 if e.code == mcp_types.INVALID_PARAMS:
                     await cache.evict_method(method)
                 raise
-        if cache_mode == "use" and (hit := await cache.read(method, "")) is not None:
+        if (
+            cache_mode == "use"
+            and (hit := await cache.read(method, params_key)) is not None
+        ):
             served = cast(CacheableT, hit)
             return served if absorb is None else absorb(served)
-        gen = cache.capture(method, "")
+        gen = cache.capture(method, params_key)
         result = await send()
-        await cache.write(method, "", result, gen, cache_mode)
+        await cache.write(method, params_key, result, gen, cache_mode)
         return result
 
     async def _drive_input_required(
@@ -1346,7 +1584,12 @@ class Client(
         through the session — and returns the ordinary `CallToolResult` it
         produces. Mirrors the SDK Client's resolution path, including the
         output-schema revalidation the direct path performs.
+
+        A `None` per-call timeout falls back to the client timeout, as
+        `ClientSession.send_request` does; resolvers read `None` as unbounded.
         """
+        if read_timeout_seconds is None:
+            read_timeout_seconds = self._session_kwargs.get("read_timeout_seconds")
         claim = self._claim_by_model[type(result)]
         final = await claim.resolve(
             result,
@@ -1365,6 +1608,61 @@ class Client(
         await self.transport.close()
 
     # --- MCP Client Methods ---
+
+    def listen(
+        self,
+        *,
+        tools_list_changed: bool = False,
+        prompts_list_changed: bool = False,
+        resources_list_changed: bool = False,
+        resource_subscriptions: Sequence[str] = (),
+    ) -> AbstractAsyncContextManager[Subscription]:
+        """Open a `subscriptions/listen` stream of change events.
+
+        On 2026-07-28 connections the server has no standing channel to push
+        change notifications on, so they arrive on a stream the client opens.
+        Entering waits for the server's acknowledgment (`subscription.honored`);
+        each event is a level trigger to refetch. With `cache` enabled, the
+        matching cached list is evicted before the event is yielded, so an
+        immediate refetch sees the change.
+
+        ```python
+        async with client.listen(tools_list_changed=True) as subscription:
+            async for event in subscription:
+                tools = await client.list_tools()
+        ```
+
+        Raises `mcp.client.subscriptions.ListenNotSupportedError` on a
+        handshake-era connection, where `message_handler` receives the same
+        notifications instead. Iterating raises
+        `mcp.client.subscriptions.SubscriptionLost` when the stream ends from
+        the server side (shutdown, restart, or a dropped connection); events
+        are not replayed, so refetch after reconnecting.
+        """
+        return _sdk_listen(
+            self.session,
+            tools_list_changed=tools_list_changed,
+            prompts_list_changed=prompts_list_changed,
+            resources_list_changed=resources_list_changed,
+            resource_subscriptions=resource_subscriptions,
+            on_event=(
+                self._evict_for_listen_event
+                if self._response_cache is not None
+                else None
+            ),
+        )
+
+    async def _evict_for_listen_event(self, event: ServerEvent) -> None:
+        # Awaited by the SDK before the event is yielded. Without it, a
+        # consumer that refetches right away can race the message-handler
+        # eviction and read the stale cached list.
+        cache = self._response_cache
+        if cache is None:
+            return
+        try:
+            await cache.evict_for_notification(event_to_notification(event, {}))
+        except Exception:  # cache store is user code; still deliver the event
+            logger.exception("Response cache eviction failed for listen event")
 
     async def ping(self) -> bool:
         """Send a ping request."""

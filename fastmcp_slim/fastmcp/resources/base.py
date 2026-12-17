@@ -12,6 +12,8 @@ import mcp_types
 if TYPE_CHECKING:
     from fastmcp.resources.function_resource import FunctionResource
 
+from typing import Self
+
 import pydantic
 import pydantic_core
 from mcp_types import Annotations, Icon
@@ -25,10 +27,10 @@ from pydantic import (
     model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
-from typing_extensions import Self
 
 from fastmcp.utilities.authorization import AuthCheck
-from fastmcp.utilities.components import FastMCPComponent
+from fastmcp.utilities.components import FastMCPComponent, public_result_meta
+from fastmcp.utilities.types import CacheScope
 
 
 class ResourceContent(pydantic.BaseModel):
@@ -151,20 +153,32 @@ class ResourceResult(pydantic.BaseModel):
 
     contents: list[ResourceContent]
     meta: dict[str, Any] | None = None
+    ttl_ms: int | None = Field(default=None, ge=0)
+    cache_scope: CacheScope | None = None
 
     def __init__(
         self,
         contents: str | bytes | list[ResourceContent],
         meta: dict[str, Any] | None = None,
+        *,
+        ttl_ms: int | None = None,
+        cache_scope: CacheScope | None = None,
     ):
         """Create ResourceResult.
 
         Args:
             contents: String, bytes, or list of ResourceContent objects.
             meta: Optional metadata about the resource result.
+            ttl_ms: Optional per-read cache time-to-live in milliseconds. Setting ttl_ms=0 marks the result as immediately stale.
+            cache_scope: Optional cache scope (`'public'` or `'private'`).
         """
         normalized = self._normalize_contents(contents)
-        super().__init__(contents=normalized, meta=meta)
+        super().__init__(
+            contents=normalized,
+            meta=meta,
+            ttl_ms=ttl_ms,
+            cache_scope=cache_scope,
+        )
 
     @staticmethod
     def _normalize_contents(
@@ -204,9 +218,17 @@ class ResourceResult(pydantic.BaseModel):
             MCP ReadResourceResult with converted contents
         """
         mcp_contents = [item.to_mcp_resource_contents(uri) for item in self.contents]
+        kwargs: dict[str, Any] = {
+            "contents": mcp_contents,
+            "_meta": self.meta,
+        }
+        if self.ttl_ms is not None:
+            kwargs["ttl_ms"] = self.ttl_ms
+        if self.cache_scope is not None:
+            kwargs["cache_scope"] = self.cache_scope
+
         return mcp_types.ReadResourceResult(
-            contents=mcp_contents,
-            _meta=self.meta,  # type: ignore[call-arg]  # _meta is Pydantic alias for meta field
+            **kwargs,  # type: ignore[call-arg]  # _meta is Pydantic alias for meta field
         )
 
 
@@ -239,34 +261,6 @@ class InputRequiredResourceResult(ResourceResult):
         )
 
 
-def _public_content_meta(meta: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Strip FastMCP's internal bookkeeping out of component meta.
-
-    Component `meta` carries private entries under the `fastmcp` namespace
-    (e.g. `_internal.visibility`) that must never reach the wire. Listings
-    already filter these via `FastMCPComponent.get_meta()`; content items
-    served by `resources/read` need the same treatment.
-
-    Returns None when nothing public remains, so resources without user
-    metadata keep an absent `_meta` rather than an empty object.
-    """
-    if not meta:
-        return None
-
-    public = dict(meta)
-    fastmcp_meta = public.get("fastmcp")
-    if isinstance(fastmcp_meta, dict):
-        public_fastmcp = {
-            key: value for key, value in fastmcp_meta.items() if not key.startswith("_")
-        }
-        if public_fastmcp:
-            public["fastmcp"] = public_fastmcp
-        else:
-            public.pop("fastmcp")
-
-    return public or None
-
-
 def convert_raw_to_resource_result(
     raw_value: Any,
     *,
@@ -283,7 +277,8 @@ def convert_raw_to_resource_result(
         raw_value: The value returned by the user's function.
         mime_type: The component's declared MIME type, forwarded to content items.
         meta: Component-level meta (e.g. `ui` metadata for MCP Apps CSP/permissions)
-            propagated to each content item.
+            propagated to each content item. For `list[ResourceContent]` returns
+            it is merged into every item, with item-level keys taking precedence.
     """
     if isinstance(raw_value, ResourceResult):
         return raw_value
@@ -294,7 +289,7 @@ def convert_raw_to_resource_result(
         # handler unwraps it.
         return InputRequiredResourceResult(raw_value)
 
-    meta = _public_content_meta(meta)
+    meta = public_result_meta(meta)
 
     # For plain str/bytes returns, wrap in ResourceContent with the
     # component's MIME type and meta so the wire response carries the
@@ -304,18 +299,33 @@ def convert_raw_to_resource_result(
             [ResourceContent(raw_value, mime_type=mime_type, meta=meta)]
         )
 
-    # For JSON-native types (dict, list, tuple, int, float, bool, None),
-    # serialize and wrap in ResourceContent with the component's meta,
-    # matching the str/bytes path above so CSP/permissions propagate.
-    # Exclude list[ResourceContent] which should go through ResourceResult
-    # normalization below.
+    # A non-empty list of ResourceContent carries multiple content items.
+    # Attach the component's public meta to each item, with item-level keys
+    # taking precedence over component keys where an item sets its own value
+    # (item meta could otherwise be lost or shadow the component's). Items are
+    # copied so the caller's ResourceContent objects are not mutated.
+    # ResourceResult(raw_value) still validates the whole list, preserving the
+    # TypeError for non-ResourceContent members.
     if (
-        isinstance(raw_value, dict | list | tuple | int | float | bool)
-        or raw_value is None
-    ) and not (
         isinstance(raw_value, list)
         and raw_value
         and isinstance(raw_value[0], ResourceContent)
+    ):
+        result = ResourceResult(raw_value)
+        if meta is not None:
+            result.contents = [
+                item.model_copy(update={"meta": {**meta, **(item.meta or {})}})
+                for item in result.contents
+            ]
+        return result
+
+    # For JSON-native types (dict, list, tuple, int, float, bool, None),
+    # serialize and wrap in ResourceContent with the component's meta,
+    # matching the str/bytes path above so CSP/permissions propagate.
+    # An empty list is JSON-native and serializes to "[]" as before.
+    if (
+        isinstance(raw_value, dict | list | tuple | int | float | bool)
+        or raw_value is None
     ):
         return ResourceResult(
             [

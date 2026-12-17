@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from platformdirs import user_data_dir
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import (
     BaseSettings,
     SettingsConfigDict,
@@ -70,6 +70,8 @@ class Settings(BaseSettings):
         setattr(settings, attr, value)
 
     home: Path = Path(user_data_dir("fastmcp", appauthor=False))
+
+    oauth_encryption_key: SecretStr | None = None
 
     test_mode: bool = False
 
@@ -277,24 +279,32 @@ class Settings(BaseSettings):
     stateless_http: bool = (
         False  # If True, uses true stateless mode (new transport per request)
     )
-    http_host_origin_protection: bool | Literal["auto"] = False
+    http_host_origin_protection: bool | Literal["auto"] | None = None
     http_allowed_hosts: list[str] | None = None
     http_allowed_origins: list[str] | None = None
     http_session_idle_timeout: Annotated[
-        float | None,
+        Annotated[float, Field(gt=0)] | Literal["auto"] | None,
         Field(
             description=inspect.cleandoc(
                 """
                 Maximum time in seconds a streamable-HTTP session may remain
                 idle before it is terminated. A session's deadline is pushed
-                forward on every request. When None (default), sessions never
-                expire from inactivity. Not supported in stateless HTTP mode.
-                Must be a positive number of seconds when set.
+                forward on every request. Defaults to "auto", which uses the
+                MCP SDK's default (1800 seconds as of SDK 2.2). When None,
+                sessions never expire from inactivity. Only applies to stateful
+                HTTP sessions.
+                Explicit durations must be a positive number of seconds.
                 """
             ),
-            gt=0,
         ),
-    ] = None
+    ] = "auto"
+
+    @field_validator("http_session_idle_timeout", mode="before")
+    @classmethod
+    def parse_disabled_session_idle_timeout(cls, v):
+        if isinstance(v, str) and v.lower() == "none":
+            return None
+        return v
 
     mounted_components_raise_on_load_error: Annotated[
         bool,
@@ -308,6 +318,23 @@ class Settings(BaseSettings):
             ),
         ),
     ] = False
+
+    enable_subscriptions_listen: Annotated[
+        bool,
+        Field(
+            description=inspect.cleandoc(
+                """
+                If True (default), servers on the 2026-07-28 protocol serve
+                `subscriptions/listen` and advertise `listChanged` and
+                `resources.subscribe`, and `FastMCP.notify_*` publishes to open
+                listen streams. If False, `subscriptions/listen` is answered
+                with METHOD_NOT_FOUND, those capabilities are advertised as
+                false, and `notify_*` does nothing. Read when a server is
+                created. Handshake-era connections are unaffected.
+                """
+            ),
+        ),
+    ] = True
 
     show_server_banner: Annotated[
         bool,

@@ -103,6 +103,13 @@ def _parse_mcp_servers(
             continue
 
         normalized = _normalize_server_entry(entry)
+        if source == "gemini" and "url" in normalized and "transport" not in normalized:
+            normalized = {
+                **normalized,
+                "transport": "http"
+                if "httpUrl" in entry and "url" not in entry
+                else "sse",
+            }
         try:
             config = MCPConfig.from_dict({"mcpServers": {name: normalized}})
         except Exception as exc:
@@ -129,9 +136,12 @@ def _parse_mcp_servers(
 def _parse_mcp_config(path: Path, source: str) -> list[DiscoveredServer]:
     """Parse an mcpServers-style JSON file into discovered servers."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except OSError as exc:
         logger.debug("Could not read %s: %s", path, exc)
+        return []
+    except UnicodeDecodeError as exc:
+        logger.warning("Invalid UTF-8 in %s: %s", path, exc)
         return []
 
     try:
@@ -164,42 +174,59 @@ def _scan_claude_desktop() -> list[DiscoveredServer]:
 
 
 def _scan_claude_code(start_dir: Path) -> list[DiscoveredServer]:
-    """Scan ``~/.claude.json`` for global and project-scoped MCP servers."""
+    """Scan Claude Code's user, shared project, and local MCP server scopes."""
+    shared_results = _parse_mcp_config(start_dir.resolve() / ".mcp.json", "claude-code")
     path = Path.home() / ".claude.json"
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except OSError:
-        return []
+        return shared_results
 
     try:
         data: dict[str, Any] = json.loads(text)
     except json.JSONDecodeError as exc:
         logger.warning("Invalid JSON in %s: %s", path, exc)
-        return []
+        return shared_results
 
     if not isinstance(data, dict):
-        return []
+        return shared_results
 
-    results: list[DiscoveredServer] = []
+    global_results: list[DiscoveredServer] = []
+    project_results: list[DiscoveredServer] = []
 
     # Global servers
     if global_servers := data.get("mcpServers"):
         if isinstance(global_servers, dict):
-            results.extend(
+            global_results.extend(
                 _parse_mcp_servers(
                     global_servers, source="claude-code", config_path=path
                 )
             )
 
-    # Project-scoped servers matching start_dir
-    resolved_dir = str(start_dir.resolve())
+    # Project-scoped servers matching start_dir. Claude Code keys
+    # ``projects`` by a raw path string, and on Windows it writes forward
+    # slashes where ``Path.resolve()`` produces backslashes, so fall back to
+    # comparing paths when the exact key is missing. Only one entry is used so
+    # stale duplicate spellings of the same directory don't collide.
+    resolved_dir = start_dir.resolve()
     projects = data.get("projects", {})
     if isinstance(projects, dict):
-        project_data = projects.get(resolved_dir, {})
+        project_data = projects.get(str(resolved_dir))
+        if project_data is None:
+            project_data = next(
+                (
+                    candidate
+                    for key, candidate in projects.items()
+                    if isinstance(key, str)
+                    and isinstance(candidate, dict)
+                    and _is_same_project_dir(key, resolved_dir)
+                ),
+                None,
+            )
         if isinstance(project_data, dict):
             if project_servers := project_data.get("mcpServers"):
                 if isinstance(project_servers, dict):
-                    results.extend(
+                    project_results.extend(
                         _parse_mcp_servers(
                             project_servers,
                             source="claude-code",
@@ -207,18 +234,44 @@ def _scan_claude_code(start_dir: Path) -> list[DiscoveredServer]:
                         )
                     )
 
-    return results
+    # Local entries override shared project entries, which override user entries.
+    project_names = {server.name for server in project_results}
+    shared_names = {server.name for server in shared_results}
+    overridden_names = project_names | shared_names
+    return (
+        [server for server in global_results if server.name not in overridden_names]
+        + [server for server in shared_results if server.name not in project_names]
+        + project_results
+    )
+
+
+def _is_same_project_dir(stored: str, resolved_start: Path) -> bool:
+    """Return whether a Claude Code ``projects`` key names *resolved_start*."""
+    try:
+        return Path(stored).expanduser().resolve() == resolved_start
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _scan_cursor_workspace(start_dir: Path) -> list[DiscoveredServer]:
-    """Walk up from *start_dir* looking for ``.cursor/mcp.json``."""
+    """Merge global Cursor servers with the nearest workspace configuration."""
     current = start_dir.resolve()
     home = Path.home().resolve()
+    global_path = home / ".cursor" / "mcp.json"
+    global_results = _parse_mcp_config(global_path, "cursor")
 
     while True:
         candidate = current / ".cursor" / "mcp.json"
         if candidate.is_file():
-            return _parse_mcp_config(candidate, "cursor")
+            if candidate == global_path:
+                return global_results
+            workspace_results = _parse_mcp_config(candidate, "cursor")
+            workspace_names = {server.name for server in workspace_results}
+            return [
+                server
+                for server in global_results
+                if server.name not in workspace_names
+            ] + workspace_results
 
         parent = current.parent
         # Stop at filesystem root or home directory
@@ -226,7 +279,7 @@ def _scan_cursor_workspace(start_dir: Path) -> list[DiscoveredServer]:
             break
         current = parent
 
-    return []
+    return global_results
 
 
 def _scan_project_mcp_json(start_dir: Path) -> list[DiscoveredServer]:
@@ -243,25 +296,27 @@ def _scan_gemini(start_dir: Path) -> list[DiscoveredServer]:
     Checks both user-level ``~/.gemini/settings.json`` and project-level
     ``.gemini/settings.json``.
     """
-    results: list[DiscoveredServer] = []
-
-    # User-level
     user_path = Path.home() / ".gemini" / "settings.json"
-    results.extend(_parse_mcp_config(user_path, "gemini"))
+    user_results = _parse_mcp_config(user_path, "gemini")
 
-    # Project-level
     project_path = start_dir.resolve() / ".gemini" / "settings.json"
-    if project_path != user_path:
-        results.extend(_parse_mcp_config(project_path, "gemini"))
+    if project_path == user_path:
+        return user_results
 
-    return results
+    project_results = _parse_mcp_config(project_path, "gemini")
+    # Gemini's workspace settings override same-name user servers.
+    project_names = {server.name for server in project_results}
+    return [
+        server for server in user_results if server.name not in project_names
+    ] + project_results
 
 
 def _scan_goose() -> list[DiscoveredServer]:
     """Scan Goose config for MCP server extensions.
 
     Goose uses YAML (``~/.config/goose/config.yaml``) with a different
-    schema — MCP servers are defined as ``extensions`` with ``type: stdio``.
+    schema — MCP servers are defined as ``extensions`` with ``type: stdio``
+    or ``type: streamable_http``. Legacy ``type: sse`` is also recognized.
     """
     if sys.platform == "win32":
         config_dir = Path(
@@ -311,6 +366,12 @@ def _scan_goose() -> list[DiscoveredServer]:
             }
         elif ext_type == "sse" and "uri" in ext:
             servers[name] = {"url": ext["uri"], "transport": "sse"}
+        elif ext_type == "streamable_http" and "uri" in ext:
+            servers[name] = {
+                "url": ext["uri"],
+                "transport": "http",
+                "headers": ext.get("headers", {}),
+            }
 
     return _parse_mcp_servers(servers, source="goose", config_path=path)
 
