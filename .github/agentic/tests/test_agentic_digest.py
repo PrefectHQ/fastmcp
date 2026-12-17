@@ -226,7 +226,7 @@ def test_a_maintainer_answer_after_the_close_counts_as_a_decision(steps):
     )
 
 
-def test_gate_closed_ranks_reproduced_then_vouched_then_recent(steps):
+def test_gate_closed_ranks_reproduced_then_vouched_then_recent_and_drops_ignored(steps):
     steps[11] = "reproduced: fix it"
     pulls = [
         _pull(1, "recent", "Fixes #10", closed_at="2026-11-25T23:00:00Z"),
@@ -235,9 +235,10 @@ def test_gate_closed_ranks_reproduced_then_vouched_then_recent(steps):
         _pull(4, "denounced", "Fixes #10", closed_at="2026-11-25T23:30:00Z"),
         _pull(5, "repro", "Fixes #11", closed_at="2026-11-19T00:00:00Z"),
         _pull(6, "older", "Fixes #11", closed_at="2026-11-23T00:00:00Z"),
+        _pull(7, "watched", "Fixes #10", closed_at="2026-11-25T23:40:00Z"),
     ]
     issues = {n: _issue(n) for n in (10, 11, 12)}
-    known = {"vouched": "vouched", "denounced": "denounced"}
+    known = {"vouched": "vouched", "denounced": "denounced", "watched": "skeptical"}
 
     def standing(login):
         return {"standing": known.get(login, "unknown")}
@@ -248,6 +249,6 @@ def test_gate_closed_ranks_reproduced_then_vouched_then_recent(steps):
         "repro",
         "vouched",
         "recent",
-        "denounced",
-    ]
+        "watched",  # skeptical: after everyone else
+    ]  # denounced: ignored, left out
     assert [pr["pr"] for pr in entries[0]["prs"]] == [6, 2]

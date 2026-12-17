@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from prefect.server.events.schemas.automations import AutomationCore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -187,7 +188,7 @@ def test_deploy_registers_and_repins_both_automations(stack):
         ]
     )
     # Scheduled flows always have a run queued, so deploys don't wait on them;
-    # contributor-vouch is a one-record manual run; a PR review clones its own
+    # contributor-vouch and contributor-reassess are manual runs; a PR review clones its own
     # pinned revision, so a deploy doesn't need to wait for one either; the
     # stats flow never touches triage state.
     assert set(names) == drained | {
@@ -198,7 +199,11 @@ def test_deploy_registers_and_repins_both_automations(stack):
         "cloud-pr-review",
         "cloud-triage-health",
         "contributor-vouch",
+        "contributor-reassess",
     }
+    # Every deployment in prefect.yaml is registered, so a new one can't be left out.
+    declared = yaml.safe_load((ROOT / "prefect.yaml").read_text())["deployments"]
+    assert set(names) == {deployment["name"] for deployment in declared}
     puts = sorted(state.glob("put-*.json"))
     assert len(puts) == 2
     for put in puts:

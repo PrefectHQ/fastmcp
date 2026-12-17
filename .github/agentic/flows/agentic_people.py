@@ -66,7 +66,16 @@ def _graph(standing: Callable[[str], dict], login: str) -> dict:
     found = standing(login)
     return {
         key: found[key]
-        for key in ("standing", "vouched_by", "denounced_by", "merged_prs", "tier")
+        for key in (
+            "standing",
+            "reason",
+            "until",
+            "vouched_by",
+            "skeptical_by",
+            "denounced_by",
+            "merged_prs",
+            "tier",
+        )
         if key in found
     }
 
@@ -117,8 +126,9 @@ def people(
             **card(login, read, now),
             "role": "reporter" if login == reporter else "pr_author",
             "maintainer": login in maintainers,
-            # What the private contributor graph says: vouched, denounced or
-            # unknown, with org tier. Absent when the graph is off.
+            # What the private contributor graph says: vouched (trusted),
+            # skeptical (watched), denounced (ignored) or unknown, why, and
+            # org tier. Absent when the graph is off.
             **({"graph": _graph(standing, login)} if standing else {}),
         }
         for login in logins

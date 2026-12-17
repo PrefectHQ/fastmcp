@@ -642,7 +642,9 @@ def decision(entry: dict, now: datetime, done: bool) -> dict:
             "pr_number": disposition.pr,
             "assignee": disposition.assignee,
             "assigned": done,
-            "standing": "unknown",
+            # The author's contributor-graph standing when triage assigned them,
+            # so the audit judges the decision with what triage knew.
+            "standing": entry.get("standing", "unknown"),
         }
     return {
         **base,
@@ -861,6 +863,9 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
         claimed(raw),
         now,
     )
+    for entry in plans:
+        if entry["act"] == "assign" and entry["disposition"].assignee:
+            entry["standing"] = standing(str(entry["disposition"].assignee))
     kinds = {item["number"]: item["kind"] for item in context.get("items") or []}
     if current == "off":
         for entry in plans:

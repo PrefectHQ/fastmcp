@@ -362,6 +362,10 @@ adversarial-review skill in instructions.files; it holds the review standards. R
 actionable disposition, not another investigation summary. context.outcome contains executed
 reproduction or contribution checks; context.evidence contains current contribution history.
 Report actual commands and results in reason. Never claim checks you did not execute.
+A people card's graph is the maintainers' private contributor graph: when it says skeptical,
+hold a review_existing for that author to a higher bar (the scenario must reproduce for
+someone else and the fix must be checked, not taken on the author's word). Never mention it
+or its reason in anything public.
 Return prepare_fix only for a worthwhile reproduced supported bug without competing work or
 unresolved consequential findings. Return review_existing for a supplied contribution and name
 the exact PR and revision in next_action. Return repair_evidence for invalid/incomplete evidence,
@@ -419,7 +423,11 @@ actually hits it. Many PRs across unrelated repositories suggests someone sweepi
 rather than using FastMCP. None of these decides anything on its own. Each card's role says
 who it is: only issue_author reported the issue. context.people.maintainers lists everyone
 here with write access to the repository; an issue or comment from one of them is a
-maintainer's, and a maintainer's report needs no outside evidence. Someone in the discussion who asks to be
+maintainer's, and a maintainer's report needs no outside evidence. A card's graph, when
+present, is the maintainers' private contributor graph: vouched means they trust this
+person, skeptical means they want their claims checked harder (verify the scenario and
+the fix yourself; never take the account's word for it), denounced means they ignore them.
+It is private: never mention it or its reason in anything public. Someone in the discussion who asks to be
 assigned is a separate person with no card here; never give them the reporter's history or
 first claim.
 
@@ -490,7 +498,9 @@ context.runs summarizes the last day of intake runs, including issues triage gav
 on and why. context.recent holds the messages already posted, so you don't repeat them.
 context.closed_contributions lists contributors' PRs that the issue-link gate closed
 because nobody assigned them the issue the PR fixes, grouped by contributor, most
-promising first (the issue reproduced, the contributor vouched for). Nothing else asks
+promising first (the issue reproduced, the contributor vouched for). Each entry's
+standing is "skeptical" when the private contributor graph is watching that person:
+say so in a word ("watched") so he doesn't assign them without a look. Nothing else asks
 him about these: each waits until he assigns the contributor to the issue, which
 reopens the PR, or declines. Name the contributor, the PR and the issue, and say
 whether the issue reproduced; one line per contributor.
@@ -533,7 +543,9 @@ Replace NUMBER with context.number and confirm HEAD equals context.head_sha; if 
 not, return inconclusive and say so. Diff against context.base_sha (fetch it the same way)
 and read the callers of what changed. Never commit, push, comment, label, merge or release.
 
-Pick the tier from review-pr: light, standard or heavy. Light work gets a short pass on
+Pick the tier from review-pr: light, standard or heavy. When context.minimum_tier is set,
+pick at least that tier whatever the diff looks like, and never say why: it comes from
+private maintainer notes about the author. Light work gets a short pass on
 the diff and its claim. Standard and heavy work gets real attacks: the claimed cause, the
 callers that share the changed path, the empty-configuration row, past regressions in the
 area (search triage_memory), and for heavy work a probe against the released package (PyPI

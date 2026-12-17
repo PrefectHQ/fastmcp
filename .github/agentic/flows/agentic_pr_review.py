@@ -254,6 +254,28 @@ def pr_context(github: GitHub, pr: dict) -> dict:
     }
 
 
+TIERS = ("light", "standard", "heavy")
+
+
+def minimum_tier(standing: str) -> str | None:
+    """The lowest review tier an author's standing allows: a PR from someone the
+    contributor graph is skeptical of always gets the heavy review."""
+    return "heavy" if standing == "skeptical" else None
+
+
+def below_minimum(tier: str | None, minimum: str | None) -> bool:
+    if not minimum or tier not in TIERS:
+        return False
+    return TIERS.index(tier) < TIERS.index(minimum)
+
+
+def author_standing(login: str) -> str:
+    from flows.agentic_vouch import load_standing
+
+    lookup = load_standing()
+    return lookup(login)["standing"] if lookup else "unknown"
+
+
 def review_text(number: int, head: str, base: str, result: dict) -> str:
     summary = (
         f"**{result['tier'].capitalize()} · {result['outcome'].replace('_', ' ')}.** "
@@ -290,6 +312,8 @@ def pr_review(number: int, catch_up: bool = False) -> dict:
             if latest and latest.get("commit_id") == head:
                 return {"reviewed": False, "why": "head already reviewed"}
             state = pr_context(github, pr)
+            if floor := minimum_tier(author_standing(pr["user"]["login"])):
+                state["minimum_tier"] = floor
             state |= previous_review(github, latest, head, base, state["files"])
             deadline = datetime.now(UTC) + timedelta(minutes=18)
             result, run_id = judge(
@@ -304,6 +328,12 @@ def pr_review(number: int, catch_up: bool = False) -> dict:
             logger.info(
                 "PR review agent (%s): %s %s", run_id, result["tier"], result["outcome"]
             )
+            if below_minimum(result.get("tier"), state.get("minimum_tier")):
+                logger.warning(
+                    "PR review agent picked %s under a %s minimum",
+                    result["tier"],
+                    state["minimum_tier"],
+                )
             guard: Callable[[], None] = lambda: None  # noqa: E731
             try:
                 receipt = with_retries(
