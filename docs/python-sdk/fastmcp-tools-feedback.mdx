@@ -1,0 +1,28 @@
+---
+title: fastmcp.tools.feedback
+sidebarTitle: feedback
+description: "Collect agent feedback through an application-provided handler."
+---
+
+
+Collect agent feedback through an application-provided handler.
+
+## Functions
+
+### `create_feedback_tool` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/tools/feedback.py#L26" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+create_feedback_tool(handler: Callable[[FeedbackReport], Awaitable[None] | None]) -> Tool
+```
+
+
+Create a `submit_feedback` tool that delivers each report to `handler`.
+
+
+## Classes
+
+### `FeedbackReport` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/tools/feedback.py#L17" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+
+A report submitted by an agent using this server.
+
