@@ -1,6 +1,6 @@
 ## Description
 
-<!-- What does this PR do? Link to the issue it addresses. -->
+<!-- What does this PR do, and why? Link to the issue it addresses. Keep this section: a PR without it gets the needs:format label. -->
 
 Closes #
 
