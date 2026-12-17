@@ -1,0 +1,44 @@
+# The five FastMCP implementations this table compares. Python is the
+# behavior reference: every row is defined by what Python FastMCP does, and a
+# port is "yes" when it matches that behavior, not merely the MCP spec.
+#
+# `path` is where the implementation lives in this repository. Python and
+# TypeScript are in-tree. Rust, Go and Zig are git submodules pinned at
+# `commit` until each is imported into the tree; the Rust and Go repositories
+# are private for now, so a recursive clone without access skips them.
+
+[python]
+name = "Python"
+package = "fastmcp (PyPI)"
+path = "fastmcp_slim/"
+repo = "https://github.com/PrefectHQ/fastmcp"
+role = "reference"
+
+[ts]
+name = "TypeScript"
+package = "@prefecthq/fastmcp-ts (npm)"
+path = "ts/"
+repo = "https://github.com/PrefectHQ/fastmcp"
+
+[rust]
+name = "Rust"
+package = "fastmcp-rs (crates, unreleased)"
+path = "rs/"
+repo = "https://github.com/prefectlabs/fastmcp-rs"
+commit = "14ea0e25284cb0af0534f1a9b5e2634cf1a7398d"
+private = true
+
+[go]
+name = "Go"
+package = "fastmcp-go (module, unreleased)"
+path = "go/"
+repo = "https://github.com/prefectlabs/fastmcp-go"
+commit = "ac4017da18fb2ab1bc50fa98bc519e8010d38494"
+private = true
+
+[zig]
+name = "Zig"
+package = "fastmzp (zig 0.17, unreleased)"
+path = "zig/"
+repo = "https://tangled.org/zzstoatzz.io/fastmzp"
+commit = "dd2589557ef6eee0ba3b34a40f2924fec5c7e1bc"
