@@ -239,6 +239,22 @@ describeEachEra('Server — Resources', (combo) => {
         await close()
       }
     })
+
+    it('query continuation expressions are extracted like query expressions', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'data://{id}{?x}{&y}' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        await client.readResource({ uri: 'data://7?x=1&y=2' })
+        expect(received).toEqual({ id: '7', x: '1', y: '2' })
+      } finally {
+        await close()
+      }
+    })
   })
 
   // ---------------------------------------------------------------------------

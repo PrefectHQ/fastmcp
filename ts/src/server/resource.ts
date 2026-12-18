@@ -151,7 +151,7 @@ export function isUriTemplate(uri: string): boolean {
  * Supports:
  *   - Simple path params:   {id}    → matches a single path segment
  *   - Wildcard path params: {path*} → matches multiple segments (including '/')
- *   - Query params:         {?q,lang} → extracted from the query string
+ *   - Query params:         {?q,lang} and {&page} → extracted from the query string
  */
 export function matchTemplate(
   uriTemplate: string,
@@ -162,9 +162,9 @@ export function matchTemplate(
   const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri
   const queryString = qIdx >= 0 ? uri.slice(qIdx + 1) : ''
 
-  // Pull out query param names from {?...} expressions and strip them from the template
+  // Pull out query param names from {?...} and {&...} expressions and strip them from the template
   const queryParamNames: string[] = []
-  const baseTemplate = uriTemplate.replace(/\{[?][^}]+\}/g, (match) => {
+  const baseTemplate = uriTemplate.replace(/\{[?&][^}]+\}/g, (match) => {
     match
       .slice(2, -1)
       .split(',')
