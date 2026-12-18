@@ -373,21 +373,21 @@ For a host that exposes only tools to the model, register `mcp.add_transform(Res
 
 <Accordion title="Migrating from the FastMCP 4.1 skills API">
 
-FastMCP 4.2 deprecates the providers in `fastmcp.server.providers.skills` and the helpers in `fastmcp.utilities.skills` for removal in 4.3. Their warnings name the replacement. For directory providers, the warning also identifies folders that need fixing before the new provider can load them. Migrate the server to a 4.2 skill provider and enable `SkillsClientExtension()` on the client to use the discovery methods below.
+FastMCP 4.3 removed the providers in `fastmcp.server.providers.skills` and the helpers in `fastmcp.utilities.skills`, which 4.2 deprecated. Migrate the server to a current skill provider and enable `SkillsClientExtension()` on the client to use the discovery methods below. The new directory provider refuses folders the old one accepted, and stops the server at startup naming each one. To see every fix before you switch, start the server once on FastMCP 4.2: the old provider's deprecation warning lists each folder it would refuse and how to fix it.
 
-| 4.1 | 4.2 |
+| 4.1 | Now |
 | --- | --- |
 | `SkillsDirectoryProvider(root)` from `fastmcp.server.providers.skills` | `SkillsDirectoryProvider(root)` from `fastmcp.skills.provider` |
 | `ClaudeSkillsProvider()` and the other vendor presets | `SkillsDirectoryProvider(Path.home() / ".claude" / "skills")` with the preset's folder |
 | `SkillProvider(path)` | `SkillCatalogProvider([Skill.from_directory(path)])` |
-| `SkillsDirectoryProvider(root, experimental_skills=True)` | `SkillsDirectoryProvider(root)` from `fastmcp.skills.provider` (the old call already returns it) |
+| `SkillsDirectoryProvider(root, experimental_skills=True)` | `SkillsDirectoryProvider(root)` from `fastmcp.skills.provider` |
 | `list_skills(client)` | `client.list_skills()` |
 | `get_skill_manifest(client, name)` | `client.get_skill(uri)` for the skill's metadata and manifest |
 | `Skill(uri=..., frontmatter=..., resources=...)` from `fastmcp.skills` | `MCPSkill(...)`; `Skill` is now the authoring class |
 | `download_skill()` / `sync_skills()` | `client.read_skill(uri)` then `skill.to_directory(path)` ([installation example](#install-skills-into-a-local-agent)) |
 
-The 4.2 provider uses `SKILL.md` as its entry file and exposes all supporting files as resources. The old `main_file_name` and `supporting_files` settings have no equivalents.
+The current provider uses `SKILL.md` as its entry file and exposes all supporting files as resources. The old `main_file_name` and `supporting_files` settings have no equivalents.
 
-If you used the old `Skill` type in a Pydantic field to validate protocol entries, change that annotation to `MCPSkill`. FastMCP 4.2 accepts the old spelling for compatibility. Providers take authored `Skill` values containing the actual file bytes.
+If you used the old `Skill` type in a Pydantic field to validate protocol entries, change that annotation to `MCPSkill`. A `Skill` field still accepts protocol entries for compatibility, but `Skill(uri=...)` and `Skill.model_validate()` were removed in 4.3. Providers take authored `Skill` values containing the actual file bytes.
 
 </Accordion>
