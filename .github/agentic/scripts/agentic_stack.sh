@@ -23,6 +23,9 @@ DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-inta
 RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch)
 # Runs that must finish before a deploy. The sweep, memory sync and health check are short and
 # always have a scheduled run queued, so they are registered but never waited on.
+# Plan files of roles whose flows were deleted. An older commit still has them, so a
+# rollback skips them instead of refusing for want of a pinned flow.
+RETIRED_PLANS=(workflows/fastmcp-stack-assess.plan.json workflows/fastmcp-stack-reproduce.plan.json)
 DRAIN=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake)
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
 json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
@@ -200,7 +203,8 @@ case "${1:-}" in
     }
     # Compare built plans, not their sources: a change to a runtime-only part of the
     # plan modules (an output validator) leaves every plan the same.
-    git diff --relative --name-only --diff-filter=d "$current" "$revision" -- 'workflows/*.plan.json' > "$scratch/changed-plans"
+    git diff --relative --name-only --diff-filter=d "$current" "$revision" -- 'workflows/*.plan.json' \
+      | { grep -vxF -f <(printf '%s\n' "${RETIRED_PLANS[@]}") || true; } > "$scratch/changed-plans"
     if [[ -s $scratch/changed-plans ]]; then
       api GET /variables/name/fastmcp_triage_config > "$scratch/config.json"
       plan_pins "$scratch/automations.json" "$scratch/config.json" > "$scratch/pins.json"

@@ -488,6 +488,16 @@ def test_deploy_refuses_a_changed_plan_without_a_pinned_flow(stack):
     assert not (state / "deploy.json").exists()
 
 
+def test_deploy_skips_plans_of_retired_roles(stack):
+    commit, deploy, state, _ = stack
+    commit("workflows/fastmcp-stack-assess.plan.json", "{}")
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    assert not any(call["path"].startswith("/flows/assess") for call in calls(state))
+
+
 def test_deploy_refuses_an_invalid_changed_plan_before_registering(stack):
     commit, deploy, state, _ = stack
     commit("workflows/fastmcp-stack-triage_review.plan.json", '{"changed": "review"}')
