@@ -692,6 +692,13 @@ class TestUnconstrainedSequenceReturns:
             Sequence[Any],
             tuple[Any, ...],
             Annotated[list, "meta"],
+            list | None,
+            list[Any] | None,
+            Sequence | None,
+            tuple[Any, ...] | None,
+            Annotated[list | None, "meta"],
+            Annotated[list, "meta"] | None,
+            list | tuple,
             "bare",
         ],
     )
@@ -717,6 +724,8 @@ class TestUnconstrainedSequenceReturns:
             tuple[Any],
             tuple[Any, Any],
             Sequence[str],
+            list[int] | None,
+            list | str,
         ],
     )
     def test_a_constrained_sequence_still_infers(self, annotation):
@@ -727,7 +736,8 @@ class TestUnconstrainedSequenceReturns:
 
         assert Tool.from_function(func).output_schema is not None
 
-    async def test_an_image_is_not_duplicated_into_structured_content(self):
+    @pytest.mark.parametrize("annotation", [list, list | None])
+    async def test_an_image_is_not_duplicated_into_structured_content(self, annotation):
         """The regression this exists to prevent."""
         png = (
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
@@ -736,7 +746,7 @@ class TestUnconstrainedSequenceReturns:
         mcp = FastMCP("test")
 
         @mcp.tool
-        def render() -> list:
+        def render() -> annotation:  # type: ignore[valid-type]
             return [
                 mcp_types.ImageContent(type="image", data=png, mime_type="image/png"),
                 {"note": "metadata"},
@@ -747,3 +757,16 @@ class TestUnconstrainedSequenceReturns:
 
         assert [b.type for b in result.content] == ["image", "text"]
         assert png not in json.dumps(result.structured_content or {})
+
+    async def test_an_image_helper_with_a_caption_is_sent_as_content(self):
+        mcp = FastMCP("test")
+
+        @mcp.tool
+        def render() -> list | None:
+            return [Image(data=b"\x89PNG\r\n\x1a\n", format="png"), "caption"]
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("render")
+
+        assert [b.type for b in result.content] == ["image", "text"]
+        assert result.structured_content is None
