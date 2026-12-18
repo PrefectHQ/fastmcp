@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.2",
+  "schema_version": "0.5",
   "kind": "ExecutionPlan",
   "inputs": {
     "assess_request": {
@@ -410,7 +410,7 @@
         "evaluate_when": "all_required_inputs_produced",
         "on_failure": {
           "retry": {
-            "max_attempts": 1
+            "max_attempts": 2
           }
         },
         "limits": {
@@ -623,7 +623,7 @@
         "evaluate_when": "all_required_inputs_produced",
         "on_failure": {
           "retry": {
-            "max_attempts": 1
+            "max_attempts": 2
           }
         },
         "limits": {

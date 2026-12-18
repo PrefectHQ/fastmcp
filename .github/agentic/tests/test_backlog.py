@@ -289,11 +289,7 @@ def test_queue_recovers_same_controller_and_commits_only_saved_outcomes(
         runtime = Runtime(
             plans={
                 role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in (
-                    "assess",
-                    "reproduce",
-                    "triage_review",
-                )
+                for role in ("triage_review",)
             },
             source_sha="b" * 40,
         )
@@ -397,10 +393,7 @@ def test_event_queue_adds_new_issues_to_retained_pending(github_server):
             flow_id, "cloud-stack-batch", version="b" * 40, work_pool_name="managed"
         )
         runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("assess", "reproduce")
-            },
+            plans={},
             source_sha="b" * 40,
         )
         previous = client.create_flow_run(controller_stub, state=Completed()).id
@@ -431,10 +424,7 @@ def test_event_target_preserves_a_separate_retained_backlog(github_server):
             flow_id, "cloud-stack-batch", version="b" * 40, work_pool_name="managed"
         )
         runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("assess", "reproduce")
-            },
+            plans={},
             source_sha="b" * 40,
         )
         scope = Intake(queue="events").scope()
@@ -478,10 +468,7 @@ def test_finish_commits_policy_decisions_saved_by_an_older_controller(
             flow_id, "cloud-stack-batch", version="b" * 40, work_pool_name="managed"
         )
         runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("assess", "reproduce")
-            },
+            plans={},
             source_sha="b" * 40,
         )
         owner = client.create_flow_run(controller_stub, state=Running()).id
@@ -525,10 +512,7 @@ def test_different_manual_pr_request_does_not_resume_previous_pr(github_server):
     responses["/repos/PrefectHQ/fastmcp/commits/main"] = {"sha": "a" * 40}
     with prefect_test_harness(), get_client(sync_client=True) as client:
         runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("assess", "reproduce")
-            },
+            plans={},
             source_sha="b" * 40,
         )
         old = client.create_flow_run(controller_stub, state=Running())

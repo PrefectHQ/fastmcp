@@ -118,6 +118,9 @@ def automation(name: str, number: int, source_sha: str) -> dict:
                             for role in ("assess", "reproduce", "triage_review")
                         },
                         "triage_plan": {"flow_id": "triage-flow", "version_id": "old"},
+                        # Retired since: deploy drops them from the runtime.
+                        "triage_verify_id": "v",
+                        "triage_finalize_id": "f",
                     },
                 },
             }
@@ -212,7 +215,7 @@ def test_deploy_registers_and_repins_both_automations(stack):
         ]
     )
     # Scheduled flows always have a run queued, so deploys don't wait on them;
-    # contributor-vouch and contributor-reassess are manual runs; a PR review clones its own
+    # contributor-reassess is a manual run; a PR review clones its own
     # pinned revision, so a deploy doesn't need to wait for one either; the
     # stats flow never touches triage state.
     assert set(names) == drained | {
@@ -222,7 +225,6 @@ def test_deploy_registers_and_repins_both_automations(stack):
         "cloud-triage-follow-through",
         "cloud-pr-review",
         "cloud-triage-health",
-        "contributor-vouch",
         "contributor-reassess",
     }
     # Every deployment in prefect.yaml is registered, so a new one can't be left out.
@@ -387,8 +389,8 @@ def calls(state: Path) -> list[dict]:
 def test_deploy_publishes_activates_and_pins_changed_plans(stack):
     commit, deploy, state, _ = stack
     commit(
-        "workflows/fastmcp-stack-assess.plan.json",
-        '{"changed": "assess", "url": "__MEMORY_SERVER_URL__"}',
+        "workflows/fastmcp-stack-triage_review.plan.json",
+        '{"changed": "review", "url": "__MEMORY_SERVER_URL__"}',
     )
     commit("workflows/fastmcp-stack-pr_review.plan.json", '{"changed": "pr"}')
     revision = commit("workflows/fastmcp-triage.plan.json", '{"changed": "triage"}')
@@ -405,7 +407,10 @@ def test_deploy_publishes_activates_and_pins_changed_plans(stack):
         and not call["path"].startswith("/flows/flow-")
     }
     assert published == {
-        "assess-flow": {"changed": "assess", "url": "https://memory.example/mcp"},
+        "triage_review-flow": {
+            "changed": "review",
+            "url": "https://memory.example/mcp",
+        },
         "pr_review-flow": {"changed": "pr"},
         "triage-flow": {"changed": "triage"},
     }
@@ -417,7 +422,7 @@ def test_deploy_publishes_activates_and_pins_changed_plans(stack):
     ]
     assert sorted(activated) == sorted(
         f"/flows/{role}-flow/execution-plan/versions/version-of-{role}-flow/activate"
-        for role in ("assess", "pr_review", "triage")
+        for role in ("triage_review", "pr_review", "triage")
     )
     # Plans go live only after registration, right before the repin.
     order = [call["method"] for call in made]
@@ -428,9 +433,14 @@ def test_deploy_publishes_activates_and_pins_changed_plans(stack):
     for put in sorted(state.glob("put-*.json")):
         runtime = json.loads(put.read_text())["actions"][0]["parameters"]["runtime"]
         assert runtime["source_sha"] == revision
-        assert runtime["plans"]["assess"]["version_id"] == "version-of-assess-flow"
-        assert runtime["plans"]["reproduce"]["version_id"] == "old"
-        assert runtime["plans"]["triage_review"]["version_id"] == "old"
+        assert runtime["plans"] == {
+            "triage_review": {
+                "flow_id": "triage_review-flow",
+                "version_id": "version-of-triage_review-flow",
+            }
+        }
+        assert "triage_verify_id" not in runtime
+        assert "triage_finalize_id" not in runtime
         assert runtime["triage_plan"] == {
             "flow_id": "triage-flow",
             "version_id": "version-of-triage-flow",
@@ -461,7 +471,7 @@ def test_deploy_leaves_plans_alone_when_none_changed(stack):
     )
     for put in sorted(state.glob("put-*.json")):
         runtime = json.loads(put.read_text())["actions"][0]["parameters"]["runtime"]
-        assert runtime["plans"]["assess"]["version_id"] == "old"
+        assert runtime["plans"]["triage_review"]["version_id"] == "old"
         assert runtime["triage_plan"]["version_id"] == "old"
 
 
@@ -480,7 +490,7 @@ def test_deploy_refuses_a_changed_plan_without_a_pinned_flow(stack):
 
 def test_deploy_refuses_an_invalid_changed_plan_before_registering(stack):
     commit, deploy, state, _ = stack
-    commit("workflows/fastmcp-stack-assess.plan.json", '{"changed": "assess"}')
+    commit("workflows/fastmcp-stack-triage_review.plan.json", '{"changed": "review"}')
     commit("workflows/fastmcp-triage.plan.json", '{"invalid": true}')
 
     result = deploy()

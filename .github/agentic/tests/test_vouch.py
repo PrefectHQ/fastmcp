@@ -4,7 +4,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from flows.contributors import maintainer_vouch
 from flows.github import people
 from flows.memory import stamp
 from flows.triage import vouched
@@ -408,22 +407,6 @@ def maintainer_read(path: str):
     return {"users/alice": ALICE}.get(path)
 
 
-def test_maintainers_vouch_by_their_own_login():
-    store = MemoryStore()
-    maintainer_vouch(
-        store, maintainer_read, "alice", "denounce", "nate", "spam", [5], NOW
-    )
-    assert Graph(store.records()).standing("alice")["standing"] == "denounced"
-
-
-@pytest.mark.parametrize("by", ["triage", "random"])
-def test_only_maintainers_write_by_hand(by):
-    with pytest.raises(ValueError):
-        maintainer_vouch(
-            MemoryStore(), maintainer_read, "alice", "vouch", by, "", [], NOW
-        )
-
-
 def test_people_cards_carry_graph_standing():
     store = store_with(
         (
@@ -502,21 +485,6 @@ def test_a_new_vouch_replaces_the_same_maintainers_end():
 def test_a_vouch_cannot_end_before_it_starts():
     with pytest.raises(ValueError):
         vouch_record(ALICE, "vouch", "nate", NOW, expires=NOW)
-
-
-def test_maintainers_can_vouch_for_a_while():
-    record = maintainer_vouch(
-        MemoryStore(),
-        maintainer_read,
-        "alice",
-        "vouch",
-        "nate",
-        "one docs PR",
-        [],
-        NOW,
-        expires=NOW + timedelta(days=7),
-    )
-    assert record["expiresAt"] == "2026-11-30T00:00:00.000Z"
 
 
 def test_space_uses_the_at_space_uri_form():

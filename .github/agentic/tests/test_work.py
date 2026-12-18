@@ -533,14 +533,9 @@ def test_controller_skips_items_another_agent_holds(monkeypatch):
         }
     )
     runtime = Runtime(
-        plans={
-            r: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-            for r in ("assess", "reproduce")
-        },
+        plans={},
         source_sha="b" * 40,
         triage_plan=AgentPlan(flow_id=uuid4(), version_id=uuid4()),
-        triage_verify_id=uuid4(),
-        triage_finalize_id=uuid4(),
     )
     evidence = {"base_sha": "a" * 40}
     collected = []

@@ -490,7 +490,7 @@ def test_history_only_review_retains_skip_without_loading_a_write_credential():
     runtime = Runtime(
         plans={
             role: {"flow_id": uuid4(), "version_id": uuid4()}
-            for role in ["assess", "reproduce", "triage_review"]
+            for role in ["triage_review"]
         },
         source_sha=BASE,
         publish_reviews=True,
@@ -620,7 +620,7 @@ def test_partial_delivery_failure_keeps_already_posted_receipts(
     runtime = Runtime(
         plans={
             role: {"flow_id": uuid4(), "version_id": uuid4()}
-            for role in ["assess", "reproduce", "triage_review"]
+            for role in ["triage_review"]
         },
         source_sha=BASE,
         publish_reviews=True,

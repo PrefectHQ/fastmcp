@@ -363,7 +363,7 @@ def test_suppression_retains_fresh_verification_without_relabeling_old_review(
     runtime = Runtime(
         plans={
             role: {"flow_id": uuid4(), "version_id": uuid4()}
-            for role in ("assess", "reproduce", "triage_review")
+            for role in ("triage_review",)
         },
         source_sha=base,
         publish_reviews=True,

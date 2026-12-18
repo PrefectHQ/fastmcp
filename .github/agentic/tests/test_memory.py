@@ -234,11 +234,11 @@ def test_committed_plans_match_the_generator():
     import json
     from pathlib import Path
 
-    from flows.plans import CODE_PLAN_ROLES, build_plans
+    from flows.plans import CODE_PLAN_ROLES, TRIAGE_PLAN_ROLES, build_plans
 
     directory = Path(__file__).resolve().parents[1] / "workflows"
     for role, plan in build_plans(directory).items():
-        if role in CODE_PLAN_ROLES:
+        if role in CODE_PLAN_ROLES | TRIAGE_PLAN_ROLES:
             assert not (directory / f"fastmcp-stack-{role}.plan.json").exists()
             continue
         committed = directory / f"fastmcp-stack-{role}.plan.json"
