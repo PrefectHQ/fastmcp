@@ -300,3 +300,24 @@ async def test_list_tools_keeps_defs_for_large_schema() -> None:
 
     assert tools[0].input_schema == schema
     assert tools[0].output_schema == schema
+
+
+def test_deeply_nested_schema_falls_back_without_recursion_error() -> None:
+    import sys
+
+    depth = sys.getrecursionlimit() + 500
+    leaf: dict[str, object] = {"type": "string", "$ref": "https://example.com/schema"}
+    schema: dict[str, object] = leaf
+    for _ in range(depth):
+        schema = {"type": "array", "items": schema}
+
+    result = dereference_refs(schema)
+
+    node: object = result
+    seen_depth = 0
+    while isinstance(node, dict) and "items" in node:
+        seen_depth += 1
+        node = node["items"]
+
+    assert seen_depth == depth
+    assert node == {"type": "string"}
