@@ -151,6 +151,37 @@ async def test_concurrent_requests_use_distinct_backend_sessions():
     assert counter.count == 2
 
 
+async def test_request_started_mid_call_gets_its_own_backend_session():
+    backend = FastMCP("backend")
+    first_inside = asyncio.Event()
+    release = asyncio.Event()
+    session_ids: list[str] = []
+
+    @backend.tool
+    async def hold(ctx: Context) -> str:
+        session_ids.append(ctx.session_id)
+        if len(session_ids) == 1:
+            first_inside.set()
+            await asyncio.wait_for(release.wait(), timeout=2)
+        else:
+            release.set()
+        return ctx.session_id
+
+    base_client = ProxyClient(backend)
+    provider = ProxyProvider(lambda: base_client, cache_ttl=0)
+    proxy = FastMCP("proxy", providers=[provider])
+
+    async with Client(proxy, mode="legacy") as client:
+        first = asyncio.create_task(raw_call_tool(client, "hold"))
+        await asyncio.wait_for(first_inside.wait(), timeout=2)
+        second = await raw_call_tool(client, "hold")
+        first_result = await first
+
+    assert not first_result.is_error
+    assert not second.is_error
+    assert len(set(session_ids)) == 2
+
+
 async def test_connected_client_is_reused_across_requests():
     counter = InitializeCounter()
     backend = echo_backend(counter)

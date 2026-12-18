@@ -42,19 +42,26 @@ class RequestProxySession:
             if inspect.isawaitable(client):
                 client = cast(Client, await client)
 
-            if client.is_connected() or getattr(client, "_keeps_own_session", False):
-                self._borrowed = True
-                self._client = client
-                return client
+            if getattr(client, "_keeps_own_session", False):
+                return self._borrow(client)
 
             with _proxy_client_owners_lock:
                 owner_ref = _proxy_client_owners.get(client)
                 owner = owner_ref() if owner_ref is not None else None
                 if owner is not None and owner is not self:
+                    # Another request holds this client open; never share it.
                     client = client.new()
+                elif client.is_connected():
+                    # Connected by the caller, who owns its lifetime.
+                    return self._borrow(client)
                 _proxy_client_owners[client] = ref(self)
             self._client = client
             return client
+
+    def _borrow(self, client: Client) -> Client:
+        self._borrowed = True
+        self._client = client
+        return client
 
     async def retain(self) -> None:
         async with self._lock:
