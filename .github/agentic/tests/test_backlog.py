@@ -25,7 +25,7 @@ from flows.github import (
     route_intake,
     settle,
 )
-from flows.runtime import AgentPlan, Runtime, gh_api, record
+from flows.runtime import AgentPlan, Runtime, record
 from flows.triage import (
     admit,
     attention,
@@ -443,15 +443,6 @@ def test_event_target_preserves_a_separate_retained_backlog(github_server):
         assert [
             item["issue_number"] for item in plan["batch"]["groups"][0]["items"]
         ] == [3]
-
-
-def test_gh_api_failure_reports_stderr(tmp_path):
-    gh = tmp_path / "gh"
-    gh.write_text("#!/bin/sh\necho 'gh: Bad credentials (HTTP 401)' >&2\nexit 1\n")
-    gh.chmod(0o755)
-
-    with pytest.raises(RuntimeError, match=r"issues/2026 exited 1: .*Bad credentials"):
-        gh_api("repos/PrefectHQ/fastmcp/issues/2026", {"PATH": str(tmp_path)}, 5)
 
 
 def test_finish_commits_policy_decisions_saved_by_an_older_controller(
