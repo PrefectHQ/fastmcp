@@ -498,6 +498,31 @@ describe.sequential('CLI — call', () => {
     expect(stdout).toMatch(/from-json/)
   })
 
+  it('--input-json preserves values whose type is explicitly allowed alongside string', async () => {
+    const server = resolve(import.meta.dirname, 'fixtures/type-list-server.mjs')
+    const input = {
+      label: null, options: { k: 1 }, items: [1, 2], count: 42, active: false, amount: 1.5, code: '007',
+    }
+    const { exitCode, stdout } = await runCli([
+      '--quiet', 'call', 'echo', '--command', `node ${server}`,
+      '--input-json', JSON.stringify(input),
+    ])
+    expect(exitCode).toBe(0)
+    expect(JSON.parse(stdout)).toEqual(input)
+  })
+
+  it('still coerces input when its type is absent from the declared types', async () => {
+    const server = resolve(import.meta.dirname, 'fixtures/type-list-server.mjs')
+    const args = ['--quiet', 'call', 'echo', '--command', `node ${server}`]
+    const json = await runCli([...args, '--input-json', '{"count":1.5,"single":"42"}'])
+    expect(json.exitCode).toBe(0)
+    expect(JSON.parse(json.stdout)).toEqual({ count: '1.5', single: 42 })
+
+    const kv = await runCli([...args, 'count=1.5', 'label=null'])
+    expect(kv.exitCode).toBe(0)
+    expect(JSON.parse(kv.stdout)).toEqual({ count: '1.5', label: 'null' })
+  })
+
   it('--input-json takes precedence when both --input-json and key=value args are present', async () => {
     const { exitCode, stdout } = await runCli([
       '--quiet', 'call', 'echo',
