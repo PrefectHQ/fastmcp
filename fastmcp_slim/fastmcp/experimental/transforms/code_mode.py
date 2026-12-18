@@ -620,7 +620,7 @@ _DEFAULT_EXECUTE_DESCRIPTION = (
 )
 
 _EXECUTE_CODE_DESCRIPTION = (
-    "Python async code to execute tool calls via call_tool(name, arguments)"
+    "Python code to execute tool calls via call_tool(name, arguments)"
 )
 
 
