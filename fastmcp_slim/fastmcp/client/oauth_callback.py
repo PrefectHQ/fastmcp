@@ -15,9 +15,7 @@ from starlette.requests import Request
 from starlette.routing import Route
 from uvicorn import Config, Server
 
-from fastmcp.utilities.http import find_available_port
-from fastmcp.utilities.logging import get_logger
-from fastmcp.utilities.ui import (
+from fastmcp.utilities.auth_pages import (
     HELPER_TEXT_STYLES,
     INFO_BOX_STYLES,
     STATUS_MESSAGE_STYLES,
@@ -27,6 +25,8 @@ from fastmcp.utilities.ui import (
     create_secure_html_response,
     create_status_message,
 )
+from fastmcp.utilities.http import find_available_port
+from fastmcp.utilities.logging import get_logger
 
 logger = get_logger(__name__)
 

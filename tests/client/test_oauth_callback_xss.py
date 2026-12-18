@@ -3,7 +3,7 @@
 import pytest
 
 from fastmcp.client.oauth_callback import create_callback_html
-from fastmcp.utilities.ui import (
+from fastmcp.utilities.auth_pages import (
     create_detail_box,
     create_info_box,
     create_page,

@@ -5,7 +5,7 @@ This module contains HTML generation functions for consent and error pages.
 
 from __future__ import annotations
 
-from fastmcp.utilities.ui import (
+from fastmcp.utilities.auth_pages import (
     BUTTON_STYLES,
     DETAIL_BOX_STYLES,
     DETAILS_STYLES,

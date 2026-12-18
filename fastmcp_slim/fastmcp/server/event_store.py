@@ -4,6 +4,9 @@ This module provides an EventStore implementation that enables SSE polling/resum
 for Streamable HTTP transports. Events are stored using the key_value package's
 AsyncKeyValue protocol, allowing users to configure any compatible backend
 (in-memory, Redis, etc.) following the same pattern as ResponseCachingMiddleware.
+
+"Event" here is the MCP SDK's word for a message on an HTTP stream. This module
+is unrelated to the Events extension in the `fastmcp-events` package.
 """
 
 from __future__ import annotations

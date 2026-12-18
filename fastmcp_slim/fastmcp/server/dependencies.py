@@ -33,11 +33,16 @@ from starlette.requests import Request
 from uncalled_for import (
     CycleError,
     Dependency,
-    Provider,
     frame_scope,
     get_call_argument_parameters,
     get_dependency_parameters,
 )
+from uncalled_for import (
+    Provider as DependencyProvider,
+)
+
+# `Provider` stays importable from this module for compatibility.
+from uncalled_for import Provider as Provider
 from uncalled_for.resolution import _Depends
 
 from fastmcp.exceptions import FastMCPError
@@ -969,7 +974,7 @@ async def resolve_dependencies(
 # so that get_dependency_parameters can detect them.
 
 
-class _CurrentContext(Provider["Context"]):
+class _CurrentContext(DependencyProvider["Context"]):
     """Async context manager for Context dependency.
 
     Returns the active context from _current_context (normal MCP request).
@@ -1017,7 +1022,7 @@ class _CurrentContext(Provider["Context"]):
             await ctx.__aexit__(exc_type, exc_value, traceback)
 
 
-class _OptionalCurrentContext(Provider["Context | None"]):
+class _OptionalCurrentContext(DependencyProvider["Context | None"]):
     """Context dependency that returns None instead of raising when no context
     is active. Used for ``ctx: Context = None`` parameter patterns.
 
@@ -1077,7 +1082,7 @@ def OptionalCurrentContext() -> Context | None:
     return cast("Context | None", _OptionalCurrentContext())
 
 
-class _CurrentFastMCP(Provider["FastMCP"]):
+class _CurrentFastMCP(DependencyProvider["FastMCP"]):
     """Async context manager for FastMCP server dependency."""
 
     async def __aenter__(self) -> FastMCP:
@@ -1117,7 +1122,7 @@ def CurrentFastMCP() -> FastMCP:
     return cast(FastMCP, _CurrentFastMCP())
 
 
-class _CurrentRequest(Provider[Request]):
+class _CurrentRequest(DependencyProvider[Request]):
     """Async context manager for HTTP Request dependency."""
 
     async def __aenter__(self) -> Request:
@@ -1158,7 +1163,7 @@ def CurrentRequest() -> Request:
     return cast(Request, _CurrentRequest())
 
 
-class _CurrentHeaders(Provider[dict[str, str]]):
+class _CurrentHeaders(DependencyProvider[dict[str, str]]):
     """Async context manager for HTTP Headers dependency."""
 
     async def __aenter__(self) -> dict[str, str]:
@@ -1295,7 +1300,7 @@ class InMemoryProgress:
         self._message = message
 
 
-class Progress(Provider["Progress"]):
+class Progress(DependencyProvider["Progress"]):
     """Progress dependency that works in both server and worker contexts.
 
     In a Docket worker, delegates to the execution's Redis-backed progress
@@ -1372,7 +1377,7 @@ class Progress(Provider["Progress"]):
 # --- Access Token dependency ---
 
 
-class _CurrentAccessToken(Provider[AccessToken]):
+class _CurrentAccessToken(DependencyProvider[AccessToken]):
     """Async context manager for AccessToken dependency."""
 
     async def __aenter__(self) -> AccessToken:
@@ -1422,7 +1427,7 @@ def CurrentAccessToken() -> AccessToken:
 # --- Token Claim dependency ---
 
 
-class _TokenClaim(Provider[str]):
+class _TokenClaim(DependencyProvider[str]):
     """Dependency that extracts a specific claim from the access token."""
 
     def __init__(self, claim_name: str):
