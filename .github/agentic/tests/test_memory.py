@@ -53,6 +53,32 @@ def test_render_keeps_people_and_drops_bots():
     assert "possible duplicate" not in text
 
 
+def test_render_carries_what_triage_settled_on():
+    outcome = {
+        "destination": "decisions",
+        "result": {
+            "decision": "maintainer",
+            "adversarial_review": {"decision": "maintainer"},
+            "next_step": "Decide whether stdio exit should drain pending writes",
+        },
+    }
+    text = render(issue(), COMMENTS, outcome)
+    assert text.endswith(
+        "Triage outcome: bin decisions, decision maintainer, reviewer maintainer. "
+        "Decide whether stdio exit should drain pending writes"
+    )
+    # Its own notices still stay out, and no outcome means no line.
+    assert "possible duplicate" not in text
+    assert "Triage outcome" not in render(issue(), COMMENTS)
+
+
+def test_sync_renders_each_item_with_its_outcome():
+    written = []
+    outcomes = {7: {"destination": "unchanged", "result": {"reason": "Closed"}}}
+    sync([issue(comments=0)], lambda _: [], written.extend, outcome_of=outcomes.get)
+    assert written[0]["text"].endswith("Triage outcome: bin unchanged. Closed")
+
+
 def test_merged_pr_state_and_kind():
     pr = issue(pull_request={"merged_at": "2026-11-01T00:00:00Z"})
     doc = documents(pr, [])[0]
@@ -190,10 +216,19 @@ def test_memory_server_search_and_read(monkeypatch):
         def search(self, text, kind, exclude, limit):
             assert kind == "pr" and exclude == {7}
             return [
-                {"number": 9, "title": "fix", "state": "merged", "text": "x" * 900},
+                {
+                    "number": 9,
+                    "title": "fix",
+                    "state": "merged",
+                    "text": "x" * 900,
+                    "outcome": "Triage outcome: bin evidence.",
+                },
                 {"number": 9, "title": "fix", "state": "merged", "text": "y"},
                 {"number": 10, "title": "other", "state": "open", "text": "z"},
             ]
+
+        def outcome(self, number):
+            return "Triage outcome: bin decisions." if number == 7 else ""
 
     monkeypatch.setattr(memory_server, "_index", FakeIndex())
 
@@ -221,8 +256,10 @@ def test_memory_server_search_and_read(monkeypatch):
             assert [h["number"] for h in hits] == [9, 10]
             assert len(hits[0]["snippet"]) == 600
             assert hits[0]["url"].endswith("/pull/9")
+            assert hits[0]["triage_outcome"] == "Triage outcome: bin evidence."
             item = (await client.call_tool("read", {"number": 7})).structured_content
             assert item["state"] == "closed (completed)"
+            assert item["triage_outcome"] == "Triage outcome: bin decisions."
             assert (
                 "same here" in item["text"] and "possible duplicate" not in item["text"]
             )

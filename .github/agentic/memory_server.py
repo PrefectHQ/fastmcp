@@ -104,6 +104,7 @@ def search(
             "state": row.get("state", ""),
             "url": url_of(row["number"], kind),
             "snippet": (row.get("text") or "")[:SNIPPET],
+            "triage_outcome": row.get("outcome") or "",
         }
         for row in best_per_item(rows, limit)
     ]
@@ -114,7 +115,7 @@ def read(
     number: Annotated[int, Field(description="Issue or PR number.", ge=1)],
 ) -> dict:
     """The current issue or PR, read live from GitHub: state, labels, body and
-    human comments."""
+    human comments, with what triage last settled on for it."""
     headers = {"Accept": "application/vnd.github+json"}
     if token := os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
@@ -138,6 +139,7 @@ def read(
         "state": status_of(data),
         "url": url_of(number, kind),
         "text": render(data, comments),
+        "triage_outcome": index().outcome(number),
     }
 
 

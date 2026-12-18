@@ -825,7 +825,10 @@ def load_block_value(block_id: str) -> str:
 #   state, labels, body, human comments). Chunks of ~1000 characters with a short
 #   prefix naming the item, so a slice from deep in a thread still says where it
 #   came from.
-# - Bot comments stay out, so triage never finds its own reviews or notices.
+# - Bot comments stay out, so triage never finds its own reviews or notices. What
+#   triage settled on goes in instead, as one short line rendered from its settled
+#   outcome (the one record the item plan's deliver step writes), so the reviewer
+#   can test a new outcome against what triage and maintainers said before.
 # - Issues and PRs are ranked separately with one hit per item, so the larger set
 #   can't crowd the other out.
 # - The item under triage is excluded from its own search.
@@ -895,7 +898,22 @@ def prefix(item: dict) -> str:
     )[:250]
 
 
-def render(item: dict, comments: Iterable[dict]) -> str:
+def outcome_line(outcome: dict | None) -> str | None:
+    """What triage last settled on for an item, in one line, or None."""
+    if not isinstance(outcome, dict) or not isinstance(outcome.get("result"), dict):
+        return None
+    result = outcome["result"]
+    review = result.get("adversarial_review")
+    parts = [f"bin {outcome.get('destination', '')}"]
+    if decision := result.get("decision"):
+        parts.append(f"decision {decision}")
+    if isinstance(review, dict) and review.get("decision"):
+        parts.append(f"reviewer {review['decision']}")
+    step = str(result.get("next_step") or result.get("reason") or "")[:600]
+    return "Triage outcome: " + ", ".join(parts) + (f". {step}" if step else "")
+
+
+def render(item: dict, comments: Iterable[dict], outcome: dict | None = None) -> str:
     labels = [label["name"] for label in item.get("labels") or []]
     head = [
         f"#{item['number']}: {item.get('title') or ''}",
@@ -915,6 +933,8 @@ def render(item: dict, comments: Iterable[dict]) -> str:
             text = text[:MAX_COMMENT] + " [comment cut]"
         login = (comment.get("user") or {}).get("login", "")
         parts.append(f"**{login}** ({comment['created_at'][:10]}): {text}")
+    if line := outcome_line(outcome):
+        parts.append(line)
     return "\n\n".join(parts)
 
 
@@ -940,8 +960,11 @@ def windows(text: str) -> list[str]:
     return chunks
 
 
-def documents(item: dict, comments: Iterable[dict]) -> list[dict]:
-    body = render(item, comments)
+def documents(
+    item: dict, comments: Iterable[dict], outcome: dict | None = None
+) -> list[dict]:
+    body = render(item, comments, outcome)
+    settled = outcome_line(outcome) or ""
     digest = hashlib.sha256(body.encode()).hexdigest()[:16]
     head = prefix(item)
     return [
@@ -954,6 +977,8 @@ def documents(item: dict, comments: Iterable[dict]) -> list[dict]:
             "title": item.get("title") or "",
             "updated_at": item["updated_at"],
             "content_hash": digest,
+            # On every chunk, so a hit anywhere in a long thread carries it.
+            "outcome": settled,
         }
         for index, chunk in enumerate(windows(body))
     ]
@@ -1025,6 +1050,7 @@ class Index:
             "title": {"type": "string", "filterable": False},
             "updated_at": {"type": "datetime", "filterable": True},
             "content_hash": {"type": "string", "filterable": False},
+            "outcome": {"type": "string", "filterable": False},
         }
 
     def replace(self, docs: list[dict]) -> None:
@@ -1045,13 +1071,17 @@ class Index:
             )
 
     def search(self, text: str, kind: str, exclude: set[int], limit: int) -> list[dict]:
+        import turbopuffer
+
         filters: Any = ("kind", "Eq", kind)
         if exclude:
             not_in = "NotIn"  # codespell:ignore
             filters = ("And", [filters, ("number", not_in, sorted(exclude))])
 
         model = self.config.rerank_model
-        attributes = ["number", "title", "state"] + (["text"] if model else [])
+        attributes = ["number", "title", "state", "outcome"] + (
+            ["text"] if model else []
+        )
 
         def sub(rank_by: Any) -> Any:
             return {
@@ -1066,15 +1096,41 @@ class Index:
             if model
             else ("RRF",)
         )
-        response = self.namespace.multi_query(
-            queries=[
-                sub(("text", "ANN", ("Embed", text))),
-                sub(("text", "BM25", text[:2000])),
-            ],
-            rerank_by=rerank,
-            limit=limit,
-        )
+
+        def run() -> Any:
+            return self.namespace.multi_query(
+                queries=[
+                    sub(("text", "ANN", ("Embed", text))),
+                    sub(("text", "BM25", text[:2000])),
+                ],
+                rerank_by=rerank,
+                limit=limit,
+            )
+
+        try:
+            response = run()
+        except turbopuffer.BadRequestError:
+            # Until a sync writes the first outcome, the namespace schema
+            # doesn't know the attribute.
+            attributes.remove("outcome")
+            response = run()
         return [row.to_dict() for row in response.results[0].rows or []]
+
+    def outcome(self, number: int) -> str:
+        """What triage last settled on for an item, as last indexed, or ""."""
+        import turbopuffer
+
+        try:
+            response = self.namespace.query(
+                filters=("number", "Eq", number),
+                rank_by=("id", "asc"),
+                limit=1,
+                include_attributes=["outcome"],
+            )
+        except turbopuffer.BadRequestError:
+            return ""
+        rows = [row.to_dict() for row in response.rows or []]
+        return str(rows[0].get("outcome") or "") if rows else ""
 
 
 def changed_since(pages: Callable[[str], list[dict]], since: datetime) -> list[dict]:
@@ -1089,13 +1145,14 @@ def sync(
     comments_of: Callable[[int], list[dict]],
     replace: Callable[[list[dict]], None],
     batch_items: int = 50,
+    outcome_of: Callable[[int], dict | None] = lambda _: None,
 ) -> int:
     """Re-render and write each item. Returns the number of items written."""
     batch: list[dict] = []
     written = 0
     for item in items:
         thread = comments_of(item["number"]) if item.get("comments") else []
-        batch.extend(documents(item, thread))
+        batch.extend(documents(item, thread, outcome_of(item["number"])))
         written += 1
         if written % batch_items == 0:
             replace(batch)
