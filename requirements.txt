@@ -1,0 +1,5 @@
+fastmcp==4.2.10
+# FastMCP 依赖的 HTTP 客户端，网关调 ERP 也用它
+httpx2==2.18.1
+# 本地开发从 .env 读配置
+python-dotenv==1.2.4
