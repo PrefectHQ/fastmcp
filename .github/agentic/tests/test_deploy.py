@@ -55,6 +55,12 @@ elif method == "GET" and path.startswith("/deployments/name/"):
     print(json.dumps({"id": "old-digest-deployment"}))
 elif method == "DELETE" and path.startswith("/deployments/"):
     print("")
+elif method == "GET" and path.startswith("/flows/name/"):
+    if "audit" not in path:
+        sys.exit("404 Not Found")
+    print(json.dumps({"id": "old-audit-flow"}))
+elif method == "DELETE" and path.startswith("/flows/"):
+    print("")
 elif path == "/variables/name/fastmcp_triage_config":
     config = json.loads((state / "config.json").read_text())
     if method == "PATCH":
@@ -256,10 +262,11 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
     }
     assert set(published) == {
         "/flows/flow-fastmcp-stack-digest/execution-plan/versions",
-        "/flows/flow-fastmcp-stack-audit/execution-plan/versions",
         "/flows/flow-fastmcp-stack-backlog/execution-plan/versions",
         "/flows/flow-fastmcp-triage-item/execution-plan/versions",
     }
+    # The audit's flow was folded into the digest, so deploy removes it.
+    assert {"method": "DELETE", "path": "/flows/old-audit-flow", "body": None} in calls
     for plan in published.values():
         scripts = [
             node["script"]
@@ -281,19 +288,17 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         for call in calls
         if "/execution-plan/schedules" in call["path"] and call["method"] != "GET"
     ]
-    # The digest keeps "morning", gains "check"; the audit keeps "daily", gains
-    # "monday"; the backlog gains "hourly". A schedule its file doesn't name is removed from each
-    # flow, so the backlog flow and the unscheduled item flow drop both existing ones.
+    # The digest keeps "morning", gains "monday" and "check"; the backlog gains
+    # "hourly". A schedule its file doesn't name is removed from each flow, so the
+    # backlog flow and the unscheduled item flow drop both existing ones.
     assert sorted(schedules) == sorted(
         [
             ("PATCH", "kept", "morning"),
-            ("POST", "schedules", "check"),
-            ("PATCH", "kept", "daily"),
             ("POST", "schedules", "monday"),
+            ("POST", "schedules", "check"),
             ("POST", "schedules", "hourly"),
             ("DELETE", "kept", None),
             ("DELETE", "kept", None),
-            ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),
@@ -513,3 +518,23 @@ def test_deploy_refuses_an_invalid_changed_plan_before_registering(stack):
     )
     assert not (state / "deploy.json").exists()
     assert not any(call["path"].endswith("/activate") for call in calls(state))
+
+
+def test_rolling_back_to_a_checkout_with_the_audit_plan_keeps_its_flow(stack):
+    commit, deploy, state, _ = stack
+    digest = json.loads((ROOT / "code-plans/digest.json").read_text())
+    commit(
+        "code-plans/audit.json", json.dumps({**digest, "flow": "fastmcp-stack-audit"})
+    )
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    calls = [
+        json.loads(line) for line in (state / "calls.jsonl").read_text().splitlines()
+    ]
+    assert {
+        "method": "DELETE",
+        "path": "/flows/old-audit-flow",
+        "body": None,
+    } not in calls
