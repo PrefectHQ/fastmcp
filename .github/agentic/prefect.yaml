@@ -9,36 +9,6 @@ pull:
   - prefect.deployments.steps.set_working_directory:
       directory: "{{ source.directory }}/.github/agentic"
 deployments:
-  - name: cloud-triage-verify
-    version: "{{ $FASTMCP_AGENTIC_REF }}"
-    entrypoint: flows/assessment.py:triage_verify
-    schedules: []
-    concurrency_limit: 3
-    parameters: {}
-    work_pool:
-      name: managed
-      job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-        compute_profile: medium
-        timeout: 7200
-  - name: cloud-triage-finalize
-    version: "{{ $FASTMCP_AGENTIC_REF }}"
-    entrypoint: flows/assessment.py:triage_finalize
-    schedules: []
-    concurrency_limit: 3
-    parameters: {}
-    work_pool:
-      name: managed
-      job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-        compute_profile: small
-        timeout: 600
   - name: cloud-triage-intake
     version: "{{ $FASTMCP_AGENTIC_REF }}"
     entrypoint: flows/triage.py:triage_intake
@@ -174,21 +144,6 @@ deployments:
           - PyJWT[crypto]==2.15.1
         compute_profile: small
         timeout: 1500
-  - name: contributor-vouch
-    version: "{{ $FASTMCP_AGENTIC_REF }}"
-    entrypoint: flows/contributors.py:contributor_vouch
-    concurrency_limit: 1
-    parameters: {}
-    # Run by hand: a maintainer's vouch, denounce or retract (private graph).
-    work_pool:
-      name: managed
-      job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-        compute_profile: small
-        timeout: 300
   - name: contributor-reassess
     version: "{{ $FASTMCP_AGENTIC_REF }}"
     entrypoint: flows/contributors.py:contributor_reassess

@@ -17,12 +17,16 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize cloud-triage-sweep cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-vouch contributor-reassess cloud-pr-review fastmcp-stats)
-# Deployments replaced by scheduled code-node plans; deploy removes them.
-RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit)
+DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-sweep cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
+# Deployments that no longer exist (replaced by scheduled code-node plans, or folded into
+# intake); deploy removes them.
+RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch)
 # Runs that must finish before a deploy. The sweep, memory sync and health check are short and
 # always have a scheduled run queued, so they are registered but never waited on.
-DRAIN=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize)
+# Plan files of roles whose flows were deleted. An older commit still has them, so a
+# rollback skips them instead of refusing for want of a pinned flow.
+RETIRED_PLANS=(workflows/fastmcp-stack-assess.plan.json workflows/fastmcp-stack-reproduce.plan.json)
+DRAIN=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake)
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
 json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
@@ -44,10 +48,11 @@ fill() {
 UNPINNED=__FASTMCP_SOURCE_SHA__
 
 validate() {
-  local scratch role
+  local scratch role file
   scratch=$(mktemp -d)
-  for role in assess reproduce triage_review pr_review; do
-    fill . "workflows/fastmcp-stack-$role.plan.json" "$UNPINNED" > "$scratch/$role.json"
+  for file in workflows/*.plan.json; do
+    role=$(basename "$file" .plan.json)
+    fill . "$file" "$UNPINNED" > "$scratch/$role.json"
     api POST /execution-plans/validate --data "@$scratch/$role.json" | jq -e '.valid == true'
   done
   rm -rf "$scratch"
@@ -198,7 +203,8 @@ case "${1:-}" in
     }
     # Compare built plans, not their sources: a change to a runtime-only part of the
     # plan modules (an output validator) leaves every plan the same.
-    git diff --relative --name-only "$current" "$revision" -- 'workflows/*.plan.json' > "$scratch/changed-plans"
+    git diff --relative --name-only --diff-filter=d "$current" "$revision" -- 'workflows/*.plan.json' \
+      | { grep -vxF -f <(printf '%s\n' "${RETIRED_PLANS[@]}") || true; } > "$scratch/changed-plans"
     if [[ -s $scratch/changed-plans ]]; then
       api GET /variables/name/fastmcp_triage_config > "$scratch/config.json"
       plan_pins "$scratch/automations.json" "$scratch/config.json" > "$scratch/pins.json"
@@ -245,6 +251,7 @@ case "${1:-}" in
       jq --arg name "$name" --arg sha "$revision" --slurpfile pins "$scratch/new-pins.json" '
         .[] | select(.name == $name)
         | .actions[0].parameters.runtime.source_sha = $sha
+        | .actions[0].parameters.runtime |= (del(.triage_verify_id, .triage_finalize_id) | .plans |= del(.assess, .reproduce))
         | .actions[0].parameters.runtime.plans += ($pins[0] | del(.triage, .pr_review))
         | if $pins[0].triage then .actions[0].parameters.runtime.triage_plan = $pins[0].triage else . end
         | with_entries(select(.key | IN("name","description","enabled","tags","trigger","actions","actions_on_trigger","actions_on_resolve")))' \

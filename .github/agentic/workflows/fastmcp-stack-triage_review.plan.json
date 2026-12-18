@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.2",
+  "schema_version": "0.5",
   "kind": "ExecutionPlan",
   "inputs": {
     "instructions": {
@@ -439,6 +439,14 @@
             ],
             "title": "TriageReview",
             "type": "object"
+          },
+          "expectations": {
+            "reason_names_checks": {
+              "text": "The reason field names at least one check (a command, test or probe) and what it showed, or says that no check could run."
+            },
+            "next_action_is_concrete": {
+              "text": "The next_action field names the issue or pull request it is about and one concrete next step, not a general request to investigate or review."
+            }
           }
         }
       },
@@ -447,7 +455,7 @@
         "evaluate_when": "all_required_inputs_produced",
         "on_failure": {
           "retry": {
-            "max_attempts": 1
+            "max_attempts": 2
           }
         },
         "limits": {

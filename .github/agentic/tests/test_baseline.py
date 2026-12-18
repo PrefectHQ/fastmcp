@@ -17,7 +17,7 @@ from flows.assessment import (
 )
 from flows.github import route_intake, settle
 from flows.plans import digest
-from flows.runtime import AgentPlan, Runtime, record, saved
+from flows.runtime import Runtime, record, saved
 
 
 @pytest.fixture
@@ -196,10 +196,7 @@ def test_durable_refresh_resumes_and_never_exceeds_two_assessments(
     )
     group = batch.groups[0]
     runtime = Runtime(
-        plans={
-            role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-            for role in ("assess", "reproduce")
-        },
+        plans={},
         source_sha="f" * 40,
     )
 

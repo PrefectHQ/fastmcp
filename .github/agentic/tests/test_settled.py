@@ -23,7 +23,7 @@ HEAD = "a" * 40
 def runtime(**changes) -> Runtime:
     plans = {
         role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-        for role in ("assess", "reproduce", "triage_review")
+        for role in ("triage_review",)
     }
     return Runtime(plans=plans, source_sha="b" * 40, **changes)
 

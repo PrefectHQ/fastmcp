@@ -488,6 +488,26 @@ STANDALONE_ROLES = frozenset(
 # Roles whose agent node runs inside a scheduled code-node plan
 # (plans.py) rather than a plan file of its own.
 CODE_PLAN_ROLES = frozenset({"digest", "audit", "backlog", "backlog_challenge"})
+# Roles whose agent node runs inside the connected triage plan, not a plan of its own.
+TRIAGE_PLAN_ROLES = frozenset({"assess", "reproduce"})
+# Conditions Prefect Cloud checks on a role's output before the node succeeds; a
+# miss retries the node. Cloud judges these from the output and the agent's session,
+# so each one names something the output itself has to show.
+EXPECTATIONS = {
+    "pr_review": {
+        "checks_named": "The checks field lists at least one check by name (a command, "
+        "test or probe), or says that no check could run.",
+        "result_is_a_conclusion": "The result field states a conclusion about the pull "
+        "request in plain words, not a plan or a list of steps still to do.",
+    },
+    "triage_review": {
+        "reason_names_checks": "The reason field names at least one check (a command, "
+        "test or probe) and what it showed, or says that no check could run.",
+        "next_action_is_concrete": "The next_action field names the issue or pull "
+        "request it is about and one concrete next step, not a general request to "
+        "investigate or review.",
+    },
+}
 # The model each role runs on, by its entry in stack-models.json.
 MODEL_ROLES = {
     "assess": "triage",
@@ -965,7 +985,7 @@ def build_plans(directory: Path, tier: str | None = None) -> dict[str, dict]:
         model_role = MODEL_ROLES.get(role, role)
         preamble = "" if role in STANDALONE_ROLES else COMMON + "\n"
         result[role] = {
-            "schema_version": "0.2",
+            "schema_version": "0.5",
             "kind": "ExecutionPlan",
             "inputs": {
                 name: {"schema": {"type": "object"}, "required": True}
@@ -985,12 +1005,26 @@ def build_plans(directory: Path, tier: str | None = None) -> dict[str, dict]:
                         name: {"schema": {"type": "object"}}
                         for name in ("instructions", "context")
                     },
-                    "outputs": {"result": {"schema": output.model_json_schema()}},
+                    "outputs": {
+                        "result": {
+                            "schema": output.model_json_schema(),
+                            **(
+                                {
+                                    "expectations": {
+                                        key: {"text": text}
+                                        for key, text in EXPECTATIONS[role].items()
+                                    }
+                                }
+                                if role in EXPECTATIONS
+                                else {}
+                            ),
+                        }
+                    },
                     **memory_tools(role, models),
                     "orchestration": {
                         "output_selection": "exactly_one",
                         "evaluate_when": "all_required_inputs_produced",
-                        "on_failure": {"retry": {"max_attempts": 1}},
+                        "on_failure": {"retry": {"max_attempts": 2}},
                         "limits": {"max_activations": 1, "max_concurrent": 1},
                     },
                 }
@@ -1045,7 +1079,7 @@ def build_triage_plan(models: dict) -> dict:
     orchestration = {
         "output_selection": "exactly_one",
         "evaluate_when": "all_required_inputs_produced",
-        "on_failure": {"retry": {"max_attempts": 1}},
+        "on_failure": {"retry": {"max_attempts": 2}},
         "limits": {"max_activations": 1, "max_concurrent": 1},
     }
     object_port = {"schema": {"type": "object"}}
@@ -1124,7 +1158,7 @@ def build_triage_plan(models: dict) -> dict:
     plan_input("reproduce_request", "reproduce", "request")
     output("assess", "reproduce", "reproduce", "assessment")
     return {
-        "schema_version": "0.2",
+        "schema_version": "0.5",
         "kind": "ExecutionPlan",
         "inputs": {
             "assess_request": {**deepcopy(object_port), "required": True},
@@ -1212,7 +1246,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
-from typing import TypedDict
+from typing import Any, TypedDict
 
 SOURCE_SHA = "{sha}"
 
@@ -1253,6 +1287,21 @@ def dependencies(*groups: str) -> list[str]:
     return project["project"]["dependencies"] + extra
 
 
+JSON_TYPES = {
+    "object": "dict",
+    "array": "list",
+    "string": "str",
+    "integer": "int",
+    "number": "float",
+    "boolean": "bool",
+}
+
+
+def annotation(schema: dict) -> str:
+    """The Python type Cloud checks a code node's parameter against its port with."""
+    return JSON_TYPES.get(schema.get("type"), "Any")
+
+
 def code_node(
     label: str,
     entry: str,
@@ -1274,7 +1323,9 @@ def code_node(
         function=function,
         sha=SOURCE_SHA,
         fields="\n".join(f"    {name}: dict" for name in outputs),
-        parameters=", ".join(inputs),
+        parameters=", ".join(
+            f"{name}: {annotation(schema)}" for name, schema in inputs.items()
+        ),
         arguments=", ".join(f"{name}={name}" for name in inputs),
     )
     return {
@@ -1811,7 +1862,7 @@ def write_plans(tier: str | None = None) -> None:
     """Rebuild every committed plan: the role plans, the triage plan, the code plans."""
     workflows = AGENTIC_DIR / "workflows"
     for role, plan in build_plans(workflows, tier).items():
-        if role in CODE_PLAN_ROLES:
+        if role in CODE_PLAN_ROLES | TRIAGE_PLAN_ROLES:
             continue
         name = f"fastmcp-stack-{role}{plan_suffix(tier)}.plan.json"
         (workflows / name).write_text(json.dumps(plan, indent=2) + "\n")

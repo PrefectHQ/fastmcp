@@ -17,7 +17,6 @@ from flows.assessment import (
     read_assessment,
     redirect_unadmitted,
     selected_output,
-    worker_admission,
 )
 from flows.plans import assessment_branch, digest
 from flows.runtime import AgentPlan, Runtime, record
@@ -41,13 +40,11 @@ def admission():
     runtime = Runtime(
         plans={
             role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-            for role in ("assess", "reproduce", "triage_review")
+            for role in ("triage_review",)
         },
         verification_id=uuid4(),
         source_sha="b" * 40,
         triage_plan=AgentPlan(flow_id=uuid4(), version_id=uuid4()),
-        triage_verify_id=uuid4(),
-        triage_finalize_id=uuid4(),
     )
     return Admission(
         batch={
@@ -124,17 +121,11 @@ def test_native_records_reject_changed_admission_and_unrelated_assessment_runs()
             key="native-test-issue-1-native-initial",
             binding=digest(raw),
         )
-        with pytest.raises(ValueError, match="missing or changed"):
-            worker_admission(ref, "verify")
         record.fn(owner.id, ref.key, raw)
-        with pytest.raises(ValueError, match="missing or changed"):
-            worker_admission(ref.model_copy(update={"binding": "d" * 64}), "verify")
         changed = deepcopy(raw)
         changed["requested"]["mode"] = "review"
         with pytest.raises(ValueError, match="Conflicting durable"):
             record.fn(owner.id, ref.key, changed)
-        with pytest.raises(ValueError, match="managed child"):
-            worker_admission(ref, "verify")
         assert value.runtime.triage_plan is not None
         with pytest.raises(ValueError, match="different evidence"):
             read_assessment(owner.id, value.runtime.triage_plan, value.request)
@@ -156,13 +147,6 @@ def test_incomplete_or_multiple_node_outputs_never_become_decisions():
     node["outputs"].append({"output": "record", "status": "selected"})
     with pytest.raises(ValueError, match="one completed"):
         selected_output(run_id, {"nodes": [node]}, "assess")
-
-
-def test_native_runtime_cannot_be_partially_configured():
-    raw = admission().runtime.model_dump(mode="json")
-    raw["triage_verify_id"] = None
-    with pytest.raises(ValueError, match="both deployments"):
-        Runtime.model_validate(raw)
 
 
 def test_native_cache_binds_policy_revision_probes_and_worker_source():

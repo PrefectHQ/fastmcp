@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from prefect import flow, get_run_logger, task
+from prefect import get_run_logger, task
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import GlobalConcurrencyLimitCreate
 from prefect.client.schemas.filters import (
@@ -222,12 +222,7 @@ def owned_child(run: FlowRun, owner: UUID, batch_id: str, runtime: dict) -> bool
     )
     context = parameters.get("context")
     ref_matches = isinstance(ref, dict) and ref.get("owner") == str(owner)
-    source_matches = run.deployment_version == runtime["source_sha"]
     native = runtime.get("triage_plan") or {}
-    worker_ids = {
-        runtime.get("triage_verify_id"),
-        runtime.get("triage_finalize_id"),
-    } - {None}
     role_flows = {plan["flow_id"] for plan in runtime["plans"].values()}
     # Native plan runs carry no ref in their parameters; they're named for their
     # batch item (assessment.run_native_stage), and a batch has one owner
@@ -236,9 +231,6 @@ def owned_child(run: FlowRun, owner: UUID, batch_id: str, runtime: dict) -> bool
     return (
         str(run.flow_id) == native.get("flow_id")
         and native_matches
-        or str(run.deployment_id) in worker_ids
-        and source_matches
-        and ref_matches
         or str(run.flow_id) in role_flows
         and isinstance(context, dict)
         and context.get("controller_owner") == str(owner)
@@ -259,13 +251,10 @@ def drain_predecessor(owner: UUID, batch_id: str, deadline: datetime) -> None:
         flow_ids = {UUID(plan["flow_id"]) for plan in runtime["plans"].values()}
         if runtime.get("triage_plan"):
             flow_ids.add(UUID(runtime["triage_plan"]["flow_id"]))
-        for name in (
-            "verification_id",
-            "triage_verify_id",
-            "triage_finalize_id",
-        ):
-            if runtime.get(name):
-                flow_ids.add(client.read_deployment(UUID(runtime[name])).flow_id)
+        if runtime.get("verification_id"):
+            flow_ids.add(
+                client.read_deployment(UUID(runtime["verification_id"])).flow_id
+            )
         numbers = {
             item["issue_number"]
             for group in prior.parameters["batch"]["groups"]
@@ -516,58 +505,6 @@ def read_assessment(
     return branch, assessment
 
 
-def worker_admission(
-    ref: AdmissionRef, node: str
-) -> tuple[Admission, UUID, dict, dict]:
-    raw = saved(ref.owner, ref.key)
-    if raw is None or digest(raw) != ref.binding:
-        raise ValueError("Native admission is missing or changed")
-    admission = Admission.model_validate(raw)
-    runtime = admission.runtime
-    plan = runtime.triage_plan
-    if plan is None:
-        raise ValueError("Native triage is not configured")
-    owner_alive(ref.owner, admission.batch.expires_at)
-    context = FlowRunContext.get()
-    if context is None or context.flow_run is None:
-        raise ValueError("Native worker requires a managed child run")
-    with get_client(sync_client=True) as client:
-        child = client.read_flow_run(context.flow_run.id)
-        expected_deployment = {
-            "verify": runtime.triage_verify_id,
-            "finalize": runtime.triage_finalize_id,
-        }[node]
-        if (
-            child.deployment_id != expected_deployment
-            or child.deployment_version != runtime.source_sha
-            or child.work_pool_name != "managed"
-            or child.parameters != {"ref": ref.model_dump(mode="json")}
-            or child.parent_task_run_id is None
-        ):
-            raise ValueError(
-                "Native child does not match its pinned deployment and admission"
-            )
-        parent_task = client.read_task_run(child.parent_task_run_id)
-        if (
-            parent_task.flow_run_id is None
-            or parent_task.labels.get("prefect.execution_plan.node_id") != node
-        ):
-            raise ValueError("Unexpected native parent node")
-        parent = client.read_flow_run(parent_task.flow_run_id)
-    intent = saved(ref.owner, ref.key + "-intent")
-    if (
-        intent is None
-        or parent.flow_id != plan.flow_id
-        or digest(parent.parameters) != intent["parameters_sha256"]
-        or parent.idempotency_key != intent["idempotency_key"]
-    ):
-        raise ValueError("Native parent does not match the admitted execution")
-    observation = api("GET", f"/flow_runs/{parent.id}/execution-plan")
-    if observation["snapshot"]["execution_plan_version_id"] != str(plan.version_id):
-        raise ValueError("Native parent selected an unpinned plan")
-    return admission, parent.id, parent.parameters, observation
-
-
 def resolve_assessment(admission: Admission, run_id: UUID) -> tuple[str, dict] | None:
     plan = admission.runtime.triage_plan
     if plan is None:
@@ -627,31 +564,9 @@ def verified_outcome(
         return None
     if outcome["native_run_id"] != str(run_id):
         raise ValueError("Retained native result belongs to another plan run")
-    if outcome["finalizer_run_id"] == str(ref.owner):
-        # Settled in intake itself (see assessment.settle_native).
-        return outcome
-    runtime = admission.runtime
-    with get_client(sync_client=True) as client:
-        finalizer = client.read_flow_run(UUID(outcome["finalizer_run_id"]))
-        task = (
-            client.read_task_run(finalizer.parent_task_run_id)
-            if finalizer.parent_task_run_id
-            else None
-        )
-    if (
-        outcome["native_run_id"] != str(run_id)
-        or finalizer.state is None
-        or not finalizer.state.is_completed()
-        or finalizer.deployment_id != runtime.triage_finalize_id
-        or finalizer.deployment_version != runtime.source_sha
-        or finalizer.parameters != {"ref": ref.model_dump(mode="json")}
-        or task is None
-        or task.flow_run_id != run_id
-        or task.labels.get("prefect.execution_plan.node_id") != "finalize"
-    ):
-        raise ValueError(
-            "Retained native result does not match its completed finalizer"
-        )
+    if outcome["finalizer_run_id"] != str(ref.owner):
+        # Intake settles every plan run itself (see settle_native).
+        raise ValueError("Retained native result was not settled by its intake")
     return outcome
 
 
@@ -1147,12 +1062,6 @@ def current_run() -> str:
     return str(context.flow_run.id)
 
 
-@flow(name="fastmcp-triage-verify", timeout_seconds=6900)
-def triage_verify(ref: AdmissionRef) -> dict:
-    admission, parent_id, _, _ = worker_admission(ref, "verify")
-    return verify_branch(ref, admission, parent_id)
-
-
 def reproduction_destination(decision: str) -> str:
     """Review bin for a reproduction outcome.
 
@@ -1225,32 +1134,8 @@ def finalize(
             outcome = result.get("status")
         elif branch == "verify":
             stage = "verify"
-            verified = selected_output(parent_id, observation, "verify")
-            if verified is None or verified[0] != "completed":
-                result["reason"] = "Contribution verification did not complete"
-                result["assessment"] = assessment
-            else:
-                retained = saved(ref.owner, ref.key + "-verification")
-                if (
-                    retained is None
-                    or retained["run_id"] != verified[1]["child_flow_run_id"]
-                ):
-                    raise ValueError("Missing exact verification child outcome")
-                with get_client(sync_client=True) as client:
-                    child = client.read_flow_run(UUID(retained["run_id"]))
-                if (
-                    child.state is None
-                    or not child.state.is_completed()
-                    or child.deployment_id != admission.runtime.triage_verify_id
-                    or child.deployment_version != admission.runtime.source_sha
-                    or child.parameters != {"ref": ref.model_dump(mode="json")}
-                ):
-                    raise ValueError(
-                        "Verification outcome does not match its completed deployment"
-                    )
-                result = retained["result"]["review"]
-                destination = verified_destination(result)
-                outcome = result.get("status")
+            result["reason"] = "Contribution verification did not complete"
+            result["assessment"] = assessment
     final = {
         "destination": destination,
         "result": result,
@@ -1297,20 +1182,10 @@ def verified_destination(review: dict) -> str:
     return "existing_review"
 
 
-@flow(name="fastmcp-triage-finalize", timeout_seconds=300)
-def triage_finalize(ref: AdmissionRef) -> dict:
-    admission, parent_id, _, observation = worker_admission(ref, "finalize")
-    return finalize(ref, admission, parent_id, observation)
-
-
 def settle_native(
     ref: AdmissionRef, admission: Admission, run_id: UUID, observation: dict
 ) -> dict | None:
-    """Verify and bin a finished plan run here, in intake.
-
-    These used to be DeploymentNodes in the plan, but a DeploymentNode can't
-    wait on the assessment: Cloud passes only `parameters` to its child run.
-    """
+    """Verify and bin a finished plan run here, in intake."""
     output = resolve_assessment(admission, run_id)
     if output is None:
         return None

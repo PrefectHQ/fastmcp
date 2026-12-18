@@ -39,7 +39,7 @@ from flows.github import (
 )
 from flows.memory import SECRET_BLOCK as MEMORY_SECRET
 from flows.memory import Index, memory_config, related
-from flows.plans import OUTPUTS, STANDALONE_ROLES, digest, same_json
+from flows.plans import OUTPUTS, STANDALONE_ROLES, TRIAGE_PLAN_ROLES, digest, same_json
 from flows.vouch import load_standing
 
 Read = Callable[[str], dict]
@@ -377,32 +377,18 @@ class Runtime(BaseModel):
     plans: dict[str, AgentPlan]
     verification_id: UUID | None = None
     triage_plan: AgentPlan | None = None
-    triage_verify_id: UUID | None = None
-    triage_finalize_id: UUID | None = None
     source_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
     publish_reviews: bool = False
     reviewer_app: ReviewApp | None = None
 
     @model_validator(mode="after")
     def check_roles(self) -> Runtime:
-        required = set(OUTPUTS) - {"triage_review"} - STANDALONE_ROLES
-        if not required <= set(self.plans) <= set(OUTPUTS):
-            raise ValueError("Expected every stack agent role")
+        if not set(self.plans) <= set(OUTPUTS) - STANDALONE_ROLES - TRIAGE_PLAN_ROLES:
+            raise ValueError("Unexpected stack agent role")
         if self.publish_reviews and "triage_review" not in self.plans:
             raise ValueError("Automatic publication requires independent triage review")
         if self.publish_reviews and self.reviewer_app is None:
             raise ValueError("Review publication requires a separate GitHub App")
-        native = (self.triage_plan, self.triage_verify_id, self.triage_finalize_id)
-        if any(value is not None for value in native) and any(
-            value is None for value in native
-        ):
-            raise ValueError("Native triage requires its plan and both deployments")
-        if (
-            self.triage_plan is not None
-            and self.publish_reviews
-            and "triage_review" not in self.plans
-        ):
-            raise ValueError("Native triage requires adversarial triage review")
         return self
 
 

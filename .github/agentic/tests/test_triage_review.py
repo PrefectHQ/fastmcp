@@ -178,15 +178,10 @@ def test_operational_failures_are_not_triage_decisions():
 
 
 def test_only_private_sweeps_may_skip_adversarial_review():
-    plans = {
-        role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-        for role in ("assess", "reproduce")
-    }
+    plans = {}
     native = {
         "source_sha": "b" * 40,
         "triage_plan": AgentPlan(flow_id=uuid4(), version_id=uuid4()),
-        "triage_verify_id": uuid4(),
-        "triage_finalize_id": uuid4(),
     }
     Runtime(plans=plans, **native)
     publishing = {
@@ -254,16 +249,11 @@ def test_private_sweep_without_reviewer_skips_sol(monkeypatch):
             ],
         }
     )
-    plans = {
-        role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-        for role in ("assess", "reproduce")
-    }
+    plans = {}
     runtime = Runtime(
         plans=plans,
         source_sha="b" * 40,
         triage_plan=AgentPlan(flow_id=uuid4(), version_id=uuid4()),
-        triage_verify_id=uuid4(),
-        triage_finalize_id=uuid4(),
     )
     evidence = {"base_sha": "a" * 40}
     monkeypatch.setattr(controller, "batch_owner", lambda *_: uuid4())

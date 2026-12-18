@@ -15,7 +15,7 @@ from flows.assessment import (
     verification_specs,
 )
 from flows.plans import digest
-from flows.runtime import AgentPlan, Runtime, record
+from flows.runtime import Runtime, record
 from flows.verification import VerificationSpec, verify_contribution
 
 
@@ -123,10 +123,7 @@ def test_verification_handoff_binds_real_run_deployment_and_inputs():
             flow_id, "verification", version="d" * 40
         )
         runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("assess", "reproduce")
-            },
+            plans={},
             verification_id=deployment_id,
             source_sha="d" * 40,
         )
@@ -189,10 +186,7 @@ def test_failed_verification_retry_is_idempotent_and_success_is_reused():
             flow_id, "retry-verification", version="d" * 40, work_pool_name="managed"
         )
         runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("assess", "reproduce")
-            },
+            plans={},
             verification_id=deployment_id,
             source_sha="d" * 40,
         )
