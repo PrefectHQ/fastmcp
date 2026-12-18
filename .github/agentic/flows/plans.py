@@ -898,6 +898,7 @@ def plan_suffix(tier: str | None) -> str:
 
 MEMORY_ROLES = (
     "assess",
+    "triage_review",
     "digest",
     "audit",
     "pr_review",
@@ -957,6 +958,15 @@ behavior to find past regressions, reverts and maintainer decisions in the same 
 is a lead, not a finding: read it before you rely on it."""
 
 
+REVIEW_MEMORY_NOTE = """
+
+You have two read-only tools over fastmcp's past issues, PRs and human comments:
+triage_memory search and triage_memory read (an item's current text from GitHub). Use
+them to test the outcome against history: a maintainer decision it contradicts, an
+earlier fix or revert in the same area, a duplicate it missed or claims wrongly. A hit
+is a lead, not a finding: read the item before you rely on it."""
+
+
 BACKLOG_MEMORY_NOTE = """
 
 You have two read-only tools over fastmcp's past issues, PRs and human comments:
@@ -971,6 +981,8 @@ def memory_note(role: str, models: dict) -> str:
         return ""
     if role == "pr_review":
         return PR_MEMORY_NOTE
+    if role == "triage_review":
+        return REVIEW_MEMORY_NOTE
     if role in ("backlog", "backlog_challenge"):
         return BACKLOG_MEMORY_NOTE
     return DIGEST_MEMORY_NOTE if role in STANDALONE_ROLES else MEMORY_NOTE
