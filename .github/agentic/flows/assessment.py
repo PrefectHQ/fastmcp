@@ -1431,8 +1431,9 @@ def _human_events(events: list[dict]) -> list[dict]:
     ]
 
 
-def _without_instruction_base(bundle: dict) -> dict:
-    return {key: value for key, value in bundle.items() if key != "base_sha"}
+# Bump to redo every settled outcome once, for example after a change to what
+# triage decides that should reach items already settled.
+SETTLED_POLICY = "1"
 
 
 def evidence_revision(evidence: dict, reviewer: str | None) -> str:
@@ -1472,9 +1473,12 @@ def settled_revision(
 ) -> str | None:
     """The revision a settled outcome is reused under, or None when it can't be read.
 
-    The requested item (its mode and any verification probes) is part of it: a
-    batch that asks for a reproduction or supplies a probe wants that work done.
+    It covers what was asked about (the evidence, the route policy, and the work
+    requested, such as a mode or verification probes), never triage's own code:
+    a deploy that changes a plan, a prompt or a skill doesn't redo settled items.
+    Bump SETTLED_POLICY to redo them on purpose.
     """
+    del bundles  # kept in the signature for callers; prompts are not part of it
     evidence = evidence if evidence is not None else item["evidence"]
     reviewer = f"{runtime.reviewer_app.slug}[bot]" if runtime.reviewer_app else None
     try:
@@ -1484,21 +1488,12 @@ def settled_revision(
     # The route is computed from the evidence (route_intake), so its label fields
     # would bring back triage's own area label that evidence_revision drops.
     policy = item["route"].get("policy_version")
-    plans = {role: str(plan.version_id) for role, plan in runtime.plans.items()}
-    if runtime.triage_plan is not None:
-        plans["triage_plan"] = str(runtime.triage_plan.version_id)
-    instructions = {
-        name: _without_instruction_base(bundle)
-        for name, bundle in bundles.items()
-        if name.endswith("_instructions") and isinstance(bundle, dict)
-    }
     return digest(
         {
             "evidence": seen,
             "policy_version": policy,
+            "settled_policy": SETTLED_POLICY,
             "requested": requested.model_dump(mode="json"),
-            "plans": plans,
-            "instructions": digest(instructions),
             "publish_reviews": runtime.publish_reviews,
         }
     )
