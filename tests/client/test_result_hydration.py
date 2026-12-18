@@ -136,6 +136,35 @@ async def test_typed_extra_fields_survive_tool_result_hydration(shape: str) -> N
     assert data.misses == 3
 
 
+@pytest.mark.parametrize("literal", [{"const": 0}, {"enum": [0, "offline"]}])
+@pytest.mark.parametrize("kind", ["string", ["string", "null"]])
+async def test_referenced_readings_keep_float(
+    literal: dict[str, Any], kind: str | list[str]
+) -> None:
+    mcp = FastMCP()
+    schema = {
+        "type": "object",
+        "$defs": {
+            "reading": {"anyOf": [{"type": kind, **literal}, {"type": "number"}]}
+        },
+        "properties": {
+            "samples": {"type": "array", "items": {"$ref": "#/$defs/reading"}}
+        },
+        "required": ["samples"],
+    }
+
+    @mcp.tool(output_schema=schema)
+    def readings() -> dict[str, Any]:
+        return {"samples": [0.0, 0.5, 0.0]}
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("readings")
+
+    assert result.data.samples == [0.0, 0.5, 0.0]
+    assert all(type(x) is float for x in result.structured_content["samples"])
+    assert all(type(x) is float for x in result.data.samples)
+
+
 class Item(BaseModel):
     name: str
     when: date
@@ -239,6 +268,34 @@ class TestStructuredResultHydration:
         assert type(result.structured_content["value"]) is type(value)
         assert result.data.value == expected
         assert type(result.data.value) is type(expected)
+
+    async def test_type_narrows_enum_branch_before_union_hydration(self):
+        mcp = FastMCP()
+
+        @mcp.tool(
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "val": {
+                        "anyOf": [
+                            {"type": "string", "enum": [1, "a"]},
+                            {"type": "number"},
+                        ]
+                    }
+                },
+                "required": ["val"],
+            }
+        )
+        def get_float() -> dict[str, Any]:
+            return {"val": 1.0}
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("get_float", {})
+
+        assert result.structured_content == {"val": 1.0}
+        assert type(result.structured_content["val"]) is float
+        assert result.data.val == 1.0
+        assert type(result.data.val) is float
 
     async def test_annotated_scalar_formats_arrive_as_python_types(self):
         mcp = FastMCP()
