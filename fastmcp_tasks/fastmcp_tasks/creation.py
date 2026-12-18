@@ -34,6 +34,7 @@ from fastmcp_tasks.dependencies import _current_docket
 from fastmcp_tasks.input_store import save_current_leg, save_task_args
 from fastmcp_tasks.keys import build_task_key, task_redis_prefix
 from fastmcp_tasks.models import CreateTaskResult
+from fastmcp_tasks.runtime import get_docket
 
 if TYPE_CHECKING:
     from docket import Docket
@@ -85,7 +86,7 @@ async def create_task(
 
     task_scope = get_task_scope()
 
-    docket = context.fastmcp._docket or _current_docket.get()
+    docket = get_docket(context.fastmcp) or _current_docket.get()
     if docket is None:
         raise MCPError(
             code=INTERNAL_ERROR,

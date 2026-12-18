@@ -6,9 +6,8 @@ install-hint, the docket/worker ContextVars, and the ``CurrentDocket`` /
 ``CurrentWorker`` dependencies. Everything here is wire-agnostic engine plumbing
 that ``TasksExtension`` drives.
 
-The generic ``is_docket_available`` probe stays in ``fastmcp.server.dependencies``
-(core's ``Context``/``Progress`` still use it) and is re-exported here for the
-tasks package's callers.
+``is_docket_available`` lives here too; core reaches the task engine only
+through the hooks the extension installs.
 """
 
 from __future__ import annotations
@@ -18,13 +17,11 @@ from contextvars import ContextVar
 from types import TracebackType
 from typing import TYPE_CHECKING, cast
 
+from packaging.version import Version
 from uncalled_for import Provider
 
-from fastmcp.server.dependencies import (
-    _MIN_DOCKET_VERSION,
-    get_server,
-    is_docket_available,
-)
+from fastmcp.server.dependencies import get_server
+from fastmcp_tasks.runtime import get_docket, get_worker
 
 if TYPE_CHECKING:
     from docket import Docket
@@ -36,6 +33,39 @@ __all__ = [
     "is_docket_available",
     "require_docket",
 ]
+
+
+_DOCKET_AVAILABLE: bool | None = None
+
+_MIN_DOCKET_VERSION = Version("0.19.0")
+
+
+def is_docket_available() -> bool:
+    """Check if a compatible pydocket (>= 0.19.0) is installed and importable.
+
+    Three things have to be true for the task engine to work:
+      1. pydocket distribution metadata is discoverable
+      2. its version is at least ``_MIN_DOCKET_VERSION`` (older versions are
+         missing symbols like ``docket.dependencies.current_execution``)
+      3. the package actually imports, which guards against broken or partial
+         installs where metadata exists but ``import docket`` fails
+
+    Any of those failing means docket is treated as unavailable and the
+    no-tasks code paths are used instead of crashing inside a request.
+    """
+    global _DOCKET_AVAILABLE
+    if _DOCKET_AVAILABLE is None:
+        try:
+            installed = Version(importlib.metadata.version("pydocket"))
+            if installed < _MIN_DOCKET_VERSION:
+                _DOCKET_AVAILABLE = False
+            else:
+                import docket  # noqa: F401
+
+                _DOCKET_AVAILABLE = True
+        except (importlib.metadata.PackageNotFoundError, ImportError):
+            _DOCKET_AVAILABLE = False
+    return _DOCKET_AVAILABLE
 
 
 _current_docket: ContextVar[Docket | None] = ContextVar("docket", default=None)
@@ -80,7 +110,7 @@ class _CurrentDocket(Provider["Docket"]):
         # Check server instance first, fall back to ContextVar for mounted children
         # whose parent owns the Docket
         try:
-            docket = get_server()._docket
+            docket = get_docket(get_server())
         except RuntimeError:
             docket = None
         if docket is None:
@@ -136,7 +166,7 @@ class _CurrentWorker(Provider["Worker"]):
         require_docket("CurrentWorker()")
         # Check server instance first, fall back to ContextVar for mounted children
         try:
-            worker = get_server()._worker
+            worker = get_worker(get_server())
         except RuntimeError:
             worker = None
         if worker is None:

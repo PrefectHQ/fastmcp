@@ -3,6 +3,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from fastmcp.client.extension_hooks import register_internal_client_extension_factory
+from fastmcp.utilities.tasks import TaskConfig
 from fastmcp_tasks.client import ToolTask, _build_tasks_client_extension, call_tool_task
 from fastmcp_tasks.extension import TasksExtension
 
@@ -17,4 +18,4 @@ except PackageNotFoundError:
 # turns on client task support.
 register_internal_client_extension_factory(_build_tasks_client_extension)
 
-__all__ = ["TasksExtension", "ToolTask", "call_tool_task", "__version__"]
+__all__ = ["TaskConfig", "TasksExtension", "ToolTask", "call_tool_task", "__version__"]
