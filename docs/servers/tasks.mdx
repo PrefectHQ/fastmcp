@@ -155,6 +155,8 @@ mcp.add_extension(TasksExtension())
 If your server defines any synchronous tools, you will need to explicitly set `task=False` on their decorators to avoid an error.
 </Warning>
 
+The default also applies to async functions registered with `mcp.add_tool()` or passed in `FastMCP(tools=[...])`. A synchronous function registered that way, without its own `task` setting, is added with tasks forbidden instead of raising.
+
 ### Configuration
 
 `TasksExtension` takes the backend configuration directly, with `FASTMCP_DOCKET_*` environment variables as defaults — so `TasksExtension()` works out of the box against an env-configured deployment:
