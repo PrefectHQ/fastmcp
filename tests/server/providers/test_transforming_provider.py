@@ -4,6 +4,7 @@ import mcp_types
 import pytest
 
 from fastmcp import FastMCP
+from fastmcp.apps import AppConfig
 from fastmcp.client import Client
 from fastmcp.prompts import Message, PromptResult
 from fastmcp.server import create_proxy
@@ -191,6 +192,116 @@ class TestNamespaceTransform:
         assert transformed.content == [
             mcp_types.ResourceLink(name="data", uri="resource://ns/data")
         ]
+
+    async def test_namespace_rewrites_tool_ui_resource_uri(self):
+        """A namespaced tool points at the UI URI the server serves."""
+        child = FastMCP("Child")
+
+        @child.resource("ui://app/view.html")
+        def view() -> str:
+            return "<html></html>"
+
+        @child.tool(app=AppConfig(resource_uri="ui://app/view.html"))
+        def show() -> str:
+            return "shown"
+
+        main = FastMCP("Main")
+        main.mount(child, namespace="ns")
+
+        async with Client(main) as client:
+            tool = (await client.list_tools())[0]
+            assert tool.meta is not None
+            assert tool.meta["ui"]["resourceUri"] == "ui://ns/app/view.html"
+            contents = await client.read_resource(tool.meta["ui"]["resourceUri"])
+            assert contents[0].text == "<html></html>"
+
+        resolved = await main.get_tool("ns_show")
+        assert resolved is not None and resolved.meta is not None
+        assert resolved.meta["ui"]["resourceUri"] == "ui://ns/app/view.html"
+
+        original = await child.get_tool("show")
+        assert original is not None and original.meta is not None
+        assert original.meta["ui"]["resourceUri"] == "ui://app/view.html"
+
+    async def test_nested_namespaces_rewrite_both_ui_resource_uri_keys(self):
+        """The deprecated flat key is rewritten along with the nested one."""
+        child = FastMCP("Child")
+
+        @child.tool(
+            meta={
+                "ui": {"resourceUri": "ui://app/view.html"},
+                "ui/resourceUri": "ui://app/view.html",
+            }
+        )
+        def show() -> str:
+            return "shown"
+
+        middle = FastMCP("Middle")
+        middle.mount(child, namespace="inner")
+        main = FastMCP("Main")
+        main.mount(middle, namespace="outer")
+
+        tool = (await main.list_tools())[0]
+
+        assert tool.meta is not None
+        assert tool.meta["ui"]["resourceUri"] == "ui://outer/inner/app/view.html"
+        assert tool.meta["ui/resourceUri"] == "ui://outer/inner/app/view.html"
+
+    async def test_mount_without_namespace_keeps_tool_ui_resource_uri(self):
+        """Without a namespace the UI URI is left as declared."""
+        child = FastMCP("Child")
+
+        @child.resource("ui://app/view.html")
+        def view() -> str:
+            return "<html></html>"
+
+        @child.tool(app=AppConfig(resource_uri="ui://app/view.html"))
+        def show() -> str:
+            return "shown"
+
+        main = FastMCP("Main")
+        main.mount(child)
+
+        async with Client(main) as client:
+            tool = (await client.list_tools())[0]
+            assert tool.meta is not None
+            assert tool.meta["ui"]["resourceUri"] == "ui://app/view.html"
+            contents = await client.read_resource("ui://app/view.html")
+            assert contents[0].text == "<html></html>"
+
+    async def test_namespace_rewrites_provider_served_prefab_uri(self):
+        """A `ui://prefab/` resource the provider serves itself is namespaced."""
+        pytest.importorskip("prefab_ui.generative")
+        from fastmcp.apps.generative import GenerativeUI
+
+        main = FastMCP("Main")
+        main.add_provider(GenerativeUI(), namespace="gen")
+
+        async with Client(main) as client:
+            tools = {tool.name: tool for tool in await client.list_tools()}
+            meta = tools["gen_generate_prefab_ui"].meta
+            assert meta is not None
+            assert meta["ui"]["resourceUri"] == "ui://gen/prefab/generative.html"
+            assert await client.read_resource(meta["ui"]["resourceUri"])
+
+    async def test_namespace_keeps_prefab_renderer_uri_readable(self):
+        """Prefab renderers are served by the outer server, not the namespace."""
+        pytest.importorskip("prefab_ui")
+        child = FastMCP("Child")
+
+        @child.tool(app=True)
+        def show() -> str:
+            return "shown"
+
+        main = FastMCP("Main")
+        main.mount(child, namespace="ns")
+
+        async with Client(main) as client:
+            tool = (await client.list_tools())[0]
+            assert tool.meta is not None
+            uri = tool.meta["ui"]["resourceUri"]
+            assert uri.startswith("ui://prefab/renderer/")
+            assert await client.read_resource(uri)
 
 
 class TestToolTransformRenames:
