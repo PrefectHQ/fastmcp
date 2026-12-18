@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-18T16:38:38+00:00",
- "source_commit": "0bff659431122ff4f11d77f4ecfab63d26178d64",
+ "generated_at": "2026-12-18T22:26:07+00:00",
+ "source_commit": "4edd71161e80dc3f3313b17955ba6b46904a79de",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
