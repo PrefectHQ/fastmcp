@@ -274,20 +274,36 @@ def _resolve_tool_param_flags(
       or ``None`` if the parameter can rely on cyclopts' default name transform.
     """
     items: list[tuple[str, str, str, str]] = []
-    for prop_name in properties:
+    negations: dict[str, str] = {}
+    for prop_name, prop_schema in properties.items():
         safe_name = _to_python_identifier(prop_name)
         if safe_name in {"_call_tool", "_json_text", "isinstance", "json", "str"}:
             safe_name = f"{safe_name}_"
         default_flag = _param_to_cli_flag(prop_name)
         norm_key = default_flag.replace("_", "-")
         items.append((prop_name, safe_name, default_flag, norm_key))
+        schema_type = prop_schema.get("type") if isinstance(prop_schema, dict) else None
+        is_bool = schema_type == "boolean" or (
+            isinstance(schema_type, list) and "boolean" in schema_type
+        )
+        if is_bool:
+            # Cyclopts gives a boolean parameter a second, implicit flag
+            # (``--no-cache`` for ``--cache``), so that spelling belongs to
+            # this property even though no other property declares it.
+            negations[f"--no-{default_flag.removeprefix('--')}"] = prop_name
+
+    def _negation_owned_by_other(prop_name: str, norm: str) -> bool:
+        return norm in negations and negations[norm] != prop_name
 
     groups: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
     for prop_name, safe_name, default_flag, norm_key in items:
         groups[norm_key].append((prop_name, safe_name, default_flag))
 
     # Fast path: no collisions anywhere in the tool
-    if all(len(group) == 1 for group in groups.values()):
+    if all(len(group) == 1 for group in groups.values()) and not any(
+        _negation_owned_by_other(prop_name, norm_key)
+        for prop_name, _, _, norm_key in items
+    ):
         return {
             prop_name: (default_flag, None) for prop_name, _, default_flag, _ in items
         }
@@ -295,36 +311,47 @@ def _resolve_tool_param_flags(
     result: dict[str, tuple[str, str | None]] = {}
     assigned_norms: set[str] = set()
 
-    # Pass 1: non-colliding flags claim their default
+    # Pass 1: non-colliding flags claim their default, unless a boolean
+    # parameter already owns that spelling as its negation
     for norm_key, group_items in groups.items():
         if len(group_items) == 1:
             prop_name, _safe_name, default_flag = group_items[0]
+            if _negation_owned_by_other(prop_name, norm_key):
+                continue
             result[prop_name] = (default_flag, None)
             assigned_norms.add(norm_key)
 
-    # Pass 2: resolve colliding flags
+    # Pass 2: resolve colliding and negation-shadowed flags
     for norm_key, group_items in groups.items():
-        if len(group_items) <= 1:
+        pending = [item for item in group_items if item[0] not in result]
+        if not pending:
             continue
 
         # If exactly one matches the default flag in lowercase snake_case, let it keep the default
         exact_default = [
             (p, s, d)
-            for p, s, d in group_items
+            for p, s, d in pending
             if f"--{p.replace('_', '-')}".lower() == d and p.islower()
         ]
         default_prop = exact_default[0][0] if len(exact_default) == 1 else None
 
-        for prop_name, safe_name, default_flag in group_items:
-            if prop_name == default_prop and norm_key not in assigned_norms:
+        for prop_name, safe_name, default_flag in pending:
+            if (
+                prop_name == default_prop
+                and norm_key not in assigned_norms
+                and not _negation_owned_by_other(prop_name, norm_key)
+            ):
                 result[prop_name] = (default_flag, None)
                 assigned_norms.add(norm_key)
             else:
                 candidate = f"--{safe_name.rstrip('_')}"
                 norm = candidate.replace("_", "-")
-                if norm in assigned_norms:
+                if norm in assigned_norms or _negation_owned_by_other(prop_name, norm):
                     suffix = 2
-                    while f"{norm}-{suffix}" in assigned_norms:
+                    while (
+                        f"{norm}-{suffix}" in assigned_norms
+                        or _negation_owned_by_other(prop_name, f"{norm}-{suffix}")
+                    ):
                         suffix += 1
                     candidate = f"{candidate}-{suffix}"
                     norm = candidate.replace("_", "-")
