@@ -95,6 +95,27 @@ class Namespace(Transform):
         # alone and it is listed unprefixed. Reverse it to itself to match.
         return uri
 
+    def _reverse_uri_candidates(self, uri: str) -> list[str]:
+        """All URIs a namespaced lookup should try, most specific first.
+
+        Transforming an empty-authority URI (`file:///tmp/x`) yields
+        `file://ns//tmp/x`, but URL serialization normalizes the empty
+        segment away (`file://ns/tmp/x`) — that is the URI clients list
+        and read back once the server is proxied or mounted again. The
+        normalized form reverses to the host-style `file://tmp/x`, so
+        also try the empty-authority original.
+        """
+        original = self._reverse_uri(uri)
+        if original is None:
+            return []
+        candidates = [original]
+        match = _URI_PATTERN.match(original)
+        if match:
+            protocol, path = match.groups()
+            if path and not path.startswith("/"):
+                candidates.append(f"{protocol}/{path}")
+        return candidates
+
     def _transform_tool_result(self, result: ToolResult) -> ToolResult:
         """Project resource links returned by a tool into this namespace."""
         if isinstance(result, InputRequiredToolResult):
@@ -183,12 +204,10 @@ class Namespace(Transform):
         version: VersionSpec | None = None,
     ) -> Resource | None:
         """Get resource by namespaced URI."""
-        original = self._reverse_uri(uri)
-        if original is None:
-            return None
-        resource = await call_next(original, version=version)
-        if resource:
-            return resource.model_copy(update={"uri": uri})
+        for original in self._reverse_uri_candidates(uri):
+            resource = await call_next(original, version=version)
+            if resource:
+                return resource.model_copy(update={"uri": uri})
         return None
 
     # -------------------------------------------------------------------------
@@ -212,14 +231,12 @@ class Namespace(Transform):
         version: VersionSpec | None = None,
     ) -> ResourceTemplate | None:
         """Get resource template by namespaced URI."""
-        original = self._reverse_uri(uri)
-        if original is None:
-            return None
-        template = await call_next(original, version=version)
-        if template:
-            return template.model_copy(
-                update={"uri_template": self._transform_uri(template.uri_template)}
-            )
+        for original in self._reverse_uri_candidates(uri):
+            template = await call_next(original, version=version)
+            if template:
+                return template.model_copy(
+                    update={"uri_template": self._transform_uri(template.uri_template)}
+                )
         return None
 
     # -------------------------------------------------------------------------
