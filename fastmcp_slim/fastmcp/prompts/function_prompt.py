@@ -25,6 +25,7 @@ from mcp_types import Icon
 from pydantic.fields import FieldInfo
 from pydantic.json_schema import SkipJsonSchema
 
+from fastmcp.decorators import partial_metadata_source
 from fastmcp.exceptions import PromptError, ValidationError
 from fastmcp.prompts.base import Prompt, PromptArgument, PromptResult
 from fastmcp.utilities.async_utils import (
@@ -132,9 +133,8 @@ class FunctionPrompt(Prompt):
                 auth=auth,
             )
 
-        func_name = (
-            metadata.name or getattr(fn, "__name__", None) or fn.__class__.__name__
-        )
+        resolved_name, doc_source = partial_metadata_source(fn)
+        func_name = metadata.name or resolved_name or fn.__class__.__name__
 
         if func_name == "<lambda>":
             raise ValueError("You must provide a name for lambda functions")
@@ -157,7 +157,7 @@ class FunctionPrompt(Prompt):
 
         # Parse the outer docstring (before unwrapping) to preserve the class
         # docstring as the prompt description for callable class instances.
-        outer_docstring = parse_docstring(fn)
+        outer_docstring = parse_docstring(doc_source)
 
         # if the fn is a callable class, we need to get the __call__ method from here out
         if not inspect.isroutine(fn) and not isinstance(fn, functools.partial):
@@ -181,7 +181,9 @@ class FunctionPrompt(Prompt):
         # constructor docs into __call__'s arguments on overlapping names.
         # The description, however, comes from the class docstring (which
         # describes what the prompt IS) when present.
-        inner_docstring = parse_docstring(fn)
+        inner_docstring = parse_docstring(
+            doc_source if isinstance(fn, functools.partial) else fn
+        )
         parsed_docstring = ParsedDocstring(
             description=outer_docstring.description or inner_docstring.description,
             parameters=inner_docstring.parameters,
@@ -483,7 +485,7 @@ def prompt(
     def decorator(fn: F, prompt_name: str | None) -> F:
         return attach_metadata(fn, prompt_name)
 
-    if inspect.isroutine(name_or_fn):
+    if inspect.isroutine(name_or_fn) or isinstance(name_or_fn, functools.partial):
         return decorator(name_or_fn, name)
     elif isinstance(name_or_fn, str):
         if name is not None:

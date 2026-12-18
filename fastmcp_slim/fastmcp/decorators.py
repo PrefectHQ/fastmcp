@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -39,3 +41,28 @@ def get_fastmcp_meta(fn: Any) -> Any | None:
     except ValueError:
         pass
     return None
+
+
+def partial_metadata_source(
+    fn: Callable[..., Any],
+) -> tuple[str | None, Callable[..., Any]]:
+    """Resolve the name and docstring source for a callable.
+
+    A ``functools.partial`` has no ``__name__`` of its own and its
+    ``__doc__`` is the ``partial`` class docstring, so unnamed partials
+    would all be exposed as ``partial``. Unwrap partial layers for
+    metadata the partial has not explicitly overridden (mirroring
+    ``ParsedFunction`` for tools), keeping the partial itself as the
+    callable that is invoked. Non-partial callables are returned
+    unchanged.
+    """
+    target: Callable[..., Any] = fn
+    name: str | None = None
+    doc_source: Callable[..., Any] | None = None
+    while isinstance(target, functools.partial):
+        name = name or getattr(target, "__name__", None)
+        if doc_source is None and "__doc__" in target.__dict__:
+            doc_source = target
+        target = target.func
+    name = name or getattr(target, "__name__", None)
+    return name, doc_source if doc_source is not None else target

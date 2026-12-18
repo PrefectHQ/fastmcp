@@ -20,6 +20,7 @@ from mcp_types import Annotations, Icon
 from pydantic import AnyUrl
 from pydantic.json_schema import SkipJsonSchema
 
+from fastmcp.decorators import partial_metadata_source
 from fastmcp.resources.base import Resource, ResourceResult
 from fastmcp.resources.security import (
     INHERIT_SECURITY,
@@ -157,9 +158,9 @@ class FunctionResource(Resource):
         uri_obj = AnyUrl(metadata.uri)
 
         # Get function name - use class name for callable objects
-        func_name = (
-            metadata.name or getattr(fn, "__name__", None) or fn.__class__.__name__
-        )
+        resolved_name, doc_source = partial_metadata_source(fn)
+        is_partial = isinstance(fn, functools.partial)
+        func_name = metadata.name or resolved_name or fn.__class__.__name__
 
         # if the fn is a callable class, we need to get the __call__ method from here out
         if not inspect.isroutine(fn) and not isinstance(fn, functools.partial):
@@ -190,7 +191,7 @@ class FunctionResource(Resource):
             title=metadata.title,
             description=metadata.description
             if metadata.description is not None
-            else inspect.getdoc(fn),
+            else inspect.getdoc(doc_source if is_partial else fn),
             icons=metadata.icons,
             mime_type=resolved_mime or "text/plain",
             tags=metadata.tags or set(),

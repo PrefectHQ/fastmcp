@@ -64,3 +64,67 @@ async def test_resource_decorator_accepts_partial():
 
     assert static[0].text == "p-data"
     assert item[0].text == "item-5"
+
+
+def greet_named(greeting: str, name: str) -> str:
+    """Greet someone."""
+    return f"{greeting}, {name}!"
+
+
+def read_named(prefix: str) -> str:
+    """Read data."""
+    return f"{prefix}data"
+
+
+def read_named_item(prefix: str, item_id: str) -> str:
+    """Read one item."""
+    return f"{prefix}{item_id}"
+
+
+async def test_unnamed_partial_prompt_uses_wrapped_name_and_docstring():
+    mcp = FastMCP()
+    mcp.prompt(partial(greet_named, "Hi"))
+
+    async with Client(mcp) as client:
+        prompts = await client.list_prompts()
+        result = await client.get_prompt("greet_named", {"name": "Ada"})
+
+    assert [(p.name, p.description) for p in prompts] == [
+        ("greet_named", "Greet someone.")
+    ]
+    assert result.messages[0].content.text == "Hi, Ada!"
+
+
+async def test_unnamed_partial_resources_use_wrapped_name_and_docstring():
+    mcp = FastMCP()
+    mcp.resource("data://static")(partial(read_named, "p-"))
+    mcp.resource("data://items/{item_id}")(partial(read_named_item, "item-"))
+
+    async with Client(mcp) as client:
+        resources = await client.list_resources()
+        templates = await client.list_resource_templates()
+
+    assert [(r.name, r.description) for r in resources] == [
+        ("read_named", "Read data.")
+    ]
+    assert [(t.name, t.description) for t in templates] == [
+        ("read_named_item", "Read one item.")
+    ]
+
+
+async def test_standalone_decorators_accept_partial():
+    from fastmcp.prompts import prompt
+    from fastmcp.tools import tool
+
+    mcp = FastMCP()
+    mcp.add_tool(tool(partial(add, y=10)))
+    mcp.add_prompt(prompt(partial(greet_named, "Hi")))
+
+    async with Client(mcp) as client:
+        tools = await client.list_tools()
+        prompts = await client.list_prompts()
+
+    assert [(t.name, t.description) for t in tools] == [("add", "Add two numbers.")]
+    assert [(p.name, p.description) for p in prompts] == [
+        ("greet_named", "Greet someone.")
+    ]

@@ -671,7 +671,7 @@ def tool(
     def decorator(fn: F, tool_name: str | None) -> F:
         return attach_metadata(fn, tool_name)
 
-    if inspect.isroutine(name_or_fn):
+    if inspect.isroutine(name_or_fn) or isinstance(name_or_fn, functools.partial):
         return decorator(name_or_fn, name)
     elif isinstance(name_or_fn, str):
         if name is not None:

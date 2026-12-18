@@ -22,6 +22,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from fastmcp.decorators import partial_metadata_source
 from fastmcp.exceptions import ValidationError
 from fastmcp.resources.base import (
     Resource,
@@ -917,7 +918,8 @@ class FunctionResourceTemplate(ResourceTemplate):
     ) -> FunctionResourceTemplate:
         """Create a template from a function."""
 
-        func_name = name or getattr(fn, "__name__", None) or fn.__class__.__name__
+        resolved_name, doc_source = partial_metadata_source(fn)
+        func_name = name or resolved_name or fn.__class__.__name__
         if func_name == "<lambda>":
             raise ValueError("You must provide a name for lambda functions")
 
@@ -1090,7 +1092,9 @@ class FunctionResourceTemplate(ResourceTemplate):
                     f"URI parameters {all_uri_params} must be a subset of the function arguments: {func_params}"
                 )
 
-        description = description if description is not None else inspect.getdoc(fn)
+        description = (
+            description if description is not None else inspect.getdoc(doc_source)
+        )
 
         # if the fn is a callable class, we need to get the __call__ method from here out
         if not inspect.isroutine(fn) and not isinstance(fn, functools.partial):
