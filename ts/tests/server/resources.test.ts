@@ -266,6 +266,33 @@ describeEachEra('Server — Resources', (combo) => {
         await close()
       }
     })
+
+    it('a template with a literal # fragment matches only URIs that carry that exact fragment', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'demo://items/{id}#details' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        // URI carrying the declared fragment: id should be extracted correctly.
+        await client.readResource({ uri: 'demo://items/a#details' })
+        expect(received).toEqual({ id: 'a' })
+
+        // URI with a different fragment does not match the template.
+        await expect(
+          client.readResource({ uri: 'demo://items/a#other' }),
+        ).rejects.toThrow()
+
+        // URI with no fragment does not match the template.
+        await expect(
+          client.readResource({ uri: 'demo://items/a' }),
+        ).rejects.toThrow()
+      } finally {
+        await close()
+      }
+    })
   })
 
   // ---------------------------------------------------------------------------

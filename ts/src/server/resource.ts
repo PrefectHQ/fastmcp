@@ -163,7 +163,7 @@ export function matchTemplate(
   // regex.  A literal '#' in a path segment is percent-encoded as '%23' and
   // survives decodeURIComponent correctly; an unencoded '#' is a fragment
   // delimiter and must be discarded before matching.
-  const hIdx = uri.indexOf('#')
+  const hIdx = uriTemplate.includes('#') ? -1 : uri.indexOf('#')
   const uriNoFragment = hIdx >= 0 ? uri.slice(0, hIdx) : uri
   const qIdx = uriNoFragment.indexOf('?')
   const baseUri = qIdx >= 0 ? uriNoFragment.slice(0, qIdx) : uriNoFragment
