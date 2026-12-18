@@ -29,9 +29,11 @@ from prefect.utilities.asyncutils import run_coro_as_sync
 from prefect.variables import Variable
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from flows import evidence
 from flows.github import (
     CONFIG_VARIABLE,
     EvidenceChanged,
+    GitHub,
     ReviewApp,
     assessment_candidates,
     assessment_key,
@@ -472,23 +474,8 @@ def record(owner: UUID, key: str, data: dict) -> str:
     persist_result=False,
 )
 def collect(issue: int, branch: str, publication: bool = False) -> dict:
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name not in {"PREFECT_API_KEY", "PREFECT_API_AUTH_STRING", "GITHUB_TOKEN"}
-    }
-    environment["GH_TOKEN"] = secret_sync("fastmcp-triage-gh-token")
-    return run_json(
-        [
-            "bash",
-            str(ROOT / "scripts/collect_fastmcp_stack_evidence.sh"),
-            str(issue),
-            branch,
-            "publication" if publication else "route",
-        ],
-        environment,
-        240,
-    )
+    github = GitHub(secret_sync("fastmcp-triage-gh-token"))
+    return evidence.collect(github.request, issue, branch, publication)
 
 
 @task(
