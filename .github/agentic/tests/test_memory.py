@@ -216,10 +216,19 @@ def test_memory_server_search_and_read(monkeypatch):
         def search(self, text, kind, exclude, limit):
             assert kind == "pr" and exclude == {7}
             return [
-                {"number": 9, "title": "fix", "state": "merged", "text": "x" * 900},
+                {
+                    "number": 9,
+                    "title": "fix",
+                    "state": "merged",
+                    "text": "x" * 900,
+                    "outcome": "Triage outcome: bin evidence.",
+                },
                 {"number": 9, "title": "fix", "state": "merged", "text": "y"},
                 {"number": 10, "title": "other", "state": "open", "text": "z"},
             ]
+
+        def outcome(self, number):
+            return "Triage outcome: bin decisions." if number == 7 else ""
 
     monkeypatch.setattr(memory_server, "_index", FakeIndex())
 
@@ -247,8 +256,10 @@ def test_memory_server_search_and_read(monkeypatch):
             assert [h["number"] for h in hits] == [9, 10]
             assert len(hits[0]["snippet"]) == 600
             assert hits[0]["url"].endswith("/pull/9")
+            assert hits[0]["triage_outcome"] == "Triage outcome: bin evidence."
             item = (await client.call_tool("read", {"number": 7})).structured_content
             assert item["state"] == "closed (completed)"
+            assert item["triage_outcome"] == "Triage outcome: bin decisions."
             assert (
                 "same here" in item["text"] and "possible duplicate" not in item["text"]
             )

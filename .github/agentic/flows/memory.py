@@ -964,6 +964,7 @@ def documents(
     item: dict, comments: Iterable[dict], outcome: dict | None = None
 ) -> list[dict]:
     body = render(item, comments, outcome)
+    settled = outcome_line(outcome) or ""
     digest = hashlib.sha256(body.encode()).hexdigest()[:16]
     head = prefix(item)
     return [
@@ -976,6 +977,8 @@ def documents(
             "title": item.get("title") or "",
             "updated_at": item["updated_at"],
             "content_hash": digest,
+            # On every chunk, so a hit anywhere in a long thread carries it.
+            "outcome": settled,
         }
         for index, chunk in enumerate(windows(body))
     ]
@@ -1047,6 +1050,7 @@ class Index:
             "title": {"type": "string", "filterable": False},
             "updated_at": {"type": "datetime", "filterable": True},
             "content_hash": {"type": "string", "filterable": False},
+            "outcome": {"type": "string", "filterable": False},
         }
 
     def replace(self, docs: list[dict]) -> None:
@@ -1067,13 +1071,17 @@ class Index:
             )
 
     def search(self, text: str, kind: str, exclude: set[int], limit: int) -> list[dict]:
+        import turbopuffer
+
         filters: Any = ("kind", "Eq", kind)
         if exclude:
             not_in = "NotIn"  # codespell:ignore
             filters = ("And", [filters, ("number", not_in, sorted(exclude))])
 
         model = self.config.rerank_model
-        attributes = ["number", "title", "state"] + (["text"] if model else [])
+        attributes = ["number", "title", "state", "outcome"] + (
+            ["text"] if model else []
+        )
 
         def sub(rank_by: Any) -> Any:
             return {
@@ -1088,15 +1096,41 @@ class Index:
             if model
             else ("RRF",)
         )
-        response = self.namespace.multi_query(
-            queries=[
-                sub(("text", "ANN", ("Embed", text))),
-                sub(("text", "BM25", text[:2000])),
-            ],
-            rerank_by=rerank,
-            limit=limit,
-        )
+
+        def run() -> Any:
+            return self.namespace.multi_query(
+                queries=[
+                    sub(("text", "ANN", ("Embed", text))),
+                    sub(("text", "BM25", text[:2000])),
+                ],
+                rerank_by=rerank,
+                limit=limit,
+            )
+
+        try:
+            response = run()
+        except turbopuffer.BadRequestError:
+            # Until a sync writes the first outcome, the namespace schema
+            # doesn't know the attribute.
+            attributes.remove("outcome")
+            response = run()
         return [row.to_dict() for row in response.results[0].rows or []]
+
+    def outcome(self, number: int) -> str:
+        """What triage last settled on for an item, as last indexed, or ""."""
+        import turbopuffer
+
+        try:
+            response = self.namespace.query(
+                filters=("number", "Eq", number),
+                rank_by=("id", "asc"),
+                limit=1,
+                include_attributes=["outcome"],
+            )
+        except turbopuffer.BadRequestError:
+            return ""
+        rows = [row.to_dict() for row in response.rows or []]
+        return str(rows[0].get("outcome") or "") if rows else ""
 
 
 def changed_since(pages: Callable[[str], list[dict]], since: datetime) -> list[dict]:
