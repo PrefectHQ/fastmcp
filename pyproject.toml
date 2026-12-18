@@ -290,4 +290,4 @@ known-first-party = ["fastmcp", "fastmcp_remote"]
 # optIn), a deliberate typo under test (ture), and words that are spelled as meant.
 ignore-words-list = "asend,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable"
 ignore-regex = "caf%C3%A9|prompts/get's"
-skip = "package-lock.json"
+skip = "package-lock.json,tests/visual/package-lock.json"

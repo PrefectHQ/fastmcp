@@ -1,0 +1,70 @@
+name: Docs visual tests
+
+# Capture the current Mintlify guides. Repositories that enable Visualtests can
+# compare same-repository pull requests against the baseline from main.
+
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "tests/visual/**"
+      - ".github/workflows/docs-visual-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "tests/visual/**"
+      - ".github/workflows/docs-visual-tests.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: docs-visual-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: tests/visual
+
+jobs:
+  capture:
+    name: Capture docs (shard ${{ matrix.shard }})
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # visualtests upload authenticates with the job's OIDC token
+    # Browser, fonts and OS fixed by the image, so screenshots don't change with the runner image.
+    container: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The upload finds its reference build among the last 200 commits.
+          fetch-depth: 201
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Capture screenshots
+        run: npm test -- --shard="${{ matrix.shard }}/${{ strategy.job-total }}"
+
+      - name: Upload to visualtests
+        if: >-
+          vars.VISUALTESTS_ENABLED == 'true' &&
+          (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+        uses: visualtests-dev/action@25b374cbaeb284735ee27e5ebda9572ce36ea6ac
+        with:
+          working-directory: tests/visual
+          suite: docs
+          shard: ${{ matrix.shard }}/${{ strategy.job-total }}
