@@ -1,79 +1,16 @@
 import json
-import subprocess
-import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
-from urllib.parse import unquote
 
 import pytest
 
-from tests.test_evidence_collection import ROOT, pr
-
-PROXY = """\
-import json, sys
-from urllib.parse import parse_qsl, quote
-from urllib.request import urlopen
-args = iter(sys.argv[2:]); fields = {}; endpoint = None
-for arg in args:
-    if arg == 'api': continue
-    if arg == '-f':
-        k, _, v = next(args).partition('='); fields[k] = v
-    elif arg.startswith('-'): next(args)
-    else: endpoint = arg
-path, _, query = endpoint.partition('?')
-if dict(parse_qsl(query)).get('page', '1') != '1':
-    print('[]'); sys.exit(0)
-key = 'search:' + fields['q'] if path == 'search/issues' else path
-with urlopen(sys.argv[1] + '/' + quote(key, safe='')) as response:
-    sys.stdout.write(response.read().decode())
-"""
+from tests.test_evidence_collection import pr, run_collector
 
 
 @pytest.fixture
-def collector(tmp_path):
+def collector():
     routes, calls = {}, []
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            key = unquote(self.path[1:])
-            calls.append(key)
-            body = routes.get(key, {"message": "Unrouted " + key})
-            if callable(body):
-                body = body(calls.count(key))
-            self.send_response(200 if key in routes else 404)
-            self.end_headers()
-            self.wfile.write(json.dumps(body).encode())
-
-        def log_message(self, *_):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    proxy = tmp_path / "proxy.py"
-    proxy.write_text(PROXY)
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    gh = bin_dir / "gh"
-    gh.write_text(
-        f'#!/bin/sh\nexec "{sys.executable}" "{proxy}" "http://127.0.0.1:{server.server_port}" "$@"\n'
-    )
-    gh.chmod(0o755)
-
     def run(mode="route"):
-        return subprocess.run(
-            [
-                "bash",
-                str(ROOT / "scripts/collect_fastmcp_stack_evidence.sh"),
-                "2026",
-                "main",
-                mode,
-            ],
-            env={"PATH": f"{bin_dir}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"},
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        return run_collector(routes, mode, calls)
 
     repo = "repos/PrefectHQ/fastmcp"
     routes.update(
@@ -130,8 +67,6 @@ def collector(tmp_path):
 
     add(9001)
     yield run, add, routes, calls
-    server.shutdown()
-    thread.join()
 
 
 def comment(body, association="MEMBER", kind="User", ident=1):

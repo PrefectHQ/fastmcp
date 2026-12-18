@@ -282,3 +282,14 @@ def test_native_triage_plan_gives_the_assess_agent_memory_tools():
 
     models.pop("memory_server")
     assert "mcp" not in build_triage_plan(models)["nodes"]["assess"]
+
+
+def test_triage_reviewer_checks_outcomes_against_memory():
+    import json
+    from pathlib import Path
+
+    directory = Path(__file__).resolve().parents[1] / "workflows"
+    plan = json.loads((directory / "fastmcp-stack-triage_review.plan.json").read_text())
+    (node,) = plan["nodes"].values()
+    assert node["mcp"]["mcpServers"]["triage_memory"]["tools"] == ["search", "read"]
+    assert "maintainer decision it contradicts" in node["objective"]

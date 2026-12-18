@@ -131,7 +131,7 @@ def test_people_and_code_change_the_revision():
         assert evidence_revision(changed, BOT) != evidence_revision(base, BOT)
 
 
-def test_prompts_and_plans_change_the_settled_revision():
+def test_triage_code_does_not_change_the_settled_revision():
     item = {
         "evidence": evidence(),
         "route": {"route": "review_existing", "revision": "x"},
@@ -144,11 +144,10 @@ def test_prompts_and_plans_change_the_settled_revision():
     # The route's own revision hashes the baseline; it doesn't count.
     moved = {**item, "route": {**item["route"], "revision": "y"}}
     assert settled_revision(moved, bundles, current, requested) == revision
-    rebased = {"assess_instructions": {"base_sha": "e" * 40, "skill": "v1"}}
-    assert settled_revision(item, rebased, current, requested) == revision
-    edited = {"assess_instructions": {"base_sha": "c" * 40, "skill": "v2"}}
-    assert settled_revision(item, edited, current, requested) != revision
-    assert settled_revision(item, bundles, runtime(), requested) != revision
+    # A new prompt, skill or plan version (any deploy) reuses the outcome.
+    edited = {"assess_instructions": {"base_sha": "e" * 40, "skill": "v2"}}
+    assert settled_revision(item, edited, current, requested) == revision
+    assert settled_revision(item, bundles, runtime(), requested) == revision
     # A batch asking for different work (a mode, a probe) gets it done.
     for asked in (
         Item(issue_number=6731, mode="review"),
