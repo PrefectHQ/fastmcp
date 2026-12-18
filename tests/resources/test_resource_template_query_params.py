@@ -1,8 +1,9 @@
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import pytest
 from mcp import MCPError
-from mcp_types import INVALID_PARAMS
+from mcp_types import INTERNAL_ERROR, INVALID_PARAMS, TextResourceContents
+from pydantic import Field, TypeAdapter
 
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ValidationError
@@ -536,6 +537,95 @@ class TestUnconvertibleParameters:
 
         assert exc_info.value.error.code == INVALID_PARAMS
         assert exc_info.value.error.message == message
+
+    @pytest.fixture
+    def typed_template_server(self) -> FastMCP:
+        mcp = FastMCP()
+
+        @mcp.resource("items://{category}{?limit,mode,offset,ids*}")
+        def get_items(
+            category: str,
+            limit: int | None = None,
+            mode: Literal["fast", "slow"] = "fast",
+            offset: Annotated[int, Field(ge=0, alias="start")] = 0,
+            ids: list[int] | None = None,
+        ) -> str:
+            return f"{category}: {limit!r}, {mode!r}, {offset!r}, {ids!r}"
+
+        return mcp
+
+    @pytest.mark.parametrize(
+        ("query", "parameter"),
+        [
+            ("limit=abc", "limit"),
+            ("mode=invalid", "mode"),
+            ("offset=-1", "offset"),
+            ("ids=1&ids=abc", "ids"),
+        ],
+    )
+    async def test_pydantic_rejects_invalid_template_arguments(
+        self, typed_template_server: FastMCP, query: str, parameter: str
+    ) -> None:
+        async with Client(typed_template_server) as client:
+            with pytest.raises(MCPError) as exc_info:
+                await client.read_resource(f"items://books?{query}")
+
+        assert exc_info.value.error.code == INVALID_PARAMS
+        assert parameter in exc_info.value.error.message
+
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [
+            ("", "books: None, 'fast', 0, None"),
+            ("?limit=3&mode=slow&offset=2&ids=1&ids=4", "books: 3, 'slow', 2, [1, 4]"),
+        ],
+    )
+    async def test_typed_template_values_and_defaults(
+        self, typed_template_server: FastMCP, query: str, expected: str
+    ) -> None:
+        async with Client(typed_template_server) as client:
+            (content,) = await client.read_resource(f"items://books{query}")
+
+        assert isinstance(content, TextResourceContents)
+        assert content.text == expected
+
+    @pytest.mark.parametrize("async_body", [False, True])
+    async def test_pydantic_error_from_template_body_is_internal(
+        self, async_body: bool
+    ) -> None:
+        mcp = FastMCP(mask_error_details=True)
+
+        def read_item(item: int) -> str:
+            count = TypeAdapter(int).validate_python("invalid upstream data")
+            return f"{item}: {count}"
+
+        async def read_item_async(item: int) -> str:
+            return read_item(item)
+
+        mcp.resource("item://{item}")(read_item_async if async_body else read_item)
+        async with Client(mcp) as client:
+            with pytest.raises(MCPError) as exc_info:
+                await client.read_resource("item://1")
+
+        assert exc_info.value.error.code == INTERNAL_ERROR
+        assert "invalid upstream data" not in exc_info.value.error.message
+
+    async def test_invalid_template_default_is_internal(self) -> None:
+        mcp = FastMCP(mask_error_details=True)
+
+        @mcp.resource("items://{category}{?offset}")
+        def get_items(
+            category: str,
+            offset: int = Field(default=-1, ge=0, validate_default=True),
+        ) -> str:
+            return f"{category}: {offset}"
+
+        async with Client(mcp) as client:
+            with pytest.raises(MCPError) as exc_info:
+                await client.read_resource("items://books")
+
+        assert exc_info.value.error.code == INTERNAL_ERROR
+        assert exc_info.value.error.message == "Error reading resource 'items://books'"
 
 
 class TestMultipleQueryExpressions:
