@@ -278,3 +278,23 @@ def test_verify_holds_no_credentials(monkeypatch):
         if node["kind"] == "CodeNode" and node["runtime"]["env"]
     }
     assert keyed == {"prepare", "settle", "deliver"}
+
+
+def test_a_failed_publication_is_retried_not_triaged(steps, monkeypatch):
+    def publish(*_):
+        raise RuntimeError("GitHub 502")
+
+    monkeypatch.setattr(item, "publish", publish)
+    value = evidence([contribution()])
+    pending = {
+        **state(value, "review_existing"),
+        "settings": {
+            "publish_reviews": True,
+            "reviewer_app": {"app_id": 1, "slug": "r", "private_key_block": "k"},
+        },
+        "destination": "existing_review",
+        "result": {"issue_number": 7529, "verification": [verified()]},
+    }
+    done = item.deliver(pending, review("review_existing"))["done"]
+    assert done["destination"] == "operational"
+    assert done["result"]["review_delivery"]["status"] == "failed"

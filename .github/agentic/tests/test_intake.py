@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from copy import deepcopy
 
 import pytest
@@ -241,9 +242,13 @@ def test_intake_labels_admitted_issues_before_running_them(monkeypatch):
     calls = []
     plan = {
         "phase": "admitted",
-        "batch": {"groups": [{"items": [{"issue_number": 6796}]}]},
+        "batch": {
+            "groups": [{"items": [{"issue_number": 6796}]}],
+            "expires_at": "2999-01-01T00:00:00+00:00",
+        },
     }
     monkeypatch.setattr(triage, "admit", lambda *_: plan)
+    monkeypatch.setattr(triage, "claim_work", lambda *_: nullcontext())
     monkeypatch.setattr(
         triage,
         "admission_labels",

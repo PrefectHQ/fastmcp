@@ -1095,13 +1095,22 @@ def triage(
             runtime,
             lambda: admission_labels(numbers, live_item, first_time, cleared),
         )
-    try:
-        runs = dispatch(plan) if plan["batch"] else None
-    except (ValueError, httpx.HTTPError) as error:
-        result = finish(plan, owner, config.scope(), None, str(error))
-        return Completed(name="Degraded", data=result, message=str(error))
-    if runs:
-        wait_for(runs, datetime.fromisoformat(plan["batch"]["expires_at"]))
+    runs = None
+    if plan["batch"]:
+        numbers = [item["issue_number"] for item in plan["batch"]["groups"][0]["items"]]
+        deadline = datetime.fromisoformat(plan["batch"]["expires_at"])
+        # One triage pass per issue at a time, whichever queue admitted it: the
+        # issue, PR and backlog queues each have their own intake lease, and
+        # public work claims fail open when their server is down.
+        try:
+            with claim_work(
+                [f"fastmcp-issue-{number}" for number in numbers], owner, deadline
+            ):
+                runs = dispatch(plan)
+                wait_for(runs, deadline)
+        except (ValueError, TimeoutError, httpx.HTTPError) as error:
+            result = finish(plan, owner, config.scope(), runs, str(error))
+            return Completed(name="Degraded", data=result, message=str(error))
     result = finish(plan, owner, config.scope(), runs)
     assigned = (
         write_assignments(owner, config.scope(), runtime, result["review"])

@@ -22,7 +22,9 @@ import subprocess
 import tarfile
 import tempfile
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID, uuid4
 
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
@@ -41,6 +43,7 @@ from flows.assessment import (
     Group,
     Item,
     change_kind,
+    claim_work,
     evidence_revision,
     review_revision,
     settled_key,
@@ -223,6 +226,14 @@ def announce(number: int, stage: str, outcome: object, destination: str) -> None
 
 def current_run() -> str:
     return os.environ.get("PREFECT__FLOW_RUN_ID") or "item-plan"
+
+
+def holder() -> UUID:
+    """Who holds a concurrency lease: this run when the sandbox says, else a new id."""
+    try:
+        return UUID(current_run())
+    except ValueError:
+        return uuid4()
 
 
 def prepare(item: dict, settings: dict) -> dict:
@@ -590,16 +601,21 @@ def publish(settings: dict, result: dict, evidence: dict, branch: str) -> dict:
             body = review_body(
                 pr["number"], check["head_sha"], check["baseline_sha"], result
             )
+            # post_review reads the PR's reviews, then posts and folds older ones;
+            # a run for another issue this PR closes must not interleave.
+            deadline = datetime.now(UTC) + timedelta(minutes=10)
             try:
-                receipt = post_review(
-                    github,
-                    pr["number"],
-                    check["head_sha"],
-                    check["baseline_sha"],
-                    login,
-                    body,
-                    guard,
-                )
+                lease = [f"fastmcp-pr-{pr['number']}-review"]
+                with claim_work(lease, holder(), deadline):
+                    receipt = post_review(
+                        github,
+                        pr["number"],
+                        check["head_sha"],
+                        check["baseline_sha"],
+                        login,
+                        body,
+                        guard,
+                    )
             except EvidenceChanged as error:
                 raise EvidenceChanged(str(error), posted) from error
             (skipped if receipt["status"] in KEPT else posted).append(receipt)
@@ -649,6 +665,8 @@ def deliver(pending: dict, review: dict | None = None) -> dict:
                     "reason": str(error)[:1000],
                     "posted": [],
                 }
+                # Nothing reached the contributor: retry it, don't call it triaged.
+                destination = "operational"
             result = {
                 **result,
                 "review_delivery": delivery,
