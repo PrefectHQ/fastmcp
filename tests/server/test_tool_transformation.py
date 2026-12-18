@@ -364,6 +364,73 @@ async def test_tool_transform_that_cannot_apply_frees_its_new_name():
         assert result.data == "own y"
 
 
+async def test_tool_transform_rename_missing_source_frees_target_name():
+    mcp = FastMCP("Test Server")
+
+    @mcp.tool
+    def search() -> str:
+        return "real search"
+
+    mcp.add_transform(
+        ToolTransform({"legacy_search": ToolTransformConfig(name="search")})
+    )
+
+    async with Client(mcp) as client:
+        assert [t.name for t in await client.list_tools()] == ["search"]
+        result = await client.call_tool("search", {})
+        assert result.data == "real search"
+
+
+async def test_tool_transform_rename_filtered_source_frees_target_name():
+    from fastmcp.server.transforms import VersionFilter
+
+    mcp = FastMCP("Test Server")
+
+    @mcp.tool(version="1.0")
+    def legacy_search() -> str:
+        return "legacy search"
+
+    @mcp.tool(version="2.0")
+    def search() -> str:
+        return "real search"
+
+    mcp.add_transform(VersionFilter(version_gte="2.0"))
+    mcp.add_transform(
+        ToolTransform({"legacy_search": ToolTransformConfig(name="search")})
+    )
+
+    async with Client(mcp) as client:
+        assert [t.name for t in await client.list_tools()] == ["search"]
+        result = await client.call_tool("search", {})
+        assert result.data == "real search"
+
+
+async def test_tool_transform_rename_version_mismatch_frees_target_name():
+    from fastmcp.utilities.versions import VersionSpec
+
+    mcp = FastMCP("Test Server")
+
+    @mcp.tool(version="1.0")
+    def legacy_search() -> str:
+        return "legacy search"
+
+    @mcp.tool(version="1.0")
+    def search() -> str:
+        return "real search"
+
+    mcp.add_transform(
+        ToolTransform(
+            {"legacy_search": ToolTransformConfig(name="search", version="2.0")}
+        )
+    )
+
+    tool = await mcp.get_tool("search", version=VersionSpec(eq="1.0"))
+    assert tool is not None
+    assert tool.name == "search"
+    result = await tool.run({})
+    assert result.structured_content == {"result": "real search"}
+
+
 async def test_openapi_path_params_not_duplicated_in_description():
     """Path parameter details should live in inputSchema, not the description.
 
