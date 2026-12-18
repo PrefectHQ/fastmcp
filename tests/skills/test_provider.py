@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,7 @@ from mcp.shared.exceptions import MCPError
 from mcp_types import BlobResourceContents, TextResourceContents
 
 from fastmcp import Client, FastMCP
+from fastmcp.resources import Resource
 from fastmcp.resources.function_resource import FunctionResource
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.middleware.authorization import AuthMiddleware
@@ -190,11 +191,14 @@ async def test_disabled_shadow_still_hides_skill():
         assert await client.list_skills() == []
 
 
+@pytest.mark.parametrize("mounted", [False, True])
 async def test_list_skills_resolves_files_from_one_listing(
-    monkeypatch: pytest.MonkeyPatch,
+    mounted: bool, monkeypatch: pytest.MonkeyPatch
 ):
     provider = SkillCatalogProvider([REVIEW, DEPLOY])
     server = serve(provider)
+    if mounted:
+        server.mount(FastMCP("Child"))
     lookup = server._lookup_resource
     list_resources = provider._list_resources
     calls: list[str] = []
@@ -214,6 +218,107 @@ async def test_list_skills_resolves_files_from_one_listing(
         calls.clear()
         assert len(await client.list_skills()) == 2
     assert calls == ["list"]
+
+
+async def test_list_skills_does_not_list_other_providers():
+    calls: list[str] = []
+
+    class Backend(Provider):
+        async def _list_resources(self) -> Sequence[Resource]:
+            calls.append("list")
+            return []
+
+        async def _get_resource(self, uri: str, version: Any = None) -> None:
+            calls.append(uri)
+
+    server = serve(SkillCatalogProvider([DEPLOY]))
+    server.add_provider(Backend())
+    async with skills_client(server) as client:
+        calls.clear()
+        assert len(await client.list_skills()) == 1
+    assert calls == ["skill://deploy/SKILL.md"]
+
+
+async def test_auth_middleware_looks_up_each_file_once(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    server = serve(
+        SkillCatalogProvider([REVIEW]),
+        middleware=[AuthMiddleware(auth=lambda ctx: True)],
+    )
+    lookup = server._lookup_resource
+    calls: list[str] = []
+
+    async def counting_lookup(uri: str, version: Any = None) -> Any:
+        calls.append(uri)
+        return await lookup(uri, version)
+
+    monkeypatch.setattr(server, "_lookup_resource", counting_lookup)
+    async with skills_client(server) as client:
+        assert len(await client.list_skills()) == 1
+    assert calls == [f"skill://review/{path}" for path in REVIEW.files]
+
+
+async def test_denied_newer_file_version_keeps_skill_listed():
+    class Versioned(SkillCatalogProvider):
+        # Look files up in the listing below, not in the catalog.
+        _get_resource = Provider._get_resource
+
+        async def _list_resources(self) -> Sequence[Resource]:
+            return [
+                resource.model_copy(update={"version": version})
+                for resource in await super()._list_resources()
+                for version in ("1", "2")
+            ]
+
+    server = serve(
+        Versioned([REVIEW]),
+        middleware=[AuthMiddleware(auth=lambda ctx: ctx.component.version != "2")],
+    )
+    async with skills_client(server) as client:
+        assert [e.uri for e in await client.list_skills()] == [
+            "skill://review/SKILL.md"
+        ]
+
+
+async def test_server_that_refuses_a_file_hides_skill():
+    class Refusing(FastMCP):
+        async def _get_resource(self, uri: str, version: Any = None) -> Any:
+            if uri == "skill://review/notes.md":
+                return None
+            return await super()._get_resource(uri, version)
+
+    server = Refusing("Skills", providers=[SkillCatalogProvider([REVIEW])])
+    async with skills_client(server) as client:
+        assert await client.list_skills() == []
+
+
+async def test_file_auth_hides_skill():
+    class Restricted(SkillCatalogProvider):
+        # Look files up in the listing below, not in the catalog.
+        _get_resource = Provider._get_resource
+
+        async def _list_resources(self) -> Sequence[Resource]:
+            return [
+                resource.model_copy(update={"auth": lambda ctx: False})
+                for resource in await super()._list_resources()
+            ]
+
+    async with skills_client(serve(Restricted([REVIEW]))) as client:
+        assert await client.list_skills() == []
+
+
+async def test_failing_provider_fails_list_skills_in_strict_mode():
+    class Broken(Provider):
+        async def _get_resource(self, uri: str, version: Any = None) -> None:
+            raise RuntimeError("down")
+
+    server = serve(SkillCatalogProvider([REVIEW]))
+    server.add_provider(Broken())
+    server.provider_error_strategy = "raise"
+    async with skills_client(server) as client:
+        with pytest.raises(MCPError):
+            await client.list_skills()
 
 
 async def test_unlisted_file_is_resolved_as_a_read():

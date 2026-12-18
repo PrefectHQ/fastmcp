@@ -182,7 +182,7 @@ class _ProxiedSkills:
             if not (
                 isinstance(component, ProxyResource | ProxyTemplate)
                 and component._client_factory is self._provider.client_factory
-                and await _may_read(server, record.uri)
+                and await _may_read(server, record.uri, component)
             ):
                 return False
         return True
