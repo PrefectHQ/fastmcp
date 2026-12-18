@@ -721,6 +721,17 @@ class CIMDAssertionValidator:
             raise ValueError(f"Failed to convert JWK to PEM: {e}") from e
 
 
+def restrict_cimd_scope(
+    scope: str | None, valid_scopes: list[str] | None
+) -> str | None:
+    """Intersect a CIMD client's scope string with an allowed scope list."""
+    if scope is None or valid_scopes is None:
+        return scope
+    allowed = set(valid_scopes)
+    filtered = " ".join(s for s in scope.split(" ") if s and s in allowed)
+    return filtered or None
+
+
 class CIMDClientManager:
     """Manages all CIMD client operations for OAuth proxy.
 
@@ -769,11 +780,7 @@ class CIMDClientManager:
         survives the intersection. When valid_scopes is unset (direct manager
         use), the input is returned unchanged.
         """
-        if scope is None or self.valid_scopes is None:
-            return scope
-        allowed = set(self.valid_scopes)
-        filtered = " ".join(s for s in scope.split(" ") if s and s in allowed)
-        return filtered or None
+        return restrict_cimd_scope(scope, self.valid_scopes)
 
     def is_cimd_client_id(self, client_id: str) -> bool:
         """Check if client_id is a CIMD URL.

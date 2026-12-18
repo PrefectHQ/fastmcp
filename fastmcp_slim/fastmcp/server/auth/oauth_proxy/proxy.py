@@ -79,7 +79,7 @@ from fastmcp.server.auth.auth import (
     TokenVerificationError,
     TokenVerifier,
 )
-from fastmcp.server.auth.cimd import CIMDClientManager
+from fastmcp.server.auth.cimd import CIMDClientManager, restrict_cimd_scope
 from fastmcp.server.auth.handlers.authorize import AuthorizationHandler
 from fastmcp.server.auth.identity_assertion import (
     JWT_BEARER_GRANT_TYPE,
@@ -1043,6 +1043,14 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                     self._allowed_client_redirect_uris
                 )
             if client.cimd_document is None:
+                return client
+            if self._cimd_manager is None:
+                valid_scopes = (
+                    self.client_registration_options.valid_scopes
+                    if self.client_registration_options is not None
+                    else None
+                )
+                client.scope = restrict_cimd_scope(client.scope, valid_scopes)
                 return client
 
         # Resolve URL-derived clients through the bounded CIMD cache. Older

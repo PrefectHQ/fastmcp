@@ -864,3 +864,35 @@ class TestCIMDScopeEnforcement:
         assert "idp.example.com" not in location
         assert "scope=admin" not in location
         store_put.assert_not_awaited()
+
+    async def test_legacy_stored_cimd_client_resolves_with_cimd_disabled(
+        self, jwt_verifier
+    ):
+        """Stored CIMD registrations keep resolving when enable_cimd=False (#7518)."""
+        proxy = OAuthProxy(
+            upstream_authorization_endpoint="https://idp.example.com/authorize",
+            upstream_token_endpoint="https://idp.example.com/token",
+            upstream_client_id="upstream-id",
+            upstream_client_secret="upstream-secret",
+            token_verifier=jwt_verifier,
+            base_url="https://mcp.example.com",
+            valid_scopes=["read"],
+            jwt_signing_key="test-secret",
+            client_storage=MemoryStore(),
+            enable_cimd=False,
+        )
+        legacy_client = ProxyDCRClient(
+            client_id=self.CIMD_URL,
+            client_secret=None,
+            redirect_uris=None,
+            scope="read admin",
+            token_endpoint_auth_method="none",
+            cimd_document=self._doc("read admin"),
+            cimd_fetched_at=time.time(),
+        )
+        await proxy._client_store.put(key=self.CIMD_URL, value=legacy_client)
+
+        resolved = await proxy.get_client(self.CIMD_URL)
+        assert resolved is not None
+        assert resolved.client_id == self.CIMD_URL
+        assert resolved.scope == "read"
