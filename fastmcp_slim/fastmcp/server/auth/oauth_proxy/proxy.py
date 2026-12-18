@@ -1045,6 +1045,20 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             if client.cimd_document is None:
                 return client
 
+        if self._cimd_manager is None and client is not None:
+            # CIMD is disabled, so the manager above cannot resolve this
+            # record. A registration persisted while CIMD was enabled must
+            # still resolve: return it with the same scope constraint the
+            # manager's fallback applies, so an upgrade with
+            # enable_cimd=False does not force its clients to re-register.
+            options = self.client_registration_options
+            if options is not None and client.scope is not None:
+                allowed = set(options.valid_scopes or [])
+                client.scope = (
+                    " ".join(s for s in client.scope.split() if s in allowed) or None
+                )
+            return client
+
         # Resolve URL-derived clients through the bounded CIMD cache. Older
         # versions persisted them indefinitely, so remove those records only
         # after a successful refresh and keep them as a fallback until then.
