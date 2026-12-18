@@ -3,6 +3,7 @@ import copy
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any, Self
 
+import httpx2
 from mcp import ClientSession
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from typing_extensions import Unpack
@@ -357,7 +358,11 @@ class MCPConfigTransport(ClientTransport):
         Returns a tuple of (transport, proxy_client, proxy_server).
         """
         # Import here to avoid circular dependency
-        from fastmcp.server.providers.proxy import StatefulProxyClient
+        from fastmcp.server.dependencies import get_server
+        from fastmcp.server.providers.proxy import (
+            PROXY_TRANSPORT_OPTIONS,
+            StatefulProxyClient,
+        )
         from fastmcp.server.server import create_proxy
 
         tool_transforms = None
@@ -400,10 +405,33 @@ class MCPConfigTransport(ClientTransport):
         # explicit force-disconnect callback so the subprocess is terminated
         # when the AsyncExitStack unwinds.
         await client.__aenter__()
+
+        async def disconnect_backend() -> None:
+            # A failed HTTP session can raise its transport error a second
+            # time when disconnect awaits the session task. The router already
+            # handled that backend's failure while collecting the other results.
+            was_connected = client.is_connected()
+            try:
+                await client._disconnect(force=True)
+            except httpx2.TransportError:
+                # Only a proxy connection uses the forwarding session. A
+                # standalone Client may also run inside a server's context.
+                if (
+                    was_connected
+                    or transport_options is None
+                    or transport_options.session_class
+                    is not PROXY_TRANSPORT_OPTIONS.session_class
+                ):
+                    raise
+                with contextlib.suppress(RuntimeError):
+                    if not get_server()._raises_on_provider_error():
+                        return
+                raise
+
         # Callbacks run LIFO: transport.close() must run *after*
         # client._disconnect so push it first.
         stack.push_async_callback(transport.close)
-        stack.push_async_callback(client._disconnect, force=True)
+        stack.push_async_callback(disconnect_backend)
         # Create proxy without include_tags/exclude_tags - we'll add them after tool transforms
         proxy = create_proxy(
             client,
