@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from typing import Any
 
 import mcp_types
 import pytest
@@ -20,6 +21,8 @@ from fastmcp import Context, FastMCP
 from fastmcp.client import Client
 from fastmcp.exceptions import ToolError
 from fastmcp_tasks import TasksExtension, call_tool_task
+from fastmcp_tasks import client as tasks_client
+from fastmcp_tasks import extension as tasks_extension
 
 
 @pytest.fixture
@@ -61,6 +64,87 @@ async def test_client_timeout_bounds_total_task_drive(task_server: FastMCP):
     async with Client(task_server, mode="auto", timeout=0.3) as client:
         with pytest.raises((TimeoutError, MCPError)):
             await client.call_tool("slow", {})
+
+
+def _cancellable_server() -> tuple[FastMCP, asyncio.Event, asyncio.Event]:
+    mcp = FastMCP("cancel-on-give-up")
+    mcp.add_extension(TasksExtension())
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    @mcp.tool(task=True)
+    async def forever() -> str:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return "never"
+
+    return mcp, started, cancelled
+
+
+async def test_call_tool_timeout_cancels_the_server_task():
+    """A tasked call that times out sends `tasks/cancel`; the caller has no task
+    id to do it with, so otherwise the task runs on to completion."""
+    mcp, _, cancelled = _cancellable_server()
+
+    async with Client(mcp, mode="auto") as client:
+        with pytest.raises((TimeoutError, MCPError)):
+            await client.call_tool("forever", {}, timeout=0.3)
+        await asyncio.wait_for(cancelled.wait(), timeout=2)
+
+
+async def test_cancelling_call_tool_cancels_the_server_task(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    mcp, started, cancelled = _cancellable_server()
+
+    # Cancel only once the client is polling. The tool can start on the server
+    # before the client has received the task id, and a cancel that lands then
+    # has no task to name.
+    polling = asyncio.Event()
+    send_get = tasks_client._send_get
+
+    async def observed_send_get(*args: Any, **kwargs: Any) -> Any:
+        polling.set()
+        return await send_get(*args, **kwargs)
+
+    monkeypatch.setattr(tasks_client, "_send_get", observed_send_get)
+
+    async with Client(mcp, mode="auto") as client:
+        call = asyncio.create_task(client.call_tool("forever", {}))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        await asyncio.wait_for(polling.wait(), timeout=2)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        await asyncio.wait_for(cancelled.wait(), timeout=2)
+
+
+async def test_timeout_during_a_poll_cancels_the_server_task(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A deadline that expires while `tasks/get` is in flight surfaces as the
+    SDK's `REQUEST_TIMEOUT` error, and still cancels the server task."""
+    mcp, started, cancelled = _cancellable_server()
+
+    # Once the tool is running, polls stall until the client gives up on them.
+    tasks_get = tasks_extension.tasks_get
+
+    async def stalled_tasks_get(*args: Any, **kwargs: Any) -> Any:
+        if started.is_set():
+            await asyncio.Event().wait()
+        return await tasks_get(*args, **kwargs)
+
+    monkeypatch.setattr(tasks_extension, "tasks_get", stalled_tasks_get)
+
+    async with Client(mcp, mode="auto") as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.call_tool("forever", {}, timeout=1)
+        assert exc_info.value.code == mcp_types.REQUEST_TIMEOUT
+        await asyncio.wait_for(cancelled.wait(), timeout=2)
 
 
 async def test_per_call_timeout_overrides_client_timeout(task_server: FastMCP):
