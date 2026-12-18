@@ -535,18 +535,28 @@ class OpenAPIResource(Resource):
                     ResourceContent(content=json.dumps(result), mime_type=media_type)
                 ]
             )
-        elif any(ct in content_type for ct in ["text/", "application/xml"]):
+        elif media_type.startswith("text/") or media_type == "application/xml":
             return ResourceResult(
                 contents=[
                     ResourceContent(content=response.text, mime_type=self.mime_type)
                 ]
             )
-        else:
-            return ResourceResult(
-                contents=[
-                    ResourceContent(content=response.content, mime_type=self.mime_type)
-                ]
-            )
+        elif media_type in _TEXT_MEDIA_TYPES or media_type.endswith(("+xml", "+yaml")):
+            # Other text types an OpenAPI tool reads as text. Decode strictly and
+            # keep the bytes when that fails, so nothing is replaced with U+FFFD.
+            try:
+                text = response.content.decode(response.encoding or "utf-8")
+            except (UnicodeDecodeError, LookupError):
+                pass
+            else:
+                return ResourceResult(
+                    contents=[ResourceContent(content=text, mime_type=self.mime_type)]
+                )
+        return ResourceResult(
+            contents=[
+                ResourceContent(content=response.content, mime_type=self.mime_type)
+            ]
+        )
 
 
 def _path_argument_name(route: HTTPRoute, parameter_name: str) -> str:
