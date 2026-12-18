@@ -65,6 +65,10 @@ Beyond tool commands, the script includes generic MCP operations — `list-tools
 
 Parameter names are sanitized into CLI flags. Names containing only underscores or characters outside ASCII letters and digits (such as `城市`) use `--arg`. Colliding flags receive distinct spellings, shown in `--help` and the generated `SKILL.md`; calls still send the original parameter names to the server.
 
+With Cyclopts 4, tool parameters named `help` or `version` receive suffixed flags such as `--help-2` or `--version-2`, keeping the built-in help and version flags available. If that suffix is already taken by another parameter, generation chooses the next available number. Boolean parameters use the same suffix for their negative flag, such as `--no-help-2`. Regenerate an affected CLI and use the flag names shown in its help or `SKILL.md`.
+
+With Cyclopts 5, tool parameters keep their existing `--help` and `--version` flags because the parser lets them take precedence over the built-in actions. For example, `python cli.py call-tool release --version 1.2.3` passes the value to the tool, while `python cli.py --version` still shows the CLI version.
+
 Parameters are mapped based on their JSON Schema type:
 
 **Simple types** (`string`, `integer`, `number`, `boolean`) become typed flags, as does an optional string such as `str | None`:
