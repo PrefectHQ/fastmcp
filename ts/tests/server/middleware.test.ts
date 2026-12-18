@@ -312,6 +312,31 @@ describe('Server — Middleware', () => {
       }
     })
 
+    it('caching middleware ignores the per-request progress token in its default key', async () => {
+      // A client with a progress handler (the FastMCP Client always has one) stamps a
+      // fresh `_meta.progressToken` on every request, so keying on the raw params
+      // made every call a cache miss.
+      const mcp = new FastMCP({ name: 'test' })
+      let callCount = 0
+      mcp.tool({ name: 'count', description: 'count' }, () => {
+        callCount++
+        return `call ${callCount}`
+      })
+
+      mcp.use(new CachingMiddleware(60_000))
+
+      const { client, close } = await createTestClient(mcp)
+      try {
+        const onprogress = () => {}
+        const r1 = await client.callTool({ name: 'count', arguments: {} }, { onprogress })
+        const r2 = await client.callTool({ name: 'count', arguments: {} }, { onprogress })
+        expect(callCount).toBe(1)
+        expect(r2.content).toEqual(r1.content)
+      } finally {
+        await close()
+      }
+    })
+
     it('caching middleware with a keyFn isolates cached results per caller identity', async () => {
       // A caller-supplied keyFn fully owns partitioning. A keyFn scoped to clientId
       // isolates each identity's cached list. (The DEFAULT key is auth-aware too — see
