@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -39,3 +40,22 @@ def get_fastmcp_meta(fn: Any) -> Any | None:
     except ValueError:
         pass
     return None
+
+
+def unwrap_partial(fn: Any) -> tuple[Any, str | None, Any | None]:
+    """Resolve the callable and metadata behind any `functools.partial` layers.
+
+    Returns the wrapped callable, a `__name__` set on a partial layer (if
+    any), and the deepest partial carrying an explicit `__doc__` so callers
+    can prefer it over the wrapped callable's docstring. Non-partials return
+    `(fn, None, None)`.
+    """
+    target = fn
+    partial_name = None
+    partial_with_doc = None
+    while isinstance(target, functools.partial):
+        partial_name = partial_name or getattr(target, "__name__", None)
+        if partial_with_doc is None and "__doc__" in target.__dict__:
+            partial_with_doc = target
+        target = target.func
+    return target, partial_name, partial_with_doc

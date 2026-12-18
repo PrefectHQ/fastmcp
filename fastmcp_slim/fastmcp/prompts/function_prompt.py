@@ -25,6 +25,7 @@ from mcp_types import Icon
 from pydantic.fields import FieldInfo
 from pydantic.json_schema import SkipJsonSchema
 
+from fastmcp.decorators import unwrap_partial
 from fastmcp.exceptions import PromptError, ValidationError
 from fastmcp.prompts.base import Prompt, PromptArgument, PromptResult
 from fastmcp.utilities.async_utils import (
@@ -132,9 +133,25 @@ class FunctionPrompt(Prompt):
                 auth=auth,
             )
 
-        func_name = (
-            metadata.name or getattr(fn, "__name__", None) or fn.__class__.__name__
-        )
+        is_partial = isinstance(fn, functools.partial)
+        partial_docstring = ParsedDocstring()
+        has_partial_docstring = False
+        if is_partial:
+            target, partial_name, partial_doc_source = unwrap_partial(fn)
+            if partial_doc_source is not None:
+                partial_docstring = parse_docstring(partial_doc_source)
+                has_partial_docstring = True
+            func_name = (
+                metadata.name
+                or partial_name
+                or getattr(target, "__name__", None)
+                or target.__class__.__name__
+            )
+        else:
+            target = fn
+            func_name = (
+                metadata.name or getattr(fn, "__name__", None) or fn.__class__.__name__
+            )
 
         if func_name == "<lambda>":
             raise ValueError("You must provide a name for lambda functions")
@@ -157,7 +174,13 @@ class FunctionPrompt(Prompt):
 
         # Parse the outer docstring (before unwrapping) to preserve the class
         # docstring as the prompt description for callable class instances.
-        outer_docstring = parse_docstring(fn)
+        # A partial carries no docstring of its own unless explicitly attached,
+        # so read the wrapped callable instead of functools.partial's class doc.
+        outer_docstring = (
+            partial_docstring
+            if has_partial_docstring
+            else parse_docstring(target if is_partial else fn)
+        )
 
         # if the fn is a callable class, we need to get the __call__ method from here out
         if not inspect.isroutine(fn) and not isinstance(fn, functools.partial):
@@ -168,7 +191,10 @@ class FunctionPrompt(Prompt):
 
         # Resolve annotations on the normalized callable. A partial keeps its
         # exposed signature above, but its annotations live on the wrapped fn.
-        hint_source = fn.func if isinstance(fn, functools.partial) else fn
+        if is_partial:
+            hint_source = target if inspect.isroutine(target) else target.__call__
+        else:
+            hint_source = fn
         try:
             param_hints = get_type_hints(hint_source, include_extras=True)
         except Exception:
@@ -181,10 +207,22 @@ class FunctionPrompt(Prompt):
         # constructor docs into __call__'s arguments on overlapping names.
         # The description, however, comes from the class docstring (which
         # describes what the prompt IS) when present.
-        inner_docstring = parse_docstring(fn)
+        inner_docstring = parse_docstring(
+            (target if inspect.isroutine(target) else target.__call__)
+            if is_partial
+            else fn
+        )
         parsed_docstring = ParsedDocstring(
-            description=outer_docstring.description or inner_docstring.description,
-            parameters=inner_docstring.parameters,
+            description=(
+                partial_docstring.description
+                if has_partial_docstring
+                else outer_docstring.description or inner_docstring.description
+            ),
+            parameters=(
+                partial_docstring.parameters
+                if has_partial_docstring
+                else inner_docstring.parameters
+            ),
         )
         description = (
             metadata.description
@@ -483,7 +521,7 @@ def prompt(
     def decorator(fn: F, prompt_name: str | None) -> F:
         return attach_metadata(fn, prompt_name)
 
-    if inspect.isroutine(name_or_fn):
+    if inspect.isroutine(name_or_fn) or isinstance(name_or_fn, functools.partial):
         return decorator(name_or_fn, name)
     elif isinstance(name_or_fn, str):
         if name is not None:
