@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Generic, Literal, get_origin
 
@@ -164,11 +164,14 @@ class ElicitConfig:
         response_type: The type to validate responses with. For raw schemas,
             it validates the extracted "value".
         is_raw: True if schema was built directly (extract "value" from response)
+        int_choices: For each property whose integer choices are sent as
+            strings, the map from the string a client sends back to the integer.
     """
 
     schema: dict[str, Any]
     response_type: type | None
     is_raw: bool
+    int_choices: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 #: Raised when a response type is missing. The empty-object schema this used to
@@ -231,10 +234,12 @@ def parse_elicit_response_type(
                 "shorthand forms. For BaseModel or dataclass response types, use "
                 "Field(title=..., description=...) on the individual fields."
             )
+        schema, int_choices = _build_elicitation_schema(response_type)
         return ElicitConfig(
-            schema=get_elicitation_schema(response_type),
+            schema=schema,
             response_type=response_type,
             is_raw=False,
+            int_choices=int_choices,
         )
 
     if has_response_metadata:
@@ -341,20 +346,24 @@ def _parse_list_syntax(lst: list[Any]) -> ElicitConfig:
 def _parse_generic_list(response_type: Any) -> ElicitConfig:
     """Parse list[X] type annotation -> multi-select."""
     wrapped = ScalarElicitationType[response_type]
+    schema, int_choices = _build_elicitation_schema(wrapped)
     return ElicitConfig(
-        schema=get_elicitation_schema(wrapped),
+        schema=schema,
         response_type=wrapped,
         is_raw=False,
+        int_choices=int_choices,
     )
 
 
 def _parse_scalar_type(response_type: Any) -> ElicitConfig:
     """Parse scalar types (bool, int, float, str, Literal, Enum)."""
     wrapped = ScalarElicitationType[response_type]
+    schema, int_choices = _build_elicitation_schema(wrapped)
     return ElicitConfig(
-        schema=get_elicitation_schema(wrapped),
+        schema=schema,
         response_type=wrapped,
         is_raw=False,
+        int_choices=int_choices,
     )
 
 
@@ -382,6 +391,7 @@ def handle_elicit_accept(
 
     # For typed schemas, validate with Pydantic
     if config.response_type is not None:
+        content = _restore_int_choices(content, config.int_choices)
         type_adapter = get_cached_typeadapter(config.response_type)
         validated_data = type_adapter.validate_python(content)
         if isinstance(validated_data, ScalarElicitationType):
@@ -421,13 +431,84 @@ def _dict_to_enum_schema(
     return result
 
 
+def _int_choices(schema: dict[str, Any]) -> list[int] | None:
+    """The choices of an integer enum, or of an `anyOf` of integer enums."""
+    choices: list[int] = []
+    for branch in schema.get("anyOf", [schema]):
+        values = branch.get("enum")
+        if (
+            branch.get("type") != "integer"
+            or not isinstance(values, list)
+            or not values
+            or not all(isinstance(v, int) and not isinstance(v, bool) for v in values)
+        ):
+            return None
+        choices.extend(v for v in values if v not in choices)
+    return choices
+
+
+def _stringify_int_value(value: Any) -> Any:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    if isinstance(value, list):
+        return [_stringify_int_value(v) for v in value]
+    return value
+
+
+def _stringify_int_choices(schema: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """Send integer choices as a string enum, the only enum shape MCP elicitation has.
+
+    Spec clients read an integer `enum` as a free number field. Returns, per
+    converted property, the map from each string back to its integer.
+    """
+    int_choices: dict[str, dict[str, int]] = {}
+    for name, prop in schema.get("properties", {}).items():
+        items = prop.get("items")
+        target = (
+            items if prop.get("type") == "array" and isinstance(items, dict) else prop
+        )
+        choices = _int_choices(target)
+        if choices is None:
+            continue
+        target.pop("anyOf", None)
+        target["type"] = "string"
+        target["enum"] = [str(choice) for choice in choices]
+        if "default" in prop:
+            prop["default"] = _stringify_int_value(prop["default"])
+        int_choices[name] = {str(choice): choice for choice in choices}
+    return int_choices
+
+
+def _restore_int_choices(content: Any, int_choices: dict[str, dict[str, int]]) -> Any:
+    """Turn the strings a client chose back into the integers they stand for."""
+    if not int_choices or not isinstance(content, dict):
+        return content
+    restored = dict(content)
+    for name, choices in int_choices.items():
+        value = restored.get(name)
+        if isinstance(value, str):
+            restored[name] = choices.get(value, value)
+        elif isinstance(value, list):
+            restored[name] = [
+                choices.get(v, v) if isinstance(v, str) else v for v in value
+            ]
+    return restored
+
+
 def get_elicitation_schema(response_type: type[T]) -> dict[str, Any]:
     """Get the schema for an elicitation response.
 
     Args:
         response_type: The type of the response
     """
+    schema, _ = _build_elicitation_schema(response_type)
+    return schema
 
+
+def _build_elicitation_schema(
+    response_type: type[T],
+) -> tuple[dict[str, Any], dict[str, dict[str, int]]]:
+    """Build the elicitation schema and the map for integer choices sent as strings."""
     # Use custom schema generator that inlines enums for MCP compatibility
     schema = get_cached_typeadapter(response_type).json_schema(
         schema_generator=ElicitationJsonSchema
@@ -441,10 +522,12 @@ def get_elicitation_schema(response_type: type[T]) -> dict[str, Any]:
     if origin is ScalarElicitationType or response_type is ScalarElicitationType:
         schema.pop("title", None)
 
+    int_choices = _stringify_int_choices(schema)
+
     # Validate the schema to ensure it follows MCP elicitation requirements
     validate_elicitation_json_schema(schema)
 
-    return schema
+    return schema, int_choices
 
 
 def validate_elicitation_json_schema(schema: dict[str, Any]) -> None:
