@@ -42,6 +42,7 @@ from pydantic import (
 from typing_extensions import override
 
 from fastmcp import _install_hints
+from fastmcp.utilities.http import is_http_url
 
 if TYPE_CHECKING:
     from fastmcp.client.transports import (
@@ -60,7 +61,7 @@ def infer_transport_type_from_url(
     Infer the appropriate transport type from the given URL.
     """
     url = str(url)
-    if not url.startswith("http"):
+    if not is_http_url(url):
         raise ValueError(f"Invalid URL: {url}")
 
     parsed_url = urlparse(url)

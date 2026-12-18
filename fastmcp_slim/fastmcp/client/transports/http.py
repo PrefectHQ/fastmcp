@@ -28,6 +28,7 @@ from fastmcp.client.transports.base import (
     TransportOptions,
     _mark_verify_factory,
 )
+from fastmcp.utilities.http import is_http_url
 
 
 class StreamableHttpTransport(ClientTransport):
@@ -70,7 +71,7 @@ class StreamableHttpTransport(ClientTransport):
         """
         if isinstance(url, AnyUrl):
             url = str(url)
-        if not isinstance(url, str) or not url.startswith("http"):
+        if not isinstance(url, str) or not is_http_url(url):
             raise ValueError("Invalid HTTP/S URL provided for Streamable HTTP.")
 
         # Don't modify the URL path - respect the exact URL provided by the user
