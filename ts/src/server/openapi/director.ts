@@ -289,7 +289,9 @@ function buildUrl(
     }
   }
   const base = `${baseUrl.replace(/\/+$/, '')}/`
-  return new URL(urlPath.replace(/^\/+/, ''), base).toString()
+  // The `./` keeps a leading "name:" segment (e.g. "/job-1:cancel") from
+  // being read as a URL scheme.
+  return new URL(`./${urlPath.replace(/^\/+/, '')}`, base).toString()
 }
 
 /**

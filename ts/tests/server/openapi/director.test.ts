@@ -368,6 +368,24 @@ describe('buildRequest', () => {
     )
   })
 
+  it('keeps a first path segment that contains a colon', () => {
+    const literal = makeRoute({ path: '/things:batchGet' })
+    expect(buildRequest(literal, {}, BASE).url).toBe('https://api.example.com/v1/things:batchGet')
+
+    const templated = makeRoute({
+      path: '/{job}:cancel',
+      method: 'POST',
+      parameters: [{ name: 'job', location: 'path', required: true, schema: {} }],
+      parameterMap: { job: { location: 'path', openapiName: 'job' } },
+    })
+    expect(buildRequest(templated, { job: 'abc123' }, BASE).url).toBe(
+      'https://api.example.com/v1/abc123:cancel',
+    )
+    expect(buildRequest(templated, { job: 'abc123' }, 'https://api.example.com').url).toBe(
+      'https://api.example.com/abc123:cancel',
+    )
+  })
+
   it('still routes an argument for a filtered readOnly property into the body', () => {
     const spec = {
       openapi: '3.0.3',
