@@ -677,9 +677,10 @@ Decide what actually matters today, then say it in plain, short sentences:
   Retries that succeeded and requeued work are not news.
 - Never paste raw error text, run ids or internal terms (bins, routes, artifacts).
 
-In "check" mode post only for something that shouldn't wait for the morning: a
-security report, a contributor blocked on assignment (a closed contribution to a
-reproduced issue counts), or triage broken across the board. Otherwise return post false.
+In "check" mode post only for something new that shouldn't wait for the morning: a
+security report, or triage broken across the board. Contributors waiting on
+assignment wait for the morning digest, and anything already in context.recent is
+never said again. Otherwise return post false.
 
 Use Slack mrkdwn. Keep it under about 12 lines. Return post false with an empty text
 when there is nothing worth his attention, and say in why what you decided.""",
@@ -829,10 +830,10 @@ the work was still alive (write "closed", undo "reopen").
 
 For each mistake give the number, the write, why it's wrong in one or two sentences,
 and the undo (remove a label, reopen). Then write a short Slack message (mrkdwn,
-under about 12 lines) to the maintainer: mistakes first, linked as
-<https://github.com/PrefectHQ/fastmcp/issues/N|#N>, then a one-line count of reversals
-and checks, then one line with context.decision_outcomes. Return post false with an empty text when you found nothing and there were
-no reversals.""",
+under about 12 lines) to the maintainer: each mistake and each reversal, linked as
+<https://github.com/PrefectHQ/fastmcp/issues/N|#N>, with what to undo. No counts, no
+tallies of what you checked or of decision outcomes: those go in why. Return post
+false with an empty text when you found nothing new and there were no reversals.""",
 }
 
 
@@ -1477,16 +1478,20 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
         "digest": {
             "flow": "fastmcp-stack-digest",
             "schedules": [
-                # 8am Chicago: the agent writes the day's digest.
+                # 8am Chicago on weekdays: the agent writes the day's digest.
                 {
                     "name": "morning",
-                    "schedule": {"cron": "0 8 * * *", "timezone": "America/Chicago"},
+                    "schedule": {"cron": "0 8 * * 1-5", "timezone": "America/Chicago"},
                     "parameters": {"mode": "morning"},
                 },
-                # Every three hours: the agent posts only what shouldn't wait for morning.
+                # Twice in the working day: the agent posts only what is new and
+                # can't wait for the next morning. Never at night or on weekends.
                 {
                     "name": "check",
-                    "schedule": {"cron": "30 */3 * * *", "timezone": "UTC"},
+                    "schedule": {
+                        "cron": "30 11,14 * * 1-5",
+                        "timezone": "America/Chicago",
+                    },
                     "parameters": {"mode": "check"},
                 },
             ],
@@ -1502,10 +1507,10 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
         "audit": {
             "flow": "fastmcp-stack-audit",
             "schedules": [
-                # 7am Chicago, before the digest: look for yesterday's wrong writes.
+                # 7am Chicago on weekdays, before the digest: look for recent wrong writes.
                 {
                     "name": "daily",
-                    "schedule": {"cron": "0 7 * * *", "timezone": "America/Chicago"},
+                    "schedule": {"cron": "0 7 * * 1-5", "timezone": "America/Chicago"},
                     "parameters": {"hours": 26},
                 },
             ],

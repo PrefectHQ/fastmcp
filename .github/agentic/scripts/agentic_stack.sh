@@ -386,10 +386,10 @@ case "${1:-}" in
     jq -n --slurpfile deployments "$scratch/deployments.json" --rawfile body workflows/events/failure-notification.txt.j2 --arg notify "$notify" '
       ([$deployments[0][].id | "prefect.deployment." + .]) as $scope |
       {name:"fastmcp-triage-failure-alert",
-       description:"Notify once per failed or degraded intake; child failures are retained in the controller review bins",
+       description:"Notify once per failed intake run; degraded runs (an issue triage gave up on) reach Slack through the weekday health check instead",
        enabled:true,
        trigger:{type:"event",posture:"Reactive",threshold:1,within:0,
-         expect:["prefect.flow-run.Failed","prefect.flow-run.Crashed","prefect.flow-run.TimedOut","prefect.flow-run.Degraded"],
+         expect:["prefect.flow-run.Failed","prefect.flow-run.Crashed","prefect.flow-run.TimedOut"],
          match:{"prefect.resource.id":"prefect.flow-run.*"},
          match_related:{"prefect.resource.role":"deployment","prefect.resource.id":$scope},
          after:[],for_each:["prefect.resource.id"]},

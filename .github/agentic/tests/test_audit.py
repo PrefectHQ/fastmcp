@@ -28,6 +28,11 @@ def event(kind: str, number: int, hours: float, actor=BOT, label="", pr=False) -
     }
 
 
+@pytest.fixture(autouse=True)
+def no_earlier_report(monkeypatch):
+    monkeypatch.setattr(audit, "last_report", lambda: None)
+
+
 def test_deliver_keeps_the_report_and_posts_when_asked(monkeypatch):
     sent, kept = [], []
     monkeypatch.setattr(audit, "post", sent.append)
@@ -54,6 +59,21 @@ def test_deliver_stays_quiet_when_the_auditor_does(monkeypatch):
     decision = {"mistakes": [], "post": False, "text": "", "why": "nothing wrong"}
     assert audit.deliver(decision)["delivery"]["posted"] is False
     assert sent == []
+
+
+def test_deliver_does_not_repeat_yesterdays_mistakes(monkeypatch):
+    sent = []
+    monkeypatch.setattr(audit, "post", sent.append)
+    monkeypatch.setattr(audit, "retain", lambda report: None)
+    monkeypatch.setattr(audit, "last_report", lambda: {"mistakes": [{"number": 7}]})
+    mistake = {"number": 7, "write": "assigned", "why": "thin", "undo": "unassign"}
+    decision = {"mistakes": [mistake], "post": True, "text": "#7", "why": "one"}
+
+    assert audit.deliver(decision)["delivery"]["posted"] is False
+    assert sent == []
+    # A reversal is news even when the mistake was reported before.
+    assert audit.deliver(decision, {"reversals": [{"number": 7}]})["delivery"]["posted"]
+    assert sent == ["#7"]
 
 
 def test_recent_events_stop_at_the_window():
