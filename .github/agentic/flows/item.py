@@ -111,14 +111,21 @@ def reviewer(settings: dict) -> str | None:
     return f"{app['slug']}[bot]" if app else None
 
 
-def revision(evidence: dict, route: dict, requested: Item, settings: dict) -> str:
+def revision(
+    evidence: dict, route: dict, requested: Item, settings: dict
+) -> str | None:
     """What a settled outcome is reused under: the evidence and the ask, never our code.
 
+    None when the evidence can't be read that way; such an item is never reused.
     Bump SETTLED_POLICY to redo settled items on purpose.
     """
+    try:
+        seen = evidence_revision(evidence, reviewer(settings))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
     return digest(
         {
-            "evidence": evidence_revision(evidence, reviewer(settings)),
+            "evidence": seen,
             # The route comes from the evidence; its label fields would bring back
             # triage's own area label, which evidence_revision drops.
             "policy_version": route.get("policy_version"),
@@ -146,7 +153,9 @@ def is_settled(destination: str, result: dict) -> bool:
     )
 
 
-def find_settled(number: int, key: str) -> dict | None:
+def find_settled(number: int, key: str | None) -> dict | None:
+    if key is None:
+        return None
     with get_client(sync_client=True) as client:
         found = client.read_artifacts(
             artifact_filter=ArtifactFilter(key={"any_": [settled_key(number)]}),
@@ -167,9 +176,9 @@ def find_settled(number: int, key: str) -> dict | None:
 
 
 def keep_settled(
-    number: int, key: str, destination: str, result: dict, base: str, run: str
+    number: int, key: str | None, destination: str, result: dict, base: str, run: str
 ) -> None:
-    if not is_settled(destination, result):
+    if key is None or not is_settled(destination, result):
         return
     kept = {
         k: v

@@ -4,7 +4,6 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -508,78 +507,6 @@ def test_triage_carries_on_when_the_server_is_down():
     assert claims.claim(2) is None
     assert work_claims({}, "owner")._call is None
     assert work_claims({"work": {"mode": "off"}}, "owner")._call is None
-
-
-def test_controller_skips_items_another_agent_holds(monkeypatch):
-    import flows.triage as controller
-    from flows.assessment import Batch
-    from flows.runtime import AgentPlan, Runtime
-
-    now = datetime.now(UTC)
-    batch = Batch.model_validate(
-        {
-            "id": "b",
-            "started_at": now,
-            "expires_at": now + timedelta(hours=1),
-            "groups": [
-                {
-                    "name": "g",
-                    "rationale": "r",
-                    "branch": "main",
-                    "base_sha": "a" * 40,
-                    "items": [{"issue_number": 7}, {"issue_number": 8}],
-                }
-            ],
-        }
-    )
-    runtime = Runtime(
-        plans={},
-        source_sha="b" * 40,
-        triage_plan=AgentPlan(flow_id=uuid4(), version_id=uuid4()),
-    )
-    evidence = {"base_sha": "a" * 40}
-    collected = []
-    for name, value in {
-        "batch_owner": lambda *_: uuid4(),
-        "saved": lambda *_: None,
-        "record": lambda *_: None,
-        "owner_alive": lambda *_: None,
-        "skills": lambda _: {
-            "existing_instructions": {},
-            "assess_instructions": {},
-            "reproduce_instructions": {},
-        },
-        "collect": lambda number, _: collected.append(number) or evidence,
-        "route_intake": lambda _: {"route": "review_existing"},
-        "assessment_context": lambda _: {},
-        "run_native_triage": lambda owner, admission: (
-            "existing_review",
-            {"issue_number": admission.requested.issue_number},
-            [],
-            evidence,
-        ),
-        "usage_report": lambda _: {},
-        "revalidate": lambda result, *_: result,
-    }.items():
-        monkeypatch.setattr(controller, name, value)
-
-    released = []
-
-    def fake(tool, arguments):
-        if tool == "claim_work":
-            if arguments["target"] == "issue:7":
-                return {"claimed": False, "held_by": {"agent": "claude"}}
-            return {"claimed": True, "fence": 1}
-        if tool == "release_work":
-            released.append(arguments)
-        return {"ok": True}
-
-    result = controller.run_batch(batch, runtime, WorkClaims(fake, "run"))
-    assert collected == [8]
-    (skipped,) = result["bins"]["decisions"]
-    assert skipped["issue_number"] == 7
-    assert skipped["route"]["route"] == "claimed"
-    assert [r["target"] for r in released] == ["issue:8"]
 
 
 def test_work_activity_over_the_events_protocol(server):

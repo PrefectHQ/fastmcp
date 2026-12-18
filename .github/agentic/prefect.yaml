@@ -25,39 +25,6 @@ deployments:
           - PyJWT[crypto]==2.15.1
         compute_profile: medium
         timeout: 7800
-  - name: cloud-contribution-verification
-    version: "{{ $FASTMCP_AGENTIC_REF }}"
-    entrypoint: flows/verification.py:verify_contribution
-    schedules: []
-    concurrency_limit: 3
-    parameters: {}
-    work_pool:
-      name: managed
-      job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-        compute_profile: medium
-        timeout: 3300
-  - name: cloud-stack-batch
-    version: "{{ $FASTMCP_AGENTIC_REF }}"
-    entrypoint: flows/triage.py:stack_batch
-    schedules: []
-    concurrency_limit: 8
-    parameters: {}
-    work_pool:
-      name: managed
-      job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-          - PyJWT[crypto]==2.15.1
-          - turbopuffer==3.2.2
-          - fastmcp==4.2.4
-        compute_profile: medium
-        timeout: 7500
   - name: cloud-triage-sweep
     version: "{{ $FASTMCP_AGENTIC_REF }}"
     entrypoint: flows/followup.py:sweep

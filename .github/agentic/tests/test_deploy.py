@@ -258,6 +258,7 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         "/flows/flow-fastmcp-stack-digest/execution-plan/versions",
         "/flows/flow-fastmcp-stack-audit/execution-plan/versions",
         "/flows/flow-fastmcp-stack-backlog/execution-plan/versions",
+        "/flows/flow-fastmcp-triage-item/execution-plan/versions",
     }
     for plan in published.values():
         scripts = [
@@ -282,7 +283,7 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
     ]
     # The digest keeps "morning", gains "check"; the audit keeps "daily", gains
     # "monday"; the backlog gains "hourly". A schedule its file doesn't name is removed from each
-    # flow, so the backlog flow drops both existing ones.
+    # flow, so the backlog flow and the unscheduled item flow drop both existing ones.
     assert sorted(schedules) == sorted(
         [
             ("PATCH", "kept", "morning"),
@@ -291,6 +292,8 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
             ("POST", "schedules", "monday"),
             ("POST", "schedules", "hourly"),
             ("DELETE", "kept", None),
+            ("DELETE", "kept", None),
+            ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),
@@ -387,73 +390,6 @@ def calls(state: Path) -> list[dict]:
     ]
 
 
-def test_deploy_publishes_activates_and_pins_changed_plans(stack):
-    commit, deploy, state, _ = stack
-    commit(
-        "workflows/fastmcp-stack-triage_review.plan.json",
-        '{"changed": "review", "url": "__MEMORY_SERVER_URL__"}',
-    )
-    commit("workflows/fastmcp-stack-pr_review.plan.json", '{"changed": "pr"}')
-    revision = commit("workflows/fastmcp-triage.plan.json", '{"changed": "triage"}')
-
-    result = deploy()
-
-    assert result.returncode == 0, result.stderr
-    made = calls(state)
-    published = {
-        call["path"].split("/")[2]: call["body"]["plan"]
-        for call in made
-        if call["path"].endswith("/execution-plan/versions")
-        and call["path"].startswith("/flows/")
-        and not call["path"].startswith("/flows/flow-")
-    }
-    assert published == {
-        "triage_review-flow": {
-            "changed": "review",
-            "url": "https://memory.example/mcp",
-        },
-        "pr_review-flow": {"changed": "pr"},
-        "triage-flow": {"changed": "triage"},
-    }
-    activated = [
-        call["path"]
-        for call in made
-        if call["path"].endswith("/activate")
-        and not call["path"].startswith("/flows/flow-")
-    ]
-    assert sorted(activated) == sorted(
-        f"/flows/{role}-flow/execution-plan/versions/version-of-{role}-flow/activate"
-        for role in ("triage_review", "pr_review", "triage")
-    )
-    # Plans go live only after registration, right before the repin.
-    order = [call["method"] for call in made]
-    first_activation = next(
-        i for i, call in enumerate(made) if call["path"] in activated
-    )
-    assert order.index("DEPLOY") < first_activation
-    for put in sorted(state.glob("put-*.json")):
-        runtime = json.loads(put.read_text())["actions"][0]["parameters"]["runtime"]
-        assert runtime["source_sha"] == revision
-        assert runtime["plans"] == {
-            "triage_review": {
-                "flow_id": "triage_review-flow",
-                "version_id": "version-of-triage_review-flow",
-            }
-        }
-        assert "triage_verify_id" not in runtime
-        assert "triage_finalize_id" not in runtime
-        assert runtime["triage_plan"] == {
-            "flow_id": "triage-flow",
-            "version_id": "version-of-triage-flow",
-        }
-    config = json.loads((state / "config.json").read_text())["value"]
-    assert config["pr_review"]["plan"] == {
-        "flow_id": "pr_review-flow",
-        "version_id": "version-of-pr_review-flow",
-    }
-    assert config["github_writes"] == "on"
-
-
 def test_deploy_leaves_plans_alone_when_none_changed(stack):
     commit, deploy, state, _ = stack
     commit("workflows/stack-models.json", "{}")
@@ -473,7 +409,7 @@ def test_deploy_leaves_plans_alone_when_none_changed(stack):
     for put in sorted(state.glob("put-*.json")):
         runtime = json.loads(put.read_text())["actions"][0]["parameters"]["runtime"]
         assert runtime["plans"]["triage_review"]["version_id"] == "old"
-        assert runtime["triage_plan"]["version_id"] == "old"
+        assert "triage_plan" not in runtime
 
 
 def test_deploy_refuses_a_changed_plan_without_a_pinned_flow(stack):
@@ -499,14 +435,81 @@ def test_deploy_skips_plans_of_retired_roles(stack):
     assert not any(call["path"].startswith("/flows/assess") for call in calls(state))
 
 
+def test_deploy_publishes_activates_and_pins_changed_plans(stack):
+    commit, deploy, state, _ = stack
+    commit(
+        "workflows/fastmcp-stack-triage_review.plan.json",
+        '{"changed": "review", "url": "__MEMORY_SERVER_URL__"}',
+    )
+    revision = commit(
+        "workflows/fastmcp-stack-pr_review.plan.json", '{"changed": "pr"}'
+    )
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    made = calls(state)
+    published = {
+        call["path"].split("/")[2]: call["body"]["plan"]
+        for call in made
+        if call["path"].endswith("/execution-plan/versions")
+        and call["path"].startswith("/flows/")
+        and not call["path"].startswith("/flows/flow-")
+    }
+    assert published == {
+        "triage_review-flow": {
+            "changed": "review",
+            "url": "https://memory.example/mcp",
+        },
+        "pr_review-flow": {"changed": "pr"},
+    }
+    activated = [
+        call["path"]
+        for call in made
+        if call["path"].endswith("/activate")
+        and not call["path"].startswith("/flows/flow-")
+    ]
+    assert sorted(activated) == sorted(
+        f"/flows/{role}-flow/execution-plan/versions/version-of-{role}-flow/activate"
+        for role in ("triage_review", "pr_review")
+    )
+    # Plans go live only after registration, right before the repin.
+    order = [call["method"] for call in made]
+    first_activation = next(
+        i for i, call in enumerate(made) if call["path"] in activated
+    )
+    assert order.index("DEPLOY") < first_activation
+    for put in sorted(state.glob("put-*.json")):
+        runtime = json.loads(put.read_text())["actions"][0]["parameters"]["runtime"]
+        assert runtime["source_sha"] == revision
+        assert runtime["plans"] == {
+            "triage_review": {
+                "flow_id": "triage_review-flow",
+                "version_id": "version-of-triage_review-flow",
+            }
+        }
+        assert "triage_verify_id" not in runtime
+        assert "triage_finalize_id" not in runtime
+        assert "triage_plan" not in runtime
+    config = json.loads((state / "config.json").read_text())["value"]
+    assert config["pr_review"]["plan"] == {
+        "flow_id": "pr_review-flow",
+        "version_id": "version-of-pr_review-flow",
+    }
+    assert config["github_writes"] == "on"
+
+
 def test_deploy_refuses_an_invalid_changed_plan_before_registering(stack):
     commit, deploy, state, _ = stack
-    commit("workflows/fastmcp-stack-triage_review.plan.json", '{"changed": "review"}')
-    commit("workflows/fastmcp-triage.plan.json", '{"invalid": true}')
+    commit("workflows/fastmcp-stack-pr_review.plan.json", '{"changed": "pr"}')
+    commit("workflows/fastmcp-stack-triage_review.plan.json", '{"invalid": true}')
 
     result = deploy()
 
     assert result.returncode == 1
-    assert "workflows/fastmcp-triage.plan.json is not a valid plan" in result.stderr
+    assert (
+        "workflows/fastmcp-stack-triage_review.plan.json is not a valid plan"
+        in result.stderr
+    )
     assert not (state / "deploy.json").exists()
     assert not any(call["path"].endswith("/activate") for call in calls(state))
