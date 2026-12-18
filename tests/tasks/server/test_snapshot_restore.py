@@ -11,6 +11,7 @@ the edge cases around non-fastmcp keys and failed restores.
 from __future__ import annotations
 
 import contextvars
+from contextlib import asynccontextmanager
 from unittest.mock import patch
 
 import pytest
@@ -18,6 +19,7 @@ from fastmcp_tasks.context import (
     TaskContextSnapshot,
     _apply_snapshot_to_context,
     _recall_snapshot,
+    _remember_snapshot,
     get_task_context,
     restore_task_snapshot,
 )
@@ -219,6 +221,61 @@ async def test_restore_failure_is_nonfatal():
     assert final.status == "completed"
     assert final.result is not None
     assert final.result["structuredContent"] == {"result": False}
+
+
+@pytest.mark.parametrize(
+    "raw", [None, b"not-json"], ids=["missing-snapshot", "malformed-snapshot"]
+)
+async def test_failed_restore_clears_prior_context_in_reused_worker(monkeypatch, raw):
+    """A failed fail-open restore must not leave a prior task's caller installed.
+
+    Docket may reuse an asyncio context across executions. When this task's
+    snapshot is missing or unreadable in plaintext mode, restore returns without
+    applying a snapshot; it must still clear the previous execution's auth,
+    headers and cached snapshot instead of running this task under them.
+    """
+    from fastmcp_tasks import dependencies as task_dependencies
+
+    class _Redis:
+        async def get(self, _key):
+            return raw
+
+    class _Docket:
+        def key(self, key):
+            return key
+
+        @asynccontextmanager
+        async def redis(self):
+            yield _Redis()
+
+    prior = AccessToken(
+        token="jwt-prior",
+        client_id="prior-client",
+        scopes=["read"],
+    )
+    prior_snapshot = TaskContextSnapshot(
+        access_token_json=prior.model_dump_json(),
+        http_headers={"x-trace-id": "prior"},
+    )
+
+    def _no_server():
+        raise RuntimeError("no server in direct restore test")
+
+    monkeypatch.setattr("fastmcp.server.dependencies.get_server", _no_server)
+    token = task_dependencies._current_docket.set(_Docket())  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    try:
+        _remember_snapshot("prior-task", prior_snapshot)
+        _apply_snapshot_to_context(prior_snapshot)
+        assert get_access_token() is not None
+        assert get_http_headers()["x-trace-id"] == "prior"
+
+        await restore_task_snapshot(key="anon:next-task:tool:my_tool")
+
+        assert get_access_token() is None
+        assert get_http_headers() == {}
+        assert _recall_snapshot("prior-task") is None
+    finally:
+        task_dependencies._current_docket.reset(token)
 
 
 async def test_restore_skipped_for_non_fastmcp_task_keys():

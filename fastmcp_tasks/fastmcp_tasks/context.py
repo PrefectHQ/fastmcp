@@ -298,6 +298,28 @@ def _recall_snapshot(task_id: str) -> TaskContextSnapshot | None:
     return None
 
 
+def _clear_restored_context() -> None:
+    """Reset the worker request context before restoring this task's snapshot.
+
+    Docket may reuse an asyncio context across executions. Every fastmcp task
+    restore starts from an empty auth/header/session binding so a failed
+    fail-open restore (missing or malformed plaintext snapshot) cannot leave a
+    prior task's caller installed for this task. The protected codec raises
+    instead, and a successful restore repopulates these vars from its snapshot.
+    """
+    from mcp.server.auth.middleware.auth_context import auth_context_var
+
+    from fastmcp.server.dependencies import (
+        _background_task_headers,
+        _background_task_session_id,
+    )
+
+    auth_context_var.set(None)
+    _background_task_headers.set(None)
+    _background_task_session_id.set(None)
+    _task_snapshot.set(None)
+
+
 def get_task_session_id() -> str | None:
     """Get the session_id for the current background task, if available.
 
@@ -333,6 +355,8 @@ async def restore_task_snapshot(key: str = TaskKey()) -> None:
     except ValueError:
         # Non-fastmcp key (e.g. docket scheduler internals) — nothing to do.
         return
+
+    _clear_restored_context()
 
     from fastmcp.server.dependencies import get_server
     from fastmcp_tasks.dependencies import _current_docket
