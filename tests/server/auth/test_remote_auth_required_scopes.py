@@ -10,6 +10,7 @@ from fastmcp import FastMCP
 from fastmcp.server.auth import RemoteAuthProvider
 from fastmcp.server.auth.oidc_proxy import OIDCConfiguration
 from fastmcp.server.auth.providers.auth0 import Auth0MCPProvider
+from fastmcp.server.auth.providers.aws import AWSCognitoMCPProvider
 from fastmcp.server.auth.providers.descope import DescopeProvider
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from fastmcp.server.auth.providers.keycloak import KeycloakAuthProvider
@@ -19,6 +20,7 @@ from fastmcp.server.auth.providers.workos import AuthKitProvider
 
 BASE_URL = "https://api.example.com"
 AUTH0_ISSUER = "https://example.us.auth0.com/"
+COGNITO_ISSUER = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_XXXXXXXXX"
 
 
 def custom_verifier() -> StaticTokenVerifier:
@@ -53,6 +55,29 @@ def auth0_mcp(**kwargs) -> Auth0MCPProvider:
         )
 
 
+def cognito_mcp(**kwargs) -> AWSCognitoMCPProvider:
+    config = OIDCConfiguration.model_validate(
+        {
+            "issuer": COGNITO_ISSUER,
+            "authorization_endpoint": "https://test.auth.us-east-1.amazoncognito.com/oauth2/authorize",
+            "token_endpoint": "https://test.auth.us-east-1.amazoncognito.com/oauth2/token",
+            "jwks_uri": f"{COGNITO_ISSUER}/.well-known/jwks.json",
+            "response_types_supported": ["code", "token"],
+            "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": ["RS256"],
+        }
+    )
+    with patch(
+        "fastmcp.server.auth.providers.aws.OIDCConfiguration.get_oidc_configuration",
+        return_value=config,
+    ):
+        return AWSCognitoMCPProvider(
+            config_url=f"{COGNITO_ISSUER}/.well-known/openid-configuration",
+            base_url=BASE_URL,
+            **kwargs,
+        )
+
+
 PROVIDERS: dict[str, Callable[..., RemoteAuthProvider]] = {
     "authkit": lambda **kw: AuthKitProvider(
         authkit_domain="https://test.authkit.app", base_url=BASE_URL, **kw
@@ -75,6 +100,7 @@ PROVIDERS: dict[str, Callable[..., RemoteAuthProvider]] = {
         **kw,
     ),
     "auth0_mcp": auth0_mcp,
+    "cognito_mcp": cognito_mcp,
 }
 
 
