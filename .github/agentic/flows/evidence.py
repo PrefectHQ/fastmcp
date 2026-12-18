@@ -141,6 +141,12 @@ class Collector:
             raise EvidenceError(f"GitHub returned nothing for {path}")
         return value
 
+    def record(self, path: str) -> dict:
+        value = self.get(path)
+        if not isinstance(value, dict):
+            raise EvidenceError(f"Expected one record from {path}")
+        return value
+
     def pages(self, path: str, key: str | None = None) -> list:
         result: list = []
         separator = "&" if "?" in path else "?"
@@ -165,8 +171,7 @@ class Collector:
 
     def pr(self, number: int, discussion: bool) -> dict:
         repo = f"repos/{REPOSITORY}"
-        raw = self.get(f"{repo}/pulls/{number}")
-        assert isinstance(raw, dict)
+        raw = self.record(f"{repo}/pulls/{number}")
         pr = {
             **_pick(
                 raw,
@@ -282,8 +287,7 @@ def collect(
         raise ValueError("Invalid evidence request")
     github = Collector(read)
     repo = f"repos/{REPOSITORY}"
-    raw = github.get(f"{repo}/issues/{issue}")
-    assert isinstance(raw, dict)
+    raw = github.record(f"{repo}/issues/{issue}")
     if raw.get("pull_request") is not None:
         raise EvidenceError(f"#{issue} is a pull request")
     item = {
@@ -426,8 +430,7 @@ def collect(
     for pr in prs:
         if pr.get("discussion_collected") is False:
             continue
-        now = github.get(f"{repo}/pulls/{pr['number']}")
-        assert isinstance(now, dict)
+        now = github.record(f"{repo}/pulls/{pr['number']}")
         if (
             now.get("updated_at") != pr["updated_at"]
             or now["head"]["sha"] != pr["head_sha"]
@@ -439,8 +442,7 @@ def collect(
             != sorted(pr["labels"])
         ):
             raise EvidenceError("Contribution changed during collection; retry intake")
-    now = github.get(f"{repo}/issues/{issue}")
-    assert isinstance(now, dict)
+    now = github.record(f"{repo}/issues/{issue}")
     if (
         now.get("updated_at") != item["updated_at"]
         or now.get("state") != item["state"]
