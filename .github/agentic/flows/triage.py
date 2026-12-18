@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
-import tempfile
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import UUID
 
 import httpx
@@ -94,8 +91,7 @@ from flows.runtime import (
     Runtime,
     assessment_context,
     collect,
-    gh_api,
-    intake_tools,
+    github_read,
     judge,
     owner_alive,
     record,
@@ -834,7 +830,6 @@ def stack_batch(batch: Batch, runtime: Runtime) -> dict | State:
     with (
         claim_issues(batch, owner),
         claim_work(["fastmcp-triage-workers"], owner, batch.expires_at, slots=3),
-        tempfile.TemporaryDirectory(prefix="fastmcp-stack-tools-") as temporary,
     ):
         record(
             owner,
@@ -846,7 +841,6 @@ def stack_batch(batch: Batch, runtime: Runtime) -> dict | State:
                 "owner": str(owner),
             },
         )
-        intake_tools(Path(temporary))
         claims = work_claims(Variable.get(CONFIG_VARIABLE, default={}), owner)
         result = run_batch(batch, runtime, claims)
         if result["bins"]["operational"]:
@@ -908,13 +902,7 @@ def checkpoint(scope: str) -> tuple[UUID, dict] | None:
 
 @task(retries=3, retry_delay_seconds=[2, 5, 10], persist_result=False)
 def github(endpoint: str) -> object:
-    environment = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in {"PREFECT_API_KEY", "PREFECT_API_AUTH_STRING", "GITHUB_TOKEN"}
-    }
-    environment["GH_TOKEN"] = secret_sync("fastmcp-triage-gh-token")
-    return gh_api(endpoint, environment, 60)
+    return github_read(endpoint)
 
 
 def maintainer(sender: str, read: Callable[[str], object] = github) -> bool:
@@ -1401,49 +1389,45 @@ def triage_intake(
     ):
         raise ValueError("Intake requires a bounded managed deployment")
     deadline = datetime.now(UTC) + timedelta(hours=2)
-    with tempfile.TemporaryDirectory(prefix="fastmcp-intake-") as temporary:
-        intake_tools(Path(temporary))
-        # A maintainer's own PR needs no triage, but an issue they file (often
-        # through an agent) still gets assessed and labeled like anyone's.
-        if config.sender and config.pull_requests and maintainer(config.sender):
-            return Completed(
-                data={"skipped": "maintainer_sender", "sender": config.sender},
-                message=f"Skipped: {config.sender} is a maintainer",
-            )
-        ignored = set(ignore_denounced(config, runtime, current.id))
-        if ignored and ignored >= {*config.issues, *config.pull_requests}:
-            return Completed(
-                data={"skipped": "denounced", "items": sorted(ignored)},
-                message="Skipped: the contributor graph denounces the author",
-            )
-        if config.sender and (found := sender_burst(config)):
-            # Edits and pushes to the crossing item rerun intake; announce once.
-            claim = f"fastmcp-burst-{config.sender.lower()}-{found['crossing']}"
-            if found["announce"] and latest(claim) is None:
-                note_burst(config.sender, found)
-                with get_client(sync_client=True) as client:
-                    client.create_artifact(
-                        ArtifactCreate(
-                            key=claim,
-                            flow_run_id=current.id,
-                            type="fastmcp-triage-intake",
-                            data=found,
-                        )
+    # A maintainer's own PR needs no triage, but an issue they file (often
+    # through an agent) still gets assessed and labeled like anyone's.
+    if config.sender and config.pull_requests and maintainer(config.sender):
+        return Completed(
+            data={"skipped": "maintainer_sender", "sender": config.sender},
+            message=f"Skipped: {config.sender} is a maintainer",
+        )
+    ignored = set(ignore_denounced(config, runtime, current.id))
+    if ignored and ignored >= {*config.issues, *config.pull_requests}:
+        return Completed(
+            data={"skipped": "denounced", "items": sorted(ignored)},
+            message="Skipped: the contributor graph denounces the author",
+        )
+    if config.sender and (found := sender_burst(config)):
+        # Edits and pushes to the crossing item rerun intake; announce once.
+        claim = f"fastmcp-burst-{config.sender.lower()}-{found['crossing']}"
+        if found["announce"] and latest(claim) is None:
+            note_burst(config.sender, found)
+            with get_client(sync_client=True) as client:
+                client.create_artifact(
+                    ArtifactCreate(
+                        key=claim,
+                        flow_run_id=current.id,
+                        type="fastmcp-triage-intake",
+                        data=found,
                     )
-                emit_event(
-                    event="fastmcp.triage.outcome",
-                    resource={
-                        "prefect.resource.id": f"fastmcp.triage.intake.{current.id}"
-                    },
-                    payload={"text": burst_line(found)},
                 )
-            hold_burst(config, runtime, current.id)
-            return Completed(
-                data={"skipped": "burst", **found},
-                message=f"Skipped: {config.sender} opened {found['count']} items",
+            emit_event(
+                event="fastmcp.triage.outcome",
+                resource={"prefect.resource.id": f"fastmcp.triage.intake.{current.id}"},
+                payload={"text": burst_line(found)},
             )
-        with claim_work([config.scope()], current.id, deadline):
-            return triage(config, runtime, controller_id, current.id)
+        hold_burst(config, runtime, current.id)
+        return Completed(
+            data={"skipped": "burst", **found},
+            message=f"Skipped: {config.sender} opened {found['count']} items",
+        )
+    with claim_work([config.scope()], current.id, deadline):
+        return triage(config, runtime, controller_id, current.id)
 
 
 def triage(

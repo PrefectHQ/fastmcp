@@ -8,14 +8,12 @@ from __future__ import annotations
 
 import json
 import subprocess
-import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -66,7 +64,6 @@ from flows.runtime import (
     collect,
     comparison,
     fields,
-    intake_tools,
     owner_alive,
     record,
     saved,
@@ -1036,18 +1033,16 @@ def verify_branch(ref: AdmissionRef, admission: Admission, parent_id: UUID) -> d
     if redirect_unadmitted(admission, output)[0] != "verify":
         return {"status": "not_admitted"}
     item = assessed_item(admission, output)
-    with tempfile.TemporaryDirectory(prefix="fastmcp-native-verify-") as temporary:
-        intake_tools(Path(temporary))
-        result = verify_existing(
-            ref.owner,
-            admission.batch,
-            admission.group,
-            admission.runtime,
-            item,
-            admission.requested.verification_probes,
-            stage=ref.key.rsplit("-native-", 1)[1],
-            retry_key=str(parent_id),
-        )
+    result = verify_existing(
+        ref.owner,
+        admission.batch,
+        admission.group,
+        admission.runtime,
+        item,
+        admission.requested.verification_probes,
+        stage=ref.key.rsplit("-native-", 1)[1],
+        retry_key=str(parent_id),
+    )
     record(
         ref.owner,
         ref.key + "-verification",
