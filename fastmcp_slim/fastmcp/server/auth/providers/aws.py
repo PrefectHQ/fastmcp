@@ -257,6 +257,9 @@ class AWSCognitoProvider(OIDCProxy):
     ) -> AWSCognitoTokenVerifier:
         """Creates a Cognito-specific token verifier with claim filtering.
 
+        The verifier accepts both issuers a user pool can sign tokens with: the
+        original (`cognito-idp`) and the updated (`issuer-cognito-idp`).
+
         Args:
             algorithm: Optional token verifier algorithm
             audience: Optional token verifier audience
@@ -264,7 +267,10 @@ class AWSCognitoProvider(OIDCProxy):
             timeout_seconds: HTTP request timeout in seconds
         """
         return AWSCognitoTokenVerifier(
-            issuer=str(self.oidc_config.issuer),
+            issuer=[
+                str(self.oidc_config.issuer),
+                f"https://issuer-cognito-idp.{self.aws_region}.amazonaws.com/{self.user_pool_id}",
+            ],
             audience=audience or self.client_id,
             algorithm=algorithm,
             jwks_uri=str(self.oidc_config.jwks_uri),
