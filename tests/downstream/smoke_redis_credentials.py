@@ -250,10 +250,6 @@ async def main() -> None:
                     await report.check(
                         "tasks run while tokens refresh",
                         tasks_run_while_tokens_refresh,
-                        known_gap=(
-                            "TasksExtension rejects streaming providers until a "
-                            "pydocket release includes chrisguidry/docket#579"
-                        ),
                     )
             sync_admin.close()
         finally:
