@@ -48,6 +48,7 @@ from fastmcp.server.middleware.middleware import (
     Middleware,
     MiddlewareContext,
 )
+from fastmcp.server.providers.addressing import hashed_backend_name
 from fastmcp.tools.base import Tool, ToolResult
 from fastmcp.utilities.tasks import TaskConfig
 from tests.conftest import user_meta
@@ -291,6 +292,34 @@ class TestResponseCachingMiddleware:
             ),
         )
         assert middleware1._matches_tool_cache_settings(tool_name=tool_name) is result
+
+    @pytest.mark.parametrize(
+        ("included_tools", "excluded_tools", "result"),
+        [
+            ([], ["save"], False),
+            (["save"], [], True),
+            ([], ["other"], True),
+        ],
+        ids=[
+            "hashed name matches excluded display name",
+            "hashed name matches included display name",
+            "hashed name does not match other tool",
+        ],
+    )
+    def test_hashed_backend_name_matches_display_name_settings(
+        self,
+        included_tools: list[str],
+        excluded_tools: list[str],
+        result: bool,
+    ):
+        """App tools addressed by hashed backend name match display-name settings."""
+        middleware = ResponseCachingMiddleware(
+            call_tool_settings=CallToolSettings(
+                included_tools=included_tools, excluded_tools=excluded_tools
+            ),
+        )
+        hashed = hashed_backend_name("contacts", "save")
+        assert middleware._matches_tool_cache_settings(tool_name=hashed) is result
 
     @pytest.mark.parametrize(
         ("first", "second"),
