@@ -303,8 +303,6 @@ class AgentPlan(BaseModel):
 class Runtime(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     plans: dict[str, AgentPlan]
-    verification_id: UUID | None = None
-    triage_plan: AgentPlan | None = None
     source_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
     publish_reviews: bool = False
     reviewer_app: ReviewApp | None = None

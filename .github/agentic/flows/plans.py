@@ -17,12 +17,7 @@ from copy import deepcopy
 from functools import cache
 from pathlib import Path
 from typing import Literal, get_args
-from uuid import UUID
 
-from prefect import task
-from prefect.client.orchestration import get_client
-from prefect.client.schemas.filters import ArtifactFilter, FlowRunFilter, LogFilter
-from prefect.client.schemas.sorting import LogSort
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -1082,11 +1077,6 @@ BRANCHES = {
 MODEL_NAMES = {"gpt-6-luna": "Luna"}
 
 
-def assessment_branch(value: dict) -> str:
-    decision = Assessment.model_validate(value).decision
-    return next(name for name, choices in BRANCHES.items() if decision in choices)
-
-
 def build_triage_plan(models: dict) -> dict:
     orchestration = {
         "output_selection": "exactly_one",
@@ -1319,14 +1309,18 @@ def code_node(
     entry: str,
     inputs: dict[str, dict],
     outputs: dict[str, dict],
-    settings: dict,
+    settings: dict | None,
     timeout_seconds: int,
     groups: tuple[str, ...] = (),
+    optional: tuple[str, ...] = (),
+    orchestration: dict | None = None,
 ) -> dict:
     """A CodeNode that calls `entry` ("package.module:function") with its inputs.
 
     The function returns a dict keyed by the outputs it selects. `groups` names
-    dependency groups the node needs beyond the flows' own packages.
+    dependency groups the node needs beyond the flows' own packages. `optional`
+    inputs may receive nothing (the function defaults them to None). With no
+    `settings` the node runs without workspace credentials.
     """
     module, function = entry.split(":")
     script = LOADER.format(
@@ -1336,26 +1330,41 @@ def code_node(
         sha=SOURCE_SHA,
         fields="\n".join(f"    {name}: dict" for name in outputs),
         parameters=", ".join(
-            f"{name}: {annotation(schema)}" for name, schema in inputs.items()
+            f"{name}: {annotation(schema)} | None = None"
+            if name in optional
+            else f"{name}: {annotation(schema)}"
+            for name, schema in inputs.items()
         ),
         arguments=", ".join(f"{name}={name}" for name in inputs),
+    )
+    env = (
+        {
+            "PREFECT_API_URL": settings["prefect_api_url"],
+            "PREFECT_API_KEY": {
+                "$ref": {"block_document_id": settings["service_account_block_id"]}
+            },
+        }
+        if settings
+        else {}
     )
     return {
         "kind": "CodeNode",
         "label": label,
         "script": script,
-        "inputs": {name: {"schema": schema} for name, schema in inputs.items()},
-        "outputs": {name: {"schema": schema} for name, schema in outputs.items()},
-        "runtime": {
-            "env": {
-                "PREFECT_API_URL": settings["prefect_api_url"],
-                "PREFECT_API_KEY": {
-                    "$ref": {"block_document_id": settings["service_account_block_id"]}
-                },
-            },
-            "timeout_seconds": timeout_seconds,
+        "inputs": {
+            name: {
+                "schema": schema,
+                **(
+                    {"expects": {"cardinality": "zero_or_one", "shape": "value"}}
+                    if name in optional
+                    else {}
+                ),
+            }
+            for name, schema in inputs.items()
         },
-        "orchestration": deepcopy(ORCHESTRATION),
+        "outputs": {name: {"schema": schema} for name, schema in outputs.items()},
+        "runtime": {"env": env, "timeout_seconds": timeout_seconds},
+        "orchestration": {**deepcopy(ORCHESTRATION), **(orchestration or {})},
     }
 
 
@@ -1534,9 +1543,152 @@ def backlog_plan(settings: dict) -> dict:
     }
 
 
+REQUEST_NOTE = (
+    "The request contains instructions and context. References below to "
+    "instructions and context mean request.instructions and request.context.\n"
+)
+
+
+def item_plan(settings: dict, models: dict) -> dict:
+    """One issue, start to finish (flows.item).
+
+    prepare (code) snapshots and routes the issue, and finishes it when policy or
+    a settled outcome already decides it. Otherwise assess (agent) picks a
+    branch: reproduce (agent), verify (code, no credentials, runs contributor
+    tests), or a recorded decision. settle (code) bins whatever came back and asks
+    the reviewer (agent) when the outcome needs one; deliver (code) applies the
+    review and is the only step that writes. Exactly one of prepare, settle and
+    deliver says `done`; the run's output
+    holds it under that step's name.
+    """
+    triage = build_triage_plan(models)
+    assess, reproduce = triage["nodes"]["assess"], triage["nodes"]["reproduce"]
+    review = deepcopy(
+        build_plans(AGENTIC_DIR / "workflows")["triage_review"]["nodes"][
+            "triage_review"
+        ]
+    )
+    review["label"] = "Review outcome · " + MODEL_NAMES.get(
+        review["model"]["id"], review["model"]["id"]
+    )
+    review["inputs"] = {"request": {"schema": OBJECT}}
+    review["objective"] = REQUEST_NOTE + review["objective"]
+    finish = {
+        "evaluate_when": "all_reachable_terminal",
+        "on_upstream": {"failed": "allow", "crashed": "allow", "timed_out": "allow"},
+    }
+    assessment = Assessment.model_json_schema()
+    nodes = {
+        "prepare": code_node(
+            "Gather and route",
+            "flows.item:prepare",
+            {"item": OBJECT, "settings": OBJECT},
+            {
+                name: OBJECT
+                for name in ("done", "assess_request", "reproduce_request", "state")
+            },
+            settings,
+            900,
+            CLAIMS_CLIENT,
+            orchestration={"output_selection": "one_or_more"},
+        ),
+        "assess": assess,
+        "reproduce": reproduce,
+        "verify": code_node(
+            "Verify contribution",
+            "flows.item:verify",
+            {"assessment": assessment, "state": OBJECT},
+            {"checked": OBJECT},
+            None,
+            3000,
+        ),
+        "settle": code_node(
+            "Settle outcome",
+            "flows.item:settle",
+            {
+                "state": OBJECT,
+                "assessment": assessment,
+                "reproduction": Reproduction.model_json_schema(),
+                "checked": OBJECT,
+            },
+            {name: OBJECT for name in ("done", "review_request", "pending")},
+            settings,
+            900,
+            CLAIMS_CLIENT,
+            optional=("assessment", "reproduction", "checked"),
+            orchestration={"output_selection": "one_or_more", **finish},
+        ),
+        "review": review,
+        "deliver": code_node(
+            "Deliver",
+            "flows.item:deliver",
+            {"pending": OBJECT, "review": TriageReview.model_json_schema()},
+            {"done": OBJECT},
+            settings,
+            900,
+            CLAIMS_CLIENT,
+            optional=("review",),
+            orchestration=finish,
+        ),
+    }
+
+    def out(node: str, port: str) -> dict:
+        return {"type": "node_output", "node": node, "output": port}
+
+    edges = [
+        edge({"type": "plan_input", "input": "item"}, "prepare", "item"),
+        edge({"type": "plan_input", "input": "settings"}, "prepare", "settings"),
+        edge(out("prepare", "assess_request"), "assess", "request"),
+        edge(out("prepare", "reproduce_request"), "reproduce", "request"),
+        edge(out("assess", "reproduce"), "reproduce", "assessment"),
+        edge(out("assess", "verify"), "verify", "assessment"),
+        edge(out("prepare", "state"), "verify", "state"),
+        edge(out("prepare", "state"), "settle", "state"),
+        edge(out("reproduce", "result"), "settle", "reproduction"),
+        edge(out("verify", "checked"), "settle", "checked"),
+        edge(out("settle", "review_request"), "review", "request"),
+        edge(out("settle", "pending"), "deliver", "pending"),
+        edge(out("review", "result"), "deliver", "review"),
+    ]
+    # Exactly one assess branch fires; settle reads the assessment from whichever
+    # it was (verify passes its own along in `checked`).
+    edges += [
+        {
+            "id": f"settle.assessment.{branch}",
+            "from": out("assess", branch),
+            "to": {"node": "settle", "input": "assessment"},
+        }
+        for branch in ("reproduce", "record", "blocked")
+    ]
+    return {
+        "schema_version": "0.5",
+        "kind": "ExecutionPlan",
+        "inputs": {
+            "item": {"schema": OBJECT, "required": True},
+            "settings": {"schema": OBJECT, "required": True},
+        },
+        "nodes": nodes,
+        "edges": edges,
+        "outputs": {
+            "result": {
+                # Cloud can't prove the three exclusive, so each has its own field.
+                "fields": {
+                    node: {"schema": OBJECT, "source": out(node, "done")}
+                    for node in ("prepare", "settle", "deliver")
+                },
+                "required": [],
+            }
+        },
+        "orchestration": {
+            "limits": {"max_active_nodes": 1, "max_active_child_flow_runs": 1}
+        },
+    }
+
+
 def build_code_plans(directory: Path) -> dict[str, dict]:
     """Each scheduled plan: the flow it is published to, its schedules, the plan."""
-    settings = json.loads((directory / "stack-models.json").read_text())["code_nodes"]
+    models = json.loads((directory / "stack-models.json").read_text())
+    settings = models["code_nodes"]
     return {
         "digest": {
             "flow": "fastmcp-stack-digest",
@@ -1592,6 +1744,12 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
                 settings,
             ),
         },
+        # Started by intake, one run per issue; no schedule.
+        "item": {
+            "flow": "fastmcp-triage-item",
+            "schedules": [],
+            "plan": item_plan(settings, tier_models(models, None)),
+        },
         "backlog": {
             "flow": "fastmcp-stack-backlog",
             "schedules": [
@@ -1611,106 +1769,6 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
 def pin(plan: dict, sha: str) -> dict:
     """The plan with every code node loading the code at `sha`."""
     return json.loads(json.dumps(plan).replace(SOURCE_SHA, sha))
-
-
-@task(
-    retries=3,
-    retry_delay_seconds=[2, 5, 10],
-    retry_jitter_factor=1,
-    persist_result=False,
-)
-def usage_report(owner: UUID) -> dict:
-    runs: list[dict] = []
-    with get_client(sync_client=True) as client:
-        records = client.read_artifacts(
-            artifact_filter=ArtifactFilter(type={"any_": ["fastmcp-stack-controller"]}),
-            flow_run_filter=FlowRunFilter(id={"any_": [owner]}),
-            limit=200,
-        )
-        if len(records) == 200:
-            raise ValueError("Controller record scan exceeded its bound")
-        admissions = {
-            record.data["run_id"]: record.data
-            for record in records
-            if record.key
-            and record.key.endswith("-agent-run")
-            and isinstance(record.data, dict)
-        }
-        for run_id, admission in sorted(admissions.items()):
-            if admission.get("reused") is True:
-                runs.append(
-                    {
-                        **admission,
-                        "observed_requests": 0,
-                        "requests_missing_usage": 0,
-                        "log_scan_exhausted": True,
-                        "input_tokens": 0,
-                        "output_tokens": 0,
-                        "basis": "Reused a completed assessment; its historical model usage is excluded from this batch.",
-                    }
-                )
-                continue
-            seen = set()
-            counters = {"input_tokens": 0, "output_tokens": 0}
-            observed = 0
-            missing = 0
-            exhausted = False
-            for page in range(10):
-                logs = client.read_logs(
-                    log_filter=LogFilter(flow_run_id={"any_": [UUID(run_id)]}),
-                    limit=200,
-                    offset=page * 200,
-                    sort=LogSort.TIMESTAMP_ASC,
-                )
-                for log in logs:
-                    if log.id in seen:
-                        continue
-                    seen.add(log.id)
-                    if log.name != "prefect.agent.activity" or not re.match(
-                        r"^\[attempt \d+\] Model request (completed|failed|retried) in ",
-                        log.message,
-                    ):
-                        continue
-                    counts = {
-                        key: int(value)
-                        for key, value in re.findall(
-                            r"\b(input_tokens|output_tokens)=(\d+)\b", log.message
-                        )
-                    }
-                    if counts.keys() != counters.keys():
-                        missing += 1
-                        continue
-                    observed += 1
-                    for key, value in counts.items():
-                        counters[key] += value
-                if len(logs) < 200:
-                    exhausted = True
-                    break
-            runs.append(
-                {
-                    **admission,
-                    "observed_requests": observed,
-                    "requests_missing_usage": missing,
-                    "log_scan_exhausted": exhausted,
-                    **{
-                        key: value if observed else None
-                        for key, value in counters.items()
-                    },
-                }
-            )
-    return {
-        "status": "observed_partial" if runs else "no_recorded_agent_runs",
-        "basis": "Best-effort projected model logs; missing or delayed telemetry is unknown.",
-        "runs": runs,
-        **{
-            key: sum(run[key] or 0 for run in runs)
-            if any(run[key] is not None for run in runs)
-            else None
-            for key in ("input_tokens", "output_tokens")
-        },
-        "cost": None,
-        "cost_basis": "Provider billing unavailable; tokens are not a dollar estimate.",
-    }
 
 
 # The hand-off line when the reviewer finds triage's own record wrong. Follow-
@@ -1871,18 +1929,13 @@ def read_feedback(body: str, number: int, head: str) -> dict | None:
 
 
 def write_plans(tier: str | None = None) -> None:
-    """Rebuild every committed plan: the role plans, the triage plan, the code plans."""
+    """Rebuild every committed plan: the role plans and the code plans."""
     workflows = AGENTIC_DIR / "workflows"
     for role, plan in build_plans(workflows, tier).items():
         if role in CODE_PLAN_ROLES | TRIAGE_PLAN_ROLES:
             continue
         name = f"fastmcp-stack-{role}{plan_suffix(tier)}.plan.json"
         (workflows / name).write_text(json.dumps(plan, indent=2) + "\n")
-    models = tier_models(
-        json.loads((workflows / "stack-models.json").read_text()), tier
-    )
-    triage = workflows / f"fastmcp-triage{plan_suffix(tier)}.plan.json"
-    triage.write_text(json.dumps(build_triage_plan(models), indent=2) + "\n")
     if tier is None:
         target = AGENTIC_DIR / "code-plans"
         target.mkdir(exist_ok=True)
