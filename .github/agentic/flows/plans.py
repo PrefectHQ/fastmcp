@@ -1507,11 +1507,17 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
         "audit": {
             "flow": "fastmcp-stack-audit",
             "schedules": [
-                # 7am Chicago on weekdays, before the digest: look for recent wrong writes.
+                # 7am Chicago on weekdays, before the digest: look for recent wrong
+                # writes. Monday's run reaches back over the weekend.
                 {
                     "name": "daily",
-                    "schedule": {"cron": "0 7 * * 1-5", "timezone": "America/Chicago"},
+                    "schedule": {"cron": "0 7 * * 2-5", "timezone": "America/Chicago"},
                     "parameters": {"hours": 26},
+                },
+                {
+                    "name": "monday",
+                    "schedule": {"cron": "0 7 * * 1", "timezone": "America/Chicago"},
+                    "parameters": {"hours": 74},
                 },
             ],
             "plan": reporting_plan(

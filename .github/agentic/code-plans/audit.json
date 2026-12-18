@@ -4,11 +4,21 @@
     {
       "name": "daily",
       "schedule": {
-        "cron": "0 7 * * 1-5",
+        "cron": "0 7 * * 2-5",
         "timezone": "America/Chicago"
       },
       "parameters": {
         "hours": 26
+      }
+    },
+    {
+      "name": "monday",
+      "schedule": {
+        "cron": "0 7 * * 1",
+        "timezone": "America/Chicago"
+      },
+      "parameters": {
+        "hours": 74
       }
     }
   ],

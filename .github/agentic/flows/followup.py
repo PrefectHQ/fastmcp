@@ -99,8 +99,10 @@ SCHEDULED_DEPLOYMENTS = {
     "cloud-triage-sweep": timedelta(hours=26),
 }
 # Scheduled code-node plans (plans.py), by the flow they run under.
+# The scheduled plans run on weekdays only, so their gaps leave weekends out
+# (`weekday_time`): the digest's longest is 2:30pm to 8am, the audit's a day.
 SCHEDULED_PLANS = {
-    "fastmcp-stack-digest": timedelta(hours=4),
+    "fastmcp-stack-digest": timedelta(hours=18),
     "fastmcp-stack-audit": timedelta(hours=26),
 }
 SCHEDULED = SCHEDULED_DEPLOYMENTS | SCHEDULED_PLANS
@@ -166,12 +168,27 @@ def named(item: dict) -> str:
     return f"#{item['number']} ({title})" if title else f"#{item['number']}"
 
 
+def weekday_time(start: datetime, end: datetime) -> timedelta:
+    """Time between `start` and `end` that falls on a Chicago weekday."""
+    total = end - start
+    day = start.astimezone(OFFICE).replace(hour=0, minute=0, second=0, microsecond=0)
+    while day < end:
+        following = day + timedelta(days=1)
+        if day.weekday() >= 5:
+            total -= max(min(end, following) - max(start, day), timedelta(0))
+        day = following
+    return total
+
+
 def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> list:
     """Each scheduled job that hasn't finished a run within its normal gap."""
     problems = []
     for name, gap in SCHEDULED.items():
         last = last_finished.get(name)
-        if last is None or now - last > gap:
+        elapsed = None
+        if last is not None:
+            elapsed = weekday_time(last, now) if name in SCHEDULED_PLANS else now - last
+        if elapsed is None or elapsed > gap:
             seen = f"last finished {last:%Y-%m-%d %H:%M} UTC" if last else "no run"
             problems.append(
                 {

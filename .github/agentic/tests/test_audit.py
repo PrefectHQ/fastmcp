@@ -65,14 +65,28 @@ def test_deliver_does_not_repeat_yesterdays_mistakes(monkeypatch):
     sent = []
     monkeypatch.setattr(audit, "post", sent.append)
     monkeypatch.setattr(audit, "retain", lambda report: None)
-    monkeypatch.setattr(audit, "last_report", lambda: {"mistakes": [{"number": 7}]})
-    mistake = {"number": 7, "write": "assigned", "why": "thin", "undo": "unassign"}
+    before = {"number": 7, "write": "assigned", "why": "thin", "undo": "unassign"}
+    monkeypatch.setattr(audit, "last_report", lambda: {"mistakes": [before]})
+    mistake = {**before, "why": "still thin"}
     decision = {"mistakes": [mistake], "post": True, "text": "#7", "why": "one"}
 
     assert audit.deliver(decision)["delivery"]["posted"] is False
     assert sent == []
     # A reversal is news even when the mistake was reported before.
     assert audit.deliver(decision, {"reversals": [{"number": 7}]})["delivery"]["posted"]
+    assert sent == ["#7"]
+
+
+def test_deliver_posts_a_new_write_on_an_issue_reported_before(monkeypatch):
+    sent = []
+    monkeypatch.setattr(audit, "post", sent.append)
+    monkeypatch.setattr(audit, "retain", lambda report: None)
+    before = {"number": 7, "write": "needs MRE", "why": "x", "undo": "remove it"}
+    monkeypatch.setattr(audit, "last_report", lambda: {"mistakes": [before]})
+    closed = {"number": 7, "write": "closed", "why": "x", "undo": "reopen"}
+    decision = {"mistakes": [closed], "post": True, "text": "#7", "why": "one"}
+
+    assert audit.deliver(decision)["delivery"]["posted"] is True
     assert sent == ["#7"]
 
 

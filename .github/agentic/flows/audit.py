@@ -372,10 +372,18 @@ def last_report() -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def already_reported(numbers: list[int], previous: dict | None) -> bool:
-    """Whether every mistake was in the previous report, so posting would repeat it."""
-    before = {m.get("number") for m in (previous or {}).get("mistakes") or []}
-    return bool(numbers) and set(numbers) <= before
+def already_reported(mistakes: list[dict], previous: dict | None) -> bool:
+    """Whether every mistake was in the previous report, so posting would repeat it.
+
+    A mistake is the same one only when the issue and the write match: a new write
+    on an issue reported before (a close after a label) needs a different undo.
+    """
+
+    def key(mistake: dict) -> tuple:
+        return mistake.get("number"), mistake.get("write")
+
+    before = {key(m) for m in (previous or {}).get("mistakes") or []}
+    return bool(mistakes) and {key(m) for m in mistakes} <= before
 
 
 def deliver(decision: dict, context: dict | None = None) -> dict:
@@ -413,7 +421,12 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
     numbers = [mistake.number for mistake in result.mistakes]
     posted = result.post and bool(result.text.strip())
     why = result.why
-    if posted and not gathered.get("reversals") and already_reported(numbers, previous):
+    mistakes = [mistake.model_dump() for mistake in result.mistakes]
+    if (
+        posted
+        and not gathered.get("reversals")
+        and already_reported(mistakes, previous)
+    ):
         posted, why = False, f"Dropped as a repeat of the last report. {why}"[:1000]
     if posted:
         post(result.text)
