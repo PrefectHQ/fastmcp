@@ -265,6 +265,8 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         "/flows/flow-fastmcp-stack-backlog/execution-plan/versions",
         "/flows/flow-fastmcp-triage-item/execution-plan/versions",
     }
+    # The audit's flow was folded into the digest, so deploy removes it.
+    assert {"method": "DELETE", "path": "/flows/old-audit-flow", "body": None} in calls
     for plan in published.values():
         scripts = [
             node["script"]
@@ -516,3 +518,23 @@ def test_deploy_refuses_an_invalid_changed_plan_before_registering(stack):
     )
     assert not (state / "deploy.json").exists()
     assert not any(call["path"].endswith("/activate") for call in calls(state))
+
+
+def test_rolling_back_to_a_checkout_with_the_audit_plan_keeps_its_flow(stack):
+    commit, deploy, state, _ = stack
+    digest = json.loads((ROOT / "code-plans/digest.json").read_text())
+    commit(
+        "code-plans/audit.json", json.dumps({**digest, "flow": "fastmcp-stack-audit"})
+    )
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    calls = [
+        json.loads(line) for line in (state / "calls.jsonl").read_text().splitlines()
+    ]
+    assert {
+        "method": "DELETE",
+        "path": "/flows/old-audit-flow",
+        "body": None,
+    } not in calls

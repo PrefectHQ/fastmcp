@@ -126,6 +126,10 @@ publish_code_plans() {
     fi
   done
   for name in "${RETIRED_FLOWS[@]}"; do
+    # An older checkout (a rollback) may still publish this flow's plan.
+    if jq -e --arg name "$name" 'select(.flow == $name)' code-plans/*.json >/dev/null; then
+      continue
+    fi
     if api GET "/flows/name/$name" > "$work/retired.json" 2>/dev/null; then
       api DELETE "/flows/$(jq -er .id "$work/retired.json")" >/dev/null
       echo "removed flow $name"
