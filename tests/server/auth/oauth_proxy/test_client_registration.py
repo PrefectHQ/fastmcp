@@ -1,15 +1,18 @@
 """Tests for OAuth proxy client registration (DCR)."""
 
+import time
 from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
+from key_value.aio.stores.memory import MemoryStore
 from mcp.server.auth.provider import RegistrationError
 from mcp.shared.auth import OAuthClientInformationFull
 from pydantic import AnyUrl
 from starlette.applications import Starlette
 
 from fastmcp.server.auth.cimd import CIMDDocument
+from fastmcp.server.auth.oauth_proxy import OAuthProxy
 from fastmcp.server.auth.oauth_proxy.models import (
     InvalidRedirectUriError,
     ProxyDCRClient,
@@ -173,6 +176,52 @@ class TestOAuthProxyClientRegistration:
 
         assert resolved == cimd_client
         assert await oauth_proxy._client_store.get(key=client_id) == cimd_client
+
+    async def test_legacy_persisted_cimd_client_resolves_when_cimd_disabled(
+        self, jwt_verifier
+    ):
+        """Stored legacy CIMD registrations remain resolvable with enable_cimd=False."""
+        client_id = "https://client.example.com/oauth-client.json"
+        proxy = OAuthProxy(
+            upstream_authorization_endpoint="https://idp.example.com/authorize",
+            upstream_token_endpoint="https://idp.example.com/token",
+            upstream_client_id="upstream-id",
+            upstream_client_secret="upstream-secret",
+            token_verifier=jwt_verifier,
+            base_url="https://mcp.example.com",
+            jwt_signing_key="test-secret",
+            client_storage=MemoryStore(),
+            valid_scopes=["read"],
+            enable_cimd=False,
+        )
+        document = CIMDDocument(
+            client_id=client_id,
+            client_name="CIMD Client",
+            redirect_uris=["http://localhost:5555/callback"],
+            token_endpoint_auth_method="none",
+            grant_types=["authorization_code", "refresh_token"],
+            response_types=["code"],
+            scope="read admin",
+        )
+        legacy_client = ProxyDCRClient(
+            client_id=client_id,
+            client_secret=None,
+            redirect_uris=None,
+            scope="read admin",
+            token_endpoint_auth_method="none",
+            cimd_document=document,
+            cimd_fetched_at=time.time(),
+        )
+        await proxy._client_store.put(key=client_id, value=legacy_client)
+
+        resolved = await proxy.get_client(client_id)
+        assert resolved is not None
+        assert resolved.client_id == client_id
+        # Out-of-policy scopes on legacy records must still be stripped.
+        assert resolved.scope == "read"
+
+        # New, unstored CIMD URLs are still rejected when CIMD is disabled.
+        assert await proxy.get_client("https://other.example.com/client.json") is None
 
     async def test_dcr_client_rejects_unregistered_redirect_uri(self, oauth_proxy):
         """DCR clients honor their registered redirect_uris by default."""

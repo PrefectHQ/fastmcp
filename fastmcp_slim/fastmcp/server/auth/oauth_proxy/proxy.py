@@ -1056,14 +1056,26 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 if client is not None:
                     await self._client_store.delete(key=client_id)
                 return cimd_client
-            if client is not None:
-                # A record persisted by an older version still carries its
-                # verbatim document scope. Constrain it with the same
-                # allowlist as freshly fetched documents before returning it
-                # as a fallback.
-                if client.cimd_document is not None:
-                    client.scope = self._cimd_manager.restrict_scope(client.scope)
-                return client
+
+        if client is not None:
+            # A record persisted by an older version still carries its
+            # verbatim document scope. Constrain it with the same allowlist
+            # as freshly fetched documents before returning it as a fallback,
+            # including when CIMD has been disabled (enable_cimd=False).
+            if client.cimd_document is not None:
+                valid_scopes = (
+                    self._cimd_manager.valid_scopes
+                    if self._cimd_manager is not None
+                    else (
+                        self.client_registration_options.valid_scopes
+                        if self.client_registration_options is not None
+                        else None
+                    )
+                )
+                client.scope = CIMDClientManager.restrict_scope_for_allowlist(
+                    client.scope, valid_scopes
+                )
+            return client
 
         # Some MCP clients (e.g. claude.ai) skip Dynamic Client Registration and
         # send the upstream OAuth App's client_id directly in the /authorize request.

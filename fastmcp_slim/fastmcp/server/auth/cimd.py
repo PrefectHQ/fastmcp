@@ -761,6 +761,17 @@ class CIMDClientManager:
         self._assertion_validator = CIMDAssertionValidator()
         self.logger = get_logger(__name__)
 
+    @staticmethod
+    def restrict_scope_for_allowlist(
+        scope: str | None, valid_scopes: list[str] | None
+    ) -> str | None:
+        """Intersect a scope string with an optional valid_scopes allowlist."""
+        if scope is None or valid_scopes is None:
+            return scope
+        allowed = set(valid_scopes)
+        filtered = " ".join(s for s in scope.split(" ") if s and s in allowed)
+        return filtered or None
+
     def restrict_scope(self, scope: str | None) -> str | None:
         """Intersect a scope string with the server's valid_scopes allowlist.
 
@@ -769,11 +780,7 @@ class CIMDClientManager:
         survives the intersection. When valid_scopes is unset (direct manager
         use), the input is returned unchanged.
         """
-        if scope is None or self.valid_scopes is None:
-            return scope
-        allowed = set(self.valid_scopes)
-        filtered = " ".join(s for s in scope.split(" ") if s and s in allowed)
-        return filtered or None
+        return self.restrict_scope_for_allowlist(scope, self.valid_scopes)
 
     def is_cimd_client_id(self, client_id: str) -> bool:
         """Check if client_id is a CIMD URL.
