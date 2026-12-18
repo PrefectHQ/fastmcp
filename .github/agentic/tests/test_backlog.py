@@ -205,6 +205,12 @@ def test_late_human_reply_invalidates_mre_and_prevents_acknowledgement(
         revalidate(result, {number: original}, {number: "main"}, read_evidence)
         == result
     )
+    # Main moving on its own keeps the outcome: it names the baseline it judged.
+    responses[f"/fresh/{number}"] = {**original, "base_sha": "f" * 40}
+    assert (
+        revalidate(result, {number: original}, {number: "main"}, read_evidence)
+        == result
+    )
     responses[f"/fresh/{number}"] = {
         **original,
         "comments": [

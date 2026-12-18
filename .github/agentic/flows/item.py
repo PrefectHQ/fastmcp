@@ -45,7 +45,6 @@ from flows.assessment import (
     change_kind,
     claim_work,
     evidence_revision,
-    review_revision,
     settled_key,
     summary,
     unadmitted_selection,
@@ -568,10 +567,14 @@ def publish(settings: dict, result: dict, evidence: dict, branch: str) -> dict:
     skipped: list[dict] = []
 
     def guard() -> None:
+        # The review names the baseline it was verified against, so main moving on
+        # its own doesn't stop it; any change to the issue or a contribution does.
         fresh = gather.collect(_github().request, number, branch)
-        if review_revision(before_delivery(fresh, posted, login)) != review_revision(
-            before_delivery(evidence, posted, login)
-        ):
+        kind = change_kind(
+            before_delivery(evidence, posted, login),
+            before_delivery(fresh, posted, login),
+        )
+        if kind not in {"unchanged", "baseline_changed"}:
             raise EvidenceChanged("Issue or contribution changed after review")
 
     with review_client(app, secret_sync(app.private_key_block)) as github:

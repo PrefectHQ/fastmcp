@@ -298,3 +298,44 @@ def test_a_failed_publication_is_retried_not_triaged(steps, monkeypatch):
     done = item.deliver(pending, review("review_existing"))["done"]
     assert done["destination"] == "operational"
     assert done["result"]["review_delivery"]["status"] == "failed"
+
+
+def test_publication_survives_a_main_move_but_not_an_issue_change(steps, monkeypatch):
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(item, "review_client", lambda *_: nullcontext("gh"))
+    monkeypatch.setattr(item, "secret_sync", lambda *_: "key")
+    monkeypatch.setattr(item, "claim_work", lambda *_: nullcontext())
+    monkeypatch.setattr(item, "review_body", lambda *_: "body")
+
+    def post_review(github, number, head, base, login, body, guard):
+        guard()
+        return {"status": "posted", "pr_number": number}
+
+    monkeypatch.setattr(item, "post_review", post_review)
+    settings = {
+        "reviewer_app": {"app_id": 1, "slug": "reviewer", "private_key_block": "k"}
+    }
+    original = evidence([contribution()])
+    result = {
+        "issue_number": 7529,
+        "verification": [
+            {
+                "pr_number": 7530,
+                "status": "verification_recorded",
+                "head_sha": HEAD,
+                "baseline_sha": BASE,
+            }
+        ],
+    }
+
+    steps["current"] = {**deepcopy(original), "base_sha": "f" * 40}
+    done = item.publish(settings, result, original, "main")
+    assert done["posted"] == [{"status": "posted", "pr_number": 7530}]
+
+    steps["current"] = {
+        **deepcopy(original),
+        "comments": [{"id": 9, "body": "actually it's a different bug"}],
+    }
+    with pytest.raises(EvidenceChanged):
+        item.publish(settings, result, original, "main")

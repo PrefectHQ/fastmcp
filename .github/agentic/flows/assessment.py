@@ -220,10 +220,10 @@ def revalidate(
                     original = before_delivery(original, own, reviewer)
                     current = before_delivery(current, own, reviewer)
                 status = change_kind(original, current)
-                if status == "unchanged":
+                # Main moving on its own doesn't change what was judged: the outcome
+                # records the baseline it was verified against, so it stands.
+                if status in {"unchanged", "baseline_changed"}:
                     continue
-                if status == "baseline_changed":
-                    reason = "Release baseline advanced; retain completed work for baseline review and verification."
         except (
             ValueError,
             RuntimeError,
