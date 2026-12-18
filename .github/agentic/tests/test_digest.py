@@ -20,7 +20,7 @@ def test_deliver_posts_only_what_the_agent_wrote(monkeypatch, decision, posted):
     monkeypatch.setattr(digest, "post", sent.append)
     delivery = digest.deliver(decision)["delivery"]
     assert sent == posted
-    assert delivery == {"posted": bool(posted), "why": decision["why"]}
+    assert delivery == {"posted": bool(posted), "mistakes": [], "why": decision["why"]}
 
 
 def test_check_post_that_only_repeats_recent_posts_is_dropped(monkeypatch):
@@ -51,7 +51,7 @@ def test_digest_runs_only_on_weekdays_in_working_hours():
     for entry in schedules:
         minute, hour, _, _, weekdays = entry["schedule"]["cron"].split()
         assert entry["schedule"]["timezone"] == "America/Chicago"
-        assert weekdays == "1-5"
+        assert weekdays in {"1", "2-5", "1-5"}
         assert all(8 <= int(h) < 17 for h in hour.split(","))
 
 

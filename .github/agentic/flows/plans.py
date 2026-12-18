@@ -310,15 +310,6 @@ class TriageReview(BaseModel):
     )
 
 
-class Digest(BaseModel):
-    """What the triage workflow tells the maintainer in Slack, if anything."""
-
-    model_config = ConfigDict(extra="forbid")
-    post: bool
-    text: str = Field(max_length=3000)
-    why: str = Field(min_length=1, max_length=1000)
-
-
 class Mistake(BaseModel):
     model_config = ConfigDict(extra="forbid")
     number: int
@@ -336,11 +327,12 @@ class DecisionVerdict(BaseModel):
     why: str = Field(min_length=1, max_length=600)
 
 
-class Audit(BaseModel):
-    """Automated GitHub writes that look wrong, and what the auditor tells Slack."""
+class Digest(BaseModel):
+    """What the triage workflow tells the maintainer in Slack, if anything, and in
+    the morning, the automated writes and decisions that look wrong."""
 
     model_config = ConfigDict(extra="forbid")
-    mistakes: list[Mistake] = Field(max_length=30)
+    mistakes: list[Mistake] = Field(default_factory=list, max_length=30)
     decisions: list[DecisionVerdict] = Field(default_factory=list, max_length=50)
     post: bool
     text: str = Field(max_length=3000)
@@ -471,18 +463,15 @@ OUTPUTS = {
     "reproduce": Reproduction,
     "triage_review": TriageReview,
     "digest": Digest,
-    "audit": Audit,
     "pr_review": PrReview,
     "backlog": Dispositions,
     "backlog_challenge": Challenges,
 }
 # Roles that run outside an intake and need no repository checkout.
-STANDALONE_ROLES = frozenset(
-    {"digest", "audit", "pr_review", "backlog", "backlog_challenge"}
-)
+STANDALONE_ROLES = frozenset({"digest", "pr_review", "backlog", "backlog_challenge"})
 # Roles whose agent node runs inside a scheduled code-node plan
 # (plans.py) rather than a plan file of its own.
-CODE_PLAN_ROLES = frozenset({"digest", "audit", "backlog", "backlog_challenge"})
+CODE_PLAN_ROLES = frozenset({"digest", "backlog", "backlog_challenge"})
 # Roles whose agent node runs inside the connected triage plan, not a plan of its own.
 TRIAGE_PLAN_ROLES = frozenset({"assess", "reproduce"})
 # Conditions Prefect Cloud checks on a role's output before the node succeeds; a
@@ -507,7 +496,6 @@ EXPECTATIONS = {
 MODEL_ROLES = {
     "assess": "triage",
     "digest": "triage_review",
-    "audit": "triage_review",
     "pr_review": "triage_review",
     "backlog": "triage_review",
     "backlog_challenge": "triage_review",
@@ -697,6 +685,48 @@ security report, or triage broken across the board. Contributors waiting on
 assignment wait for the morning digest, and anything already in context.recent is
 never said again. Otherwise return post false.
 
+In the morning, context.audit also asks you to look for mistakes the triage automation
+made on GitHub. You change nothing: he reads your message and decides.
+
+context.audit.writes lists what automation (the triage app, the sweep, the repository's
+closer workflows) did to issues and PRs recently: labels added, comments posted, items
+closed. context.audit.reversals lists automated writes a person later undid; each one is
+a known mistake, so say what it was. context.audit.clocks lists open items carrying a
+label that closes them on a timer (needs MRE, potential-duplicate, sweep:close).
+context.audit.items has each one's title, body, labels and recent human comments.
+
+For each automated write and each running clock, ask whether a careful maintainer who
+read the whole issue would have done the same. Count it as a mistake when it acts on
+something the issue doesn't support: asking for a reproducer the report already has,
+or one the reporter can't give; treating a maintainer or a confirmed bug as a stale or
+unverified report; calling something a duplicate of an issue about a different
+problem; closing work someone is still doing. Judge from the issue, not from the label.
+Leave out writes you agree with and ones you can't judge from what you have; say in
+why how many you checked.
+
+context.audit.decisions lists every assignment triage made on its own in the last 30
+days: the issue, the gate-closed PR and its author, the reviewer's reason and passed
+checks, the author's standing in the contributor graph, the issue itself, and the
+outcome so far (merged, reverted, abandoned, unassigned by a person, or open with its
+age in days; not_assigned means GitHub refused the write and says nothing about the
+decision). For each, give a verdict in decisions: good when a careful maintainer would
+have assigned the same person for the same PR; bad when the evidence was thin or gamed
+(a report and fix from the same throwaway account, a PR that doesn't fix what the issue
+states, generated filler, one person collecting assignments); unclear when you can't
+tell. Weigh the outcome: reverted and unassigned are strong signs the decision was
+wrong, abandoned is a weaker one. Every bad decision is also a mistake (write "assigned
+@login", undo "unassign and decline the PR"). Decisions with action close are closes
+the backlog pass carried out: judge them the same way: bad when the canonical is about
+a different problem, the fix doesn't cover the report, or the work was still alive
+(write "closed", undo "reopen"); reopened by a person means it was wrong.
+
+For each mistake give the number, the write, why it's wrong in one or two sentences,
+and the undo (remove a label, reopen). Put each new mistake and each reversal in the
+message as one line, linked, with what to undo. context.audit.reported holds the
+mistakes already reported: don't say those again unless a reversal makes them new.
+No counts or tallies of what you checked: those go in why. Outside the morning,
+mistakes and decisions stay empty.
+
 Use Slack mrkdwn. Keep it under about 12 lines. Return post false with an empty text
 when there is nothing worth his attention, and say in why what you decided.""",
     "pr_review": """You did not write this pull request. Try to refute it.
@@ -803,52 +833,6 @@ maintainer said. Check the evidence, not the reasoning's tone. Uphold a decision
 when you tried and couldn't break it, and say in why what you checked. A public note
 that is wrong, rude, or names other products is a reason not to uphold. Return one entry
 per decision in the dispositions input.""",
-    "audit": """You look for mistakes the fastmcp triage automation made on GitHub, and report them.
-You change nothing: a maintainer reads your report and decides.
-
-context.writes lists what automation (the triage app, the sweep, the repository's
-closer workflows) did to issues and PRs recently: labels added, comments posted, items
-closed. context.reversals lists automated writes a person later undid; each one is a
-known mistake, so say what it was. context.clocks lists open items carrying a label
-that closes them on a timer (needs MRE, potential-duplicate, sweep:close). Each item
-comes with its title, body, labels and recent human comments.
-
-For each automated write and each running clock, ask whether a careful maintainer who
-read the whole issue would have done the same. Count it as a mistake when it acts on
-something the issue doesn't support: asking for a reproducer the report already has,
-or one the reporter can't give; treating a maintainer or a confirmed bug as a stale or
-unverified report; calling something a duplicate of an issue about a different
-problem; closing work someone is still doing. Judge from the issue, not from the label.
-Leave out writes you agree with and ones you can't judge from what you have; say in
-why how many you checked.
-
-context.decisions lists every assignment triage made on its own in the last 30 days:
-the issue, the gate-closed PR and its author, the reviewer's reason and passed checks,
-the author's standing in the contributor graph, the issue itself (title, body, recent
-human comments), and the outcome so far (merged, reverted, abandoned, unassigned by a
-person, or open with its age in days; not_assigned means GitHub refused the write and
-says nothing about the decision). For each,
-give a verdict in decisions: good when a careful maintainer would have assigned the
-same person for the same PR; bad when the evidence was thin or gamed (a report and fix
-from the same throwaway account, a PR that doesn't fix what the issue states, generated
-filler, one person collecting assignments); unclear when you can't tell. Weigh the
-outcome: reverted and unassigned are strong signs the decision was wrong, abandoned is a
-weaker one. Every bad decision is also a mistake (write "assigned @login", undo
-"unassign and decline the PR").
-
-Decisions with action close are closes the backlog pass carried out: the close_reason
-(duplicate, superseded, already_fixed, abandoned), the canonical item it pointed at,
-its reason, and the outcome (closed and standing, or reopened by a person, which means
-it was wrong; not_closed means the write didn't take). Judge them the same way: bad
-when the canonical is about a different problem, the fix doesn't cover the report, or
-the work was still alive (write "closed", undo "reopen").
-
-For each mistake give the number, the write, why it's wrong in one or two sentences,
-and the undo (remove a label, reopen). Then write a short Slack message (mrkdwn,
-under about 12 lines) to the maintainer: each mistake and each reversal, linked as
-<https://github.com/PrefectHQ/fastmcp/issues/N|#N>, with what to undo. No counts, no
-tallies of what you checked or of decision outcomes: those go in why. Return post
-false with an empty text when you found nothing new and there were no reversals.""",
 }
 
 
@@ -895,7 +879,6 @@ MEMORY_ROLES = (
     "assess",
     "triage_review",
     "digest",
-    "audit",
     "pr_review",
     "backlog",
     "backlog_challenge",
@@ -1374,7 +1357,7 @@ def edge(source: dict, node: str, port: str) -> dict:
 
 def reporting_plan(
     role: str,
-    output: type[Digest] | type[Audit],
+    output: type[Digest],
     inputs: dict[str, dict],
     gather: str,
     deliver: str,
@@ -1693,11 +1676,17 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
         "digest": {
             "flow": "fastmcp-stack-digest",
             "schedules": [
-                # 8am Chicago on weekdays: the agent writes the day's digest.
+                # 8am Chicago on weekdays: the day's digest, with the audit of
+                # triage's own writes. Monday's reaches back over the weekend.
                 {
                     "name": "morning",
-                    "schedule": {"cron": "0 8 * * 1-5", "timezone": "America/Chicago"},
-                    "parameters": {"mode": "morning"},
+                    "schedule": {"cron": "0 8 * * 2-5", "timezone": "America/Chicago"},
+                    "parameters": {"mode": "morning", "hours": 26},
+                },
+                {
+                    "name": "monday",
+                    "schedule": {"cron": "0 8 * * 1", "timezone": "America/Chicago"},
+                    "parameters": {"mode": "morning", "hours": 74},
                 },
                 # Twice in the working day: the agent posts only what is new and
                 # can't wait for the next morning. Never at night or on weekends.
@@ -1707,40 +1696,18 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
                         "cron": "30 11,14 * * 1-5",
                         "timezone": "America/Chicago",
                     },
-                    "parameters": {"mode": "check"},
+                    "parameters": {"mode": "check", "hours": 26},
                 },
             ],
             "plan": reporting_plan(
                 "digest",
                 Digest,
-                {"mode": {"type": "string", "enum": ["morning", "check"]}},
+                {
+                    "mode": {"type": "string", "enum": ["morning", "check"]},
+                    "hours": {"type": "integer", "minimum": 1},
+                },
                 "flows.digest:gather_context",
                 "flows.digest:deliver",
-                settings,
-            ),
-        },
-        "audit": {
-            "flow": "fastmcp-stack-audit",
-            "schedules": [
-                # 7am Chicago on weekdays, before the digest: look for recent wrong
-                # writes. Monday's run reaches back over the weekend.
-                {
-                    "name": "daily",
-                    "schedule": {"cron": "0 7 * * 2-5", "timezone": "America/Chicago"},
-                    "parameters": {"hours": 26},
-                },
-                {
-                    "name": "monday",
-                    "schedule": {"cron": "0 7 * * 1", "timezone": "America/Chicago"},
-                    "parameters": {"hours": 74},
-                },
-            ],
-            "plan": reporting_plan(
-                "audit",
-                Audit,
-                {"hours": {"type": "integer", "minimum": 1}},
-                "flows.audit:gather_context",
-                "flows.audit:deliver",
                 settings,
             ),
         },

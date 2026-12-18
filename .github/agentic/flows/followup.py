@@ -100,10 +100,9 @@ SCHEDULED_DEPLOYMENTS = {
 }
 # Scheduled code-node plans (plans.py), by the flow they run under.
 # The scheduled plans run on weekdays only, so their gaps leave weekends out
-# (`weekday_time`): the digest's longest is 2:30pm to 8am, the audit's a day.
+# (`weekday_time`): the digest's longest is 2:30pm to 8am.
 SCHEDULED_PLANS = {
     "fastmcp-stack-digest": timedelta(hours=18),
-    "fastmcp-stack-audit": timedelta(hours=26),
 }
 SCHEDULED = SCHEDULED_DEPLOYMENTS | SCHEDULED_PLANS
 BAD_STATES = frozenset({"Failed", "Crashed", "TimedOut", "Degraded"})

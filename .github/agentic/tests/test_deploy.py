@@ -55,6 +55,12 @@ elif method == "GET" and path.startswith("/deployments/name/"):
     print(json.dumps({"id": "old-digest-deployment"}))
 elif method == "DELETE" and path.startswith("/deployments/"):
     print("")
+elif method == "GET" and path.startswith("/flows/name/"):
+    if "audit" not in path:
+        sys.exit("404 Not Found")
+    print(json.dumps({"id": "old-audit-flow"}))
+elif method == "DELETE" and path.startswith("/flows/"):
+    print("")
 elif path == "/variables/name/fastmcp_triage_config":
     config = json.loads((state / "config.json").read_text())
     if method == "PATCH":
@@ -256,7 +262,6 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
     }
     assert set(published) == {
         "/flows/flow-fastmcp-stack-digest/execution-plan/versions",
-        "/flows/flow-fastmcp-stack-audit/execution-plan/versions",
         "/flows/flow-fastmcp-stack-backlog/execution-plan/versions",
         "/flows/flow-fastmcp-triage-item/execution-plan/versions",
     }
@@ -281,19 +286,17 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         for call in calls
         if "/execution-plan/schedules" in call["path"] and call["method"] != "GET"
     ]
-    # The digest keeps "morning", gains "check"; the audit keeps "daily", gains
-    # "monday"; the backlog gains "hourly". A schedule its file doesn't name is removed from each
-    # flow, so the backlog flow and the unscheduled item flow drop both existing ones.
+    # The digest keeps "morning", gains "monday" and "check"; the backlog gains
+    # "hourly". A schedule its file doesn't name is removed from each flow, so the
+    # backlog flow and the unscheduled item flow drop both existing ones.
     assert sorted(schedules) == sorted(
         [
             ("PATCH", "kept", "morning"),
-            ("POST", "schedules", "check"),
-            ("PATCH", "kept", "daily"),
             ("POST", "schedules", "monday"),
+            ("POST", "schedules", "check"),
             ("POST", "schedules", "hourly"),
             ("DELETE", "kept", None),
             ("DELETE", "kept", None),
-            ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),

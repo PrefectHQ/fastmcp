@@ -26,6 +26,8 @@ RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-tr
 # always have a scheduled run queued, so they are registered but never waited on.
 # Plan files of roles whose flows were deleted. An older commit still has them, so a
 # rollback skips them instead of refusing for want of a pinned flow.
+# Code-plan flows whose plan was folded into another (the audit into the digest).
+RETIRED_FLOWS=(fastmcp-stack-audit)
 RETIRED_PLANS=(workflows/fastmcp-stack-assess.plan.json workflows/fastmcp-stack-reproduce.plan.json workflows/fastmcp-triage.plan.json)
 DRAIN=(cloud-triage-intake)
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
@@ -121,6 +123,12 @@ publish_code_plans() {
     if api GET "/deployments/name/$name" > "$work/retired.json" 2>/dev/null; then
       api DELETE "/deployments/$(jq -er .id "$work/retired.json")" >/dev/null
       echo "removed deployment $name"
+    fi
+  done
+  for name in "${RETIRED_FLOWS[@]}"; do
+    if api GET "/flows/name/$name" > "$work/retired.json" 2>/dev/null; then
+      api DELETE "/flows/$(jq -er .id "$work/retired.json")" >/dev/null
+      echo "removed flow $name"
     fi
   done
   rm -rf "$work"

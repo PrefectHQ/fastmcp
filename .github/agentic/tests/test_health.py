@@ -60,7 +60,6 @@ def test_weekday_plans_are_not_late_over_the_weekend():
     monday = datetime(2026, 12, 7, 14, 5, tzinfo=UTC)
     finished = {name: monday - timedelta(minutes=10) for name in SCHEDULED}
     finished["fastmcp-stack-digest"] = friday
-    finished["fastmcp-stack-audit"] = datetime(2026, 12, 4, 13, 5, tzinfo=UTC)
     assert scheduled_jobs(finished, monday) == []
     # A digest that misses a weekday morning is still late.
     tuesday = datetime(2026, 12, 8, 15, 5, tzinfo=UTC)
