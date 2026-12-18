@@ -1,0 +1,57 @@
+# Publishes each fastmcp and fastmcp-ts release as release.software records
+# (https://release.software) on the prefect.io atproto account: a manifest that
+# pins the tagged commit and every PyPI/npm file by sha256, a version that names
+# it, the GitHub release notes as a site.standard.document, and `latest`,
+# `next` and `v3` channels. scripts/release_records.py reconciles against what
+# the account already holds, so a rerun or a manual dispatch is always safe.
+name: Publish release records
+
+on:
+  workflow_run:
+    # every publisher, since fastmcp-remote finishes independently of fastmcp;
+    # a run that finds nothing missing writes nothing
+    workflows:
+      - "Publish fastmcp-slim to PyPI"
+      - "Publish fastmcp-tasks to PyPI"
+      - "Publish fastmcp-remote to PyPI"
+      - "Publish fastmcp-events to PyPI"
+      - "Publish fastmcp to PyPI"
+      - "TypeScript release"
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-records
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'PrefectHQ/fastmcp' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/release_records.py
+          sparse-checkout-cone-mode: false
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATPROTO_HANDLE: ${{ vars.RELEASE_RECORDS_ATPROTO_HANDLE }}
+          ATPROTO_PDS: ${{ vars.RELEASE_RECORDS_ATPROTO_PDS }}
+          ATPROTO_PASSWORD: ${{ secrets.RELEASE_RECORDS_ATPROTO_PASSWORD }}
+        run: |
+          if [ -z "$ATPROTO_PASSWORD" ]; then
+            echo "no credential configured; planning only"
+            python3 scripts/release_records.py
+          else
+            python3 scripts/release_records.py --write
+          fi

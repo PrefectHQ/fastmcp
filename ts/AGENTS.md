@@ -10,7 +10,7 @@ When writing, revising, reorganizing, or reviewing anything in `docs/` (concept 
 
 ## Releases
 
-Releases are automated with changesets. On every push to `main`, the TypeScript release workflow (`.github/workflows/ts-release.yml` at the repository root) opens or updates the "Version Packages" PR from the files in the root `.changeset/`, and publishes to npm when that PR merges. No changeset file → no version bump → no release. Any PR that changes npm-visible behavior (published code under `src/`, the CLI, dependencies, build config) must include a changeset: run `npx changeset` and pick the semver level. Docs-site-only (`docs/`) and CI-only changes need none.
+Releases are automated with changesets. On every push to `main`, the TypeScript release workflow (`.github/workflows/ts-release.yml` at the repository root) opens or updates the "Release fastmcp-ts" PR from the files in the root `.changeset/`, and publishes to npm when that PR merges. No changeset file → no version bump → no release. Any PR that changes npm-visible behavior (published code under `src/`, the CLI, dependencies, build config) must include a changeset: run `npx changeset` and pick the semver level. Docs-site-only (`docs/`) and CI-only changes need none.
 
 ## Key decisions
 
@@ -337,7 +337,7 @@ These are forwarded as `_meta.ui` in `resources/list` and `resources/read` respo
 
 **`GenerativeUI`:** Creates an internal `FastMCP` with `name: 'generative-ui'` and registers two tools:
 - `search_components` — returns `COMPONENT_CATALOG` as JSON text in `content[0].text` (not `structuredContent` — the MCP SDK rejects arrays there); no `ui` config.
-- `generate_ui` — runs caller-supplied JS expression in `vm.runInNewContext(code, sandbox, { timeout: 2000 })`; sandbox contains only the component builder functions (no Node globals); no `ui` config.
+- `generate_ui` — runs the caller-supplied JS expression in QuickJS/WebAssembly (`apps/sandbox.ts`), with a 2 s timeout and a 32 MB memory limit; only JSON strings cross the boundary. Never pass host objects or functions into a `node:vm` context to run caller code: their constructors reach the host process. No `ui` config.
 
 **Component model:** Pure JSON-serializable trees. All builders return plain objects `{ type, props?, children? }`. `If` is the only exception: `.elif()` and `.else()` chaining methods are attached via `Object.defineProperty` with `enumerable: false` so Vitest's `toEqual` ignores them and only compares the data fields (`type`, `branches`, `fallback?`).
 

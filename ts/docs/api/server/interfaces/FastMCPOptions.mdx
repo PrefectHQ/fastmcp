@@ -14,7 +14,7 @@ auth?:
   | RequestVerifier;
 ```
 
-Defined in: [server/FastMCP.ts:101](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L101)
+Defined in: [server/FastMCP.ts:116](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L116)
 
 Bearer-token verifier, or a RequestVerifier for header-based
 (trusted-proxy) deployments. See each type's docs. A RequestVerifier
@@ -31,7 +31,7 @@ set, `oauth` serves the endpoint and `auth` is ignored.
 cacheHints?: Partial<Record<CacheableResultMethod, CacheHint>>;
 ```
 
-Defined in: [server/FastMCP.ts:163](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L163)
+Defined in: [server/FastMCP.ts:178](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L178)
 
 Cache hints (`ttlMs` / `cacheScope`) for the 2026-07-28 protocol revision's
 cacheable results (`tools/list`, `prompts/list`, `resources/list`,
@@ -45,6 +45,18 @@ SDK's high-level `McpServer.registerResource`, which FastMCP does not use).
 
 ***
 
+### description?
+
+```ts
+description?: string;
+```
+
+Defined in: [server/FastMCP.ts:93](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L93)
+
+Short description of what the server helps an agent do.
+
+***
+
 ### dnsRebinding?
 
 ```ts
@@ -55,7 +67,7 @@ dnsRebinding?: {
 };
 ```
 
-Defined in: [server/FastMCP.ts:237](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L237)
+Defined in: [server/FastMCP.ts:252](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L252)
 
 DNS-rebinding protection for the HTTP listener started by `run()`: validates
 the `Host` and `Origin` request headers (port-agnostic, by hostname) and rejects
@@ -109,7 +121,7 @@ Force protection on (`true`) or off (`false`). Omit for the loopback-auto defaul
 eventBus?: ServerEventBus;
 ```
 
-Defined in: [server/FastMCP.ts:209](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L209)
+Defined in: [server/FastMCP.ts:224](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L224)
 
 The change-event bus modern (2026-07-28) `subscriptions/listen` streams
 subscribe to, and `tool()`/`resource()`/`prompt()` registration publishes
@@ -131,7 +143,7 @@ http?: {
 };
 ```
 
-Defined in: [server/FastMCP.ts:121](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L121)
+Defined in: [server/FastMCP.ts:136](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L136)
 
 HTTP request context tuning for `ctx.http`. `redactHeaders` adds names to
 the sensitive set withheld from `ctx.http.headers` (defaults:
@@ -169,6 +181,20 @@ redactHeaders?: string[];
 
 ***
 
+### icons?
+
+```ts
+icons?: {
+}[];
+```
+
+Defined in: [server/FastMCP.ts:100](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L100)
+
+Icons clients can show for the server. A vector icon, or a raster icon of
+at least 128px, renders well at every size.
+
+***
+
 ### inputRequired?
 
 ```ts
@@ -179,7 +205,7 @@ inputRequired?: {
 };
 ```
 
-Defined in: [server/FastMCP.ts:189](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L189)
+Defined in: [server/FastMCP.ts:204](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L204)
 
 Multi-round-trip (`inputRequired`) serving knobs (protocol revision 2026-07-28).
 On 2026-era requests the client fulfils `input_required` returns directly; on
@@ -222,7 +248,7 @@ Default: 600_000 (10 minutes) — human-paced, deliberately above the 60s protoc
 instructions?: string;
 ```
 
-Defined in: [server/FastMCP.ts:92](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L92)
+Defined in: [server/FastMCP.ts:107](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L107)
 
 Guidance for clients on how to use this server, such as which tools to
 call first. Clients may add it to the model's context. Served on the
@@ -237,7 +263,7 @@ call first. Clients may add it to the model's context. Served on the
 listChanged?: boolean;
 ```
 
-Defined in: [server/FastMCP.ts:219](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L219)
+Defined in: [server/FastMCP.ts:234](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L234)
 
 Whether the server advertises `listChanged` for tools, resources, and prompts.
 Default: true.
@@ -255,7 +281,7 @@ at once, instead of holding the function open until its platform timeout.
 logger?: Logger;
 ```
 
-Defined in: [server/FastMCP.ts:132](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L132)
+Defined in: [server/FastMCP.ts:147](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L147)
 
 Sink for the framework's own diagnostic logs (lifecycle, warnings,
 errors). `console` and Winston loggers satisfy the shape directly; see
@@ -274,7 +300,7 @@ that transport.
 logLevel?: "debug" | "info" | "warn" | "error" | "silent";
 ```
 
-Defined in: [server/FastMCP.ts:139](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L139)
+Defined in: [server/FastMCP.ts:154](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L154)
 
 Minimum level for framework logs, applied before any logger (injected or
 default) is called. Precedence: this option, then the FASTMCP_LOG_LEVEL
@@ -289,7 +315,7 @@ Malformed values throw here, at construction, for every transport.
 middleware?: Middleware[];
 ```
 
-Defined in: [server/FastMCP.ts:149](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L149)
+Defined in: [server/FastMCP.ts:164](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L164)
 
 Middleware applied to every request in registration order.
 
@@ -311,7 +337,7 @@ Defined in: [server/FastMCP.ts:84](https://github.com/PrefectHQ/fastmcp/blob/mai
 oauth?: OAuthConfig;
 ```
 
-Defined in: [server/FastMCP.ts:103](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L103)
+Defined in: [server/FastMCP.ts:118](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L118)
 
 Full OAuth 2.1 server with Dynamic Client Registration support.
 
@@ -323,7 +349,7 @@ Full OAuth 2.1 server with Dynamic Client Registration support.
 promptsPageSize?: number;
 ```
 
-Defined in: [server/FastMCP.ts:145](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L145)
+Defined in: [server/FastMCP.ts:160](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L160)
 
 Maximum number of prompts returned per prompts/list page. Default: 50.
 
@@ -339,7 +365,7 @@ requestState?: {
 };
 ```
 
-Defined in: [server/FastMCP.ts:172](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L172)
+Defined in: [server/FastMCP.ts:187](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L187)
 
 HMAC-SHA256 integrity protection for multi-round-trip `requestState`
 (protocol revision 2026-07-28) — see `ctx.requestState()` / `ctx.mintRequestState()`.
@@ -392,7 +418,7 @@ How long a minted `requestState` stays valid, in seconds. Default: 600 (10 minut
 resourcesPageSize?: number;
 ```
 
-Defined in: [server/FastMCP.ts:143](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L143)
+Defined in: [server/FastMCP.ts:158](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L158)
 
 Maximum number of resources (or templates) returned per page. Default: 50.
 
@@ -404,9 +430,23 @@ Maximum number of resources (or templates) returned per page. Default: 50.
 skillsErrorStrategy?: "warn" | "raise";
 ```
 
-Defined in: [server/FastMCP.ts:147](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L147)
+Defined in: [server/FastMCP.ts:162](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L162)
 
 How a failing skill source affects discovery. Default: warn and keep healthy sources.
+
+***
+
+### title?
+
+```ts
+title?: string;
+```
+
+Defined in: [server/FastMCP.ts:91](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L91)
+
+Human-readable display name for clients and directories, such as
+"Weather Service" for a server named `weather`. Clients fall back to
+`name` when unset.
 
 ***
 
@@ -416,7 +456,7 @@ How a failing skill source affects discovery. Default: warn and keep healthy sou
 toolsPageSize?: number;
 ```
 
-Defined in: [server/FastMCP.ts:141](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L141)
+Defined in: [server/FastMCP.ts:156](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L156)
 
 Maximum number of tools returned per listTools page. Default: 50.
 
@@ -428,7 +468,7 @@ Maximum number of tools returned per listTools page. Default: 50.
 transforms?: Transform[];
 ```
 
-Defined in: [server/FastMCP.ts:151](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L151)
+Defined in: [server/FastMCP.ts:166](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L166)
 
 Transforms applied to component list responses in registration order.
 
@@ -441,3 +481,15 @@ version?: string;
 ```
 
 Defined in: [server/FastMCP.ts:85](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L85)
+
+***
+
+### websiteUrl?
+
+```ts
+websiteUrl?: string;
+```
+
+Defined in: [server/FastMCP.ts:95](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L95)
+
+Public website or documentation page for the server.

@@ -243,6 +243,42 @@ class TestParseToolArguments:
         result = parse_tool_arguments(("query=hello", "limit=10"), None, self.SCHEMA)
         assert result == {"query": "hello", "limit": 10}
 
+    @pytest.mark.parametrize(
+        ("raw", "types", "expected"),
+        [
+            ("[1]", ["array", "object"], [1]),
+            ('{"a": 1}', ["array", "object"], {"a": 1}),
+            ("[1]", ["integer", "array", "null"], [1]),
+            ("[1]", ["string", "array"], "[1]"),
+            ("true", ["boolean", "array"], "true"),
+        ],
+    )
+    def test_type_list_matches_any_of(self, raw, types, expected):
+        """A ``type`` list is coerced like the same union spelled as ``anyOf``."""
+
+        def parse(prop: dict[str, Any]) -> Any:
+            schema = {"type": "object", "properties": {"v": prop}}
+            return parse_tool_arguments((f"v={raw}",), None, schema)["v"]
+
+        by_type = parse({"type": types})
+        by_any_of = parse({"anyOf": [{"type": t} for t in types]})
+        assert by_type == by_any_of == expected
+
+    @pytest.mark.parametrize(
+        "branches",
+        [
+            [False, {"type": "string"}],
+            [{"type": "string"}, False],
+            [True, {"type": "string"}],
+            [{"type": "string"}, True],
+        ],
+    )
+    def test_type_list_beside_union_keeps_string(self, branches):
+        """A ``type`` list next to ``oneOf`` still passes a plain string through."""
+        prop = {"type": ["string", "array"], "oneOf": branches}
+        schema = {"type": "object", "properties": {"v": prop}, "required": ["v"]}
+        assert parse_tool_arguments(("v=hello",), None, schema) == {"v": "hello"}
+
     def test_input_json_only(self):
         result = parse_tool_arguments((), '{"query": "hello", "limit": 5}', self.SCHEMA)
         assert result == {"query": "hello", "limit": 5}
@@ -309,6 +345,26 @@ class TestParseToolArguments:
     def test_value_containing_equals(self):
         result = parse_tool_arguments(("query=a=b=c",), None, self.SCHEMA)
         assert result == {"query": "a=b=c"}
+
+    @pytest.mark.parametrize(
+        ("arg", "expected"),
+        [
+            pytest.param(
+                "limit=[/x]", "Expected integer, got '[/x]'", id="closing_tag"
+            ),
+            pytest.param(
+                "limit=[bold]5", "Expected integer, got '[bold]5'", id="opening_tag"
+            ),
+            pytest.param("[/x]", "Invalid argument [/x]", id="missing_equals"),
+        ],
+    )
+    def test_bracketed_argument_errors_are_printed_literally(
+        self, arg: str, expected: str, capsys: pytest.CaptureFixture[str]
+    ):
+        with pytest.raises(SystemExit):
+            parse_tool_arguments((arg,), None, self.SCHEMA)
+
+        assert expected in capsys.readouterr().out
 
     def test_optional_array_parsed_as_json(self):
         schema: dict[str, Any] = {
@@ -465,7 +521,7 @@ class TestResolveServerSpec:
         py_file.write_text("# empty")
         result = resolve_server_spec(str(py_file))
         assert isinstance(result, StdioTransport)
-        assert result.command == "fastmcp"
+        assert result.command == client_module._fastmcp_executable()
         assert result.args == ["run", str(py_file.resolve()), "--no-banner"]
 
     def test_python_file_with_server_object(self, tmp_path: Path):
@@ -473,7 +529,7 @@ class TestResolveServerSpec:
         py_file.write_text("# empty")
         result = resolve_server_spec(f"{py_file}:weather")
         assert isinstance(result, StdioTransport)
-        assert result.command == "fastmcp"
+        assert result.command == client_module._fastmcp_executable()
         assert result.args == ["run", f"{py_file.resolve()}:weather", "--no-banner"]
 
     def test_relative_python_file_with_server_object(
@@ -525,6 +581,14 @@ class TestResolveServerSpec:
     def test_json_not_found_exits(self, tmp_path: Path):
         with pytest.raises(SystemExit):
             resolve_server_spec(str(tmp_path / "nonexistent.json"))
+
+    def test_json_not_found_keeps_brackets(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ):
+        with pytest.raises(SystemExit):
+            resolve_server_spec(str(tmp_path / "[bold]" / "mcp.json"))
+
+        assert "[bold]" in capsys.readouterr().out
 
     def test_directory_exits(self, tmp_path: Path):
         """Directories should not be treated as file paths."""

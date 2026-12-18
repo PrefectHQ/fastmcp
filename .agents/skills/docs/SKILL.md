@@ -9,7 +9,7 @@ The docs are a Mintlify site built from `docs/` on `published-docs`, served at `
 
 ## Procedure
 
-1. Find the owning page before creating one. `rg -l "<feature>" docs --glob '!docs/python-sdk/**' --glob '!docs/v2/**' --glob '!docs/v3/**'`. Extend it when the feature belongs to that page's subject; add a page when it has its own.
+1. Confirm the change answers a question readers have while building with FastMCP; [What the docs are for](../../../docs/development/contributing.mdx#what-the-docs-are-for) says what belongs. Then find the owning page before creating one. `rg -l "<feature>" docs --glob '!docs/python-sdk/**' --glob '!docs/v2/**' --glob '!docs/v3/**'`. Extend it when the feature belongs to that page's subject; add a page when it has its own.
 2. Read two neighboring pages in the same `docs.json` group and match their section order and heading depth.
 3. Write the page with the template below. Explain why the feature exists before showing how, and keep the first code block small enough to read without scrolling.
 4. Make every code block runnable: imports present, names defined, one idea per block. Pull intermediate values into named variables instead of nesting calls.

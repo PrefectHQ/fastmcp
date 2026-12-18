@@ -1,5 +1,28 @@
 # @prefecthq/fastmcp-ts
 
+## 1.19.1
+
+### Patch Changes
+
+- 8ebf135: `introspectionVerifier`'s `timeoutMs` now bounds the response body read as well as the request, even when the body stream ignores the abort signal.
+
+## 1.19.0
+
+### Minor Changes
+
+- dfba4dd: `componentFn` can set `title` on a generated OpenAPI tool, and `tools/list` advertises it.
+- 72e605a: `FastMCP` takes optional `title`, `description`, `websiteUrl`, and `icons` options and serves them in `serverInfo`, so clients and server directories can show a display name, summary, website, and icon for the server.
+
+### Patch Changes
+
+- 0888911: `GenerativeUI` now evaluates `generate_ui` expressions in QuickJS compiled to WebAssembly instead of a `node:vm` context, so the code shares no objects with the server process. Expressions must be synchronous: one that returns a promise now fails with an error.
+- 8506e75: `FastMCP.close()` no longer hangs on an HTTP server when a client has not read the end of a response the server already finished, such as a proxy's idle event stream.
+- 7558d38: `OAuth` and `BrowserOAuth` accept an `issuer` for pre-registered clients. When it is set, `clientId` and `clientSecret` are only sent to that authorization server, and the flow fails if the MCP server advertises a different one. Set it whenever you pass a `clientSecret`; `OAuth` now warns if you don't.
+- 366af53: On Windows, `OAuth` opens the authorization URL through the system URL handler instead of `cmd /c start`, so a URL with `&` or `%` reaches the browser unchanged.
+- c6cfad9: `createOpenAPIServer` now rejects path parameter values that contain slashes or `.` and `..` segments, encoded or not, because they could reach an endpoint the spec doesn't declare. If your API needs slashes in path values, pass `allowPathSlashes: true`.
+- 30609b7: FastMCP for TypeScript now lives in the `ts/` folder of [PrefectHQ/fastmcp](https://github.com/PrefectHQ/fastmcp). The package's repository, issue tracker and homepage links point there. Nothing about the package's code or API changes.
+- 9c7254c: `staticTokenVerifier` accepts only the tokens listed in its map.
+
 ## 1.18.2
 
 ### Patch Changes

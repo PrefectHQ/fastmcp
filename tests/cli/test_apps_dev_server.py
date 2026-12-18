@@ -1,6 +1,7 @@
 """Sessions, launches, and app frames in the `fastmcp dev apps` server."""
 
 import html
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock
@@ -93,6 +94,22 @@ class TestMessageLog:
         assert len(log._request_methods) == 2
         assert len(log._request_times) == 2
         assert set(log._request_times) == {3, 4}
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_body_is_replaced_with_a_marker(self, value: float):
+        """GH-7049: bare NaN/Infinity would make /api/logs unparsable."""
+        log = apps_dev._MessageLog()
+
+        log.log_request({"id": 1, "method": "tools/call"})
+        log.log_response({"id": 1, "result": {"score": value}})
+
+        entries = log.get_since()
+        assert entries[1]["body"] == {
+            "_fastmcp_log_truncated": True,
+            "reason": "not JSON serializable",
+        }
+        assert entries[1]["method"] == "tools/call"
+        json.dumps(entries, allow_nan=False)
 
 
 def create_launch(client: TestClient, tool: str = "ping") -> str:
@@ -536,6 +553,21 @@ class TestOrigin:
         assert "legitimate" in logged
         assert "legitimate" not in client.get("/api/logs").text
 
+    def test_log_endpoint_stays_strict_json_after_non_finite_body(self):
+        """GH-7049: the panel's JSON.parse rejects NaN, freezing its poll."""
+        message_log = apps_dev._MessageLog()
+        message_log.log_response({"id": 1, "result": {"score": float("nan")}})
+        message_log.log_bridge({"method": "after"})
+        client = build_client(session=True, log_panel=True, message_log=message_log)
+
+        response = client.get("/api/logs")
+
+        def reject(constant: str) -> None:
+            raise ValueError(f"non-standard {constant}")
+
+        entries = json.loads(response.text, parse_constant=reject)
+        assert [entry["direction"] for entry in entries] == ["response", "bridge"]
+
 
 class TestLaunch:
     def test_launch_url_from_picker_opens_launch_page(self):
@@ -591,10 +623,26 @@ class TestPages:
         assert "sandbox allow-scripts allow-forms" in csp
         assert "allow-same-origin" not in csp
         assert "frame-ancestors 'self'" in csp
+        assert "frame-src" not in csp
 
     def test_host_pages_disallow_framing(self):
         response = build_client(session=True).get("/")
-        assert response.headers["content-security-policy"] == "frame-ancestors 'none'"
+        assert (
+            response.headers["content-security-policy"]
+            == "frame-ancestors 'none'; frame-src 'self'"
+        )
+
+    def test_launch_page_keeps_app_frame_on_its_page(self):
+        """The bridge follows the frame's window, so an external page in the
+        frame could otherwise call the local server's tools."""
+        client = build_client(session=True)
+        launch = client.post("/api/launch", json={"tool": "greet"}).json()
+        response = client.get(launch)
+        assert response.status_code == 200
+        assert "frame-src 'self'" in response.headers["content-security-policy"]
+        _, after_load = response.text.split("await loaded;")
+        assert 'iframe.addEventListener("load"' in after_load
+        assert "await bridge.close()" in after_load
 
     def test_launch_page_sandboxes_app_frame(self):
         client = build_client(session=True)
@@ -659,7 +707,8 @@ class TestPages:
         assert forwarded.isdisjoint({"cookie", "origin", "referer", "sec-fetch-site"})
         assert "set-cookie" not in response.headers
         assert response.headers["content-security-policy"] == (
-            "frame-ancestors 'none'; sandbox allow-scripts allow-forms"
+            "frame-ancestors 'none'; frame-src 'self'; "
+            "sandbox allow-scripts allow-forms"
         )
 
     def test_proxy_closes_client_when_send_fails(self, monkeypatch: pytest.MonkeyPatch):

@@ -126,3 +126,51 @@ class TestUnionTypes:
         result = validator.validate_python({"id": 123, "data": None})
         assert result.id == 123
         assert result.data is None
+
+
+class TestObjectRootWithAnyOf:
+    """An object root that declares its shape only through anyOf."""
+
+    @pytest.fixture
+    def root_union(self):
+        return TypeAdapter(
+            json_schema_to_type(
+                {
+                    "type": "object",
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {"report_id": {"type": "integer"}},
+                            "required": ["report_id"],
+                        },
+                        {
+                            "type": "object",
+                            "properties": {"job_id": {"type": "string"}},
+                            "required": ["job_id"],
+                        },
+                    ],
+                }
+            )
+        )
+
+    def test_first_branch_hydrates_to_dataclass(self, root_union):
+        assert root_union.validate_python({"report_id": 1}).report_id == 1
+
+    def test_second_branch_hydrates_to_dataclass(self, root_union):
+        assert root_union.validate_python({"job_id": "j"}).job_id == "j"
+
+    def test_value_matching_no_branch_is_rejected(self, root_union):
+        with pytest.raises(ValidationError):
+            root_union.validate_python({"other": 1})
+
+    def test_root_with_properties_keeps_its_class(self):
+        validator = TypeAdapter(
+            json_schema_to_type(
+                {
+                    "type": "object",
+                    "properties": {"a": {"type": "integer"}},
+                    "anyOf": [{"required": ["a"]}],
+                }
+            )
+        )
+        assert validator.validate_python({"a": 1}).a == 1

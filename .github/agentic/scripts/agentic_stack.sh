@@ -17,7 +17,7 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize cloud-triage-sweep cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-vouch cloud-pr-review)
+DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-verify cloud-triage-finalize cloud-triage-sweep cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-vouch contributor-reassess cloud-pr-review fastmcp-stats)
 # Deployments replaced by scheduled code-node plans; deploy removes them.
 RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit)
 # Runs that must finish before a deploy. The sweep, memory sync and health check are short and
@@ -26,11 +26,28 @@ DRAIN=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake clo
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
 json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
+# Committed plans hold placeholders for the commit, this workspace's API URL and
+# the memory server URL (fastmcp_triage_config.memory_server.url), so no workspace
+# detail is committed. `fill FILTER FILE SHA` prints {plan} with them filled in.
+MEMORY_SERVER_URL=${MEMORY_SERVER_URL:-}
+load_memory_url() {
+  [[ -n $MEMORY_SERVER_URL ]] || MEMORY_SERVER_URL=$(
+    api GET /variables/name/fastmcp_triage_config | jq -er '.value.memory_server.url'
+  )
+}
+fill() {
+  load_memory_url
+  jq --arg sha "$3" --arg api "$PREFECT_API_URL" --arg memory "$MEMORY_SERVER_URL" \
+    "{plan: ($1 | tojson | gsub(\"__FASTMCP_SOURCE_SHA__\"; \$sha) | gsub(\"__PREFECT_API_URL__\"; \$api) | gsub(\"__MEMORY_SERVER_URL__\"; \$memory) | fromjson)}" \
+    "$2"
+}
+UNPINNED=__FASTMCP_SOURCE_SHA__
+
 validate() {
   local scratch role
   scratch=$(mktemp -d)
   for role in assess reproduce triage_review pr_review; do
-    jq '{plan: .}' "workflows/fastmcp-stack-$role.plan.json" > "$scratch/$role.json"
+    fill . "workflows/fastmcp-stack-$role.plan.json" "$UNPINNED" > "$scratch/$role.json"
     api POST /execution-plans/validate --data "@$scratch/$role.json" | jq -e '.valid == true'
   done
   rm -rf "$scratch"
@@ -58,7 +75,7 @@ validate_code_plans() {
   [[ -f ${files[0]} ]] || { echo 'No code-node plans in code-plans/' >&2; exit 1; }
   work=$(mktemp -d)
   for file in "${files[@]}"; do
-    jq '{plan: .plan}' "$file" > "$work/validate.json"
+    fill .plan "$file" "$UNPINNED" > "$work/validate.json"
     api POST /execution-plans/validate --data "@$work/validate.json" | jq -e '.valid == true' >/dev/null || {
       echo "$file is not a valid plan" >&2; exit 1;
     }
@@ -75,7 +92,7 @@ publish_code_plans() {
   for file in code-plans/*.json; do
     jq '{name: .flow}' "$file" > "$work/flow.json"
     flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
-    jq --arg sha "$revision" '{plan: (.plan | tojson | gsub("__FASTMCP_SOURCE_SHA__"; $sha) | fromjson)}' "$file" > "$work/plan.json"
+    fill .plan "$file" "$revision" > "$work/plan.json"
     version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
     api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
     api GET "/flows/$flow/execution-plan/schedules" > "$work/existing.json"
@@ -101,6 +118,44 @@ publish_code_plans() {
     fi
   done
   rm -rf "$work"
+}
+
+# The flow each committed agent plan is published to, keyed by plan role: the
+# stack roles and the triage plan from the issue automation, the PR reviewer from
+# the triage config.
+plan_pins() {
+  jq -e --slurpfile config "$2" '
+    [.[] | select(.name == "fastmcp-triage-on-github-issue")][0].actions[0].parameters.runtime
+    | .plans + {triage: .triage_plan, pr_review: $config[0].value.pr_review.plan}
+    | with_entries(select(.value.flow_id))' "$1"
+}
+
+# The role a committed plan file is published as: triage, or a stack role.
+plan_role() {
+  local role=${1#workflows/}
+  role=${role%.plan.json}
+  case $role in
+    fastmcp-triage) echo triage ;;
+    fastmcp-stack-*) echo "${role#fastmcp-stack-}" ;;
+    *) echo "No role for $1" >&2; return 1 ;;
+  esac
+}
+
+# Publish and activate each changed plan on its flow; print the new pins. The
+# plans were validated before registration.
+publish_plans() {
+  local changed=$1 pins=$2 work=$3 file role flow version result='{}'
+  while read -r file; do
+    role=$(plan_role "$file")
+    flow=$(jq -er --arg role "$role" '.[$role].flow_id' "$pins")
+    fill . "$file" "$UNPINNED" > "$work/plan.json"
+    version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
+    api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
+    result=$(jq -c --arg role "$role" --arg flow "$flow" --arg version "$version" \
+      '.[$role] = {flow_id: $flow, version_id: $version}' <<<"$result")
+    echo "published $file to $flow as $version" >&2
+  done < "$changed"
+  echo "$result"
 }
 
 # Distinct source_sha values pinned by the two triage automations, as a JSON list.
@@ -143,9 +198,22 @@ case "${1:-}" in
     }
     # Compare built plans, not their sources: a change to a runtime-only part of the
     # plan modules (an output validator) leaves every plan the same.
-    git diff --quiet "$current" "$revision" -- 'workflows/*.plan.json' workflows/stack-models.json || {
-      echo "Execution plans changed since $current; publish them and update the automations' plan versions by hand" >&2; exit 1;
-    }
+    git diff --relative --name-only "$current" "$revision" -- 'workflows/*.plan.json' > "$scratch/changed-plans"
+    if [[ -s $scratch/changed-plans ]]; then
+      api GET /variables/name/fastmcp_triage_config > "$scratch/config.json"
+      plan_pins "$scratch/automations.json" "$scratch/config.json" > "$scratch/pins.json"
+      # Every changed plan needs a pinned flow before anything is registered.
+      while read -r file; do
+        role=$(plan_role "$file")
+        jq -e --arg role "$role" '.[$role].flow_id' "$scratch/pins.json" >/dev/null || {
+          echo "No pinned flow for $file" >&2; exit 1;
+        }
+        fill . "$file" "$UNPINNED" > "$scratch/plan.json"
+        api POST /execution-plans/validate --data "@$scratch/plan.json" | jq -e '.valid == true' >/dev/null || {
+          echo "$file is not a valid plan" >&2; exit 1;
+        }
+      done < "$scratch/changed-plans"
+    fi
     validate
     validate_code_plans
     jq -n --argjson names "$(json_list "${DRAIN[@]}")" \
@@ -159,12 +227,26 @@ case "${1:-}" in
     }
     register
     publish_code_plans "$revision"
-    # Flows refuse to run while their deployment version differs from the pinned
-    # source_sha, so repin both automations immediately after registration.
+    # A batch refuses to run an agent plan that isn't its flow's active version, and
+    # flows refuse to run while their deployment version differs from the pinned
+    # source_sha, so activate changed plans and repin both automations right after
+    # registration.
+    if [[ -s $scratch/changed-plans ]]; then
+      publish_plans "$scratch/changed-plans" "$scratch/pins.json" "$scratch" > "$scratch/new-pins.json"
+      if jq -e '.pr_review' "$scratch/new-pins.json" >/dev/null; then
+        jq --slurpfile pins "$scratch/new-pins.json" \
+          '{value: (.value | .pr_review.plan = $pins[0].pr_review)}' "$scratch/config.json" > "$scratch/config-patch.json"
+        api PATCH /variables/name/fastmcp_triage_config --data "@$scratch/config-patch.json" >/dev/null
+      fi
+    else
+      echo '{}' > "$scratch/new-pins.json"
+    fi
     for name in "${TRIGGERS[@]}"; do
-      jq --arg name "$name" --arg sha "$revision" '
+      jq --arg name "$name" --arg sha "$revision" --slurpfile pins "$scratch/new-pins.json" '
         .[] | select(.name == $name)
         | .actions[0].parameters.runtime.source_sha = $sha
+        | .actions[0].parameters.runtime.plans += ($pins[0] | del(.triage, .pr_review))
+        | if $pins[0].triage then .actions[0].parameters.runtime.triage_plan = $pins[0].triage else . end
         | with_entries(select(.key | IN("name","description","enabled","tags","trigger","actions","actions_on_trigger","actions_on_resolve")))' \
         "$scratch/automations.json" > "$scratch/$name.json"
       id=$(jq -er --arg name "$name" '.[] | select(.name == $name) | .id' "$scratch/automations.json")
