@@ -23,6 +23,38 @@ def test_deliver_posts_only_what_the_agent_wrote(monkeypatch, decision, posted):
     assert delivery == {"posted": bool(posted), "why": decision["why"]}
 
 
+def test_check_post_that_only_repeats_recent_posts_is_dropped(monkeypatch):
+    sent = []
+    monkeypatch.setattr(digest, "post", sent.append)
+    recent = [
+        {"text": "Assign <https://github.com/PrefectHQ/fastmcp/issues/7248|#7248>"}
+    ]
+    repeat = {"post": True, "text": "Still waiting: #7248", "why": "blocked"}
+    fresh = {"post": True, "text": "Security report #7600, and #7248", "why": "new"}
+
+    check = {"context": {"mode": "check", "recent": recent}}
+    assert digest.deliver(repeat, check)["delivery"]["posted"] is False
+    assert digest.deliver(fresh, check)["delivery"]["posted"] is True
+    # The morning digest is the one place repeats are allowed.
+    morning = {"context": {"mode": "morning", "recent": recent}}
+    assert digest.deliver(repeat, morning)["delivery"]["posted"] is True
+    assert sent == [fresh["text"], repeat["text"]]
+
+
+def test_digest_runs_only_on_weekdays_in_working_hours():
+    from pathlib import Path
+
+    from flows.plans import build_code_plans
+
+    workflows = Path(__file__).parents[1] / "workflows"
+    schedules = build_code_plans(workflows)["digest"]["schedules"]
+    for entry in schedules:
+        minute, hour, _, _, weekdays = entry["schedule"]["cron"].split()
+        assert entry["schedule"]["timezone"] == "America/Chicago"
+        assert weekdays == "1-5"
+        assert all(8 <= int(h) < 17 for h in hour.split(","))
+
+
 def test_deliver_refuses_a_decision_outside_the_schema():
     with pytest.raises(ValidationError):
         digest.deliver({"post": True, "text": "x"})

@@ -48,8 +48,10 @@ from flows.vouch import load_standing
 # are, so each one waits on a maintainer to assign the contributor or decline, and
 # nothing else would ever ask him (#6820, #6821).
 #
-# `morning` runs once a day for the digest. `check` runs every few hours and posts only
-# when the agent finds something that shouldn't wait for the morning.
+# `morning` runs each weekday morning for the digest. `check` runs twice in the working
+# day and posts only something new that shouldn't wait for the next morning. It never
+# sees the closed contributions (those wait for the digest), and `deliver` drops a
+# check post that only names items an earlier post already named.
 
 REPOSITORY = "PrefectHQ/fastmcp"
 QUEUE_URL = f"https://github.com/{REPOSITORY}/issues?q=" + quote(
@@ -315,17 +317,42 @@ def gather_context(mode: Literal["morning", "check"]) -> dict:
             "now": now.isoformat(),
             "queue_url": QUEUE_URL,
             "queue": [queue_entry(item, now) for item in waiting(read.pages)],
-            "closed_contributions": gate_closed(read.request, load_standing(), now),
+            "closed_contributions": gate_closed(read.request, load_standing(), now)
+            if mode == "morning"
+            else [],
             "runs": intake_runs(now - timedelta(hours=24)),
-            "recent": artifacts(POSTED_KEY, 3),
+            "recent": artifacts(POSTED_KEY, 8),
         }
     }
 
 
+def numbers_in(text: str) -> set[int]:
+    return {int(n) for n in re.findall(r"(?:#|/(?:issues|pull)/)(\d+)", text)}
+
+
+def repeats(text: str, recent: list[dict]) -> bool:
+    """Whether every item `text` names was already named in a recent post."""
+    named = numbers_in(text)
+    said = set().union(*(numbers_in(post.get("text") or "") for post in recent))
+    return bool(named) and named <= said
+
+
 def deliver(decision: dict, context: dict | None = None) -> dict:
-    """The deliver code node: post what the agent wrote, if it wrote anything."""
+    """The deliver code node: post what the agent wrote, if it wrote anything.
+
+    A check post that only repeats items already posted is dropped: the same ask
+    every few hours is what taught the maintainer to ignore the channel.
+    """
     result = Digest.model_validate(decision)
+    gathered = (context or {}).get("context", context or {})
     posted = result.post and bool(result.text.strip())
+    why = result.why
+    if (
+        posted
+        and gathered.get("mode") == "check"
+        and repeats(result.text, gathered.get("recent") or [])
+    ):
+        posted, why = False, f"Dropped as a repeat of a recent post. {why}"[:1000]
     if posted:
         post(result.text)
-    return {"delivery": {"posted": posted, "why": result.why}}
+    return {"delivery": {"posted": posted, "why": why}}

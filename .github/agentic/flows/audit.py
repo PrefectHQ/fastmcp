@@ -361,6 +361,31 @@ def gather_context(hours: int) -> dict:
     }
 
 
+def last_report() -> dict | None:
+    with get_client(sync_client=True) as client:
+        found = client.read_artifacts(
+            artifact_filter=ArtifactFilter(key={"any_": [REPORT_KEY]}),
+            sort=ArtifactSort.CREATED_DESC,
+            limit=1,
+        )
+    data = found[0].data if found else None
+    return data if isinstance(data, dict) else None
+
+
+def already_reported(mistakes: list[dict], previous: dict | None) -> bool:
+    """Whether every mistake was in the previous report, so posting would repeat it.
+
+    A mistake is the same one only when the issue and the write match: a new write
+    on an issue reported before (a close after a label) needs a different undo.
+    """
+
+    def key(mistake: dict) -> tuple:
+        return mistake.get("number"), mistake.get("write")
+
+    before = {key(m) for m in (previous or {}).get("mistakes") or []}
+    return bool(mistakes) and {key(m) for m in mistakes} <= before
+
+
 def deliver(decision: dict, context: dict | None = None) -> dict:
     """The deliver code node: keep the report, and post it when the auditor says so.
 
@@ -369,6 +394,7 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
     """
     result = Audit.model_validate(decision)
     gathered = (context or {}).get("context", context or {})
+    previous = last_report()
     retain(
         {
             "at": datetime.now(UTC).isoformat(),
@@ -392,13 +418,22 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
             "why": result.why,
         }
     )
+    numbers = [mistake.number for mistake in result.mistakes]
     posted = result.post and bool(result.text.strip())
+    why = result.why
+    mistakes = [mistake.model_dump() for mistake in result.mistakes]
+    if (
+        posted
+        and not gathered.get("reversals")
+        and already_reported(mistakes, previous)
+    ):
+        posted, why = False, f"Dropped as a repeat of the last report. {why}"[:1000]
     if posted:
         post(result.text)
     return {
         "delivery": {
             "posted": posted,
-            "mistakes": [mistake.number for mistake in result.mistakes],
-            "why": result.why,
+            "mistakes": numbers,
+            "why": why,
         }
     }

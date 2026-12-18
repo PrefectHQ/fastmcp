@@ -182,7 +182,7 @@ def test_launches_coalesce_per_github_item_and_fetch_after_the_window(automation
         assert config["actions"][0]["schedule_after"] == 60
 
 
-@pytest.mark.parametrize("state", ["Failed", "Crashed", "TimedOut", "Degraded"])
+@pytest.mark.parametrize("state", ["Failed", "Crashed", "TimedOut"])
 def test_failure_alert_is_once_at_intake_not_each_child(automations, state):
     configs, controller, intake = automations
     trigger = AutomationCore.model_validate(
@@ -210,31 +210,27 @@ def test_failure_alert_is_once_at_intake_not_each_child(automations, state):
         assert (trigger.covers(event) and trigger.expects(event.event)) is expected
 
 
+def test_failure_alert_skips_degraded_runs(automations):
+    # An issue triage gave up on reaches Slack through the weekday health check,
+    # by name and in office hours, not as a page at 3am.
+    configs, _, _ = automations
+    trigger = AutomationCore.model_validate(
+        configs["fastmcp-triage-failure-alert"]
+    ).trigger
+    assert not trigger.expects("prefect.flow-run.Degraded")
+
+
 def test_failure_alert_shows_the_cause_and_one_run_link(automations):
     configs, _, _ = automations
     register_user_template_filters(
         {"ui_url": lambda run: "https://app.prefect.cloud/runs/" + run["id"]}
     )
-    message = render_user_template_sync(
-        configs["fastmcp-triage-failure-alert"]["actions"][0]["body"],
-        {
-            "flow_run": {
-                "id": "run",
-                "state": {
-                    "name": "Degraded",
-                    "message": "#4866: contribution verification did not complete",
-                },
-            },
-        },
-    )
-    assert "triage gave up on an issue after 3 tries" in message
-    assert "#4866: contribution verification did not complete" in message
-    assert message.count("https://app.prefect.cloud/runs/run") == 1
     failed = render_user_template_sync(
         configs["fastmcp-triage-failure-alert"]["actions"][0]["body"],
         {"flow_run": {"id": "run", "state": {"name": "Failed", "message": "boom"}}},
     )
     assert failed.startswith("❌ triage failed before finishing\nboom\n")
+    assert failed.count("https://app.prefect.cloud/runs/run") == 1
 
 
 @pytest.mark.parametrize("kind", ["issue", "pr"])
