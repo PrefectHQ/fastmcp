@@ -78,6 +78,7 @@ from fastmcp.server.auth.auth import (
     TokenHandler,
     TokenVerificationError,
     TokenVerifier,
+    _body_limited_endpoint,
 )
 from fastmcp.server.auth.cimd import CIMDClientManager
 from fastmcp.server.auth.handlers.authorize import AuthorizationHandler
@@ -2820,7 +2821,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 custom_routes.append(
                     Route(
                         path="/authorize",
-                        endpoint=authorize_handler.handle,
+                        endpoint=_body_limited_endpoint(authorize_handler.handle),
                         methods=["GET", "POST"],
                     )
                 )
@@ -2853,8 +2854,9 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 custom_routes.append(
                     Route(
                         path="/token",
-                        endpoint=cors_middleware(
-                            token_handler.handle, ["POST", "OPTIONS"]
+                        endpoint=_body_limited_endpoint(
+                            token_handler.handle,
+                            cors_methods=["POST", "OPTIONS"],
                         ),
                         methods=["POST", "OPTIONS"],
                     )
@@ -2900,8 +2902,9 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 custom_routes.append(
                     Route(
                         path="/register",
-                        endpoint=cors_middleware(
-                            registration_handler.handle, ["POST", "OPTIONS"]
+                        endpoint=_body_limited_endpoint(
+                            registration_handler.handle,
+                            cors_methods=["POST", "OPTIONS"],
                         ),
                         methods=["POST", "OPTIONS"],
                     )
@@ -2974,7 +2977,9 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # Handle both GET (show page) and POST (submit) at /consent
         custom_routes.append(
             Route(
-                path="/consent", endpoint=self._handle_consent, methods=["GET", "POST"]
+                path="/consent",
+                endpoint=_body_limited_endpoint(self._handle_consent),
+                methods=["GET", "POST"],
             )
         )
 

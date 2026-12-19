@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -48,14 +48,21 @@ from mcp.server.auth.settings import (
     ClientRegistrationOptions,
     RevocationOptions,
 )
+from mcp.server.transport_security import (
+    DEFAULT_MAX_REQUEST_BODY_SIZE,
+    RequestBodyLimitMiddleware,
+)
 from mcp.shared.auth import JWT_BEARER_GRANT_TYPE, OAuthClientInformationFull
+from mcp.shared.inbound import MCP_PROTOCOL_VERSION_HEADER
 from pydantic import AnyHttpUrl, Field
 from starlette.datastructures import FormData
 from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
-from starlette.routing import Route
+from starlette.routing import Route, request_response
+from starlette.types import ASGIApp
 
 from fastmcp.utilities.logging import get_logger
 
@@ -63,6 +70,24 @@ if TYPE_CHECKING:
     from fastmcp.server.auth.cimd import CIMDClientManager
 
 logger = get_logger(__name__)
+
+
+def _body_limited_endpoint(
+    handler: Callable[[Request], Response | Awaitable[Response]],
+    *,
+    cors_methods: list[str] | None = None,
+) -> ASGIApp:
+    app: ASGIApp = RequestBodyLimitMiddleware(
+        request_response(handler), DEFAULT_MAX_REQUEST_BODY_SIZE
+    )
+    if cors_methods is None:
+        return app
+    return CORSMiddleware(
+        app=app,
+        allow_origins="*",
+        allow_methods=cors_methods,
+        allow_headers=[MCP_PROTOCOL_VERSION_HEADER],
+    )
 
 
 class AccessToken(_SDKAccessToken):
@@ -1228,8 +1253,9 @@ class OAuthProvider(
                 oauth_routes.append(
                     Route(
                         path="/token",
-                        endpoint=cors_middleware(
-                            token_handler.handle, ["POST", "OPTIONS"]
+                        endpoint=_body_limited_endpoint(
+                            token_handler.handle,
+                            cors_methods=["POST", "OPTIONS"],
                         ),
                         methods=["POST", "OPTIONS"],
                     )
