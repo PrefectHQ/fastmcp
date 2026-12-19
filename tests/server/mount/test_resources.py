@@ -429,6 +429,43 @@ async def test_client_reads_nested_namespaced_file_template(
 
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_proxied_and_outer_mounted_file_resource_readable(mode: str) -> None:
+    """Regression: file:///path resources mounted with a namespace must remain
+    readable when the server is wrapped in create_proxy() or mounted into a
+    second server.  URI normalizers (pydantic AnyUrl) collapse the double-slash
+    authority separator produced by the namespace transform, so a client that
+    reads back the advertised URI must still receive the resource content.
+    See https://github.com/PrefectHQ/fastmcp/issues/7472.
+    """
+    child = FastMCP("Child")
+
+    @child.resource("file:///tmp/report.txt")
+    def report() -> str:
+        return "report body"
+
+    mid = FastMCP("Mid")
+    mid.mount(child, namespace="a")
+
+    outer = FastMCP("Outer")
+    outer.mount(mid)
+
+    for label, server in [
+        ("proxy", create_proxy(mid)),
+        ("outer", outer),
+    ]:
+        async with Client(server, mode=mode) as client:
+            resources = await client.list_resources()
+            assert len(resources) == 1, f"{label}: expected 1 resource"
+            uri = str(resources[0].uri)
+            contents = await client.read_resource(uri)
+            assert len(contents) == 1, f"{label}: expected 1 content item"
+            assert isinstance(contents[0], TextResourceContents)
+            assert contents[0].text == "report body", (
+                f"{label}: read advertised URI {uri!r} returned wrong content"
+            )
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
 @pytest.mark.parametrize("proxy", [False, True])
 async def test_client_preserves_resource_uri_normalization(
     mode: str, proxy: bool

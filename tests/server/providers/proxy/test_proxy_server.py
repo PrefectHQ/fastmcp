@@ -12,7 +12,6 @@ from dirty_equals import Contains
 from mcp import MCPError
 from mcp_types import Annotations, Icon, TextContent, TextResourceContents
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import AnyUrl
 
 from fastmcp import FastMCP
 from fastmcp.client import Client
@@ -523,9 +522,9 @@ class TestTools:
 class TestResources:
     async def test_get_resources(self, proxy_server):
         resources = await proxy_server.list_resources()
-        assert [r.uri for r in resources] == Contains(
-            AnyUrl("data://users"),
-            AnyUrl("resource://wave"),
+        assert [str(r.uri) for r in resources] == Contains(
+            "data://users",
+            "resource://wave",
         )
         assert [r.name for r in resources] == Contains("get_users", "wave")
 
@@ -646,6 +645,29 @@ class TestResources:
                 r for r in resources if str(r.uri) == "resource://wave"
             )
             assert wave_resource.name == "overwritten_wave"
+
+    async def test_proxy_reads_http_resource_without_trailing_slash(self):
+        """HTTP resources advertised without a trailing slash must be readable through a proxy.
+
+        pydantic.AnyUrl normalizes http://host -> http://host/ so the stored key
+        and the client request must both resolve to the same canonical form.
+        """
+        backend = FastMCP("HTTPBackend")
+
+        @backend.resource("http://example.test")
+        def doc() -> str:
+            return "docs"
+
+        proxy = create_proxy(backend)
+        async with Client(proxy) as client:
+            resources = await client.list_resources()
+            uris = [str(r.uri) for r in resources]
+            assert any("example.test" in u for u in uris)
+
+            result = await client.read_resource("http://example.test")
+        assert len(result) == 1
+        assert isinstance(result[0], TextResourceContents)
+        assert result[0].text == "docs"
 
 
 class TestResourceTemplates:
@@ -1020,9 +1042,9 @@ async def test_proxy_handles_multiple_concurrent_tasks_correctly(
 
     assert list(results) == Contains("resources", "prompts", "tools")
     assert [p.name for p in results["prompts"]] == Contains("welcome")
-    assert [r.uri for r in results["resources"]] == Contains(
-        AnyUrl("data://users"),
-        AnyUrl("resource://wave"),
+    assert [str(r.uri) for r in results["resources"]] == Contains(
+        "data://users",
+        "resource://wave",
     )
     assert [r.name for r in results["resources"]] == Contains("get_users", "wave")
     assert [t.name for t in results["tools"]] == Contains(
