@@ -63,6 +63,8 @@ def _is_unconstrained_sequence(tp: Any) -> bool:
     these produce -- ``{"result": {"items": {}, "type": "array"}}`` -- constrains
     nothing, which is why `Any` itself is already excluded from inference. A
     fixed-length `tuple[Any, Any]` still pins its length, so it keeps its schema.
+    Making one of these optional (`list | None`) says nothing more about the
+    items, so a union counts when every arm other than `None` is unconstrained.
     """
     tp = _unwrap_type_alias(tp)
     if get_origin(tp) is Annotated:
@@ -70,6 +72,12 @@ def _is_unconstrained_sequence(tp: Any) -> bool:
     if tp in _UNCONSTRAINED_SEQUENCE_ORIGINS:
         return True
     origin = get_origin(tp)
+    if origin is Union or origin is types.UnionType:
+        return all(
+            _is_unconstrained_sequence(arm)
+            for arm in get_args(tp)
+            if arm is not type(None)
+        )
     if origin not in _UNCONSTRAINED_SEQUENCE_ORIGINS:
         return False
     args = get_args(tp)
