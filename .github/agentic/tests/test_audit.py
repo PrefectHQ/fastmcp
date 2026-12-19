@@ -4,7 +4,8 @@ import pytest
 from pydantic import ValidationError
 
 import flows.audit as audit
-from flows.plans import OUTPUTS, STANDALONE_ROLES, Audit
+import flows.digest as digest
+from flows.plans import OUTPUTS, Digest
 
 NOW = datetime(2026, 11, 24, 13, tzinfo=UTC)
 BOT = {"login": "fastmcp-triage-reviewer[bot]", "type": "Bot"}
@@ -33,9 +34,9 @@ def no_earlier_report(monkeypatch):
     monkeypatch.setattr(audit, "last_report", lambda: None)
 
 
-def test_deliver_keeps_the_report_and_posts_when_asked(monkeypatch):
+def test_morning_digest_keeps_the_audit_report_and_posts_once(monkeypatch):
     sent, kept = [], []
-    monkeypatch.setattr(audit, "post", sent.append)
+    monkeypatch.setattr(digest, "post", sent.append)
     monkeypatch.setattr(audit, "retain", kept.append)
     mistake = {
         "number": 7,
@@ -44,50 +45,24 @@ def test_deliver_keeps_the_report_and_posts_when_asked(monkeypatch):
         "undo": "remove it",
     }
     decision = {"mistakes": [mistake], "post": True, "text": "#7", "why": "one"}
+    context = {"mode": "morning", "audit": {"decision_outcomes": {}}}
 
-    delivery = audit.deliver(decision)["delivery"]
+    delivery = digest.deliver(decision, context)["delivery"]
 
     assert sent == ["#7"]
     assert kept[0]["mistakes"] == [mistake]
     assert delivery == {"posted": True, "mistakes": [7], "why": "one"}
 
 
-def test_deliver_stays_quiet_when_the_auditor_does(monkeypatch):
-    sent = []
-    monkeypatch.setattr(audit, "post", sent.append)
-    monkeypatch.setattr(audit, "retain", lambda report: None)
-    decision = {"mistakes": [], "post": False, "text": "", "why": "nothing wrong"}
-    assert audit.deliver(decision)["delivery"]["posted"] is False
-    assert sent == []
+def test_check_digest_keeps_no_audit_report(monkeypatch):
+    kept = []
+    monkeypatch.setattr(digest, "post", lambda text: None)
+    monkeypatch.setattr(audit, "retain", kept.append)
+    decision = {"post": False, "text": "", "why": "nothing new"}
 
+    digest.deliver(decision, {"mode": "check", "audit": None, "recent": []})
 
-def test_deliver_does_not_repeat_yesterdays_mistakes(monkeypatch):
-    sent = []
-    monkeypatch.setattr(audit, "post", sent.append)
-    monkeypatch.setattr(audit, "retain", lambda report: None)
-    before = {"number": 7, "write": "assigned", "why": "thin", "undo": "unassign"}
-    monkeypatch.setattr(audit, "last_report", lambda: {"mistakes": [before]})
-    mistake = {**before, "why": "still thin"}
-    decision = {"mistakes": [mistake], "post": True, "text": "#7", "why": "one"}
-
-    assert audit.deliver(decision)["delivery"]["posted"] is False
-    assert sent == []
-    # A reversal is news even when the mistake was reported before.
-    assert audit.deliver(decision, {"reversals": [{"number": 7}]})["delivery"]["posted"]
-    assert sent == ["#7"]
-
-
-def test_deliver_posts_a_new_write_on_an_issue_reported_before(monkeypatch):
-    sent = []
-    monkeypatch.setattr(audit, "post", sent.append)
-    monkeypatch.setattr(audit, "retain", lambda report: None)
-    before = {"number": 7, "write": "needs MRE", "why": "x", "undo": "remove it"}
-    monkeypatch.setattr(audit, "last_report", lambda: {"mistakes": [before]})
-    closed = {"number": 7, "write": "closed", "why": "x", "undo": "reopen"}
-    decision = {"mistakes": [closed], "post": True, "text": "#7", "why": "one"}
-
-    assert audit.deliver(decision)["delivery"]["posted"] is True
-    assert sent == ["#7"]
+    assert kept == []
 
 
 def test_recent_events_stop_at_the_window():
@@ -180,20 +155,18 @@ def test_subject_keeps_the_latest_human_comments():
     assert item["labels"] == ["bug"]
 
 
-def test_audit_is_a_standalone_role_that_only_reports():
-    assert OUTPUTS["audit"] is Audit
-    assert "audit" in STANDALONE_ROLES
-    Audit.model_validate(
-        {"mistakes": [], "post": False, "text": "", "why": "checked 4"}
+def test_audit_verdicts_ride_on_the_digest():
+    assert "audit" not in OUTPUTS
+    Digest.model_validate(
+        {"mistakes": [], "decisions": [], "post": False, "text": "", "why": "checked 4"}
     )
     with pytest.raises(ValidationError):
-        Audit.model_validate({"mistakes": [], "post": False, "text": "", "why": ""})
+        Digest.model_validate({"mistakes": [], "post": False, "text": "", "why": ""})
 
 
-def test_deliver_keeps_the_gathered_decision_outcomes(monkeypatch):
+def test_keep_carries_the_gathered_decision_outcomes(monkeypatch):
     """The report carries the outcomes gather counted, not only the verdicts."""
     kept = []
-    monkeypatch.setattr(audit, "post", lambda text: None)
     monkeypatch.setattr(audit, "retain", kept.append)
     context = {
         "decision_outcomes": {"open": 1},
@@ -209,9 +182,7 @@ def test_deliver_keeps_the_gathered_decision_outcomes(monkeypatch):
             }
         ],
     }
-    decision = {"mistakes": [], "post": False, "text": "", "why": "none"}
-
-    audit.deliver(decision, context)
+    audit.keep([], [], "none", context)
 
     assert kept[0]["decision_outcomes"] == {"open": 1}
     assert kept[0]["decision_records"] == [

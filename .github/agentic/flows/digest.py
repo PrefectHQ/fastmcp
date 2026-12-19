@@ -1,4 +1,4 @@
-"""The morning digest and the three-hourly check, a scheduled plan that posts to Slack.
+"""The morning digest (with the audit) and the midday checks, a scheduled plan that posts to Slack.
 
 The plan is built in `plans.py`; `gather_context` and `deliver` are its code nodes.
 """
@@ -49,7 +49,9 @@ from flows.vouch import load_standing
 # nothing else would ever ask him (#6820, #6821).
 #
 # `morning` runs each weekday morning for the digest. `check` runs twice in the working
-# day and posts only something new that shouldn't wait for the next morning. It never
+# day and posts only something new that shouldn't wait for the next morning. The
+# morning run also carries the audit of triage's own writes and decisions
+# (`audit.py`), so the maintainer gets one message a day, not two. It never
 # sees the closed contributions (those wait for the digest), and `deliver` drops a
 # check post that only names items an earlier post already named.
 
@@ -307,8 +309,13 @@ def post(text: str) -> None:
         )
 
 
-def gather_context(mode: Literal["morning", "check"]) -> dict:
-    """The gather code node: everything the digest agent reads."""
+def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
+    """The gather code node: everything the digest agent reads.
+
+    The morning run audits the last `hours` of triage's writes too.
+    """
+    from flows import audit
+
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
     return {
@@ -322,6 +329,7 @@ def gather_context(mode: Literal["morning", "check"]) -> dict:
             else [],
             "runs": intake_runs(now - timedelta(hours=24)),
             "recent": artifacts(POSTED_KEY, 8),
+            "audit": audit.gather_context(hours) if mode == "morning" else None,
         }
     }
 
@@ -343,8 +351,17 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
     A check post that only repeats items already posted is dropped: the same ask
     every few hours is what taught the maintainer to ignore the channel.
     """
+    from flows import audit
+
     result = Digest.model_validate(decision)
     gathered = (context or {}).get("context", context or {})
+    if gathered.get("audit") is not None:
+        audit.keep(
+            [mistake.model_dump() for mistake in result.mistakes],
+            [verdict.model_dump() for verdict in result.decisions],
+            result.why,
+            gathered["audit"],
+        )
     posted = result.post and bool(result.text.strip())
     why = result.why
     if (
@@ -355,4 +372,10 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
         posted, why = False, f"Dropped as a repeat of a recent post. {why}"[:1000]
     if posted:
         post(result.text)
-    return {"delivery": {"posted": posted, "why": why}}
+    return {
+        "delivery": {
+            "posted": posted,
+            "mistakes": [mistake.number for mistake in result.mistakes],
+            "why": why,
+        }
+    }

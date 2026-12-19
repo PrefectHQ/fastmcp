@@ -7,8 +7,12 @@ from datetime import UTC, datetime
 
 import httpx
 from prefect import flow, get_run_logger
+from prefect.client.orchestration import get_client
+from prefect.client.schemas.filters import ArtifactFilter
+from prefect.client.schemas.sorting import ArtifactSort
 from prefect.variables import Variable
 
+from flows.assessment import settled_key
 from flows.github import CONFIG_VARIABLE, GitHub, can_write
 from flows.memory import (
     REPOSITORY,
@@ -110,10 +114,28 @@ def triage_memory_sync(lookback_hours: int = 2, backfill: bool = False) -> int:
         def comments_of(number: int) -> list[dict]:
             return all_pages(github, f"repos/{REPOSITORY}/issues/{number}/comments")
 
-    written = sync(items, comments_of, index.replace)
+    # A backfill would read one artifact per item; outcomes arrive on later syncs.
+    written = sync(
+        items,
+        comments_of,
+        index.replace,
+        outcome_of=(lambda _: None) if backfill else settled_outcome,
+    )
     logger.info("Indexed %d items updated since %s", written, since.isoformat())
     update_contributors(items, github, logger, complete=backfill)
     return written
+
+
+def settled_outcome(number: int) -> dict | None:
+    """The outcome triage last settled on for an item (flows.item.keep_settled)."""
+    with get_client(sync_client=True) as client:
+        found = client.read_artifacts(
+            artifact_filter=ArtifactFilter(key={"any_": [settled_key(number)]}),
+            sort=ArtifactSort.CREATED_DESC,
+            limit=1,
+        )
+    data = found[0].data if found else None
+    return data if isinstance(data, dict) else None
 
 
 def writer(github: GitHub, login: str) -> bool:

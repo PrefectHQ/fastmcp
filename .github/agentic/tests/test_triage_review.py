@@ -7,9 +7,7 @@ import pytest
 from flows.plans import (
     apply_disposition,
     build_plans,
-    build_triage_plan,
     requires_review,
-    tier_models,
 )
 from flows.runtime import AgentPlan, Runtime
 
@@ -179,10 +177,7 @@ def test_operational_failures_are_not_triage_decisions():
 
 def test_only_private_sweeps_may_skip_adversarial_review():
     plans = {}
-    native = {
-        "source_sha": "b" * 40,
-        "triage_plan": AgentPlan(flow_id=uuid4(), version_id=uuid4()),
-    }
+    native = {"source_sha": "b" * 40}
     Runtime(plans=plans, **native)
     publishing = {
         **native,
@@ -226,76 +221,6 @@ def test_adversarial_standards_live_in_an_editable_repository_skill():
     assert "adversarial-review skill in instructions.files" in objective
 
 
-def test_private_sweep_without_reviewer_skips_sol(monkeypatch):
-    from datetime import UTC, datetime, timedelta
-
-    import flows.triage as controller
-    from flows.assessment import Batch
-
-    now = datetime.now(UTC)
-    batch = Batch.model_validate(
-        {
-            "id": "sweep",
-            "started_at": now,
-            "expires_at": now + timedelta(hours=1),
-            "groups": [
-                {
-                    "name": "g",
-                    "rationale": "sweep",
-                    "branch": "main",
-                    "base_sha": "a" * 40,
-                    "items": [{"issue_number": 7}],
-                }
-            ],
-        }
-    )
-    plans = {}
-    runtime = Runtime(
-        plans=plans,
-        source_sha="b" * 40,
-        triage_plan=AgentPlan(flow_id=uuid4(), version_id=uuid4()),
-    )
-    evidence = {"base_sha": "a" * 40}
-    monkeypatch.setattr(controller, "batch_owner", lambda *_: uuid4())
-    monkeypatch.setattr(controller, "saved", lambda *_: None)
-    monkeypatch.setattr(controller, "record", lambda *_: None)
-    monkeypatch.setattr(controller, "owner_alive", lambda *_: None)
-    monkeypatch.setattr(
-        controller,
-        "skills",
-        lambda _: {
-            "existing_instructions": {},
-            "assess_instructions": {},
-            "reproduce_instructions": {},
-        },
-    )
-    monkeypatch.setattr(controller, "collect", lambda *_: evidence)
-    monkeypatch.setattr(
-        controller,
-        "route_intake",
-        lambda _: {"route": "review_existing", "issue_number": 7},
-    )
-    monkeypatch.setattr(controller, "assessment_context", lambda _: {})
-    monkeypatch.setattr(
-        controller,
-        "run_native_triage",
-        lambda *_: ("existing_review", {"issue_number": 7}, [], evidence),
-    )
-
-    def no_sol(*_):
-        raise AssertionError("Sol review ran in a private sweep")
-
-    monkeypatch.setattr(controller, "judge", no_sol)
-    monkeypatch.setattr(controller, "usage_report", lambda _: {})
-    monkeypatch.setattr(controller, "revalidate", lambda result, *_: result)
-
-    result = controller.run_batch(batch, runtime)
-
-    assert result["bins"]["existing_review"] == [
-        {"issue_number": 7, "adversarial_review": None}
-    ]
-
-
 def test_model_tier_swaps_named_roles_and_keeps_the_reviewer():
     directory = Path(__file__).resolve().parents[1] / "workflows"
     default = build_plans(directory)
@@ -307,45 +232,6 @@ def test_model_tier_swaps_named_roles_and_keeps_the_reviewer():
         haiku["assess"]["nodes"]["assess"]["model"]["connection_id"]
         == default["assess"]["nodes"]["assess"]["model"]["connection_id"]
     )
-
-
-def test_triage_plan_follows_the_tier():
-    models = json.loads(
-        (
-            Path(__file__).resolve().parents[1] / "workflows/stack-models.json"
-        ).read_text()
-    )
-    plan = build_triage_plan(tier_models(models, "haiku"))
-    agents = [n for n in plan["nodes"].values() if n["kind"] == "AgentNode"]
-    assert agents and all(n["model"]["id"] == "claude-haiku-5-5" for n in agents)
-    assert all("Luna" not in n["label"] for n in agents)
-    default = build_triage_plan(models)
-    assert all(
-        n["model"]["id"] == "gpt-6-luna"
-        for n in default["nodes"].values()
-        if n["kind"] == "AgentNode"
-    )
-
-
-def test_triage_plan_has_no_deployment_nodes():
-    # Cloud only passes `parameters` to a DeploymentNode's child, so a deployment
-    # step can't wait on the assessment; intake verifies and bins instead.
-    models = json.loads(
-        (
-            Path(__file__).resolve().parents[1] / "workflows/stack-models.json"
-        ).read_text()
-    )
-    plan = build_triage_plan(models)
-    assert set(plan["nodes"]) == {"assess", "reproduce"}
-    assert {
-        (edge["from"].get("node", edge["from"].get("input")), edge["to"]["node"])
-        for edge in plan["edges"]
-    } == {
-        ("assess_request", "assess"),
-        ("reproduce_request", "reproduce"),
-        ("assess", "reproduce"),
-    }
-    assert set(plan["inputs"]) == {"assess_request", "reproduce_request"}
 
 
 def test_repeated_norm_check_keeps_the_first_evidence():

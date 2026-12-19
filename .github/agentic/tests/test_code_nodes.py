@@ -34,8 +34,13 @@ def test_each_code_node_calls_a_function_with_its_inputs():
             ]
             assert [a.arg for a in main.args.args] == list(node["inputs"])
             assert SOURCE_SHA in node["script"]
-            # The key is a Secret reference, never a literal.
-            assert set(node["runtime"]["env"]["PREFECT_API_KEY"]) == {"$ref"}
+            # The key is a Secret reference, never a literal, and the step that
+            # runs contributor code gets none.
+            env = node["runtime"]["env"]
+            if node["label"] == "Verify contribution":
+                assert env == {}
+            else:
+                assert set(env["PREFECT_API_KEY"]) == {"$ref"}
 
 
 def test_code_node_entry_points_exist():

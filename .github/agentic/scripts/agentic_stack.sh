@@ -17,16 +17,19 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake cloud-triage-sweep cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
-# Deployments that no longer exist (replaced by scheduled code-node plans, or folded into
-# intake); deploy removes them.
-RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch)
+DEPLOYMENTS=(cloud-triage-intake cloud-triage-sweep cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
+# Deployments that no longer exist (replaced by code-node plans, or folded into
+# intake); deploy removes them. The batch controller and verification deployment
+# became the item plan (code-plans/item.json).
+RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification)
 # Runs that must finish before a deploy. The sweep, memory sync and health check are short and
 # always have a scheduled run queued, so they are registered but never waited on.
 # Plan files of roles whose flows were deleted. An older commit still has them, so a
 # rollback skips them instead of refusing for want of a pinned flow.
-RETIRED_PLANS=(workflows/fastmcp-stack-assess.plan.json workflows/fastmcp-stack-reproduce.plan.json)
-DRAIN=(cloud-stack-batch cloud-contribution-verification cloud-triage-intake)
+# Code-plan flows whose plan was folded into another (the audit into the digest).
+RETIRED_FLOWS=(fastmcp-stack-audit)
+RETIRED_PLANS=(workflows/fastmcp-stack-assess.plan.json workflows/fastmcp-stack-reproduce.plan.json workflows/fastmcp-triage.plan.json)
+DRAIN=(cloud-triage-intake)
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
 json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
@@ -122,25 +125,33 @@ publish_code_plans() {
       echo "removed deployment $name"
     fi
   done
+  for name in "${RETIRED_FLOWS[@]}"; do
+    # An older checkout (a rollback) may still publish this flow's plan.
+    if jq -se --arg name "$name" 'any(.[]; .flow == $name)' code-plans/*.json >/dev/null; then
+      continue
+    fi
+    if api GET "/flows/name/$name" > "$work/retired.json" 2>/dev/null; then
+      api DELETE "/flows/$(jq -er .id "$work/retired.json")" >/dev/null
+      echo "removed flow $name"
+    fi
+  done
   rm -rf "$work"
 }
 
 # The flow each committed agent plan is published to, keyed by plan role: the
-# stack roles and the triage plan from the issue automation, the PR reviewer from
-# the triage config.
+# stack roles from the issue automation, the PR reviewer from the triage config.
 plan_pins() {
   jq -e --slurpfile config "$2" '
     [.[] | select(.name == "fastmcp-triage-on-github-issue")][0].actions[0].parameters.runtime
-    | .plans + {triage: .triage_plan, pr_review: $config[0].value.pr_review.plan}
+    | .plans + {pr_review: $config[0].value.pr_review.plan}
     | with_entries(select(.value.flow_id))' "$1"
 }
 
-# The role a committed plan file is published as: triage, or a stack role.
+# The role a committed plan file is published as: a stack role.
 plan_role() {
   local role=${1#workflows/}
   role=${role%.plan.json}
   case $role in
-    fastmcp-triage) echo triage ;;
     fastmcp-stack-*) echo "${role#fastmcp-stack-}" ;;
     *) echo "No role for $1" >&2; return 1 ;;
   esac
@@ -251,9 +262,8 @@ case "${1:-}" in
       jq --arg name "$name" --arg sha "$revision" --slurpfile pins "$scratch/new-pins.json" '
         .[] | select(.name == $name)
         | .actions[0].parameters.runtime.source_sha = $sha
-        | .actions[0].parameters.runtime |= (del(.triage_verify_id, .triage_finalize_id) | .plans |= del(.assess, .reproduce))
+        | .actions[0].parameters.runtime |= (del(.triage_verify_id, .triage_finalize_id, .triage_plan, .verification_id) | .plans |= del(.assess, .reproduce))
         | .actions[0].parameters.runtime.plans += ($pins[0] | del(.triage, .pr_review))
-        | if $pins[0].triage then .actions[0].parameters.runtime.triage_plan = $pins[0].triage else . end
         | with_entries(select(.key | IN("name","description","enabled","tags","trigger","actions","actions_on_trigger","actions_on_resolve")))' \
         "$scratch/automations.json" > "$scratch/$name.json"
       id=$(jq -er --arg name "$name" '.[] | select(.name == $name) | .id' "$scratch/automations.json")
