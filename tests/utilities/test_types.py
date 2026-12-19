@@ -1,5 +1,6 @@
 import base64
 import os
+from collections.abc import Callable
 from typing import Annotated, Any, cast
 
 import pytest
@@ -661,6 +662,12 @@ class TestReplaceType:
             ),  # list[int] will match before int
             (list[int | bool], {int: str}, list[str | bool]),
             (list[list[int]], {int: str}, list[list[str]]),
+            # Callable parameter types arrive as a list in get_args()
+            (Callable[[int], str], {}, Callable[[int], str]),
+            (Callable[[int], str], {int: float}, Callable[[float], str]),
+            # Unhashable Annotated metadata cannot be a type_map key
+            (Annotated[int, [1, 2]], {int: str}, Annotated[str, [1, 2]]),
+            (Annotated[int, {"k": 1}], {int: str}, Annotated[str, {"k": 1}]),
         ],
     )
     def test_replace_type(self, input, type_map, expected):

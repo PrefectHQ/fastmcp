@@ -1,6 +1,6 @@
 import json
 import typing
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -163,6 +163,24 @@ class TestToolFromFunctionOutputSchema:
 
         tool = Tool.from_function(func)
         # Image, Audio, File types don't generate output schemas since they're converted to content directly
+        assert tool.output_schema is None
+
+    @pytest.mark.parametrize(
+        "annotation",
+        [
+            Callable[[int], str],
+            Callable[..., str],
+            Callable,
+            list[Callable[[int], str]],
+        ],
+    )
+    async def test_callable_return_annotation_no_output_schema(self, annotation):
+        # A callable is not JSON-serializable output, so registration should
+        # degrade to no inferred output schema rather than crash (#7553).
+        def func() -> annotation:
+            return str
+
+        tool = Tool.from_function(func)
         assert tool.output_schema is None
 
     async def test_tool_result_return_annotation_no_output_schema(self):
