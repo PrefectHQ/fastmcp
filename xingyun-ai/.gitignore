@@ -3,7 +3,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# 真实配置：账号密码和令牌，绝不入库
+# 真实配置：账号密码、令牌、部署目标（deploy.env），绝不入库
 .env
 *.env
 !.env.example

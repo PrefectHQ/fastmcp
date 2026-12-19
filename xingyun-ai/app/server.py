@@ -149,7 +149,7 @@ def build_server(settings: Settings, *, transport: httpx.AsyncBaseTransport | No
             {
                 "status": "ok",
                 "version": __version__,
-                # 镜像构建时写入的提交号，用来确认 91 上跑的是哪一次发布
+                # 镜像构建时写入的提交号，用来确认服务器上跑的是哪一次发布
                 "commit": os.environ.get("XINGYUN_AI_COMMIT", "unknown"),
                 "erp_configured": settings.erp_configured,
                 "erp_logged_in": erp.logged_in,

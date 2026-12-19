@@ -1,4 +1,4 @@
-# 与装箱计算服务同一款基础镜像（91 上通过 daocloud 镜像源拉取）
+# 基础镜像经 daocloud 镜像源拉取
 FROM docker.m.daocloud.io/library/python:3.12-slim
 
 # PIP_INDEX_URL 可在构建时换成国内镜像源：

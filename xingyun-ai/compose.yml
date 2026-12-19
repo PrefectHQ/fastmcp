@@ -1,9 +1,9 @@
 # xingyun-ai：星云 ERP 的 MCP 网关（只读）
 #
-# 独立于主栈（~/apps/xingyun-stack），只共享主栈的容器网络，
+# 独立于 ERP 主栈，只共享主栈的容器网络（见文末 networks），
 # 这样能以 http://erp:8080 访问 ERP，又不用改主栈的任何文件。
 #
-#   首次：cp xingyun-ai.env.example xingyun-ai.env && chmod 600 xingyun-ai.env && 填写真实值
+#   首次：cp .env.example xingyun-ai.env && chmod 600 xingyun-ai.env && 填写真实值
 #   启动：sg docker -c "docker compose up -d --build"
 #   看日志：sg docker -c "docker compose logs -f --tail 100"
 #   停止并移除：sg docker -c "docker compose down"
@@ -15,7 +15,7 @@ services:
     build:
       context: .
       args:
-        # 91 直连 PyPI 慢或失败时，改成下面的阿里云镜像源
+        # 服务器直连 PyPI 慢或失败时，改成下面的阿里云镜像源
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
         # 发布的提交号（deploy.sh 会传入），显示在 /health 里
         GIT_COMMIT: ${GIT_COMMIT:-unknown}

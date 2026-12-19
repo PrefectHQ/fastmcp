@@ -5,8 +5,17 @@
 
 ```
 内网 AI 客户端 ──HTTP /mcp，Bearer 共享令牌──▶ xingyun-ai ──REST，X-Auth-Token──▶ erp:8080
-                （91:8090，不经 nginx）          FastMCP        User-Agent: xingyun-ai/<版本>
+               （<服务器>:8090，不经 nginx）   FastMCP       User-Agent: xingyun-ai/<版本>
 ```
+
+## 这个目录是什么
+
+本目录是 FastMCP 框架源码仓库（`Mini-Bar/fastmcp`，上游 [PrefectHQ/fastmcp](https://github.com/PrefectHQ/fastmcp) 的 fork）里的一个子目录，
+放在分支 `xingyun-ai` 上，网关的改动和发布都在这个分支上做。
+
+- 这个分支基于**官方稳定版标签 `v4.2.10`**。仓库里的框架源码（`fastmcp_slim/` 等）就是这一版的原文，只用来读实现。
+- 镜像里装的 FastMCP 是 PyPI 上**官方发布的同一个版本**，在 `requirements.txt` 里锁死，不是从本仓库的源码构建的。
+- `main` 分支保持跟上游一致，不放网关的东西。
 
 ## 现状与边界
 
@@ -47,13 +56,16 @@
 
 ## 本地开发
 
+都在本目录里操作。网关用自己的 `.venv`，里面装的是 PyPI 官方发布的 FastMCP，和线上镜像一致。
+不要拿仓库根目录的 `.venv` 来跑网关：那一套装的是框架源码的可编辑安装，版本不一定相同。
+
 ```bash
-# 1. 建虚拟环境（用本机已有的 Python 3.11，不新装 Python）
-E:/Miniconda3/envs/py311/python.exe -m venv .venv
-.venv/Scripts/python.exe -m pip install -r requirements-dev.txt
+# 1. 建虚拟环境。用本机已有的 Python（3.11 或以上），不新装 Python
+<python可执行文件> -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt     # Linux / macOS 是 .venv/bin/python
 
 # 2. 配置
-cp .env.example .env     # 填 ERP_BASE_URL=http://127.0.0.1:8088、ERP_TENANT_ID、开发环境账号、令牌
+cp .env.example .env     # 填 ERP_BASE_URL（本地 ERP 的地址）、ERP_TENANT_ID、开发环境账号、令牌
 
 # 3. 单元测试（不连 ERP）
 .venv/Scripts/python.exe -m pytest -q
@@ -65,22 +77,22 @@ cp .env.example .env     # 填 ERP_BASE_URL=http://127.0.0.1:8088、ERP_TENANT_I
 
 ## 配置项
 
-见 `.env.example`，每一项都有说明。真实值的文件（`.env`、`xingyun-ai.env`）不入库。
+见 `.env.example`，每一项都有说明。真实值的文件（`.env`、`xingyun-ai.env`、`deploy.env`）不入库。
 
-## 部署到 91
+## 部署
 
-网关是一个独立的小栈，目录 `/home/zzhco/apps/xingyun-ai/`。它只共享主栈的容器网络，
-**不改主栈的任何文件**。
+网关是一个独立的小栈，放在服务器上自己的目录里（`deploy.env` 的 `DEPLOY_DIR`）。
+它只共享 ERP 主栈的容器网络，**不改主栈的任何文件**。
 
-首次部署（已经做过一次，重装时参考）：
+首次部署（重装时参考）：
 
 ```bash
-# 91 上
-mkdir -p ~/apps/xingyun-ai && cd ~/apps/xingyun-ai
+# 服务器上
+mkdir -p <部署目录> && cd <部署目录>
 tar -xzf xingyun-ai-src.tar.gz                    # 传入的源码包
 cp .env.example xingyun-ai.env && chmod 600 xingyun-ai.env
-vim xingyun-ai.env                                # ERP_BASE_URL=http://erp:8080、ERP_TENANT_ID=1001、账号密码、令牌
-sg docker -c "docker compose up -d --build"
+vim xingyun-ai.env                                # ERP_BASE_URL、ERP_TENANT_ID、账号密码、令牌
+sg docker -c "docker compose up -d --build"       # 账号已在 docker 组的话，直接 docker compose up -d --build
 ```
 
 - 改了配置：`sg docker -c "docker compose up -d"`（重建容器使新配置生效）。
@@ -89,23 +101,26 @@ sg docker -c "docker compose up -d --build"
 
 ## 更新发布流程
 
-代码在 GitHub（`Mini-Bar/xingyun-ai`）。91 连不上 GitHub，所以发布不走 `git pull`，
-而是把本地**已提交**的内容打包上传：
+服务器连不上 GitHub，所以发布不走 `git pull`，而是把本地**已提交**的内容打包上传：
 
 ```bash
 ./deploy.sh
 ```
 
-脚本依次做：检查工作区没有未提交的改动 → 跑单元测试 → 打包当前提交 → 上传 91 →
+部署目标（哪台服务器、哪个目录、哪个端口）写在本目录的 `deploy.env` 里，这个文件不入库。
+第一次用先 `cp deploy.env.example deploy.env` 再填。
+
+脚本依次做：检查本目录没有未提交或未跟踪的文件 → 跑单元测试 → 打包当前提交里的本目录 → 上传 →
 重建镜像并重启容器 → 健康检查，并核对 `/health` 里的提交号和本次发布的一致。
 
 所以日常改东西的节奏是：改代码 → `pytest` → `git commit` → `git push`（备份到 GitHub）→
-`./deploy.sh`（同步到 91）。
+`./deploy.sh`（同步到服务器）。
 
-- 忘了提交就发布，脚本会拦住。91 上跑的永远是仓库里的某个提交。
-- 91 直连 PyPI 失败时：`PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple ./deploy.sh`。
-- 回到旧版本：`git checkout <旧提交>` 后再 `./deploy.sh`，完了切回 `main`。
-- 确认 91 上跑的是哪个提交：`curl http://10.16.100.91:8090/health`，看 `commit`。
+- `/health` 里的提交号是整个仓库的提交号（框架源码和网关在同一个仓库里）。
+- 忘了提交就发布，脚本会拦住。服务器上跑的永远是仓库里的某个提交。
+- 服务器直连 PyPI 失败时：`PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple ./deploy.sh`。
+- 回到旧版本：`git checkout <旧提交>` 后再 `./deploy.sh`，完了切回 `xingyun-ai`。
+- 确认服务器上跑的是哪个提交：`curl http://<服务器>:8090/health`，看 `commit`。
 
 ## 客制化指南
 
@@ -117,21 +132,32 @@ sg docker -c "docker compose up -d --build"
 | 分页默认条数和上限 | 环境变量 `TOOL_PAGE_SIZE_DEFAULT` / `TOOL_PAGE_SIZE_MAX` |
 | 限流、返回体上限 | `app/server.py` 的 `RATE_PER_SECOND` / `RATE_BURST` / `MAX_RESPONSE_BYTES` |
 | 登录失败后的冷却时间 | `app/erp/client.py` 顶部的几个常量 |
-| ERP 地址、账号、令牌、端口 | 91 上的 `xingyun-ai.env`（本地开发是 `.env`） |
+| ERP 地址、账号、令牌、端口 | 服务器上的 `xingyun-ai.env`（本地开发是 `.env`） |
+| 发布到哪台服务器、哪个目录 | 本目录的 `deploy.env` |
 | 服务名、版本号 | `app/server.py` 的 `name=`，`app/__init__.py` 的 `__version__` |
 
 每次改完跑 `pytest -q`，给新工具或新规则补一条测试，再提交发布。加工具的详细步骤见下文。
 
 ### 关于 FastMCP 框架源码
 
-镜像里装的是官方发布的 FastMCP 4.2.10，版本在 `requirements.txt` 里锁死。
-`E:\ZZHCO\projects\fastmcp` 是框架本身的源码仓库（你的 fork），用来读实现、跟上游更新。
-日常加工具、改规则都不需要动它。只有确实要改框架本身时，才需要让镜像改用从 fork 构建出来的包，
+镜像里装的是 PyPI 官方发布的 FastMCP，版本在 `requirements.txt` 里锁死（现在是 4.2.10）。
+仓库里的框架源码停在官方稳定版标签 `v4.2.10`，和它对得上：读源码看到的就是线上跑的那一版。
+
+跟进新的官方稳定版时，两边要一起动，保持“读到的源码 = 线上跑的版本”：
+
+```bash
+git remote add upstream https://github.com/PrefectHQ/fastmcp.git   # 只需做一次
+git fetch upstream --tags
+git merge v4.2.11                                                 # 框架源码推进到新的稳定版
+# 再把 requirements.txt 里的 fastmcp== 改成同一版本，重装依赖、跑测试，然后发布
+```
+
+日常加工具、改规则都不需要动框架源码。只有确实要改框架本身时，才需要让镜像改用从本仓库源码构建出来的包，
 到时再调整 Dockerfile。
 
 ## 客户端怎么连
 
-Streamable HTTP，地址 `http://10.16.100.91:8090/mcp`，请求头 `Authorization: Bearer <令牌>`。
+Streamable HTTP，地址 `http://<服务器>:8090/mcp`，请求头 `Authorization: Bearer <令牌>`。
 
 Cursor（`.cursor/mcp.json`）：
 
@@ -139,7 +165,7 @@ Cursor（`.cursor/mcp.json`）：
 {
   "mcpServers": {
     "xingyun-erp": {
-      "url": "http://10.16.100.91:8090/mcp",
+      "url": "http://<服务器>:8090/mcp",
       "headers": { "Authorization": "Bearer <令牌>" }
     }
   }
@@ -149,7 +175,7 @@ Cursor（`.cursor/mcp.json`）：
 Claude Code：
 
 ```bash
-claude mcp add --transport http xingyun-erp http://10.16.100.91:8090/mcp --header "Authorization: Bearer <令牌>"
+claude mcp add --transport http xingyun-erp http://<服务器>:8090/mcp --header "Authorization: Bearer <令牌>"
 ```
 
 ## 怎么加一个工具

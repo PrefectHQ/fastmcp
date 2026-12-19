@@ -5,7 +5,7 @@
 
 例子：
     python smoke_test.py http://127.0.0.1:8090/mcp <令牌>
-    python smoke_test.py http://10.16.100.91:8090/mcp <令牌> coil
+    python smoke_test.py http://<服务器>:8090/mcp <令牌> coil
 """
 
 from __future__ import annotations
