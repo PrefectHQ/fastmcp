@@ -218,6 +218,17 @@ class TestToolFunctionSource:
         assert "limit: Annotated[int | None" in source
         assert "= None" in source
 
+    def test_optional_null_param(self):
+        tool = mcp_types.Tool(
+            name="note",
+            input_schema={
+                "properties": {"note": {"type": "null", "default": None}},
+            },
+        )
+        source = _tool_function_source(tool)
+        assert "note: Annotated[None," in source
+        assert "None | None" not in source
+
     def test_param_with_default(self):
         tool = mcp_types.Tool(
             name="fetch",
@@ -511,6 +522,22 @@ class TestGenerateCliScript:
         )
         assert "async def tool_greet(" in script
         assert "async def tool_add_numbers(" in script
+
+    def test_optional_null_param_imports(self):
+        tool = mcp_types.Tool(
+            name="note",
+            input_schema={
+                "properties": {"note": {"type": "null", "default": None}},
+            },
+        )
+        script = generate_cli_script(
+            server_name="test",
+            server_spec="test",
+            transport_code='"http://localhost:8000/mcp"',
+            extra_imports=set(),
+            tools=[tool],
+        )
+        exec(compile(script, "<generated>", "exec"), {"__name__": "generated_cli"})
 
     def test_contains_generic_commands(self):
         script = generate_cli_script(
