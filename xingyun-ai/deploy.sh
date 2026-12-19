@@ -60,11 +60,11 @@ if [[ "$RUN_TESTS" == 1 ]]; then
 fi
 
 step "打包"
-# 本目录在仓库里的相对路径（带结尾斜杠）。打包取的是当前提交里对应的那个子树，
+# 在本目录里执行，git archive 只打包当前提交里对应的这一部分，不带 xingyun-ai/ 前缀，
 # 服务器上解压出来的目录结构和这里一样。
-SUBDIR="$(git rev-parse --show-prefix)"
+# 不要写成 HEAD:xingyun-ai：那是在仓库根目录里的写法，在本目录里执行会得到一个空包。
 PKG="$(mktemp -d)/xingyun-ai-src.tar.gz"
-git archive -o "$PKG" "HEAD:${SUBDIR%/}"
+git archive -o "$PKG" HEAD
 
 step "上传到 ${DEPLOY_HOST}:${DEPLOY_DIR}"
 ssh "$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR'"
