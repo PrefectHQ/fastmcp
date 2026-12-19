@@ -14,6 +14,9 @@ from collections.abc import AsyncGenerator, Generator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any
 
+from pydantic import field_validator
+from pydantic.networks import AnyUrl
+
 from fastmcp.prompts.base import Prompt, PromptResult
 from fastmcp.resources.base import Resource, ResourceResult
 from fastmcp.resources.template import ResourceTemplate, forward_uri
@@ -132,12 +135,31 @@ class FastMCPProviderResource(Resource):
     `read_resource()` method, ensuring the server's middleware chain is executed.
     """
 
-    # Override the parent's AnyUrl field with a plain str so that URI strings
-    # received from the child server are stored verbatim.  pydantic.AnyUrl
-    # collapses double-slash authority separators (e.g. "file://ns//path"
-    # becomes "file://ns/path"), which breaks namespace-transform reversal and
-    # causes mismatches between advertised and readable URIs.
+    # Override the parent's AnyUrl field with a plain str and a custom
+    # validator.  pydantic.AnyUrl normalizes URIs in two ways that conflict:
+    # - it collapses double-slash path separators (file://ns//path ->
+    #   file://ns/path), breaking namespace-transform reversal; and
+    # - it canonicalizes HTTP origins (http://host -> http://host/), which is
+    #   required so that client requests match the stored key.
+    # The validator normalizes via AnyUrl but re-instates the original string
+    # when normalization would collapse a meaningful double-slash in the path.
     uri: str  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+
+    @field_validator("uri", mode="before")
+    @classmethod
+    def _normalize_uri(cls, value: object) -> str:
+        raw = str(value)
+        try:
+            normalized = str(AnyUrl(raw))
+        except Exception:
+            return raw
+        scheme_sep = raw.find("://")
+        if scheme_sep != -1:
+            after_authority = raw[scheme_sep + 3 :]
+            after_authority_normalized = normalized[normalized.find("://") + 3 :]
+            if "//" in after_authority and "//" not in after_authority_normalized:
+                return raw
+        return normalized
 
     _server: Any = None  # FastMCP, but Any to avoid circular import
     _original_uri: str | None = None

@@ -646,6 +646,29 @@ class TestResources:
             )
             assert wave_resource.name == "overwritten_wave"
 
+    async def test_proxy_reads_http_resource_without_trailing_slash(self):
+        """HTTP resources advertised without a trailing slash must be readable through a proxy.
+
+        pydantic.AnyUrl normalizes http://host -> http://host/ so the stored key
+        and the client request must both resolve to the same canonical form.
+        """
+        backend = FastMCP("HTTPBackend")
+
+        @backend.resource("http://example.test")
+        def doc() -> str:
+            return "docs"
+
+        proxy = create_proxy(backend)
+        async with Client(proxy) as client:
+            resources = await client.list_resources()
+            uris = [str(r.uri) for r in resources]
+            assert any("example.test" in u for u in uris)
+
+            result = await client.read_resource("http://example.test")
+        assert len(result) == 1
+        assert isinstance(result[0], TextResourceContents)
+        assert result[0].text == "docs"
+
 
 class TestResourceTemplates:
     async def test_get_resource_templates(self, proxy_server):
