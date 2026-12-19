@@ -306,7 +306,7 @@ The service controls retention and implements three operations under the base UR
 | `POST /v1/events` with a JSON object containing `name`, `data`, and any `event_id`, `timestamp` and `meta` | A successful HTTP status once the service has stored the event. |
 | `GET /v1/events` with query parameters `name`, `cursor` and `count` | A page with `start`, `cursor`, `truncated`, `more` and `entries`. Each entry pairs a `cursor` with an `event` in the same format as the write, without `name`. |
 
-The service sets `truncated` when it can no longer resume from the requested cursor and `more` when another page is available. For authentication or connection pooling, pass an open `httpx2.AsyncClient` as `client=` to `RemoteEventLog` and close it when the server stops.
+The service sets `truncated` when it can no longer resume from the requested cursor and `more` when another page is available. The log opens one HTTP client with the server's lifespan. For authentication, pass an open `httpx2.AsyncClient` as `client=` to `RemoteEventLog` and close it when the server stops.
 
 Push streams check the remote log at the poll interval. The HTTP API has no source positions or leases, so it can't run `@events.source` listeners. Use `events.emit()` from a tool or request handler, or use a [Redis log](#keeping-the-log-in-redis) to coordinate background sources.
 

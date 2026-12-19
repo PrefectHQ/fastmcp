@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from fastmcp_events.extension import Event
-from fastmcp_events.log import EventLog, LogRead
+from fastmcp_events.log import LogRead, SourceLog
 
 if TYPE_CHECKING:
     from docket import Docket
@@ -53,7 +53,7 @@ def _order(stream_id: str) -> tuple[int, int]:
     return int(milliseconds), int(sequence)
 
 
-class RedisEventLog(EventLog):
+class RedisEventLog(SourceLog):
     """Keeps about the last `max_events` emitted events per type in a Redis stream.
 
     Every server pointed at the same `url` and `name` reads and writes the

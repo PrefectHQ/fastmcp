@@ -218,9 +218,16 @@ class EventRegistration:
                 delivered = self.deliver(event, arguments, validate=False)
                 if delivered is not None:
                     events.append(delivered)
-            cursor = read.cursor
             if not read.more:
-                return EventBatch(events=events, cursor=cursor, truncated=truncated)
+                return EventBatch(
+                    events=events, cursor=read.cursor, truncated=truncated
+                )
+            if read.cursor == cursor:
+                raise RuntimeError(
+                    f"{type(self.log).__name__} reported more events for "
+                    f"{self.name!r} without advancing the cursor"
+                )
+            cursor = read.cursor
 
     async def _from_reader(
         self, poll: EventPoll, arguments: dict[str, Any]

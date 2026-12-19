@@ -5,7 +5,8 @@ Experimental: this API may change in any release without a deprecation period.
 
 from __future__ import annotations
 
-from contextlib import AbstractAsyncContextManager, nullcontext
+from collections.abc import AsyncGenerator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 import anyio
 import httpx2
@@ -40,8 +41,8 @@ class RemoteEventLog(EventLog):
     Pass the service base URL, including any path prefix before `/v1/events`.
     The service controls retention. It does not coordinate background sources.
 
-    By default each request opens its own client. Pass an open `httpx2.AsyncClient`
-    for connection pooling or authentication. The caller owns that client.
+    The log opens a client with the server's lifespan. To authenticate, pass
+    an open `httpx2.AsyncClient` instead. The caller owns that client.
 
     ```python
     from fastmcp_events import EventsExtension
@@ -52,16 +53,14 @@ class RemoteEventLog(EventLog):
     ```
     """
 
-    supports_sources = False
-
     def __init__(self, url: str, *, client: httpx2.AsyncClient | None = None) -> None:
         base = httpx2.URL(url)
         if (
             base.scheme not in ("http", "https")
             or not base.host
             or base.userinfo
-            or "?" in url
-            or "#" in url
+            or base.query
+            or base.fragment
         ):
             raise ValueError(
                 "Expected an HTTP(S) base URL without credentials, query or fragment"
@@ -69,33 +68,43 @@ class RemoteEventLog(EventLog):
         self._url = f"{url.rstrip('/')}/v1/events"
         self._client = client
 
-    def _http(self) -> AbstractAsyncContextManager[httpx2.AsyncClient]:
+    @asynccontextmanager
+    async def _open(self) -> AsyncGenerator[None]:
+        async with httpx2.AsyncClient() as client:
+            self._client = client
+            try:
+                yield
+            finally:
+                self._client = None
+
+    def lifespan(self) -> AbstractAsyncContextManager[None]:
         if self._client is not None:
-            return nullcontext(self._client)
-        return httpx2.AsyncClient(trust_env=False)
+            return super().lifespan()
+        return self._open()
+
+    @property
+    def client(self) -> httpx2.AsyncClient:
+        if self._client is None:
+            raise RuntimeError(
+                "RemoteEventLog is not open; it opens with the server's lifespan"
+            )
+        return self._client
 
     async def head(self, name: str) -> str:
-        async with self._http() as client:
-            response = await client.get(f"{self._url}/head", params={"name": name})
-            response.raise_for_status()
+        response = await self.client.get(f"{self._url}/head", params={"name": name})
+        response.raise_for_status()
         return _Head.model_validate_json(response.content).cursor
 
     async def append(self, name: str, event: Event) -> None:
         body = _EVENT.dump_python(event, mode="json", exclude_none=True)
-        async with self._http() as client:
-            response = await client.post(self._url, json={"name": name, **body})
-            response.raise_for_status()
+        response = await self.client.post(self._url, json={"name": name, **body})
+        response.raise_for_status()
 
     async def read(self, name: str, cursor: str, *, count: int) -> LogRead:
         params = {"name": name, "cursor": cursor, "count": count}
-        async with self._http() as client:
-            response = await client.get(self._url, params=params)
-            response.raise_for_status()
+        response = await self.client.get(self._url, params=params)
+        response.raise_for_status()
         page = _Page.model_validate_json(response.content)
-        if page.more and (not page.entries or page.cursor == cursor):
-            raise ValueError(
-                "The remote event log returned more pages without advancing the cursor"
-            )
         return LogRead(
             entries=[(entry.cursor, entry.event) for entry in page.entries],
             start=page.start,

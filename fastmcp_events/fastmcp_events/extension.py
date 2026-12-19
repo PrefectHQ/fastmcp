@@ -205,7 +205,7 @@ class EventsExtension(ServerExtension):
                 often a push stream re-runs a reader.
             push: Whether to offer `events/stream`.
             emit_buffer: How many emitted events per type the default
-                in-memory log keeps.
+                in-memory log keeps. Ignored when another log is selected.
             log: Where emitted events are kept. An explicit log takes
                 precedence over `FASTMCP_EVENTS_REMOTE_URL`, which selects
                 a `RemoteEventLog`. Otherwise the log is in memory.
@@ -221,14 +221,11 @@ class EventsExtension(ServerExtension):
             raise ValueError("poll_interval_ms must not be negative")
         self._poll_interval_ms = poll_interval_ms
         self._push = push
-        if log is None:
-            if url := _EventsSettings().remote_url:
-                from fastmcp_events.remote_log import RemoteEventLog
+        if log is None and (url := _EventsSettings().remote_url):
+            from fastmcp_events.remote_log import RemoteEventLog
 
-                log = RemoteEventLog(url)
-            else:
-                log = InMemoryEventLog(emit_buffer)
-        self._log = log
+            log = RemoteEventLog(url)
+        self._log = log or InMemoryEventLog(emit_buffer)
         self._webhooks = webhooks
         self._run_sources = sources
         self._sources: dict[str, Source] = {}
@@ -345,15 +342,18 @@ class EventsExtension(ServerExtension):
             self._start_sources(tg)
 
     def _start_sources(self, tg: anyio.abc.TaskGroup) -> None:
+        from fastmcp_events.log import SourceLog
         from fastmcp_events.source import supervise
 
-        if self._sources and not self._log.supports_sources:
+        if not self._sources:
+            return
+        if not isinstance(self._log, SourceLog):
             raise ValueError(
                 f"{type(self._log).__name__} cannot run event sources. "
-                "Use a log that supports source positions and leases."
+                "Use a log that keeps source positions and leases."
             )
         for name, source in self._sources.items():
-            tg.start_soon(supervise, self, name, source)
+            tg.start_soon(supervise, self._log, name, source)
 
     async def emit(
         self,

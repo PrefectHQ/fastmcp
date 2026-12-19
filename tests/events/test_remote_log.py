@@ -10,6 +10,7 @@ import httpx2
 import pytest
 from fastmcp_events.log import InMemoryEventLog
 from fastmcp_events.remote_log import RemoteEventLog
+from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel
 
 from fastmcp import Client, FastMCP
@@ -144,9 +145,10 @@ async def test_a_stalled_page_cannot_loop_forever() -> None:
         )
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(stalled)) as http:
-        log = RemoteEventLog("https://log.example", client=http)
-        with pytest.raises(ValueError, match="without advancing"):
-            await log.read("build", "a", count=1)
+        client, _ = replica(http)
+        async with client:
+            with pytest.raises(MCPError, match="Internal server error"):
+                await poll_events_mcp(client, "build.finished", cursor="a")
 
 
 async def test_a_failed_append_is_reported_to_the_emitter() -> None:
@@ -158,6 +160,16 @@ async def test_a_failed_append_is_reported_to_the_emitter() -> None:
         log = RemoteEventLog("https://log.example", client=http)
         with pytest.raises(httpx2.HTTPStatusError, match="403"):
             await log.append("build", Event(data={}))
+
+
+async def test_without_a_client_the_log_opens_one_with_the_server() -> None:
+    log = RemoteEventLog("https://log.example")
+    with pytest.raises(RuntimeError, match="not open"):
+        await log.head("build")
+    async with log.lifespan():
+        client = log.client
+        assert not client.is_closed
+    assert client.is_closed
 
 
 @pytest.mark.parametrize(

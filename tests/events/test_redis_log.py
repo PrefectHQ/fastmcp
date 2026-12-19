@@ -132,20 +132,18 @@ def test_a_log_needs_a_url_or_a_docket():
 
 
 async def test_a_source_position_outlives_the_server(url: str):
-    server, events = make_server(url)
-    async with client(server):
-        assert await events._log.source_position("firehose") is None
-        await events._log.save_source_position("firehose", "1764700000000000")
-    server, events = make_server(url)
-    async with client(server):
-        assert await events._log.source_position("firehose") == "1764700000000000"
+    log = RedisEventLog(url)
+    async with log.lifespan():
+        assert await log.source_position("firehose") is None
+        await log.save_source_position("firehose", "1764700000000000")
+    log = RedisEventLog(url)
+    async with log.lifespan():
+        assert await log.source_position("firehose") == "1764700000000000"
 
 
 async def test_one_replica_at_a_time_holds_a_source(url: str):
-    first, first_events = make_server(url)
-    second, second_events = make_server(url)
-    async with client(first), client(second):
-        first_log, second_log = first_events._log, second_events._log
+    first_log, second_log = RedisEventLog(url), RedisEventLog(url)
+    async with first_log.lifespan(), second_log.lifespan():
         assert await first_log.hold_source("firehose", "a", ttl=60)
         assert not await second_log.hold_source("firehose", "b", ttl=60)
         assert await first_log.hold_source("firehose", "a", ttl=0.05)
