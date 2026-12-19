@@ -28,8 +28,10 @@ from mcp.shared.subscriptions import SUBSCRIPTION_ID_META_KEY
 from mcp_types import HEADER_MISMATCH, INTERNAL_ERROR, INVALID_REQUEST
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from fastmcp import _install_hints
+from fastmcp.settings import ENV_FILE
 
 try:
     from fastmcp.server.dependencies import get_http_headers
@@ -76,6 +78,14 @@ _MAX_HEARTBEAT_MS = 60_000
 # A reader that fails with one of these mid-stream has ended the subscription
 # (access revoked, event type gone), so the stream is terminated, not retried.
 _TERMINAL_CODES = frozenset({NOT_FOUND, FORBIDDEN, UNSUPPORTED})
+
+
+class _EventsSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="FASTMCP_EVENTS_", env_file=ENV_FILE, extra="ignore"
+    )
+
+    remote_url: str | None = None
 
 
 @dataclass
@@ -195,10 +205,10 @@ class EventsExtension(ServerExtension):
                 often a push stream re-runs a reader.
             push: Whether to offer `events/stream`.
             emit_buffer: How many emitted events per type the default
-                in-memory log keeps. Ignored when `log` is given.
-            log: Where emitted events are kept. Defaults to an
-                `InMemoryEventLog`; pass a `RedisEventLog` to keep them in
-                Redis, shared across replicas and restarts.
+                in-memory log keeps.
+            log: Where emitted events are kept. An explicit log takes
+                precedence over `FASTMCP_EVENTS_REMOTE_URL`, which selects
+                a `RemoteEventLog`. Otherwise the log is in memory.
             webhooks: Offer webhook delivery (`events/subscribe`), keeping
                 subscriptions in the delivery's store.
             sources: Whether this process runs the sources with the server.
@@ -211,7 +221,14 @@ class EventsExtension(ServerExtension):
             raise ValueError("poll_interval_ms must not be negative")
         self._poll_interval_ms = poll_interval_ms
         self._push = push
-        self._log = log if log is not None else InMemoryEventLog(emit_buffer)
+        if log is None:
+            if url := _EventsSettings().remote_url:
+                from fastmcp_events.remote_log import RemoteEventLog
+
+                log = RemoteEventLog(url)
+            else:
+                log = InMemoryEventLog(emit_buffer)
+        self._log = log
         self._webhooks = webhooks
         self._run_sources = sources
         self._sources: dict[str, Source] = {}
@@ -330,6 +347,11 @@ class EventsExtension(ServerExtension):
     def _start_sources(self, tg: anyio.abc.TaskGroup) -> None:
         from fastmcp_events.source import supervise
 
+        if self._sources and not self._log.supports_sources:
+            raise ValueError(
+                f"{type(self._log).__name__} cannot run event sources. "
+                "Use a log that supports source positions and leases."
+            )
         for name, source in self._sources.items():
             tg.start_soon(supervise, self, name, source)
 

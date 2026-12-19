@@ -46,7 +46,11 @@ class EventLog:
 
     Subclass this to keep emitted events somewhere else. A cursor is an opaque
     string the log hands out; a client returns it on its next poll.
+    Set `supports_sources = False` if the log cannot store source positions
+    and coordinate leases.
     """
+
+    supports_sources: bool = True
 
     def lifespan(self) -> AbstractAsyncContextManager[None]:
         """Entered with the server's lifespan, to open a connection if needed."""
