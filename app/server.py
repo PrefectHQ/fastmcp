@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -148,6 +149,8 @@ def build_server(settings: Settings, *, transport: httpx.AsyncBaseTransport | No
             {
                 "status": "ok",
                 "version": __version__,
+                # 镜像构建时写入的提交号，用来确认 91 上跑的是哪一次发布
+                "commit": os.environ.get("XINGYUN_AI_COMMIT", "unknown"),
                 "erp_configured": settings.erp_configured,
                 "erp_logged_in": erp.logged_in,
                 "erp_last_ok_at": erp.last_ok_at.isoformat(timespec="seconds") if erp.last_ok_at else None,

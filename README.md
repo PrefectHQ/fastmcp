@@ -72,6 +72,8 @@ cp .env.example .env     # 填 ERP_BASE_URL=http://127.0.0.1:8088、ERP_TENANT_I
 网关是一个独立的小栈，目录 `/home/zzhco/apps/xingyun-ai/`。它只共享主栈的容器网络，
 **不改主栈的任何文件**。
 
+首次部署（已经做过一次，重装时参考）：
+
 ```bash
 # 91 上
 mkdir -p ~/apps/xingyun-ai && cd ~/apps/xingyun-ai
@@ -81,13 +83,51 @@ vim xingyun-ai.env                                # ERP_BASE_URL=http://erp:8080
 sg docker -c "docker compose up -d --build"
 ```
 
-- PyPI 直连慢或失败时用镜像源：`sg docker -c "PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple docker compose build"`，
-  然后再 `up -d`。
 - 改了配置：`sg docker -c "docker compose up -d"`（重建容器使新配置生效）。
 - 看日志：`sg docker -c "docker compose logs -f --tail 100"`。每次工具调用有一行 JSON 流水。
-- 验证：`curl http://127.0.0.1:8090/health`；在开发机上跑
-  `smoke_test.py http://10.16.100.91:8090/mcp <令牌>`。
-- 回滚：`sg docker -c "docker compose down"`，然后删除目录。
+- 回滚到没有这个服务：`sg docker -c "docker compose down"`，然后删除目录。
+
+## 更新发布流程
+
+代码在 GitHub（`Mini-Bar/xingyun-ai`）。91 连不上 GitHub，所以发布不走 `git pull`，
+而是把本地**已提交**的内容打包上传：
+
+```bash
+./deploy.sh
+```
+
+脚本依次做：检查工作区没有未提交的改动 → 跑单元测试 → 打包当前提交 → 上传 91 →
+重建镜像并重启容器 → 健康检查，并核对 `/health` 里的提交号和本次发布的一致。
+
+所以日常改东西的节奏是：改代码 → `pytest` → `git commit` → `git push`（备份到 GitHub）→
+`./deploy.sh`（同步到 91）。
+
+- 忘了提交就发布，脚本会拦住。91 上跑的永远是仓库里的某个提交。
+- 91 直连 PyPI 失败时：`PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple ./deploy.sh`。
+- 回到旧版本：`git checkout <旧提交>` 后再 `./deploy.sh`，完了切回 `main`。
+- 确认 91 上跑的是哪个提交：`curl http://10.16.100.91:8090/health`，看 `commit`。
+
+## 客制化指南
+
+| 想改什么 | 改哪里 |
+|---|---|
+| 加工具、改工具 | `app/tools/` 下对应业务域的模块；新业务域在 `app/server.py` 的 `TOOL_MODULES` 里注册 |
+| 给模型的总体说明（该怎么用这些工具） | `app/server.py` 的 `INSTRUCTIONS` |
+| 不交给模型的字段、电话打码规则 | `app/tools/_common.py` 的 `DROP_FIELDS`、`_PHONE_KEY` |
+| 分页默认条数和上限 | 环境变量 `TOOL_PAGE_SIZE_DEFAULT` / `TOOL_PAGE_SIZE_MAX` |
+| 限流、返回体上限 | `app/server.py` 的 `RATE_PER_SECOND` / `RATE_BURST` / `MAX_RESPONSE_BYTES` |
+| 登录失败后的冷却时间 | `app/erp/client.py` 顶部的几个常量 |
+| ERP 地址、账号、令牌、端口 | 91 上的 `xingyun-ai.env`（本地开发是 `.env`） |
+| 服务名、版本号 | `app/server.py` 的 `name=`，`app/__init__.py` 的 `__version__` |
+
+每次改完跑 `pytest -q`，给新工具或新规则补一条测试，再提交发布。加工具的详细步骤见下文。
+
+### 关于 FastMCP 框架源码
+
+镜像里装的是官方发布的 FastMCP 4.2.10，版本在 `requirements.txt` 里锁死。
+`E:\ZZHCO\projects\fastmcp` 是框架本身的源码仓库（你的 fork），用来读实现、跟上游更新。
+日常加工具、改规则都不需要动它。只有确实要改框架本身时，才需要让镜像改用从 fork 构建出来的包，
+到时再调整 Dockerfile。
 
 ## 客户端怎么连
 

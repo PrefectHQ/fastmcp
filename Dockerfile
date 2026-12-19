@@ -4,12 +4,15 @@ FROM docker.m.daocloud.io/library/python:3.12-slim
 # PIP_INDEX_URL 可在构建时换成国内镜像源：
 #   docker compose build --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
 ARG PIP_INDEX_URL=https://pypi.org/simple
+# 发布的提交号，写进镜像供 /health 显示；由 compose 从环境变量 GIT_COMMIT 传入
+ARG GIT_COMMIT=unknown
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai \
     MCP_HOST=0.0.0.0 \
-    MCP_PORT=8090
+    MCP_PORT=8090 \
+    XINGYUN_AI_COMMIT=${GIT_COMMIT}
 
 WORKDIR /app
 

@@ -17,6 +17,8 @@ services:
       args:
         # 91 直连 PyPI 慢或失败时，改成下面的阿里云镜像源
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        # 发布的提交号（deploy.sh 会传入），显示在 /health 里
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
     image: xingyun-ai:prod
     container_name: xingyun-ai
     restart: unless-stopped
