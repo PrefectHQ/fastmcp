@@ -631,8 +631,19 @@ def replace_type(type_, type_map: dict[type, type]):
     list[list[str]]
     ```
     """
-    if type_ in type_map:
-        return type_map[type_]
+    # `Callable[[int], str]` carries its parameter types as a list in
+    # `get_args()`, so recursing into it reaches a list rather than a type.
+    # Replace within it and keep the list shape `Callable` expects.
+    if isinstance(type_, list):
+        return [replace_type(arg, type_map) for arg in type_]
+
+    try:
+        if type_ in type_map:
+            return type_map[type_]
+    except TypeError:
+        # Unhashable values (e.g. `Annotated` with unhashable metadata)
+        # cannot be keys in `type_map`; still recurse into their args below.
+        pass
 
     origin = get_origin(type_)
     if not origin:
