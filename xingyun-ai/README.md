@@ -10,12 +10,13 @@
 
 ## 这个目录是什么
 
-本目录是 FastMCP 框架源码仓库（`Mini-Bar/fastmcp`，上游 [PrefectHQ/fastmcp](https://github.com/PrefectHQ/fastmcp) 的 fork）里的一个子目录，
-放在分支 `xingyun-ai` 上，网关的改动和发布都在这个分支上做。
+本目录所在的仓库是 FastMCP 框架源码加上这个网关。源码来自上游 [PrefectHQ/fastmcp](https://github.com/PrefectHQ/fastmcp)，
+网关放在分支 `xingyun-ai` 上，日常的改动和发布都在这个分支上做。
 
 - 这个分支基于**官方稳定版标签 `v4.2.10`**。仓库里的框架源码（`fastmcp_slim/` 等）就是这一版的原文，只用来读实现。
 - 镜像里装的 FastMCP 是 PyPI 上**官方发布的同一个版本**，在 `requirements.txt` 里锁死，不是从本仓库的源码构建的。
-- `main` 分支保持跟上游一致，不放网关的东西。
+- 仓库推送到 GitHub 上的**私有仓库**（远端名 `private`），因为代码里有 ERP 的接口和登录逻辑。
+  公开的 fork `Mini-Bar/fastmcp` 和 `main` 分支保持跟上游一致，不放网关的东西。
 
 ## 现状与边界
 
@@ -113,7 +114,7 @@ sg docker -c "docker compose up -d --build"       # 账号已在 docker 组的�
 脚本依次做：检查本目录没有未提交或未跟踪的文件 → 跑单元测试 → 打包当前提交里的本目录 → 上传 →
 重建镜像并重启容器 → 健康检查，并核对 `/health` 里的提交号和本次发布的一致。
 
-所以日常改东西的节奏是：改代码 → `pytest` → `git commit` → `git push`（备份到 GitHub）→
+所以日常改东西的节奏是：改代码 → `pytest` → `git commit` → `git push`（推到私有仓库）→
 `./deploy.sh`（同步到服务器）。
 
 - `/health` 里的提交号是整个仓库的提交号（框架源码和网关在同一个仓库里）。
