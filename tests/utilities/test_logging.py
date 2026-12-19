@@ -1,5 +1,8 @@
+import json
 import logging
+import sys
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -7,6 +10,7 @@ from rich.logging import RichHandler
 
 import fastmcp
 from fastmcp.utilities.logging import (
+    JsonFormatter,
     _clamp_logger,
     _unclamp_logger,
     configure_logging,
@@ -119,6 +123,97 @@ def test_configure_logging_with_rich_enabled():
         fastmcp.settings.enable_rich_logging = original_enable_rich
         # Reconfigure to restore state
         configure_logging()
+
+
+def test_configure_logging_with_json_format(capsys: pytest.CaptureFixture[str]):
+    """JSON log format installs one plain handler and takes precedence over Rich."""
+    original_log_format = fastmcp.settings.log_format
+    original_enable_rich = fastmcp.settings.enable_rich_logging
+    try:
+        fastmcp.settings.log_format = "json"
+        fastmcp.settings.enable_rich_logging = True
+        configure_logging()
+
+        logger = logging.getLogger("fastmcp")
+        assert len(logger.handlers) == 1
+        handler = logger.handlers[0]
+        assert isinstance(handler, logging.StreamHandler)
+        assert not isinstance(handler, RichHandler)
+        assert isinstance(handler.formatter, JsonFormatter)
+
+        get_logger("json_test").info("hello %s", "world")
+        line = capsys.readouterr().err.strip()
+        payload = json.loads(line)
+        assert payload["level"] == "INFO"
+        assert payload["logger"] == "fastmcp.json_test"
+        assert payload["message"] == "hello world"
+    finally:
+        fastmcp.settings.log_format = original_log_format
+        fastmcp.settings.enable_rich_logging = original_enable_rich
+        configure_logging()
+
+
+def test_json_formatter_includes_timestamp_and_exception():
+    formatter = JsonFormatter()
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        exc_info = sys.exc_info()
+
+    record = logging.LogRecord(
+        name="fastmcp.test",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg="request failed: %s",
+        args=("boom",),
+        exc_info=exc_info,
+    )
+    payload = json.loads(formatter.format(record))
+
+    assert payload["level"] == "ERROR"
+    assert payload["logger"] == "fastmcp.test"
+    assert payload["message"] == "request failed: boom"
+    assert datetime.fromisoformat(payload["timestamp"]).tzinfo is not None
+    assert "ValueError: boom" in payload["exception"]
+
+
+def test_json_formatter_omits_exception_without_error():
+    formatter = JsonFormatter()
+    record = logging.LogRecord(
+        name="fastmcp.test",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="hello",
+        args=(),
+        exc_info=None,
+    )
+    payload = json.loads(formatter.format(record))
+
+    assert payload == {
+        "timestamp": payload["timestamp"],
+        "level": "INFO",
+        "logger": "fastmcp.test",
+        "message": "hello",
+    }
+
+
+def test_json_formatter_preserves_unicode():
+    formatter = JsonFormatter()
+    record = logging.LogRecord(
+        name="fastmcp.test",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="檢查更新",
+        args=(),
+        exc_info=None,
+    )
+    line = formatter.format(record)
+
+    assert "檢查更新" in line
+    assert json.loads(line)["message"] == "檢查更新"
 
 
 @pytest.fixture

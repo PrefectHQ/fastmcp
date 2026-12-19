@@ -2,7 +2,9 @@
 
 import contextlib
 import importlib.util
+import json
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -39,6 +41,23 @@ def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name=f"fastmcp.{name}")
 
 
+class JsonFormatter(logging.Formatter):
+    """Format each log record as a single JSON object on one line."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        payload: dict[str, Any] = {
+            "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info and record.exc_info[1] is not None:
+            payload["exception"] = self.formatException(record.exc_info)
+        if record.stack_info:
+            payload["stack"] = self.formatStack(record.stack_info)
+        return json.dumps(payload, ensure_ascii=False, default=str)
+
+
 def configure_logging(
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | int = "INFO",
     logger: logging.Logger | None = None,
@@ -73,6 +92,13 @@ def configure_logging(
     # Remove any existing handlers to avoid duplicates on reconfiguration
     for hdlr in logger.handlers[:]:
         logger.removeHandler(hdlr)
+
+    # JSON output takes precedence over the Rich and plain text formats
+    if fastmcp.settings.log_format == "json":
+        handler = logging.StreamHandler()
+        handler.setFormatter(JsonFormatter())
+        logger.addHandler(handler)
+        return
 
     # Use standard logging handlers if rich logging is disabled
     if not fastmcp.settings.enable_rich_logging:

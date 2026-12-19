@@ -46,3 +46,20 @@ def test_http_session_idle_timeout_env_var_none_disables(monkeypatch):
 def test_http_session_idle_timeout_rejects_invalid_values(value):
     with pytest.raises(ValidationError):
         Settings(http_session_idle_timeout=value)
+
+
+def test_log_format_defaults_to_text():
+    assert Settings().log_format == "text"
+
+
+@pytest.mark.parametrize("value", ["json", "JSON"])
+def test_log_format_env_var(value, monkeypatch):
+    monkeypatch.setenv("FASTMCP_LOG_FORMAT", value)
+
+    assert Settings().log_format == "json"
+
+
+@pytest.mark.parametrize("value", ["xml", "", 1])
+def test_log_format_rejects_invalid_values(value):
+    with pytest.raises(ValidationError):
+        Settings(log_format=value)

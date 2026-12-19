@@ -85,6 +85,29 @@ class Settings(BaseSettings):
             return v.upper()
         return v
 
+    log_format: Annotated[
+        Literal["text", "json"],
+        Field(
+            description=inspect.cleandoc(
+                """
+                Format for FastMCP's own log output. "text" uses the standard
+                handler (Rich when enable_rich_logging is True, plain text
+                otherwise). "json" emits one JSON object per line with the
+                timestamp, level, logger name, message, and exception details
+                when present, and bypasses Rich formatting. Case-insensitive.
+                Set via FASTMCP_LOG_FORMAT environment variable.
+                """
+            ),
+        ),
+    ] = "text"
+
+    @field_validator("log_format", mode="before")
+    @classmethod
+    def normalize_log_format(cls, v):
+        if isinstance(v, str):
+            return v.lower()
+        return v
+
     enable_rich_logging: Annotated[
         bool,
         Field(
