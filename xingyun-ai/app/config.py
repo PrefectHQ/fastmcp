@@ -66,7 +66,7 @@ class Settings:
         return bool(self.erp_username and self.erp_password)
 
     @classmethod
-    def load(cls, env_dir: str | os.PathLike | None = None) -> "Settings":
+    def load(cls, env_dir: str | os.PathLike | None = None) -> Settings:
         """读取配置。给了 env_dir 时先加载该目录下的 .env（不覆盖已有环境变量）。"""
         if env_dir is not None:
             try:
@@ -78,7 +78,7 @@ class Settings:
         return cls.from_env(os.environ)
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str]) -> "Settings":
+    def from_env(cls, env: Mapping[str, str]) -> Settings:
         erp_base_url = _str(env, "ERP_BASE_URL").rstrip("/")
         if not erp_base_url:
             raise ConfigError("缺少 ERP_BASE_URL（ERP 地址，例如 http://erp:8080）")
@@ -102,8 +102,14 @@ class Settings:
 
         page_size_default = _int(env, "TOOL_PAGE_SIZE_DEFAULT", 20)
         page_size_max = _int(env, "TOOL_PAGE_SIZE_MAX", 100)
-        if page_size_default < 1 or page_size_max < 1 or page_size_default > page_size_max:
-            raise ConfigError("分页配置不合法：需要 1 <= TOOL_PAGE_SIZE_DEFAULT <= TOOL_PAGE_SIZE_MAX")
+        if (
+            page_size_default < 1
+            or page_size_max < 1
+            or page_size_default > page_size_max
+        ):
+            raise ConfigError(
+                "分页配置不合法：需要 1 <= TOOL_PAGE_SIZE_DEFAULT <= TOOL_PAGE_SIZE_MAX"
+            )
 
         port = _int(env, "MCP_PORT", 8090)
         if not 1 <= port <= 65535:

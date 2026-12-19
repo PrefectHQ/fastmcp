@@ -6,7 +6,6 @@ from collections.abc import Callable
 
 import httpx2 as httpx
 import pytest
-
 from app.config import Settings
 from app.server import build_server
 
@@ -52,7 +51,9 @@ class FakeErp:
         self.requests: list[httpx.Request] = []
         self.login_responses: list[httpx.Response | Exception] = []
         self.captcha_required = False
-        self.routes: dict[str, Callable[[httpx.Request], httpx.Response | Exception]] = {}
+        self.routes: dict[
+            str, Callable[[httpx.Request], httpx.Response | Exception]
+        ] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -61,7 +62,11 @@ class FakeErp:
         if path == "/auth/captcha/require":
             outcome = ok(self.captcha_required)
         elif path == "/auth/login":
-            outcome = self.login_responses.pop(0) if self.login_responses else ok({"token": "tok-1", "user": {"name": "svc"}})
+            outcome = (
+                self.login_responses.pop(0)
+                if self.login_responses
+                else ok({"token": "tok-1", "user": {"name": "svc"}})
+            )
         elif path in self.routes:
             outcome = self.routes[path](request)
         else:
@@ -102,4 +107,6 @@ def fake_erp() -> FakeErp:
 @pytest.fixture
 def server(fake_erp: FakeErp):
     """组装好的 FastMCP 实例，ERP 用替身。"""
-    return build_server(make_settings(), transport=httpx.MockTransport(fake_erp.handler))
+    return build_server(
+        make_settings(), transport=httpx.MockTransport(fake_erp.handler)
+    )

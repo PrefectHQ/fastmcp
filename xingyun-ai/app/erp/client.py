@@ -14,7 +14,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx2 as httpx
 
@@ -134,7 +134,9 @@ class ErpClient:
             except ErpError as exc:
                 if exc.code == CODE_AUTH_EXPIRED:
                     self._token = None
-                    logger.warning("保活发现 ERP 会话已失效，已清除缓存的令牌，下次调用时重新登录")
+                    logger.warning(
+                        "保活发现 ERP 会话已失效，已清除缓存的令牌，下次调用时重新登录"
+                    )
                 else:
                     logger.warning("ERP 保活失败：%s", exc.message)
 
@@ -151,7 +153,9 @@ class ErpClient:
     ) -> object:
         headers = {"X-Auth-Token": token} if token else {}
         try:
-            response = await self._http.request(method, path, params=params, data=data, headers=headers)
+            response = await self._http.request(
+                method, path, params=params, data=data, headers=headers
+            )
         except httpx.TimeoutException as exc:
             self.last_error = f"timeout {method} {path}"
             raise ErpError(
@@ -191,7 +195,9 @@ class ErpClient:
             ) from exc
         if not isinstance(body, dict) or "code" not in body:
             self.last_error = f"unexpected body {method} {path}"
-            raise ErpError(CODE_UNAVAILABLE, "ERP 返回的内容不是预期的结构", http_status=status)
+            raise ErpError(
+                CODE_UNAVAILABLE, "ERP 返回的内容不是预期的结构", http_status=status
+            )
 
         self._last_request_at = self._now()
         try:
@@ -199,7 +205,7 @@ class ErpClient:
         except ErpError as exc:
             self.last_error = f"{exc.code} {method} {path}"
             raise
-        self.last_ok_at = datetime.now(timezone.utc)
+        self.last_ok_at = datetime.now(UTC)
         self.last_error = None
         return result
 
@@ -232,7 +238,9 @@ class ErpClient:
                         "ERP 打开了登录验证码，网关无法自动登录",
                         hint="在 ERP 的系统参数里把 login-captcha.enabled 设为 false",
                     )
-                data = await self._send(method="POST", path="/auth/login", data=form, token=None)
+                data = await self._send(
+                    method="POST", path="/auth/login", data=form, token=None
+                )
             except ErpError as exc:
                 if exc.code == CODE_CAPTCHA_REQUIRED:
                     raise
@@ -252,7 +260,11 @@ class ErpClient:
             token = data.get("token") if isinstance(data, dict) else None
             if not isinstance(token, str) or not token:
                 self.last_error = "login without token"
-                raise ErpError(CODE_LOGIN_FAILED, "ERP 登录接口没有返回令牌", hint="ERP 版本可能和网关预期的不一致")
+                raise ErpError(
+                    CODE_LOGIN_FAILED,
+                    "ERP 登录接口没有返回令牌",
+                    hint="ERP 版本可能和网关预期的不一致",
+                )
 
             self._token = token
             self._failures.clear()

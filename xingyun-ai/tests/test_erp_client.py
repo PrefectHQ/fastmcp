@@ -6,7 +6,6 @@ import asyncio
 
 import httpx2 as httpx
 import pytest
-
 from app.erp.client import (
     FAILURE_COOLDOWN_SECONDS,
     HARD_COOLDOWN_SECONDS,
@@ -23,10 +22,13 @@ from app.erp.errors import (
     CODE_UNAVAILABLE,
     ErpError,
 )
+
 from tests.conftest import FakeClock, FakeErp, fail, make_settings, ok
 
 
-def make_client(fake_erp: FakeErp, clock: FakeClock | None = None, **overrides: str) -> ErpClient:
+def make_client(
+    fake_erp: FakeErp, clock: FakeClock | None = None, **overrides: str
+) -> ErpClient:
     return ErpClient(
         make_settings(**overrides),
         transport=httpx.MockTransport(fake_erp.handler),
@@ -35,13 +37,19 @@ def make_client(fake_erp: FakeErp, clock: FakeClock | None = None, **overrides: 
 
 
 async def test_first_call_logs_in_then_sends_token(fake_erp: FakeErp) -> None:
-    fake_erp.routes["/custom/sku/query"] = lambda request: ok({"datas": [], "totalCount": 0})
+    fake_erp.routes["/custom/sku/query"] = lambda request: ok(
+        {"datas": [], "totalCount": 0}
+    )
 
     client = make_client(fake_erp)
     data = await client.get("/custom/sku/query", params={"keyword": "x"})
 
     assert data == {"datas": [], "totalCount": 0}
-    assert fake_erp.paths == ["/auth/captcha/require", "/auth/login", "/custom/sku/query"]
+    assert fake_erp.paths == [
+        "/auth/captcha/require",
+        "/auth/login",
+        "/custom/sku/query",
+    ]
 
     login = fake_erp.requests[1]
     assert login.method == "POST"
@@ -55,7 +63,9 @@ async def test_first_call_logs_in_then_sends_token(fake_erp: FakeErp) -> None:
 
 
 async def test_second_call_reuses_token(fake_erp: FakeErp) -> None:
-    fake_erp.routes["/custom/sku/query"] = lambda request: ok({"datas": [], "totalCount": 0})
+    fake_erp.routes["/custom/sku/query"] = lambda request: ok(
+        {"datas": [], "totalCount": 0}
+    )
     client = make_client(fake_erp)
 
     await client.get("/custom/sku/query")
@@ -105,7 +115,9 @@ async def test_not_configured_sends_nothing(fake_erp: FakeErp) -> None:
 
 
 async def test_forbidden_is_mapped_with_trace_id(fake_erp: FakeErp) -> None:
-    fake_erp.routes["/basedata/supplier/query"] = lambda request: fail(403, "无系统权限！", "trace-403")
+    fake_erp.routes["/basedata/supplier/query"] = lambda request: fail(
+        403, "无系统权限！", "trace-403"
+    )
     client = make_client(fake_erp)
 
     with pytest.raises(ErpError) as caught:
@@ -117,7 +129,9 @@ async def test_forbidden_is_mapped_with_trace_id(fake_erp: FakeErp) -> None:
 
 
 async def test_other_business_error_is_mapped(fake_erp: FakeErp) -> None:
-    fake_erp.routes["/custom/sku"] = lambda request: fail(500, "参数不合法", "trace-500")
+    fake_erp.routes["/custom/sku"] = lambda request: fail(
+        500, "参数不合法", "trace-500"
+    )
     client = make_client(fake_erp)
 
     with pytest.raises(ErpError) as caught:
@@ -148,7 +162,9 @@ async def test_unavailable_situations(fake_erp: FakeErp, outcome) -> None:
     assert caught.value.code == CODE_UNAVAILABLE
 
 
-async def test_login_failure_starts_short_cooldown(fake_erp: FakeErp, clock: FakeClock) -> None:
+async def test_login_failure_starts_short_cooldown(
+    fake_erp: FakeErp, clock: FakeClock
+) -> None:
     fake_erp.login_responses = [fail(419, "用户名或密码错误！")]
     client = make_client(fake_erp, clock)
 
@@ -169,11 +185,15 @@ async def test_login_failure_starts_short_cooldown(fake_erp: FakeErp, clock: Fak
 
     # 冷却期过后会再试一次；这次 ERP 正常，于是成功
     clock.advance(2)
-    fake_erp.routes["/custom/sku/query"] = lambda request: ok({"datas": [], "totalCount": 0})
+    fake_erp.routes["/custom/sku/query"] = lambda request: ok(
+        {"datas": [], "totalCount": 0}
+    )
     assert await client.get("/custom/sku/query") == {"datas": [], "totalCount": 0}
 
 
-async def test_three_failures_trigger_long_cooldown(fake_erp: FakeErp, clock: FakeClock) -> None:
+async def test_three_failures_trigger_long_cooldown(
+    fake_erp: FakeErp, clock: FakeClock
+) -> None:
     fake_erp.login_responses = [fail(419, "用户名或密码错误！")] * 3
     client = make_client(fake_erp, clock)
 
@@ -194,12 +214,16 @@ async def test_three_failures_trigger_long_cooldown(fake_erp: FakeErp, clock: Fa
 
     # 长冷却期过后才允许第 4 次尝试（ERP 第 5 次才锁号，留了一次余量）
     clock.advance(HARD_COOLDOWN_SECONDS)
-    fake_erp.routes["/custom/sku/query"] = lambda request: ok({"datas": [], "totalCount": 0})
+    fake_erp.routes["/custom/sku/query"] = lambda request: ok(
+        {"datas": [], "totalCount": 0}
+    )
     await client.get("/custom/sku/query")
     assert fake_erp.count("/auth/login") == 4
 
 
-async def test_locked_account_waits_long_immediately(fake_erp: FakeErp, clock: FakeClock) -> None:
+async def test_locked_account_waits_long_immediately(
+    fake_erp: FakeErp, clock: FakeClock
+) -> None:
     fake_erp.login_responses = [fail(419, "用户已锁定，无法登录！")]
     client = make_client(fake_erp, clock)
 
@@ -214,7 +238,9 @@ async def test_locked_account_waits_long_immediately(fake_erp: FakeErp, clock: F
     assert fake_erp.count("/auth/login") == 1
 
 
-async def test_network_error_during_login_is_not_counted(fake_erp: FakeErp, clock: FakeClock) -> None:
+async def test_network_error_during_login_is_not_counted(
+    fake_erp: FakeErp, clock: FakeClock
+) -> None:
     fake_erp.login_responses = [httpx.ConnectError("refused")]
     client = make_client(fake_erp, clock)
 
@@ -222,7 +248,9 @@ async def test_network_error_during_login_is_not_counted(fake_erp: FakeErp, cloc
         await client.get("/custom/sku/query")
     assert caught.value.code == CODE_UNAVAILABLE
 
-    fake_erp.routes["/custom/sku/query"] = lambda request: ok({"datas": [], "totalCount": 0})
+    fake_erp.routes["/custom/sku/query"] = lambda request: ok(
+        {"datas": [], "totalCount": 0}
+    )
     await client.get("/custom/sku/query")
     assert fake_erp.count("/auth/login") == 2
 
@@ -239,7 +267,9 @@ async def test_captcha_required_blocks_login(fake_erp: FakeErp) -> None:
 
 
 async def test_concurrent_calls_log_in_once(fake_erp: FakeErp) -> None:
-    fake_erp.routes["/custom/sku/query"] = lambda request: ok({"datas": [], "totalCount": 0})
+    fake_erp.routes["/custom/sku/query"] = lambda request: ok(
+        {"datas": [], "totalCount": 0}
+    )
     client = make_client(fake_erp)
 
     await asyncio.gather(*(client.get("/custom/sku/query") for _ in range(5)))

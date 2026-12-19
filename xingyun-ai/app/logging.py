@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 AUDIT_LOGGER_NAME = "xingyun-ai.audit"
 
@@ -17,7 +17,9 @@ class JsonLineFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict = {
-            "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(timespec="milliseconds"),
+            "ts": datetime.fromtimestamp(record.created, tz=UTC).isoformat(
+                timespec="milliseconds"
+            ),
             "level": record.levelname,
             "event": record.getMessage(),
         }
@@ -31,9 +33,14 @@ class JsonLineFormatter(logging.Formatter):
 
 def setup_logging(level: str = "INFO") -> None:
     root = logging.getLogger()
-    if not any(isinstance(h, logging.StreamHandler) and h.stream is sys.stdout for h in root.handlers):
+    if not any(
+        isinstance(h, logging.StreamHandler) and h.stream is sys.stdout
+        for h in root.handlers
+    ):
         handler = logging.StreamHandler(sys.stdout)
-        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+        )
         root.addHandler(handler)
     root.setLevel(level)
     # HTTP 客户端每个请求打一行，太吵；调用流水已经记录了每次工具调用

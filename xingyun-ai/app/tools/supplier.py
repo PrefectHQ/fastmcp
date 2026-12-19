@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from fastmcp import FastMCP
-
 from app.context import client
 from app.erp.envelope import Page
 from app.tools._common import READ_ONLY, compact, erp_tool, ok, paging
+from fastmcp import FastMCP
 
 
 def register(mcp: FastMCP) -> None:
@@ -31,7 +30,11 @@ def register(mcp: FastMCP) -> None:
         数据口径：ERP 供应商档案，实时。要看一个供应商的完整档案用 get_supplier_detail。
         """
         params = paging(page_index, page_size)
-        params.update(compact({"name": name, "supplierCode": supplier_code, "supplierStatus": status}))
+        params.update(
+            compact(
+                {"name": name, "supplierCode": supplier_code, "supplierStatus": status}
+            )
+        )
         data = await client().get("/basedata/supplier/query", params=params)
         return ok(page=Page.from_data(data))
 

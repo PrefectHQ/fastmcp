@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from fastmcp import FastMCP
-
 from app.context import client
 from app.erp.envelope import Page
 from app.tools._common import READ_ONLY, compact, erp_tool, ok, paging
+from fastmcp import FastMCP
 
 
 def register(mcp: FastMCP) -> None:
@@ -34,7 +33,14 @@ def register(mcp: FastMCP) -> None:
         """
         params = paging(page_index, page_size)
         params.update(
-            compact({"q": q, "filterType": filter_type, "filterPlatform": filter_platform, "filterState": filter_state})
+            compact(
+                {
+                    "q": q,
+                    "filterType": filter_type,
+                    "filterPlatform": filter_platform,
+                    "filterState": filter_state,
+                }
+            )
         )
         data = await client().get("/custom/new-product-order/page", params=params)
         return ok(page=Page.from_data(data))

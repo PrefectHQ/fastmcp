@@ -10,14 +10,8 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
 
 import httpx2 as httpx
-from fastmcp import FastMCP
-from fastmcp.server.middleware import Middleware, MiddlewareContext
-from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
-from fastmcp.server.middleware.response_limiting import ResponseLimitingMiddleware
-from fastmcp.tools import ToolResult
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -29,6 +23,11 @@ from app.erp.client import ErpClient
 from app.logging import audit_log, setup_logging
 from app.tools import msku, purchase, sku, supplier, system
 from app.tools._common import summarize
+from fastmcp import FastMCP
+from fastmcp.server.middleware import Middleware, MiddlewareContext
+from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
+from fastmcp.server.middleware.response_limiting import ResponseLimitingMiddleware
+from fastmcp.tools import ToolResult
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +52,23 @@ INSTRUCTIONS = """这是星云 ERP 的只读查询网关，所有工具都不会
 def _brief(arguments: dict) -> dict:
     out = {}
     for key, value in arguments.items():
-        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-        out[key] = text if len(text) <= ARG_PREVIEW_LENGTH else text[:ARG_PREVIEW_LENGTH] + "…"
+        text = (
+            value
+            if isinstance(value, str)
+            else json.dumps(value, ensure_ascii=False, default=str)
+        )
+        out[key] = (
+            text if len(text) <= ARG_PREVIEW_LENGTH else text[:ARG_PREVIEW_LENGTH] + "…"
+        )
     return out
 
 
 def _result_bytes(result: ToolResult) -> int:
-    payload = result.structured_content if result.structured_content is not None else result.content
+    payload = (
+        result.structured_content
+        if result.structured_content is not None
+        else result.content
+    )
     try:
         return len(json.dumps(payload, ensure_ascii=False, default=str).encode())
     except (TypeError, ValueError):
@@ -69,7 +78,11 @@ def _result_bytes(result: ToolResult) -> int:
 class AuditMiddleware(Middleware):
     """每次工具调用写一行 JSON 流水：谁在什么时候调了什么、结果多大、耗时多少。"""
 
-    async def on_call_tool(self, context: MiddlewareContext, call_next: Callable[[MiddlewareContext], Awaitable[ToolResult]]) -> ToolResult:
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext,
+        call_next: Callable[[MiddlewareContext], Awaitable[ToolResult]],
+    ) -> ToolResult:
         started = time.perf_counter()
         message = context.message
         name = getattr(message, "name", "")
@@ -106,7 +119,9 @@ class AuditMiddleware(Middleware):
         return result
 
 
-def build_server(settings: Settings, *, transport: httpx.AsyncBaseTransport | None = None) -> FastMCP:
+def build_server(
+    settings: Settings, *, transport: httpx.AsyncBaseTransport | None = None
+) -> FastMCP:
     setup_logging(settings.log_level)
     erp = ErpClient(settings, transport=transport)
     set_context(settings, erp)
@@ -136,7 +151,13 @@ def build_server(settings: Settings, *, transport: httpx.AsyncBaseTransport | No
         lifespan=lifespan,
         mask_error_details=True,
     )
-    mcp.add_middleware(RateLimitingMiddleware(max_requests_per_second=RATE_PER_SECOND, burst_capacity=RATE_BURST, global_limit=True))
+    mcp.add_middleware(
+        RateLimitingMiddleware(
+            max_requests_per_second=RATE_PER_SECOND,
+            burst_capacity=RATE_BURST,
+            global_limit=True,
+        )
+    )
     mcp.add_middleware(ResponseLimitingMiddleware(max_size=MAX_RESPONSE_BYTES))
     mcp.add_middleware(AuditMiddleware())
     for module in TOOL_MODULES:
@@ -153,7 +174,9 @@ def build_server(settings: Settings, *, transport: httpx.AsyncBaseTransport | No
                 "commit": os.environ.get("XINGYUN_AI_COMMIT", "unknown"),
                 "erp_configured": settings.erp_configured,
                 "erp_logged_in": erp.logged_in,
-                "erp_last_ok_at": erp.last_ok_at.isoformat(timespec="seconds") if erp.last_ok_at else None,
+                "erp_last_ok_at": erp.last_ok_at.isoformat(timespec="seconds")
+                if erp.last_ok_at
+                else None,
                 "erp_last_error": erp.last_error,
             }
         )

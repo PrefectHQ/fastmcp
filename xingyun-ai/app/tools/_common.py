@@ -17,7 +17,9 @@ from app.erp.errors import ErpError
 logger = logging.getLogger(__name__)
 
 # 所有工具都只读，不改动任何系统
-READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
+READ_ONLY = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, open_world_hint=False
+)
 
 # 不交给模型的字段：创建人、修改人这类审计字段，以及前端用的内部标记
 DROP_FIELDS = frozenset(
@@ -70,7 +72,9 @@ def paging(page_index: int, page_size: int | None) -> dict:
 
 def compact(params: dict) -> dict:
     """去掉空参数，不给 ERP 发无意义的空串。"""
-    return {key: value for key, value in params.items() if value is not None and value != ""}
+    return {
+        key: value for key, value in params.items() if value is not None and value != ""
+    }
 
 
 def ok(data: Any = None, *, page: Page | None = None) -> dict:
@@ -101,7 +105,11 @@ def erp_tool(fn: Callable[..., Awaitable[dict]]) -> Callable[..., Awaitable[dict
             logger.exception("工具 %s 执行出错", fn.__name__)
             return {
                 "ok": False,
-                "error": {"code": "internal_error", "message": "网关内部错误", "hint": "把 trace_id 告诉管理员查网关日志"},
+                "error": {
+                    "code": "internal_error",
+                    "message": "网关内部错误",
+                    "hint": "把 trace_id 告诉管理员查网关日志",
+                },
             }
 
     return wrapper

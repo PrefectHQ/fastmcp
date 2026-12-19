@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-
 from app.config import ConfigError, Settings
+
 from tests.conftest import TOKEN
 
 
@@ -30,10 +30,29 @@ def test_defaults_are_valid() -> None:
     [
         {"ERP_TENANT_ID": "1", "MCP_AUTH_TOKEN": TOKEN},
         {"ERP_BASE_URL": "http://erp", "MCP_AUTH_TOKEN": "short", "ERP_TENANT_ID": "1"},
-        {"ERP_BASE_URL": "http://erp", "ERP_TENANT_ID": "sanle", "MCP_AUTH_TOKEN": TOKEN},
-        {"ERP_BASE_URL": "http://erp", "ERP_TENANT_ID": "1", "MCP_AUTH_TOKEN": TOKEN, "ERP_KEEPALIVE_MINUTES": "120"},
-        {"ERP_BASE_URL": "http://erp", "ERP_TENANT_ID": "1", "MCP_AUTH_TOKEN": TOKEN, "MCP_PORT": "abc"},
-        {"ERP_BASE_URL": "http://erp", "ERP_TENANT_ID": "1", "MCP_AUTH_TOKEN": TOKEN, "TOOL_PAGE_SIZE_MAX": "10"},
+        {
+            "ERP_BASE_URL": "http://erp",
+            "ERP_TENANT_ID": "sanle",
+            "MCP_AUTH_TOKEN": TOKEN,
+        },
+        {
+            "ERP_BASE_URL": "http://erp",
+            "ERP_TENANT_ID": "1",
+            "MCP_AUTH_TOKEN": TOKEN,
+            "ERP_KEEPALIVE_MINUTES": "120",
+        },
+        {
+            "ERP_BASE_URL": "http://erp",
+            "ERP_TENANT_ID": "1",
+            "MCP_AUTH_TOKEN": TOKEN,
+            "MCP_PORT": "abc",
+        },
+        {
+            "ERP_BASE_URL": "http://erp",
+            "ERP_TENANT_ID": "1",
+            "MCP_AUTH_TOKEN": TOKEN,
+            "TOOL_PAGE_SIZE_MAX": "10",
+        },
     ],
 )
 def test_invalid_config_is_rejected(env: dict) -> None:

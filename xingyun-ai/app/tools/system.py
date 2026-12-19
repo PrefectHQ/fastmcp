@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from fastmcp import FastMCP
-
 from app import __version__
 from app.context import client
 from app.tools._common import READ_ONLY, erp_tool, ok
+from fastmcp import FastMCP
 
 
 def register(mcp: FastMCP) -> None:

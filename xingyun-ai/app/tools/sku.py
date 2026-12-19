@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from fastmcp import FastMCP
-
 from app.context import client
 from app.erp.envelope import Page
 from app.tools._common import READ_ONLY, compact, erp_tool, ok, paging
+from fastmcp import FastMCP
 
 
 def register(mcp: FastMCP) -> None:
@@ -32,7 +31,11 @@ def register(mcp: FastMCP) -> None:
         要看一个 SKU 的完整信息，用 get_sku_detail。
         """
         params = paging(page_index, page_size)
-        params.update(compact({"keyword": keyword, "skuCode": sku_code, "seriesCode": series_code}))
+        params.update(
+            compact(
+                {"keyword": keyword, "skuCode": sku_code, "seriesCode": series_code}
+            )
+        )
         data = await client().get("/custom/sku/query", params=params)
         return ok(page=Page.from_data(data))
 

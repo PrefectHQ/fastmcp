@@ -16,6 +16,7 @@ import sys
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx2 as httpx
+
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
@@ -31,13 +32,21 @@ EXPECTED_TOOLS = {
 }
 
 
-def no_proxy_client(headers: dict[str, str] | None = None, timeout: float | None = None, **kwargs) -> httpx.AsyncClient:
+def no_proxy_client(
+    headers: dict[str, str] | None = None, timeout: float | None = None, **kwargs
+) -> httpx.AsyncClient:
     """内网地址不走系统代理。"""
-    return httpx.AsyncClient(headers=headers, timeout=timeout, follow_redirects=True, trust_env=False)
+    return httpx.AsyncClient(
+        headers=headers, timeout=timeout, follow_redirects=True, trust_env=False
+    )
 
 
 def show(title: str, payload: object) -> None:
-    text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False, default=str)
+    text = (
+        payload
+        if isinstance(payload, str)
+        else json.dumps(payload, ensure_ascii=False, default=str)
+    )
     print(f"[ok] {title}: {text[:400]}")
 
 
@@ -46,13 +55,19 @@ async def check_health(base: str) -> bool:
     health_url = urlunsplit((parts.scheme, parts.netloc, "/health", "", ""))
     async with httpx.AsyncClient(timeout=10, trust_env=False) as http:
         response = await http.get(health_url)
-    print(f"[{'ok' if response.status_code == 200 else 'fail'}] /health -> {response.status_code} {response.text[:300]}")
+    print(
+        f"[{'ok' if response.status_code == 200 else 'fail'}] /health -> {response.status_code} {response.text[:300]}"
+    )
     return response.status_code == 200
 
 
 async def check_rejected(base: str, label: str, headers: dict[str, str] | None) -> bool:
     try:
-        async with Client(StreamableHttpTransport(base, headers=headers, httpx_client_factory=no_proxy_client)) as c:
+        async with Client(
+            StreamableHttpTransport(
+                base, headers=headers, httpx_client_factory=no_proxy_client
+            )
+        ) as c:
             await c.list_tools()
     except Exception as exc:  # 被拒是预期结果，具体异常类型由客户端决定
         print(f"[ok] {label} 被拒绝（{type(exc).__name__}）")
@@ -65,13 +80,21 @@ async def main(base: str, token: str, keyword: str) -> int:
     passed = True
     passed &= await check_health(base)
     passed &= await check_rejected(base, "不带令牌", None)
-    passed &= await check_rejected(base, "错误的令牌", {"Authorization": "Bearer wrong-token"})
+    passed &= await check_rejected(
+        base, "错误的令牌", {"Authorization": "Bearer wrong-token"}
+    )
 
-    transport = StreamableHttpTransport(base, headers={"Authorization": f"Bearer {token}"}, httpx_client_factory=no_proxy_client)
+    transport = StreamableHttpTransport(
+        base,
+        headers={"Authorization": f"Bearer {token}"},
+        httpx_client_factory=no_proxy_client,
+    )
     async with Client(transport) as c:
         tools = await c.list_tools()
         names = {tool.name for tool in tools}
-        print(f"[{'ok' if names == EXPECTED_TOOLS else 'fail'}] 工具列表: {sorted(names)}")
+        print(
+            f"[{'ok' if names == EXPECTED_TOOLS else 'fail'}] 工具列表: {sorted(names)}"
+        )
         passed &= names == EXPECTED_TOOLS
 
         who = await c.call_tool("erp_whoami", {})
@@ -86,7 +109,10 @@ async def main(base: str, token: str, keyword: str) -> int:
         if items:
             detail = await c.call_tool("get_sku_detail", {"sku_id": items[0]["skuId"]})
             data = detail.data
-            summary = {"ok": data.get("ok"), "keys": len(data.get("data", {})) if data.get("ok") else None}
+            summary = {
+                "ok": data.get("ok"),
+                "keys": len(data.get("data", {})) if data.get("ok") else None,
+            }
             if not data.get("ok"):
                 summary["error"] = data.get("error")
             show("get_sku_detail", summary)
@@ -101,7 +127,13 @@ async def main(base: str, token: str, keyword: str) -> int:
             result = await c.call_tool(tool, arguments)
             data = result.data
             if data.get("ok"):
-                show(tool, {"total_count": data["page"]["total_count"], "rows": len(data["data"]["items"])})
+                show(
+                    tool,
+                    {
+                        "total_count": data["page"]["total_count"],
+                        "rows": len(data["data"]["items"]),
+                    },
+                )
             else:
                 show(tool, data)
             passed &= bool(data.get("ok"))

@@ -32,7 +32,13 @@ def interpret(body: dict, *, http_status: int) -> object:
     trace_id = body.get("traceId")
 
     if code == AUTH_EXPIRED_CODE:
-        raise ErpError(CODE_AUTH_EXPIRED, "ERP 会话已失效", trace_id=trace_id, body_code=code, http_status=http_status)
+        raise ErpError(
+            CODE_AUTH_EXPIRED,
+            "ERP 会话已失效",
+            trace_id=trace_id,
+            body_code=code,
+            http_status=http_status,
+        )
     if code == ACCESS_DENIED_CODE:
         raise ErpError(
             CODE_FORBIDDEN,
@@ -42,10 +48,14 @@ def interpret(body: dict, *, http_status: int) -> object:
             body_code=code,
             http_status=http_status,
         )
-    raise ErpError(CODE_ERROR, message, trace_id=trace_id, body_code=code, http_status=http_status)
+    raise ErpError(
+        CODE_ERROR, message, trace_id=trace_id, body_code=code, http_status=http_status
+    )
 
 
-def unavailable(message: str, *, http_status: int | None = None, hint: str | None = None) -> ErpError:
+def unavailable(
+    message: str, *, http_status: int | None = None, hint: str | None = None
+) -> ErpError:
     return ErpError(CODE_UNAVAILABLE, message, hint=hint, http_status=http_status)
 
 
@@ -61,7 +71,7 @@ class Page:
     has_next: bool
 
     @classmethod
-    def from_data(cls, data: object) -> "Page":
+    def from_data(cls, data: object) -> Page:
         if not isinstance(data, dict):
             raise ErpError(CODE_ERROR, "ERP 返回的分页数据格式不符合预期")
         datas = data.get("datas")

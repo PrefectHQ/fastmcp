@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from fastmcp import FastMCP
-
 from app.context import client
 from app.erp.envelope import Page
 from app.tools._common import READ_ONLY, compact, erp_tool, ok, paging
+from fastmcp import FastMCP
 
 
 def register(mcp: FastMCP) -> None:
@@ -33,6 +32,15 @@ def register(mcp: FastMCP) -> None:
         数据口径：ERP 主数据，实时。
         """
         params = paging(page_index, page_size)
-        params.update(compact({"mskuCode": msku_code, "asin": asin, "fnsku": fnsku, "platform": platform}))
+        params.update(
+            compact(
+                {
+                    "mskuCode": msku_code,
+                    "asin": asin,
+                    "fnsku": fnsku,
+                    "platform": platform,
+                }
+            )
+        )
         data = await client().get("/custom/msku/query", params=params)
         return ok(page=Page.from_data(data))
