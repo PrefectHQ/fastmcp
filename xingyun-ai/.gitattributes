@@ -1,0 +1,2 @@
+# 仓库里的文本文件一律用 LF：源码要进 Linux 容器，不能带 CRLF
+* text=auto eol=lf
