@@ -157,10 +157,17 @@ export function matchTemplate(
   uriTemplate: string,
   uri: string,
 ): Record<string, string> | null {
-  // Split URI into base and query string
-  const qIdx = uri.indexOf('?')
-  const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri
-  const queryString = qIdx >= 0 ? uri.slice(qIdx + 1) : ''
+  // Split URI into base, query string, and fragment.
+  // The fragment (#...) must be stripped before path matching so that a bare
+  // '#' in the URI does not bleed into the last path parameter captured by the
+  // regex.  A literal '#' in a path segment is percent-encoded as '%23' and
+  // survives decodeURIComponent correctly; an unencoded '#' is a fragment
+  // delimiter and must be discarded before matching.
+  const hIdx = uriTemplate.includes('#') ? -1 : uri.indexOf('#')
+  const uriNoFragment = hIdx >= 0 ? uri.slice(0, hIdx) : uri
+  const qIdx = uriNoFragment.indexOf('?')
+  const baseUri = qIdx >= 0 ? uriNoFragment.slice(0, qIdx) : uriNoFragment
+  const queryString = qIdx >= 0 ? uriNoFragment.slice(qIdx + 1) : ''
 
   // Pull out query param names from {?...} expressions and strip them from the template
   const queryParamNames: string[] = []
