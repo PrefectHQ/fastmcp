@@ -57,7 +57,115 @@ SUPPORTED_ASSERTION_ALGORITHMS = frozenset(
 )
 
 
-class IdentityAssertion(BaseModel):
+class TrustedIssuerConfig(BaseModel):
+    """Issuer trust shared by the JWT-bearer grants the OAuth proxy accepts.
+
+    Both SEP-990 identity assertions (`IdentityAssertion`) and workload
+    authorization grants (`WorkloadGrant`) are JWTs signed by a third party the
+    server trusts ahead of time. This holds that trust: which issuers are
+    accepted, where their signing keys live, and how long the access tokens
+    minted from their assertions last.
+    """
+
+    trusted_issuers: list[str] = Field(
+        ...,
+        description=(
+            "Issuer (`iss`) values the authorization server accepts on an assertion. "
+            "Each must exactly match the assertion's `iss` claim. For each issuer, "
+            "the JWKS used to verify the assertion signature is discovered via OIDC "
+            "(`{issuer}/.well-known/openid-configuration`) unless overridden in "
+            "`jwks_uris`."
+        ),
+    )
+    jwks_uris: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "Optional explicit JWKS URI per issuer, keyed by the issuer string. When "
+            "an issuer is absent here, its JWKS URI is discovered via OIDC. Provide "
+            "this for issuers that do not publish an OIDC discovery document."
+        ),
+    )
+    audience: str | None = Field(
+        default=None,
+        description=(
+            "Expected `aud` value on the assertion. When omitted, the audience is "
+            "this server's issuer identifier — the `issuer` published in its "
+            "authorization server metadata, which is `issuer_url` when set and "
+            "`base_url` otherwise. Override only when the issuer mints assertions "
+            "bound to a different audience identifier."
+        ),
+    )
+    algorithm: str | None = Field(
+        default=None,
+        description=(
+            "JWS signing algorithm the trusted issuers use (e.g. `ES256`, "
+            "`PS256`). When omitted, verification defaults to `RS256`; issuers "
+            "signing with another algorithm must set this explicitly. When "
+            "issuers use different algorithms, override per issuer with "
+            "`algorithms`."
+        ),
+    )
+    algorithms: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "Optional per-issuer signing-algorithm override, keyed by the "
+            "issuer string (mirroring `jwks_uris`). Issuers absent here fall "
+            "back to `algorithm`."
+        ),
+    )
+    access_token_expiry_seconds: int = Field(
+        default=300,
+        gt=0,
+        description=(
+            "Lifetime, in seconds, of the short-lived access token minted from an "
+            "assertion. The client presents a fresh assertion instead of "
+            "refreshing, so this is intentionally short and no refresh token is "
+            "issued."
+        ),
+    )
+
+    @field_validator("trusted_issuers")
+    @classmethod
+    def _validate_trusted_issuers(cls, v: list[str]) -> list[str]:
+        if not v:
+            raise ValueError("trusted_issuers must not be empty")
+        for issuer in v:
+            if not issuer or not issuer.strip():
+                raise ValueError("trusted_issuers entries must be non-empty strings")
+        return v
+
+    @field_validator("algorithm")
+    @classmethod
+    def _validate_algorithm(cls, v: str | None) -> str | None:
+        # Trusted issuers are verified via JWKS (public keys only), so the
+        # algorithm must be one of the asymmetric JWS algorithms JWTVerifier
+        # actually supports — HS* (shared-secret) has no JWKS equivalent, and
+        # anything else (EdDSA, or a typo like RS999) would otherwise surface
+        # as a 500 on the first exchange instead of a clean config error now.
+        if v is not None and v not in SUPPORTED_ASSERTION_ALGORITHMS:
+            supported = ", ".join(sorted(SUPPORTED_ASSERTION_ALGORITHMS))
+            raise ValueError(
+                f"Unsupported algorithm {v!r} for assertion verification: trusted "
+                f"issuers are verified via JWKS, so algorithm must be one of "
+                f"{supported}"
+            )
+        return v
+
+    @field_validator("algorithms")
+    @classmethod
+    def _validate_algorithms(cls, v: dict[str, str] | None) -> dict[str, str] | None:
+        if v is not None:
+            for issuer, algorithm in v.items():
+                if algorithm not in SUPPORTED_ASSERTION_ALGORITHMS:
+                    supported = ", ".join(sorted(SUPPORTED_ASSERTION_ALGORITHMS))
+                    raise ValueError(
+                        f"Unsupported algorithm {algorithm!r} for issuer "
+                        f"{issuer!r}: must be one of {supported}"
+                    )
+        return v
+
+
+class IdentityAssertion(TrustedIssuerConfig):
     """Configuration for server-side identity assertion (ID-JAG) support.
 
     Beta: this API may change in a future release.
@@ -80,123 +188,28 @@ class IdentityAssertion(BaseModel):
         ```
     """
 
-    trusted_issuers: list[str] = Field(
-        ...,
-        description=(
-            "Issuer (`iss`) values the authorization server accepts on an ID-JAG. "
-            "Each must exactly match the assertion's `iss` claim. For each issuer, "
-            "the JWKS used to verify the assertion signature is discovered via OIDC "
-            "(`{issuer}/.well-known/openid-configuration`) unless overridden in "
-            "`jwks_uris`."
-        ),
-    )
-    jwks_uris: dict[str, str] | None = Field(
-        default=None,
-        description=(
-            "Optional explicit JWKS URI per issuer, keyed by the issuer string. When "
-            "an issuer is absent here, its JWKS URI is discovered via OIDC. Provide "
-            "this for issuers that do not publish an OIDC discovery document."
-        ),
-    )
-    audience: str | None = Field(
-        default=None,
-        description=(
-            "Expected `aud` value on the ID-JAG. When omitted, the audience is this "
-            "server's issuer identifier — the `issuer` published in its authorization "
-            "server metadata, which is `issuer_url` when set and `base_url` otherwise "
-            "— and that is where the ID-JAG's `aud` must point per SEP-990. Override "
-            "only when the IdP mints assertions bound to a different audience "
-            "identifier."
-        ),
-    )
     required_scopes: list[str] | None = Field(
         default=None,
         description="Scopes that must be present on the issued access token.",
     )
-    algorithm: str | None = Field(
-        default=None,
-        description=(
-            "JWS signing algorithm the trusted issuers use (e.g. `ES256`, "
-            "`PS256`). When omitted, verification defaults to `RS256`; IdPs "
-            "signing with another algorithm must set this explicitly. When "
-            "issuers use different algorithms, override per issuer with "
-            "`algorithms`."
-        ),
-    )
-    algorithms: dict[str, str] | None = Field(
-        default=None,
-        description=(
-            "Optional per-issuer signing-algorithm override, keyed by the "
-            "issuer string (mirroring `jwks_uris`). Issuers absent here fall "
-            "back to `algorithm`."
-        ),
-    )
-    access_token_expiry_seconds: int = Field(
-        default=300,
-        gt=0,
-        description=(
-            "Lifetime, in seconds, of the short-lived access token minted from an "
-            "ID-JAG. SEP-990 relies on the client re-exchanging a fresh assertion, so "
-            "this is intentionally short and no refresh token is issued."
-        ),
-    )
-
-    @field_validator("trusted_issuers")
-    @classmethod
-    def _validate_trusted_issuers(cls, v: list[str]) -> list[str]:
-        if not v:
-            raise ValueError("identity_assertion.trusted_issuers must not be empty")
-        for issuer in v:
-            if not issuer or not issuer.strip():
-                raise ValueError("trusted_issuers entries must be non-empty strings")
-        return v
-
-    @field_validator("algorithm")
-    @classmethod
-    def _validate_algorithm(cls, v: str | None) -> str | None:
-        # Trusted issuers are verified via JWKS (public keys only), so the
-        # algorithm must be one of the asymmetric JWS algorithms JWTVerifier
-        # actually supports — HS* (shared-secret) has no JWKS equivalent, and
-        # anything else (EdDSA, or a typo like RS999) would otherwise surface
-        # as a 500 on the first exchange instead of a clean config error now.
-        if v is not None and v not in SUPPORTED_ASSERTION_ALGORITHMS:
-            supported = ", ".join(sorted(SUPPORTED_ASSERTION_ALGORITHMS))
-            raise ValueError(
-                f"Unsupported algorithm {v!r} for identity assertion: trusted "
-                f"issuers are verified via JWKS, so algorithm must be one of "
-                f"{supported}"
-            )
-        return v
-
-    @field_validator("algorithms")
-    @classmethod
-    def _validate_algorithms(cls, v: dict[str, str] | None) -> dict[str, str] | None:
-        if v is not None:
-            for issuer, algorithm in v.items():
-                if algorithm not in SUPPORTED_ASSERTION_ALGORITHMS:
-                    supported = ", ".join(sorted(SUPPORTED_ASSERTION_ALGORITHMS))
-                    raise ValueError(
-                        f"Unsupported algorithm {algorithm!r} for issuer "
-                        f"{issuer!r}: must be one of {supported}"
-                    )
-        return v
 
 
 class IdentityAssertionError(Exception):
-    """Raised when an ID-JAG fails validation.
+    """Raised when an ID-JAG or a workload authorization grant fails validation.
 
     The message is for server-side logging only; the token endpoint maps this to a
     generic OAuth error response and does not leak the detail to the client.
     """
 
 
-class IdentityAssertionValidator:
-    """Validates ID-JAG assertions for the SEP-990 jwt-bearer grant.
+class TrustedIssuerValidator:
+    """Verifies JWT-bearer assertions signed by a configured trusted issuer.
 
     Reuses :class:`JWTVerifier` for signature, issuer, audience, and expiry checks
-    (with JWKS fetching and caching), and layers on the SEP-990 processing rules
-    that the generic verifier does not cover: the ``typ`` JOSE header, a mandatory
-    ``sub``, and ``jti`` replay rejection.
+    (with JWKS fetching and caching), and layers on the checks the generic
+    verifier does not cover: the ``typ`` JOSE header, assertion lifetime, a
+    mandatory ``sub``, and ``jti`` replay rejection. Subclasses add the rules of
+    their grant profile on top.
 
     JTI replay protection mirrors :class:`CIMDAssertionValidator`: seen ``jti``
     values are cached until the assertion would expire anyway, with periodic
@@ -205,18 +218,24 @@ class IdentityAssertionValidator:
     replicas; see the identity-assertion docs for the deployment caveat.
     """
 
+    #: The JOSE ``typ`` header an assertion must carry.
+    expected_typ: str = ""
+    #: Whether an OIDC discovery document must name the issuer it was fetched
+    #: for. RFC 8414 §3.3 and OIDC Discovery §4.3 require it.
+    require_discovery_issuer_match: bool = False
+
     #: RFC 7523 recommends short-lived assertions; reject anything longer.
     MAX_ASSERTION_LIFETIME = 300  # 5 minutes
     #: Clock-skew tolerance for exp/iat checks.
     CLOCK_SKEW_SECONDS = 30
 
-    def __init__(self, config: IdentityAssertion, audience: str):
+    def __init__(self, config: TrustedIssuerConfig, audience: str):
         """Initialize the validator.
 
         Args:
-            config: The identity assertion configuration.
-            audience: The authorization server's own issuer URL; the ID-JAG's `aud`
-                must match this unless `config.audience` overrides it.
+            config: The trusted issuer configuration.
+            audience: The authorization server's own issuer URL; the assertion's
+                `aud` must match this unless `config.audience` overrides it.
         """
         self.config = config
         # Accept the audience both with and without a trailing slash: metadata
@@ -249,7 +268,9 @@ class IdentityAssertionValidator:
         for jti in expired:
             del self._jti_cache[jti]
         if expired:
-            logger.debug("Cleaned up %d expired ID-JAG jtis from cache", len(expired))
+            logger.debug(
+                "Cleaned up %d expired assertion jtis from cache", len(expired)
+            )
 
     def _maybe_cleanup(self) -> None:
         now = time.monotonic()
@@ -298,6 +319,12 @@ class IdentityAssertionValidator:
                 f"OIDC discovery document for issuer {issuer!r} is not a JSON object"
             )
 
+        if self.require_discovery_issuer_match and body.get("issuer") != issuer:
+            raise IdentityAssertionError(
+                f"OIDC discovery document for issuer {issuer!r} names a different "
+                f"issuer: {body.get('issuer')!r}"
+            )
+
         jwks_uri = body.get("jwks_uri")
         if not jwks_uri or not isinstance(jwks_uri, str):
             raise IdentityAssertionError(
@@ -326,30 +353,15 @@ class IdentityAssertionValidator:
         self._verifiers[issuer] = verifier
         return verifier
 
-    async def validate(
-        self, assertion: str, *, client_id: str, resource_url: str | None
-    ) -> dict:
-        """Validate an ID-JAG and return its claims.
+    async def _verify(self, assertion: str) -> dict:
+        """Verify an assertion's type, issuer, signature, lifetime, and subject.
 
-        Args:
-            assertion: The compact-serialized ID-JAG JWT.
-            client_id: The authenticated client presenting the assertion. Must
-                match the assertion's signed `client_id` claim — checked before
-                the jti is recorded as consumed, so an assertion presented by
-                the wrong client is rejected without burning it for the right
-                one.
-            resource_url: This server's resource URL, if configured. Must match
-                the assertion's signed `resource` claim, for the same reason.
-
-        Returns:
-            The verified claims (including `sub`, `iss`, and any `resource`/`scope`).
-
-        Raises:
-            IdentityAssertionError: If the assertion is invalid for any reason.
+        Returns the verified claims. Does not record the `jti`; call
+        `_consume_jti` once every other check has passed.
         """
         self._maybe_cleanup()
 
-        # 1. typ header MUST be oauth-id-jag+jwt (SEP-990 §5.1).
+        # 1. typ header must name this grant profile.
         try:
             header = decode_jwt_header(assertion)
         except (ValueError, KeyError, IndexError) as e:
@@ -358,9 +370,10 @@ class IdentityAssertionValidator:
             # A JSON-array/scalar header is valid JSON but not a JOSE header;
             # guard before .get() so this maps to invalid_grant, not a 500.
             raise IdentityAssertionError("Assertion JOSE header must be a JSON object")
-        if header.get("typ") != ID_JAG_TYP:
+        if header.get("typ") != self.expected_typ:
             raise IdentityAssertionError(
-                f"Assertion typ must be {ID_JAG_TYP!r}, got {header.get('typ')!r}"
+                f"Assertion typ must be {self.expected_typ!r}, "
+                f"got {header.get('typ')!r}"
             )
 
         # 2. iss must be a trusted issuer before we fetch any keys for it.
@@ -403,10 +416,82 @@ class IdentityAssertionValidator:
                 f"Assertion exp too far in future (max {self.MAX_ASSERTION_LIFETIME}s)"
             )
 
-        # 4. sub is mandatory (RFC 7523 §3) — it identifies the end user.
+        # 4. sub is mandatory (RFC 7523 §3) — it names who the assertion is about.
         sub = claims.get("sub")
         if not sub:
             raise IdentityAssertionError("Assertion must include sub claim")
+
+        return claims
+
+    def _consume_jti(self, claims: dict, *, key: str | None = None) -> None:
+        """Reject a replayed `jti`, then record it until the assertion expires.
+
+        Args:
+            claims: Verified claims from `_verify`.
+            key: The cache key to record. Defaults to the `jti` itself.
+        """
+        # RFC 7523 §3. Must be a non-empty string — an array/object jti is
+        # unhashable and would raise TypeError on the cache lookup (a 500)
+        # instead of a clean invalid_grant.
+        jti = claims.get("jti")
+        if not jti or not isinstance(jti, str):
+            raise IdentityAssertionError("Assertion must include a string jti claim")
+        cache_key = key if key is not None else jti
+        now = time.time()
+        cached_exp = self._jti_cache.get(cache_key)
+        if cached_exp is not None and cached_exp > now:
+            raise IdentityAssertionError(f"Assertion replay detected: jti {jti} reused")
+
+        # Enforce the cap BEFORE inserting so a rejected assertion never grows the
+        # cache. A fresh jti that would exceed capacity is rejected outright (after
+        # a cleanup pass to reclaim any expired entries first).
+        if (
+            cache_key not in self._jti_cache
+            and len(self._jti_cache) >= self._jti_cache_max_size
+        ):
+            self._cleanup_expired_jtis()
+            if len(self._jti_cache) >= self._jti_cache_max_size:
+                logger.warning("Assertion jti cache at capacity, possible attack")
+                raise IdentityAssertionError("Server overloaded, please retry")
+        self._jti_cache[cache_key] = float(claims["exp"])
+
+
+class IdentityAssertionValidator(TrustedIssuerValidator):
+    """Validates ID-JAG assertions for the SEP-990 jwt-bearer grant.
+
+    On top of the shared trusted-issuer checks, enforces the SEP-990 rules: the
+    `oauth-id-jag+jwt` type, required scopes, and the signed `client_id` and
+    `resource` bindings.
+    """
+
+    expected_typ = ID_JAG_TYP
+
+    def __init__(self, config: IdentityAssertion, audience: str):
+        super().__init__(config, audience)
+        self.config: IdentityAssertion = config
+
+    async def validate(
+        self, assertion: str, *, client_id: str, resource_url: str | None
+    ) -> dict:
+        """Validate an ID-JAG and return its claims.
+
+        Args:
+            assertion: The compact-serialized ID-JAG JWT.
+            client_id: The authenticated client presenting the assertion. Must
+                match the assertion's signed `client_id` claim — checked before
+                the jti is recorded as consumed, so an assertion presented by
+                the wrong client is rejected without burning it for the right
+                one.
+            resource_url: This server's resource URL, if configured. Must match
+                the assertion's signed `resource` claim, for the same reason.
+
+        Returns:
+            The verified claims (including `sub`, `iss`, and any `resource`/`scope`).
+
+        Raises:
+            IdentityAssertionError: If the assertion is invalid for any reason.
+        """
+        claims = await self._verify(assertion)
 
         # 5. Required scopes on the issued access token derive from the assertion.
         if self.config.required_scopes:
@@ -446,30 +531,12 @@ class IdentityAssertionValidator:
                     f"this server {resource_url!r}"
                 )
 
-        # 7. jti replay rejection (RFC 7523 §3). Must be a non-empty string —
-        # an array/object jti is unhashable and would raise TypeError on the
-        # cache lookup (a 500) instead of a clean invalid_grant.
-        jti = claims.get("jti")
-        if not jti or not isinstance(jti, str):
-            raise IdentityAssertionError("Assertion must include a string jti claim")
-        cached_exp = self._jti_cache.get(jti)
-        if cached_exp is not None and cached_exp > now:
-            raise IdentityAssertionError(f"Assertion replay detected: jti {jti} reused")
+        # 7. jti replay rejection (RFC 7523 §3).
+        self._consume_jti(claims)
 
-        # Enforce the cap BEFORE inserting so a rejected assertion never grows the
-        # cache. A fresh jti that would exceed capacity is rejected outright (after
-        # a cleanup pass to reclaim any expired entries first).
-        if (
-            jti not in self._jti_cache
-            and len(self._jti_cache) >= self._jti_cache_max_size
-        ):
-            self._cleanup_expired_jtis()
-            if len(self._jti_cache) >= self._jti_cache_max_size:
-                logger.warning("ID-JAG jti cache at capacity, possible attack")
-                raise IdentityAssertionError("Server overloaded, please retry")
-        self._jti_cache[jti] = exp
-
-        logger.debug("ID-JAG validated for subject=%s issuer=%s", sub, iss)
+        logger.debug(
+            "ID-JAG validated for subject=%s issuer=%s", claims["sub"], claims["iss"]
+        )
         return claims
 
 
