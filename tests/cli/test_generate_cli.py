@@ -1124,6 +1124,46 @@ class TestResolveToolParamFlags:
         assert flags["id"] == ("--id", None)
         assert flags["Id"] == ("--Id", "--Id")
 
+    def test_boolean_negation_flag_collision(self):
+        flags = _resolve_tool_param_flags(
+            {"cache": {"type": "boolean"}, "no_cache": {"type": "string"}}
+        )
+        assert flags == {
+            "cache": ("--cache", None),
+            "no_cache": ("--no-cache-2", "--no-cache-2"),
+        }
+
+    def test_boolean_negation_collision_round_trips_through_cyclopts(self):
+        tool = mcp_types.Tool(
+            name="record",
+            input_schema={
+                "properties": {
+                    "cache": {"type": "boolean"},
+                    "no_cache": {"type": "string"},
+                },
+            },
+        )
+        script = generate_cli_script(
+            server_name="demo",
+            server_spec="server.py",
+            transport_code='"http://localhost"',
+            extra_imports=set(),
+            tools=[tool],
+        )
+        namespace: dict[str, Any] = {}
+        exec(script, namespace)
+
+        called = []
+
+        async def mock_call_tool(name, args):
+            called.append((name, args))
+
+        namespace["_call_tool"] = mock_call_tool
+        namespace["call_tool_app"](
+            ["record", "--no-cache-2", "reason"], result_action="return_value"
+        )
+        assert called == [("record", {"no_cache": "reason"})]
+
     def test_colliding_params_emit_explicit_flag_and_execute(self):
         tool = mcp_types.Tool(
             name="lookup",

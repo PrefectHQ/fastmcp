@@ -263,6 +263,16 @@ def _to_python_identifier(name: str) -> str:
     return safe
 
 
+def _is_boolean_schema(schema: Any) -> bool:
+    """Check if a property schema accepts a boolean value."""
+    if not isinstance(schema, dict):
+        return False
+    schema_type = schema.get("type")
+    return schema_type == "boolean" or (
+        isinstance(schema_type, list) and "boolean" in schema_type
+    )
+
+
 def _resolve_tool_param_flags(
     properties: dict[str, Any],
 ) -> dict[str, tuple[str, str | None]]:
@@ -282,29 +292,39 @@ def _resolve_tool_param_flags(
         norm_key = default_flag.replace("_", "-")
         items.append((prop_name, safe_name, default_flag, norm_key))
 
+    # Cyclopts gives boolean flags an implicit ``--no-<flag>`` negation alias.
+    # Reserve those aliases so another parameter cannot claim the same spelling.
+    reserved_norms: set[str] = set()
+    for prop_name, prop_schema in properties.items():
+        if _is_boolean_schema(prop_schema):
+            default_flag = _param_to_cli_flag(prop_name)
+            reserved_norms.add(f"--no-{default_flag[2:]}".replace("_", "-"))
+
     groups: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
     for prop_name, safe_name, default_flag, norm_key in items:
         groups[norm_key].append((prop_name, safe_name, default_flag))
 
-    # Fast path: no collisions anywhere in the tool
-    if all(len(group) == 1 for group in groups.values()):
+    # Fast path: no collisions and no reserved-alias clashes anywhere in the tool
+    if all(len(group) == 1 for group in groups.values()) and not (
+        reserved_norms & groups.keys()
+    ):
         return {
             prop_name: (default_flag, None) for prop_name, _, default_flag, _ in items
         }
 
     result: dict[str, tuple[str, str | None]] = {}
-    assigned_norms: set[str] = set()
+    assigned_norms: set[str] = set(reserved_norms)
 
     # Pass 1: non-colliding flags claim their default
     for norm_key, group_items in groups.items():
-        if len(group_items) == 1:
+        if len(group_items) == 1 and norm_key not in assigned_norms:
             prop_name, _safe_name, default_flag = group_items[0]
             result[prop_name] = (default_flag, None)
             assigned_norms.add(norm_key)
 
-    # Pass 2: resolve colliding flags
+    # Pass 2: resolve colliding flags (and defaults blocked by a reserved alias)
     for norm_key, group_items in groups.items():
-        if len(group_items) <= 1:
+        if all(prop_name in result for prop_name, _, _ in group_items):
             continue
 
         # If exactly one matches the default flag in lowercase snake_case, let it keep the default
@@ -316,6 +336,8 @@ def _resolve_tool_param_flags(
         default_prop = exact_default[0][0] if len(exact_default) == 1 else None
 
         for prop_name, safe_name, default_flag in group_items:
+            if prop_name in result:
+                continue
             if prop_name == default_prop and norm_key not in assigned_norms:
                 result[prop_name] = (default_flag, None)
                 assigned_norms.add(norm_key)
@@ -326,8 +348,7 @@ def _resolve_tool_param_flags(
                     suffix = 2
                     while f"{norm}-{suffix}" in assigned_norms:
                         suffix += 1
-                    candidate = f"{candidate}-{suffix}"
-                    norm = candidate.replace("_", "-")
+                    candidate = norm = f"{norm}-{suffix}"
                 assigned_norms.add(norm)
                 result[prop_name] = (candidate, candidate)
 
