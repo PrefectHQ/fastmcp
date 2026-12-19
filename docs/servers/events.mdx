@@ -282,6 +282,34 @@ Each event type's events are a Redis stream, and a client's cursor is a Redis st
 
 The URL can be anything [Docket](https://github.com/chrisguidry/docket) accepts, because Docket makes the connection: `redis://` and `rediss://` URLs, Redis Cluster and Sentinel URLs, and `memory://` for tests, where servers in one process that use the same `memory://` URL share a log. If your application already has a Docket open, for example the one [background tasks](/servers/tasks) run on, pass it as `RedisEventLog(docket=...)` instead of a URL and the log uses its connection.
 
+### Keeping the log over HTTP
+
+If your host provides an HTTP event log, one server process can emit an event and another can answer the next poll. Set `FASTMCP_EVENTS_REMOTE_URL` to the service's base URL before creating `EventsExtension()`. With the variable unset, the same code keeps events in memory for local development.
+
+You can also choose the log in Python. Passing `log=` takes precedence over the environment variable. On a host that only runs during a request, turn off push so clients poll for events.
+
+```python
+from fastmcp import FastMCP
+from fastmcp_events import EventsExtension
+from fastmcp_events.remote_log import RemoteEventLog
+
+mcp = FastMCP("builds")
+log = RemoteEventLog("https://events.example.com")
+mcp.add_extension(EventsExtension(log=log, push=False))
+```
+
+The service controls retention and implements three operations under the base URL. Cursors are opaque strings.
+
+| Request | Response |
+| --- | --- |
+| `GET /v1/events/head` with query parameter `name` | An object with the current `cursor`. The first poll starts here. |
+| `POST /v1/events` with a JSON object containing `name`, `data`, and any `event_id`, `timestamp` and `meta` | A successful HTTP status once the service has stored the event. |
+| `GET /v1/events` with query parameters `name`, `cursor` and `count` | A page with `start`, `cursor`, `truncated`, `more` and `entries`. Each entry pairs a `cursor` with an `event` in the same format as the write, without `name`. |
+
+The service sets `truncated` when it can no longer resume from the requested cursor and `more` when another page is available. The log opens one HTTP client with the server's lifespan. For authentication, pass an open `httpx2.AsyncClient` as `client=` to `RemoteEventLog` and close it when the server stops.
+
+Push streams check the remote log at the poll interval. The HTTP API has no source positions or leases, so it can't run `@events.source` listeners. Use `events.emit()` from a tool or request handler, or use a [Redis log](#keeping-the-log-in-redis) to coordinate background sources.
+
 ## Rejecting and ending subscriptions
 
 A reader turns a subscription away by raising `MCPError` from `mcp.shared.exceptions`. For example, use the extension's `Forbidden` code (`-32024`) when the caller may not see the events they asked for. A poll answers with that error. A push stream answers with it too if its first read fails, before the stream opens.
@@ -327,7 +355,7 @@ How you host the server decides which delivery modes it can offer and where its 
 
 ### Push needs a long-lived response
 
-Push works for every event type with no extra code. For emitted events, an open `events/stream` request gets each event as soon as it is emitted. For a reader, the server calls the reader on the poll interval while the stream is open. Either way the server sends a heartbeat when nothing else has been sent.
+Push works for every event type with no extra code. With the in-memory and Redis logs, an open `events/stream` request gets each event as soon as it is emitted. For a reader or an HTTP log, the server checks for events on the poll interval while the stream is open. Either way the server sends a heartbeat when nothing else has been sent.
 
 Push needs a host that keeps a response open. Serverless and other stateless hosts that buffer responses, cut them off after a time limit or run nothing between requests can't carry it, and neither can an HTTP app created with `json_response=True`, where FastMCP refuses the stream and the client falls back to polling. On hosts like those, turn push off so clients are told to poll from the start:
 

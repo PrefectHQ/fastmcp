@@ -102,6 +102,10 @@ to release that capacity. Stateless HTTP does not use the session pool.
 |---|---|---|---|
 | `FASTMCP_TELEMETRY_MODE` | `Literal["native", "propagation_only", "off"]` | `native` | Controls FastMCP's native [OpenTelemetry instrumentation](/servers/telemetry). `native` emits FastMCP's MCP spans and propagates trace context; because FastMCP uses only the OpenTelemetry API, this costs almost nothing unless an SDK and exporter are configured. `propagation_only` keeps `_meta` trace propagation and still parents downstream spans from the incoming context, but emits none of FastMCP's own spans, so another instrumentation layer can own the MCP span hierarchy. `off` is a full pass-through: no spans, and no trace context extracted or attached. |
 
+## Events
+
+`FASTMCP_EVENTS_REMOTE_URL` sets the base URL of a [shared HTTP event log](/servers/events#keeping-the-log-over-http) for `fastmcp-events`. An explicit `EventsExtension(log=...)` takes precedence. With neither configured, the log lives in memory.
+
 ## Tasks (Docket)
 
 Task settings (the `FASTMCP_DOCKET_` and `FASTMCP_TASKS_` variables) live in the optional `fastmcp-tasks` package. See [server tasks](/servers/tasks) for configuration, including `FASTMCP_TASKS_ENCRYPTION_KEY` for [encrypting task snapshots at rest](/servers/tasks#credentials-at-rest).
