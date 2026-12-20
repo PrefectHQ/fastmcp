@@ -121,6 +121,9 @@ pub const News = struct {
 /// One that changes while the server runs may have `generation(self) u64`,
 /// another number after each change, so that cached responses are not used
 /// past it. Without, they are until `notifyToolsChanged` or its like.
+///
+/// One whose resources are files of skills (`Component.skill`) has
+/// `servesSkills(self) bool`, so that the server offers the Skills extension.
 pub const Provider = struct {
     ptr: *anyopaque,
     vtable: *const VTable,
@@ -132,6 +135,7 @@ pub const Provider = struct {
         prompt: Methods(.prompt),
         news: ?*const fn (*anyopaque) ?*News = null,
         generation: ?*const fn (*anyopaque) u64 = null,
+        skills: ?*const fn (*anyopaque) bool = null,
         routes: ?*const fn (*anyopaque, std.mem.Allocator, *std.ArrayList(Route)) std.mem.Allocator.Error!void = null,
     };
 
@@ -161,6 +165,11 @@ pub const Provider = struct {
                 }
             }.news;
             v.generation = generationOf(P, T);
+            if (@hasDecl(T, "servesSkills")) v.skills = struct {
+                fn skills(p: *anyopaque) bool {
+                    return @as(P, @ptrCast(@alignCast(p))).servesSkills();
+                }
+            }.skills;
             if (@hasDecl(T, "addRoutes")) v.routes = struct {
                 fn routes(p: *anyopaque, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
                     return @as(P, @ptrCast(@alignCast(p))).addRoutes(arena, out);
@@ -211,6 +220,11 @@ pub const Provider = struct {
 
     pub fn generation(p: Provider) u64 {
         return if (p.vtable.generation) |f| f(p.ptr) else 0;
+    }
+
+    /// Whether it may have resources that are files of skills.
+    pub fn servesSkills(p: Provider) bool {
+        return if (p.vtable.skills) |f| f(p.ptr) else false;
     }
 
     /// Adds the HTTP routes of the server this provider is, if it is one,
@@ -366,6 +380,10 @@ pub const Layered = struct {
         return sum;
     }
 
+    pub fn servesSkills(l: *const Layered) bool {
+        return l.inner.servesSkills();
+    }
+
     pub fn addRoutes(l: *const Layered, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
         return l.inner.addRoutes(arena, out);
     }
@@ -438,6 +456,7 @@ pub const Guarded = struct {
 
     pub fn listComponents(g: *const Guarded, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
         const all = try g.inner.list(kind, ctx);
+        if (ctx.census) return all;
         var out: std.ArrayList(Component(kind)) = try .initCapacity(ctx.arena, all.len);
         for (all) |*item| if (try access.allows(item.auth, ctx, .of(item))) out.appendAssumeCapacity(item.*);
         return out.items;
@@ -446,6 +465,7 @@ pub const Guarded = struct {
     /// One that is kept back is found, but marked: it must not seem missing.
     pub fn getComponent(g: *const Guarded, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
         var found = try g.inner.get(kind, ctx, id, spec) orelse return null;
+        if (ctx.census) return found;
         if (!try access.allows(found.auth, ctx, .of(&found))) found.refused = true;
         return found;
     }

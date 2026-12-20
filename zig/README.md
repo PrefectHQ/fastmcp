@@ -80,7 +80,8 @@ pub fn main(init: std.process.Init) !void {
   of them read at startup. `.load_skills = "loadSkills"` names an app
   method that adds each request's skills (a database, the caller's own) to
   a copy of the fixed ones. served over the Skills extension (SEP-2640):
-  `skills/list`, `skills/get`, `skill://` resources with digests; directory
+  `skills/list`, `skills/get`, `skill://` resources with digests,
+  those of mounted servers too, each only to callers who may read all of it; directory
   reads are opt-in (`.skill_options = .{ .directory_read = true }`). the
   storage behind it, `fastmcp.skills.Catalog` (validation, manifests,
   folders on disk, per-request copies), works on a bare `mcp.Server` too;

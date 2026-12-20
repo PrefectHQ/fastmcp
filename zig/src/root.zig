@@ -138,6 +138,13 @@ pub const Context = struct {
     /// Runs tools in the background: that of the server the client talks
     /// to, also for the tools of a mounted one.
     tasks: ?*mcp.tasks.Manager = null,
+    /// Set while a server takes stock of what it and those mounted on it
+    /// have, whoever may see it.
+    census: bool = false,
+    /// What `.load_skills` gave, once it ran for this request.
+    loaded: std.ArrayList(Loaded) = .empty,
+
+    const Loaded = struct { core: *const anyopaque, catalog: *const skills.Catalog };
 
     const Blame = struct {
         /// `Error calling tool 'add'`.
@@ -864,7 +871,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         const final = list;
         break :blk final;
     };
-    const extension_count = custom_extensions.len + @intFromBool(has_skills) + @intFromBool(has_tasks) + @intFromBool(has_events);
+    const skills_slot = !@hasField(@TypeOf(extension_spec), mcp.skills.extension_id);
+    const extension_count = custom_extensions.len + @intFromBool(has_tasks) + @intFromBool(has_events) + @intFromBool(skills_slot);
 
     const ResourceKind = enum { fixed, template };
     const resource_kinds = comptime blk: {
@@ -912,9 +920,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         pub const Mcp = mcp.Server(Handler);
 
         handler: Handler,
-        /// The Skills extension (when the spec has skills), then
         /// `.extensions`, then the tasks extension (when a tool has
-        /// `.task`).
+        /// `.task`), the events extension and the Skills extension, which
+        /// is last so that it can be left out: until a server with skills is
+        /// mounted, there may be none.
         extensions: [extension_count]mcp.Extension,
         event_types: [event_names.len]events.EventType,
         event_registry: events.Registry,
@@ -988,13 +997,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             try self.handler.init(io, gpa, app);
             errdefer self.handler.deinit();
             if (has_tasks) self.handler.tasks = &self.task_manager;
-            if (has_skills) {
-                self.extensions[0] = mcp.skills.extension(&self.handler, .{ .directory_read = skill_options.directory_read });
-            }
             inline for (custom_extensions, 0..) |ext, i| {
-                self.extensions[@intFromBool(has_skills) + i] = .bind(ext.id, .{ .raw = ext.settings }, ext.methods, &self.handler, Handler.ExtensionServe(i).serve);
+                self.extensions[i] = .bind(ext.id, .{ .raw = ext.settings }, ext.methods, &self.handler, Handler.ExtensionServe(i).serve);
             }
-            if (has_tasks) self.extensions[extension_count - 1 - @intFromBool(has_events)] = self.task_manager.extension();
+            if (has_tasks) self.extensions[custom_extensions.len] = self.task_manager.extension();
             if (has_events) {
                 inline for (event_names, event_options, &self.event_types) |name, o, *t| t.* = .{
                     .name = name,
@@ -1006,10 +1012,11 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     .next_poll_ms = event_poll_ms,
                 };
                 self.event_registry = .{ .types = &self.event_types };
-                self.extensions[extension_count - 1] = self.event_registry.extension();
+                self.extensions[custom_extensions.len + @intFromBool(has_tasks)] = self.event_registry.extension();
             }
             var options = mcpOptions();
-            options.extensions = &self.extensions;
+            if (skills_slot) self.extensions[extension_count - 1] = mcp.skills.extension(&self.handler, .{ .directory_read = skill_options.directory_read });
+            options.extensions = self.offered();
             self.mcp = try .init(io, gpa, &self.handler, options);
             if (completion == null) self.mcp.capabilities.completions = null;
             if (subscriptions) self.handler.news.hub = &self.mcp.hub;
@@ -1023,6 +1030,11 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 self.task_store.deinit();
             }
             self.handler.deinit();
+        }
+
+        fn offered(self: *const Self) []const mcp.Extension {
+            const without = skills_slot and !self.handler.mounted.servesSkills();
+            return self.extensions[0 .. extension_count - @intFromBool(without)];
         }
 
         /// This server's components, to mount on another.
@@ -1055,7 +1067,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         /// Serves everything `child` (a pointer to another `fastmcp.Server`)
         /// has, as `.mount` does, for servers only known at run time. `child`
         /// is borrowed: it must not move, and `deinit` this server first. Call
-        /// this before serving.
+        /// this before serving, and after mounting what `child` is to have.
         pub fn mount(self: *Self, child: anytype, options: MountOptions) (Allocator.Error || error{MountCycle})!void {
             const Child = @typeInfo(@TypeOf(child)).pointer.child;
             if (Child.Handler.uses_tasks and !has_tasks)
@@ -1066,7 +1078,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         /// Serves what `source` has beside the app's own components. Call
         /// this before serving.
         pub fn addProvider(self: *Self, source: Provider, options: MountOptions) (Allocator.Error || error{MountCycle})!void {
-            return self.handler.attach(source, options);
+            try self.handler.attach(source, options);
+            const extensions = self.offered();
+            self.mcp.options.extensions = extensions;
+            self.mcp.capabilities.extensions = if (extensions.len > 0) .{ .items = extensions } else null;
         }
 
         /// Changes everything this server shows. It runs after those added
@@ -1339,7 +1354,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         o.handler.ptr = own.core;
                     }
                     if (kind == .resource and has_skills) for (served, out[table.len..]) |file, *o| {
-                        o.* = .{ .info = file, .handler = .{ .ptr = own.core, .runFn = readSkill } };
+                        const skill = (try (try own.core.catalog(ctx)).file(ctx.arena, file.uri)).?.skill;
+                        o.* = .{ .info = file, .skill = skill, .handler = .{ .ptr = own.core, .runFn = readSkill } };
                     };
                     return out;
                 }
@@ -1352,7 +1368,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     }
                     if (kind == .resource and has_skills) {
                         const files = try own.core.catalog(ctx);
-                        if (!files.files.contains(id)) return null;
+                        const known = try files.file(ctx.arena, id) orelse return null;
                         const SkillFile = struct {
                             files: *const skills.Catalog,
 
@@ -1362,7 +1378,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         };
                         const file = try ctx.arena.create(SkillFile);
                         file.* = .{ .files = files };
-                        return .{ .info = .{ .uri = id, .name = id }, .handler = .of(file) };
+                        return .{ .info = known.info, .skill = known.skill, .handler = .of(file) };
                     }
                     return null;
                 }
@@ -1418,7 +1434,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     const above = ctx.here;
                     ctx.here = &m.core.here;
                     defer ctx.here = above;
-                    const found = try m.core.through(listOp(kind), ServeList(kind).serve, ctx, {});
+                    const found = if (ctx.census)
+                        try ServeList(kind).serve(m.core, ctx, {})
+                    else
+                        try m.core.through(listOp(kind), ServeList(kind).serve, ctx, {});
                     const out = try ctx.arena.dupe(Component(kind), found);
                     for (out) |*item| try m.wrap(kind, ctx.arena, item);
                     return out;
@@ -1432,8 +1451,15 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         .found => |f| f,
                         .hidden, .none => return null,
                     };
+                    if (kind == .resource and found.skill != null and !try m.core.mayRead(ctx, &found)) found.skill = null;
                     try m.wrap(kind, ctx.arena, &found);
                     return found;
+                }
+
+                pub fn servesSkills(m: *const Mounted) bool {
+                    if (has_skills) return true;
+                    for (m.core.sources.items) |source| if (source.servesSkills()) return true;
+                    return false;
                 }
 
                 pub fn news(m: *const Mounted) ?*providers.News {
@@ -1512,7 +1538,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             };
 
             fn shows(ctx: *Context, item: anytype) !bool {
-                return item.enabled and !item.refused and try access.allows(item.auth, ctx, .of(item));
+                return ctx.census or item.enabled and !item.refused and try access.allows(item.auth, ctx, .of(item));
             }
 
             fn Found(comptime kind: Kind) type {
@@ -1585,7 +1611,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             fn list(h: *Core, comptime kind: Kind, req: *mcp.Request, params: schema.ListParams) !struct { []const kind.Info(), ?[]const u8 } {
                 var ctx = h.context(req);
                 const found = h.through(listOp(kind), ServeList(kind).serve, &ctx, {}) catch |err| return protocolFailure(req, &ctx, "Error listing " ++ @tagName(kind) ++ "s", err);
-                const all = try components.listed(kind, req.arena, found);
+                return pageOf(kind.Info(), req, try components.listed(kind, req.arena, found), params);
+            }
+
+            fn pageOf(comptime T: type, req: *mcp.Request, all: []const T, params: schema.ListParams) !struct { []const T, ?[]const u8 } {
                 const size = page_size orelse return .{ all, null };
                 const start = if (params.cursor) |cursor| try components.offsetOf(req.arena, cursor) orelse
                     return req.reject(.invalid_params, try std.fmt.allocPrint(req.arena, "Invalid cursor: {s}", .{cursor})) else 0;
@@ -1713,29 +1742,175 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             /// `.load_skills` adds for it.
             fn catalog(h: *Core, ctx: *Context) !*const skills.Catalog {
                 const name = load_skills orelse return &h.skills;
+                for (ctx.loaded.items) |loaded| if (loaded.core == @as(*const anyopaque, h)) return loaded.catalog;
                 const per_request = try ctx.arena.create(skills.Catalog);
                 per_request.* = try h.skills.copy(ctx.arena);
                 try @field(App, name)(h.app, ctx, per_request);
+                try ctx.loaded.append(ctx.arena, .{ .core = h, .catalog = per_request });
                 return per_request;
             }
 
-            fn requestCatalog(h: *Core, req: *mcp.Request) !*const skills.Catalog {
-                var ctx = h.context(req);
-                return h.catalog(&ctx) catch |err| return protocolFailure(req, &ctx, null, err);
+            /// Whether the caller gets past this server's `middleware.Authorize`.
+            fn mayRead(h: *Core, ctx: *Context, resource: *const components.Resource) !bool {
+                for (h.authorizers) |guard| if (!try access.allows(guard.checks, ctx, .of(resource))) return false;
+                return true;
             }
 
-            // The Skills extension's methods (`mcp.skills.extension`), from
-            // this request's catalog.
+            /// A skill the caller may use: all of its files are read, at the
+            /// URIs here, as its `SKILL.md` says.
+            const Published = struct {
+                entry: mcp.skills.Entry,
+                files: []const schema.Resource,
+            };
+
+            /// What this server says of the skill at `found`, a `SKILL.md`,
+            /// or null when the caller would not read all of it: a file is
+            /// kept from them, or another resource answers in its place.
+            fn publish(h: *Core, ctx: *Context, found: *const components.Resource, listed: *?[]const components.Resource) !?Published {
+                const manifest = (found.skill orelse return null).skill orelse return null;
+                const uri = found.info.uri;
+                if (!std.mem.endsWith(u8, uri, "/" ++ mcp.skills.skill_file)) return null;
+                const root = uri[0 .. uri.len - mcp.skills.skill_file.len];
+                const told = try ctx.arena.alloc(mcp.skills.FileDigest, manifest.files.len);
+                const files = try ctx.arena.alloc(schema.Resource, manifest.files.len);
+                for (manifest.files, told, files) |part, *t, *f| {
+                    const at = try std.mem.concat(ctx.arena, u8, &.{ root, part.path });
+                    const served = switch (try h.findWith(.resource, ctx, at, null, listed)) {
+                        .found => |s| s,
+                        .hidden, .none => return null,
+                    };
+                    const skill = served.skill orelse return null;
+                    if (!eql(u8, skill.digest, part.digest) or !try h.mayRead(ctx, &served)) return null;
+                    t.* = .{ .uri = at, .digest = part.digest, .size = part.size };
+                    f.* = served.info;
+                }
+                return .{ .entry = .{ .uri = uri, .frontmatter = .{ .raw = manifest.frontmatter }, .resources = .{ .files = told } }, .files = files };
+            }
+
+            /// Every `SKILL.md` that is listed here or on a mounted server,
+            /// whoever asks, before this server's own transforms: a skill
+            /// these move away is not offered. One that two servers have at
+            /// one URI is left out, for either could answer.
+            fn skillFiles(h: *Core, ctx: *Context) ![]const components.Resource {
+                ctx.census = true;
+                defer ctx.census = false;
+                var count: std.array_hash_map.String(struct { usize, components.Resource }) = .empty;
+                for (try h.joined.listComponents(.resource, ctx)) |resource| {
+                    if ((resource.skill orelse continue).skill == null) continue;
+                    const entry = try count.getOrPut(ctx.arena, resource.info.uri);
+                    entry.value_ptr.* = .{ if (entry.found_existing) entry.value_ptr[0] + 1 else 1, resource };
+                }
+                var out: std.ArrayList(components.Resource) = .empty;
+                for (count.values()) |one| {
+                    if (one[0] == 1)
+                        try out.append(ctx.arena, one[1])
+                    else
+                        log.warn("{s} is on {d} servers, so it is not offered as a skill", .{ one[1].info.uri, one[0] });
+                }
+                std.mem.sort(components.Resource, out.items, {}, struct {
+                    fn less(_: void, a: components.Resource, b: components.Resource) bool {
+                        return std.mem.lessThan(u8, a.info.uri, b.info.uri);
+                    }
+                }.less);
+                return out.items;
+            }
+
+            /// The skill whose `SKILL.md` is `uri`, listed or not.
+            fn skillAt(h: *Core, ctx: *Context, uri: []const u8, listed: *?[]const components.Resource) !?Published {
+                var times: usize = 0;
+                const found = found: {
+                    ctx.census = true;
+                    defer ctx.census = false;
+                    const one = try h.joined.getComponent(.resource, ctx, uri, null) orelse return null;
+                    if ((one.skill orelse return null).skill == null) return null;
+                    for (try h.joined.listComponents(.resource, ctx)) |resource| {
+                        if (eql(u8, resource.info.uri, uri) and resource.skill != null) times += 1;
+                    }
+                    break :found one;
+                };
+                return if (times > 1) null else h.publish(ctx, &found, listed);
+            }
+
+            // The Skills extension's methods (`mcp.skills.extension`).
             pub fn listSkills(h: *Core, req: *mcp.Request, params: schema.ListParams) !mcp.skills.ListSkillsResult {
-                return (try h.requestCatalog(req)).listSkills(req, params);
+                var ctx = h.context(req);
+                const all = h.allSkills(&ctx) catch |err| return protocolFailure(req, &ctx, null, err);
+                const some, const next = try pageOf(mcp.skills.Entry, req, all, params);
+                return .{ .skills = some, .nextCursor = next, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
+            }
+
+            fn allSkills(h: *Core, ctx: *Context) ![]const mcp.skills.Entry {
+                var listed: ?[]const components.Resource = null;
+                var out: std.ArrayList(mcp.skills.Entry) = .empty;
+                for (try h.skillFiles(ctx)) |*file| {
+                    if (try h.publish(ctx, file, &listed)) |skill| try out.append(ctx.arena, skill.entry);
+                }
+                return out.items;
             }
 
             pub fn getSkill(h: *Core, req: *mcp.Request, params: mcp.skills.GetSkillParams) !mcp.skills.GetSkillResult {
-                return (try h.requestCatalog(req)).getSkill(req, params);
+                var ctx = h.context(req);
+                var listed: ?[]const components.Resource = null;
+                const skill = h.skillAt(&ctx, params.uri, &listed) catch |err| return protocolFailure(req, &ctx, null, err);
+                return .{
+                    .skill = (skill orelse return req.reject(.invalid_params, try ctx.print("Unknown skill URI: {s}", .{params.uri}))).entry,
+                    .ttlMs = cache_ttl_ms,
+                    .cacheScope = cache_scope,
+                };
             }
 
             pub fn readDirectory(h: *Core, req: *mcp.Request, params: mcp.skills.ReadDirectoryParams) !mcp.skills.ReadDirectoryResult {
-                return (try h.requestCatalog(req)).readDirectory(req, params);
+                var ctx = h.context(req);
+                const files = h.filesNear(&ctx, params.uri) catch |err| return protocolFailure(req, &ctx, null, err);
+                var children: std.ArrayList(schema.Resource) = .empty;
+                var dirs: std.array_hash_map.String(void) = .empty;
+                for (files) |file| {
+                    if (eql(u8, file.uri, params.uri)) return noDirectory(req, "Not a directory", params.uri);
+                    if (!mcp.skills.under(file.uri, params.uri)) continue;
+                    const rest = file.uri[params.uri.len + 1 ..];
+                    const slash = std.mem.indexOfScalar(u8, rest, '/') orelse {
+                        try children.append(req.arena, file);
+                        continue;
+                    };
+                    try dirs.put(req.arena, file.uri[0 .. params.uri.len + 1 + slash], {});
+                }
+                if (children.items.len + dirs.count() == 0) return noDirectory(req, "Resource not found", params.uri);
+                if (params.cursor != null) return req.reject(.invalid_params, "Invalid cursor");
+                for (dirs.keys()) |dir| try children.append(req.arena, .{
+                    .uri = dir,
+                    .name = try skills.percentDecode(req.arena, dir[params.uri.len + 1 ..]),
+                    .mimeType = mcp.skills.directory_mime_type,
+                });
+                return .{ .resources = children.items };
+            }
+
+            fn noDirectory(req: *mcp.Request, message: []const u8, uri: []const u8) error{ Rejected, OutOfMemory } {
+                return req.rejectWithData(.invalid_params, message, .{ .raw = try mcp.json_text.valueAlloc(req.arena, .{ .uri = uri }, .{}) });
+            }
+
+            /// The files of every skill the caller may use that is in `uri`,
+            /// or that `uri` is in.
+            fn filesNear(h: *Core, ctx: *Context, uri: []const u8) ![]const schema.Resource {
+                var listed: ?[]const components.Resource = null;
+                var files: std.array_hash_map.String(schema.Resource) = .empty;
+                const add = struct {
+                    fn add(arena: Allocator, to: *@TypeOf(files), skill: ?Published) !void {
+                        for ((skill orelse return).files) |file| try to.put(arena, file.uri, file);
+                    }
+                }.add;
+                for (try h.skillFiles(ctx)) |*file| {
+                    if (mcp.skills.under(file.info.uri, uri)) try add(ctx.arena, &files, try h.publish(ctx, file, &listed));
+                }
+                // Those that are not listed: the app's own, and any around `uri`.
+                if (has_skills) for ((try h.catalog(ctx)).skills.items) |*skill| {
+                    if (!skill.listed and mcp.skills.under(skill.uri, uri)) try add(ctx.arena, &files, try h.skillAt(ctx, skill.uri, &listed));
+                };
+                var above: ?[]const u8 = uri;
+                while (above) |dir| : (above = mcp.skills.parentOf(dir)) {
+                    const at = try std.mem.concat(ctx.arena, u8, &.{ dir, "/" ++ mcp.skills.skill_file });
+                    if (!files.contains(at)) try add(ctx.arena, &files, try h.skillAt(ctx, at, &listed));
+                }
+                return files.values();
             }
 
             fn ExtensionServe(comptime index: usize) type {
@@ -2613,6 +2788,7 @@ test {
     _ = zschema;
     _ = @import("skill.zig");
     _ = @import("access_tests.zig");
+    _ = @import("skills_tests.zig");
     _ = @import("tests.zig");
     _ = @import("catalog_tests.zig");
     _ = events;

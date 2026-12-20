@@ -371,9 +371,8 @@ test "custom extensions are advertised and their methods served by app methods" 
 
     const discovered = (try h.client.connect(a)).result;
     const extensions = discovered.get("capabilities").?.object.get("extensions").?.object;
-    // Skills first, without directoryRead: directory reads are opt-in.
-    try testing.expectEqualStrings(mcp.skills.extension_id, extensions.keys()[0]);
-    try testing.expectEqual(@as(usize, 0), extensions.values()[0].object.count());
+    // Without directoryRead: directory reads are opt-in.
+    try testing.expectEqual(@as(usize, 0), extensions.get(mcp.skills.extension_id).?.object.count());
     try testing.expect(extensions.contains("io.modelcontextprotocol/ui"));
     const settings = extensions.get("com.example/catalog").?.object;
     try testing.expectEqual(@as(i64, 2), settings.get("version").?.integer);

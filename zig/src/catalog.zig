@@ -74,6 +74,31 @@ pub const AddError = error{
     ConflictingFile,
 } || Allocator.Error;
 
+/// What a resource says of itself when it is a file of a skill
+/// (`Component.skill`). A transform that changes what reading it gives must
+/// clear this.
+pub const SkillFile = struct {
+    /// `sha256:` and the hash of the content, in hex.
+    digest: []const u8,
+    size: u64,
+    /// On the `SKILL.md`: the whole skill.
+    skill: ?Manifest = null,
+
+    pub const Manifest = struct {
+        /// As JSON.
+        frontmatter: []const u8,
+        /// The `SKILL.md` first.
+        files: []const Part,
+    };
+
+    pub const Part = struct {
+        /// From the skill's directory, as in the file's URI.
+        path: []const u8,
+        digest: []const u8,
+        size: u64,
+    };
+};
+
 /// Skills held in memory, answering the extension's methods and serving
 /// their files as resources. Set it up (`add`, `addDir`) before serving;
 /// afterwards it is only read and may be shared by concurrent requests.
@@ -426,6 +451,20 @@ pub const Catalog = struct {
         return .{ .uri = f.uri, .name = f.name, .mimeType = f.mime_type, .size = f.content.len };
     }
 
+    /// What the resource at `uri` says of itself, or null when it is not one
+    /// of these files.
+    pub fn file(self: *const Catalog, arena: Allocator, uri: []const u8) Allocator.Error!?struct { info: schema.Resource, skill: SkillFile } {
+        const f = self.files.getPtr(uri) orelse return null;
+        var skill: SkillFile = .{ .digest = &f.digest, .size = f.content.len };
+        if (self.find(uri)) |s| {
+            const files = (try self.entry(arena, s)).resources.files;
+            const parts = try arena.alloc(SkillFile.Part, files.len);
+            for (files, parts) |from, *to| to.* = .{ .path = from.uri[s.root.len + 1 ..], .digest = from.digest, .size = from.size };
+            skill.skill = .{ .frontmatter = s.frontmatter, .files = parts };
+        }
+        return .{ .info = self.resourceOf(f), .skill = skill };
+    }
+
     /// `resources/list` for a handler that serves nothing but skills: every
     /// file of every listed skill, in one page.
     pub fn listResources(self: *const Catalog, req: *Request, params: schema.ListParams) !schema.ListResourcesResult {
@@ -510,7 +549,7 @@ fn appendEncodedPath(a: Allocator, out: *std.ArrayList(u8), path: []const u8, au
     }
 }
 
-fn percentDecode(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
+pub fn percentDecode(a: Allocator, s: []const u8) Allocator.Error![]const u8 {
     if (std.mem.indexOfScalar(u8, s, '%') == null) return s;
     const out = try a.alloc(u8, s.len);
     var w: usize = 0;
