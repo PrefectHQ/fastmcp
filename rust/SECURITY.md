@@ -8,7 +8,7 @@ branch receives security fixes.
 ## Reporting a vulnerability
 
 Report vulnerabilities privately through
-[GitHub's security advisory form](https://github.com/prefectlabs/fastmcp-rs/security/advisories/new).
+[GitHub's security advisory form](https://github.com/PrefectHQ/fastmcp/security/advisories/new).
 Do not open a public issue for a security problem.
 
 ## Scope

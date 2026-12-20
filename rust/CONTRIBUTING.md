@@ -17,8 +17,7 @@ The checks use these cargo tools:
 cargo install --locked cargo-nextest cargo-llvm-cov cargo-deny cargo-hack typos-cli
 ```
 
-and [actionlint](https://github.com/rhysd/actionlint) for the workflow files.
-CI installs the versions pinned in `.github/workflows/ci.yml`.  The
+CI installs the versions pinned in `../.github/workflows/rust-ci.yml`.  The
 conformance suite needs [Node.js](https://nodejs.org) with `npx`, and the
 interop tests need [uv](https://docs.astral.sh/uv/).
 
@@ -53,7 +52,6 @@ interop tests need [uv](https://docs.astral.sh/uv/).
 | `just doc`         | The API docs build with no rustdoc warnings.                          |
 | `just deny`        | Dependency licenses, advisories, duplicate versions, and sources.     |
 | `just spell`       | Spelling, with typos.                                                 |
-| `just actionlint`  | The GitHub Actions workflows.                                         |
 | `just msrv`        | The workspace builds with the minimum supported Rust version.         |
 | `just cov`         | Line coverage is 100%.  `just cov-html` opens a report.               |
 | `just conformance` | The MCP conformance suite passes, apart from the expected failures.   |
@@ -63,7 +61,7 @@ CI runs the tests on Linux, macOS, and Windows, and the other checks on Linux.
 Linux and Windows split the Cargo targets before linking.  One job runs
 the library, binary, and benchmark tests, two run examples, and three run
 integration tests.  Doctests run separately.  To reproduce one job, run
-`just doctests` or pass the job's `targets` from `.github/workflows/ci.yml`
+`just doctests` or pass the job's `targets` from `../.github/workflows/rust-ci.yml`
 to `just nextest`, for example `just nextest --test='[e-n]*'`.  Use
 `just test` for the full suite, as CI does on macOS.
 
@@ -120,7 +118,7 @@ If they have expired, rerun all jobs to regenerate them.  Run `just cov`
 locally to check the same targets in one pass.
 
 To reproduce the merge on Linux, use the pinned `cargo-llvm-cov` from
-`.github/workflows/ci.yml` for its `--object` support. Run `just cov-shard`
+`../.github/workflows/rust-ci.yml` for its `--object` support. Run `just cov-shard`
 with each shard's name and targets, for example
 `just cov-shard unit --lib --bins --benches`. Then run `just cov-report`
 to check the six profiles in `target/coverage/`.

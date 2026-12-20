@@ -38,6 +38,7 @@ jobs:
       python-docs: ${{ steps.classify.outputs.python-docs }}
       ts: ${{ steps.classify.outputs.ts }}
       go: ${{ steps.classify.outputs.go }}
+      rust: ${{ steps.classify.outputs.rust }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -107,10 +108,18 @@ jobs:
       contents: read
     uses: ./.github/workflows/go-ci.yml
 
+  rust:
+    name: Rust
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rust-ci.yml
+
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, static, python, python-docs, ts, go]
+    needs: [changes, static, python, python-docs, ts, go, rust]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}

@@ -743,11 +743,11 @@ class TypeScriptRunner:
 
 # How to run each language's tests. tests/test_pr_verification.py checks
 # that every language in .github/languages.json has one.
-from flows.compiled_runners import GoRunner  # noqa: E402
+from flows.compiled_runners import GoRunner, RustRunner  # noqa: E402
 
 RUNNERS = {
     runner.language: runner
-    for runner in (PythonRunner(), TypeScriptRunner(), GoRunner())
+    for runner in (PythonRunner(), TypeScriptRunner(), GoRunner(), RustRunner())
 }
 
 
@@ -759,7 +759,7 @@ def run_tests(
     *,
     setup: dict,
     inputs: VerificationInputs,
-    runner: PythonRunner | TypeScriptRunner | GoRunner = RUNNERS["python"],
+    runner: PythonRunner | TypeScriptRunner | GoRunner | RustRunner = RUNNERS["python"],
     timeout: int = 600,
 ) -> dict:
     if setup["returncode"]:

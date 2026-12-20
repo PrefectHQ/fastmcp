@@ -184,7 +184,7 @@ the `http-client` feature; turn it on for tests only with a dev-dependency:
 
 ```toml
 [dev-dependencies]
-fastmcp-rs = { git = "https://github.com/prefectlabs/fastmcp-rs", features = ["http-client"] }
+fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp", features = ["http-client"] }
 ```
 
 ```rust

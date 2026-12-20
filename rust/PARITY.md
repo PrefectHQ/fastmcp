@@ -56,7 +56,7 @@ for what landed.
 Every workstream follows the standing rules under "How to work" and the
 decisions below.  Plan "Owns/Needs" lines are omitted; the files to read
 are named instead.  Go paths are on `fastmcp-go` origin/main
-(`git -C ~/src/github.com/prefectlabs/fastmcp-go show origin/main:<path>`).
+(`git show origin/main:go/<path>`).
 Python test files named are each workstream's acceptance checklist: port
 their cases.  Acceptance for all: `just check` green at 100% line coverage,
 conformance at or above its current pass count with its baseline OK, interop
@@ -594,7 +594,7 @@ coverage of `run_http` does not depend on whether stdin EOF wins a race.
 Quality gates.  Run with `PATH=$HOME/.cargo/bin:$PATH`; the recipes are in
 `justfile`, and each CI job runs one:
 - `just check` runs `fmt-check lint crates test features doc deny spell
-  actionlint msrv cov`.  It is the gate; it must pass at 100% line coverage
+  msrv cov`.  It is the gate; it must pass at 100% line coverage
   (`coverage_min` in the justfile; do not lower it or widen `coverage_ignore`).
 - `just conformance` (needs Node and network) when protocol behaviour
   changes; `just interop` (needs uv and network) when skills, manifest or

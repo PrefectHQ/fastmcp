@@ -46,7 +46,7 @@ exclude = ["/*"]
 
 [tool.hatch.build.targets.sdist]
 # The other languages ship to their own registries, not in the Python sdist.
-exclude = ["/ts", "/.changeset", "/package.json", "/package-lock.json", "/go"]
+exclude = ["/ts", "/.changeset", "/package.json", "/package-lock.json", "/go", "/rust"]
 
 [tool.hatch.metadata]
 allow-direct-references = true
@@ -296,5 +296,5 @@ known-first-party = ["fastmcp", "fastmcp_remote"]
 # optIn), a deliberate typo under test (ture), and words that are spelled as meant.
 ignore-words-list = "asend,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable"
 ignore-regex = "caf%C3%A9|prompts/get's"
-# go/ runs its own spell check (typos, `make spell` in go-ci.yml).
-skip = "package-lock.json,go/*,./go/*"
+# go/ and rust/ run their own spell checks (typos, in go-ci.yml and rust-ci.yml).
+skip = "package-lock.json,go/*,./go/*,rust/*,./rust/*"

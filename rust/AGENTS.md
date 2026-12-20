@@ -2,8 +2,8 @@
 
 Rust port of [FastMCP](https://github.com/PrefectHQ/fastmcp), the framework for
 building Model Context Protocol servers and clients.  The siblings are the
-[TypeScript port](https://github.com/PrefectHQ/fastmcp-ts) and the
-[Go port](https://github.com/prefectlabs/fastmcp-go).  The library is
+[TypeScript port](https://github.com/PrefectHQ/fastmcp/tree/main/ts) and the
+[Go port](https://github.com/PrefectHQ/fastmcp/tree/main/go).  The library is
 pre-release, at 0.1.0: servers with tools, resources, templates, prompts,
 skills, elicitation, and MCP Apps pages, and a client, all on
 [rmcp](https://github.com/modelcontextprotocol/rust-sdk) 3.13 and all
@@ -85,7 +85,6 @@ just features     # default-feature tests, then library features alone and in pa
 just doc          # rustdoc, warnings are errors
 just deny         # cargo-deny: licenses, advisories, bans, sources
 just spell        # typos
-just actionlint   # workflow lint
 just msrv         # build with the rust-version in Cargo.toml
 just conformance  # the MCP conformance suite; needs Node and network
 just interop      # skills round trip with Python FastMCP; needs uv and network
@@ -93,7 +92,7 @@ just interop      # skills round trip with Python FastMCP; needs uv and network
 
 Run `just check` before you hand work back, and `just conformance` or
 `just interop` when you change protocol behavior or skills.  Each CI job in
-`.github/workflows/ci.yml` runs one of these recipes.  When you add a
+`../.github/workflows/rust-ci.yml` runs one of these recipes.  When you add a
 check, add a recipe, call it from `check` unless it needs the network, and
 add a CI job that runs it.
 
@@ -123,5 +122,5 @@ add a CI job that runs it.
 ## Releases
 
 Nothing is published to crates.io; users depend on the Git repository.
-`.github/workflows/release.yml` runs release-plz and skips itself until a
+`../.github/workflows/rust-release.yml` runs release-plz and skips itself until a
 `CARGO_REGISTRY_TOKEN` secret exists.  RELEASING.md has the details.

@@ -98,7 +98,7 @@ it adds an HTTP client, reqwest with rustls, to your build:
 
 ```toml
 [dependencies]
-fastmcp-rs = { git = "https://github.com/prefectlabs/fastmcp-rs", features = ["http-client"] }
+fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp", features = ["http-client"] }
 ```
 
 Any string that does not start with `http://` or `https://` is

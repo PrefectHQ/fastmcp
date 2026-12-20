@@ -1,11 +1,11 @@
 {
   "common": ["AGENTS.md", "CONTRIBUTING.md", "docs/development/contributing.mdx", "docs/development/releases.mdx"],
-  "optional": [".agents/skills/ts-tests/SKILL.md", ".agents/skills/go-tests/SKILL.md"],
+  "optional": [".agents/skills/ts-tests/SKILL.md", ".agents/skills/go-tests/SKILL.md", ".agents/skills/rust-tests/SKILL.md"],
   "roles": {
     "assess": [".agents/skills/triage/SKILL.md"],
     "existing": [".agents/skills/review-issue/SKILL.md", ".agents/skills/review-pr/SKILL.md"],
-    "reproduce": [".agents/skills/python-tests/SKILL.md", "docs/development/tests.mdx", ".agents/skills/ts-tests/SKILL.md", ".agents/skills/go-tests/SKILL.md"],
-    "pr_review": [".agents/skills/adversarial-review/SKILL.md", ".agents/skills/review-pr/SKILL.md", ".agents/skills/python-tests/SKILL.md", "docs/development/tests.mdx", ".agents/skills/ts-tests/SKILL.md", ".agents/skills/go-tests/SKILL.md"],
-    "triage_review": [".agents/skills/adversarial-review/SKILL.md", ".agents/skills/review-issue/SKILL.md", ".agents/skills/review-pr/SKILL.md", ".agents/skills/python-tests/SKILL.md", "docs/development/tests.mdx", ".agents/skills/ts-tests/SKILL.md", ".agents/skills/go-tests/SKILL.md"]
+    "reproduce": [".agents/skills/python-tests/SKILL.md", "docs/development/tests.mdx", ".agents/skills/ts-tests/SKILL.md", ".agents/skills/go-tests/SKILL.md", ".agents/skills/rust-tests/SKILL.md"],
+    "pr_review": [".agents/skills/adversarial-review/SKILL.md", ".agents/skills/review-pr/SKILL.md", ".agents/skills/python-tests/SKILL.md", "docs/development/tests.mdx", ".agents/skills/ts-tests/SKILL.md", ".agents/skills/go-tests/SKILL.md", ".agents/skills/rust-tests/SKILL.md"],
+    "triage_review": [".agents/skills/adversarial-review/SKILL.md", ".agents/skills/review-issue/SKILL.md", ".agents/skills/review-pr/SKILL.md", ".agents/skills/python-tests/SKILL.md", "docs/development/tests.mdx", ".agents/skills/ts-tests/SKILL.md", ".agents/skills/go-tests/SKILL.md", ".agents/skills/rust-tests/SKILL.md"]
   }
 }

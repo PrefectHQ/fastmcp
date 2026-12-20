@@ -1,13 +1,13 @@
 # fastmcp-rs
 
-[![CI](https://github.com/prefectlabs/fastmcp-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/prefectlabs/fastmcp-rs/actions/workflows/ci.yml)
+[![CI](https://github.com/PrefectHQ/fastmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/PrefectHQ/fastmcp/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 fastmcp-rs is a framework for building [Model Context Protocol](https://modelcontextprotocol.io)
 (MCP) servers and clients in Rust.  It is the Rust port of FastMCP, alongside
 the [Python original](https://github.com/PrefectHQ/fastmcp), the
-[TypeScript port](https://github.com/PrefectHQ/fastmcp-ts), and the
-[Go port](https://github.com/prefectlabs/fastmcp-go), and it is built on
+[TypeScript port](https://github.com/PrefectHQ/fastmcp/tree/main/ts), and the
+[Go port](https://github.com/PrefectHQ/fastmcp/tree/main/go), and it is built on
 [rmcp](https://github.com/modelcontextprotocol/rust-sdk), the official MCP
 Rust SDK.
 
@@ -22,7 +22,7 @@ along with tokio to run it, serde and schemars for the types that tools
 take and return, and serde_json:
 
 ```sh
-cargo add --git https://github.com/prefectlabs/fastmcp-rs fastmcp-rs
+cargo add --git https://github.com/PrefectHQ/fastmcp fastmcp-rs
 cargo add tokio --features macros,rt-multi-thread
 cargo add serde --features derive
 cargo add schemars serde_json

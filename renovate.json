@@ -64,6 +64,24 @@
         "golang-version"
       ],
       "enabled": false
+    },
+    {
+      "description": "Keep FastMCP for Rust's Cargo.toml requirements at the lowest version it needs, so downstream users can resolve them, and move Cargo.lock forward instead.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "rangeStrategy": "update-lockfile"
+    },
+    {
+      "description": "Group FastMCP for Rust crate minor and patch updates into one PR.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "rust dependencies"
     }
   ],
   "postUpdateOptions": [
@@ -79,6 +97,19 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n[A-Z_]+ := (?<currentValue>\\S+)"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Propose each new stable Rust release for the toolchain pinned in rust-toolchain.toml.",
+      "managerFilePatterns": [
+        "/(^|/)rust-toolchain\\.toml$/"
+      ],
+      "matchStrings": [
+        "channel = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "rust",
+      "packageNameTemplate": "rust-lang/rust",
+      "datasourceTemplate": "github-releases"
     }
   ]
 }

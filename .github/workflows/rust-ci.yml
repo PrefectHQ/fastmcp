@@ -1,21 +1,18 @@
-name: CI
+name: Rust CI
 
-# The justfile runs the same checks locally. CI splits the tests and
+# Called by ci.yml when a change can affect FastMCP for Rust (rust/). The
+# justfile in rust/ runs the same checks locally. CI splits the tests and
 # coverage by Cargo target before linking.
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-  merge_group:
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  # Only updates to the same pull request supersede a pending run.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    working-directory: rust
 
 env:
   CARGO_TERM_COLOR: always
@@ -35,8 +32,6 @@ env:
   DENY_VERSION: 0.22.3
   # renovate: datasource=crate depName=typos-cli
   TYPOS_VERSION: 1.53.0
-  # renovate: datasource=github-releases depName=rhysd/actionlint extractVersion=^v(?<version>.+)$
-  ACTIONLINT_VERSION: 1.7.12
 
 jobs:
   fmt:
@@ -48,7 +43,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
-          cache: 'off'
+          cache: "off"
           tools: just@${{ env.JUST_VERSION }}
       - run: just fmt-check
 
@@ -112,7 +107,7 @@ jobs:
           cache: ${{ matrix.shard.cache || 'read-only' }}
           tools: just@${{ env.JUST_VERSION }},cargo-nextest@${{ env.NEXTEST_VERSION }}
       - shell: bash
-        run: bash .github/with-disk-space.sh just ${{ matrix.shard.recipe || 'nextest' }} ${{ matrix.shard.targets }}
+        run: bash scripts/with-disk-space.sh just ${{ matrix.shard.recipe || 'nextest' }} ${{ matrix.shard.targets }}
 
   msrv:
     name: MSRV
@@ -203,13 +198,13 @@ jobs:
         with:
           cache: ${{ matrix.shard.cache || 'read-only' }}
           tools: just@${{ env.JUST_VERSION }},cargo-nextest@${{ env.NEXTEST_VERSION }},cargo-llvm-cov@${{ env.LLVM_COV_VERSION }}
-      - run: bash .github/with-disk-space.sh just cov-shard ${{ matrix.shard.name }} ${{ matrix.shard.targets }}
+      - run: bash scripts/with-disk-space.sh just cov-shard ${{ matrix.shard.name }} ${{ matrix.shard.targets }}
         env:
           FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-${{ matrix.shard.name }}
-          path: target/coverage/coverage-${{ matrix.shard.name }}/
+          path: rust/target/coverage/coverage-${{ matrix.shard.name }}/
           if-no-files-found: error
           # Rerunning one shard replaces only its own contribution.
           overwrite: true
@@ -226,12 +221,12 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
-          cache: 'off'
+          cache: "off"
           tools: just@${{ env.JUST_VERSION }},cargo-llvm-cov@${{ env.LLVM_COV_VERSION }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-*
-          path: target/coverage/
+          path: rust/target/coverage/
       - run: just cov-report
 
   spell:
@@ -245,25 +240,6 @@ jobs:
         with:
           tool: just@${{ env.JUST_VERSION }},typos@${{ env.TYPOS_VERSION }}
       - run: just spell
-
-  actionlint:
-    name: Workflow lint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: just@${{ env.JUST_VERSION }}
-      # install-action has no actionlint package, and its fallback,
-      # cargo-binstall, installs only Rust crates.  go install checks the
-      # module against the Go checksum database.
-      - name: Install actionlint
-        run: |
-          go install "github.com/rhysd/actionlint/cmd/actionlint@v${ACTIONLINT_VERSION}"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - run: just actionlint
 
   # Needs Node for the conformance suite, which npx downloads at the version
   # pinned in the justfile.
@@ -315,23 +291,7 @@ jobs:
           version: 0.13.5
           # The script pins its dependencies inline, so its contents key the
           # uv cache; the default globs match no file in this repository.
-          cache-dependency-glob: interop/*.py
-      - run: bash .github/with-disk-space.sh just interop
+          cache-dependency-glob: rust/interop/*.py
+      - run: bash scripts/with-disk-space.sh just interop
         env:
           FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
-
-  # Branch protection requires only this job, so adding or renaming a job
-  # above does not mean editing the repository settings.
-  ci-ok:
-    name: CI passed
-    if: always()
-    needs: [fmt, lint, test, msrv, features, crates, doc, deny, coverage, coverage-report, spell, actionlint, conformance, interop]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require every job to succeed
-        env:
-          FAILED: >-
-            ${{ contains(needs.*.result, 'failure') ||
-                contains(needs.*.result, 'cancelled') ||
-                contains(needs.*.result, 'skipped') }}
-        run: test "$FAILED" = false
