@@ -1,6 +1,7 @@
 //! Property campaigns; see `campaigns.zon`. One test per property.
 
 const args = @import("args.zig");
+const changes = @import("changes.zig");
 const composition = @import("composition.zig");
 
 test "tool-arguments" {
@@ -29,4 +30,8 @@ test "float-overflow" {
 
 test "composition" {
     try composition.run();
+}
+
+test "tool-changes" {
+    try changes.run();
 }

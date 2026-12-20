@@ -8,4 +8,7 @@
     .{ .name = "mount: the version asked for is lost", .file = "src/root.zig", .old = "ctx.version = call.version;", .new = "ctx.version = if (call.version) |_| null else call.version;" },
     .{ .name = "find: a hidden version hides the older ones", .file = "src/root.zig", .old = "ctx.arena, shown, id, spec_)) |other|", .new = "ctx.arena, shown[0..0], id, spec_)) |other|" },
     .{ .name = "list: of equal names the last one is told", .file = "src/components.zig", .old = "} else if (versions.compareStable(item.version, entry.value_ptr.best.version) == .gt) {", .new = "} else {" },
+    .{ .name = "registry: removing one version removes them all", .file = "src/registry.zig", .old = "(version == null or eql(u8, item.version orelse \"\", version.?))", .new = "(version == null or version != null)" },
+    .{ .name = "tool changes: a hidden argument's default is not sent", .file = "src/tool_changes.zig", .old = "else a.default orelse continue;", .new = "else continue;" },
+    .{ .name = "tool changes: an argument still answers to its old name", .file = "src/tool_changes.zig", .old = "if (eql(u8, a.new, name)) break;", .new = "if (eql(u8, a.new, name) or eql(u8, a.old, name)) break;" },
 }
