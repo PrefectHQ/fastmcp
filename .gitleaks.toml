@@ -27,6 +27,8 @@ paths = [
   # the Python tests: generated for the tests, never used elsewhere.
   '''(^|/)go/(.+/)?testdata/''',
   '''(^|/)go/.+_test\.go$''',
+  # The same fixtures in the Rust port's integration tests.
+  '''(^|/)rust/crates/[^/]+/tests/''',
 ]
 
 # Matched against the detected secret text itself, not file:line - stable
