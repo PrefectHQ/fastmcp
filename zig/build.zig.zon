@@ -9,8 +9,8 @@
             .hash = "zschema-0.0.2-KbL0fLLMDADg7czSY5Kgb4F-xF1n4dNO992Ym_J_euqt",
         },
         .mcp = .{
-            .url = "https://tangled.org/zzstoatzz.io/mcp/archive/13318caf51c17ce782407077da305bd178ead5e5.tar.gz",
-            .hash = "mcp-0.0.1-skQ_hJiuEQBwGpQm0OfmyqGxaiBHuH7XpbgRkNxagj0C",
+            .url = "https://tangled.org/zzstoatzz.io/mcp/archive/11e8a7d91df4a9bfad80d505ec4cf2860d39d4a2.tar.gz",
+            .hash = "mcp-0.0.1-skQ_hErbEACK6-5lHqeakKsi6bwGXJCvPSOnHkw48RDq",
         },
         .hegel = .{
             .url = "https://tangled.org/zzstoatzz.io/hegel-zig/archive/68403020be7d52166d1e1d206514a73f4bec24ec.tar.gz",

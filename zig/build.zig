@@ -32,6 +32,23 @@ pub fn build(b: *std.Build) void {
     run.addPassthruArgs();
     b.step("example", "Run the example server (pass -- --stdio for stdio)").dependOn(&run.step);
 
+    // The events extension without `fastmcp.Server`: a CI server reporting
+    // finished builds, followed by an in-memory client (`--check`).
+    const events_example = b.addExecutable(.{
+        .name = "fastmcp-events",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/events.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{ .{ .name = "fastmcp", .module = mod }, .{ .name = "mcp", .module = mcp } },
+        }),
+    });
+    b.installArtifact(events_example);
+    const events_check = b.addRunArtifact(events_example);
+    events_check.addArg("--check");
+    b.step("events-check", "Follow the events example's builds with an in-memory client").dependOn(&events_check.step);
+    test_step.dependOn(&events_check.step);
+
     // The agent of the cross-SDK conformance suite in PrefectHQ/fastmcp.
     const agent = b.addExecutable(.{
         .name = "conformance-agent",
