@@ -167,6 +167,17 @@ pub fn Component(comptime component_kind: Kind) type {
             return info;
         }
 
+        /// A copy that shares nothing with `c` but what `handler` points at.
+        pub fn clone(c: *const Self, arena: Allocator) Allocator.Error!Self {
+            return .{
+                .info = try copy(kind.Info(), arena, c.info),
+                .version = try copy(?[]const u8, arena, c.version),
+                .tags = try copy([]const []const u8, arena, c.tags),
+                .enabled = c.enabled,
+                .handler = c.handler,
+            };
+        }
+
         /// A copy of the component's own `_meta`.
         pub fn metaObject(c: *const Self, arena: Allocator) Allocator.Error!json.ObjectMap {
             const given = c.info._meta orelse return .empty;
@@ -180,6 +191,49 @@ pub fn Component(comptime component_kind: Kind) type {
             return if (value == .object) value.object.clone(arena) else .empty;
         }
     };
+}
+
+/// `value` with everything it points at copied into `arena`.
+fn copy(comptime T: type, arena: Allocator, value: T) Allocator.Error!T {
+    if (T == json.Value) return copyJson(arena, value);
+    switch (@typeInfo(T)) {
+        .optional => |o| return if (value) |v| try copy(o.child, arena, v) else null,
+        .pointer => |p| {
+            comptime std.debug.assert(p.size == .slice);
+            const out = try arena.alloc(p.child, value.len);
+            for (value, out) |from, *to| to.* = try copy(p.child, arena, from);
+            return out;
+        },
+        .@"struct" => |s| {
+            var out: T = undefined;
+            inline for (s.field_names, s.field_types) |name, F| @field(out, name) = try copy(F, arena, @field(value, name));
+            return out;
+        },
+        .@"union" => switch (value) {
+            inline else => |v, tag| return @unionInit(T, @tagName(tag), try copy(@TypeOf(v), arena, v)),
+        },
+        .int, .float, .bool, .@"enum", .void => return value,
+        else => comptime unreachable,
+    }
+}
+
+fn copyJson(arena: Allocator, value: json.Value) Allocator.Error!json.Value {
+    switch (value) {
+        .null, .bool, .integer, .float => return value,
+        .number_string => |text| return .{ .number_string = try arena.dupe(u8, text) },
+        .string => |text| return .{ .string = try arena.dupe(u8, text) },
+        .array => |from| {
+            var to: json.Array = try .initCapacity(arena, from.items.len);
+            for (from.items) |item| to.appendAssumeCapacity(try copyJson(arena, item));
+            return .{ .array = to };
+        },
+        .object => |from| {
+            var to: json.ObjectMap = .empty;
+            try to.ensureTotalCapacity(arena, from.count());
+            for (from.keys(), from.values()) |name, item| to.putAssumeCapacity(try arena.dupe(u8, name), try copyJson(arena, item));
+            return .{ .object = to };
+        },
+    }
 }
 
 /// Refuses, at compile time, components that clients could not tell apart:

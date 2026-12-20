@@ -678,3 +678,123 @@ test "a changed tool may run code around the call, with arguments of its own" {
     const wrong = (try h.call(a, "add", .{ .left = 1, .b = 2, .times = "often" })).result;
     try testing.expect(std.mem.startsWith(u8, fastmcp.testing.firstText(wrong).?, "Input validation error: Invalid arguments for tool add: /times: "));
 }
+
+test "components come and go while the server runs" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+
+    const Extra = struct {
+        base: i64,
+
+        pub fn plus(self: *const @This(), args: struct { n: i64 }) i64 {
+            return self.base + args.n;
+        }
+        pub fn page(args: struct { name: []const u8 }) []const u8 {
+            return args.name;
+        }
+        pub fn motd() []const u8 {
+            return "hello";
+        }
+        pub fn ask() []const u8 {
+            return "why?";
+        }
+    };
+    const Extras = fastmcp.Server(Extra, .{
+        .name = "extras",
+        .version = "0",
+        .tools = .{ .plus = .{ .tags = &.{"math"} } },
+        .resources = .{ .page = .{ .uri = "page://{name}" }, .motd = .{ .uri = "data://motd" } },
+        .prompts = .{ .ask = .{} },
+    });
+    var extra: Extra = .{ .base = 40 };
+    var extras: Extras = undefined;
+    try extras.init(io, testing.allocator, &extra);
+    defer extras.deinit();
+
+    // A tool whose schema is only known at run time.
+    const Echo = struct {
+        input: json.Value,
+
+        pub fn run(e: *const @This(), ctx: *Context, params: schema.CallToolParams) anyerror!mcp.ToolOutcome {
+            const arguments = try ctx.checkArguments(params.name, e.input, params.arguments);
+            const text = try json.Stringify.valueAlloc(ctx.arena, arguments, .{});
+            return .{ .complete = .{ .content = try ctx.arena.dupe(schema.Content, &.{.fromText(text)}) } };
+        }
+    };
+    const echo: Echo = .{ .input = try json.parseFromSliceLeaky(json.Value, a, "{\"type\":\"object\",\"properties\":{\"k\":{\"type\":\"integer\"}},\"required\":[\"k\"]}", .{}) };
+
+    const Host = struct { added: fastmcp.Registry };
+    var app: Host = .{ .added = .init(testing.allocator, .refuse) };
+    defer app.added.deinit();
+    var h: Harness(fastmcp.Server(Host, .{ .name = "host", .version = "0", .mount = .{ .added = .{} } })) = undefined;
+    try h.start(io, testing.allocator, &app);
+    defer h.stop();
+
+    try testing.expectEqual(0, (try h.client.listTools(a, null)).result.get("tools").?.array.items.len);
+    {
+        // What is added is copied.
+        const name = try testing.allocator.dupe(u8, "echo");
+        defer testing.allocator.free(name);
+        try app.added.add(io, .tool, .{ .info = .{ .name = name, .inputSchema = .{ .value = echo.input } }, .handler = .of(&echo) });
+        @memset(name, 'x');
+    }
+    try app.added.add(io, .tool, extras.component(.tool, "plus"));
+    try app.added.add(io, .template, extras.component(.template, "page"));
+    try app.added.add(io, .resource, extras.component(.resource, "motd"));
+    try app.added.add(io, .prompt, extras.component(.prompt, "ask"));
+
+    try testing.expectEqualStrings("42", try h.callText(a, "plus", .{ .n = "2" }));
+    try testing.expectEqualStrings("{\"k\":7}", try h.callText(a, "echo", .{ .k = "7" }));
+    const wrong = fastmcp.testing.firstText((try h.call(a, "echo", .{})).result).?;
+    try testing.expect(std.mem.startsWith(u8, wrong, "Input validation error: Invalid arguments for tool echo: "));
+    try testing.expectEqual(2, (try h.client.listTools(a, null)).result.get("tools").?.array.items.len);
+    try testing.expectEqual(1, (try h.client.listResources(a, null)).result.get("resources").?.array.items.len);
+    try testing.expectEqual(1, (try h.client.listResourceTemplates(a, null)).result.get("resourceTemplates").?.array.items.len);
+    try testing.expectEqual(1, (try h.client.listPrompts(a, null)).result.get("prompts").?.array.items.len);
+
+    // Of one name and version there is one, and versions are all or none.
+    var plus = extras.component(.tool, "plus");
+    try testing.expectError(error.Duplicate, app.added.add(io, .tool, plus));
+    plus.version = "2";
+    try testing.expectError(error.MixedVersions, app.added.add(io, .tool, plus));
+    plus.version = "a@b";
+    try testing.expectError(error.InvalidVersion, app.added.add(io, .tool, plus));
+    plus.version = null;
+    plus.info.description = "new";
+    app.added.on_duplicate = .ignore;
+    try app.added.add(io, .tool, plus);
+    try testing.expectEqual(null, (try h.client.listTools(a, null)).result.get("tools").?.array.items[1].object.get("description"));
+    app.added.on_duplicate = .replace;
+    try app.added.add(io, .tool, plus);
+    try testing.expectEqualStrings("new", (try h.client.listTools(a, null)).result.get("tools").?.array.items[1].object.get("description").?.string);
+
+    try testing.expect(app.added.remove(io, .tool, "plus", null));
+    try testing.expect(!app.added.remove(io, .tool, "plus", null));
+    try testing.expectEqualStrings("Unknown tool: 'plus'", (try callVersion(&h, a, "plus", null, try json.parseFromSliceLeaky(json.Value, a, "{\"n\":1}", .{}))).failure.message);
+    plus.version = "1";
+    try app.added.add(io, .tool, plus);
+    plus.version = "2";
+    try app.added.add(io, .tool, plus);
+    try testing.expect(app.added.remove(io, .tool, "plus", "2"));
+    try testing.expect(!app.added.remove(io, .tool, "plus", "2"));
+    try testing.expectEqualStrings("41", try h.callText(a, "plus", .{ .n = 1 }));
+}
+
+test "adding to a registry leaves it whole when memory runs out" {
+    const Run = struct {
+        fn run(gpa: Allocator) !void {
+            var r: fastmcp.Registry = .init(gpa, .replace);
+            defer r.deinit();
+            var input: json.ObjectMap = .empty;
+            defer input.deinit(testing.allocator);
+            try input.put(testing.allocator, "type", .{ .string = "object" });
+            const nothing: fastmcp.components.Handler(.tool) = .{ .ptr = undefined, .runFn = undefined };
+            for (0..2) |_| try r.add(testing.io, .tool, .{ .info = .{ .name = "t", .inputSchema = .{ .value = .{ .object = input } } }, .tags = &.{ "a", "b" }, .handler = nothing });
+            try r.add(testing.io, .prompt, .{ .info = .{ .name = "t" }, .handler = .{ .ptr = undefined, .runFn = undefined } });
+            try testing.expectEqual(2, r.entries.items.len);
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, Run.run, .{});
+}
