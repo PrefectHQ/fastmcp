@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import inspect
+import json
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -164,6 +165,18 @@ class EventRegistration:
                 + (f"{where}: {first['msg']}" if where else first["msg"]),
             ) from None
 
+    def _validate_payload(self, data: dict[str, Any], *, from_json: bool) -> BaseModel:
+        if from_json:
+            return self.model.model_validate_json(json.dumps(data))
+        try:
+            return self.model.model_validate(copy.deepcopy(data))
+        except ValidationError as validation_error:
+            try:
+                serialized = json.dumps(data, allow_nan=False)
+            except (TypeError, ValueError):
+                raise validation_error from None
+            return self.model.model_validate_json(serialized)
+
     def deliver(
         self, event: Event, arguments: dict[str, Any], *, validate: bool
     ) -> Event | None:
@@ -174,10 +187,10 @@ class EventRegistration:
         """
         if self._hook is None and not validate:
             return event
-        # A fresh instance from a copy of the data on every call: the hook
-        # sees the event as it came, and a change it makes, even deep inside
-        # a nested value, reaches only this subscription.
-        instance = self.model.model_validate(copy.deepcopy(event.data))
+        # A fresh instance on every call: the hook sees the event as it came,
+        # and a change it makes, even deep inside a nested value, reaches only
+        # this subscription.
+        instance = self._validate_payload(event.data, from_json=not validate)
         result = instance if self._hook is None else self._hook(instance, **arguments)
         if result is None:
             return None

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from enum import Enum
 from typing import Any
+from uuid import UUID
 
 import anyio
 import pytest
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from fastmcp import Client, FastMCP
 from fastmcp_events import (
+    Event,
+    EventBatch,
+    EventPoll,
     EventsClientExtension,
     EventsExtension,
     list_events,
@@ -379,3 +383,145 @@ async def test_an_inherited_for_subscription_is_the_hook():
         (listed,) = await list_events(c)
     assert listed.input_schema is not None
     assert set(listed.input_schema["properties"]) == {"redact"}
+
+
+class StrictDay(BaseModel):
+    model_config = ConfigDict(strict=True)
+    day: date
+
+
+class FilteredStrictDay(StrictDay):
+    def for_subscription(self, min_day: str | None = None) -> FilteredStrictDay | None:
+        if min_day is not None and self.day < date.fromisoformat(min_day):
+            return None
+        return self
+
+
+class StrictRichEvent(BaseModel):
+    model_config = ConfigDict(strict=True)
+    event_date: date = Field(alias="eventDate")
+    occurred_at: datetime
+    event_id: UUID
+    severity: Severity
+    notes: list[str]
+
+    def for_subscription(self, redact: bool = False) -> StrictRichEvent:
+        if redact:
+            self.notes.clear()
+        return self
+
+
+async def test_strict_model_with_date_replays_through_subscription_filter():
+    server = FastMCP("dates")
+    events = EventsExtension()
+    server.add_extension(events)
+    events.event("plain")(StrictDay)
+    events.event("filtered")(FilteredStrictDay)
+    async with client(server) as c:
+        plain_start = await poll_events_mcp(c, "plain")
+        filtered_start = await poll_events_mcp(c, "filtered")
+        await events.emit(StrictDay(day=date(2026, 12, 14)))
+        await events.emit(FilteredStrictDay(day=date(2026, 12, 14)))
+        await events.emit(FilteredStrictDay(day=date(2026, 12, 10)))
+        plain_res = await poll_events_mcp(c, "plain", cursor=plain_start.cursor)
+        filtered_all = await poll_events_mcp(
+            c, "filtered", cursor=filtered_start.cursor
+        )
+        filtered_min = await poll_events_mcp(
+            c,
+            "filtered",
+            {"min_day": "2026-12-12"},
+            cursor=filtered_start.cursor,
+        )
+    assert plain_res.events[0].data == {"day": "2026-12-14"}
+    assert [e.data for e in filtered_all.events] == [
+        {"day": "2026-12-14"},
+        {"day": "2026-12-10"},
+    ]
+    assert [e.data for e in filtered_min.events] == [{"day": "2026-12-14"}]
+
+
+async def test_strict_model_rich_fields_aliases_and_isolation():
+    server = FastMCP("strict-rich")
+    events = EventsExtension()
+    server.add_extension(events)
+    events.event("rich")(StrictRichEvent)
+    uid = UUID("12345678-1234-5678-1234-567812345678")
+    ts = datetime(2026, 12, 14, 10, 30, 0, tzinfo=UTC)
+    payload = StrictRichEvent(
+        eventDate=date(2026, 12, 14),
+        occurred_at=ts,
+        event_id=uid,
+        severity=Severity.HIGH,
+        notes=["secret"],
+    )
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "rich")
+        await events.emit(payload)
+        redacted = await poll_events_mcp(
+            c, "rich", {"redact": True}, cursor=start.cursor
+        )
+        full = await poll_events_mcp(c, "rich", cursor=start.cursor)
+    assert redacted.events[0].data["notes"] == []
+    assert redacted.events[0].data["eventDate"] == "2026-12-14"
+    assert redacted.events[0].data["event_id"] == str(uid)
+    assert redacted.events[0].data["severity"] == "high"
+    assert full.events[0].data["notes"] == ["secret"]
+
+
+@pytest.mark.parametrize("mode", ["python", "json"])
+async def test_reader_supports_python_and_json_strict_events(mode: str):
+    server = FastMCP("strict-reader")
+    events = EventsExtension()
+    server.add_extension(events)
+    events.event("strict.read")(FilteredStrictDay)
+
+    @events.reader(FilteredStrictDay)
+    async def read_days(poll: EventPoll) -> EventBatch:
+        if poll.cursor is None:
+            return EventBatch(cursor="0")
+        item = FilteredStrictDay(day=date(2026, 12, 14))
+        return EventBatch(
+            events=[Event(data=item.model_dump(mode=mode), event_id="d1")],
+            cursor="1",
+        )
+
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "strict.read")
+        res = await poll_events_mcp(c, "strict.read", cursor=start.cursor)
+    assert [e.data for e in res.events] == [{"day": "2026-12-14"}]
+
+
+class StrictCount(BaseModel):
+    model_config = ConfigDict(strict=True)
+    count: int
+
+    def for_subscription(self) -> StrictCount:
+        return self
+
+
+@pytest.mark.parametrize(
+    "model_cls, bad_data",
+    [
+        (FilteredStrictDay, {"day": "not-a-date"}),
+        (StrictCount, {"count": "123"}),
+    ],
+)
+async def test_reader_still_rejects_invalid_strict_events(
+    model_cls: type[BaseModel], bad_data: dict[str, Any]
+):
+    server = FastMCP("strict-bad")
+    events = EventsExtension()
+    server.add_extension(events)
+    events.event("strict.bad")(model_cls)
+
+    @events.reader(model_cls)
+    async def read_bad(poll: EventPoll) -> EventBatch:
+        if poll.cursor is None:
+            return EventBatch(cursor="0")
+        return EventBatch(events=[Event(data=bad_data, event_id="b1")], cursor="1")
+
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "strict.bad")
+        with pytest.raises(MCPError):
+            await poll_events_mcp(c, "strict.bad", cursor=start.cursor)
