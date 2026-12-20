@@ -239,12 +239,17 @@ test transitive failure
 def test_zig_output_maps_to_the_same_statuses_as_pytest():
     passed = zig_result(go_command(0), ZIG_PASS, ["test"])
     assert passed["status"] == "passed"
-    assert [case["state"] for case in passed["cases"]] == ["passed"]
+    assert passed["cases"] == [
+        {"id": "zig build test", "state": "passed", "detail": ""}
+    ]
 
     failed = zig_result(go_command(1), ZIG_FAIL, ["test"])
     assert failed["status"] == "test_failure"
-    assert failed["cases"][0]["id"] == "tests.test.one fails"
-    assert "src/tests.zig:3:20" in failed["cases"][0]["detail"]
+    assert [(case["id"], case["state"]) for case in failed["cases"]] == [
+        ("zig build test", "failure"),
+        ("tests.test.one fails", "failure"),
+    ]
+    assert "src/tests.zig:3:20" in failed["cases"][1]["detail"]
 
     assert zig_result(go_command(0, True), "", ["test"])["status"] == (
         "environment_failure"

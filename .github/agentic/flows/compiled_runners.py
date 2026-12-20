@@ -431,10 +431,10 @@ def zig_result(command: dict, output: str, steps: list[str]) -> dict:
     """Read `zig build --summary all` output the way pytest_result reads a
     JUnit report.
 
-    `zig build` runs every test block in one step, so each failing test is a
-    case and the passing ones are counted together as one case per run. A run
-    whose summary reports no tests did not compile, which is a collection
-    failure, not a test outcome.
+    `zig build` runs every test block in one step and names only the failing
+    ones, so each failing test is a case and the run as a whole is one more.
+    A run whose summary reports no tests did not compile, which is a
+    collection failure, not a test outcome.
     """
     result = {
         **command,
@@ -454,18 +454,21 @@ def zig_result(command: dict, output: str, steps: list[str]) -> dict:
             result["status"] = "collection_failure"
             result["reason"] = "zig build could not build the tests: " + output[-6000:]
         return result
-    for failure in ZIG_FAILURE.finditer(output):
+    # The summary names failing tests but not passing ones, so the whole run
+    # is also one case under a stable id: a test fixed between the base and
+    # the head shows up as that case going from failure to passed.
+    failures = list(ZIG_FAILURE.finditer(output))
+    result["cases"].append(
+        {
+            "id": f"zig build {' '.join(steps)}",
+            "state": "failure" if failures else "passed",
+            "detail": "",
+        }
+    )
+    for failure in failures:
         detail = output[failure.end() : failure.end() + 2000]
         result["cases"].append(
             {"id": failure["name"], "state": "failure", "detail": detail}
-        )
-    if int(summary["passed"]):
-        result["cases"].append(
-            {
-                "id": f"zig build {' '.join(steps)} ({summary['passed']} passed)",
-                "state": "passed",
-                "detail": "",
-            }
         )
     states_seen = [case["state"] for case in result["cases"]]
     ids = [case["id"] for case in result["cases"]]
