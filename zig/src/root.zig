@@ -99,6 +99,8 @@ pub const Context = struct {
     io: Io,
     /// Set by `fail`; the message the client sees.
     failure: ?[]const u8 = null,
+    /// With `error.InvalidArguments`: which argument was wrong.
+    invalid: ?InvalidArguments = null,
     /// Every elicitation answered so far in this call, across rounds:
     /// read lazily from the sealed request state and this round's
     /// `inputResponses`.
@@ -216,6 +218,21 @@ pub const Context = struct {
     /// `notifyResourcesChanged` for the prompt list.
     pub fn notifyPromptsChanged(ctx: *Context) Allocator.Error!void {
         return ctx.publish(.prompts_list_changed);
+    }
+
+    pub const InvalidArguments = struct {
+        tool: []const u8,
+        /// A JSON pointer to the value; empty for the arguments themselves.
+        path: []const u8,
+        message: []const u8,
+    };
+
+    /// Says what is wrong with a tool's arguments, beside
+    /// `error.InvalidArguments`.
+    pub fn invalidArguments(ctx: *Context, what: InvalidArguments) Allocator.Error!void {
+        ctx.invalid = what;
+        const colon = if (what.path.len > 0) ": " else "";
+        ctx.failure = try ctx.print("Input validation error: Invalid arguments for tool {s}: {s}{s}{s}", .{ what.tool, what.path, colon, what.message });
     }
 
     fn publish(ctx: *Context, change: mcp.hub.Change) Allocator.Error!void {
@@ -1618,7 +1635,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 var arguments = params.arguments orelse json.Value{ .object = .empty };
                 if (!strict_input) arguments = try laxArguments(sig.Args, req.arena, arguments);
                 if (try inputProblem(sig.Args, req, arguments)) |problem| {
-                    ctx.failure = try ctx.print("Input validation error: Invalid arguments for tool {s}: {s}", .{ name, problem });
+                    try ctx.invalidArguments(.{ .tool = name, .path = problem.path, .message = problem.message });
                     return error.InvalidArguments;
                 }
                 // Arguments the schema check let through but that do not
@@ -2018,19 +2035,18 @@ fn laxItems(comptime T: type, arena: Allocator, value: json.Value) Allocator.Err
 
 /// Why `instance` does not match the derived schema `schema_text`, as
 /// `mcp` words it, or null when it does.
-fn inputProblem(comptime Args: type, req: *mcp.Request, instance: json.Value) error{ OutOfMemory, Rejected }!?[]const u8 {
+fn inputProblem(comptime Args: type, req: *mcp.Request, instance: json.Value) error{ OutOfMemory, Rejected }!?struct { path: []const u8, message: []const u8 } {
     const arena = req.arena;
     const failure = zschema.Checker(Args, input_options).validate(arena, instance) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
-        error.TooDeep => return "value is nested too deeply to validate",
-        error.PatternTooExpensive => return "value is too expensive to match against a pattern",
+        error.TooDeep => return .{ .path = "", .message = "value is nested too deeply to validate" },
+        error.PatternTooExpensive => return .{ .path = "", .message = "value is too expensive to match against a pattern" },
         // A `pattern` or `$ref` from the type's own `json_schema` metadata
         // that cannot be applied: the server's fault, not the caller's.
         error.UnresolvedRef, error.UnsupportedPattern, error.InvalidSchema => return req.reject(.internal_error, "the tool's input schema cannot be applied"),
     };
     const f = failure orelse return null;
-    if (f.instance_path.len == 0) return f.message;
-    return try std.fmt.allocPrint(arena, "{s}: {s}", .{ f.instance_path, f.message });
+    return .{ .path = f.instance_path, .message = f.message };
 }
 
 /// A form's `content` without the optional fields sent as `null`. A form

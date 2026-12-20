@@ -106,6 +106,10 @@ pub fn main(init: std.process.Init) !void {
   and the last that matches wins. what is hidden is neither listed nor
   found. `fastmcp.Transform` is the general form: it changes what any
   provider shows, as `Namespace`, `Rename` and `VersionFilter` do.
+- **someone else's tool, changed.** `fastmcp.transforms.ToolChanges` renames
+  and describes tools and their arguments, gives arguments defaults or hides
+  them, and can run your own code around the call. give it to a mount
+  (`.transforms`) or to `server.addTransform`.
 - **small print.** `.list_page_size = 50` pages every list;
   `.mask_error_details = true` keeps error names from clients (what
   `ctx.fail` says still gets through).
