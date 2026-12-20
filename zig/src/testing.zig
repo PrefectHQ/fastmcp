@@ -10,6 +10,7 @@
 
 const std = @import("std");
 const mcp = @import("mcp");
+const Store = @import("store.zig").Store;
 
 const json = std.json;
 const Io = std.Io;
@@ -93,6 +94,101 @@ pub fn HarnessWith(comptime S: type, comptime Input: type) type {
             return firstText(result) orelse error.NoText;
         }
     };
+}
+
+/// Checks that `store` behaves as `fastmcp.Store` says, in collections of its
+/// own (`checkStore-…`), which should be empty. Takes a moment, to see values
+/// expire.
+pub fn checkStore(io: Io, gpa: Allocator, store: Store) !void {
+    const t = std.testing;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const one = "checkStore-1";
+    const two = "checkStore-2";
+
+    const expect = struct {
+        /// The same JSON, however it is spelled.
+        fn holds(s: Store, i: Io, a: Allocator, collection: []const u8, key: []const u8, want: ?[]const u8) !void {
+            const got = try s.get(i, a, collection, key);
+            if (want == null or got == null) return t.expect(want == null and got == null);
+            const parsed = try json.parseFromSliceLeaky(json.Value, a, got.?, .{});
+            try t.expectEqualStrings(want.?, try json.Stringify.valueAlloc(a, parsed, .{}));
+        }
+    }.holds;
+
+    try expect(store, io, arena, one, "k", null);
+    try t.expect(!try store.delete(io, one, "k"));
+    try t.expect(try store.put(io, one, "k", " { \"n\": [1, null] }", .{}));
+    try t.expect(try store.put(io, two, "k", "{\"in\":2}", .{}));
+    try expect(store, io, arena, one, "k", "{\"n\":[1,null]}");
+    try t.expect(try store.put(io, one, "k", "{\"n\":2}", .{ .ttl = .fromSeconds(3600) }));
+    try expect(store, io, arena, one, "k", "{\"n\":2}");
+
+    // What is read is a copy.
+    const read = try arena.dupe(u8, (try store.get(io, arena, one, "k")).?);
+    @memset(read, 'x');
+    try expect(store, io, arena, one, "k", "{\"n\":2}");
+
+    try t.expect(try store.delete(io, one, "k"));
+    try t.expect(!try store.delete(io, one, "k"));
+    try expect(store, io, arena, one, "k", null);
+    try expect(store, io, arena, two, "k", "{\"in\":2}");
+
+    for ([_][]const u8{ "", "[]", "\"text\"", "1", "null", "{", "{}{}", "{\"a\":}" }) |bad|
+        try t.expectError(error.NotAnObject, store.put(io, one, "bad", bad, .{}));
+    for ([_]i64{ 0, -1 }) |ttl|
+        try t.expectError(error.InvalidTtl, store.put(io, one, "bad", "{}", .{ .ttl = .fromMilliseconds(ttl) }));
+    try expect(store, io, arena, one, "bad", null);
+
+    // Names that a file or a Redis key has to escape stay apart.
+    const names = [_][]const u8{ "", "a b", "a/b", "a:b", "../../etc/passwd", "https://example.com/x", "ключ", "A", "a", &@as([400]u8, @splat(120)) };
+    for (names, 0..) |name, i| for ([_][]const u8{ one, two ++ "/.." }, 0..) |collection, j|
+        try t.expect(try store.put(io, collection, name, try std.fmt.allocPrint(arena, "{{\"i\":{d}}}", .{10 * i + j}), .{}));
+    for (names, 0..) |name, i| for ([_][]const u8{ one, two ++ "/.." }, 0..) |collection, j| {
+        try expect(store, io, arena, collection, name, try std.fmt.allocPrint(arena, "{{\"i\":{d}}}", .{10 * i + j}));
+        try t.expect(try store.delete(io, collection, name));
+    };
+
+    try t.expect(!try store.put(io, one, "c", "{\"v\":1}", .{ .when = .present }));
+    try expect(store, io, arena, one, "c", null);
+    try t.expect(try store.put(io, one, "c", "{\"v\":2}", .{ .when = .absent }));
+    try t.expect(!try store.put(io, one, "c", "{\"v\":3}", .{ .when = .absent }));
+    try expect(store, io, arena, one, "c", "{\"v\":2}");
+    try t.expect(try store.put(io, one, "c", "{\"v\":4}", .{ .when = .present }));
+    try expect(store, io, arena, one, "c", "{\"v\":4}");
+    try t.expect(try store.delete(io, one, "c"));
+
+    const brief: Store.Put = .{ .ttl = .fromMilliseconds(30) };
+    for ([_][]const u8{ "get", "delete", "absent", "present" }) |key| try t.expect(try store.put(io, one, key, "{\"old\":true}", brief));
+    try io.sleep(.fromMilliseconds(60), .awake);
+    try expect(store, io, arena, one, "get", null);
+    try t.expect(!try store.delete(io, one, "delete"));
+    try t.expect(!try store.put(io, one, "present", "{}", .{ .when = .present }));
+    try t.expect(try store.put(io, one, "absent", "{\"new\":true}", .{ .when = .absent }));
+    try expect(store, io, arena, one, "absent", "{\"new\":true}");
+    try t.expect(try store.delete(io, one, "absent"));
+
+    // Of many at once, one succeeds.
+    const Racer = struct {
+        fn claim(s: Store, i: Io, wins: *std.atomic.Value(u32), failed: *std.atomic.Value(bool)) Io.Cancelable!void {
+            if (s.put(i, one, "race", "{}", .{ .when = .absent }) catch return failed.store(true, .release)) _ = wins.fetchAdd(1, .acq_rel);
+        }
+        fn use(s: Store, i: Io, wins: *std.atomic.Value(u32), failed: *std.atomic.Value(bool)) Io.Cancelable!void {
+            if (s.delete(i, one, "race") catch return failed.store(true, .release)) _ = wins.fetchAdd(1, .acq_rel);
+        }
+    };
+    inline for (.{ Racer.claim, Racer.use }) |race| {
+        var wins: std.atomic.Value(u32) = .init(0);
+        var failed: std.atomic.Value(bool) = .init(false);
+        var group: Io.Group = .init;
+        defer group.cancel(io);
+        for (0..32) |_| group.async(io, race, .{ store, io, &wins, &failed });
+        try group.await(io);
+        try t.expect(!failed.load(.acquire));
+        try t.expectEqual(1, wins.load(.acquire));
+    }
+    try t.expect(try store.delete(io, two, "k"));
 }
 
 /// The text of the first content item of a tool result.

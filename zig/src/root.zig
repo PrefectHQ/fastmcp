@@ -70,6 +70,9 @@ const routes = @import("routes.zig");
 pub const RouteOptions = routes.RouteOptions;
 pub const HttpRequest = routes.HttpRequest;
 pub const HttpResponse = routes.HttpResponse;
+/// Where what outlives a request is kept, such as cached responses.
+pub const Store = @import("store.zig").Store;
+pub const MemoryStore = @import("store.zig").Memory;
 /// Components added and removed while the server runs.
 pub const Registry = @import("registry.zig").Registry;
 /// Component versions: their order, and ranges of them.
@@ -2511,6 +2514,7 @@ test {
     _ = Registry;
     _ = routes;
     _ = @import("serving_tests.zig");
+    _ = @import("store.zig");
     _ = transforms;
     _ = @import("events_client.zig");
     _ = @import("middleware_tests.zig");
