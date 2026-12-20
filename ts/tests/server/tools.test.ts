@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { z } from 'zod'
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
-import { FastMCP, Image, File, ToolResult } from 'fastmcp-ts/server'
+import { FastMCP, Image, File, ToolResult, inputRequired, acceptedContent } from 'fastmcp-ts/server'
 import { connectEra, describeEachEra, type EraCombo } from '../helpers/eras'
 
 // ---------------------------------------------------------------------------
@@ -12,6 +12,38 @@ async function setup(combo: EraCombo, mcp?: FastMCP) {
   const server = mcp ?? new FastMCP({ name: 'test' })
   const { client, close } = await connectEra(server, combo)
   return { server, client, close }
+}
+
+function registerConfirmTool(mcp: FastMCP): () => number {
+  let rounds = 0
+  mcp.tool(
+    {
+      name: 'confirm',
+      description: 'Confirm before completing',
+      output: z.object({ confirmed: z.boolean() }),
+    },
+    async () => {
+      rounds++
+      const ctx = mcp.getContext()
+      const accepted = acceptedContent<{ confirm: boolean }>(ctx.inputResponses, 'confirm')
+      if (!accepted?.confirm) {
+        return inputRequired({
+          inputRequests: {
+            confirm: inputRequired.elicit({
+              message: 'Confirm?',
+              requestedSchema: {
+                type: 'object',
+                properties: { confirm: { type: 'boolean' } },
+                required: ['confirm'],
+              },
+            }),
+          },
+        })
+      }
+      return { confirmed: true }
+    },
+  )
+  return () => rounds
 }
 
 // ---------------------------------------------------------------------------
@@ -472,6 +504,51 @@ describeEachEra('Server — Tools', (combo) => {
         expect(result.content).toEqual([{ type: 'text', text: '7' }])
       } finally {
         await close()
+      }
+    })
+
+    it('an output schema does not reject an inputRequired round-trip', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      const rounds = registerConfirmTool(mcp)
+
+      const { client, close } = await connectEra(mcp, combo, {
+        capabilities: { elicitation: { form: {} } },
+      })
+      try {
+        client.setRequestHandler('elicitation/create', () => ({
+          action: 'accept',
+          content: { confirm: true },
+        }))
+        const result = await client.callTool({ name: 'confirm', arguments: {} })
+        expect(result.isError).toBeFalsy()
+        expect(result.structuredContent).toEqual({ confirmed: true })
+        expect(rounds()).toBe(2)
+      } finally {
+        await close()
+      }
+    })
+
+    it('a mounted tool output schema does not reject an inputRequired round-trip', async () => {
+      const child = new FastMCP({ name: 'child' })
+      const rounds = registerConfirmTool(child)
+      const parent = new FastMCP({ name: 'parent' })
+      parent.mount(child)
+
+      const { client, close } = await connectEra(parent, combo, {
+        capabilities: { elicitation: { form: {} } },
+      })
+      try {
+        client.setRequestHandler('elicitation/create', () => ({
+          action: 'accept',
+          content: { confirm: true },
+        }))
+        const result = await client.callTool({ name: 'confirm', arguments: {} })
+        expect(result.isError).toBeFalsy()
+        expect(result.structuredContent).toEqual({ confirmed: true })
+        expect(rounds()).toBe(2)
+      } finally {
+        await close()
+        await child.close().catch(() => {})
       }
     })
   })

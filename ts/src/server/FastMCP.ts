@@ -951,7 +951,13 @@ export class FastMCP {
             }
 
             let resultValue = await executePromise
-            if (resolvedTool.config.output && !resolvedTool.delegatesValidation) resultValue = await validateInput(resolvedTool.config.output, resultValue)
+            if (
+              resolvedTool.config.output &&
+              !resolvedTool.delegatesValidation &&
+              !isInputRequiredResult(resultValue)
+            ) {
+              resultValue = await validateInput(resolvedTool.config.output, resultValue)
+            }
             const callResult = convertResult(resultValue, opts?.stateless, this._logger)
             // Graceful degradation: a non-UI client gets the text fallback the Apps spec
             // requires, which content already holds, so only the render payload is dropped.
@@ -1688,7 +1694,13 @@ export class FastMCP {
           }
 
           let resultValue = await executePromise
-          if (tool.config.output && !tool.delegatesValidation) resultValue = await validateInput(tool.config.output, resultValue)
+          if (
+            tool.config.output &&
+            !tool.delegatesValidation &&
+            !isInputRequiredResult(resultValue)
+          ) {
+            resultValue = await validateInput(tool.config.output, resultValue)
+          }
           // Deliberately no `stateless` argument here: this method has no per-server
           // `opts` in scope (it is only reached via `_mirrorTool`, for a mounted child),
           // and the stateless-ness that matters is the top-level server actually
