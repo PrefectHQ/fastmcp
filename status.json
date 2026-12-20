@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-maintenance/1",
   "publisher": "fastmcp-actions",
-  "as_of": "2026-12-19T21:02:32Z",
+  "as_of": "2026-12-20T00:35:01Z",
   "automations": [
     {
       "id": "issue-link-gate",
@@ -10,20 +10,14 @@
       "cadence": "on each external PR change and each issue assignment",
       "runs_on": "github-actions",
       "state": "ok",
-      "last_ok_day": "2026-12-19",
+      "last_ok_day": "2026-12-20",
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml",
       "window": "7d",
       "counts": {
-        "passed": 356,
-        "blocked": 51
+        "passed": 325,
+        "blocked": 42
       },
       "daily": [
-        {
-          "day": "2026-12-13",
-          "succeeded": 36,
-          "failed": 0,
-          "blocked": 9
-        },
         {
           "day": "2026-12-14",
           "succeeded": 102,
@@ -56,9 +50,15 @@
         },
         {
           "day": "2026-12-19",
-          "succeeded": 23,
+          "succeeded": 26,
           "failed": 0,
           "blocked": 6
+        },
+        {
+          "day": "2026-12-20",
+          "succeeded": 2,
+          "failed": 0,
+          "blocked": 0
         }
       ]
     },
@@ -69,20 +69,14 @@
       "cadence": "every 30 minutes",
       "runs_on": "github-actions",
       "state": "ok",
-      "last_ok_day": "2026-12-19",
+      "last_ok_day": "2026-12-20",
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/approve-contributor-ci.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 328,
+        "succeeded": 287,
         "failed": 0
       },
       "daily": [
-        {
-          "day": "2026-12-13",
-          "succeeded": 48,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-14",
           "succeeded": 46,
@@ -115,7 +109,13 @@
         },
         {
           "day": "2026-12-19",
-          "succeeded": 42,
+          "succeeded": 48,
+          "failed": 0,
+          "blocked": 0
+        },
+        {
+          "day": "2026-12-20",
+          "succeeded": 1,
           "failed": 0,
           "blocked": 0
         }
@@ -128,20 +128,14 @@
       "cadence": "on each new or edited PR",
       "runs_on": "github-actions",
       "state": "ok",
-      "last_ok_day": "2026-12-19",
+      "last_ok_day": "2026-12-20",
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/label-pr-type.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 425,
+        "succeeded": 406,
         "failed": 0
       },
       "daily": [
-        {
-          "day": "2026-12-13",
-          "succeeded": 24,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-14",
           "succeeded": 139,
@@ -174,7 +168,13 @@
         },
         {
           "day": "2026-12-19",
-          "succeeded": 14,
+          "succeeded": 15,
+          "failed": 0,
+          "blocked": 0
+        },
+        {
+          "day": "2026-12-20",
+          "succeeded": 4,
           "failed": 0,
           "blocked": 0
         }
@@ -191,16 +191,10 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/label-issue-type.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 66,
+        "succeeded": 60,
         "failed": 1
       },
       "daily": [
-        {
-          "day": "2026-12-13",
-          "succeeded": 6,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-14",
           "succeeded": 11,
@@ -236,6 +230,12 @@
           "succeeded": 4,
           "failed": 0,
           "blocked": 0
+        },
+        {
+          "day": "2026-12-20",
+          "succeeded": 0,
+          "failed": 0,
+          "blocked": 0
         }
       ]
     },
@@ -250,16 +250,10 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/auto-close-duplicates.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 14,
+        "succeeded": 12,
         "failed": 0
       },
       "daily": [
-        {
-          "day": "2026-12-13",
-          "succeeded": 2,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-14",
           "succeeded": 2,
@@ -295,6 +289,12 @@
           "succeeded": 2,
           "failed": 0,
           "blocked": 0
+        },
+        {
+          "day": "2026-12-20",
+          "succeeded": 0,
+          "failed": 0,
+          "blocked": 0
         }
       ]
     },
@@ -304,21 +304,15 @@
       "what": "`/tidy` on a PR hides resolved review threads",
       "cadence": "on a maintainer's comment",
       "runs_on": "github-actions",
-      "state": "degraded",
-      "last_ok_day": "2026-12-19",
+      "state": "ok",
+      "last_ok_day": "2026-12-20",
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/minimize-resolved-reviews.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 233,
-        "failed": 83
+        "succeeded": 231,
+        "failed": 61
       },
       "daily": [
-        {
-          "day": "2026-12-13",
-          "succeeded": 4,
-          "failed": 22,
-          "blocked": 0
-        },
         {
           "day": "2026-12-14",
           "succeeded": 112,
@@ -354,6 +348,12 @@
           "succeeded": 2,
           "failed": 2,
           "blocked": 0
+        },
+        {
+          "day": "2026-12-20",
+          "succeeded": 2,
+          "failed": 0,
+          "blocked": 0
         }
       ]
     },
@@ -368,16 +368,10 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/run-upgrade-checks.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 2,
+        "succeeded": 1,
         "failed": 6
       },
       "daily": [
-        {
-          "day": "2026-12-13",
-          "succeeded": 1,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-14",
           "succeeded": 1,
@@ -413,6 +407,12 @@
           "succeeded": 0,
           "failed": 1,
           "blocked": 0
+        },
+        {
+          "day": "2026-12-20",
+          "succeeded": 0,
+          "failed": 0,
+          "blocked": 0
         }
       ]
     },
@@ -431,12 +431,6 @@
         "failed": 0
       },
       "daily": [
-        {
-          "day": "2026-12-13",
-          "succeeded": 0,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-14",
           "succeeded": 0,
@@ -472,6 +466,12 @@
           "succeeded": 0,
           "failed": 0,
           "blocked": 0
+        },
+        {
+          "day": "2026-12-20",
+          "succeeded": 0,
+          "failed": 0,
+          "blocked": 0
         }
       ]
     },
@@ -490,12 +490,6 @@
         "failed": 0
       },
       "daily": [
-        {
-          "day": "2026-12-13",
-          "succeeded": 0,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-14",
           "succeeded": 0,
@@ -531,6 +525,12 @@
           "succeeded": 0,
           "failed": 0,
           "blocked": 0
+        },
+        {
+          "day": "2026-12-20",
+          "succeeded": 0,
+          "failed": 0,
+          "blocked": 0
         }
       ]
     },
@@ -542,7 +542,7 @@
       "cadence": "twice daily",
       "runs_on": "github-actions",
       "state": "ok",
-      "last_ok_day": "2026-12-19",
+      "last_ok_day": "2026-12-20",
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/pulls?q=is%3Apr+is%3Aopen+label%3Amissing-issue-link",
       "window": "now",
       "counts": {
@@ -553,18 +553,18 @@
     }
   ],
   "main": {
-    "sha": "6cdd2f15f093b25938595947b2a2a32b2faed567",
-    "url": "https://github.com/PrefectHQ/fastmcp/commit/6cdd2f15f093b25938595947b2a2a32b2faed567",
+    "sha": "8e1a232c1f9806874e833db67c564af86fdd8e17",
+    "url": "https://github.com/PrefectHQ/fastmcp/commit/8e1a232c1f9806874e833db67c564af86fdd8e17",
     "checks": [
       {
         "name": "CI",
-        "state": "ok",
-        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/50403654995"
+        "state": "pending",
+        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/50559965210"
       },
       {
         "name": "CodeQL",
-        "state": "ok",
-        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/50403652512"
+        "state": "pending",
+        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/50559964077"
       }
     ]
   },
@@ -582,12 +582,12 @@
   "attention": {
     "schema": "fastmcp-attention/1",
     "repo": "PrefectHQ/fastmcp",
-    "as_of": "2026-12-19T21:01:22.005386+00:00",
+    "as_of": "2026-12-20T00:34:00.549488+00:00",
     "profile": "public-issue-signals",
     "judge": "jev",
     "assessment_model": "jev:jev-latest",
-    "judged": 96,
-    "examined": 97,
+    "judged": 95,
+    "examined": 96,
     "has_more": false,
     "selection": "newest open issues",
     "items": [
@@ -5767,6 +5767,82 @@
         "linked_prs": []
       },
       {
+        "number": 7522,
+        "title": "generate-cli: boolean negation flags collide with no_* tool parameters",
+        "url": "https://github.com/PrefectHQ/fastmcp/issues/7522",
+        "updated_at": "2026-12-19T21:29:38+00:00",
+        "score": 6.62,
+        "kind": "bug",
+        "judged": true,
+        "assessment": {
+          "kind": {
+            "bug": 1.0,
+            "regression": 0.0,
+            "feature": 0.0,
+            "question": 0.0,
+            "docs": 0.0,
+            "other": 0.0
+          },
+          "repro": 0.98,
+          "actionable": 1.0,
+          "severity": 0.61,
+          "security": 0.03,
+          "spec": 0.07,
+          "downstream": 0.07
+        },
+        "input_digest": "b59d7170ba424c3288042b265b3f8d2ced7b4d8a22434e44d939e27f81205c98",
+        "reasons": [
+          {
+            "signal": "severity",
+            "text": "potential impact",
+            "contribution": 1.83
+          },
+          {
+            "signal": "repro",
+            "text": "reproduction provided",
+            "contribution": 1.47
+          },
+          {
+            "signal": "regression",
+            "text": "possible regression",
+            "contribution": 1.04
+          },
+          {
+            "signal": "actionable",
+            "text": "actionable report",
+            "contribution": 1.0
+          },
+          {
+            "signal": "release_proximity",
+            "text": "reported near a relevant release",
+            "contribution": 0.63
+          },
+          {
+            "signal": "engagement",
+            "text": "community engagement",
+            "contribution": 0.36
+          },
+          {
+            "signal": "security",
+            "text": "security-sensitive report",
+            "contribution": 0.12
+          },
+          {
+            "signal": "downstream",
+            "text": "downstream integration affected",
+            "contribution": 0.11
+          },
+          {
+            "signal": "spec",
+            "text": "protocol conformance",
+            "contribution": 0.07
+          }
+        ],
+        "maintainer_replied": false,
+        "assigned": false,
+        "linked_prs": []
+      },
+      {
         "number": 7503,
         "title": "[TS] CachingMiddleware never hits for the FastMCP Client because the progress token is in the cache key",
         "url": "https://github.com/PrefectHQ/fastmcp/issues/7503",
@@ -6268,77 +6344,6 @@
         "linked_prs": [
           7545
         ]
-      },
-      {
-        "number": 7522,
-        "title": "generate-cli: boolean negation flags collide with no_* tool parameters",
-        "url": "https://github.com/PrefectHQ/fastmcp/issues/7522",
-        "updated_at": "2026-12-18T05:21:44+00:00",
-        "score": 6.26,
-        "kind": "bug",
-        "judged": true,
-        "assessment": {
-          "kind": {
-            "bug": 1.0,
-            "regression": 0.0,
-            "feature": 0.0,
-            "question": 0.0,
-            "docs": 0.0,
-            "other": 0.0
-          },
-          "repro": 0.98,
-          "actionable": 1.0,
-          "severity": 0.61,
-          "security": 0.03,
-          "spec": 0.07,
-          "downstream": 0.07
-        },
-        "input_digest": "b59d7170ba424c3288042b265b3f8d2ced7b4d8a22434e44d939e27f81205c98",
-        "reasons": [
-          {
-            "signal": "severity",
-            "text": "potential impact",
-            "contribution": 1.83
-          },
-          {
-            "signal": "repro",
-            "text": "reproduction provided",
-            "contribution": 1.47
-          },
-          {
-            "signal": "regression",
-            "text": "possible regression",
-            "contribution": 1.04
-          },
-          {
-            "signal": "actionable",
-            "text": "actionable report",
-            "contribution": 1.0
-          },
-          {
-            "signal": "release_proximity",
-            "text": "reported near a relevant release",
-            "contribution": 0.63
-          },
-          {
-            "signal": "security",
-            "text": "security-sensitive report",
-            "contribution": 0.12
-          },
-          {
-            "signal": "downstream",
-            "text": "downstream integration affected",
-            "contribution": 0.11
-          },
-          {
-            "signal": "spec",
-            "text": "protocol conformance",
-            "contribution": 0.07
-          }
-        ],
-        "maintainer_replied": false,
-        "assigned": false,
-        "linked_prs": []
       },
       {
         "number": 7362,
@@ -8275,89 +8280,6 @@
         "assigned": true,
         "linked_prs": [
           7334
-        ]
-      },
-      {
-        "number": 7467,
-        "title": "Support Workload Authorization Grants (WAG) in FastMCP\u2019s OAuthProxy",
-        "url": "https://github.com/PrefectHQ/fastmcp/issues/7467",
-        "updated_at": "2026-12-16T19:10:01+00:00",
-        "score": 0.7,
-        "kind": "feature",
-        "judged": true,
-        "assessment": {
-          "kind": {
-            "bug": 0.0,
-            "regression": 0.0,
-            "feature": 1.0,
-            "question": 0.0,
-            "docs": 0.0,
-            "other": 0.0
-          },
-          "repro": 0.04,
-          "actionable": 0.925,
-          "severity": 0.3466666666666667,
-          "security": 0.23,
-          "spec": 0.48,
-          "downstream": 0.05
-        },
-        "input_digest": "bf0a0b157aeb61a47609eef9eae9b8a05b48463b4cbe2e6c0edbe9a778817b41",
-        "reasons": [
-          {
-            "signal": "handled",
-            "text": "assigned or linked to a fix",
-            "contribution": -1.5
-          },
-          {
-            "signal": "severity",
-            "text": "potential impact",
-            "contribution": 1.04
-          },
-          {
-            "signal": "feature_label",
-            "text": "enhancement label",
-            "contribution": -1.0
-          },
-          {
-            "signal": "feature",
-            "text": "enhancement request",
-            "contribution": -1.0
-          },
-          {
-            "signal": "actionable",
-            "text": "actionable report",
-            "contribution": 0.93
-          },
-          {
-            "signal": "security",
-            "text": "security-sensitive report",
-            "contribution": 0.92
-          },
-          {
-            "signal": "release_proximity",
-            "text": "reported near a relevant release",
-            "contribution": 0.7
-          },
-          {
-            "signal": "spec",
-            "text": "protocol conformance",
-            "contribution": 0.48
-          },
-          {
-            "signal": "downstream",
-            "text": "downstream integration affected",
-            "contribution": 0.08
-          },
-          {
-            "signal": "repro",
-            "text": "reproduction provided",
-            "contribution": 0.06
-          }
-        ],
-        "maintainer_replied": false,
-        "assigned": false,
-        "linked_prs": [
-          7517
         ]
       },
       {
