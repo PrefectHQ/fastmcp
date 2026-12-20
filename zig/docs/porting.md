@@ -24,8 +24,9 @@ feature: if it takes handlers, `mcp` takes handlers.
   `fastmcp.events.Registry` (`src/events.zig`), which a plain `mcp.Server`
   can use too. `fastmcp.events.Client` follows a subscription from a client
 - middleware: `.middleware` names fields of the app whose hooks (`onMessage`,
-  `onCallTool`, ...) run around every message, in the same order as
-  python's. not yet: the middleware python ships
+  `onCallTool`, ...) run around every message, with the same order and the
+  same built-ins as python: timing, logging, error handling, retry, rate
+  limits, a response size limit. not yet: response caching, tool injection
 - background tasks: `.task = .optional | .required` on a tool, run by the
   server's own `mcp.tasks.Manager` (the extension slot is added only when a
   tool asks); `ctx.progress`, `ctx.elicit`, `ctx.cancelled` work inside

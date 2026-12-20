@@ -92,6 +92,8 @@ pub fn main(init: std.process.Init) !void {
   the app, outermost first, whose hooks run around every message:
   `onMessage`, `onRequest`, `onCallTool` and the rest of FastMCP's. a hook
   can change what it passes on, change or replace the answer, or refuse.
+  `fastmcp.middleware` has FastMCP's own: `Timing`, `Logging`,
+  `ErrorHandling`, `Retry`, `RateLimit`, `SlidingWindow`, `ResponseLimit`.
 - **asking the user.** `ctx.elicit("when", struct { date: []const u8 }, "When?")`
   returns `.accept`/`.decline`/`.cancel`; with no answer yet the tool stops,
   the client gets an `input_required` result whose form is `T`'s schema, and
