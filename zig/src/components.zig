@@ -12,6 +12,7 @@ const mcp = @import("mcp");
 const schema = mcp.schema;
 const versions = @import("versions.zig");
 const Context = @import("root.zig").Context;
+const Check = @import("access.zig").Check;
 
 pub const Kind = enum {
     tool,
@@ -99,6 +100,11 @@ pub fn Component(comptime component_kind: Kind) type {
         tags: []const []const u8 = &.{},
         /// A component that is not enabled is neither listed nor found.
         enabled: bool = true,
+        /// Who may see and use it: whoever passes all of these.
+        auth: []const Check = &.{},
+        /// Set on one whose `auth` the caller did not pass, whatever a
+        /// transform makes of it.
+        refused: bool = false,
         handler: Handler(kind),
 
         /// The name or URI clients use.
@@ -167,13 +173,18 @@ pub fn Component(comptime component_kind: Kind) type {
             return info;
         }
 
-        /// A copy that shares nothing with `c` but what `handler` points at.
+        /// A copy that shares nothing with `c` but what `handler` and checks
+        /// of one's own point at.
         pub fn clone(c: *const Self, arena: Allocator) Allocator.Error!Self {
+            const checks = try arena.alloc(Check, c.auth.len);
+            for (c.auth, checks) |from, *to| to.* = try from.clone(arena);
             return .{
                 .info = try copy(kind.Info(), arena, c.info),
                 .version = try copy(?[]const u8, arena, c.version),
                 .tags = try copy([]const []const u8, arena, c.tags),
                 .enabled = c.enabled,
+                .auth = checks,
+                .refused = c.refused,
                 .handler = c.handler,
             };
         }

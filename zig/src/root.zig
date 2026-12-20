@@ -75,11 +75,15 @@ pub const Store = @import("store.zig").Store;
 pub const MemoryStore = @import("store.zig").Memory;
 /// Checks of bearer tokens, for `RunOptions.auth`.
 pub const auth = @import("auth.zig");
+/// A condition on who may use a component (`.auth`, `middleware.Authorize`).
+pub const Check = access.Check;
+pub const Subject = access.Subject;
 /// Components added and removed while the server runs.
 pub const Registry = @import("registry.zig").Registry;
 /// Component versions: their order, and ranges of them.
 pub const versions = @import("versions.zig");
 const arguments_mod = @import("arguments.zig");
+const access = @import("access.zig");
 const Kind = components.Kind;
 const Component = components.Component;
 
@@ -103,9 +107,8 @@ pub const Context = struct {
     task: ?*mcp.tasks.Context = null,
     /// Where change notifications go (`notifyResourceUpdated`).
     hub: ?*mcp.hub.Hub = null,
-    /// Where the server this runs in, which may be a mounted one, announces
-    /// that its lists changed.
-    news: ?*providers.News = null,
+    /// The server this runs in, which may be a mounted one.
+    here: ?*const providers.Here = null,
     /// Everything allocated here lives until the response is written (in
     /// a task: until its result is stored).
     arena: Allocator,
@@ -123,6 +126,9 @@ pub const Context = struct {
     /// The version of the component the client asked for, in the request's
     /// `_meta.fastmcp.version`. Null means the highest.
     version: ?[]const u8 = null,
+    /// `version` is not what the client asked for but what
+    /// `middleware.Authorize` chose from those the caller may use.
+    pinned: bool = false,
     /// With `error.Timeout`: that the tool ran past `ToolOptions.timeout_ms`.
     overdue: ?[]const u8 = null,
     /// Set once it has.
@@ -272,7 +278,7 @@ pub const Context = struct {
     }
 
     fn publish(ctx: *Context, change: mcp.hub.Change) Allocator.Error!void {
-        if (ctx.news) |news| if (change == .resource_updated) news.update(ctx.io) else return news.publish(ctx.io, change);
+        if (ctx.here) |here| if (change == .resource_updated) here.news.update(ctx.io) else return here.news.publish(ctx.io, change);
         if (ctx.request) |req| return req.publish(change);
         const hub = ctx.hub orelse return;
         return hub.publish(ctx.io, change);
@@ -435,6 +441,9 @@ pub const ToolOptions = struct {
     /// Sent as `_meta.fastmcp.tags`, and to pick components by
     /// (`.visibility`).
     tags: []const []const u8 = &.{},
+    /// Who may see and call it: whoever passes all of these. To anyone else
+    /// there is no such tool.
+    auth: []const Check = &.{},
     /// Extra `_meta`, a JSON object.
     meta: ?schema.Json = null,
     icons: ?[]const schema.Icon = null,
@@ -500,6 +509,7 @@ pub const ResourceOptions = struct {
     /// As for tools.
     version: ?[]const u8 = null,
     tags: []const []const u8 = &.{},
+    auth: []const Check = &.{},
     meta: ?schema.Json = null,
     icons: ?[]const schema.Icon = null,
 };
@@ -512,6 +522,7 @@ pub const PromptOptions = struct {
     /// As for tools.
     version: ?[]const u8 = null,
     tags: []const []const u8 = &.{},
+    auth: []const Check = &.{},
     meta: ?schema.Json = null,
     icons: ?[]const schema.Icon = null,
 };
@@ -714,6 +725,8 @@ pub const RunOptions = struct {
 ///   .{ .tags = &.{"internal"} } } }`: which components are shown. The last
 ///   rule that matches one wins. `Server.enable` and `Server.disable` add
 ///   more at run time.
+/// - `.auth` on a tool, resource or prompt: the `Check`s a caller must pass to
+///   see and use it.
 /// - `.mask_error_details`: when `true`, clients are told that a tool, resource
 ///   or prompt failed but not why, unless it said so itself with
 ///   `ctx.fail` (default `false`, as python FastMCP).
@@ -759,6 +772,15 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
     const middleware_fields = if (@hasField(Spec, "middleware")) spec.middleware else .{};
     const MiddlewarePointers = MiddlewareOf(App, middleware_fields);
     const Chain = middleware.Chain(MiddlewarePointers);
+    const authorizer_names: []const []const u8 = comptime blk: {
+        var names: []const []const u8 = &.{};
+        for (middleware_fields) |name| if (@FieldType(App, name) == middleware.Authorize) {
+            names = names ++ &[_][]const u8{name};
+        };
+        break :blk names;
+    };
+    if (cache_scope == .public and authorizer_names.len > 0)
+        @compileError(".cache_scope = .public lets one caller's lists be shown to another, which middleware.Authorize must not allow");
 
     const event_spec = if (@hasField(Spec, "events")) spec.events else .{};
     const event_names = @typeInfo(@TypeOf(event_spec)).@"struct".field_names;
@@ -1161,6 +1183,9 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             arena: std.heap.ArenaAllocator,
             io: Io,
             news: providers.News = .{},
+            here: providers.Here,
+            shown: Shown,
+            authorizers: [authorizer_names.len]*const middleware.Authorize,
             children: Children,
             own: Own,
             mounted: Mounted,
@@ -1168,6 +1193,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             sources: std.ArrayList(Provider) = .empty,
             changes: std.ArrayList(Transform) = .empty,
             joined: providers.Joined,
+            guarded: providers.Guarded,
             all: providers.Layered,
 
             pub const InitError = skills.Catalog.AddDirError || error{MountCycle};
@@ -1183,13 +1209,18 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     }) else {},
                     .arena = .init(gpa),
                     .io = io,
+                    .here = .{ .news = &h.news, .shown = .of(&h.shown), .authorizers = &h.authorizers },
+                    .shown = .{ .core = h },
+                    .authorizers = undefined,
                     .children = undefined,
                     .own = .{ .core = h },
                     .mounted = .{ .core = h },
                     .visibility = .init(gpa),
                     .joined = undefined,
+                    .guarded = .{ .inner = .of(&h.joined) },
                     .all = undefined,
                 };
+                inline for (authorizer_names, &h.authorizers) |name, *guard| guard.* = &@field(app, name);
                 errdefer h.deinitSelf();
                 if (has_skills) {
                     for (skill_list) |skill| try h.skills.add(skill.source());
@@ -1199,7 +1230,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 h.joined = .{ .providers = h.sources.items };
                 try h.visibility.add(io, visibility_rules);
                 try h.changes.append(h.arena.allocator(), .of(&h.visibility));
-                h.all = .{ .inner = .of(&h.joined), .transforms = h.changes.items };
+                h.all = .{ .inner = .of(&h.guarded), .transforms = h.changes.items };
                 h.news.generationFn = generationOf;
 
                 var started: usize = 0;
@@ -1281,7 +1312,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     .request = req,
                     .arena = req.arena,
                     .io = req.io,
-                    .news = &h.news,
+                    .here = &h.here,
                     .tasks = h.tasks,
                     .version = requestedVersion(req),
                 };
@@ -1351,7 +1382,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     switch (kind) {
                         .tool => for (tool_names, tool_list, tool_modes) |method, tool, mode| {
                             const options = coerce(ToolOptions, @field(tools, method));
-                            table = table ++ &[_]Component(kind){.{ .info = tool, .version = options.version, .tags = options.tags, .handler = .{ .ptr = undefined, .runFn = ToolMethod(method, tool.name, mode).run } }};
+                            table = table ++ &[_]Component(kind){.{ .info = tool, .version = options.version, .tags = options.tags, .auth = options.auth, .handler = .{ .ptr = undefined, .runFn = ToolMethod(method, tool.name, mode).run } }};
                         },
                         .resource, .template => for (resource_names, resource_kinds) |method, of| {
                             if ((of == .template) != (kind == .template)) continue;
@@ -1364,14 +1395,16 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                             told.annotations = options.annotations;
                             told.icons = options.icons;
                             told._meta = options.meta;
-                            table = table ++ &[_]Component(kind){.{ .info = told, .version = options.version, .tags = options.tags, .handler = .{ .ptr = undefined, .runFn = ResourceMethod(method, of).run } }};
+                            table = table ++ &[_]Component(kind){.{ .info = told, .version = options.version, .tags = options.tags, .auth = options.auth, .handler = .{ .ptr = undefined, .runFn = ResourceMethod(method, of).run } }};
                         },
                         .prompt => for (prompt_names, prompt_list) |method, prompt| {
                             const options = coerce(PromptOptions, @field(prompts, method));
-                            table = table ++ &[_]Component(kind){.{ .info = prompt, .version = options.version, .tags = options.tags, .handler = .{ .ptr = undefined, .runFn = PromptMethod(method, prompt.description).run } }};
+                            table = table ++ &[_]Component(kind){.{ .info = prompt, .version = options.version, .tags = options.tags, .auth = options.auth, .handler = .{ .ptr = undefined, .runFn = PromptMethod(method, prompt.description).run } }};
                         },
                     }
                     components.checkKeys(kind, table);
+                    if (cache_scope == .public) for (table) |item| if (item.auth.len > 0)
+                        @compileError(".cache_scope = .public lets one caller's lists be shown to another, which .auth on " ++ item.id() ++ " must not allow");
                     break :blk table;
                 };
             }
@@ -1382,9 +1415,9 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 core: *Core,
 
                 pub fn listComponents(m: *const Mounted, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
-                    const above = ctx.news;
-                    ctx.news = &m.core.news;
-                    defer ctx.news = above;
+                    const above = ctx.here;
+                    ctx.here = &m.core.here;
+                    defer ctx.here = above;
                     const found = try m.core.through(listOp(kind), ServeList(kind).serve, ctx, {});
                     const out = try ctx.arena.dupe(Component(kind), found);
                     for (out) |*item| try m.wrap(kind, ctx.arena, item);
@@ -1392,6 +1425,9 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 }
 
                 pub fn getComponent(m: *const Mounted, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!?Component(kind) {
+                    const above = ctx.here;
+                    ctx.here = &m.core.here;
+                    defer ctx.here = above;
                     var found = switch (try m.core.find(kind, ctx, id, spec_)) {
                         .found => |f| f,
                         .hidden, .none => return null,
@@ -1433,11 +1469,16 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                                 .template => {},
                             }
                             const asked = ctx.version;
+                            const pinned = ctx.pinned;
+                            const above = ctx.here;
                             ctx.version = call.version;
-                            defer ctx.version = asked;
-                            const above = ctx.news;
-                            ctx.news = &call.core.news;
-                            defer ctx.news = above;
+                            ctx.pinned = false;
+                            ctx.here = &call.core.here;
+                            defer {
+                                ctx.version = asked;
+                                ctx.pinned = pinned;
+                                ctx.here = above;
+                            }
                             return switch (kind) {
                                 .tool => call.core.through(.call_tool, serveTool, ctx, params),
                                 .resource, .template => call.core.through(.read_resource, serveResource, ctx, params),
@@ -1448,8 +1489,30 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     const call = try arena.create(Call);
                     call.* = .{ .core = m.core, .id = item.id(), .version = item.version };
                     item.handler = .of(call);
+                    // The mounted server sees to it.
+                    item.auth = &.{};
                 }
             };
+
+            /// What clients are shown, for `Here`.
+            const Shown = struct {
+                core: *Core,
+
+                pub fn listComponents(s: *const Shown, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
+                    return ServeList(kind).serve(s.core, ctx, {});
+                }
+
+                pub fn getComponent(s: *const Shown, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!?Component(kind) {
+                    return switch (try s.core.find(kind, ctx, id, spec_)) {
+                        .found => |found| found,
+                        .hidden, .none => null,
+                    };
+                }
+            };
+
+            fn shows(ctx: *Context, item: anytype) !bool {
+                return item.enabled and !item.refused and try access.allows(item.auth, ctx, .of(item));
+            }
 
             fn Found(comptime kind: Kind) type {
                 return union(enum) { found: Component(kind), hidden, none };
@@ -1458,7 +1521,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             /// What answers to `id`: the highest version that is shown.
             fn find(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!Found(kind) {
                 const first = try h.all.getComponent(kind, ctx, id, spec_) orelse return .none;
-                if (first.enabled) return .{ .found = first };
+                if (try shows(ctx, &first)) return .{ .found = first };
                 // An older version, or another provider's, may still be shown.
                 const shown = try ServeList(kind).serve(h, ctx, {});
                 return if (try components.highest(kind, ctx.arena, shown, id, spec_)) |other| .{ .found = other } else .hidden;
@@ -1482,7 +1545,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     fn serve(h: *Core, ctx: *Context, _: void) anyerror![]const Component(kind) {
                         const all = try h.all.listComponents(kind, ctx);
                         var shown: std.ArrayList(Component(kind)) = try .initCapacity(ctx.arena, all.len);
-                        for (all) |item| if (item.enabled) shown.appendAssumeCapacity(item);
+                        for (all) |*item| if (try shows(ctx, item)) shown.appendAssumeCapacity(item.*);
                         return shown.items;
                     }
                 };
@@ -1823,7 +1886,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return struct {
                     fn run(job: TaskJob, task: *mcp.tasks.Context) !schema.CallToolResult {
                         const sig = Signature(App, method);
-                        var ctx: Context = .{ .request = null, .task = task, .hub = job.hub, .news = &job.core.news, .arena = task.arena, .io = task.io };
+                        var ctx: Context = .{ .request = null, .task = task, .hub = job.hub, .here = &job.core.here, .arena = task.arena, .io = task.io };
                         var arguments = task.params.arguments orelse json.Value{ .object = .empty };
                         if (!strict_input) arguments = try arguments_mod.forType(sig.Args, task.arena, arguments);
                         const args: sig.Args = if (@typeInfo(sig.Args).@"struct".field_names.len == 0) .{} else mcp.json_decode.fromValue(
@@ -2519,6 +2582,7 @@ pub const testing = @import("testing.zig");
 test {
     _ = zschema;
     _ = @import("skill.zig");
+    _ = @import("access_tests.zig");
     _ = @import("tests.zig");
     _ = @import("catalog_tests.zig");
     _ = events;

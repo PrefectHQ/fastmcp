@@ -261,8 +261,8 @@ pub const ResponseCache = struct {
     /// its length, so that no two lists of parts hash alike.
     fn keyOf(c: *ResponseCache, comptime of: Cached, ctx: *Context, params: mw.Params(of.op())) Allocator.Error!Key {
         var h: Sha256 = .init(.{});
-        const generation = if (ctx.news) |news| news.generation() else 0;
-        const updated = if (ctx.news) |news| news.updated(ctx.io) else 0;
+        const generation = if (ctx.here) |here| here.news.generation() else 0;
+        const updated = if (ctx.here) |here| here.news.updated(ctx.io) else 0;
         if (c.options.shared) |shared| {
             part(&h, shared.name);
             const replica = c.identify(ctx.io, generation, updated);
@@ -271,7 +271,7 @@ pub const ResponseCache = struct {
             part(&h, if (alike) "" else &replica.id);
         } else {
             // One app may be served twice, and changed in one place only.
-            number(&h, if (ctx.news) |news| @intFromPtr(news) else 0);
+            number(&h, if (ctx.here) |here| @intFromPtr(here) else 0);
         }
         number(&h, generation);
         if (of == .read_resource) number(&h, updated);
