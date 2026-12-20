@@ -4,4 +4,8 @@
     .{ .name = "lax: underscores anywhere in a number", .file = "src/root.zig", .old = "if (!between) return null;", .new = "if (!between and text.len > 99) return null;" },
     .{ .name = "lax: a boolean is read with spaces around it", .file = "src/root.zig", .old = "if (std.ascii.eqlIgnoreCase(value.string, word)) return .{ .bool = true };", .new = "if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, value.string, \" \"), word)) return .{ .bool = true };" },
     .{ .name = "strict: strings are read leniently anyway", .file = "src/root.zig", .old = "spec.strict_input_validation else false;", .new = "spec.strict_input_validation and false else false;" },
+    .{ .name = "visibility: hiding is final", .file = "src/transforms.zig", .old = "item.enabled = rule.enabled;", .new = "item.enabled = item.enabled and rule.enabled;" },
+    .{ .name = "mount: the version asked for is lost", .file = "src/root.zig", .old = "ctx.version = call.version;", .new = "ctx.version = if (call.version) |_| null else call.version;" },
+    .{ .name = "find: a hidden version hides the older ones", .file = "src/root.zig", .old = "ctx.arena, shown, id, spec_)) |other|", .new = "ctx.arena, shown[0..0], id, spec_)) |other|" },
+    .{ .name = "list: of equal names the last one is told", .file = "src/components.zig", .old = "} else if (versions.compareStable(item.version, entry.value_ptr.best.version) == .gt) {", .new = "} else {" },
 }
