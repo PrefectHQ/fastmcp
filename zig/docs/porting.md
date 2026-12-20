@@ -23,6 +23,9 @@ feature: if it takes handlers, `mcp` takes handlers.
   subscriber, like python's `for_subscription`. poll delivery, over
   `fastmcp.events.Registry` (`src/events.zig`), which a plain `mcp.Server`
   can use too. `fastmcp.events.Client` follows a subscription from a client
+- middleware: `.middleware` names fields of the app whose hooks (`onMessage`,
+  `onCallTool`, ...) run around every message, in the same order as
+  python's. not yet: the middleware python ships
 - background tasks: `.task = .optional | .required` on a tool, run by the
   server's own `mcp.tasks.Manager` (the extension slot is added only when a
   tool asks); `ctx.progress`, `ctx.elicit`, `ctx.cancelled` work inside
@@ -39,15 +42,13 @@ python server (`parity/run.sh`).
 
 ## next, best first (reference: fastmcp 4.2.x, `docs/servers/`)
 
-1. middleware: around every request (rate limits, per-call spans with
-   client ip/user agent), the next port's need (atproto-docs-mcp)
-2. events, the rest: an in-process ring for sources that push (python's
+1. events, the rest: an in-process ring for sources that push (python's
    `EventLog`), push and webhook delivery
-3. visibility and tags: per-request filtering of listings and calls, the
+2. visibility and tags: per-request filtering of listings and calls, the
    basis for auth-scoped catalogs (`visibility.mdx`)
-4. mounting: comptime composition of servers with namespacing
+3. mounting: comptime composition of servers with namespacing
    (`composition.mdx`, `transforms/namespace.mdx`)
-5. small: output schemas that mark every field required (fields are always
+4. small: output schemas that mark every field required (fields are always
    sent, nulls included: python's are stricter), a model docstring as
    `description` on payload/output schemas, elicitation in resources and
    prompts, a typed `ctx.state(T)`, completions, icons, list pagination,

@@ -88,6 +88,10 @@ pub fn main(init: std.process.Init) !void {
   advertises an extension and serves each method it adds with an app
   method, typed like a tool: params decode into its argument struct, the
   returned struct is the result. `.{}` only advertises.
+- **middleware.** `.middleware = .{ "timing", "limits" }` names fields of
+  the app, outermost first, whose hooks run around every message:
+  `onMessage`, `onRequest`, `onCallTool` and the rest of FastMCP's. a hook
+  can change what it passes on, change or replace the answer, or refuse.
 - **asking the user.** `ctx.elicit("when", struct { date: []const u8 }, "When?")`
   returns `.accept`/`.decline`/`.cancel`; with no answer yet the tool stops,
   the client gets an `input_required` result whose form is `T`'s schema, and
