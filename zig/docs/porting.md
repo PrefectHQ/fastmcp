@@ -75,6 +75,9 @@ feature: if it takes handlers, `mcp` takes handlers.
   then refuses the call; the in-memory test client passes every check, as
   stdio does, where python's has no token and fails them; `.cache_scope =
   .public` together with checks does not compile
+- who answers when the first match is kept back or turned off, held against
+  python on 168 requests: a mounted server's own stands in only for one that
+  is turned off
 - caching hints on the lists, `run()` (stdio or HTTP by argv/env),
   `testing.Harness`
 

@@ -137,7 +137,7 @@ const tokens = blk: {
 };
 
 /// A server on a port of its own, which asks for one of `tokens`.
-fn Served(comptime Server: type) type {
+pub fn Served(comptime Server: type) type {
     return struct {
         const Self = @This();
         server: Server,
@@ -148,7 +148,7 @@ fn Served(comptime Server: type) type {
         http: fetching.Client,
         url: []const u8,
 
-        fn start(s: *Self, a: Allocator, app: anytype) !void {
+        pub fn start(s: *Self, a: Allocator, app: anytype) !void {
             const io = testing.io;
             try s.server.init(io, testing.allocator, app);
             errdefer s.server.deinit();
@@ -172,14 +172,14 @@ fn Served(comptime Server: type) type {
             return mcp.http.serveListener(server, testing.io, testing.allocator, listener, .{ .auth = .{ .verifier = verifier, .resource = url, .authorization_servers = &.{} } });
         }
 
-        fn stop(s: *Self) void {
+        pub fn stop(s: *Self) void {
             s.http.deinit();
             s.serving.cancel(testing.io) catch {};
             s.listener.deinit(testing.io);
             s.server.deinit();
         }
 
-        fn ask(s: *Self, a: Allocator, token: []const u8, method: []const u8, given: json.Value, version: ?[]const u8) !json.ObjectMap {
+        pub fn ask(s: *Self, a: Allocator, token: []const u8, method: []const u8, given: json.Value, version: ?[]const u8) !json.ObjectMap {
             var params = try given.object.clone(a);
             var meta = (try json.parseFromSliceLeaky(json.Value, a,
                 \\{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"t","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}
@@ -236,16 +236,20 @@ fn brief(a: Allocator, method: []const u8, answer: json.ObjectMap) ![]const u8 {
 const Case = struct { s: []const u8, t: []const u8, m: []const u8, p: json.Value, v: ?[]const u8, a: []const u8 };
 
 test "checks on components and servers answer as python's do" {
+    try replay(servers, @embedFile("testdata/access.json"));
+}
+
+fn replay(comptime all: anytype, recorded: []const u8) !void {
     testing.log_level = .err;
     defer testing.log_level = .warn;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const cases = try json.parseFromSliceLeaky([]const Case, a, @embedFile("testdata/access.json"), .{});
+    const cases = try json.parseFromSliceLeaky([]const Case, a, recorded, .{});
     var ran: usize = 0;
     var wrong: usize = 0;
-    inline for (@typeInfo(@TypeOf(servers)).@"struct".field_names) |name| {
-        const Guarded = @field(servers, name);
+    inline for (@typeInfo(@TypeOf(all)).@"struct".field_names) |name| {
+        const Guarded = @field(all, name);
         var app: Guarded = .{};
         var served: Served(Guarded.Server) = undefined;
         try served.start(a, &app);
@@ -264,6 +268,95 @@ test "checks on components and servers answer as python's do" {
     }
     try testing.expectEqual(cases.len, ran);
     try testing.expectEqual(0, wrong);
+}
+
+/// `top` versions of everything on a server, and one on a server mounted on it.
+fn Twins(comptime top: anytype, comptime kid: anytype) type {
+    const Says = struct {
+        fn Of(comptime text: []const u8) type {
+            return struct {
+                fn one() []const u8 {
+                    return text;
+                }
+                fn any(_: struct { x: []const u8 }) []const u8 {
+                    return text;
+                }
+            };
+        }
+        fn options(comptime T: type, comptime given: anytype, comptime base: T) T {
+            var o = base;
+            if (@hasField(@TypeOf(given), "version")) o.version = given.version;
+            if (@hasField(@TypeOf(given), "auth")) o.auth = given.auth;
+            if (@hasField(@TypeOf(given), "tags")) o.tags = given.tags;
+            return o;
+        }
+    };
+    const Kid = struct {
+        pub const say = Says.Of("kid").one;
+        pub const any = Says.Of("kid").any;
+        const Server = fastmcp.Server(@This(), .{
+            .name = "kid",
+            .version = "0",
+            .tools = .{ .say = Says.options(fastmcp.ToolOptions, kid, .{ .name = "same" }) },
+            .resources = .{ .say = Says.options(fastmcp.ResourceOptions, kid, .{ .uri = "data://same" }), .any = Says.options(fastmcp.ResourceOptions, kid, .{ .uri = "data://same/{x}" }) },
+            .prompts = .{ .say = Says.options(fastmcp.PromptOptions, kid, .{ .name = "same" }) },
+        });
+    };
+    const label = struct {
+        fn of(comptime i: usize) []const u8 {
+            return "top" ++ if (@hasField(@TypeOf(top[i]), "version")) top[i].version else "";
+        }
+    }.of;
+    const off = &.{fastmcp.transforms.Visibility.Rule{ .enabled = false, .of = .{ .tags = &.{"off"} } }};
+    return if (top.len == 1) struct {
+        kid: Kid = .{},
+        pub const say = Says.Of(label(0)).one;
+        pub const any = Says.Of(label(0)).any;
+        const Server = fastmcp.Server(@This(), .{
+            .name = "top",
+            .version = "0",
+            .tools = .{ .say = Says.options(fastmcp.ToolOptions, top[0], .{ .name = "same" }) },
+            .resources = .{ .say = Says.options(fastmcp.ResourceOptions, top[0], .{ .uri = "data://same" }), .any = Says.options(fastmcp.ResourceOptions, top[0], .{ .uri = "data://same/{x}" }) },
+            .prompts = .{ .say = Says.options(fastmcp.PromptOptions, top[0], .{ .name = "same" }) },
+            .mount = .{ .kid = .{ .server = Kid.Server } },
+            .visibility = off,
+        });
+    } else struct {
+        kid: Kid = .{},
+        pub const say = Says.Of(label(0)).one;
+        pub const any = Says.Of(label(0)).any;
+        pub const say1 = Says.Of(label(1)).one;
+        pub const any1 = Says.Of(label(1)).any;
+        const Server = fastmcp.Server(@This(), .{
+            .name = "top",
+            .version = "0",
+            .tools = .{ .say = Says.options(fastmcp.ToolOptions, top[0], .{ .name = "same" }), .say1 = Says.options(fastmcp.ToolOptions, top[1], .{ .name = "same" }) },
+            .resources = .{
+                .say = Says.options(fastmcp.ResourceOptions, top[0], .{ .uri = "data://same" }),
+                .any = Says.options(fastmcp.ResourceOptions, top[0], .{ .uri = "data://same/{x}" }),
+                .say1 = Says.options(fastmcp.ResourceOptions, top[1], .{ .uri = "data://same" }),
+                .any1 = Says.options(fastmcp.ResourceOptions, top[1], .{ .uri = "data://same/{x}" }),
+            },
+            .prompts = .{ .say = Says.options(fastmcp.PromptOptions, top[0], .{ .name = "same" }), .say1 = Says.options(fastmcp.PromptOptions, top[1], .{ .name = "same" }) },
+            .mount = .{ .kid = .{ .server = Kid.Server } },
+            .visibility = off,
+        });
+    };
+}
+
+const off_tag: []const []const u8 = &.{"off"};
+const twins = .{
+    .kept = Twins(.{.{ .auth = admin }}, .{}),
+    .off = Twins(.{.{ .tags = off_tag }}, .{}),
+    .off_kept = Twins(.{.{ .tags = off_tag }}, .{ .auth = admin }),
+    .older = Twins(.{.{ .version = "2", .auth = admin }}, .{ .version = "1" }),
+    .equal = Twins(.{ .{ .version = "2", .auth = admin }, .{ .version = "1" } }, .{ .version = "2" }),
+    .off_older = Twins(.{.{ .version = "2", .tags = off_tag }}, .{ .version = "1" }),
+    .off_equal = Twins(.{ .{ .version = "2", .tags = off_tag }, .{ .version = "1" } }, .{ .version = "2" }),
+};
+
+test "a mounted server's component stands in for one turned off, not for one kept from the caller" {
+    try replay(twins, @embedFile("testdata/twins.json"));
 }
 
 const list_all = "tools/list";
