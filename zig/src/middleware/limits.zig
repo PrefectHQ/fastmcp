@@ -7,6 +7,7 @@ const Allocator = std.mem.Allocator;
 const mcp = @import("mcp");
 const schema = mcp.schema;
 const mw = @import("../middleware.zig");
+const components = @import("../components.zig");
 const Context = @import("../root.zig").Context;
 const Sink = @import("log.zig").Sink;
 
@@ -214,10 +215,10 @@ pub const ResponseLimit = struct {
         return false;
     }
 
-    pub fn onListTools(r: *ResponseLimit, ctx: *Context, params: void, next: mw.Next(.list_tools)) anyerror![]const schema.Tool {
-        const tools = try ctx.arena.dupe(schema.Tool, try next.run(ctx, params));
-        for (tools) |*tool| if (r.limits(tool.name)) {
-            tool.outputSchema = null;
+    pub fn onListTools(r: *ResponseLimit, ctx: *Context, params: void, next: mw.Next(.list_tools)) anyerror![]const components.Tool {
+        const tools = try ctx.arena.dupe(components.Tool, try next.run(ctx, params));
+        for (tools) |*tool| if (r.limits(tool.info.name)) {
+            tool.info.outputSchema = null;
         };
         return tools;
     }

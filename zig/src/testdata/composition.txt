@@ -1,0 +1,100 @@
+## plain
+tools [{"_meta":{"fastmcp":{"tags":[]}},"name":"own","title":"Own"},{"_meta":{"fastmcp":{"tags":["internal"],"version":"10.0","versions":["10.0","2.0","1.5","1.0"]}},"name":"calc","title":"Calc"},{"_meta":{"fastmcp":{"tags":["internal"],"version":"10.0","versions":["10.0","2.0","1.0"]}},"name":"kid_calc","title":"Kid Calc"},{"_meta":{"fastmcp":{"tags":[]}},"name":"kid_bang","title":"Kid Bang"},{"_meta":{"fastmcp":{"tags":[]}},"name":"boom","title":"Boom"}]
+resources [{"_meta":{"fastmcp":{"tags":["t"]}},"name":"a","uri":"data://kid/a"},{"_meta":{"fastmcp":{"tags":["t"]}},"name":"a","uri":"data://a"}]
+templates [{"_meta":{"fastmcp":{"tags":[]}},"name":"t","uriTemplate":"data://kid/t/{x}"},{"_meta":{"fastmcp":{"tags":[]}},"name":"t","uriTemplate":"data://t/{x}"}]
+prompts [{"_meta":{"fastmcp":{"tags":[]}},"name":"kid_hi"},{"_meta":{"fastmcp":{"tags":[]}},"name":"hi"}]
+call calc None 10 {'wrap_result': True}
+call calc 1.0 1 {'wrap_result': True}
+call calc 1.5 1500 {'wrap_result': True}
+call calc 9 Unknown tool: 'calc' None
+call kid_calc None 10 {'wrap_result': True}
+call kid_calc v1 1 {'wrap_result': True}
+call kid_bang None Error calling tool 'boom': Nope None
+call kid_boom None Unknown tool: 'kid_boom' None
+read data://a A
+read data://kid/a A
+read data://kid/t/9 T9
+read data://t/9 T9
+read data://kid/zz Resource not found: 'data://kid/zz'
+prompt hi hi x
+prompt kid_hi hi x
+## hidden
+tools [{"_meta":{"fastmcp":{"tags":["math","new"],"version":"2.0","versions":["2.0","1.5","1.0"]}},"name":"calc","title":"Calc"},{"_meta":{"fastmcp":{"tags":["math","new"],"version":"2.0","versions":["2.0","1.0"]}},"name":"kid_calc","title":"Kid Calc"},{"_meta":{"fastmcp":{"tags":[]}},"name":"kid_bang","title":"Kid Bang"},{"_meta":{"fastmcp":{"tags":[]}},"name":"boom","title":"Boom"}]
+resources [{"_meta":{"fastmcp":{"tags":["t"]}},"name":"a","uri":"data://kid/a"}]
+templates [{"_meta":{"fastmcp":{"tags":[]}},"name":"t","uriTemplate":"data://t/{x}"}]
+prompts [{"_meta":{"fastmcp":{"tags":[]}},"name":"kid_hi"},{"_meta":{"fastmcp":{"tags":[]}},"name":"hi"}]
+call calc None 2 {'wrap_result': True}
+call calc 1.0 1 {'wrap_result': True}
+call calc 1.5 1500 {'wrap_result': True}
+call calc 9 Unknown tool: 'calc' None
+call kid_calc None 2 {'wrap_result': True}
+call kid_calc v1 1 {'wrap_result': True}
+call kid_bang None Error calling tool 'boom': Nope None
+call kid_boom None Unknown tool: 'kid_boom' None
+read data://a Resource not found: 'data://a'
+read data://kid/a A
+read data://kid/t/9 Resource not found: 'data://kid/t/9'
+read data://t/9 T9
+read data://kid/zz Resource not found: 'data://kid/zz'
+prompt hi hi x
+prompt kid_hi hi x
+## child hides
+tools [{"_meta":{"fastmcp":{"tags":[]}},"name":"own","title":"Own"},{"_meta":{"fastmcp":{"tags":["internal"],"version":"10.0","versions":["10.0","1.5"]}},"name":"calc","title":"Calc"},{"_meta":{"fastmcp":{"tags":["internal"],"version":"10.0","versions":["10.0"]}},"name":"kid_calc","title":"Kid Calc"},{"_meta":{"fastmcp":{"tags":[]}},"name":"kid_bang","title":"Kid Bang"},{"_meta":{"fastmcp":{"tags":[]}},"name":"boom","title":"Boom"}]
+resources [{"_meta":{"fastmcp":{"tags":["t"]}},"name":"a","uri":"data://kid/a"},{"_meta":{"fastmcp":{"tags":["t"]}},"name":"a","uri":"data://a"}]
+templates [{"_meta":{"fastmcp":{"tags":[]}},"name":"t","uriTemplate":"data://kid/t/{x}"},{"_meta":{"fastmcp":{"tags":[]}},"name":"t","uriTemplate":"data://t/{x}"}]
+prompts [{"_meta":{"fastmcp":{"tags":[]}},"name":"kid_hi"},{"_meta":{"fastmcp":{"tags":[]}},"name":"hi"}]
+call calc None 10 {'wrap_result': True}
+call calc 1.0 Unknown tool: 'calc' None
+call calc 1.5 1500 {'wrap_result': True}
+call calc 9 Unknown tool: 'calc' None
+call kid_calc None 10 {'wrap_result': True}
+call kid_calc v1 Unknown tool: 'kid_calc' None
+call kid_bang None Error calling tool 'boom': Nope None
+call kid_boom None Unknown tool: 'kid_boom' None
+read data://a A
+read data://kid/a A
+read data://kid/t/9 T9
+read data://t/9 T9
+read data://kid/zz Resource not found: 'data://kid/zz'
+prompt hi hi x
+prompt kid_hi hi x
+## only
+tools [{"_meta":{"fastmcp":{"tags":["internal"],"version":"10.0","versions":["10.0","2.0"]}},"name":"kid_calc","title":"Kid Calc"},{"_meta":{"fastmcp":{"tags":["internal"],"version":"10.0","versions":["10.0","2.0"]}},"name":"calc","title":"Calc"}]
+resources []
+templates []
+prompts []
+call calc None 10 {'wrap_result': True}
+call calc 1.0 Unknown tool: 'calc' None
+call calc 1.5 Unknown tool: 'calc' None
+call calc 9 Unknown tool: 'calc' None
+call kid_calc None 10 {'wrap_result': True}
+call kid_calc v1 Unknown tool: 'kid_calc' None
+call kid_bang None Unknown tool: 'kid_bang' None
+call kid_boom None Unknown tool: 'kid_boom' None
+read data://a Resource not found: 'data://a'
+read data://kid/a Resource not found: 'data://kid/a'
+read data://kid/t/9 Resource not found: 'data://kid/t/9'
+read data://t/9 Resource not found: 'data://t/9'
+read data://kid/zz Resource not found: 'data://kid/zz'
+prompt hi Unknown prompt: 'hi'
+prompt kid_hi Unknown prompt: 'kid_hi'
+## lt2
+tools [{"_meta":{"fastmcp":{"tags":[]}},"name":"own","title":"Own"},{"_meta":{"fastmcp":{"tags":[],"version":"1.5","versions":["1.5","1.0"]}},"name":"calc","title":"Calc"},{"_meta":{"fastmcp":{"tags":["internal"],"version":"10.0","versions":["10.0","2.0","1.0"]}},"name":"kid_calc","title":"Kid Calc"},{"_meta":{"fastmcp":{"tags":[]}},"name":"kid_bang","title":"Kid Bang"},{"_meta":{"fastmcp":{"tags":[]}},"name":"boom","title":"Boom"}]
+resources [{"_meta":{"fastmcp":{"tags":["t"]}},"name":"a","uri":"data://kid/a"},{"_meta":{"fastmcp":{"tags":["t"]}},"name":"a","uri":"data://a"}]
+templates [{"_meta":{"fastmcp":{"tags":[]}},"name":"t","uriTemplate":"data://kid/t/{x}"},{"_meta":{"fastmcp":{"tags":[]}},"name":"t","uriTemplate":"data://t/{x}"}]
+prompts [{"_meta":{"fastmcp":{"tags":[]}},"name":"kid_hi"},{"_meta":{"fastmcp":{"tags":[]}},"name":"hi"}]
+call calc None 1500 {'wrap_result': True}
+call calc 1.0 1 {'wrap_result': True}
+call calc 1.5 1500 {'wrap_result': True}
+call calc 9 Unknown tool: 'calc' None
+call kid_calc None 10 {'wrap_result': True}
+call kid_calc v1 1 {'wrap_result': True}
+call kid_bang None Error calling tool 'boom': Nope None
+call kid_boom None Unknown tool: 'kid_boom' None
+read data://a A
+read data://kid/a A
+read data://kid/t/9 T9
+read data://t/9 T9
+read data://kid/zz Resource not found: 'data://kid/zz'
+prompt hi hi x
+prompt kid_hi hi x

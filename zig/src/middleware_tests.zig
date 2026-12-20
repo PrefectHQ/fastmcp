@@ -88,14 +88,14 @@ const Editor = struct {
     }
 
     pub fn onListTools(_: *Editor, ctx: *Context, params: void, next: mw.Next(.list_tools)) !mw.Reply(.list_tools) {
-        var kept: std.ArrayList(schema.Tool) = .empty;
-        for (try next.run(ctx, params)) |tool| if (!std.mem.eql(u8, tool.name, "secret")) try kept.append(ctx.arena, tool);
+        var kept: std.ArrayList(@import("components.zig").Tool) = .empty;
+        for (try next.run(ctx, params)) |tool| if (!std.mem.eql(u8, tool.info.name, "secret")) try kept.append(ctx.arena, tool);
         return kept.items;
     }
 
     pub fn onListResources(_: *Editor, ctx: *Context, params: void, next: mw.Next(.list_resources)) !mw.Reply(.list_resources) {
-        const all = try ctx.arena.dupe(schema.Resource, try next.run(ctx, params));
-        for (all) |*r| r.description = "edited";
+        const all = try ctx.arena.dupe(@import("components.zig").Resource, try next.run(ctx, params));
+        for (all) |*r| r.info.description = "edited";
         return all;
     }
 
@@ -517,7 +517,7 @@ test "the built-in middleware logs, retries and gives errors their codes" {
     const sold_out = try h.call(arena, "refuse", .{});
     try testing.expectEqualStrings("Internal error: sold out", sold_out.failure.message);
     const unknown = try h.call(arena, "steal", .{});
-    try testing.expectEqualStrings("Unknown tool", unknown.failure.message);
+    try testing.expectEqualStrings("Unknown tool: 'steal'", unknown.failure.message);
     try lines.has("err: Error in tools/call: ToolFailed: sold out");
     try lines.has("info: Tool 'refuse' failed after ");
     try lines.has("err: {\"event\":\"request_error\",\"method\":\"resources/read\"");

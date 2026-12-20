@@ -49,11 +49,26 @@ pub const skills = @import("catalog.zig");
 /// The events extension behind `.events`, for servers and clients.
 pub const events = @import("events.zig");
 
-/// Component versions: their order, and ranges of them.
-pub const versions = @import("versions.zig");
-
 /// Code that runs around every message (`.middleware`).
 pub const middleware = @import("middleware.zig");
+/// Tools, resources, resource templates and prompts as values, as lists in
+/// middleware, providers and transforms have them.
+pub const components = @import("components.zig");
+pub const Tool = components.Tool;
+pub const Resource = components.Resource;
+pub const Template = components.Template;
+pub const Prompt = components.Prompt;
+const providers = @import("provider.zig");
+/// A source of components beside the app's own methods (`.mount`).
+pub const Provider = providers.Provider;
+/// Changes what a provider or a server shows.
+pub const Transform = providers.Transform;
+/// The transforms fastmcp ships.
+pub const transforms = @import("transforms.zig");
+/// Component versions: their order, and ranges of them.
+pub const versions = @import("versions.zig");
+const Kind = components.Kind;
+const Component = components.Component;
 
 const schema = mcp.schema;
 const json = std.json;
@@ -75,6 +90,9 @@ pub const Context = struct {
     task: ?*mcp.tasks.Context = null,
     /// Where change notifications go (`notifyResourceUpdated`).
     hub: ?*mcp.hub.Hub = null,
+    /// Where the server this runs in, which may be a mounted one, announces
+    /// that its lists changed.
+    news: ?*providers.News = null,
     /// Everything allocated here lives until the response is written (in
     /// a task: until its result is stored).
     arena: Allocator,
@@ -87,6 +105,21 @@ pub const Context = struct {
     answers: ?json.ObjectMap = null,
     /// What `elicit` asked for this round.
     pending: ?schema.NamedInputRequest = null,
+    /// The version of the component the client asked for, in the request's
+    /// `_meta.fastmcp.version`. Null means the highest.
+    version: ?[]const u8 = null,
+    /// What was running when an error came up.
+    blame: ?Blame = null,
+    /// Runs tools in the background: that of the server the client talks
+    /// to, also for the tools of a mounted one.
+    tasks: ?*mcp.tasks.Manager = null,
+
+    const Blame = struct {
+        /// `Error calling tool 'add'`.
+        text: []const u8,
+        /// Whether the client is told no more than that.
+        masked: bool,
+    };
 
     /// The value of HTTP request header `name` (case-insensitive), or null
     /// on stdio and when absent. Borrowed for the request.
@@ -168,12 +201,25 @@ pub const Context = struct {
     }
 
     /// Tells listening clients that the resource list changed, like python
-    /// FastMCP's `notify_resources_changed`.
+    /// FastMCP's `notify_resources_changed`. Those listening to a server
+    /// this one is mounted on are told too.
     pub fn notifyResourcesChanged(ctx: *Context) Allocator.Error!void {
         return ctx.publish(.resources_list_changed);
     }
 
+    /// `notifyResourcesChanged` for the tool list, such as after
+    /// `Server.disable`.
+    pub fn notifyToolsChanged(ctx: *Context) Allocator.Error!void {
+        return ctx.publish(.tools_list_changed);
+    }
+
+    /// `notifyResourcesChanged` for the prompt list.
+    pub fn notifyPromptsChanged(ctx: *Context) Allocator.Error!void {
+        return ctx.publish(.prompts_list_changed);
+    }
+
     fn publish(ctx: *Context, change: mcp.hub.Change) Allocator.Error!void {
+        if (change != .resource_updated) if (ctx.news) |news| return news.publish(ctx.io, change);
         if (ctx.request) |req| return req.publish(change);
         const hub = ctx.hub orelse return;
         return hub.publish(ctx.io, change);
@@ -326,8 +372,19 @@ fn checkElicitSchema(comptime T: type) void {
 }
 
 pub const ToolOptions = struct {
-    /// Defaults to the method name.
+    /// Defaults to the method name. Methods may share a name when each has
+    /// its own `.version`.
     name: ?[]const u8 = null,
+    /// Clients are shown the highest version of a tool, and may ask for
+    /// another in the request's `_meta.fastmcp.version`. PEP 440 versions and
+    /// dates are ordered as such, anything else alphabetically.
+    version: ?[]const u8 = null,
+    /// Sent as `_meta.fastmcp.tags`, and to pick components by
+    /// (`.visibility`).
+    tags: []const []const u8 = &.{},
+    /// Extra `_meta`, a JSON object.
+    meta: ?schema.Json = null,
+    icons: ?[]const schema.Icon = null,
     /// Defaults to the name in title case (`search_notes` → `Search Notes`).
     title: ?[]const u8 = null,
     description: ?[]const u8 = null,
@@ -353,6 +410,12 @@ pub const ResourceOptions = struct {
     /// Defaults to `text/plain` for strings and `application/json` for
     /// anything serialized.
     mime_type: ?[]const u8 = null,
+    annotations: ?schema.Annotations = null,
+    /// As for tools.
+    version: ?[]const u8 = null,
+    tags: []const []const u8 = &.{},
+    meta: ?schema.Json = null,
+    icons: ?[]const schema.Icon = null,
 };
 
 pub const PromptOptions = struct {
@@ -360,6 +423,24 @@ pub const PromptOptions = struct {
     name: ?[]const u8 = null,
     title: ?[]const u8 = null,
     description: ?[]const u8 = null,
+    /// As for tools.
+    version: ?[]const u8 = null,
+    tags: []const []const u8 = &.{},
+    meta: ?schema.Json = null,
+    icons: ?[]const schema.Icon = null,
+};
+
+/// How a server or provider is mounted, at run time (`Server.mount`,
+/// `Server.addProvider`). In a spec's `.mount`, `.tool_names` is written
+/// `.{ .old = "new" }`.
+pub const MountOptions = struct {
+    /// Goes before everything mounted: tool `add` becomes `ns_add`, and
+    /// `data://x` becomes `data://ns/x`. Null leaves the names alone.
+    namespace: ?[]const u8 = null,
+    /// New names for tools, before the namespace is added.
+    tool_names: []const transforms.Rename.Pair = &.{},
+    /// Applied before either, the first of them innermost.
+    transforms: []const Transform = &.{},
 };
 
 /// How `.skills` and `.skill_dirs` are served.
@@ -496,17 +577,18 @@ pub const RunOptions = struct {
 /// - `.subscriptions`: serve `subscriptions/listen` and advertise
 ///   `listChanged` and `resources.subscribe` (default `true`, as python
 ///   FastMCP's `enable_subscriptions_listen`). Changes are announced with
-///   `Context.notifyResourceUpdated` and `notifyResourcesChanged`, or the
-///   server's methods of the same names from outside a request. Tool and
-///   prompt lists are fixed at compile time, so they never announce one.
+///   `Context.notifyResourceUpdated`, `notifyToolsChanged`,
+///   `notifyResourcesChanged` and `notifyPromptsChanged`, or the server's
+///   methods of the same names from outside a request. Nothing announces
+///   them by itself, `Server.enable` and `Server.disable` included.
 /// - `.strict_input_validation`: when `false` (the default, as python
 ///   FastMCP), a tool argument a model sent as a string is read as the
 ///   number or boolean the schema asks for, in the spellings pydantic
 ///   takes (`" 3 "`, `"3.0"` and `"1_000"` for an integer, `"2.5"` for a
 ///   number, `"true"`, `"yes"` and `"1"` for a boolean), before the
 ///   arguments are checked against the input schema. Unlike pydantic, a
-///   boolean is never read as a number, nor a number as a boolean. When `true`, the arguments must
-///   match the schema as sent.
+///   boolean is never read as a number, nor a number as a boolean. When
+///   `true`, the arguments must match the schema as sent.
 /// - `.events`: event name → `EventOptions`, served through the events
 ///   extension (SEP-3415) with poll delivery, from readers: the server
 ///   keeps no state, every `events/poll` runs the reader with the client's
@@ -522,9 +604,27 @@ pub const RunOptions = struct {
 ///   (`fastmcp.middleware`), outermost first: `.{ "timing", "limits" }`.
 ///   Results are then no longer checked against their output schema, since
 ///   middleware may change either.
-/// - `.cache_ttl_ms`, `.cache_scope`: caching hints on discover and the lists, which
-///   never change at run time (default: `0`, `.private`, as python FastMCP:
-///   a list may depend on who asks, so a shared cache is opt-in).
+/// - `.mount`: what else this server serves, as python FastMCP's `mount`
+///   and `add_provider`: field of the app → `.{ .server = fastmcp.Server(...),
+///   .namespace = "...", .tool_names = .{ .old = "new" } }`. With `.server`
+///   the field is that server's app (or a pointer to it), and every list and
+///   call goes through the mounted server's own middleware. Without, the
+///   field is a `fastmcp.Provider` or has the methods of one. The app's own
+///   components come first, then these in order; of one name, the highest
+///   version answers. A mounted server's tools may run as background tasks,
+///   but its events and extension methods stay its own.
+/// - `.visibility`: `transforms.Visibility.Rule`s, `&.{ .{ .enabled = false, .of =
+///   .{ .tags = &.{"internal"} } } }`: which components are shown. The last
+///   rule that matches one wins. `Server.enable` and `Server.disable` add
+///   more at run time.
+/// - `.mask_error_details`: when `true`, clients are told that a tool, resource
+///   or prompt failed but not why, unless it said so itself with
+///   `ctx.fail` (default `false`, as python FastMCP).
+/// - `.list_page_size`: how many components one page of a list has (default:
+///   all of them).
+/// - `.cache_ttl_ms`, `.cache_scope`: caching hints on discover and the lists
+///   (default: `0`, `.private`, as python FastMCP: a list may depend on who
+///   asks, so a shared cache is opt-in).
 pub fn Server(comptime App: type, comptime spec: anytype) type {
     const Spec = @TypeOf(spec);
     const tools = if (@hasField(Spec, "tools")) spec.tools else .{};
@@ -544,9 +644,19 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         const final = modes;
         break :blk final;
     };
+    const mount_spec = if (@hasField(Spec, "mount")) spec.mount else .{};
+    const mount_names = @typeInfo(@TypeOf(mount_spec)).@"struct".field_names;
+    const Children = ChildrenOf(App, mount_spec);
+
     const has_tasks = for (tool_modes) |mode| {
         if (mode != .forbidden) break true;
+    } else for (@typeInfo(Children).@"struct".field_types) |Child| {
+        if (Child != void and Child.uses_tasks) break true;
     } else false;
+    const mask_errors: bool = if (@hasField(Spec, "mask_error_details")) spec.mask_error_details else false;
+    const page_size: ?usize = if (@hasField(Spec, "list_page_size")) spec.list_page_size else null;
+    if (page_size == 0) @compileError(".list_page_size must be at least 1");
+    const visibility_rules: []const transforms.Visibility.Rule = if (@hasField(Spec, "visibility")) spec.visibility else &.{};
     const task_options: mcp.tasks.Options = if (@hasField(Spec, "task_options")) coerce(mcp.tasks.Options, spec.task_options) else .{};
 
     const middleware_fields = if (@hasField(Spec, "middleware")) spec.middleware else .{};
@@ -576,11 +686,13 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             const R = sig.Result;
             tool.* = .{
                 .name = options.name orelse method,
-                .title = options.title orelse defaultTitle(options.name orelse method),
+                .title = options.title,
                 .description = options.description,
                 .inputSchema = .{ .raw = zschema.schemaOf(sig.Args, input_options) },
                 .outputSchema = if (structured(R)) .{ .raw = outputSchema(R) } else null,
                 .annotations = options.annotations,
+                .icons = options.icons,
+                ._meta = options.meta,
             };
         }
         const final = list;
@@ -641,33 +753,6 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         const final = kinds;
         break :blk final;
     };
-    const resource_lists = comptime blk: {
-        var fixed: []const schema.Resource = &.{};
-        var templates: []const schema.ResourceTemplate = &.{};
-        for (resource_names, resource_kinds) |method, kind| {
-            const options = coerce(ResourceOptions, @field(resources, method));
-            const sig = Signature(App, method);
-            const mime = options.mime_type orelse defaultMime(sig.Result);
-            switch (kind) {
-                .fixed => fixed = fixed ++ &[_]schema.Resource{.{
-                    .uri = options.uri,
-                    .name = options.name orelse method,
-                    .title = options.title,
-                    .description = options.description,
-                    .mimeType = mime,
-                }},
-                .template => templates = templates ++ &[_]schema.ResourceTemplate{.{
-                    .uriTemplate = options.uri,
-                    .name = options.name orelse method,
-                    .title = options.title,
-                    .description = options.description,
-                    .mimeType = mime,
-                }},
-            }
-        }
-        break :blk .{ .fixed = fixed, .templates = templates };
-    };
-
     const prompt_list = comptime blk: {
         var list: [prompt_names.len]schema.Prompt = undefined;
         for (prompt_names, &list) |method, *prompt| {
@@ -690,6 +775,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 .title = options.title,
                 .description = options.description,
                 .arguments = &final_args,
+                .icons = options.icons,
+                ._meta = options.meta,
             };
         }
         const final = list;
@@ -747,10 +834,20 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
         /// `Context.notifyResourcesChanged` from outside a request.
         pub fn notifyResourcesChanged(self: *Self, io: Io) Allocator.Error!void {
-            return self.mcp.publish(io, .resources_list_changed);
+            return self.handler.news.publish(io, .resources_list_changed);
         }
 
-        pub const InitError = Mcp.InitError || skills.Catalog.AddDirError;
+        /// `Context.notifyToolsChanged` from outside a request.
+        pub fn notifyToolsChanged(self: *Self, io: Io) Allocator.Error!void {
+            return self.handler.news.publish(io, .tools_list_changed);
+        }
+
+        /// `Context.notifyPromptsChanged` from outside a request.
+        pub fn notifyPromptsChanged(self: *Self, io: Io) Allocator.Error!void {
+            return self.handler.news.publish(io, .prompts_list_changed);
+        }
+
+        pub const InitError = Mcp.InitError || Handler.InitError;
 
         /// Initializes in place: the server points at `self.handler` and
         /// `self.extensions`, so `self` must not move afterwards. `app` is
@@ -760,19 +857,14 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 self.task_store = .init(gpa);
                 self.task_manager = .init(gpa, io, self.task_store.store(), task_options);
             }
-            self.handler = .{
-                .app = app,
-                .skills = if (has_skills) .init(gpa, .{
-                    .ttl_ms = cache_ttl_ms,
-                    .cache_scope = cache_scope,
-                    .directory_read = skill_options.directory_read,
-                }) else {},
-                .tasks = if (has_tasks) &self.task_manager else {},
+            errdefer if (has_tasks) {
+                self.task_manager.deinit();
+                self.task_store.deinit();
             };
-            errdefer self.deinit();
+            try self.handler.init(io, gpa, app);
+            errdefer self.handler.deinit();
+            if (has_tasks) self.handler.tasks = &self.task_manager;
             if (has_skills) {
-                for (skill_list) |skill| try self.handler.skills.add(skill.source());
-                for (skill_dirs) |dir| _ = try self.handler.skills.addRoot(io, Io.Dir.cwd(), dir);
                 self.extensions[0] = mcp.skills.extension(&self.handler, .{ .directory_read = skill_options.directory_read });
             }
             inline for (custom_extensions, 0..) |ext, i| {
@@ -795,6 +887,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             var options = mcpOptions();
             options.extensions = &self.extensions;
             self.mcp = try .init(io, gpa, &self.handler, options);
+            if (subscriptions) self.handler.news.hub = &self.mcp.hub;
         }
 
         /// Frees what `init` took for skills, and cancels the background
@@ -804,7 +897,53 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 self.task_manager.deinit();
                 self.task_store.deinit();
             }
-            if (has_skills) self.handler.skills.deinit();
+            self.handler.deinit();
+        }
+
+        /// This server's components, to mount on another.
+        pub fn provider(self: *Self) Provider {
+            return .of(&self.handler.mounted);
+        }
+
+        /// Serves everything `child` (a pointer to another `fastmcp.Server`)
+        /// has, as `.mount` does, for servers only known at run time. `child`
+        /// is borrowed: it must not move, and `deinit` this server first. Call
+        /// this before serving.
+        pub fn mount(self: *Self, child: anytype, options: MountOptions) (Allocator.Error || error{MountCycle})!void {
+            const Child = @typeInfo(@TypeOf(child)).pointer.child;
+            if (Child.Handler.uses_tasks and !has_tasks)
+                @compileError("the mounted server has background tools, so this one needs the tasks extension: give a tool .task, or name the server in .mount");
+            return self.addProvider(child.provider(), options);
+        }
+
+        /// Serves what `source` has beside the app's own components. Call
+        /// this before serving.
+        pub fn addProvider(self: *Self, source: Provider, options: MountOptions) (Allocator.Error || error{MountCycle})!void {
+            return self.handler.attach(source, options);
+        }
+
+        /// Changes everything this server shows. It runs after those added
+        /// before, and before `.visibility`. Call this before serving.
+        pub fn addTransform(self: *Self, transform: Transform) Allocator.Error!void {
+            return self.handler.addTransform(transform);
+        }
+
+        /// Shows the components `of` picks, whatever was said of them before.
+        /// Safe while serving; clients that listen learn of it from
+        /// `notifyToolsChanged` and its like.
+        pub fn enable(self: *Self, io: Io, of: transforms.Selector) Allocator.Error!void {
+            return self.handler.visibility.add(io, &.{.{ .enabled = true, .of = of }});
+        }
+
+        /// Shows the components `of` picks and no others.
+        pub fn enableOnly(self: *Self, io: Io, of: transforms.Selector) Allocator.Error!void {
+            return self.handler.visibility.add(io, &.{ .{ .enabled = false, .of = .{ .all = true } }, .{ .enabled = true, .of = of } });
+        }
+
+        /// Hides the components `of` picks: not listed, and answered as if
+        /// they did not exist.
+        pub fn disable(self: *Self, io: Io, of: transforms.Selector) Allocator.Error!void {
+            return self.handler.visibility.add(io, &.{.{ .enabled = false, .of = of }});
         }
 
         /// Serves `app` until the process is stopped, on stdio or HTTP as
@@ -873,12 +1012,349 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         pub const Core = struct {
             const Op = middleware.Op;
 
+            /// For `.mount` of another server.
+            pub const AppType = App;
+            pub const uses_tasks = has_tasks;
+            pub const masks_errors = mask_errors;
+
             app: *App,
             skills: if (has_skills) skills.Catalog else void,
-            tasks: if (has_tasks) *mcp.tasks.Manager else void,
+            /// Set on the server the client talks to, not on a mounted one.
+            tasks: ?*mcp.tasks.Manager = null,
+            /// Holds what is below.
+            arena: std.heap.ArenaAllocator,
+            io: Io,
+            news: providers.News = .{},
+            children: Children,
+            own: Own,
+            mounted: Mounted,
+            visibility: transforms.Visibility,
+            sources: std.ArrayList(Provider) = .empty,
+            changes: std.ArrayList(Transform) = .empty,
+            joined: providers.Joined,
+            all: providers.Layered,
 
-            fn context(req: *mcp.Request) Context {
-                return .{ .request = req, .arena = req.arena, .io = req.io };
+            pub const InitError = skills.Catalog.AddDirError || error{MountCycle};
+
+            /// Initializes in place: `h` must not move afterwards.
+            pub fn init(h: *Core, io: Io, gpa: Allocator, app: *App) Core.InitError!void {
+                h.* = .{
+                    .app = app,
+                    .skills = if (has_skills) .init(gpa, .{
+                        .ttl_ms = cache_ttl_ms,
+                        .cache_scope = cache_scope,
+                        .directory_read = skill_options.directory_read,
+                    }) else {},
+                    .arena = .init(gpa),
+                    .io = io,
+                    .children = undefined,
+                    .own = .{ .core = h },
+                    .mounted = .{ .core = h },
+                    .visibility = .init(gpa),
+                    .joined = undefined,
+                    .all = undefined,
+                };
+                errdefer h.deinitSelf();
+                if (has_skills) {
+                    for (skill_list) |skill| try h.skills.add(skill.source());
+                    for (skill_dirs) |dir| _ = try h.skills.addRoot(io, Io.Dir.cwd(), dir);
+                }
+                try h.sources.append(h.arena.allocator(), .of(&h.own));
+                h.joined = .{ .providers = h.sources.items };
+                try h.visibility.add(io, visibility_rules);
+                try h.changes.append(h.arena.allocator(), .of(&h.visibility));
+                h.all = .{ .inner = .of(&h.joined), .transforms = h.changes.items };
+
+                var started: usize = 0;
+                errdefer inline for (@typeInfo(Children).@"struct".field_types, 0..) |Child, i| {
+                    if (Child != void and i < started) h.children[i].deinit();
+                };
+                inline for (mount_names, @typeInfo(Children).@"struct".field_types, 0..) |name, Child, i| {
+                    const given = @field(mount_spec, name);
+                    const field = if (@typeInfo(@FieldType(App, name)) == .pointer) @field(app, name) else &@field(app, name);
+                    const options = comptime mountOptions(given);
+                    if (Child == void) {
+                        started = i + 1;
+                        try h.attach(.of(field), options);
+                    } else {
+                        if (mask_errors and !Child.masks_errors)
+                            log.warn("{s} masks error details but the server mounted as {s} does not, so its errors reach clients in full", .{ spec.name, name });
+                        try h.children[i].init(io, gpa, field);
+                        started = i + 1;
+                        try h.attach(.of(&h.children[i].mounted), options);
+                    }
+                }
+            }
+
+            pub fn deinit(h: *Core) void {
+                for (h.sources.items) |source| if (source.news()) |news| news.unfollow(h.io, &h.news);
+                inline for (@typeInfo(Children).@"struct".field_types, 0..) |Child, i| {
+                    if (Child != void) h.children[i].deinit();
+                }
+                h.deinitSelf();
+            }
+
+            fn deinitSelf(h: *Core) void {
+                h.visibility.deinit();
+                h.news.above.deinit(h.arena.child_allocator);
+                h.arena.deinit();
+                if (has_skills) h.skills.deinit();
+            }
+
+            fn attach(h: *Core, source: Provider, options: MountOptions) (Allocator.Error || error{MountCycle})!void {
+                const inner = source.news();
+                if (inner) |news| if (h.news.within(h.io, news)) return error.MountCycle;
+                const a = h.arena.allocator();
+                var layers: std.ArrayList(Transform) = .empty;
+                try layers.appendSlice(a, options.transforms);
+                if (options.tool_names.len > 0) {
+                    const names = try a.alloc(transforms.Rename.Pair, options.tool_names.len);
+                    for (options.tool_names, names) |given, *own| own.* = .{ .from = try a.dupe(u8, given.from), .to = try a.dupe(u8, given.to) };
+                    const rename = try a.create(transforms.Rename);
+                    rename.* = .{ .names = names };
+                    try layers.append(a, .of(rename));
+                }
+                if (options.namespace) |prefix| if (prefix.len > 0) {
+                    const namespace = try a.create(transforms.Namespace);
+                    namespace.* = .{ .prefix = try a.dupe(u8, prefix) };
+                    try layers.append(a, .of(namespace));
+                };
+                const layered = try a.create(providers.Layered);
+                layered.* = .{ .inner = source, .transforms = layers.items };
+                try h.sources.ensureUnusedCapacity(a, 1);
+                if (inner) |news| try news.follow(h.io, h.arena.child_allocator, &h.news);
+                h.sources.appendAssumeCapacity(if (layers.items.len == 0) source else .of(layered));
+                h.joined.providers = h.sources.items;
+            }
+
+            fn addTransform(h: *Core, transform: Transform) Allocator.Error!void {
+                try h.changes.insert(h.arena.allocator(), h.changes.items.len - 1, transform);
+                h.all.transforms = h.changes.items;
+            }
+
+            fn context(h: *Core, req: *mcp.Request) Context {
+                return .{
+                    .request = req,
+                    .arena = req.arena,
+                    .io = req.io,
+                    .news = &h.news,
+                    .tasks = h.tasks,
+                    .version = requestedVersion(req),
+                };
+            }
+
+            fn requestedVersion(req: *const mcp.Request) ?[]const u8 {
+                const meta = req.meta orelse return null;
+                const fastmcp = meta.get("fastmcp") orelse return null;
+                if (fastmcp != .object) return null;
+                const version = fastmcp.object.get("version") orelse return null;
+                return if (version == .string) version.string else null;
+            }
+
+            /// The app's methods and skills, as a provider.
+            const Own = struct {
+                core: *Core,
+
+                pub fn listComponents(own: *const Own, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
+                    const table = methodComponents(kind);
+                    const served: []const schema.Resource = if (kind == .resource and has_skills) try (try own.core.catalog(ctx)).resources(ctx.arena) else &.{};
+                    const out = try ctx.arena.alloc(Component(kind), table.len + served.len);
+                    for (table, out[0..table.len]) |item, *o| {
+                        o.* = item;
+                        o.handler.ptr = own.core;
+                    }
+                    if (kind == .resource and has_skills) for (served, out[table.len..]) |file, *o| {
+                        o.* = .{ .info = file, .handler = .{ .ptr = own.core, .runFn = readSkill } };
+                    };
+                    return out;
+                }
+
+                pub fn getComponent(own: *const Own, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!?Component(kind) {
+                    if (try components.highest(kind, ctx.arena, methodComponents(kind), id, spec_)) |item| {
+                        var found = item;
+                        found.handler.ptr = own.core;
+                        return found;
+                    }
+                    if (kind == .resource and has_skills) {
+                        const files = try own.core.catalog(ctx);
+                        if (!files.files.contains(id)) return null;
+                        const SkillFile = struct {
+                            files: *const skills.Catalog,
+
+                            pub fn run(file: *const @This(), c: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
+                                return (try file.files.readResource(c.arena, params.uri)).?;
+                            }
+                        };
+                        const file = try ctx.arena.create(SkillFile);
+                        file.* = .{ .files = files };
+                        return .{ .info = .{ .uri = id, .name = id }, .handler = .of(file) };
+                    }
+                    return null;
+                }
+
+                fn readSkill(ptr: *anyopaque, ctx: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
+                    const core: *Core = @ptrCast(@alignCast(ptr));
+                    return try (try core.catalog(ctx)).readResource(ctx.arena, params.uri) orelse core.noResource(ctx, params.uri);
+                }
+            };
+
+            /// What the app's methods serve, with `handler.ptr` still to be set
+            /// to the core.
+            fn methodComponents(comptime kind: Kind) []const Component(kind) {
+                return comptime blk: {
+                    @setEvalBranchQuota(100_000);
+                    var table: []const Component(kind) = &.{};
+                    switch (kind) {
+                        .tool => for (tool_names, tool_list, tool_modes) |method, tool, mode| {
+                            const options = coerce(ToolOptions, @field(tools, method));
+                            table = table ++ &[_]Component(kind){.{ .info = tool, .version = options.version, .tags = options.tags, .handler = .{ .ptr = undefined, .runFn = ToolMethod(method, tool.name, mode).run } }};
+                        },
+                        .resource, .template => for (resource_names, resource_kinds) |method, of| {
+                            if ((of == .template) != (kind == .template)) continue;
+                            const options = coerce(ResourceOptions, @field(resources, method));
+                            const name = options.name orelse method;
+                            var told: kind.Info() = if (kind == .resource) .{ .uri = options.uri, .name = name } else .{ .uriTemplate = options.uri, .name = name };
+                            told.title = options.title;
+                            told.description = options.description;
+                            told.mimeType = options.mime_type orelse defaultMime(Signature(App, method).Result);
+                            told.annotations = options.annotations;
+                            told.icons = options.icons;
+                            told._meta = options.meta;
+                            table = table ++ &[_]Component(kind){.{ .info = told, .version = options.version, .tags = options.tags, .handler = .{ .ptr = undefined, .runFn = ResourceMethod(method, of).run } }};
+                        },
+                        .prompt => for (prompt_names, prompt_list) |method, prompt| {
+                            const options = coerce(PromptOptions, @field(prompts, method));
+                            table = table ++ &[_]Component(kind){.{ .info = prompt, .version = options.version, .tags = options.tags, .handler = .{ .ptr = undefined, .runFn = PromptMethod(method, prompt.description).run } }};
+                        },
+                    }
+                    components.checkKeys(kind, table);
+                    break :blk table;
+                };
+            }
+
+            /// This server as a provider of another: what it lists and runs
+            /// goes through its own middleware.
+            const Mounted = struct {
+                core: *Core,
+
+                pub fn listComponents(m: *const Mounted, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
+                    const above = ctx.news;
+                    ctx.news = &m.core.news;
+                    defer ctx.news = above;
+                    const found = try m.core.through(listOp(kind), ServeList(kind).serve, ctx, {});
+                    const out = try ctx.arena.dupe(Component(kind), found);
+                    for (out) |*item| try m.wrap(kind, ctx.arena, item);
+                    return out;
+                }
+
+                pub fn getComponent(m: *const Mounted, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!?Component(kind) {
+                    var found = switch (try m.core.find(kind, ctx, id, spec_)) {
+                        .found => |f| f,
+                        .hidden, .none => return null,
+                    };
+                    try m.wrap(kind, ctx.arena, &found);
+                    return found;
+                }
+
+                pub fn news(m: *const Mounted) ?*providers.News {
+                    return &m.core.news;
+                }
+
+                /// Runs `item` by asking the mounted server for it: by the name
+                /// it has there, and exactly that version.
+                fn wrap(m: *const Mounted, comptime kind: Kind, arena: Allocator, item: *Component(kind)) Allocator.Error!void {
+                    const Call = struct {
+                        core: *Core,
+                        id: []const u8,
+                        version: ?[]const u8,
+
+                        pub fn run(call: *const @This(), ctx: *Context, given: kind.Params()) anyerror!kind.Reply() {
+                            var params = given;
+                            switch (kind) {
+                                .tool, .prompt => params.name = call.id,
+                                .resource => params.uri = call.id,
+                                .template => {},
+                            }
+                            const asked = ctx.version;
+                            ctx.version = call.version;
+                            defer ctx.version = asked;
+                            const above = ctx.news;
+                            ctx.news = &call.core.news;
+                            defer ctx.news = above;
+                            return switch (kind) {
+                                .tool => call.core.through(.call_tool, serveTool, ctx, params),
+                                .resource, .template => call.core.through(.read_resource, serveResource, ctx, params),
+                                .prompt => call.core.through(.get_prompt, servePrompt, ctx, params),
+                            };
+                        }
+                    };
+                    const call = try arena.create(Call);
+                    call.* = .{ .core = m.core, .id = item.id(), .version = item.version };
+                    item.handler = .of(call);
+                }
+            };
+
+            fn Found(comptime kind: Kind) type {
+                return union(enum) { found: Component(kind), hidden, none };
+            }
+
+            /// What answers to `id`: the highest version that is shown.
+            fn find(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!Found(kind) {
+                const first = try h.all.getComponent(kind, ctx, id, spec_) orelse return .none;
+                if (first.enabled) return .{ .found = first };
+                // An older version, or another provider's, may still be shown.
+                const shown = try ServeList(kind).serve(h, ctx, {});
+                return if (try components.highest(kind, ctx.arena, shown, id, spec_)) |other| .{ .found = other } else .hidden;
+            }
+
+            fn wanted(ctx: *const Context) ?versions.Spec {
+                return if (ctx.version) |v| .{ .eq = v } else null;
+            }
+
+            fn listOp(comptime kind: Kind) Op {
+                return switch (kind) {
+                    .tool => .list_tools,
+                    .resource => .list_resources,
+                    .template => .list_resource_templates,
+                    .prompt => .list_prompts,
+                };
+            }
+
+            fn ServeList(comptime kind: Kind) type {
+                return struct {
+                    fn serve(h: *Core, ctx: *Context, _: void) anyerror![]const Component(kind) {
+                        const all = try h.all.listComponents(kind, ctx);
+                        var shown: std.ArrayList(Component(kind)) = try .initCapacity(ctx.arena, all.len);
+                        for (all) |item| if (item.enabled) shown.appendAssumeCapacity(item);
+                        return shown.items;
+                    }
+                };
+            }
+
+            /// One page of a list, as clients are told it.
+            fn list(h: *Core, comptime kind: Kind, req: *mcp.Request, params: schema.ListParams) !struct { []const kind.Info(), ?[]const u8 } {
+                var ctx = h.context(req);
+                const found = h.through(listOp(kind), ServeList(kind).serve, &ctx, {}) catch |err| return protocolFailure(req, &ctx, "Error listing " ++ @tagName(kind) ++ "s", err);
+                const all = try components.listed(kind, req.arena, found);
+                const size = page_size orelse return .{ all, null };
+                const start = if (params.cursor) |cursor| try components.offsetOf(req.arena, cursor) orelse
+                    return req.reject(.invalid_params, try std.fmt.allocPrint(req.arena, "Invalid cursor: {s}", .{cursor})) else 0;
+                const from = @min(start, all.len);
+                const to = @min(from +| size, all.len);
+                return .{ all[from..to], if (to < all.len) try components.cursorAt(req.arena, to) else null };
+            }
+
+            /// Remembers what was running, for the client's error message.
+            /// Of nested servers, the innermost.
+            fn blame(ctx: *Context, comptime doing: []const u8, id: []const u8) Allocator.Error!void {
+                if (ctx.blame != null) return;
+                ctx.blame = .{ .text = try ctx.print("Error " ++ doing ++ " '{s}'", .{id}), .masked = mask_errors };
+            }
+
+            fn noResource(_: *Core, ctx: *Context, uri: []const u8) error{ Rejected, OutOfMemory } {
+                const req = ctx.request orelse return error.Rejected;
+                const data = try mcp.json_text.valueAlloc(ctx.arena, .{ .uri = uri }, .{});
+                return req.rejectWithData(.invalid_params, try ctx.print("Resource not found: '{s}'", .{uri}), .{ .raw = data });
             }
 
             fn middlewares(h: *Core) MiddlewarePointers {
@@ -906,7 +1382,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     }
                 };
                 const reply = try Chain.run(h.middlewares(), ctx, .{
-                    .method = ctx.request.?.method,
+                    .method = comptime op.method(),
                     .params = @unionInit(middleware.AnyParams, @tagName(op), params),
                 }, .{ .ptr = h, .runFn = Terminal.run });
                 return @field(reply, @tagName(op));
@@ -934,7 +1410,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         return error.Rejected;
                     }
                 };
-                var ctx = context(req);
+                var ctx = h.context(req);
                 // The answer has been sent, so this only lets them see it.
                 _ = Chain.runOuter(h.middlewares(), &ctx, .{
                     .method = req.method,
@@ -957,13 +1433,13 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         }
                     }
                 };
-                var ctx = context(req);
+                var ctx = h.context(req);
                 const reply = Chain.run(h.middlewares(), &ctx, .{
                     .method = req.method,
                     .params = @unionInit(middleware.AnyParams, @tagName(op), req.params),
                 }, .{ .ptr = next, .runFn = Terminal.run }) catch |err| {
                     if (req.answer != .pending) return;
-                    return protocolFailure(req, &ctx, err);
+                    return protocolFailure(req, &ctx, null, err);
                 };
                 if (@as(?json.ObjectMap, @field(reply, @tagName(op)))) |object| return next.send(object);
                 if (req.answer == .pending) return next.run();
@@ -985,27 +1461,31 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
             /// The skills this request sees: the fixed ones, plus what
             /// `.load_skills` adds for it.
-            fn catalog(h: *Core, req: *mcp.Request) !*const skills.Catalog {
+            fn catalog(h: *Core, ctx: *Context) !*const skills.Catalog {
                 const name = load_skills orelse return &h.skills;
-                const per_request = try req.arena.create(skills.Catalog);
-                per_request.* = try h.skills.copy(req.arena);
-                var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
-                @field(App, name)(h.app, &ctx, per_request) catch |err| return protocolFailure(req, &ctx, err);
+                const per_request = try ctx.arena.create(skills.Catalog);
+                per_request.* = try h.skills.copy(ctx.arena);
+                try @field(App, name)(h.app, ctx, per_request);
                 return per_request;
+            }
+
+            fn requestCatalog(h: *Core, req: *mcp.Request) !*const skills.Catalog {
+                var ctx = h.context(req);
+                return h.catalog(&ctx) catch |err| return protocolFailure(req, &ctx, null, err);
             }
 
             // The Skills extension's methods (`mcp.skills.extension`), from
             // this request's catalog.
             pub fn listSkills(h: *Core, req: *mcp.Request, params: schema.ListParams) !mcp.skills.ListSkillsResult {
-                return (try h.catalog(req)).listSkills(req, params);
+                return (try h.requestCatalog(req)).listSkills(req, params);
             }
 
             pub fn getSkill(h: *Core, req: *mcp.Request, params: mcp.skills.GetSkillParams) !mcp.skills.GetSkillResult {
-                return (try h.catalog(req)).getSkill(req, params);
+                return (try h.requestCatalog(req)).getSkill(req, params);
             }
 
             pub fn readDirectory(h: *Core, req: *mcp.Request, params: mcp.skills.ReadDirectoryParams) !mcp.skills.ReadDirectoryResult {
-                return (try h.catalog(req)).readDirectory(req, params);
+                return (try h.requestCatalog(req)).readDirectory(req, params);
             }
 
             fn ExtensionServe(comptime index: usize) type {
@@ -1043,7 +1523,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                             .max_age_ms = ectx.max_age_ms,
                             .max_events = ectx.max_events,
                         };
-                        const batch: EventBatch(T) = h.invoke(o.read, &ctx, poll) catch |err| return protocolFailure(req, &ctx, err);
+                        const batch: EventBatch(T) = h.invoke(o.read, &ctx, poll) catch |err| return protocolFailure(req, &ctx, null, err);
                         var occurrences: std.ArrayList(events.Occurrence) = .empty;
                         for (batch.events) |event| {
                             const data: T = if (comptime Args != void) T.forSubscription(event.data, args) orelse continue else event.data;
@@ -1071,7 +1551,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
                 const params: json.Value = .{ .object = req.params orelse .empty };
                 const args = try decodeArgs(sig.Args, req, params, "Invalid params");
-                const value = h.invoke(method, &ctx, args) catch |err| return protocolFailure(req, &ctx, err);
+                const value = h.invoke(method, &ctx, args) catch |err| return protocolFailure(req, &ctx, null, err);
                 const R = sig.Result;
                 if (R == schema.Json) return value;
                 if (R == void) return .{ .raw = "{}" };
@@ -1080,35 +1560,46 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return .{ .raw = try mcp.json_text.valueAlloc(req.arena, value, .{}) };
             }
 
-            pub fn listTools(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListToolsResult {
-                var ctx = context(req);
-                const listed = h.through(.list_tools, serveTools, &ctx, {}) catch |err| return protocolFailure(req, &ctx, err);
-                return .{ .tools = listed, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
-            }
-
-            fn serveTools(_: *Core, _: *Context, _: void) anyerror![]const schema.Tool {
-                return &tool_list;
+            pub fn listTools(h: *Core, req: *mcp.Request, params: schema.ListParams) !schema.ListToolsResult {
+                const page, const next = try h.list(.tool, req, params);
+                return .{ .tools = page, .nextCursor = next, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
             /// The tool itself, whatever middleware hides from the list.
-            pub fn getTool(_: *Core, _: *mcp.Request, name: []const u8) !?schema.Tool {
-                for (tool_list) |tool| if (eql(u8, tool.name, name)) return tool;
-                return null;
+            pub fn getTool(h: *Core, req: *mcp.Request, name: []const u8) !?schema.Tool {
+                var ctx = h.context(req);
+                return switch (h.find(.tool, &ctx, name, wanted(&ctx)) catch |err| return protocolFailure(req, &ctx, null, err)) {
+                    .found => |tool| tool.info,
+                    .hidden, .none => null,
+                };
             }
 
             pub fn callTool(h: *Core, req: *mcp.Request, params: schema.CallToolParams) !mcp.ToolOutcome {
-                var ctx = context(req);
+                var ctx = h.context(req);
                 return h.through(.call_tool, serveTool, &ctx, params) catch |err| {
                     if (err == error.InputRequired) if (try ctx.inputRequired()) |asked| return .{ .input_required = asked };
-                    return .{ .complete = try failedTool(req.arena, &ctx, params.name, err) };
+                    try blame(&ctx, "calling tool", params.name);
+                    return .{ .complete = try failedTool(req.arena, &ctx, err) };
                 };
             }
 
             fn serveTool(h: *Core, ctx: *Context, params: schema.CallToolParams) anyerror!mcp.ToolOutcome {
-                inline for (tool_names, tool_list, tool_modes) |method, tool, mode| {
-                    if (eql(u8, params.name, tool.name)) return h.runTool(method, tool.name, mode, ctx, params);
-                }
-                return ctx.reject(.invalid_params, "Unknown tool");
+                return switch (try h.find(.tool, ctx, params.name, wanted(ctx))) {
+                    .found => |tool| tool.handler.run(ctx, params) catch |err| {
+                        try blame(ctx, "calling tool", params.name);
+                        return err;
+                    },
+                    .hidden, .none => ctx.reject(.invalid_params, try ctx.print("Unknown tool: '{s}'", .{params.name})),
+                };
+            }
+
+            fn ToolMethod(comptime method: []const u8, comptime name: []const u8, comptime mode: TaskMode) type {
+                return struct {
+                    fn run(ptr: *anyopaque, ctx: *Context, params: schema.CallToolParams) anyerror!mcp.ToolOutcome {
+                        const core: *Core = @ptrCast(@alignCast(ptr));
+                        return core.runTool(method, name, mode, ctx, params);
+                    }
+                };
             }
 
             /// A tool call: run here, or (`ToolOptions.task`, for a client
@@ -1124,14 +1615,11 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             ) anyerror!mcp.ToolOutcome {
                 const sig = Signature(App, method);
                 const req = ctx.request.?;
-                var arguments = params.arguments;
-                if (!strict_input) {
-                    const coerced = try laxArguments(sig.Args, req.arena, arguments orelse .{ .object = .empty });
-                    if (try inputProblem(sig.Args, req, coerced)) |problem| {
-                        ctx.failure = try ctx.print("Input validation error: Invalid arguments for tool {s}: {s}", .{ name, problem });
-                        return error.InvalidArguments;
-                    }
-                    arguments = coerced;
+                var arguments = params.arguments orelse json.Value{ .object = .empty };
+                if (!strict_input) arguments = try laxArguments(sig.Args, req.arena, arguments);
+                if (try inputProblem(sig.Args, req, arguments)) |problem| {
+                    ctx.failure = try ctx.print("Input validation error: Invalid arguments for tool {s}: {s}", .{ name, problem });
+                    return error.InvalidArguments;
                 }
                 // Arguments the schema check let through but that do not
                 // decode are a tool execution error, as the spec has it for
@@ -1145,10 +1633,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     },
                 };
                 if (mode != .forbidden) {
-                    if (mcp.tasks.declared(req.client_capabilities)) {
+                    if (ctx.tasks) |manager| if (mcp.tasks.declared(req.client_capabilities)) {
                         const job: TaskJob = .{ .core = h, .hub = req.hub };
-                        return h.tasks.start(req, params, .required, TaskRun(method, name).run, job);
-                    }
+                        return manager.start(req, params, .required, TaskRun(method, name).run, job);
+                    };
                     if (mode == .required) return req.rejectWithData(.missing_required_client_capability, "Missing required client capability", .{ .raw = mcp.tasks.required_capability_data });
                 }
                 const value = h.invoke(method, ctx, args) catch |err| {
@@ -1177,7 +1665,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return struct {
                     fn run(job: TaskJob, task: *mcp.tasks.Context) !schema.CallToolResult {
                         const sig = Signature(App, method);
-                        var ctx: Context = .{ .request = null, .task = task, .hub = job.hub, .arena = task.arena, .io = task.io };
+                        var ctx: Context = .{ .request = null, .task = task, .hub = job.hub, .news = &job.core.news, .arena = task.arena, .io = task.io };
                         var arguments = task.params.arguments orelse json.Value{ .object = .empty };
                         if (!strict_input) arguments = try laxArguments(sig.Args, task.arena, arguments);
                         const args: sig.Args = if (@typeInfo(sig.Args).@"struct".field_names.len == 0) .{} else mcp.json_decode.fromValue(
@@ -1192,7 +1680,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         const value = job.core.invoke(method, &ctx, args) catch |err| {
                             const e: anyerror = err;
                             if (e == error.InputRequired) return task.reject(.internal_error, "a background task asks with ctx.elicit, which waits; it cannot stop for input");
-                            return failedTool(task.arena, &ctx, name, e);
+                            try blame(&ctx, "calling tool", name);
+                            return failedTool(task.arena, &ctx, e);
                         };
                         return switch (try toolResult(sig.Result, task.arena, value)) {
                             .complete => |c| c,
@@ -1202,56 +1691,47 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 };
             }
 
-            pub fn listResources(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListResourcesResult {
-                var ctx = context(req);
-                const all = h.through(.list_resources, serveResources, &ctx, {}) catch |err| return protocolFailure(req, &ctx, err);
-                return .{ .resources = all, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
+            pub fn listResources(h: *Core, req: *mcp.Request, params: schema.ListParams) !schema.ListResourcesResult {
+                const page, const next = try h.list(.resource, req, params);
+                return .{ .resources = page, .nextCursor = next, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
-            fn serveResources(h: *Core, ctx: *Context, _: void) anyerror![]const schema.Resource {
-                if (!has_skills) return resource_lists.fixed;
-                const served = try (try h.catalog(ctx.request.?)).resources(ctx.arena);
-                return std.mem.concat(ctx.arena, schema.Resource, &.{ resource_lists.fixed, served });
-            }
-
-            pub fn listResourceTemplates(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListResourceTemplatesResult {
-                var ctx = context(req);
-                const all = h.through(.list_resource_templates, serveTemplates, &ctx, {}) catch |err| return protocolFailure(req, &ctx, err);
-                return .{ .resourceTemplates = all, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
-            }
-
-            fn serveTemplates(_: *Core, _: *Context, _: void) anyerror![]const schema.ResourceTemplate {
-                return resource_lists.templates;
+            pub fn listResourceTemplates(h: *Core, req: *mcp.Request, params: schema.ListParams) !schema.ListResourceTemplatesResult {
+                const page, const next = try h.list(.template, req, params);
+                return .{ .resourceTemplates = page, .nextCursor = next, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
             pub fn readResource(h: *Core, req: *mcp.Request, params: schema.ReadResourceParams) !schema.ReadResourceResult {
-                var ctx = context(req);
-                return h.through(.read_resource, serveResource, &ctx, params) catch |err| return protocolFailure(req, &ctx, err);
+                var ctx = h.context(req);
+                return h.through(.read_resource, serveResource, &ctx, params) catch |err| return protocolFailure(req, &ctx, "Error reading resource", err);
             }
 
             fn serveResource(h: *Core, ctx: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
-                const req = ctx.request.?;
-                if (has_skills) if (try (try h.catalog(req)).readResource(req, params.uri)) |file| return file;
-                // Fixed URIs first, so a template never shadows one.
-                inline for (resource_names, resource_kinds) |method, kind| {
-                    if (kind == .fixed and eql(u8, params.uri, coerce(ResourceOptions, @field(resources, method)).uri))
-                        return h.runResource(method, ctx, params.uri, .{});
-                }
-                inline for (resource_names, resource_kinds) |method, kind| {
-                    if (kind == .template) {
-                        const options = coerce(ResourceOptions, @field(resources, method));
-                        const template = mcp.uri_template.Template.parse(req.arena, options.uri) catch |err| switch (err) {
-                            error.OutOfMemory => |e| return e,
-                            error.InvalidTemplate => unreachable, // checked by isTemplate's caller at comptime
-                        };
-                        const matched = template.match(req.arena, params.uri, .{}) catch |err| switch (err) {
-                            error.OutOfMemory => |e| return e,
-                            else => null,
-                        };
-                        if (matched) |m| return h.runResource(method, ctx, params.uri, m);
+                const handler = switch (try h.find(.resource, ctx, params.uri, wanted(ctx))) {
+                    .found => |resource| resource.handler,
+                    // A template that fits must not answer for what is hidden.
+                    .hidden => return h.noResource(ctx, params.uri),
+                    .none => switch (try h.find(.template, ctx, params.uri, wanted(ctx))) {
+                        .found => |template| components.Handler(.resource){ .ptr = template.handler.ptr, .runFn = template.handler.runFn },
+                        .hidden, .none => return h.noResource(ctx, params.uri),
+                    },
+                };
+                return handler.run(ctx, params) catch |err| {
+                    try blame(ctx, "reading resource", params.uri);
+                    return err;
+                };
+            }
+
+            fn ResourceMethod(comptime method: []const u8, comptime of: ResourceKind) type {
+                return struct {
+                    fn run(ptr: *anyopaque, ctx: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
+                        const core: *Core = @ptrCast(@alignCast(ptr));
+                        if (of == .fixed) return core.runResource(method, ctx, params.uri, .{});
+                        const template = coerce(ResourceOptions, @field(resources, method)).uri;
+                        const matched = try components.matchTemplate(ctx.arena, template, params.uri) orelse return core.noResource(ctx, params.uri);
+                        return core.runResource(method, ctx, params.uri, matched);
                     }
-                }
-                return req.resourceNotFound(params.uri);
+                };
             }
 
             fn runResource(h: *Core, comptime method: []const u8, ctx: *Context, uri: []const u8, matched: anytype) anyerror!schema.ReadResourceResult {
@@ -1281,39 +1761,46 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 } }}) };
             }
 
-            pub fn listPrompts(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListPromptsResult {
-                var ctx = context(req);
-                const listed = h.through(.list_prompts, servePrompts, &ctx, {}) catch |err| return protocolFailure(req, &ctx, err);
-                return .{ .prompts = listed, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
-            }
-
-            fn servePrompts(_: *Core, _: *Context, _: void) anyerror![]const schema.Prompt {
-                return &prompt_list;
+            pub fn listPrompts(h: *Core, req: *mcp.Request, params: schema.ListParams) !schema.ListPromptsResult {
+                const page, const next = try h.list(.prompt, req, params);
+                return .{ .prompts = page, .nextCursor = next, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
             pub fn getPrompt(h: *Core, req: *mcp.Request, params: schema.GetPromptParams) !schema.GetPromptResult {
-                var ctx = context(req);
-                return h.through(.get_prompt, servePrompt, &ctx, params) catch |err| return protocolFailure(req, &ctx, err);
+                var ctx = h.context(req);
+                return h.through(.get_prompt, servePrompt, &ctx, params) catch |err| return protocolFailure(req, &ctx, "Error rendering prompt", err);
             }
 
             fn servePrompt(h: *Core, ctx: *Context, params: schema.GetPromptParams) anyerror!schema.GetPromptResult {
-                const req = ctx.request.?;
-                inline for (prompt_names, prompt_list) |method, prompt| {
-                    if (eql(u8, params.name, prompt.name)) {
+                return switch (try h.find(.prompt, ctx, params.name, wanted(ctx))) {
+                    .found => |prompt| prompt.handler.run(ctx, params) catch |err| {
+                        try blame(ctx, "rendering prompt", params.name);
+                        return err;
+                    },
+                    .hidden, .none => ctx.reject(.invalid_params, try ctx.print("Unknown prompt: '{s}'", .{params.name})),
+                };
+            }
+
+            fn PromptMethod(comptime method: []const u8, comptime description: ?[]const u8) type {
+                return struct {
+                    fn run(ptr: *anyopaque, ctx: *Context, params: schema.GetPromptParams) anyerror!schema.GetPromptResult {
+                        const core: *Core = @ptrCast(@alignCast(ptr));
                         const sig = Signature(App, method);
+                        const req = ctx.request.?;
+                        if (try missingArguments(sig.Args, ctx.arena, params.arguments)) |names|
+                            return req.reject(.invalid_params, try ctx.print("Missing required arguments: {s}", .{names}));
                         const args = try decodeArgs(sig.Args, req, params.arguments, "arguments do not match the prompt");
-                        const value = try h.invoke(method, ctx, args);
+                        const value = try core.invoke(method, ctx, args);
                         const R = sig.Result;
                         if (R == schema.GetPromptResult) return value;
-                        if (R == []const schema.PromptMessage) return .{ .description = prompt.description, .messages = value };
+                        if (R == []const schema.PromptMessage) return .{ .description = description, .messages = value };
                         if (comptime !isString(R)) @compileError("prompt " ++ method ++ " must return a string, []const schema.PromptMessage or schema.GetPromptResult");
                         return .{
-                            .description = prompt.description,
-                            .messages = try req.arena.dupe(schema.PromptMessage, &.{.{ .role = .user, .content = .fromText(value) }}),
+                            .description = description,
+                            .messages = try ctx.arena.dupe(schema.PromptMessage, &.{.{ .role = .user, .content = .fromText(value) }}),
                         };
                     }
-                }
-                return req.reject(.invalid_params, "Unknown prompt");
+                };
             }
 
             /// Calls method `method` of the app with whichever of the app,
@@ -1355,6 +1842,54 @@ fn MiddlewareOf(comptime App: type, comptime names: anytype) type {
     return @Tuple(&types);
 }
 
+/// The servers `.mount` names, or `void` for what is already a provider.
+fn ChildrenOf(comptime App: type, comptime given: anytype) type {
+    const names = @typeInfo(@TypeOf(given)).@"struct".field_names;
+    var types: [names.len]type = undefined;
+    for (names, &types) |name, *T| {
+        if (!@hasField(App, name)) @compileError(@typeName(App) ++ " has no field " ++ name ++ " for .mount");
+        const entry = @field(given, name);
+        if (!@hasField(@TypeOf(entry), "server")) {
+            T.* = void;
+            continue;
+        }
+        T.* = entry.server.Handler;
+        const F = @FieldType(App, name);
+        const Field = if (@typeInfo(F) == .pointer) @typeInfo(F).pointer.child else F;
+        if (Field != T.*.AppType) @compileError(@typeName(App) ++ "." ++ name ++ " must be the " ++ @typeName(T.*.AppType) ++ " that the server mounted there serves");
+    }
+    return @Tuple(&types);
+}
+
+/// An entry of `.mount` as `MountOptions`.
+fn mountOptions(comptime given: anytype) MountOptions {
+    const G = @TypeOf(given);
+    for (@typeInfo(G).@"struct".field_names) |f| if (!eql(u8, f, "server") and !@hasField(MountOptions, f)) @compileError(".mount has no option " ++ f);
+    var pairs: []const transforms.Rename.Pair = &.{};
+    if (@hasField(G, "tool_names")) for (@typeInfo(@TypeOf(given.tool_names)).@"struct".field_names) |from| {
+        pairs = pairs ++ &[_]transforms.Rename.Pair{.{ .from = from, .to = @field(given.tool_names, from) }};
+    };
+    return .{
+        .namespace = if (@hasField(G, "namespace")) given.namespace else null,
+        .tool_names = pairs,
+        .transforms = if (@hasField(G, "transforms")) given.transforms else &.{},
+    };
+}
+
+/// The required arguments of a prompt that `given` lacks, as python FastMCP
+/// writes them (`{'a', 'b'}`), or null.
+fn missingArguments(comptime Args: type, arena: Allocator, given: ?json.Value) Allocator.Error!?[]const u8 {
+    const s = @typeInfo(Args).@"struct";
+    var out: std.ArrayList(u8) = .empty;
+    inline for (s.field_names, s.field_types, s.field_attrs) |name, F, attrs| if (F == []const u8 and attrs.default_value_ptr == null) {
+        const has = if (given) |g| g == .object and g.object.contains(name) else false;
+        if (!has) try out.print(arena, "{s}'{s}'", .{ if (out.items.len == 0) "{" else ", ", name });
+    };
+    if (out.items.len == 0) return null;
+    try out.append(arena, '}');
+    return out.items;
+}
+
 fn checkLoader(comptime App: type, comptime name: []const u8) void {
     if (!@hasDecl(App, name)) @compileError(@typeName(App) ++ " has no pub method " ++ name ++ " for .load_skills");
     const info = @typeInfo(@TypeOf(@field(App, name))).@"fn";
@@ -1382,36 +1917,37 @@ fn skillsOf(comptime value: anytype) []const Skill {
     }
 }
 
+/// What the client is told of `err`, with `ctx.blame` set.
+fn failureMessage(arena: Allocator, ctx: *const Context, err: anyerror) Allocator.Error![]const u8 {
+    if (err == error.ToolFailed or err == error.InvalidArguments) if (ctx.failure) |text| return text;
+    const b = ctx.blame.?;
+    return if (b.masked) b.text else std.fmt.allocPrint(arena, "{s}: {s}", .{ b.text, @errorName(err) });
+}
+
 /// A failed tool's `isError` result: `ctx.fail`'s message, or the error's
 /// name. Out of memory, rejections and cancellation stay errors.
-fn failedTool(arena: Allocator, ctx: *Context, name: []const u8, err: anyerror) error{ OutOfMemory, Rejected, Canceled }!schema.CallToolResult {
+fn failedTool(arena: Allocator, ctx: *Context, err: anyerror) error{ OutOfMemory, Rejected, Canceled }!schema.CallToolResult {
     if (err == error.OutOfMemory) return error.OutOfMemory;
     if (err == error.Rejected) return error.Rejected;
     if (err == error.Canceled) return error.Canceled;
-    const message = if (err == error.ToolFailed or err == error.InvalidArguments)
-        ctx.failure orelse "tool failed"
-    else
-        try std.fmt.allocPrint(arena, "{s} failed: {s}", .{ name, @errorName(err) });
     return .{
-        .content = try arena.dupe(schema.Content, &.{.fromText(message)}),
+        .content = try arena.dupe(schema.Content, &.{.fromText(try failureMessage(arena, ctx, err))}),
         .isError = true,
     };
 }
 
-/// A resource or prompt that failed: a JSON-RPC error, since there is no
-/// `isError` for them.
-fn protocolFailure(req: *mcp.Request, ctx: *Context, err: anyerror) error{ Rejected, OutOfMemory } {
+/// A request other than a tool call that failed: a JSON-RPC error, since
+/// there is no `isError` for it. `doing` is for an error from outside any
+/// component, such as middleware.
+fn protocolFailure(req: *mcp.Request, ctx: *Context, doing: ?[]const u8, err: anyerror) error{ Rejected, OutOfMemory } {
     if (err == error.OutOfMemory) return error.OutOfMemory;
     if (err == error.Rejected) return error.Rejected;
     if (err == error.InputRequired) {
         log.warn("{s}: ctx.elicit is for tools", .{req.method});
         return req.reject(.internal_error, "elicitation is only supported in tools");
     }
-    const message = if (err == error.ToolFailed)
-        ctx.failure orelse "failed"
-    else
-        try std.fmt.allocPrint(req.arena, "failed: {s}", .{@errorName(err)});
-    return req.reject(.internal_error, message);
+    if (ctx.blame == null) ctx.blame = .{ .text = doing orelse "failed", .masked = false };
+    return req.reject(.internal_error, try failureMessage(req.arena, ctx, err));
 }
 
 /// `value` with each string where `T` has an integer, float or boolean read
@@ -1649,33 +2185,6 @@ fn coerce(comptime T: type, comptime value: anytype) T {
     return value;
 }
 
-/// A display title from a tool's name, as python FastMCP derives one
-/// (`name.replace("_", " ").replace("-", " ").title()`): some clients drop a
-/// tool with no title instead of falling back to its name.
-fn defaultTitle(comptime name: []const u8) []const u8 {
-    return comptime blk: {
-        var out: [name.len]u8 = undefined;
-        var after_letter = false;
-        for (name, &out) |c, *o| {
-            const ch = if (c == '_' or c == '-') ' ' else c;
-            o.* = if (std.ascii.isAlphabetic(ch))
-                (if (after_letter) std.ascii.toLower(ch) else std.ascii.toUpper(ch))
-            else
-                ch;
-            after_letter = std.ascii.isAlphabetic(ch);
-        }
-        const final = out;
-        break :blk &final;
-    };
-}
-
-test defaultTitle {
-    try std.testing.expectEqualStrings("Add", defaultTitle("add"));
-    try std.testing.expectEqualStrings("Search Notes", defaultTitle("search_notes"));
-    try std.testing.expectEqualStrings("Get Http Status", defaultTitle("get-HTTP_status"));
-    try std.testing.expectEqualStrings("V2Sync", defaultTitle("v2sync"));
-}
-
 fn isString(comptime T: type) bool {
     return T == []const u8 or T == []u8 or T == [:0]const u8 or T == [:0]u8;
 }
@@ -1696,6 +2205,10 @@ fn defaultMime(comptime R: type) []const u8 {
     return if (isString(R)) "text/plain" else "application/json";
 }
 
+/// Says that `structuredContent` is the value inside `{"result": ...}`, so
+/// that python FastMCP's client takes it out again.
+const wrapped_meta = "{\"fastmcp\":{\"wrap_result\":true}}";
+
 fn toolResult(comptime R: type, arena: Allocator, value: R) !schema.Outcome(schema.CallToolResult) {
     if (R == schema.Outcome(schema.CallToolResult)) return value;
     if (R == schema.CallToolResult) return .{ .complete = value };
@@ -1706,6 +2219,7 @@ fn toolResult(comptime R: type, arena: Allocator, value: R) !schema.Outcome(sche
     if (comptime isString(R)) return .{ .complete = .{
         .content = try arena.dupe(schema.Content, &.{.fromText(value)}),
         .structuredContent = .{ .raw = try mcp.json_text.valueAlloc(arena, .{ .result = value }, .{}) },
+        ._meta = .{ .raw = wrapped_meta },
     } };
     if (try nonFinite(arena, value)) |found| return .{ .complete = .{
         .content = try arena.dupe(schema.Content, &.{.fromText(try found.message(arena, "Tool result"))}),
@@ -1721,6 +2235,7 @@ fn toolResult(comptime R: type, arena: Allocator, value: R) !schema.Outcome(sche
     return .{ .complete = .{
         .content = try arena.dupe(schema.Content, &.{.fromText(text)}),
         .structuredContent = .{ .raw = structured_text },
+        ._meta = if (comptime zschema.isObject(R)) null else .{ .raw = wrapped_meta },
     } };
 }
 
@@ -1814,8 +2329,11 @@ test {
     _ = @import("catalog_tests.zig");
     _ = events;
     _ = middleware;
+    _ = components;
+    _ = versions;
+    _ = transforms;
     _ = @import("events_client.zig");
     _ = @import("middleware_tests.zig");
     _ = @import("events_tests.zig");
-    _ = versions;
+    _ = @import("mount_tests.zig");
 }

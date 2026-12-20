@@ -190,7 +190,7 @@ test "failures: ctx.fail, stray errors and invalid arguments are isError; unknow
 
     const exploded = (try f.harness.call(a, "explode", .{})).result;
     try testing.expect(exploded.get("isError").?.bool);
-    try testing.expectEqualStrings("explode failed: DiskOnFire", testing_mod.firstText(exploded).?);
+    try testing.expectEqualStrings("Error calling tool 'explode': DiskOnFire", testing_mod.firstText(exploded).?);
 
     // Invalid arguments are a tool execution error the model can read, not a
     // protocol error.

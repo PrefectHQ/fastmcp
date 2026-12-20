@@ -60,15 +60,16 @@ pub fn main(init: std.process.Init) !void {
   through untouched.
 - **errors are results.** `return ctx.fail("no space for {s}", .{key})`
   gives the model an `isError` result with that message; any other error
-  gives one with the error's name. out of memory and `ctx.reject` stay
+  gives one like `Error calling tool 'save': DiskFull`. out of memory and `ctx.reject` stay
   JSON-RPC errors.
 - **resources and templates.** `.resources = .{ .readme = .{ .uri = "x://readme" } }`;
   a URI with `{var}` is a template whose variables fill the argument struct.
 - **change notifications.** `subscriptions/listen` is served by default, as
   FastMCP does: `ctx.notifyResourceUpdated(uri)` reaches clients subscribed
-  to `uri`, `ctx.notifyResourcesChanged()` those watching the list (the
-  server has both for use outside a request). `.subscriptions = false` turns
-  it off.
+  to `uri`, `ctx.notifyToolsChanged()`, `notifyResourcesChanged` and
+  `notifyPromptsChanged` those watching a list, on this server and on any it
+  is mounted on (the server has all four for use outside a request).
+  `.subscriptions = false` turns it off.
 - **prompts.** argument fields are strings (`?[]const u8` for optional);
   return a string (one user message) or `[]const schema.PromptMessage`.
 - **skills.** a `fastmcp.Skill` is a skill's exact bytes plus where it is
@@ -88,6 +89,26 @@ pub fn main(init: std.process.Init) !void {
   advertises an extension and serves each method it adds with an app
   method, typed like a tool: params decode into its argument struct, the
   returned struct is the result. `.{}` only advertises.
+- **servers made of servers.** `.mount = .{ .weather = .{ .server = Weather.Server, .namespace = "w" } }`
+  serves everything the field `weather` has under `w_…` names and
+  `scheme://w/…` URIs, through that server's own middleware. `.tool_names`
+  renames single tools. `server.mount(&other, .{ .namespace = "w" })` does it
+  at run time.
+- **components made up at run time.** a field with `listTools` (and
+  `listResources`, `listTemplates`, `listPrompts`) is a `fastmcp.Provider`:
+  mount it the same way. one that fails is logged and left out.
+- **versions.** tools, resources and prompts of one name with different
+  `.version`s: lists show the highest, and a request may ask for another in
+  its `_meta.fastmcp.version`.
+- **showing and hiding.** `.tags` on a component, then `.visibility` rules or
+  `server.disable(io, .{ .tags = &.{"internal"} })`, `enable` and
+  `enableOnly` while serving. rules pick by name, key, tag, version or kind,
+  and the last that matches wins. what is hidden is neither listed nor
+  found. `fastmcp.Transform` is the general form: it changes what any
+  provider shows, as `Namespace`, `Rename` and `VersionFilter` do.
+- **small print.** `.list_page_size = 50` pages every list;
+  `.mask_error_details = true` keeps error names from clients (what
+  `ctx.fail` says still gets through).
 - **middleware.** `.middleware = .{ "timing", "limits" }` names fields of
   the app, outermost first, whose hooks run around every message:
   `onMessage`, `onRequest`, `onCallTool` and the rest of FastMCP's. a hook
