@@ -65,6 +65,16 @@ feature: if it takes handlers, `mcp` takes handlers.
   accepts any with a warning (`.audience = .any` does that); a client id or
   scope that is a list or an object, and an `active` that is not a boolean,
   refuse the token. not yet: `ssrf_safe`, `MultiAuth`
+- checks on who may use a component: `.auth` (`auth=` with `require_scopes`,
+  `restrict_tag`, `require_roles` or a function) and `middleware.Authorize`
+  (`AuthMiddleware`), held against python's answers to 1,330 recorded
+  requests. unlike python: an unknown tool is a protocol error, as
+  everywhere here; a role's place in the claims is given as a path, where
+  python takes a function; a component whose own checks fail before a
+  server's transforms is left out of lists too, where python lists it and
+  then refuses the call; the in-memory test client passes every check, as
+  stdio does, where python's has no token and fails them; `.cache_scope =
+  .public` together with checks does not compile
 - caching hints on the lists, `run()` (stdio or HTTP by argv/env),
   `testing.Harness`
 
@@ -75,7 +85,7 @@ python server (`parity/run.sh`).
 
 1. events, the rest: an in-process ring for sources that push (python's
    `EventLog`), push and webhook delivery
-2. visibility per session and auth checks on components (`visibility.mdx`)
+2. visibility per session (`visibility.mdx`)
 3. small: output schemas that mark every field required (fields are always
    sent, nulls included: python's are stricter), a model docstring as
    `description` on payload/output schemas, elicitation in resources and

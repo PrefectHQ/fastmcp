@@ -11,7 +11,19 @@ const Context = @import("root.zig").Context;
 const Kind = components.Kind;
 const Component = components.Component;
 const Route = @import("routes.zig").Route;
+const access = @import("access.zig");
+const Authorize = @import("middleware/authorize.zig").Authorize;
 const log = std.log.scoped(.fastmcp);
+
+/// The server a request is in, which may be a mounted one.
+pub const Here = struct {
+    /// Where it announces changes.
+    news: *News,
+    /// What it shows the caller, before its middleware has a say.
+    shown: Provider,
+    /// Its `middleware.Authorize`, the outermost first.
+    authorizers: []const *const Authorize,
+};
 
 /// Where a server announces that a list changed: to its own listeners and to
 /// those of every server it is mounted on.
@@ -412,5 +424,29 @@ pub const Joined = struct {
         log.warn("{s} provider {d} failed, so it is left out: {s}", .{ doing, index, ctx.errorMessage(err) });
         ctx.failure = null;
         if (ctx.request) |req| req.rejection = null;
+    }
+};
+
+/// Keeps back what the caller does not pass the checks of. The server asks
+/// again after its transforms, which may change what the checks look at.
+pub const Guarded = struct {
+    inner: Provider,
+
+    pub fn generation(g: *const Guarded) u64 {
+        return g.inner.generation();
+    }
+
+    pub fn listComponents(g: *const Guarded, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
+        const all = try g.inner.list(kind, ctx);
+        var out: std.ArrayList(Component(kind)) = try .initCapacity(ctx.arena, all.len);
+        for (all) |*item| if (try access.allows(item.auth, ctx, .of(item))) out.appendAssumeCapacity(item.*);
+        return out.items;
+    }
+
+    /// One that is kept back is found, but marked: it must not seem missing.
+    pub fn getComponent(g: *const Guarded, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
+        var found = try g.inner.get(kind, ctx, id, spec) orelse return null;
+        if (!try access.allows(found.auth, ctx, .of(&found))) found.refused = true;
+        return found;
     }
 };

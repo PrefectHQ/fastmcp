@@ -39,7 +39,7 @@
 //!
 //! The ones python FastMCP ships are here too: `Timing`, `DetailedTiming`,
 //! `Logging`, `ErrorHandling`, `Retry`, `RateLimit`, `SlidingWindow`,
-//! `ResponseLimit` and `ResponseCache`. Each is a field of the app like your own:
+//! `ResponseLimit`, `ResponseCache` and `Authorize`. Each is a field of the app like your own:
 //!
 //! ```zig
 //! const App = struct {
@@ -60,6 +60,7 @@ const log = @import("middleware/log.zig");
 const errors = @import("middleware/errors.zig");
 const limits = @import("middleware/limits.zig");
 const cache = @import("middleware/cache.zig");
+const authorize = @import("middleware/authorize.zig");
 
 pub const Sink = log.Sink;
 pub const Timing = log.Timing;
@@ -71,6 +72,7 @@ pub const RateLimit = limits.RateLimit;
 pub const SlidingWindow = limits.SlidingWindow;
 pub const ResponseLimit = limits.ResponseLimit;
 pub const ResponseCache = cache.ResponseCache;
+pub const Authorize = authorize.Authorize;
 
 const mcp = @import("mcp");
 const schema = mcp.schema;
@@ -223,6 +225,7 @@ fn unwrap(comptime op: Op, reply: AnyReply) error{MiddlewareReplyMismatch}!Reply
 /// values.
 pub fn Chain(comptime Pointers: type) type {
     const fields = @typeInfo(Pointers).@"struct".field_types;
+    @setEvalBranchQuota(2000 * (fields.len + 1));
     inline for (fields) |P| checkHooks(@typeInfo(P).pointer.child);
 
     return struct {
@@ -314,4 +317,5 @@ test {
     _ = errors;
     _ = limits;
     _ = cache;
+    _ = authorize;
 }

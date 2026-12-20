@@ -149,6 +149,12 @@ pub fn main(init: std.process.Init) !void {
   `auth.Introspection` asks the authorization server, `auth.StaticTokens`
   is for development. a signed token must name this server as its audience,
   unless `.audience` says otherwise. `ctx.auth()` is the verified caller.
+- **who may use what.** `.auth` on a tool, resource or prompt lists checks on
+  the caller: `.{ .scopes = &.{"write"} }`, `.{ .roles = ... }`, or
+  `.{ .call = myCheck }`. to anyone who fails one, the component does not
+  exist. `middleware.Authorize` puts the same checks on a whole server, and
+  tells a caller which scopes are missing. clients on stdio have no token and
+  pass.
 - **one way to run.** `Server.run(&app, init, .{})` serves streamable HTTP
   at `/mcp` on `--port`/`$PORT` (default 8000), or stdio with `--stdio`.
   binds `0.0.0.0` when `$PORT` is set (a platform runs it), loopback
