@@ -148,13 +148,16 @@ const Changed = struct {
     visible: []const Argument,
     /// Those and the extra ones.
     all: []const Argument,
+    /// The schema clients see.
+    input: json.Value,
 
     pub fn run(c: *const Changed, ctx: *Context, params: schema.CallToolParams) anyerror!mcp.ToolOutcome {
         const given = params.arguments orelse json.Value{ .object = .empty };
         if (given != .object) return c.inner.run(ctx, params);
         const call = c.change.call orelse return c.forward(ctx, params, given.object, c.visible);
         try check(ctx, given.object, c.all);
-        var arguments = try given.object.clone(ctx.arena);
+        const read = try ctx.checkArguments(c.change.name orelse c.name, c.input, given);
+        var arguments = try read.object.clone(ctx.arena);
         for (c.all) |a| if (a.default) |value| if (!arguments.contains(a.new)) try arguments.put(ctx.arena, a.new, value);
         return call(ctx, arguments, .{ .changed = c, .params = params });
     }
@@ -220,8 +223,9 @@ const Changed = struct {
 fn apply(change: *const ToolChange, arena: Allocator, tool: *const components.Tool, problem: *[]const u8) error{ OutOfMemory, DoesNotFit }!components.Tool {
     var out = tool.*;
     const changed = try arena.create(Changed);
-    changed.* = .{ .change = change, .inner = tool.handler, .name = tool.info.name, .visible = &.{}, .all = &.{} };
-    out.info.inputSchema = .{ .value = .{ .object = try inputSchema(change, arena, tool, changed, problem) } };
+    changed.* = .{ .change = change, .inner = tool.handler, .name = tool.info.name, .visible = &.{}, .all = &.{}, .input = .null };
+    changed.input = .{ .object = try inputSchema(change, arena, tool, changed, problem) };
+    out.info.inputSchema = .{ .value = changed.input };
     out.handler = .of(changed);
     if (change.name) |name| out.info.name = name;
     if (change.version) |version| out.version = version;
