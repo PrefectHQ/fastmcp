@@ -22,7 +22,7 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // Store is a [store.Store] in a Redis database. Replicas of a server that

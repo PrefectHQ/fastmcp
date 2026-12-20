@@ -21,10 +21,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
-	"github.com/prefectlabs/fastmcp-go/auth/ssrf"
-	"github.com/prefectlabs/fastmcp-go/store"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
+	"github.com/PrefectHQ/fastmcp/go/auth/ssrf"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // These tests pin the fixes for the findings of the security review of

@@ -8,9 +8,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel/codes"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
-	"github.com/prefectlabs/fastmcp-go/middleware"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/middleware"
 )
 
 // slowTool waits until its context ends.

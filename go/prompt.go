@@ -8,7 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/strargs"
+	"github.com/PrefectHQ/fastmcp/go/internal/strargs"
 )
 
 // AddPrompt registers a prompt named name. Its arguments are the fields of

@@ -3,7 +3,7 @@ package providers
 import (
 	"context"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // Auth0Options configure [NewAuth0].

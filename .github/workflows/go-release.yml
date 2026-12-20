@@ -1,8 +1,9 @@
-name: Release
+name: Go release
 
 # A Go module is released by pushing a tag; the Go module proxy serves it
-# from there. The root module's tags are vX.Y.Z, and a nested module's tags
-# name its directory, such as oauth/vX.Y.Z or store/redis/vX.Y.Z. This
+# from there. The module lives in go/, so its tags start with go/: the root
+# module's tags are go/vX.Y.Z, and a nested module's tags add its directory,
+# such as go/oauth/vX.Y.Z or go/store/redis/vX.Y.Z. This
 # workflow checks that a pushed tag is a valid release and asks the proxy to
 # fetch it, so pkg.go.dev lists it without waiting for the first user to
 # request it. RELEASING.md gives the order to tag the modules in.
@@ -11,13 +12,18 @@ on:
   push:
     # In a tag filter * does not match "/", so a nested module's tag needs
     # the ** pattern.
-    tags: ["v*", "**/v*"]
+    # Python's v* tags never match these.
+    tags: ["go/v*", "go/**/v*"]
 
 permissions:
   contents: read
 
 env:
   GOTOOLCHAIN: local
+
+defaults:
+  run:
+    working-directory: go
 
 jobs:
   validate:
@@ -33,22 +39,24 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: "go/**/go.sum"
       - name: Split the tag into module directory and version
         id: tag
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          if [[ "$TAG" == */* ]]; then
-            dir="${TAG%/*}"
-            module="github.com/prefectlabs/fastmcp-go/$dir"
+          # The tag is go/<dir>/vX.Y.Z or go/vX.Y.Z; drop the go/ prefix.
+          tag="${TAG#go/}"
+          if [[ "$tag" == */* ]]; then
+            dir="${tag%/*}"
+            module="github.com/PrefectHQ/fastmcp/go/$dir"
           else
             dir=.
-            module=github.com/prefectlabs/fastmcp-go
+            module=github.com/PrefectHQ/fastmcp/go
           fi
           {
             echo "dir=$dir"
-            echo "version=${TAG##*/}"
+            echo "version=${tag##*/}"
             echo "module=$module"
           } >> "$GITHUB_OUTPUT"
       - name: Check the version is a semantic version
@@ -91,9 +99,9 @@ jobs:
             exit 1
           fi
           # A module that does not require the root has nothing to check.
-          root="$(cd "$DIR" && go mod edit -json | jq -r '.Require[]? | select(.Path == "github.com/prefectlabs/fastmcp-go") | .Version')"
-          if [[ -n "$root" ]] && [[ -z "$(git tag -l "$root")" ]]; then
-            echo "::error::$DIR/go.mod requires the root at $root, which is not a tag. Tag the root first; see RELEASING.md."
+          root="$(cd "$DIR" && go mod edit -json | jq -r '.Require[]? | select(.Path == "github.com/PrefectHQ/fastmcp/go") | .Version')"
+          if [[ -n "$root" ]] && [[ -z "$(git tag -l "go/$root")" ]]; then
+            echo "::error::$DIR/go.mod requires the root at $root, which has no go/$root tag. Tag the root first; see go/RELEASING.md."
             exit 1
           fi
       - run: make check

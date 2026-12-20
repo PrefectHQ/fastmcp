@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
-	"github.com/prefectlabs/fastmcp-go/middleware"
-	"github.com/prefectlabs/fastmcp-go/openapi"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/middleware"
+	"github.com/PrefectHQ/fastmcp/go/openapi"
 )
 
 // goldenConfigs are the configurations testdata/golden.py lists each

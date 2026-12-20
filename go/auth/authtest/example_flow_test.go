@@ -10,8 +10,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
 )
 
 // The client, callback, and PKCE verifier that the flow examples sign in

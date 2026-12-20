@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"github.com/prefectlabs/fastmcp-go/internal/schema"
+	"github.com/PrefectHQ/fastmcp/go/internal/schema"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata")

@@ -3,7 +3,7 @@ package oauth_test
 import (
 	"fmt"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 func ExampleDefaultLocalhostPatterns() {

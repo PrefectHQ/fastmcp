@@ -10,7 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // RateLimitError is the error a rate limiting middleware returns for a

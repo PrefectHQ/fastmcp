@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // opaqueAPIGet GETs a provider's userinfo-style endpoint with token as

@@ -14,7 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // stdinScript is standard input that holds the given lines and then ends.

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // azureCommon is Azure's multi-tenant issuer, which its /common

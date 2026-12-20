@@ -7,9 +7,9 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
-	"github.com/prefectlabs/fastmcp-go/client"
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
-	"github.com/prefectlabs/fastmcp-go/otel"
+	"github.com/PrefectHQ/fastmcp/go/client"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/otel"
 )
 
 func TestClientAndServerTracing(t *testing.T) {

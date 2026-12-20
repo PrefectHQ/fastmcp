@@ -6,8 +6,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store"
-	"github.com/prefectlabs/fastmcp-go/store/storetest"
+	"github.com/PrefectHQ/fastmcp/go/store"
+	"github.com/PrefectHQ/fastmcp/go/store/storetest"
 )
 
 func TestMemory(t *testing.T) {

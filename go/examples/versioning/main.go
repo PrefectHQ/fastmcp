@@ -9,7 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 var before = flag.String("before", "", "Expose versions below this version")

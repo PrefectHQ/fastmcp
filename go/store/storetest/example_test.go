@@ -3,8 +3,8 @@ package storetest_test
 import (
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/store"
-	"github.com/prefectlabs/fastmcp-go/store/storetest"
+	"github.com/PrefectHQ/fastmcp/go/store"
+	"github.com/PrefectHQ/fastmcp/go/store/storetest"
 )
 
 // Run checks a store from a test function. This one checks the in-memory

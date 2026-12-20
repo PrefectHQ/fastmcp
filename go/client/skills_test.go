@@ -16,9 +16,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/client"
-	"github.com/prefectlabs/fastmcp-go/skills"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/client"
+	"github.com/PrefectHQ/fastmcp/go/skills"
 )
 
 // interopSkill has the files that trip up a careless reader: a byte-order

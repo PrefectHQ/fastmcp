@@ -13,8 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/store"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 var errVerifier = errors.New("verifier unavailable")

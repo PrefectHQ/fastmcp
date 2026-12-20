@@ -11,7 +11,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/schema"
+	"github.com/PrefectHQ/fastmcp/go/internal/schema"
 )
 
 // listedTool returns the tool by name that p lists, and false when p does

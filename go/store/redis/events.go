@@ -11,7 +11,7 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/prefectlabs/fastmcp-go/events"
+	"github.com/PrefectHQ/fastmcp/go/events"
 )
 
 // EventLogOptions sets the Redis keys and retention of an [EventLog].

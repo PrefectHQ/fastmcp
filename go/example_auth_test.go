@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/client"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/client"
 )
 
 // bearer is an HTTP transport that sends a bearer token with each request.

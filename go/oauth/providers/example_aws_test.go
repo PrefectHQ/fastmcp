@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
-	"github.com/prefectlabs/fastmcp-go/oauth"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
-	"github.com/prefectlabs/fastmcp-go/store"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 func ExampleNewAWSCognito() {

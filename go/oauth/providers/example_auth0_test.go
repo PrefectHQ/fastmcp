@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
-	"github.com/prefectlabs/fastmcp-go/oauth"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 func ExampleNewAuth0() {

@@ -14,9 +14,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/client"
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
-	"github.com/prefectlabs/fastmcp-go/internal/conformance"
+	"github.com/PrefectHQ/fastmcp/go/client"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/internal/conformance"
 )
 
 // The suite's own fixtures, base64-encoded as the suite compares them.

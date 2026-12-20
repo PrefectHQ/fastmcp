@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // CIMDOptions configure a [CIMDManager].

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // ownerOf returns the server whose component the request in ctx is

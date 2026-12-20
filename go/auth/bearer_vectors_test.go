@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
 )
 
 // bearerVector is a request that Python FastMCP's HTTP app answered,

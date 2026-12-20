@@ -6,7 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/tasks"
+	"github.com/PrefectHQ/fastmcp/go/tasks"
 )
 
 func TestNewPanicsOnAValueItCannotUse(t *testing.T) {

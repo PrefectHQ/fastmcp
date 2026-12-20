@@ -1,4 +1,4 @@
-module github.com/prefectlabs/fastmcp-go
+module github.com/PrefectHQ/fastmcp/go
 
 go 1.26.0
 

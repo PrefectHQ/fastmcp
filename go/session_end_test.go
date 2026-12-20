@@ -9,8 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/internal/must"
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // afterSessionRead runs another request after a read has taken its snapshot.

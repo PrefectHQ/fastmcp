@@ -14,8 +14,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/must"
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // inRequest returns a context whose request is served by s, as a

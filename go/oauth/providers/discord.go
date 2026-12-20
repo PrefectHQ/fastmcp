@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/internal/must"
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // Discord's endpoints, as Python FastMCP's DiscordProvider names them.

@@ -12,7 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/schema"
+	"github.com/PrefectHQ/fastmcp/go/internal/schema"
 )
 
 // AddTool registers fn as the tool name on s. Tools can be added at any

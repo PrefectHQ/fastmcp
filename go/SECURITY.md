@@ -8,7 +8,7 @@ security fixes until v1.0.0 is tagged.
 ## Reporting a vulnerability
 
 Report vulnerabilities privately through
-[GitHub's security advisory form](https://github.com/prefectlabs/fastmcp-go/security/advisories/new).
+[GitHub's security advisory form](https://github.com/PrefectHQ/fastmcp/security/advisories/new).
 Do not open a public issue for a security problem.
 
 Include the affected version or commit, the steps to reproduce the problem,

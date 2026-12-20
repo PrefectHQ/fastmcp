@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 func auth0Proxy(t *testing.T, tenant *vendorIDP, mutate ...func(*providers.Auth0Options)) *routeServer {

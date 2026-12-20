@@ -8,7 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
 )
 
 // A ToolCallError is returned by [Client.CallTool] and [CallToolAs] when a

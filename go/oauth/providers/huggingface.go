@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // Hugging Face's endpoints, as Python FastMCP's HuggingFaceProvider names

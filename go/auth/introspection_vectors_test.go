@@ -9,8 +9,8 @@ import (
 	"os"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
 )
 
 // introspectionVector is an introspection response that Python FastMCP's

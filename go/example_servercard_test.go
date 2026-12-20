@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 func ExampleWithServerCard() {

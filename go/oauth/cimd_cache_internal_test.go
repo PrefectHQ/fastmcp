@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/auth/ssrf"
+	"github.com/PrefectHQ/fastmcp/go/auth/ssrf"
 )
 
 func TestCIMDCachePolicyMatchesPythonVectors(t *testing.T) {

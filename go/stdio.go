@@ -13,7 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/push"
+	"github.com/PrefectHQ/fastmcp/go/internal/push"
 )
 
 // stdioCalls holds back the end of standard input until the server has

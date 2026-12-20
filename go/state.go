@@ -17,7 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
 )
 
 // stateKDFInfo separates the key derived for request state from any other

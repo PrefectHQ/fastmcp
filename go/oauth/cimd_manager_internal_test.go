@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
 )
 
 // managerFor returns a manager whose documents come from host.

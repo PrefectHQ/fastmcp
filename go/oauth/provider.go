@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
 )
 
 // ClientRegistrationOptions configure RFC 7591 dynamic client

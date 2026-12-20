@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // keyCase is one case of testdata/keys.json, which Python FastMCP's

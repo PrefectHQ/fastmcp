@@ -11,7 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
+	"github.com/PrefectHQ/fastmcp/go/internal/responsecache"
 )
 
 // A ProxyProvider serves the components of a backend MCP server;

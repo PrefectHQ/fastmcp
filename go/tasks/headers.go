@@ -3,7 +3,7 @@ package tasks
 import (
 	"context"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // checkTaskName checks the request's routing headers against the task it

@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/prefectlabs/fastmcp-go/skills"
+	"github.com/PrefectHQ/fastmcp/go/skills"
 )
 
 func deploySkill() *skills.Skill {

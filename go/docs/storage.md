@@ -164,11 +164,11 @@ this store.
 
 ## Redis
 
-The Redis store is the module `github.com/prefectlabs/fastmcp-go/store/redis`,
+The Redis store is the module `github.com/PrefectHQ/fastmcp/go/store/redis`,
 so programs that do not use it do not require a Redis client:
 
 ```sh
-go get github.com/prefectlabs/fastmcp-go/store/redis
+go get github.com/PrefectHQ/fastmcp/go/store/redis
 ```
 
 It takes a [go-redis](https://github.com/redis/go-redis) client, which you

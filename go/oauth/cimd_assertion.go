@@ -19,7 +19,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
+	"github.com/PrefectHQ/fastmcp/go/auth"
 )
 
 // A ClientAssertionError refuses a private_key_jwt client assertion. Its

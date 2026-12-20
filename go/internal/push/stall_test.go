@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/internal/push"
+	"github.com/PrefectHQ/fastmcp/go/internal/push"
 )
 
 // stallingWriter is a basicWriter whose Write, once stalled, blocks until

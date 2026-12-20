@@ -7,7 +7,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/client"
+	"github.com/PrefectHQ/fastmcp/go/client"
 )
 
 func ExampleWithTimeout() {

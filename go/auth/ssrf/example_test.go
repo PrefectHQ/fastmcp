@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/auth/ssrf"
+	"github.com/PrefectHQ/fastmcp/go/auth/ssrf"
 )
 
 func ExampleIsAllowed() {

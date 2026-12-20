@@ -12,7 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
+	"github.com/PrefectHQ/fastmcp/go/internal/responsecache"
 )
 
 // sdkPageSize is the page size the SDK server is built with. The

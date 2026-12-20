@@ -7,8 +7,8 @@ import (
 	"slices"
 	"sync/atomic"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
 )
 
 // An AudienceBoundProvider is an [auth.RemoteAuthProvider] for an

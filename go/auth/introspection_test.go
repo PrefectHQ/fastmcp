@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
 )
 
 func TestNewIntrospectionTokenVerifierRefusesInvalidOptions(t *testing.T) {

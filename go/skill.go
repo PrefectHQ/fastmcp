@@ -11,7 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/skills"
+	"github.com/PrefectHQ/fastmcp/go/skills"
 )
 
 // AddSkill serves skill under the io.modelcontextprotocol/skills extension,

@@ -8,7 +8,7 @@ identity providers, Python FastMCP's `fastmcp.server.auth.providers`. It is
 part of the `oauth` module:
 
 ```sh
-go get github.com/prefectlabs/fastmcp-go/oauth
+go get github.com/PrefectHQ/fastmcp/go/oauth
 ```
 
 Each constructor returns one of three kinds of provider, and passes it to

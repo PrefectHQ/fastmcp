@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/skills"
+	"github.com/PrefectHQ/fastmcp/go/skills"
 )
 
 // SetMaxStack affects the whole process and exceeding it is fatal. Run

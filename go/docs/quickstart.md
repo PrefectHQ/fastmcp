@@ -15,7 +15,7 @@ runs it.
 fastmcp-go needs Go 1.26 or later. Add it to your module:
 
 ```sh
-go get github.com/prefectlabs/fastmcp-go
+go get github.com/PrefectHQ/fastmcp/go
 ```
 
 The module is pre-release, and its API can change in any release before
@@ -29,10 +29,10 @@ packages they use:
 
 | Package | Import path | What it holds |
 | --- | --- | --- |
-| `fastmcp` | `github.com/prefectlabs/fastmcp-go` | The server |
-| `client` | `github.com/prefectlabs/fastmcp-go/client` | The client |
-| `fastmcptest` | `github.com/prefectlabs/fastmcp-go/fastmcptest` | The test kit |
-| `skills` | `github.com/prefectlabs/fastmcp-go/skills` | Agent Skills |
+| `fastmcp` | `github.com/PrefectHQ/fastmcp/go` | The server |
+| `client` | `github.com/PrefectHQ/fastmcp/go/client` | The client |
+| `fastmcptest` | `github.com/PrefectHQ/fastmcp/go/fastmcptest` | The test kit |
+| `skills` | `github.com/PrefectHQ/fastmcp/go/skills` | Agent Skills |
 | `mcp` | `github.com/modelcontextprotocol/go-sdk/mcp` | The Go SDK's protocol types, such as `mcp.CallToolResult` |
 | `jsonschema` | `github.com/google/jsonschema-go/jsonschema` | `jsonschema.Schema`, for a schema you write yourself |
 
@@ -40,7 +40,7 @@ The root package's name is `fastmcp`, and the module path ends in
 `fastmcp-go`, so name the import:
 
 ```text
-fastmcp "github.com/prefectlabs/fastmcp-go"
+fastmcp "github.com/PrefectHQ/fastmcp/go"
 ```
 
 When your code imports `mcp` or `jsonschema`, run `go mod tidy`. It adds
@@ -64,7 +64,7 @@ import (
 	"strconv"
 	"syscall"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 type ConvertArgs struct {

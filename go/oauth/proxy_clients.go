@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // proxyBackend is the [Backend] an [Proxy] serves: Python FastMCP's

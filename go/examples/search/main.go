@@ -12,8 +12,8 @@ import (
 	"strings"
 	"syscall"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/transform"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/transform"
 )
 
 var mode = flag.String("mode", "bm25", "Search strategy (bm25 or regex)")

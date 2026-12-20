@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // Subscription IDs, webhook-ids, and store keys are SHA-256 digests of

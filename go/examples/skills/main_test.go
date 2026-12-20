@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/client"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/client"
 
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
 )
 
 func TestBundledSkill(t *testing.T) {

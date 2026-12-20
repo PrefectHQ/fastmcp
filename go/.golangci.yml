@@ -105,4 +105,4 @@ formatters:
         clothe-returns: true
     goimports:
       local-prefixes:
-        - github.com/prefectlabs/fastmcp-go
+        - github.com/PrefectHQ/fastmcp/go

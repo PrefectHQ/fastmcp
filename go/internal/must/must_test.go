@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
 )
 
 var errBroken = errors.New("broken")

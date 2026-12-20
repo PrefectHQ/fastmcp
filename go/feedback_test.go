@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 func TestFeedbackToolDeliversTheReport(t *testing.T) {

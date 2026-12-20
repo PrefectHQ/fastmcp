@@ -7,7 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
+	"github.com/PrefectHQ/fastmcp/go/internal/responsecache"
 )
 
 // A Middleware runs around every request and notification the server

@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/internal/must"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
 )
 
 // ScalekitOptions configure [NewScalekit].

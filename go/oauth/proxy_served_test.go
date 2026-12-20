@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 func TestTheRoutesOfAProxyRefuseABodyOverTheServersLimitWith413(t *testing.T) {

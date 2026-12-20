@@ -29,6 +29,7 @@ body:
       options:
         - Python
         - TypeScript
+        - Go
     validations:
       required: true
 
@@ -51,7 +52,7 @@ body:
         If applicable, please provide a self-contained,
         [minimal, reproducible example](https://stackoverflow.com/help/minimal-reproducible-example)
         demonstrating the bug. If possible, your example should be a single-file script.
-        The placeholder is Python; for TypeScript, show the same thing with `fastmcp-ts`.
+        The placeholder is Python; for another language, show the same thing with that library.
 
       placeholder: |
         import asyncio
@@ -72,7 +73,7 @@ body:
     attributes:
       label: Version Information
       description: |
-        Please tell us about your FastMCP version, MCP version, Python or Node.js version, and OS, as well as any other relevant details about your environment.
+        Please tell us about your FastMCP version, MCP version, language runtime version, and OS, as well as any other relevant details about your environment.
 
         For Python, run the following command in your terminal and paste the output below:
 
@@ -81,6 +82,8 @@ body:
         ```
 
         For TypeScript, paste the output of `npm ls @prefecthq/fastmcp-ts` and `node --version`.
+
+        For Go, paste the output of `go list -m github.com/PrefectHQ/fastmcp/go` and `go version`.
       render: Text
     validations:
       required: true

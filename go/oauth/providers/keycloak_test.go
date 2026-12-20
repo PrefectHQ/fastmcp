@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 // keycloakRealm is the realm in testdata/keycloak.json.

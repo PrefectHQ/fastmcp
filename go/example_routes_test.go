@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 func ExampleServer_HandleFunc() {

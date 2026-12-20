@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // ClerkVerifierOptions configure a [ClerkTokenVerifier].

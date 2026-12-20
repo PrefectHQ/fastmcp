@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/net/publicsuffix"
 
-	"github.com/prefectlabs/fastmcp-go/auth/ssrf"
+	"github.com/PrefectHQ/fastmcp/go/auth/ssrf"
 )
 
 // Limits of the document fetch and cache, Python FastMCP's.

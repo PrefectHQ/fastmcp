@@ -29,6 +29,56 @@
         "node"
       ],
       "enabled": false
+    },
+    {
+      "description": "Group FastMCP for Go module minor, patch, and digest updates into one PR.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "go dependencies"
+    },
+    {
+      "description": "go/tools/go.mod lists each tool's module as an indirect requirement, which Renovate skips by default. Update the pinned linters and scanners anyway.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchFileNames": [
+        "go/tools/go.mod"
+      ],
+      "matchDepNames": [
+        "github.com/golangci/golangci-lint/v2",
+        "github.com/rhysd/actionlint",
+        "golang.org/x/vuln"
+      ],
+      "enabled": true,
+      "groupName": "go tools"
+    },
+    {
+      "description": "The go directive names the older of the two supported Go releases, and go-ci.yml names both. Change them by hand together when Go ships a release (go/RELEASING.md).",
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "enabled": false
+    }
+  ],
+  "postUpdateOptions": [
+    "gomodTidy"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update tool versions pinned in go/Makefile behind a '# renovate:' comment. The typos archive checksums there are not updated by this manager, so `make spell` fails on the update PR until someone replaces them with the command in the Makefile comment.",
+      "managerFilePatterns": [
+        "/^go/Makefile$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n[A-Z_]+ := (?<currentValue>\\S+)"
+      ]
     }
   ]
 }

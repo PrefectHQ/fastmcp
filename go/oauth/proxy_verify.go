@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // loadAccessToken swaps a token the proxy issued for its grant's upstream

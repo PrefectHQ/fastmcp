@@ -214,7 +214,7 @@ def test_assessed_issues_get_a_language_label_unless_they_have_one() -> None:
                 {"issue_number": 2, "assessment": {"languages": ["ts"]}},
                 {
                     "issue_number": 3,
-                    "assessment": {"languages": ["ts", "python", "go"]},
+                    "assessment": {"languages": ["ts", "python", "cobol"]},
                 },
             ],
             "unchanged": [{"issue_number": 4, "assessment": {"languages": ["python"]}}],

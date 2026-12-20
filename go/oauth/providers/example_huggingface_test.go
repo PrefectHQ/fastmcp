@@ -8,10 +8,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/oauth"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
-	"github.com/prefectlabs/fastmcp-go/store"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // hfStandInClient returns a client that sends every request to srv,

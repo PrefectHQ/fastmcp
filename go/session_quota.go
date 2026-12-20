@@ -9,7 +9,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // The index is separate from the state Python FastMCP reads.

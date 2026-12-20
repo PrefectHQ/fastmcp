@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // ociDomainSuffix ends the host of every Oracle-hosted OCI IAM identity

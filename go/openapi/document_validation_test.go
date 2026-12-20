@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
 
-	"github.com/prefectlabs/fastmcp-go/openapi"
+	"github.com/PrefectHQ/fastmcp/go/openapi"
 )
 
 func TestDocumentNeedsInfo(t *testing.T) {

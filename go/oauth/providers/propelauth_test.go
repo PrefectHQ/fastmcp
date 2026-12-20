@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 func propelAuthProvider(t *testing.T, authServer *vendorIDP, mutate ...func(*providers.PropelAuthOptions)) *routeServer {

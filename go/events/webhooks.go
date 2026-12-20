@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/store"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // Webhooks offers webhook delivery, as Python FastMCP's WebhookDelivery

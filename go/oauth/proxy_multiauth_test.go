@@ -3,8 +3,8 @@ package oauth_test
 import (
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // A proxy builds its token issuer when its routes are built, so as one of

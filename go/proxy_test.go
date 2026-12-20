@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
 )
 
 // backendURL serves s over Streamable HTTP for the test and returns its

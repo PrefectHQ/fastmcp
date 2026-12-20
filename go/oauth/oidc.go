@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
+	"github.com/PrefectHQ/fastmcp/go/auth"
 )
 
 // An OIDCConfiguration is an OpenID Connect discovery document (OpenID

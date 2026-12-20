@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 func ExampleServer_Manifest() {

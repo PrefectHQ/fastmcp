@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"strings"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // newTaskID returns 32 random bytes in unpadded base64url, as Python's

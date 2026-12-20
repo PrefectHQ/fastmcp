@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
 )
 
 // fakeTB records a fatal failure instead of failing the real test. Like

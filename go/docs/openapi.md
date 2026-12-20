@@ -5,7 +5,7 @@ description: Serve an HTTP API as MCP tools, resources, and resource templates f
 
 # OpenAPI
 
-Install the `github.com/prefectlabs/fastmcp-go/openapi` module. Pass
+Install the `github.com/PrefectHQ/fastmcp/go/openapi` module. Pass
 `openapi.New` your server name, the JSON bytes of an OpenAPI 3.0 or 3.1
 document, and `openapi.WithBaseURL` with the API's base URL. A Go web
 framework that publishes an OpenAPI document can supply the same JSON.

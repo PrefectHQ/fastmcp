@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // LoadAccessToken returns the token for the authorization server's own

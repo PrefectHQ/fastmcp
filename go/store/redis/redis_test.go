@@ -14,10 +14,10 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/prefectlabs/fastmcp-go/store"
-	"github.com/prefectlabs/fastmcp-go/store/encrypted"
-	"github.com/prefectlabs/fastmcp-go/store/redis"
-	"github.com/prefectlabs/fastmcp-go/store/storetest"
+	"github.com/PrefectHQ/fastmcp/go/store"
+	"github.com/PrefectHQ/fastmcp/go/store/encrypted"
+	"github.com/PrefectHQ/fastmcp/go/store/redis"
+	"github.com/PrefectHQ/fastmcp/go/store/storetest"
 )
 
 // TestStore opens a client for each check, because storetest runs the

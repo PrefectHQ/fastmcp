@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 func authKitProvider(t *testing.T, domain *vendorIDP, mutate ...func(*providers.AuthKitOptions)) *providers.AudienceBoundProvider {

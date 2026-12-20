@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // runWithEnv serves a server configured by vars on a loopback listener, and

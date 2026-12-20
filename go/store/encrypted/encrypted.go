@@ -30,7 +30,7 @@ import (
 
 	"github.com/fernet/fernet-go"
 
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // ErrDecrypt is returned by Get for a value it cannot decrypt: one in a

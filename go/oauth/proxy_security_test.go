@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // attackerRedirect is where an attacker wants a victim's code sent.

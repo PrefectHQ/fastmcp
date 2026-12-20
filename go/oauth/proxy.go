@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/store"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // A TokenVerifier verifies the upstream identity provider's tokens for an

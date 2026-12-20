@@ -9,7 +9,7 @@ import (
 	"strings"
 	"syscall"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 type search struct {

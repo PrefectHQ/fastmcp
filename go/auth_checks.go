@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
+	"github.com/PrefectHQ/fastmcp/go/internal/responsecache"
 )
 
 // An AuthContext is what an [AuthCheck] decides on: the caller's token and

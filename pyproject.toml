@@ -45,8 +45,8 @@ only-include = []
 exclude = ["/*"]
 
 [tool.hatch.build.targets.sdist]
-# The TypeScript package in ts/ ships to npm, not in the Python sdist.
-exclude = ["/ts", "/.changeset", "/package.json", "/package-lock.json"]
+# The other languages ship to their own registries, not in the Python sdist.
+exclude = ["/ts", "/.changeset", "/package.json", "/package-lock.json", "/go"]
 
 [tool.hatch.metadata]
 allow-direct-references = true
@@ -290,4 +290,5 @@ known-first-party = ["fastmcp", "fastmcp_remote"]
 # optIn), a deliberate typo under test (ture), and words that are spelled as meant.
 ignore-words-list = "asend,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable"
 ignore-regex = "caf%C3%A9|prompts/get's"
-skip = "package-lock.json"
+# go/ runs its own spell check (typos, `make spell` in go-ci.yml).
+skip = "package-lock.json,go/*,./go/*"

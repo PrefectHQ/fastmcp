@@ -6,7 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 func TestTokenCacheKeepsEntriesForTheTTLOrUntilTheTokenExpires(t *testing.T) {

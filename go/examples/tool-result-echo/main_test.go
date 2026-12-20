@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
 )
 
 func TestEchoMetadata(t *testing.T) {

@@ -159,7 +159,7 @@ fmt.Println(string(lastRecord(second).Data))
 
 ### Redis
 
-Use `redis.NewEventLog` from `github.com/prefectlabs/fastmcp-go/store/redis`
+Use `redis.NewEventLog` from `github.com/PrefectHQ/fastmcp/go/store/redis`
 to share events across replicas and keep cursors valid across restarts.
 Here `goredis` is `github.com/redis/go-redis/v9`. Keep the client open for
 the life of the server.

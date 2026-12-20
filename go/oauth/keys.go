@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"unicode/utf8"
 
-	"github.com/prefectlabs/fastmcp-go/store/encrypted"
+	"github.com/PrefectHQ/fastmcp/go/store/encrypted"
 )
 
 // The salts Python FastMCP's OAuth proxy derives its keys with. They are
