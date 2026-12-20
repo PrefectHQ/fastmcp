@@ -1,0 +1,79 @@
+name: Zig release
+
+# Zig has no package registry: a project depends on a package by the URL of
+# a tarball and its hash. Pushing a zig/vX.Y.Z tag checks that the tag
+# matches the version in zig/build.zig.zon, runs the tests, and attaches a
+# tarball of zig/ to a GitHub release, with build.zig.zon at its root as
+# `zig fetch` needs. Python's v* tags never match this filter.
+on:
+  push:
+    tags: ["zig/v*"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: zig
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-zig
+      - name: Check build.zig.zon matches the tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#zig/v}"
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag $TAG does not end in a semantic version like v1.2.3"
+            exit 1
+          fi
+          got="$(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' build.zig.zon)"
+          if [[ "$got" != "$version" ]]; then
+            echo "::error::build.zig.zon sets version to '$got'; expected '$version'. Update it before tagging."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Run the tests
+        run: zig build test --summary all
+      - name: Build the tarball
+        id: tarball
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          name="fastmcp-zig-$VERSION"
+          git archive --format=tar.gz --prefix="$name/" -o "$RUNNER_TEMP/$name.tar.gz" HEAD:zig
+          echo "path=$RUNNER_TEMP/$name.tar.gz" >> "$GITHUB_OUTPUT"
+          # The hash a dependent project writes in its build.zig.zon.
+          echo "hash=$(cd "$RUNNER_TEMP" && zig fetch "$name.tar.gz")" >> "$GITHUB_OUTPUT"
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TARBALL: ${{ steps.tarball.outputs.path }}
+          HASH: ${{ steps.tarball.outputs.hash }}
+          REPO: ${{ github.repository }}
+        run: |
+          url="https://github.com/$REPO/releases/download/$TAG/$(basename "$TARBALL")"
+          {
+            echo "Add it to a project with:"
+            echo
+            echo '```sh'
+            echo "zig fetch --save=fastmcp $url"
+            echo '```'
+            echo
+            echo "Package hash: \`$HASH\`"
+          } > "$RUNNER_TEMP/notes.md"
+          # The repository's latest release stays the Python one.
+          gh release create "$TAG" "$TARBALL" --repo "$REPO" \
+            --title "FastMCP for Zig $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest=false

@@ -8,6 +8,7 @@ from flows.compiled_runners import (
     gotest_result,
     module_of,
     package_of,
+    zig_result,
 )
 
 
@@ -214,3 +215,43 @@ def test_rust_runner_runs_each_package_once_with_its_targets(tmp_path, monkeypat
     assert result["cases"][0]["id"] == (
         "fastmcp-rs::tests/tools.rs::tool_calls_return_text"
     )
+
+
+ZIG_PASS = """test
++- run test 50 pass (50 total) 518ms MaxRSS:16M
+   +- compile test debug native success 3s MaxRSS:284M
+Build Summary: 3/3 steps succeeded; 50/50 tests passed
+"""
+
+ZIG_FAIL = """test
++- run test 51 pass, 1 fail (52 total)
+error: 'tests.test.one fails' failed:
+       src/tests.zig:3:20: 0x1ef91b9 in test.one fails (root.zig)
+Build Summary: 1/3 steps succeeded (1 failed); 51/52 tests passed (1 failed)
+"""
+
+ZIG_BROKEN = """error: 1 compilation errors
+Build Summary: 0/3 steps succeeded (1 failed)
+test transitive failure
+"""
+
+
+def test_zig_output_maps_to_the_same_statuses_as_pytest():
+    passed = zig_result(go_command(0), ZIG_PASS, ["test"])
+    assert passed["status"] == "passed"
+    assert [case["state"] for case in passed["cases"]] == ["passed"]
+
+    failed = zig_result(go_command(1), ZIG_FAIL, ["test"])
+    assert failed["status"] == "test_failure"
+    assert failed["cases"][0]["id"] == "tests.test.one fails"
+    assert "src/tests.zig:3:20" in failed["cases"][0]["detail"]
+
+    assert zig_result(go_command(0, True), "", ["test"])["status"] == (
+        "environment_failure"
+    )
+
+
+def test_zig_tests_that_do_not_compile_are_a_collection_failure():
+    result = zig_result(go_command(1), ZIG_BROKEN, ["test"])
+    assert result["status"] == "collection_failure"
+    assert "compilation errors" in result["reason"]

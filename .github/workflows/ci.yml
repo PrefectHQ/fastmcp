@@ -39,6 +39,7 @@ jobs:
       ts: ${{ steps.classify.outputs.ts }}
       go: ${{ steps.classify.outputs.go }}
       rust: ${{ steps.classify.outputs.rust }}
+      zig: ${{ steps.classify.outputs.zig }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -116,10 +117,18 @@ jobs:
       contents: read
     uses: ./.github/workflows/rust-ci.yml
 
+  zig:
+    name: Zig
+    needs: changes
+    if: needs.changes.outputs.zig == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/zig-ci.yml
+
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, static, python, python-docs, ts, go, rust]
+    needs: [changes, static, python, python-docs, ts, go, rust, zig]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}

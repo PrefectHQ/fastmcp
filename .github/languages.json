@@ -53,5 +53,16 @@
     "docs": [],
     "tests": "^rust/(.+/)?tests/[^/]+\\.rs$",
     "skill": ".agents/skills/rust-tests/SKILL.md"
+  },
+  "zig": {
+    "name": "Zig",
+    "paths": [
+      "^zig/",
+      "^\\.github/workflows/zig-(ci|release)\\.yml$",
+      "^\\.github/actions/setup-zig/"
+    ],
+    "docs": [],
+    "tests": "^zig/(src/[^/]*tests\\.zig|pbt/[^/]+\\.zig)$",
+    "skill": ".agents/skills/zig-tests/SKILL.md"
   }
 }
