@@ -258,8 +258,10 @@ def pr_context(github: GitHub, pr: dict) -> dict:
             "additions": item["additions"],
             "deletions": item["deletions"],
         }
-        for item in github.pages(f"repos/{REPOSITORY}/pulls/{number}/files")
-    ][:MAX_FILES]
+        for item in github.pages(
+            f"repos/{REPOSITORY}/pulls/{number}/files", most=MAX_FILES
+        )
+    ]
     return {
         "number": number,
         "title": pr["title"],

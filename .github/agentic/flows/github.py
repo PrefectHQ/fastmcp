@@ -95,7 +95,9 @@ class GitHub:
                 time.sleep(delays[attempt])
         raise AssertionError("unreachable")
 
-    def pages(self, path: str) -> list[dict]:
+    def pages(self, path: str, most: int | None = None) -> list[dict]:
+        """Every row, or an error when there are too many to read. With `most`, the
+        first rows up to that many, for callers that keep only those."""
         result = []
         for page in range(1, 11):
             separator = "&" if "?" in path else "?"
@@ -103,6 +105,8 @@ class GitHub:
             if not isinstance(batch, list):
                 raise ValueError("Expected a complete GitHub collection")
             result.extend(batch)
+            if most is not None and len(result) >= most:
+                return result[:most]
             if len(batch) < 100:
                 return result
         raise ValueError("GitHub collection exceeded the publication bound")

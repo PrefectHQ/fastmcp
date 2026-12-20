@@ -246,7 +246,10 @@ def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
     if not isinstance(pull, dict):
         return {"unavailable": True}
     head = (pull.get("head") or {}).get("sha")
-    files = pages(f"{ROOT}/pulls/{number}/files")
+    # One page covers everything kept below, and a big import has more files than
+    # `pages` will list.
+    files = read(f"{ROOT}/pulls/{number}/files?per_page=100&page=1")
+    files = files if isinstance(files, list) else []
     diff, used = [], 0
     for changed in files:
         patch = changed.get("patch") or ""
@@ -271,7 +274,7 @@ def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
             }
             for f in files[:60]
         ],
-        "files_left_out": max(0, len(files) - 60),
+        "files_left_out": max(0, (pull.get("changed_files") or len(files)) - 60),
         "diff": "\n".join(diff),
         "reviews": talk(pages(f"{ROOT}/pulls/{number}/reviews"), 15, 1500),
         "review_comments": talk(pages(f"{ROOT}/pulls/{number}/comments"), 20, 600),
