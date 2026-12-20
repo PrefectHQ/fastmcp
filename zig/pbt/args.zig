@@ -67,15 +67,17 @@ const App = struct {
     }
 };
 
-const Server = fastmcp.Server(App, .{
-    .name = "pbt",
-    .version = "0",
-    // These properties check the schema against the arguments as sent; the
-    // default coercion of "3" to 3 has its own tests in src/tests.zig.
-    .strict_input_validation = true,
-    .tools = .{ .scalars = .{}, .defaults = .{}, .nested = .{}, .float = .{}, .form = .{} },
-    .extensions = .{ .@"com.example/pbt" = .{ .methods = .{ .@"pbt/n" = "extension", .@"pbt/float" = "extensionFloat" } } },
-});
+const Server = ServerWith(false);
+
+fn ServerWith(comptime strict: bool) type {
+    return fastmcp.Server(App, .{
+        .name = "pbt",
+        .version = "0",
+        .strict_input_validation = strict,
+        .tools = .{ .scalars = .{}, .defaults = .{}, .nested = .{}, .float = .{}, .form = .{} },
+        .extensions = .{ .@"com.example/pbt" = .{ .methods = .{ .@"pbt/n" = "extension", .@"pbt/float" = "extensionFloat" } } },
+    });
+}
 
 const Number = struct { text: []const u8, int: ?i256 = null };
 
@@ -108,6 +110,62 @@ fn intOf(text: []const u8) ?i256 {
 
 const strings = [_][]const u8{ "", "a", "red", "green", "0", "1.5", "null", "é😀", "\"\\\n", "abcd", "\x00" };
 
+/// What a string means to a server that reads strings leniently, per target:
+/// the spelling (one of `numbers`) of an integer or a float, or a boolean.
+const Spelling = struct { text: []const u8, int: ?[]const u8 = null, float: ?[]const u8 = null, boolean: ?bool = null };
+
+const spellings = [_]Spelling{
+    .{ .text = "0", .int = "0", .float = "0", .boolean = false },
+    .{ .text = "1", .int = "1", .float = "1", .boolean = true },
+    .{ .text = " 1 ", .int = "1", .float = "1" },
+    .{ .text = "-1.0", .int = "-1", .float = "-1" },
+    .{ .text = "2_55", .int = "255", .float = "255" },
+    .{ .text = "2__55" },
+    .{ .text = "1.5", .float = "1.5" },
+    .{ .text = "1e2", .float = "1e2" },
+    .{ .text = "9007199254740993", .int = "9007199254740993", .float = "9007199254740993" },
+    .{ .text = "18446744073709551615", .int = "18446744073709551615", .float = "18446744073709551615" },
+    .{ .text = "18446744073709551616", .float = "18446744073709551616.0" },
+    .{ .text = "nan" },
+    .{ .text = "True", .boolean = true },
+    .{ .text = "off", .boolean = false },
+    .{ .text = " true " },
+};
+
+/// `v` as a lenient server reads it for a `T`.
+fn read(comptime T: type, arena: Allocator, v: json.Value) Allocator.Error!json.Value {
+    if (T == []const u8) return v;
+    switch (@typeInfo(T)) {
+        .int, .float, .bool => {
+            if (v != .string) return v;
+            const s = for (spellings) |s| {
+                if (std.mem.eql(u8, s.text, v.string)) break s;
+            } else return v;
+            return switch (@typeInfo(T)) {
+                .int => if (s.int) |text| .{ .number_string = text } else v,
+                .float => if (s.float) |text| .{ .number_string = text } else v,
+                else => if (s.boolean) |b| .{ .bool = b } else v,
+            };
+        },
+        .optional => |o| return read(o.child, arena, v),
+        .array, .pointer => {
+            if (v != .array) return v;
+            var out: json.Array = .init(arena);
+            for (v.array.items) |item| try out.append(try read(std.meta.Child(T), arena, item));
+            return .{ .array = out };
+        },
+        .@"struct" => |s| {
+            if (v != .object) return v;
+            var out = try v.object.clone(arena);
+            inline for (s.field_names, s.field_types) |name, F| {
+                if (out.getPtr(name)) |member| member.* = try read(F, arena, member.*);
+            }
+            return .{ .object = out };
+        },
+        else => return v,
+    }
+}
+
 /// Values are trees of null, bool, string, array, object and
 /// `number_string`, the last always the spelling of one of `numbers`.
 fn drawAny(case: *TestCase, arena: Allocator) !json.Value {
@@ -115,7 +173,7 @@ fn drawAny(case: *TestCase, arena: Allocator) !json.Value {
         0 => .null,
         1 => .{ .bool = try case.boolean() },
         2 => .{ .number_string = numbers[try case.index(numbers.len - 1)].text },
-        3 => .{ .string = strings[try case.index(strings.len)] },
+        3 => .{ .string = if (try case.boolean()) strings[try case.index(strings.len)] else spellings[try case.index(spellings.len)].text },
         4 => .{ .array = .init(arena) },
         else => .{ .object = .empty },
     };
@@ -130,6 +188,8 @@ comptime {
 /// now and then anything else.
 fn draw(comptime T: type, case: *TestCase, arena: Allocator) anyerror!json.Value {
     if (try case.int(u8, 0, 15) == 15) return drawAny(case, arena);
+    const scalar = T == bool or @typeInfo(T) == .int or @typeInfo(T) == .float;
+    if (scalar and try case.int(u8, 0, 7) == 7) return .{ .string = spellings[try case.index(spellings.len)].text };
     if (T == []const u8) return .{ .string = strings[try case.index(strings.len)] };
     switch (@typeInfo(T)) {
         .bool => return .{ .bool = try case.boolean() },
@@ -246,7 +306,7 @@ fn sameItems(comptime T: type, sent: json.Value, got: json.Value) bool {
 
 /// The verdict of the schema a client is actually given. Refusals alone
 /// cannot show it is wrong: the decoder behind it refuses too.
-fn published(name: []const u8, h: *fastmcp.testing.Harness(Server), arena: Allocator, sent: json.Value) !bool {
+fn published(name: []const u8, h: anytype, arena: Allocator, sent: json.Value) !bool {
     const listed = (try h.client.listTools(arena, null)).result;
     const schema = for (listed.get("tools").?.array.items) |tool| {
         if (std.mem.eql(u8, tool.object.get("name").?.string, name)) break tool.object.get("inputSchema").?;
@@ -259,12 +319,14 @@ fn published(name: []const u8, h: *fastmcp.testing.Harness(Server), arena: Alloc
 const Outcome = enum { admitted, refused };
 var tool_tally: hegel.Tally(Outcome) = .{};
 
-fn checkTool(comptime T: type, comptime name: []const u8, case: *TestCase, h: *fastmcp.testing.Harness(Server), app: *App, arena: Allocator) !void {
+fn checkTool(comptime strict: bool, comptime T: type, comptime name: []const u8, case: *TestCase, h: anytype, app: *App, arena: Allocator) !void {
     const sent = try draw(T, case, arena);
     if (sent != .object) return error.Reject;
     case.note("{s}({s})", .{ name, try json.Stringify.valueAlloc(arena, sent, .{}) });
-    const admitted = admits(T, sent);
-    if (admitted != try published(name, h, arena, sent)) return case.fail("the published schema disagrees with the documented one");
+    if (admits(T, sent) != try published(name, h, arena, sent)) return case.fail("the published schema disagrees with the documented one");
+    const means = if (strict) sent else try read(T, arena, sent);
+    const admitted = admits(T, means);
+    if (!strict and admitted and !admits(T, sent)) case.event("arguments only a lenient server takes");
     tool_tally.step(if (admitted) .admitted else .refused);
     const before = app.calls;
     const response = h.client.callTool(arena, name, sent) catch |err| {
@@ -281,18 +343,18 @@ fn checkTool(comptime T: type, comptime name: []const u8, case: *TestCase, h: *f
     const failed = if (result.get("isError")) |e| e.bool else false;
     if (!admitted) {
         case.event("arguments outside the schema");
-        if (!failed) return case.fail("arguments outside the published schema were accepted");
+        if (!failed) return case.fail(if (strict) "arguments outside the published schema were accepted" else "arguments with no lenient reading were accepted");
         if (app.calls != before) return case.fail("refused arguments reached the application");
         return;
     }
     case.event("arguments inside the schema");
     if (failed) {
         case.note("{s}", .{fastmcp.testing.firstText(result) orelse ""});
-        return case.fail("arguments inside the published schema were refused");
+        return case.fail(if (strict) "arguments inside the published schema were refused" else "arguments with a lenient reading were refused");
     }
     if (app.calls != before + 1) return case.fail("a tool did not run exactly once");
     const got = result.get("structuredContent") orelse return case.fail("a structured result is missing");
-    if (!same(T, sent, got)) {
+    if (!same(T, means, got)) {
         case.note("got {s}", .{try json.Stringify.valueAlloc(arena, got, .{})});
         return case.fail("a tool's echoed arguments changed or break its output schema");
     }
@@ -303,17 +365,21 @@ fn toolArguments(_: void, case: *TestCase) anyerror!void {
     defer state.deinit();
     const arena = state.allocator();
     tool_tally.case();
+    if (try case.boolean()) try toolCalls(true, case, arena) else try toolCalls(false, case, arena);
+}
+
+fn toolCalls(comptime strict: bool, case: *TestCase, arena: Allocator) !void {
     var app: App = .{};
-    var h: fastmcp.testing.Harness(Server) = undefined;
+    var h: fastmcp.testing.Harness(ServerWith(strict)) = undefined;
     try h.start(std.testing.io, gpa, &app);
     defer h.stop();
     // Several calls on one connection: each must be unaffected by the
     // refusals before it.
     const calls = try case.int(usize, 1, 4);
     for (0..calls) |_| switch (try case.index(3)) {
-        0 => try checkTool(Scalars, "scalars", case, &h, &app, arena),
-        1 => try checkTool(Defaults, "defaults", case, &h, &app, arena),
-        else => try checkTool(Nested, "nested", case, &h, &app, arena),
+        0 => try checkTool(strict, Scalars, "scalars", case, &h, &app, arena),
+        1 => try checkTool(strict, Defaults, "defaults", case, &h, &app, arena),
+        else => try checkTool(strict, Nested, "nested", case, &h, &app, arena),
     };
     tool_tally.finish(calls);
 }
