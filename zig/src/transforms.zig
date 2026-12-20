@@ -234,6 +234,7 @@ pub const Visibility = struct {
     arena: std.heap.ArenaAllocator,
     lock: Io.Mutex = .init,
     rules: std.ArrayList(Rule) = .empty,
+    changes: std.atomic.Value(u64) = .init(0),
 
     pub const Rule = struct { enabled: bool, of: Selector };
 
@@ -254,6 +255,11 @@ pub const Visibility = struct {
         const before = v.rules.items.len;
         errdefer v.rules.shrinkRetainingCapacity(before);
         for (rules) |rule| v.rules.appendAssumeCapacity(.{ .enabled = rule.enabled, .of = try rule.of.copy(a) });
+        _ = v.changes.fetchAdd(1, .release);
+    }
+
+    pub fn generation(v: *const Visibility) u64 {
+        return v.changes.load(.acquire);
     }
 
     pub fn listComponents(v: *Visibility, comptime kind: Kind, ctx: *Context, items: []const Component(kind)) anyerror![]const Component(kind) {

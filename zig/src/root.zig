@@ -270,7 +270,7 @@ pub const Context = struct {
     }
 
     fn publish(ctx: *Context, change: mcp.hub.Change) Allocator.Error!void {
-        if (change != .resource_updated) if (ctx.news) |news| return news.publish(ctx.io, change);
+        if (ctx.news) |news| if (change == .resource_updated) news.update(ctx.io) else return news.publish(ctx.io, change);
         if (ctx.request) |req| return req.publish(change);
         const hub = ctx.hub orelse return;
         return hub.publish(ctx.io, change);
@@ -928,6 +928,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         /// `Context.notifyResourceUpdated` from outside a request, such as a
         /// background task.
         pub fn notifyResourceUpdated(self: *Self, io: Io, uri: []const u8) Allocator.Error!void {
+            self.handler.news.update(io);
             return self.mcp.publish(io, .{ .resource_updated = uri });
         }
 
@@ -1197,6 +1198,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 try h.visibility.add(io, visibility_rules);
                 try h.changes.append(h.arena.allocator(), .of(&h.visibility));
                 h.all = .{ .inner = .of(&h.joined), .transforms = h.changes.items };
+                h.news.generationFn = generationOf;
 
                 var started: usize = 0;
                 errdefer inline for (@typeInfo(Children).@"struct".field_types, 0..) |Child, i| {
@@ -1258,11 +1260,18 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 if (inner) |news| try news.follow(h.io, h.arena.child_allocator, &h.news);
                 h.sources.appendAssumeCapacity(if (layers.items.len == 0) source else .of(layered));
                 h.joined.providers = h.sources.items;
+                _ = h.news.changes.fetchAdd(1, .release);
+            }
+
+            fn generationOf(news: *providers.News) u64 {
+                const h: *Core = @alignCast(@fieldParentPtr("news", news));
+                return h.news.changes.load(.acquire) +% h.all.generation();
             }
 
             fn addTransform(h: *Core, transform: Transform) Allocator.Error!void {
                 try h.changes.insert(h.arena.allocator(), h.changes.items.len - 1, transform);
                 h.all.transforms = h.changes.items;
+                _ = h.news.changes.fetchAdd(1, .release);
             }
 
             fn context(h: *Core, req: *mcp.Request) Context {
@@ -1391,6 +1400,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
                 pub fn news(m: *const Mounted) ?*providers.News {
                     return &m.core.news;
+                }
+
+                pub fn generation(m: *const Mounted) u64 {
+                    return m.core.news.generation();
                 }
 
                 pub fn addRoutes(m: *const Mounted, arena: Allocator, out: *std.ArrayList(routes.Route)) Allocator.Error!void {
@@ -2515,6 +2528,8 @@ test {
     _ = routes;
     _ = @import("serving_tests.zig");
     _ = @import("store.zig");
+    _ = @import("wire.zig");
+    _ = @import("cache_tests.zig");
     _ = transforms;
     _ = @import("events_client.zig");
     _ = @import("middleware_tests.zig");

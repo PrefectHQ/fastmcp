@@ -11,4 +11,7 @@
     .{ .name = "registry: removing one version removes them all", .file = "src/registry.zig", .old = "(version == null or eql(u8, item.version orelse \"\", version.?))", .new = "(version == null or version != null)" },
     .{ .name = "tool changes: a hidden argument's default is not sent", .file = "src/tool_changes.zig", .old = "else a.default orelse continue;", .new = "else continue;" },
     .{ .name = "tool changes: an argument still answers to its old name", .file = "src/tool_changes.zig", .old = "if (eql(u8, a.new, name)) break;", .new = "if (eql(u8, a.new, name) or eql(u8, a.old, name)) break;" },
+    .{ .name = "cache: hiding a tool does not forget its answers", .file = "src/transforms.zig", .old = "return v.changes.load(.acquire);", .new = "return v.changes.load(.acquire) * 0;" },
+    .{ .name = "cache: removing a tool does not forget its answers", .file = "src/registry.zig", .old = "return r.changes.load(.acquire);", .new = "return r.changes.load(.acquire) * 0;" },
+    .{ .name = "cache: versions of a tool share an answer", .file = "src/middleware/cache.zig", .old = "optional(&h, ctx.version);", .new = "optional(&h, if (ctx.version == null) null else \"\");" },
 }

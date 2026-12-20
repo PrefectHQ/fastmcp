@@ -127,7 +127,14 @@ pub fn main(init: std.process.Init) !void {
   `onMessage`, `onRequest`, `onCallTool` and the rest of FastMCP's. a hook
   can change what it passes on, change or replace the answer, or refuse.
   `fastmcp.middleware` has FastMCP's own: `Timing`, `Logging`,
-  `ErrorHandling`, `Retry`, `RateLimit`, `SlidingWindow`, `ResponseLimit`.
+  `ErrorHandling`, `Retry`, `RateLimit`, `SlidingWindow`, `ResponseLimit`,
+  `ResponseCache`.
+- **cached answers.** `ResponseCache.init(gpa, .{})` answers a repeated call,
+  read, prompt or list from the first answer, for the same caller only, and
+  forgets when a tool is hidden, removed or announced as changed. leave out
+  tools that do something (`.except_tools`). `.shared` keeps the answers in a
+  `fastmcp.Store`, for replicas. `fastmcp.MemoryStore` is one;
+  `fastmcp.testing.checkStore` checks your own.
 - **asking the user.** `ctx.elicit("when", struct { date: []const u8 }, "When?")`
   returns `.accept`/`.decline`/`.cancel`; with no answer yet the tool stops,
   the client gets an `input_required` result whose form is `T`'s schema, and
