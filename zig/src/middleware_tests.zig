@@ -395,3 +395,193 @@ test "a question is an answer to middleware, not a failure" {
     try testing.expectEqualStrings("ada", try h.callText(arena, "ask", .{}));
     try testing.expect(std.mem.indexOf(u8, trace.lines.items, "failed") == null);
 }
+
+/// Collects the lines of the built-in middleware.
+const Lines = struct {
+    lock: std.Io.Mutex = .init,
+    all: std.ArrayList(u8) = .empty,
+
+    fn sink(l: *Lines) mw.Sink {
+        return .{ .context = l, .writeFn = write };
+    }
+
+    fn write(context: ?*anyopaque, level: std.log.Level, line: []const u8) void {
+        const l: *Lines = @ptrCast(@alignCast(context.?));
+        l.lock.lockUncancelable(testing.io);
+        defer l.lock.unlock(testing.io);
+        l.all.print(testing.allocator, "{s}: {s}\n", .{ @tagName(level), line }) catch {};
+    }
+
+    fn has(l: *Lines, part: []const u8) !void {
+        if (std.mem.indexOf(u8, l.all.items, part) != null) return;
+        std.debug.print("no {s} in:\n{s}", .{ part, l.all.items });
+        return error.TestExpectedLine;
+    }
+};
+
+const Shop = struct {
+    timing: mw.Timing,
+    detailed: mw.DetailedTiming,
+    plain: mw.Logging,
+    structured: mw.Logging,
+    errors: mw.ErrorHandling,
+    retry: mw.Retry,
+    size: mw.ResponseLimit,
+    calls: usize = 0,
+
+    pub fn order(app: *Shop, args: struct { failures: usize }) ![]const u8 {
+        app.calls += 1;
+        if (app.calls <= args.failures) return error.ConnectionResetByPeer;
+        return "ordered";
+    }
+
+    pub fn find() ![]const u8 {
+        return error.FileNotFound;
+    }
+
+    pub fn refuse(ctx: *Context) ![]const u8 {
+        return ctx.fail("sold out", .{});
+    }
+
+    pub fn big(ctx: *Context) ![]const u8 {
+        const accents = try ctx.arena.alloc(u8, 4000);
+        for (accents, 0..) |*c, i| c.* = "\u{e9}"[i % 2];
+        return accents;
+    }
+
+    pub fn small() struct { n: u8 } {
+        return .{ .n = 1 };
+    }
+
+    pub fn shelf() ![]const u8 {
+        return error.FileNotFound;
+    }
+};
+
+fn shopOf(lines: *Lines) Shop {
+    return .{
+        .timing = .{ .sink = lines.sink() },
+        .detailed = .{ .sink = lines.sink() },
+        .plain = .{ .sink = lines.sink(), .include_payloads = true, .max_payload_length = 12, .methods = &.{"tools/call"} },
+        .structured = .{ .sink = lines.sink(), .structured = true, .include_payload_length = true, .estimate_payload_tokens = true },
+        .errors = .{ .gpa = testing.allocator, .sink = lines.sink() },
+        .retry = .{ .sink = lines.sink(), .base_delay = .fromMilliseconds(1) },
+        .size = .{ .sink = lines.sink(), .max_size = 500, .tools = &.{"big"} },
+    };
+}
+
+const ShopServer = fastmcp.Server(Shop, .{
+    .name = "shop",
+    .version = "1.0.0",
+    .middleware = .{ "timing", "detailed", "plain", "structured", "errors", "retry", "size" },
+    .tools = .{ .order = .{}, .find = .{}, .refuse = .{}, .big = .{}, .small = .{} },
+    .resources = .{ .shelf = .{ .uri = "shop://shelf" } },
+});
+
+test "the built-in middleware logs, retries and gives errors their codes" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var lines: Lines = .{};
+    defer lines.all.deinit(testing.allocator);
+    var app = shopOf(&lines);
+    defer app.errors.deinit();
+    var h: testing_mod.Harness(ShopServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    try testing.expectEqualStrings("ordered", try h.callText(arena, "order", .{ .failures = 2 }));
+    try testing.expectEqual(@as(usize, 3), app.calls);
+    try lines.has("info: Request tools/call completed in ");
+    try lines.has("info: Tool 'order' completed in ");
+    try lines.has("info: event=request_start method=tools/call source=client payload={\"name\":\"ord...\n");
+    try lines.has("info: event=request_success method=tools/call source=client duration_ms=");
+    try lines.has("info: {\"event\":\"request_start\",\"method\":\"tools/call\",\"source\":\"client\",\"payload_tokens\":");
+    try lines.has("warn: Request tools/call failed (attempt 1/4): ConnectionResetByPeer. Retrying in 0.0s...");
+    try lines.has("warn: Request tools/call failed (attempt 2/4)");
+
+    // Retries run out, and the last error is the answer.
+    app.calls = 0;
+    const lost = try h.call(arena, "order", .{ .failures = 9 });
+    try testing.expectEqual(@as(usize, 4), app.calls);
+    try testing.expectEqual(@as(i64, -32603), lost.failure.code);
+    try testing.expectEqualStrings("Internal error: ConnectionResetByPeer", lost.failure.message);
+
+    const missing = try h.call(arena, "find", .{});
+    try testing.expectEqual(@as(i64, -32001), missing.failure.code);
+    const shelf = try h.client.readResource(arena, "shop://shelf");
+    try testing.expectEqual(@as(i64, -32002), shelf.failure.code);
+    try testing.expectEqualStrings("Resource not found: FileNotFound", shelf.failure.message);
+    const invalid = try h.call(arena, "order", .{ .failures = "lots" });
+    try testing.expectEqual(@as(i64, -32602), invalid.failure.code);
+    const sold_out = try h.call(arena, "refuse", .{});
+    try testing.expectEqualStrings("Internal error: sold out", sold_out.failure.message);
+    const unknown = try h.call(arena, "steal", .{});
+    try testing.expectEqualStrings("Unknown tool", unknown.failure.message);
+    try lines.has("err: Error in tools/call: ToolFailed: sold out");
+    try lines.has("info: Tool 'refuse' failed after ");
+    try lines.has("err: {\"event\":\"request_error\",\"method\":\"resources/read\"");
+    try testing.expectEqual(@as(u64, 1), app.errors.count(testing.io, error.FileNotFound, "tools/call"));
+    try testing.expectEqual(@as(u64, 1), app.errors.count(testing.io, error.FileNotFound, "resources/read"));
+
+    // Left as they are, a tool's errors are results the model reads.
+    app.errors.transform_errors = false;
+    try testing.expectEqualStrings("sold out", text(try h.call(arena, "refuse", .{})));
+}
+
+test "a result over the limit is cut to a text that fits, and the tool is listed without an output schema" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var lines: Lines = .{};
+    defer lines.all.deinit(testing.allocator);
+    var app = shopOf(&lines);
+    defer app.errors.deinit();
+    var h: testing_mod.Harness(ShopServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const cut = try h.callText(arena, "big", .{});
+    try testing.expect(std.unicode.utf8ValidateSlice(cut));
+    try testing.expect(std.mem.endsWith(u8, cut, "\u{e9}\n\n[Response truncated due to size limit]"));
+    try testing.expect(cut.len > 400 and cut.len < 500);
+    try lines.has("warn: Tool 'big' response exceeds size limit: ");
+
+    const tools = (try h.client.listTools(arena, null)).result.get("tools").?.array.items;
+    for (tools) |tool| {
+        const name = tool.object.get("name").?.string;
+        try testing.expectEqual(std.mem.eql(u8, name, "big"), tool.object.get("outputSchema") == null);
+    }
+}
+
+const Busy = struct {
+    limit: mw.RateLimit,
+
+    pub fn ping() []const u8 {
+        return "pong";
+    }
+
+    fn whoever(_: *Context) []const u8 {
+        return "ada";
+    }
+};
+
+test "too many requests are refused by the client's name" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var app: Busy = .{ .limit = .{ .gpa = testing.allocator, .max_requests_per_second = 0, .burst_capacity = 1000, .client_of = Busy.whoever } };
+    defer app.limit.deinit();
+    const BusyServer = fastmcp.Server(Busy, .{ .name = "busy", .version = "1", .middleware = .{"limit"}, .tools = .{ .ping = .{} } });
+    var h: testing_mod.Harness(BusyServer) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    var allowed: usize = 0;
+    const refused = while (allowed < 1001) : (allowed += 1) {
+        const response = try h.call(arena, "ping", .{});
+        if (response == .failure) break response.failure;
+    } else return error.TestNeverRefused;
+    try testing.expect(allowed >= 900);
+    try testing.expectEqual(@as(i64, -32000), refused.code);
+    try testing.expectEqualStrings("Rate limit exceeded for client: ada", refused.message);
+}

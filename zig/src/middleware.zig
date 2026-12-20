@@ -37,12 +37,38 @@
 //! `ctx.reject`. It becomes the client's answer only once every middleware
 //! has seen it, so a hook may also replace it.
 //!
+//! The ones python FastMCP ships are here too: `Timing`, `DetailedTiming`,
+//! `Logging`, `ErrorHandling`, `Retry`, `RateLimit`, `SlidingWindow` and
+//! `ResponseLimit`. Each is a field of the app like your own:
+//!
+//! ```zig
+//! const App = struct {
+//!     limits: fastmcp.middleware.RateLimit,
+//!     timing: fastmcp.middleware.Timing = .{},
+//! };
+//! // ... .middleware = .{ "timing", "limits" }
+//! ```
+//!
 //! A request that fails before it reaches the app (its params do not parse)
 //! is seen by `onMessage` and `onRequest` alone, as an `error.Rejected` whose
 //! answer has already been sent.
 
 const std = @import("std");
 const json = std.json;
+
+const log = @import("middleware/log.zig");
+const errors = @import("middleware/errors.zig");
+const limits = @import("middleware/limits.zig");
+
+pub const Sink = log.Sink;
+pub const Timing = log.Timing;
+pub const DetailedTiming = log.DetailedTiming;
+pub const Logging = log.Logging;
+pub const ErrorHandling = errors.ErrorHandling;
+pub const Retry = errors.Retry;
+pub const RateLimit = limits.RateLimit;
+pub const SlidingWindow = limits.SlidingWindow;
+pub const ResponseLimit = limits.ResponseLimit;
 
 const mcp = @import("mcp");
 const schema = mcp.schema;
@@ -269,4 +295,10 @@ fn checkHooks(comptime M: type) void {
         hooks += 1;
     }
     if (hooks == 0) @compileError("middleware " ++ @typeName(M) ++ " has no pub hook (see fastmcp.middleware)");
+}
+
+test {
+    _ = log;
+    _ = errors;
+    _ = limits;
 }
