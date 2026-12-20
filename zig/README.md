@@ -144,6 +144,11 @@ pub fn main(init: std.process.Init) !void {
 - **the context.** `ctx.arena` (lives for the request), `ctx.header(name)`
   (HTTP request headers, e.g. an identity a gateway injects), `ctx.auth()`,
   `ctx.progress(...)`, `ctx.cancelled()`, `ctx.print(...)`.
+- **who may call.** `RunOptions.auth` takes a verifier. `fastmcp.auth.Jwt`
+  checks signed tokens against a key or the key set at a URL,
+  `auth.Introspection` asks the authorization server, `auth.StaticTokens`
+  is for development. a signed token must name this server as its audience,
+  unless `.audience` says otherwise. `ctx.auth()` is the verified caller.
 - **one way to run.** `Server.run(&app, init, .{})` serves streamable HTTP
   at `/mcp` on `--port`/`$PORT` (default 8000), or stdio with `--stdio`.
   binds `0.0.0.0` when `$PORT` is set (a platform runs it), loopback
