@@ -31,6 +31,7 @@ body:
         - TypeScript
         - Go
         - Rust
+        - Zig
     validations:
       required: true
 
@@ -87,6 +88,8 @@ body:
         For Go, paste the output of `go list -m github.com/PrefectHQ/fastmcp/go` and `go version`.
 
         For Rust, paste the `fastmcp-rs` lines of `cargo tree` and `rustc --version`.
+
+        For Zig, paste the `.fastmcp` entry of your `build.zig.zon` and `zig version`.
       render: Text
     validations:
       required: true

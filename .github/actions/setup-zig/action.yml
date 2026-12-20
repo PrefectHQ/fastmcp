@@ -1,0 +1,31 @@
+name: Set up Zig
+description: >-
+  Installs the Zig version that zig/build.zig.zon names as
+  minimum_zig_version, checked against the SHA-256 that ziglang.org
+  publishes, and adds it to PATH.
+runs:
+  using: composite
+  steps:
+    - name: Install Zig
+      shell: bash
+      working-directory: zig
+      run: |
+        version="$(sed -n 's/^ *\.minimum_zig_version = "\(.*\)",$/\1/p' build.zig.zon)"
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) platform=x86_64-linux ;;
+          Linux-ARM64) platform=aarch64-linux ;;
+          macOS-ARM64) platform=aarch64-macos ;;
+          macOS-X64) platform=x86_64-macos ;;
+          *) echo "::error::no Zig build for $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
+        esac
+        release="$(curl -fsSL https://ziglang.org/download/index.json | jq -c --arg v "$version" --arg p "$platform" '.[$v][$p]')"
+        if [ "$release" = null ]; then
+          echo "::error::ziglang.org lists no Zig $version for $platform"
+          exit 1
+        fi
+        dir="$RUNNER_TEMP/zig-$version"
+        curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" "$(jq -r .tarball <<< "$release")"
+        echo "$(jq -r .shasum <<< "$release")  $RUNNER_TEMP/zig.tar.xz" | shasum -a 256 -c -
+        mkdir -p "$dir"
+        tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$dir" --strip-components=1
+        echo "$dir" >> "$GITHUB_PATH"

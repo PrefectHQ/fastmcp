@@ -1,4 +1,4 @@
-"""Test runners for the compiled languages in this repository (go/, rust/).
+"""Test runners for the compiled languages in this repository (go/, rust/, zig/).
 
 Each runner installs its toolchain on first use, into a directory next to the
 verification's home, so a verification that never touches the language never
@@ -417,3 +417,143 @@ def combine_cargo_results(results: list[dict]) -> dict:
     if any(r["status"] == "test_failure" for r in results):
         combined["status"] = "test_failure"
     return combined
+
+
+ZIG_SUMMARY = re.compile(
+    r"^Build Summary: .*?(?P<passed>\d+)/(?P<total>\d+) tests passed", re.M
+)
+ZIG_FAILURE = re.compile(
+    r"^error: '(?P<name>[^']+)' (?P<how>failed|crashed|timed out)", re.M
+)
+
+
+def zig_result(command: dict, output: str, steps: list[str]) -> dict:
+    """Read `zig build --summary all` output the way pytest_result reads a
+    JUnit report.
+
+    `zig build` runs every test block in one step, so each failing test is a
+    case and the passing ones are counted together as one case per run. A run
+    whose summary reports no tests did not compile, which is a collection
+    failure, not a test outcome.
+    """
+    result = {
+        **command,
+        "status": "environment_failure",
+        "cases": [],
+        "reason": "zig build did not produce a completed test report",
+    }
+    if command["timed_out"]:
+        result["reason"] = "zig build timed out"
+        return result
+    if command["returncode"] not in {0, 1}:
+        result["reason"] = f"zig build exited with code {command['returncode']}"
+        return result
+    summary = ZIG_SUMMARY.search(output)
+    if summary is None:
+        if command["returncode"] == 1:
+            result["status"] = "collection_failure"
+            result["reason"] = "zig build could not build the tests: " + output[-6000:]
+        return result
+    for failure in ZIG_FAILURE.finditer(output):
+        detail = output[failure.end() : failure.end() + 2000]
+        result["cases"].append(
+            {"id": failure["name"], "state": "failure", "detail": detail}
+        )
+    if int(summary["passed"]):
+        result["cases"].append(
+            {
+                "id": f"zig build {' '.join(steps)} ({summary['passed']} passed)",
+                "state": "passed",
+                "detail": "",
+            }
+        )
+    states_seen = [case["state"] for case in result["cases"]]
+    ids = [case["id"] for case in result["cases"]]
+    if not states_seen or len(ids) != len(set(ids)):
+        return result
+    if command["returncode"] == 1 and "failure" in states_seen:
+        result["status"] = "test_failure"
+    elif command["returncode"] == 0 and "failure" not in states_seen:
+        result["status"] = "passed"
+    if result["status"] != "environment_failure":
+        result["reason"] = None
+    return result
+
+
+class ZigRunner:
+    """`zig build test` in zig/, plus the property tests when pbt/ changed."""
+
+    language = "zig"
+    # Zig unpacks dependencies into zig/zig-pkg; its caches are pointed
+    # outside the checkout (ZIG_GLOBAL_CACHE_DIR and --cache-dir below).
+    installed_dirs: tuple[str, ...] = ("zig/zig-pkg",)
+    lockfile = "zig/build.zig.zon"
+
+    def toolchain(self, repo: Path, env: dict[str, str]) -> Path:
+        root = toolchains(env)
+        manifest = (repo / "zig" / "build.zig.zon").read_text()
+        found = re.search(r'\.minimum_zig_version = "([^"]+)"', manifest)
+        if found is None:
+            raise ValueError("zig/build.zig.zon names no minimum_zig_version")
+        version = found[1]
+        directory = root / f"zig-{version}"
+        if (directory / "zig").is_file():
+            return directory
+        with urllib.request.urlopen(
+            "https://ziglang.org/download/index.json", timeout=60
+        ) as r:
+            release = json.load(r)[version]["x86_64-linux"]
+        download(release["tarball"], release["shasum"], root)
+        unpacked = root / release["tarball"].rsplit("/", 1)[-1].removesuffix(".tar.xz")
+        unpacked.rename(directory)
+        return directory
+
+    def setup(self, repo: Path, env: dict[str, str]) -> dict:
+        from flows.verification import execute
+
+        root = toolchains(env)
+        env["PATH"] = f"{self.toolchain(repo, env)}:{env['PATH']}"
+        env["ZIG_GLOBAL_CACHE_DIR"] = str(root / "zig-global-cache")
+        return execute(
+            ["zig", "build", "--fetch=all", "-Dhegel"],
+            repo / "zig",
+            env,
+            timeout=600,
+            address_space=None,
+        )
+
+    def run(
+        self,
+        repo: Path,
+        paths: list[str],
+        env: dict[str, str],
+        report: Path,
+        cache: str,
+        timeout: int,
+    ) -> dict:
+        from flows.verification import execute
+
+        steps = ["test"]
+        if any(path.startswith("zig/pbt/") for path in paths):
+            steps += ["pbt", "-Dhegel"]
+        stream = report.with_suffix(".log")
+        command = execute(
+            [
+                "sh",
+                "-c",
+                'exec zig build --summary all --cache-dir "$ZIG_LOCAL_CACHE" "$@" > "$ZIG_TEST_LOG" 2>&1',
+                "zig-build",
+                *steps,
+            ],
+            repo / "zig",
+            {
+                **env,
+                "ZIG_TEST_LOG": str(stream),
+                "ZIG_LOCAL_CACHE": str(toolchains(env) / "zig-local-cache"),
+            },
+            timeout=timeout,
+            address_space=None,
+        )
+        output = stream.read_text(errors="replace") if stream.is_file() else ""
+        report.write_text(output[-5_000_000:])
+        return zig_result(command, output, steps)

@@ -46,7 +46,7 @@ exclude = ["/*"]
 
 [tool.hatch.build.targets.sdist]
 # The other languages ship to their own registries, not in the Python sdist.
-exclude = ["/ts", "/.changeset", "/package.json", "/package-lock.json", "/go", "/rust"]
+exclude = ["/ts", "/.changeset", "/package.json", "/package-lock.json", "/go", "/rust", "/zig"]
 
 [tool.hatch.metadata]
 allow-direct-references = true
