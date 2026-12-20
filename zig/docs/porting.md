@@ -78,6 +78,12 @@ feature: if it takes handlers, `mcp` takes handlers.
 - who answers when the first match is kept back or turned off, held against
   python on 168 requests: a mounted server's own stands in only for one that
   is turned off
+- skills by caller: a skill is offered when the caller can read every file of
+  it as its `SKILL.md` says, so checks, visibility, transforms and other
+  resources at its URIs all count; those of mounted servers are offered at
+  the URIs they have here. held against python on 1,650 requests. unlike
+  python, `mcp` words the refusal of a URI that cannot be a skill's, and
+  `resources/directory/read` exists (opt-in), showing what the caller can read
 - caching hints on the lists, `run()` (stdio or HTTP by argv/env),
   `testing.Harness`
 

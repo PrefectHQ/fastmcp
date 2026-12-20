@@ -13,6 +13,7 @@ const schema = mcp.schema;
 const versions = @import("versions.zig");
 const Context = @import("root.zig").Context;
 const Check = @import("access.zig").Check;
+const SkillFile = @import("catalog.zig").SkillFile;
 
 pub const Kind = enum {
     tool,
@@ -107,6 +108,9 @@ pub fn Component(comptime component_kind: Kind) type {
         refused: bool = false,
         /// Whether a mounted server has it, and so has a say when it runs.
         mounted: bool = false,
+        /// Set on a resource that is a file of a skill, which is how
+        /// `skills/list` finds it.
+        skill: if (kind == .resource) ?SkillFile else void = if (kind == .resource) null else {},
         handler: Handler(kind),
 
         /// The name or URI clients use.
@@ -188,6 +192,7 @@ pub fn Component(comptime component_kind: Kind) type {
                 .auth = checks,
                 .refused = c.refused,
                 .mounted = c.mounted,
+                .skill = if (kind == .resource) try copy(?SkillFile, arena, c.skill) else {},
                 .handler = c.handler,
             };
         }
