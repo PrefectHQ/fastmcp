@@ -722,12 +722,20 @@ export class Client implements IClient {
   // Events (SEP-3415 extension)
   // -------------------------------------------------------------------------
 
-  /** True when this client opted into {@link EVENTS_EXTENSION_ID} and the server advertises it on a modern connection. */
+  /**
+   * True when this client opted into {@link EVENTS_EXTENSION_ID} and the server advertises it on a modern connection.
+   *
+   * @experimental The MCP SDK's Events API may change in a minor release.
+   */
   supportsEvents(): boolean {
     return this._events?.supported ?? false
   }
 
-  /** Lists every event type the server publishes. */
+  /**
+   * Lists every event type the server publishes.
+   *
+   * @experimental The MCP SDK's Events API may change in a minor release.
+   */
   async listEvents(): Promise<EventDescriptor[]> {
     const events = this._eventsExtension()
     const listing = await this._reauthRetry(() => events.list())
@@ -738,6 +746,8 @@ export class Client implements IClient {
    * Subscribes to one event type. Resolves once the first exchange with the
    * server succeeds; iterate the subscription for its events and call
    * `cancel()` to stop.
+   *
+   * @experimental The MCP SDK's Events API may change in a minor release.
    */
   async subscribeEvents<T = Record<string, unknown>>(
     options: SubscribeOptions,
