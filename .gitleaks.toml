@@ -29,6 +29,9 @@ paths = [
   '''(^|/)go/.+_test\.go$''',
   # The same fixtures in the Rust port's integration tests.
   '''(^|/)rust/crates/[^/]+/tests/''',
+  # Zig's fetched dependencies and build cache.
+  '''(^|/)zig-pkg/''',
+  '''(^|/)\.zig-cache/''',
 ]
 
 # Matched against the detected secret text itself, not file:line - stable
