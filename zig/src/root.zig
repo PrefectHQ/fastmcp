@@ -65,6 +65,11 @@ pub const Provider = providers.Provider;
 pub const Transform = providers.Transform;
 /// The transforms fastmcp ships.
 pub const transforms = @import("transforms.zig");
+const routes = @import("routes.zig");
+/// Plain HTTP endpoints beside the MCP one (`.routes`).
+pub const RouteOptions = routes.RouteOptions;
+pub const HttpRequest = routes.HttpRequest;
+pub const HttpResponse = routes.HttpResponse;
 /// Components added and removed while the server runs.
 pub const Registry = @import("registry.zig").Registry;
 /// Component versions: their order, and ranges of them.
@@ -656,6 +661,11 @@ pub const RunOptions = struct {
 ///   returns `[]const []const u8`, a `Completion`, or an optional of either.
 ///   It is only asked about what the client can see. Without it the server
 ///   does not offer completions; one mounted elsewhere is not asked.
+/// - `.routes`: method name → `RouteOptions`: plain HTTP endpoints beside
+///   `/mcp`, as python FastMCP's `custom_route`, for `run` and `router`. The
+///   method takes the app and a `*HttpRequest` and returns an
+///   `HttpResponse`. A mounted server's routes are served too, after the
+///   app's own.
 /// - `.subscriptions`: serve `subscriptions/listen` and advertise
 ///   `listChanged` and `resources.subscribe` (default `true`, as python
 ///   FastMCP's `enable_subscriptions_listen`). Changes are announced with
@@ -761,6 +771,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
     };
 
     const completion: ?[]const u8 = if (@hasField(Spec, "completion")) spec.completion else null;
+    const route_spec = if (@hasField(Spec, "routes")) spec.routes else .{};
+    const route_names = @typeInfo(@TypeOf(route_spec)).@"struct".field_names;
 
     const tool_list = comptime blk: {
         var list: [tool_names.len]schema.Tool = undefined;
@@ -1053,6 +1065,15 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             return self.handler.visibility.add(io, &.{.{ .enabled = false, .of = of }});
         }
 
+        /// The HTTP routes of this server and of those mounted on it, for
+        /// `mcp.http.Options.fallback`, beside an MCP endpoint at
+        /// `endpoint`. `run` does this itself. `arena` holds the list.
+        pub fn router(self: *Self, arena: Allocator, endpoint: []const u8, fallback: ?mcp.http.Route) Allocator.Error!routes.Router {
+            var all: std.ArrayList(routes.Route) = .empty;
+            try self.handler.mounted.addRoutes(arena, &all);
+            return .{ .routes = all.items, .endpoint = endpoint, .io = self.handler.io, .fallback = fallback };
+        }
+
         /// Serves `app` until the process is stopped, on stdio or HTTP as
         /// argv and the environment say (see `RunOptions`).
         pub fn run(app: *App, init_: std.process.Init, run_options: RunOptions) !void {
@@ -1102,11 +1123,13 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 if (trimmed.len > 0) try hosts.append(gpa, trimmed);
             }
 
+            const defaults: mcp.http.Options = .{};
+            var beside = try self.router(init_.arena.allocator(), defaults.path, run_options.fallback);
             try mcp.http.serve(&self.mcp, io, gpa, .{
                 .address = address,
                 .port = port_number,
                 .allowed_hosts = hosts.items,
-                .fallback = run_options.fallback,
+                .fallback = beside.route(),
                 .auth = run_options.auth,
                 .response_mode = run_options.response_mode,
             });
@@ -1367,6 +1390,17 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     return &m.core.news;
                 }
 
+                pub fn addRoutes(m: *const Mounted, arena: Allocator, out: *std.ArrayList(routes.Route)) Allocator.Error!void {
+                    inline for (route_names) |method| {
+                        const options = comptime coerce(RouteOptions, @field(route_spec, method));
+                        comptime routes.checkPath(options.path);
+                        try out.append(arena, .{ .options = options, .ptr = m.core, .runFn = RouteMethod(method).run });
+                    }
+                    for (m.core.sources.items) |source| try source.addRoutes(arena, out);
+                }
+
+                /// Runs `item` by asking the mounted server for it: by the name
+                /// it has there, and exactly that version.
                 fn wrap(m: *const Mounted, comptime kind: Kind, arena: Allocator, item: *Component(kind)) Allocator.Error!void {
                     const Call = struct {
                         core: *Core,
@@ -1825,6 +1859,25 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 ctx.pending = null;
                 ctx.overdue = comptime std.fmt.comptimePrint("Tool '{s}' execution timed out after {d}s", .{ name, @as(f64, @floatFromInt(limit_ms)) / 1000 });
                 return error.Timeout;
+            }
+
+            fn RouteMethod(comptime method: []const u8) type {
+                return struct {
+                    fn run(ptr: *anyopaque, request: *HttpRequest) anyerror!HttpResponse {
+                        const core: *Core = @ptrCast(@alignCast(ptr));
+                        if (!@hasDecl(App, method)) @compileError(@typeName(App) ++ " has no pub method " ++ method ++ " for .routes");
+                        const f = @field(App, method);
+                        var call: std.meta.ArgsTuple(@TypeOf(f)) = undefined;
+                        inline for (@typeInfo(@TypeOf(f)).@"fn".param_types, 0..) |P, i| {
+                            call[i] = switch (P.?) {
+                                *App, *const App => core.app,
+                                *HttpRequest => request,
+                                else => @compileError("route " ++ method ++ " takes the app and a *fastmcp.HttpRequest, not " ++ @typeName(P.?)),
+                            };
+                        }
+                        return @call(.auto, f, call);
+                    }
+                };
             }
 
             pub fn complete(h: *Core, req: *mcp.Request, params: schema.CompleteParams) !schema.CompleteResult {
@@ -2456,6 +2509,7 @@ test {
     _ = versions;
     _ = arguments_mod;
     _ = Registry;
+    _ = routes;
     _ = @import("serving_tests.zig");
     _ = transforms;
     _ = @import("events_client.zig");

@@ -10,6 +10,7 @@ const mcp = @import("mcp");
 const Context = @import("root.zig").Context;
 const Kind = components.Kind;
 const Component = components.Component;
+const Route = @import("routes.zig").Route;
 const log = std.log.scoped(.fastmcp);
 
 /// Where a server announces that a list changed: to its own listeners and to
@@ -82,6 +83,7 @@ pub const Provider = struct {
         template: Methods(.template),
         prompt: Methods(.prompt),
         news: ?*const fn (*anyopaque) ?*News = null,
+        routes: ?*const fn (*anyopaque, std.mem.Allocator, *std.ArrayList(Route)) std.mem.Allocator.Error!void = null,
     };
 
     fn Methods(comptime kind: Kind) type {
@@ -109,6 +111,11 @@ pub const Provider = struct {
                     return @as(P, @ptrCast(@alignCast(p))).news();
                 }
             }.news;
+            if (@hasDecl(T, "addRoutes")) v.routes = struct {
+                fn routes(p: *anyopaque, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
+                    return @as(P, @ptrCast(@alignCast(p))).addRoutes(arena, out);
+                }
+            }.routes;
             const final = v;
             break :blk &final;
         };
@@ -150,6 +157,12 @@ pub const Provider = struct {
     /// Where the server this provider is announces its changes, if it is one.
     pub fn news(p: Provider) ?*News {
         return if (p.vtable.news) |f| f(p.ptr) else null;
+    }
+
+    /// Adds the HTTP routes of the server this provider is, if it is one,
+    /// and of those mounted on it.
+    pub fn addRoutes(p: Provider, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
+        if (p.vtable.routes) |f| try f(p.ptr, arena, out);
     }
 
     pub fn list(p: Provider, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
@@ -276,6 +289,10 @@ pub const Layered = struct {
 
     pub fn news(l: *const Layered) ?*News {
         return l.inner.news();
+    }
+
+    pub fn addRoutes(l: *const Layered, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
+        return l.inner.addRoutes(arena, out);
     }
 };
 

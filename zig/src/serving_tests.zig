@@ -1,10 +1,12 @@
-//! Completions and time limits, against what python
+//! Completions, time limits and plain HTTP routes, against what python
 //! FastMCP 4.2 answers.
 
 const std = @import("std");
+const Io = std.Io;
 const json = std.json;
 const testing = std.testing;
 const fastmcp = @import("root.zig");
+const mcp = fastmcp.mcp;
 const Context = fastmcp.Context;
 const Harness = fastmcp.testing.Harness;
 
@@ -160,4 +162,116 @@ test "a tool past its time limit is stopped, and the call fails" {
         try testing.expectEqualStrings("7", try h.callText(a, "quick", .{ .n = 7 }));
         try testing.expectEqualStrings("no luck", fastmcp.testing.firstText((try h.call(a, "fails", .{})).result).?);
     }
+}
+
+const Web = struct {
+    pub fn health(request: *fastmcp.HttpRequest) !fastmcp.HttpResponse {
+        return .fromJson(request.arena, .{ .status = "ok" });
+    }
+    pub fn item(_: *Web, request: *fastmcp.HttpRequest) !fastmcp.HttpResponse {
+        const q = try request.queryParam("q") orelse "-";
+        return .{ .body = try std.fmt.allocPrint(request.arena, "{s}|{s}|{s}", .{ request.param("id").?, q, try request.body(16) }) };
+    }
+    pub fn boom(_: *fastmcp.HttpRequest) !fastmcp.HttpResponse {
+        return error.Boom;
+    }
+    pub fn splits(_: *fastmcp.HttpRequest) fastmcp.HttpResponse {
+        return .{ .headers = &.{.{ .name = "x", .value = "a\r\nset-cookie: b" }} };
+    }
+
+    child: Child = .{},
+    const Child = struct {
+        pub fn health(_: *fastmcp.HttpRequest) fastmcp.HttpResponse {
+            return .{ .body = "child" };
+        }
+        pub fn gone(_: *fastmcp.HttpRequest) fastmcp.HttpResponse {
+            return .{ .body = "child" };
+        }
+    };
+    const Server = fastmcp.Server(Web, .{
+        .name = "p",
+        .version = "0",
+        .routes = .{
+            .health = .{ .path = "/health" },
+            .item = .{ .path = "/items/{id}", .methods = &.{ .GET, .POST } },
+            .boom = .{ .path = "/boom" },
+            .splits = .{ .path = "/splits" },
+        },
+        .mount = .{ .child = .{ .namespace = "k", .server = fastmcp.Server(Child, .{ .name = "c", .version = "0", .routes = .{
+            .health = .{ .path = "/health" },
+            .gone = .{ .path = "/child", .methods = &.{.DELETE} },
+        } }) } },
+    });
+};
+
+/// `METHOD target` with `body` on a connection of its own: the status, then
+/// content type, allow, location and body, `-` for what is not there.
+fn fetch(a: std.mem.Allocator, port: u16, line: []const u8, body: []const u8) ![]const u8 {
+    const io = testing.io;
+    const address = try Io.net.IpAddress.parse("127.0.0.1", port);
+    const stream = try address.connect(io, .{ .mode = .stream });
+    defer stream.close(io);
+    var out_buffer: [1024]u8 = undefined;
+    var writer = stream.writer(io, &out_buffer);
+    try writer.interface.print("{s} HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\ncontent-length: {d}\r\n\r\n{s}", .{ line, body.len, body });
+    try writer.interface.flush();
+    var in_buffer: [1024]u8 = undefined;
+    var reader = stream.reader(io, &in_buffer);
+    const answer = try reader.interface.allocRemaining(a, .limited(64 * 1024));
+    const end = std.mem.indexOf(u8, answer, "\r\n\r\n").?;
+    const headers: mcp.Headers = .{ .raw = answer[0 .. end + 2] };
+    return std.fmt.allocPrint(a, "{s} {s} {s} {s} {s}", .{
+        answer[9..12],
+        headers.get("content-type") orelse "-",
+        headers.get("allow") orelse "-",
+        headers.get("location") orelse "-",
+        if (answer.len > end + 4) answer[end + 4 ..] else "-",
+    });
+}
+
+test "HTTP routes beside the MCP endpoint" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var app: Web = .{};
+    var server: Web.Server = undefined;
+    try server.init(io, gpa, &app);
+    defer server.deinit();
+    var router = try server.router(a, "/mcp", null);
+
+    const address = try Io.net.IpAddress.parse("127.0.0.1", 0);
+    var listener = try address.listen(io, .{ .reuse_address = true });
+    defer listener.deinit(io);
+    const Serve = struct {
+        fn run(srv: *Web.Server.Mcp, g: std.mem.Allocator, l: *Io.net.Server, route: mcp.http.Route) Io.Cancelable!void {
+            return mcp.http.serveListener(srv, testing.io, g, l, .{ .fallback = route });
+        }
+    };
+    var serving = try io.concurrent(Serve.run, .{ &server.mcp, gpa, &listener, router.route() });
+    defer serving.cancel(io) catch {};
+    const port = listener.socket.address.getPort();
+
+    const text = "text/plain; charset=utf-8";
+    const refused = "405 " ++ text ++ " ";
+    for ([_][3][]const u8{
+        .{ "GET /health", "", "200 application/json - - {\"status\":\"ok\"}" },
+        .{ "HEAD /health", "", "200 application/json - - -" },
+        .{ "POST /health", "", refused ++ "GET, HEAD - Method Not Allowed" },
+        .{ "GET /health/?a=1", "", "307 - - /health?a=1 -" },
+        .{ "GET /items/a%20b?q=1%262+3", "", "200 " ++ text ++ " - - a b|1&2 3|" },
+        .{ "POST /items/7", "hey", "200 " ++ text ++ " - - 7|-|hey" },
+        .{ "POST /items/7", "more than sixteen bytes", "500 " ++ text ++ " - - Internal Server Error" },
+        .{ "PUT /items/7", "", refused ++ "GET, POST, HEAD - Method Not Allowed" },
+        .{ "GET /items/a/b", "", "404 " ++ text ++ " - - Not Found" },
+        .{ "GET /items/a%2Fb", "", "404 " ++ text ++ " - - Not Found" },
+        .{ "GET /items/", "", "404 " ++ text ++ " - - Not Found" },
+        .{ "GET /boom", "", "500 " ++ text ++ " - - Internal Server Error" },
+        .{ "GET /splits", "", "500 - - - Internal Server Error" },
+        .{ "DELETE /child", "", "200 " ++ text ++ " - - child" },
+        .{ "GET /child", "", refused ++ "DELETE - Method Not Allowed" },
+        .{ "GET /none", "", "404 " ++ text ++ " - - Not Found" },
+        .{ "POST /mcp/", "{}", "307 - - /mcp -" },
+    }) |case| try testing.expectEqualStrings(case[2], try fetch(a, port, case[0], case[1]));
 }
