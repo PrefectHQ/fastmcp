@@ -498,10 +498,11 @@ pub const RunOptions = struct {
 ///   prompt lists are fixed at compile time, so they never announce one.
 /// - `.strict_input_validation`: when `false` (the default, as python
 ///   FastMCP), a tool argument a model sent as a string is read as the
-///   number or boolean the schema asks for (`"3"` and `" 3 "` for an
-///   integer, `"2.5"` for a number, `"true"` for a boolean) before the
+///   number or boolean the schema asks for, in the spellings pydantic
+///   takes (`" 3 "`, `"3.0"` and `"1_000"` for an integer, `"2.5"` for a
+///   number, `"true"`, `"yes"` and `"1"` for a boolean), before the
 ///   arguments are checked against the input schema. Unlike pydantic, a
-///   boolean is never read as a number. When `true`, the arguments must
+///   boolean is never read as a number, nor a number as a boolean. When `true`, the arguments must
 ///   match the schema as sent.
 /// - `.events`: event name → `EventOptions`, served through the events
 ///   extension (SEP-3415) with poll delivery, from readers: the server
@@ -1418,23 +1419,25 @@ fn laxArguments(comptime T: type, arena: Allocator, value: json.Value) Allocator
     if (T == json.Value or isString(T)) return value;
     switch (@typeInfo(T)) {
         .int => if (value == .string) {
-            const text = std.mem.trim(u8, value.string, " \t\r\n");
-            if (std.fmt.parseInt(i64, text, 10)) |n| return .{ .integer = n } else |_| {}
-            if (std.fmt.parseInt(u64, text, 10)) |_| return .{ .number_string = text } else |_| {}
+            var text = std.mem.trim(u8, value.string, &std.ascii.whitespace);
+            if (std.mem.lastIndexOfScalar(u8, text, '.')) |dot| {
+                const zeros = text[dot + 1 ..];
+                if (dot > 0 and zeros.len > 0 and std.mem.allEqual(u8, zeros, '0')) text = text[0..dot];
+            }
+            const digits = try numeral(arena, text) orelse return value;
+            if (std.fmt.parseInt(i64, digits, 10)) |n| return .{ .integer = n } else |_| {}
+            if (std.fmt.parseInt(u64, digits, 10)) |n| return .{ .number_string = try std.fmt.allocPrint(arena, "{d}", .{n}) } else |_| {}
         },
         .float => if (value == .string) {
-            const text = std.mem.trim(u8, value.string, " \t\r\n");
-            const decimal = text.len > 0 and for (text) |c| {
-                if (!std.ascii.isDigit(c) and std.mem.indexOfScalar(u8, "+-.eE", c) == null) break false;
-            } else true;
-            if (decimal) if (std.fmt.parseFloat(f64, text)) |x| {
+            const text = std.mem.trim(u8, value.string, &std.ascii.whitespace);
+            const digits = try numeral(arena, text) orelse return value;
+            if (std.fmt.parseFloat(f64, digits)) |x| {
                 if (std.math.isFinite(x)) return .{ .float = x };
-            } else |_| {};
+            } else |_| {}
         },
         .bool => if (value == .string) {
-            const text = std.mem.trim(u8, value.string, " \t\r\n");
-            if (std.ascii.eqlIgnoreCase(text, "true")) return .{ .bool = true };
-            if (std.ascii.eqlIgnoreCase(text, "false")) return .{ .bool = false };
+            for ([_][]const u8{ "true", "t", "yes", "y", "on", "1" }) |word| if (std.ascii.eqlIgnoreCase(value.string, word)) return .{ .bool = true };
+            for ([_][]const u8{ "false", "f", "no", "n", "off", "0" }) |word| if (std.ascii.eqlIgnoreCase(value.string, word)) return .{ .bool = false };
         },
         .optional => |o| return if (value == .null) value else laxArguments(o.child, arena, value),
         .pointer => |p| if (p.size == .slice) return laxItems(p.child, arena, value),
@@ -1449,6 +1452,22 @@ fn laxArguments(comptime T: type, arena: Allocator, value: json.Value) Allocator
         else => {},
     }
     return value;
+}
+
+/// `text` without the underscores python allows between digits, or null when
+/// it has anything a decimal number does not.
+fn numeral(arena: Allocator, text: []const u8) Allocator.Error!?[]const u8 {
+    if (text.len == 0) return null;
+    var out: std.ArrayList(u8) = try .initCapacity(arena, text.len);
+    for (text, 0..) |c, i| switch (c) {
+        '0'...'9', '+', '-', '.', 'e', 'E' => out.appendAssumeCapacity(c),
+        '_' => {
+            const between = i > 0 and i + 1 < text.len and std.ascii.isDigit(text[i - 1]) and std.ascii.isDigit(text[i + 1]);
+            if (!between) return null;
+        },
+        else => return null,
+    };
+    return out.items;
 }
 
 fn laxItems(comptime T: type, arena: Allocator, value: json.Value) Allocator.Error!json.Value {

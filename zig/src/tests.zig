@@ -1094,7 +1094,21 @@ test "lax arguments: stringified scalars are read as the schema asks; booleans a
         ,
         \\{"n":1,"ratio":"0x1p3"}
         ,
-        \\{"n":1,"on":"yes"}
+        \\{"n":1,"on":" true "}
+        ,
+        \\{"n":1,"on":"2"}
+        ,
+        \\{"n":"1__0"}
+        ,
+        \\{"n":"3."}
+        ,
+        \\{"n":".0"}
+        ,
+        \\{"n":"1.0_0"}
+        ,
+        \\{"n":"1e2"}
+        ,
+        \\{"n":1,"ratio":""}
         ,
         \\{"n":"18446744073709551616"}
     }) |arguments| {
@@ -1105,6 +1119,30 @@ test "lax arguments: stringified scalars are read as the schema asks; booleans a
     // A u16 past its range is caught by the schema after coercion.
     const past = (try h.call(a, "count", .{ .ids = .{"70000"} })).result;
     try testing.expect(past.get("isError").?.bool);
+}
+
+test "lax arguments: the spellings pydantic reads" {
+    var app: Loose = .{};
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var h: testing_mod.Harness(LooseServer(false)) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    for ([_]struct { []const u8, i64 }{ .{ "3.0", 3 }, .{ "-3.00", -3 }, .{ "+3", 3 }, .{ "1_000", 1000 }, .{ "1_0.0", 10 }, .{ "007", 7 }, .{ "\x0b3\n", 3 } }) |case| {
+        const got = (try h.call(a, "mix", .{ .n = case[0] })).result.get("structuredContent").?.object;
+        try testing.expectEqual(case[1], got.get("n").?.integer);
+    }
+    for ([_]struct { []const u8, f64 }{ .{ ".5", 0.5 }, .{ "3.5", 3.5 }, .{ "1_0.5", 10.5 }, .{ "5.e1", 50 }, .{ " 25e-2 ", 0.25 } }) |case| {
+        const got = (try h.call(a, "mix", .{ .n = 1, .ratio = case[0] })).result.get("structuredContent").?.object;
+        const ratio = got.get("ratio").?;
+        try testing.expectEqual(case[1], if (ratio == .integer) @as(f64, @floatFromInt(ratio.integer)) else ratio.float);
+    }
+    for ([_]struct { []const u8, bool }{ .{ "yes", true }, .{ "ON", true }, .{ "t", true }, .{ "Y", true }, .{ "1", true }, .{ "no", false }, .{ "Off", false }, .{ "f", false }, .{ "n", false }, .{ "0", false } }) |case| {
+        const got = (try h.call(a, "mix", .{ .n = 1, .on = case[0] })).result.get("structuredContent").?.object;
+        try testing.expectEqual(case[1], got.get("on").?.bool);
+    }
 }
 
 test "strict arguments: a string for an integer is refused as sent" {
