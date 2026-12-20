@@ -25,6 +25,7 @@ Example configuration:
 from __future__ import annotations
 
 import datetime
+import math
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
@@ -37,6 +38,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    field_validator,
     model_validator,
 )
 from typing_extensions import override
@@ -198,7 +200,28 @@ class StdioMCPServer(BaseModel):
 
     # Common optional fields
     args: list[str] = Field(default_factory=list)
-    env: dict[str, Any] = Field(default_factory=dict)
+    env: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("env", mode="before")
+    @classmethod
+    def _coerce_env_values(cls, v: Any) -> Any:
+        if not isinstance(v, dict):
+            return v
+        coerced: dict[Any, Any] = {}
+        for key, val in v.items():
+            if isinstance(val, bool):
+                coerced[key] = "true" if val else "false"
+            elif isinstance(val, int):
+                coerced[key] = str(val)
+            elif isinstance(val, float):
+                if not math.isfinite(val):
+                    raise ValueError(
+                        f"Environment variable {key!r} must be a finite number, got {val!r}"
+                    )
+                coerced[key] = str(val)
+            else:
+                coerced[key] = val
+        return coerced
 
     # Transport specification
     transport: Literal["stdio"] = "stdio"

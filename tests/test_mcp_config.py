@@ -1762,3 +1762,83 @@ async def test_single_server_transform_added_tags_filtering_in_memory():
         tool_names = {tool.name for tool in await client.list_tools()}
 
     assert tool_names == {"add"}
+
+
+class TestStdioMCPServerScalarEnv:
+    """Scalar JSON values in stdio `env` are coerced to strings on load."""
+
+    @pytest.mark.parametrize(
+        "extra", [{}, {"include_tags": ["ok"]}], ids=["stdio", "transforming"]
+    )
+    def test_scalar_env_values_coerced_to_strings(self, extra: dict[str, Any]):
+        config = MCPConfig.from_dict(
+            {
+                "mcpServers": {
+                    "srv": {
+                        "command": "python",
+                        "args": ["-V"],
+                        "env": {
+                            "PORT": 8080,
+                            "DEBUG": True,
+                            "QUIET": False,
+                            "RATE": 1.5,
+                            "NAME": "app",
+                        },
+                        **extra,
+                    }
+                }
+            }
+        )
+        server = config.mcpServers["srv"]
+        expected_cls = TransformingStdioMCPServer if extra else StdioMCPServer
+        assert isinstance(server, StdioMCPServer)
+        assert type(server) is expected_cls
+        assert server.env == {
+            "PORT": "8080",
+            "DEBUG": "true",
+            "QUIET": "false",
+            "RATE": "1.5",
+            "NAME": "app",
+        }
+        assert all(type(v) is str for v in server.env.values())
+        transport = (
+            StdioMCPServer.to_transport(server)
+            if isinstance(server, TransformingStdioMCPServer)
+            else server.to_transport()
+        )
+        assert isinstance(transport, StdioTransport)
+        assert transport.env == server.env
+
+    @pytest.mark.parametrize(
+        "bad_value",
+        [None, {"nested": 1}, [1, 2], float("nan"), float("inf"), float("-inf")],
+    )
+    def test_invalid_env_values_rejected_at_load_time(self, bad_value: Any):
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError):
+            StdioMCPServer(command="python", env={"BAD": bad_value})
+
+    @requires_subprocess
+    async def test_client_connects_with_numeric_and_boolean_env_values(self):
+        script = (
+            "import os\n"
+            "from fastmcp import FastMCP\n"
+            "mcp = FastMCP('env')\n"
+            "@mcp.tool\n"
+            "def read_env() -> dict[str, str]:\n"
+            "    return {'PORT': os.environ['PORT'], 'DEBUG': os.environ['DEBUG']}\n"
+            "mcp.run()\n"
+        )
+        config = {
+            "mcpServers": {
+                "env_server": {
+                    "command": sys.executable,
+                    "args": ["-c", script],
+                    "env": {"PORT": 8080, "DEBUG": True},
+                }
+            }
+        }
+        async with Client(config) as client:
+            result = await client.call_tool("read_env")
+        assert result.structured_content == {"PORT": "8080", "DEBUG": "true"}
