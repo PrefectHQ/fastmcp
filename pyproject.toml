@@ -210,9 +210,10 @@ unused-ignore-comment = "warn"
 error-on-warning = true
 
 [tool.ruff]
-# The Go port's Python scripts (interop servers, vector generators) follow
-# that port's own conventions; ruff skips them even when handed their paths.
-extend-exclude = ["go"]
+# The Go and Rust ports' Python scripts (interop servers, vector generators)
+# follow those ports' own conventions; ruff skips them even when handed
+# their paths.
+extend-exclude = ["go", "rust"]
 force-exclude = true
 
 [tool.ruff.lint]
