@@ -11,7 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // ExtensionID is the identifier of the events extension (SEP-3415).

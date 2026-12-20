@@ -10,7 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/middleware"
+	"github.com/PrefectHQ/fastmcp/go/middleware"
 )
 
 // listWithSchema runs a tools/list through the middleware, with one tool whose

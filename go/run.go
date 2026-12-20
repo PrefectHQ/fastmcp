@@ -12,7 +12,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/internal/push"
+	"github.com/PrefectHQ/fastmcp/go/internal/push"
 )
 
 // A RunOption configures [Server.Run].

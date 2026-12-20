@@ -1,13 +1,16 @@
-name: CI
+name: Go CI
 
+# Called by ci.yml when a change can affect FastMCP for Go (go/). The Go
+# module and its nested modules live in go/, so every step runs there.
 on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: go
 
 env:
   # Fail rather than download a newer toolchain, so each matrix leg tests
@@ -36,9 +39,9 @@ jobs:
           go-version: 1.27.x
           check-latest: true
           cache-dependency-path: |
-            ${{ matrix.group == 'root' && 'go.sum' || '**/go.sum' }}
-            tools/go.sum
-            .golangci.yml
+            ${{ matrix.group == 'root' && 'go/go.sum' || 'go/**/go.sum' }}
+            go/tools/go.sum
+            go/.golangci.yml
       - run: make lint MODULES="$DIRS"
         env:
           DIRS: &group-dirs ${{ matrix.group == 'root' && '.' || env.NESTED_MODULES }}
@@ -54,8 +57,8 @@ jobs:
           go-version: 1.27.x
           check-latest: true
           cache-dependency-path: |
-            **/go.mod
-            !tools/go.mod
+            go/**/go.mod
+            !go/tools/go.mod
       - run: make modules-check
       - run: make build
 
@@ -69,10 +72,10 @@ jobs:
         go: [1.26.x, 1.27.x]
         # Only Windows needs two runners per Go version.
         target:
-          - {os: ubuntu-latest, group: all}
-          - {os: macos-latest, group: all}
-          - {os: windows-latest, group: root}
-          - {os: windows-latest, group: nested}
+          - { os: ubuntu-latest, group: all }
+          - { os: macos-latest, group: all }
+          - { os: windows-latest, group: root }
+          - { os: windows-latest, group: nested }
     runs-on: ${{ matrix.target.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,8 +86,8 @@ jobs:
           go-version: ${{ matrix.go }}
           check-latest: true
           cache-dependency-path: |
-            ${{ matrix.target.group == 'root' && 'go.sum' || '**/go.sum' }}
-            !tools/go.sum
+            ${{ matrix.target.group == 'root' && 'go/go.sum' || 'go/**/go.sum' }}
+            !go/tools/go.sum
       # Windows runners have no make. Keep the flags in sync with TEST_FLAGS.
       - name: go test
         shell: bash
@@ -133,9 +136,9 @@ jobs:
           go-version: 1.27.x
           check-latest: true
           cache-dependency-path: |
-            ${{ matrix.group == 'root' && 'go.sum' || '**/go.sum' }}
-            !tools/go.sum
-            Makefile
+            ${{ matrix.group == 'root' && 'go/go.sum' || 'go/**/go.sum' }}
+            !go/tools/go.sum
+            go/Makefile
       - run: make cover MODULES="$DIRS"
         env:
           DIRS: *group-dirs
@@ -167,7 +170,7 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: "go/**/go.sum"
       - run: make vuln
 
   tidy:
@@ -180,22 +183,8 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: "go/**/go.sum"
       - run: make tidy-check
-
-  actionlint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: 1.27.x
-          check-latest: true
-          cache-dependency-path: |
-            tools/go.sum
-      - run: make actionlint
 
   spell:
     runs-on: ubuntu-latest
@@ -218,7 +207,7 @@ jobs:
         with:
           go-version: 1.27.x
           check-latest: true
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: "go/**/go.sum"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -251,10 +240,10 @@ jobs:
           go-version: 1.27.x
           check-latest: true
           cache-dependency-path: |
-            **/go.mod
-            !tools/go.mod
-            **/go.sum
-            !tools/go.sum
+            go/**/go.mod
+            !go/tools/go.mod
+            go/**/go.sum
+            !go/tools/go.sum
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.5

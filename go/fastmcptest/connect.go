@@ -5,8 +5,8 @@ package fastmcptest
 import (
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/client"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/client"
 )
 
 // Connect connects a client to s in memory and closes it when the test

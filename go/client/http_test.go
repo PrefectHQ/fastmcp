@@ -14,8 +14,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/client"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/client"
 )
 
 // headerEcho serves a tool, headers, that returns the named request

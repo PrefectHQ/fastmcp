@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"os"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // printProgress is a RequestSink Progress function that prints each call.

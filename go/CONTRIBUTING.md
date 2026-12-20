@@ -32,7 +32,6 @@ root's coverage.
 | `make cover` | Runs the tests with coverage and fails unless every statement in each module's library packages is covered. |
 | `make vuln` | Runs govulncheck on the code that each module's packages can reach. |
 | `make tidy-check` | Fails if any module's `go.mod`/`go.sum` or `tools/go.mod`/`tools/go.sum` are untidy. |
-| `make actionlint` | Lints the GitHub Actions workflows. |
 | `make spell` | Checks spelling with typos. Add a word that typos flags wrongly to `_typos.toml`. |
 
 The `store/redis` tests need a Redis server. They use the one
@@ -43,7 +42,7 @@ says it did not gate that module. In CI on Linux they never skip.
 CI runs the tests on Linux, macOS, and Windows with both supported Go
 releases. For lint, coverage, and Windows tests, CI runs the root module in
 one job and the nested modules in another. `make modules-check` compares
-`NESTED_MODULES` in `.github/workflows/ci.yml` with the Makefile and the
+`NESTED_MODULES` in `../.github/workflows/go-ci.yml` with the Makefile and the
 modules on disk.
 
 CI also runs `make build-pinned`, which builds each nested module against

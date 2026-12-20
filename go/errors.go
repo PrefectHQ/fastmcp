@@ -9,7 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
-	"github.com/prefectlabs/fastmcp-go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
 )
 
 // An Error is a handler error whose message the client always sees, even

@@ -9,8 +9,8 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/prefectlabs/fastmcp-go/store"
-	"github.com/prefectlabs/fastmcp-go/store/redis"
+	"github.com/PrefectHQ/fastmcp/go/store"
+	"github.com/PrefectHQ/fastmcp/go/store/redis"
 )
 
 // These examples need a Redis server, so they compile but do not run.

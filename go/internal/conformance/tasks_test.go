@@ -7,10 +7,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/client"
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
-	"github.com/prefectlabs/fastmcp-go/internal/conformance"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/client"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/internal/conformance"
 )
 
 // startedServer returns the conformance server, started, so its tasks

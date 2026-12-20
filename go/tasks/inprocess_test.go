@@ -7,9 +7,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/tasks"
-	"github.com/prefectlabs/fastmcp-go/transform"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/tasks"
+	"github.com/PrefectHQ/fastmcp/go/transform"
 )
 
 // inProcessServer returns a started server with a tool "deploy" in mode,

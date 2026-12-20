@@ -7,8 +7,8 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/must"
-	"github.com/prefectlabs/fastmcp-go/internal/schema"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/internal/schema"
 )
 
 // resultShape keeps the advertised schema and the converted wire result in

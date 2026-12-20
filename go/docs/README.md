@@ -2,7 +2,7 @@
 
 The user guide for FastMCP for Go. Start with the [quickstart](quickstart.md).
 The API reference comes from doc comments and is published on
-[pkg.go.dev](https://pkg.go.dev/github.com/prefectlabs/fastmcp-go).
+[pkg.go.dev](https://pkg.go.dev/github.com/PrefectHQ/fastmcp/go).
 [llms.txt](llms.txt) lists the same pages for coding agents.
 
 Servers:

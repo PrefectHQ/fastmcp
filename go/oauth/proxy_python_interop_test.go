@@ -18,8 +18,8 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
-	"github.com/prefectlabs/fastmcp-go/store/redis"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/store/redis"
 )
 
 // proxyScript is Python FastMCP's OAuthProxy, configured as

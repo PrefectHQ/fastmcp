@@ -11,8 +11,8 @@ import (
 	"slices"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/events"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/events"
 )
 
 // eventsClient is the Python FastMCP events client the tests run.

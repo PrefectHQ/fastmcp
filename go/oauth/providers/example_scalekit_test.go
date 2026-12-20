@@ -3,8 +3,8 @@ package providers_test
 import (
 	"fmt"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 func ExampleNewScalekit() {

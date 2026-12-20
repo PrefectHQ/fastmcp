@@ -34,7 +34,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // Run runs every check as a parallel subtest of t, each against a store

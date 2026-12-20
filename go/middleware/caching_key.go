@@ -14,9 +14,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/internal/must"
-	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/internal/responsecache"
 )
 
 // tasksExtensionID is the identifier of the tasks extension, which the

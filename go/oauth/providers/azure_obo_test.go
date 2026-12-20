@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/client"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/client"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 // azureEntra is Entra ID's token endpoint for on-behalf-of requests. It

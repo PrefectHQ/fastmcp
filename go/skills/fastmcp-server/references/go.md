@@ -1,22 +1,22 @@
 # Go: FastMCP for Go
 
-The module is `github.com/prefectlabs/fastmcp-go`, built on the official MCP
+The module is `github.com/PrefectHQ/fastmcp/go`, built on the official MCP
 Go SDK (`github.com/modelcontextprotocol/go-sdk`). The server is the root
-package, imported as `fastmcp "github.com/prefectlabs/fastmcp-go"`.
+package, imported as `fastmcp "github.com/PrefectHQ/fastmcp/go"`.
 `client`, `skills`, and `fastmcptest` are subpackages at
-`github.com/prefectlabs/fastmcp-go/client` and so on. Results and handler
+`github.com/PrefectHQ/fastmcp/go/client` and so on. Results and handler
 arguments are SDK types from `github.com/modelcontextprotocol/go-sdk/mcp`,
 and a schema you write yourself is a `jsonschema.Schema` from
 `github.com/google/jsonschema-go/jsonschema`.
 
 ## Version and docs
 
-Check the version with `go list -m github.com/prefectlabs/fastmcp-go` in the
+Check the version with `go list -m github.com/PrefectHQ/fastmcp/go` in the
 project. The docs ship inside the module, so they always match the version
 the project builds with: `go list -m -f '{{.Dir}}'
-github.com/prefectlabs/fastmcp-go` prints the module's directory, and
+github.com/PrefectHQ/fastmcp/go` prints the module's directory, and
 `docs/llms.txt` there lists every page. Read only the pages the task needs.
-`go doc github.com/prefectlabs/fastmcp-go` and its subpackages give the API
+`go doc github.com/PrefectHQ/fastmcp/go` and its subpackages give the API
 reference, with an example for each exported name.
 
 ## Schemas
@@ -337,7 +337,7 @@ calls another tool of the same server. Read `docs/transforms.md`.
 Server-side state, such as OAuth registrations and tokens, goes in a
 `store.Store`: `store.NewMemory()` by default, `file.New(dir)` from
 `store/file` for one server, or `redis.New(client)` from the separate module
-`github.com/prefectlabs/fastmcp-go/store/redis` for replicas. Wrap any of
+`github.com/PrefectHQ/fastmcp/go/store/redis` for replicas. Wrap any of
 them with `encrypted.New(inner, key)` from `store/encrypted` to encrypt
 tokens at rest. Values are JSON objects; `store.NewCollection[T]` reads and
 writes a Go type, wrapping a slice or other non-object as `{"items": ...}`.
@@ -417,7 +417,7 @@ Read `docs/middleware.md`.
 ## Telemetry
 
 OpenTelemetry lives in the separate module
-`github.com/prefectlabs/fastmcp-go/otel`, so add it with `go get` first.
+`github.com/PrefectHQ/fastmcp/go/otel`, so add it with `go get` first.
 Python instruments every server once OpenTelemetry is installed; in Go,
 give the server `fastmcp.WithTelemetry(otel.NewTelemetry())`, and a client
 `client.WithMiddleware(otel.ClientMiddleware())`, first in the list. Both
@@ -465,7 +465,7 @@ check passes. With checks, use `WithCache(ttl, "private")`, not
 ## Authorization server
 
 For a server that registers clients and issues its own tokens, use the
-separate module `github.com/prefectlabs/fastmcp-go/oauth`.
+separate module `github.com/PrefectHQ/fastmcp/go/oauth`.
 `oauth.NewInMemoryProvider(oauth.Options{BaseURL: ...})` is Python's
 `InMemoryOAuthProvider`; pass it to `fastmcp.WithAuth`. `Options` turns on
 dynamic registration (`ClientRegistration`), revocation, and client ID

@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 // descopeProject is the project in testdata/descope.json.

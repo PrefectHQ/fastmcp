@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // indexedKey is one entry the middleware wrote to the store.

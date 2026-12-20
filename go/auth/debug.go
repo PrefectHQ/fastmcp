@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // A DebugTokenVerifier accepts any token that Validate accepts, for tests,

@@ -6,7 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
 )
 
 func TestResource(t *testing.T) {

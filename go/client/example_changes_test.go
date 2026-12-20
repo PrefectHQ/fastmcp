@@ -9,7 +9,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/client"
+	"github.com/PrefectHQ/fastmcp/go/client"
 )
 
 // newChangingServer returns an SDK server that tells clients when its

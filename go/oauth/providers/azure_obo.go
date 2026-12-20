@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 const (

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
-	"github.com/prefectlabs/fastmcp-go/openapi"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/openapi"
 )
 
 // A callCase is one entry of testdata/calls/cases.json: a tool call or a

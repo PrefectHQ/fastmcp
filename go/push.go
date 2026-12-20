@@ -3,7 +3,7 @@ package fastmcp
 import (
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/internal/push"
+	"github.com/PrefectHQ/fastmcp/go/internal/push"
 )
 
 // WithPushTimeout bounds how long one notification that a request's

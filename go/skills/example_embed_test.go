@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/prefectlabs/fastmcp-go/skills"
+	"github.com/PrefectHQ/fastmcp/go/skills"
 )
 
 // skillFiles holds the fastmcp-server skill that ships in this module, in

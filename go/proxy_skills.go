@@ -14,8 +14,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/responsecache"
-	"github.com/prefectlabs/fastmcp-go/skills"
+	"github.com/PrefectHQ/fastmcp/go/internal/responsecache"
+	"github.com/PrefectHQ/fastmcp/go/skills"
 )
 
 // WithProxySkills makes the provider a source of the backend's skills, as

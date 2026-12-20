@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/oauth"
-	"github.com/prefectlabs/fastmcp-go/store"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // errBackend is the error a scripted backend fails with.

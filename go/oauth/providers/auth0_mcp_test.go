@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/oauth"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 func auth0MCPProvider(t *testing.T, tenant *vendorIDP, mutate ...func(*providers.Auth0MCPOptions)) *providers.AudienceBoundProvider {

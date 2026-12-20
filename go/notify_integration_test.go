@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
 )
 
 // report sends one log record and one progress notification.

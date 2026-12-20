@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/skills"
+	"github.com/PrefectHQ/fastmcp/go/skills"
 )
 
 // catalogOf returns a catalog with one skill, named name.

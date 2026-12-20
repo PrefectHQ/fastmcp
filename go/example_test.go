@@ -3,7 +3,7 @@ package fastmcp_test
 import (
 	"fmt"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 func ExampleVersion() {

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 func TestErrorfFormatsTheMessage(t *testing.T) {

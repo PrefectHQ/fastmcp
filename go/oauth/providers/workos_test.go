@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
-	"github.com/prefectlabs/fastmcp-go/oauth"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 func workosVerifier(t *testing.T, api *opaqueAPI, required ...string) *providers.WorkOSTokenVerifier {

@@ -193,7 +193,7 @@ Known flakes (make each deterministic or isolate it):
 ## How to work
 
 Quality gates.  `make check` runs `modules-check lint build test cover vuln
-tidy-check actionlint spell` in every module (`MODULES` in the Makefile:
+tidy-check spell` in every module (`MODULES` in the Makefile:
 `.`, `oauth`, `otel`, `openapi`, `store/redis`) and must pass at 100%
 statement coverage per module (`COVER_MIN`).  Run it with
 `GOTOOLCHAIN=go1.27.5`.  CI also tests Go 1.26.x and 1.27.x, so before

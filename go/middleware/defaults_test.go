@@ -3,7 +3,7 @@ package middleware_test
 import (
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/middleware"
+	"github.com/PrefectHQ/fastmcp/go/middleware"
 )
 
 // Without a Logger, each middleware logs to slog.Default. These tests only

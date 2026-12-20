@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // consentFixture is a proxy that shows the consent page, with patterns

@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store"
-	"github.com/prefectlabs/fastmcp-go/store/file"
+	"github.com/PrefectHQ/fastmcp/go/store"
+	"github.com/PrefectHQ/fastmcp/go/store/file"
 )
 
 func ExampleStore() {

@@ -8,7 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/events"
+	"github.com/PrefectHQ/fastmcp/go/events"
 )
 
 func record(id string) events.Record {

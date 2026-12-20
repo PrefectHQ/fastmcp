@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/internal/strargs"
+	"github.com/PrefectHQ/fastmcp/go/internal/strargs"
 )
 
 type Paging struct {

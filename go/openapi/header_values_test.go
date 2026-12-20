@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/client"
-	"github.com/prefectlabs/fastmcp-go/openapi"
+	"github.com/PrefectHQ/fastmcp/go/client"
+	"github.com/PrefectHQ/fastmcp/go/openapi"
 )
 
 func TestForwardedHeadersPreserveEmptyParameterValues(t *testing.T) {

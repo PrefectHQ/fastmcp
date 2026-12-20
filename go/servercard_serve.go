@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/prefectlabs/fastmcp-go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
 )
 
 // cardSuffix is what follows the MCP endpoint's path in its card's.

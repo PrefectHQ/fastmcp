@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // readVectors decodes a vector file that testdata/vectors.py wrote.

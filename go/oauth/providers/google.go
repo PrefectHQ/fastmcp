@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // Google's endpoints, as Python FastMCP's GoogleProvider names them.

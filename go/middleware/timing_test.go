@@ -11,7 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/middleware"
+	"github.com/PrefectHQ/fastmcp/go/middleware"
 )
 
 // slow returns a handler that takes d, then returns err.

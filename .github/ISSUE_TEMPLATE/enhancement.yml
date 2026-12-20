@@ -27,6 +27,7 @@ body:
       options:
         - Python
         - TypeScript
+        - Go
     validations:
       required: true
 

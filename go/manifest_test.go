@@ -11,9 +11,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/skills"
-	"github.com/prefectlabs/fastmcp-go/transform"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/skills"
+	"github.com/PrefectHQ/fastmcp/go/transform"
 )
 
 var updateManifest = flag.Bool("update-manifest", false, "rewrite testdata/manifest.golden.json from the server's manifest")

@@ -6,7 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/schema"
+	"github.com/PrefectHQ/fastmcp/go/internal/schema"
 )
 
 // NewTool returns fn as a [Tool] that no server registers, for a

@@ -7,7 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/client"
+	"github.com/PrefectHQ/fastmcp/go/client"
 )
 
 func ExampleInMemoryTransport() {

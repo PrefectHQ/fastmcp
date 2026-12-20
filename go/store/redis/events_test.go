@@ -13,8 +13,8 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/prefectlabs/fastmcp-go/events"
-	"github.com/prefectlabs/fastmcp-go/store/redis"
+	"github.com/PrefectHQ/fastmcp/go/events"
+	"github.com/PrefectHQ/fastmcp/go/store/redis"
 )
 
 func emit(t *testing.T, log events.Log, id string) {

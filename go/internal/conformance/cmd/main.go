@@ -9,7 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/prefectlabs/fastmcp-go/internal/conformance"
+	"github.com/PrefectHQ/fastmcp/go/internal/conformance"
 )
 
 func main() {

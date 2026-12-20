@@ -32,5 +32,15 @@
     "docs": [],
     "tests": "^ts/tests/(.+/)?[^/]+\\.test\\.ts$",
     "skill": ".agents/skills/ts-tests/SKILL.md"
+  },
+  "go": {
+    "name": "Go",
+    "paths": [
+      "^go/",
+      "^\\.github/workflows/go-(ci|release)\\.yml$"
+    ],
+    "docs": [],
+    "tests": "^go/(.+/)?[^/]+_test\\.go$",
+    "skill": ".agents/skills/go-tests/SKILL.md"
   }
 }

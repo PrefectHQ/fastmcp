@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // A Source is a verifier that a [MultiAuth] tries, with the ID that names

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // A StaticToken is what a [StaticTokenVerifier] returns for one token.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store/redis"
+	"github.com/PrefectHQ/fastmcp/go/store/redis"
 )
 
 func TestPythonEventLog(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/skills"
+	"github.com/PrefectHQ/fastmcp/go/skills"
 )
 
 // sized returns the entry of a skill at uri whose files promise sizes.

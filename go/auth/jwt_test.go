@@ -21,9 +21,9 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/auth/authtest"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/auth/authtest"
 )
 
 // signer signs tokens with one RSA key, which it publishes as a PEM key,

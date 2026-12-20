@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // ProtectedResourceMetadata is the RFC 9728 document that tells a client

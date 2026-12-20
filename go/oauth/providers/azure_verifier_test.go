@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 // newAzureVerifier returns a verifier whose requests for Entra ID's keys

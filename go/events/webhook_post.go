@@ -12,7 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 
-	"github.com/prefectlabs/fastmcp-go/auth/ssrf"
+	"github.com/PrefectHQ/fastmcp/go/auth/ssrf"
 )
 
 // A deliveryFailure is a POST that failed, in one of the categories

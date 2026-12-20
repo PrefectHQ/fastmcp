@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/prefectlabs/fastmcp-go/skills"
+	"github.com/PrefectHQ/fastmcp/go/skills"
 )
 
 func ExampleExtensionID() {

@@ -1,7 +1,7 @@
 # Every CI job runs one of these targets. `make check` runs all of them
 # except `conformance`, `interop`, and `build-pinned`, which need Node, uv,
 # or the network, so `make check` passing locally means the other CI jobs
-# pass too. The test matrix in .github/workflows/ci.yml runs `go test` with
+# pass too. The test matrix in ../.github/workflows/go-ci.yml runs `go test` with
 # TEST_FLAGS in a bash loop because the Windows runners have no make.
 
 SHELL := bash
@@ -11,7 +11,7 @@ SHELL := bash
 # The modules in this repository, as directories. `go ... ./...` never
 # crosses into a nested module, even with a go.work file, so every Go target
 # runs once in each of these directories and stops at the first that fails.
-# The NESTED_MODULES variable in .github/workflows/ci.yml repeats the
+# The NESTED_MODULES variable in ../.github/workflows/go-ci.yml repeats the
 # nested part of this list. `make modules-check` fails when they differ or
 # when a go.mod outside tools/ is missing. tools/ holds only tool pins.
 MODULES := . oauth otel openapi store/redis
@@ -55,7 +55,7 @@ COVER_PROFILE := coverage.out
 #     through internal/conformance.
 COVER_EXCLUDE := examples internal/conformance/cmd
 
-MODULE := github.com/prefectlabs/fastmcp-go
+MODULE := github.com/PrefectHQ/fastmcp/go
 empty :=
 space := $(empty) $(empty)
 comma := ,
@@ -82,7 +82,7 @@ help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
 .PHONY: check
-check: modules-check lint build test cover vuln tidy-check actionlint spell ## Run every check CI runs
+check: modules-check lint build test cover vuln tidy-check spell ## Run every check CI runs
 
 .PHONY: modules-check
 modules-check: ## Fail unless MODULES and CI list every module
@@ -91,7 +91,7 @@ modules-check: ## Fail unless MODULES and CI list every module
 	@found=$$(find . \( -path './.*' -o -path ./tools -o -name node_modules \) -prune -o -name go.mod -print \
 		| sed -E 's|^\./||; s|/?go\.mod$$||; s|^$$|.|' | sort | paste -sd' ' -); \
 	listed=$$(printf '%s\n' $(MODULES) | sort | paste -sd' ' -); \
-	ci=$$(sed -n -E 's/^  NESTED_MODULES: (.*)$$/. \1/p' .github/workflows/ci.yml | tr ' ' '\n' | sort | paste -sd' ' -); \
+	ci=$$(sed -n -E 's/^  NESTED_MODULES: (.*)$$/. \1/p' ../.github/workflows/go-ci.yml | tr ' ' '\n' | sort | paste -sd' ' -); \
 	if [ "$$found" != "$$listed" ] || [ "$$ci" != "$$listed" ]; then \
 		echo "modules with a go.mod: $$found"; \
 		echo "MODULES in the Makefile: $$listed"; \
@@ -197,10 +197,6 @@ build-pinned: ## Build each nested module against the root version it requires
 		mkdir -p "$$tmp/$$mod"; cp -R "$$mod/." "$$tmp/$$mod"; \
 		(cd "$$tmp/$$mod" && go mod edit -dropreplace=$(MODULE) && GOFLAGS=-mod=mod go build ./...); \
 	done
-
-.PHONY: actionlint
-actionlint: ## Lint the GitHub Actions workflows
-	$(TOOL) actionlint
 
 .PHONY: spell
 spell: $(TYPOS) ## Check spelling in code and prose

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/prefectlabs/fastmcp-go/store"
-	"github.com/prefectlabs/fastmcp-go/store/encrypted"
+	"github.com/PrefectHQ/fastmcp/go/store"
+	"github.com/PrefectHQ/fastmcp/go/store/encrypted"
 )
 
 // This derives the storage key from an OAuth client secret the way Python

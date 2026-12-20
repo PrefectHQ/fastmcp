@@ -1,9 +1,9 @@
-module github.com/prefectlabs/fastmcp-go/store/redis
+module github.com/PrefectHQ/fastmcp/go/store/redis
 
 go 1.26.0
 
 require (
-	github.com/prefectlabs/fastmcp-go v0.0.0-00010101000000-000000000000
+	github.com/PrefectHQ/fastmcp/go v0.0.0-00010101000000-000000000000
 	github.com/redis/go-redis/v9 v9.24.1
 )
 
@@ -23,4 +23,4 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 )
 
-replace github.com/prefectlabs/fastmcp-go => ../../
+replace github.com/PrefectHQ/fastmcp/go => ../../

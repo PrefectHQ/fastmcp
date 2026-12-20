@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // testClock is a time a test moves forward.

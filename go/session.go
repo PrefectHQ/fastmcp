@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/internal/must"
-	"github.com/prefectlabs/fastmcp-go/internal/schema"
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/internal/must"
+	"github.com/PrefectHQ/fastmcp/go/internal/schema"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // SessionID is a tool argument that names a session [CreateSession]

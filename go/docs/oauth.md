@@ -15,7 +15,7 @@ The package is a separate module, so a server that does not use it does
 not require its dependencies:
 
 ```sh
-go get github.com/prefectlabs/fastmcp-go/oauth
+go get github.com/PrefectHQ/fastmcp/go/oauth
 ```
 
 ## A server with its own authorization server

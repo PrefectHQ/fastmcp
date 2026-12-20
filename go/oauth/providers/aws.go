@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"slices"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // awsCognitoDefaultRegion is Python FastMCP's default aws_region.

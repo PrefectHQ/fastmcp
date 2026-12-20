@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // runTimeout bounds the whole run. The suite waits up to five minutes for

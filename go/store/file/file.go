@@ -39,7 +39,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // Store is a [store.Store] that keeps entries in files under one

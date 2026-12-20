@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/client"
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
-	"github.com/prefectlabs/fastmcp-go/openapi"
+	"github.com/PrefectHQ/fastmcp/go/client"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/openapi"
 )
 
 func TestCompressedUpstreamJSONReachesTheClient(t *testing.T) {

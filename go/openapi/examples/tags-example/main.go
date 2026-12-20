@@ -14,8 +14,8 @@ import (
 	"strings"
 	"syscall"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/openapi"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/openapi"
 )
 
 var strategy = flag.String("strategy", "admin", "Route by admin, exclude, pattern or all")

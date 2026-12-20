@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 func TestProxyRegistersPublicClients(t *testing.T) {

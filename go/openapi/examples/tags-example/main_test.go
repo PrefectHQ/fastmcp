@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/fastmcptest"
+	"github.com/PrefectHQ/fastmcp/go/fastmcptest"
 )
 
 func TestTagRouting(t *testing.T) {

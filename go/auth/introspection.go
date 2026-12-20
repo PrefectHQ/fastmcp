@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // The client authentication methods an [IntrospectionTokenVerifier] uses

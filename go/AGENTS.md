@@ -2,8 +2,8 @@
 
 Go implementation of [FastMCP](https://github.com/PrefectHQ/fastmcp), a
 framework for building Model Context Protocol servers and clients. The
-[TypeScript port](https://github.com/PrefectHQ/fastmcp-ts) is the other
-sibling. The module path is `github.com/prefectlabs/fastmcp-go`, and the root
+[TypeScript port](https://github.com/PrefectHQ/fastmcp/tree/main/ts) is the other
+sibling. The module path is `github.com/PrefectHQ/fastmcp/go`, and the root
 package is `fastmcp`.
 
 The module is pre-release, at 0.1.0. It is built on the official MCP Go SDK
@@ -34,7 +34,7 @@ runs once per module, with `GOWORK=off`, and coverage is gated per module.
 `make modules-check` fails when a directory with a `go.mod` is missing from
 `MODULES` or, for a nested module, from `NESTED_MODULES` in `ci.yml`.
 
-CI (`.github/workflows/ci.yml`) runs the tests on Linux, macOS, and Windows
+CI (`../.github/workflows/go-ci.yml`) runs the tests on Linux, macOS, and Windows
 with Go 1.26 and 1.27. Lint, coverage, and Windows tests run the root and
 nested modules in parallel.
 
@@ -91,4 +91,4 @@ nested modules in parallel.
 ## Releases
 
 Releases are git tags. RELEASING.md lists the steps, and the Release
-workflow (`.github/workflows/release.yml`) validates each pushed tag.
+workflow (`../.github/workflows/go-release.yml`) validates each pushed tag.

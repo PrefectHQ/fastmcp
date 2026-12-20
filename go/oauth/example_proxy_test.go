@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/oauth"
-	"github.com/prefectlabs/fastmcp-go/store"
-	"github.com/prefectlabs/fastmcp-go/store/encrypted"
-	"github.com/prefectlabs/fastmcp-go/store/file"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/store"
+	"github.com/PrefectHQ/fastmcp/go/store/encrypted"
+	"github.com/PrefectHQ/fastmcp/go/store/file"
 )
 
 // accounts is the upstream identity provider in the examples.

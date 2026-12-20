@@ -9,8 +9,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/store"
-	"github.com/prefectlabs/fastmcp-go/store/file"
+	"github.com/PrefectHQ/fastmcp/go/store"
+	"github.com/PrefectHQ/fastmcp/go/store/file"
 )
 
 // These tests change permissions and make symbolic links, which mean the

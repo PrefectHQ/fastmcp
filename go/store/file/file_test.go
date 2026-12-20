@@ -13,9 +13,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store"
-	"github.com/prefectlabs/fastmcp-go/store/file"
-	"github.com/prefectlabs/fastmcp-go/store/storetest"
+	"github.com/PrefectHQ/fastmcp/go/store"
+	"github.com/PrefectHQ/fastmcp/go/store/file"
+	"github.com/PrefectHQ/fastmcp/go/store/storetest"
 )
 
 // open returns a store in a new temporary directory.

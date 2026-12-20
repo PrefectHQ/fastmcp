@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/auth/ssrf"
+	"github.com/PrefectHQ/fastmcp/go/auth/ssrf"
 )
 
 // A testClock is a clock that moves only when a test advances it. It

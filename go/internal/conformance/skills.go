@@ -3,9 +3,9 @@ package conformance
 import (
 	"context"
 
-	"github.com/prefectlabs/fastmcp-go/skills"
+	"github.com/PrefectHQ/fastmcp/go/skills"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // addSkills serves one skill with a file in a subdirectory, and a second

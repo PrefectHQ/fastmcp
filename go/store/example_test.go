@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // A Store holds JSON objects by collection and key. Every implementation

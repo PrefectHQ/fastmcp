@@ -1,12 +1,12 @@
 # FastMCP for Go
 
-[![CI](https://github.com/prefectlabs/fastmcp-go/actions/workflows/ci.yml/badge.svg)](https://github.com/prefectlabs/fastmcp-go/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/prefectlabs/fastmcp-go.svg)](https://pkg.go.dev/github.com/prefectlabs/fastmcp-go)
+[![CI](https://github.com/PrefectHQ/fastmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/PrefectHQ/fastmcp/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/PrefectHQ/fastmcp/go.svg)](https://pkg.go.dev/github.com/PrefectHQ/fastmcp/go)
 
 FastMCP for Go is a framework for building [Model Context Protocol](https://modelcontextprotocol.io)
 (MCP) servers and clients in Go. It is the Go port of FastMCP, alongside the
 [Python original](https://github.com/PrefectHQ/fastmcp) and the
-[TypeScript port](https://github.com/PrefectHQ/fastmcp-ts), and it is built
+[TypeScript port](https://github.com/PrefectHQ/fastmcp/tree/main/ts), and it is built
 on the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk).
 
 > [!WARNING]
@@ -16,7 +16,7 @@ on the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk).
 ## Install
 
 ```sh
-go get github.com/prefectlabs/fastmcp-go
+go get github.com/PrefectHQ/fastmcp/go
 ```
 
 The module supports the two most recent Go releases, currently Go 1.26 and
@@ -85,7 +85,7 @@ or by its Python FastMCP counterpart.
 The guide is in [docs/](docs/), starting with the
 [quickstart](docs/quickstart.md); [docs/llms.txt](docs/llms.txt) indexes it
 for coding agents. The API reference is on
-[pkg.go.dev](https://pkg.go.dev/github.com/prefectlabs/fastmcp-go), with an
+[pkg.go.dev](https://pkg.go.dev/github.com/PrefectHQ/fastmcp/go), with an
 example for every exported name. The [fastmcp-server](skills/fastmcp-server/SKILL.md)
 skill teaches a coding agent to build MCP servers with FastMCP in Go, Python,
 or TypeScript.

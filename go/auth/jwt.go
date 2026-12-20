@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // nbfSkew is how far ahead of this server's clock a token's nbf may be, so

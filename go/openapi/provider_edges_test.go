@@ -10,7 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/openapi"
+	"github.com/PrefectHQ/fastmcp/go/openapi"
 )
 
 func TestGeneratedNamesSkipOccupiedSuffixes(t *testing.T) {

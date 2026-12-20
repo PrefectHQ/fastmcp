@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // Limits of the in-memory replay cache. An honest client presents one

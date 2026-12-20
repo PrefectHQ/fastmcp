@@ -13,7 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/prefectlabs/fastmcp-go/internal/strargs"
+	"github.com/PrefectHQ/fastmcp/go/internal/strargs"
 )
 
 // AddResourceTemplate registers a family of resources whose URIs match

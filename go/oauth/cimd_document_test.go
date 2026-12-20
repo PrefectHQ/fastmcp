@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/oauth"
+	"github.com/PrefectHQ/fastmcp/go/oauth"
 )
 
 // cimdVectors is testdata/cimd.json: Python FastMCP's verdicts on client

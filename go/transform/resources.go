@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // ResourcesAsTools returns a transform that adds two read-only tools, for

@@ -6,7 +6,7 @@ import (
 	"math/rand/v2"
 	"time"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // collection is where webhook delivery keeps its records, under the keys

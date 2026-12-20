@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/oauth/providers"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/oauth/providers"
 )
 
 func supabaseProvider(t *testing.T, project *vendorIDP, mutate ...func(*providers.SupabaseOptions)) *routeServer {

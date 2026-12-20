@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prefectlabs/fastmcp-go/auth"
-	"github.com/prefectlabs/fastmcp-go/store"
+	"github.com/PrefectHQ/fastmcp/go/auth"
+	"github.com/PrefectHQ/fastmcp/go/store"
 )
 
 // idJAGType is the JOSE typ an ID-JAG must carry (SEP-990 section 5.1),

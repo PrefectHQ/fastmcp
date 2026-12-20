@@ -10,7 +10,7 @@ and Python servers read the same in one backend. It is a separate module,
 so a server that does not use it does not depend on OpenTelemetry:
 
 ```sh
-go get github.com/prefectlabs/fastmcp-go/otel
+go get github.com/PrefectHQ/fastmcp/go/otel
 ```
 
 ## Server spans

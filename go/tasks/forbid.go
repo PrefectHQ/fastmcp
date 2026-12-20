@@ -3,7 +3,7 @@ package tasks
 import (
 	"context"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // A Forbidder is a [fastmcp.Provider] that may forbid tasks for some of its

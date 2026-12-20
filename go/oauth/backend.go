@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 
-	fastmcp "github.com/prefectlabs/fastmcp-go"
+	fastmcp "github.com/PrefectHQ/fastmcp/go"
 )
 
 // A Backend keeps an authorization server's clients, codes, and tokens,
