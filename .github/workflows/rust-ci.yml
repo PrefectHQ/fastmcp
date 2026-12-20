@@ -20,6 +20,11 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   NEXTEST_PROFILE: ci
+  # The interop tests run Python scripts that pin their own dependencies;
+  # keep the repository root's uv settings (pyproject.toml, .python-version)
+  # away from them.
+  UV_NO_CONFIG: "1"
+  UV_PYTHON: ">=3.13"
   # renovate: datasource=crate depName=just
   JUST_VERSION: 1.59.0
   # renovate: datasource=crate depName=cargo-nextest
