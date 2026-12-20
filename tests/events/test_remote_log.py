@@ -207,7 +207,9 @@ async def test_sources_need_a_log_that_coordinates_workers() -> None:
     async def builds(feed: EventFeed) -> None:
         pytest.fail("Source started without a lease")
 
-    with pytest.RaisesGroup(
-        pytest.RaisesExc(ValueError, match="cannot run event sources")
-    ):
+    with pytest.raises(ExceptionGroup) as exc_info:
         await events.run_sources()
+
+    [error] = exc_info.value.exceptions
+    assert isinstance(error, ValueError)
+    assert "cannot run event sources" in str(error)
