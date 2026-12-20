@@ -49,6 +49,9 @@ pub const skills = @import("catalog.zig");
 /// The events extension behind `.events`, for servers and clients.
 pub const events = @import("events.zig");
 
+/// Component versions: their order, and ranges of them.
+pub const versions = @import("versions.zig");
+
 /// Code that runs around every message (`.middleware`).
 pub const middleware = @import("middleware.zig");
 
@@ -1814,4 +1817,5 @@ test {
     _ = @import("events_client.zig");
     _ = @import("middleware_tests.zig");
     _ = @import("events_tests.zig");
+    _ = versions;
 }
