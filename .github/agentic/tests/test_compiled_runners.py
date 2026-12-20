@@ -1,7 +1,9 @@
 import json
+from pathlib import Path
 
 from flows.compiled_runners import (
     GoRunner,
+    RustRunner,
     cargo_result,
     gotest_result,
     module_of,
@@ -147,4 +149,68 @@ def test_rust_test_files_run_as_their_package_test_target(tmp_path):
     assert package_of(tmp_path, "rust/crates/fastmcp-rs/tests/tools.rs") == (
         "fastmcp-rs",
         "tools",
+    )
+
+
+def test_rust_unit_test_modules_run_as_the_library_target(tmp_path):
+    (tmp_path / "rust/crates/fastmcp-rs/src/tests").mkdir(parents=True)
+    (tmp_path / "rust/crates/fastmcp-rs/Cargo.toml").write_text(
+        '[package]\nname = "fastmcp-rs"\n'
+    )
+    assert package_of(tmp_path, "rust/crates/fastmcp-rs/src/tests/tools.rs") == (
+        "fastmcp-rs",
+        None,
+    )
+
+
+def test_cargo_case_ids_name_the_package_and_test_source():
+    output = (
+        "     Running unittests src/lib.rs (target/debug/deps/fastmcp_rs-1)\n"
+        "running 1 test\ntest same_name ... ok\n"
+        "     Running tests/tools.rs (target/debug/deps/tools-2)\n"
+        "running 1 test\ntest same_name ... ok\n"
+    )
+    result = cargo_result(cargo_command(0), output, "fastmcp-rs")
+    assert result["status"] == "passed"
+    assert [case["id"] for case in result["cases"]] == [
+        "fastmcp-rs::src/lib.rs::same_name",
+        "fastmcp-rs::tests/tools.rs::same_name",
+    ]
+
+
+def test_rust_runner_runs_each_package_once_with_its_targets(tmp_path, monkeypatch):
+    import flows.verification as verification
+
+    for crate in ("fastmcp-rs", "fastmcp-rs-auth"):
+        (tmp_path / f"rust/crates/{crate}/tests").mkdir(parents=True)
+        (tmp_path / f"rust/crates/{crate}/Cargo.toml").write_text(
+            f'[package]\nname = "{crate}"\n'
+        )
+    calls = []
+
+    def fake_execute(command, cwd, env, timeout, address_space):
+        calls.append(command[4:])
+        Path(env["CARGO_TEST_LOG"]).write_text(CARGO_PASS)
+        return cargo_command(0)
+
+    monkeypatch.setattr(verification, "execute", fake_execute)
+    result = RustRunner().run(
+        tmp_path,
+        [
+            "rust/crates/fastmcp-rs/tests/tools.rs",
+            "rust/crates/fastmcp-rs/src/tests/a.rs",
+            "rust/crates/fastmcp-rs-auth/tests/jwt.rs",
+        ],
+        {},
+        tmp_path / "report.log",
+        "",
+        60,
+    )
+    assert calls == [
+        ["-p", "fastmcp-rs", "--test", "tools", "--lib"],
+        ["-p", "fastmcp-rs-auth", "--test", "jwt"],
+    ]
+    assert result["status"] == "passed"
+    assert result["cases"][0]["id"] == (
+        "fastmcp-rs::tests/tools.rs::tool_calls_return_text"
     )

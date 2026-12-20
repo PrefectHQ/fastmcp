@@ -217,11 +217,19 @@ class GoRunner:
 TEST_LINE = re.compile(
     r"^test (?P<name>\S+) \.\.\. (?P<state>ok|FAILED|ignored)\b", re.M
 )
+# "Running tests/tools.rs (target/debug/deps/tools-1a2b)" or
+# "Running unittests src/lib.rs (...)": the source of the tests that follow.
+RUNNING_LINE = re.compile(r"^\s+Running (?:unittests )?(?P<source>\S+)", re.M)
 
 
-def package_of(repo: Path, path: str) -> tuple[str, str]:
-    """The Cargo package that owns an integration test file, and the test
-    target's name, which is the file's stem."""
+def package_of(repo: Path, path: str) -> tuple[str, str | None]:
+    """The Cargo package that owns a test file, and the test target to run.
+
+    A file under the package's tests/ directory is its own integration test
+    target, named after the file's stem. A file under src/ (a `tests` module,
+    say) is compiled into the library's unit tests, so the target is None and
+    the runner passes `--lib`.
+    """
     directory = PurePosixPath(path).parent
     for candidate in (directory, *directory.parents):
         manifest = repo / candidate / "Cargo.toml"
@@ -229,17 +237,22 @@ def package_of(repo: Path, path: str) -> tuple[str, str]:
             with manifest.open("rb") as stream:
                 package = tomllib.load(stream).get("package", {}).get("name")
             if package:
-                return package, PurePosixPath(path).stem
+                inside = PurePosixPath(path).relative_to(candidate).parts
+                if inside[0] == "tests":
+                    return package, PurePosixPath(path).stem
+                return package, None
         if candidate == PurePosixPath("."):
             break
     raise ValueError(f"No Cargo package above {path}")
 
 
-def cargo_result(command: dict, output: str) -> dict:
+def cargo_result(command: dict, output: str, package: str = "") -> dict:
     """Read libtest's text output the way pytest_result reads a JUnit report.
 
     A target that never prints "running N tests" did not compile, which is a
-    collection failure, not a test outcome.
+    collection failure, not a test outcome. Case ids carry the package and the
+    test source ("fastmcp-rs::tests/tools.rs::name"), so the same test name in
+    the library and an integration target stays two cases.
     """
     result = {
         **command,
@@ -258,8 +271,12 @@ def cargo_result(command: dict, output: str) -> dict:
         result["reason"] = "cargo test could not build: " + output[-6000:]
         return result
     states = {"ok": "passed", "FAILED": "failure", "ignored": "skipped"}
+    sources = [(m.start(), m["source"]) for m in RUNNING_LINE.finditer(output)]
     for match in TEST_LINE.finditer(output):
-        name = match["name"]
+        source = next(
+            (name for start, name in reversed(sources) if start < match.start()), ""
+        )
+        name = "::".join(part for part in (package, source, match["name"]) if part)
         result["cases"].append(
             {"id": name, "state": states[match["state"]], "detail": ""}
         )
@@ -350,24 +367,53 @@ class RustRunner:
     ) -> dict:
         from flows.verification import execute
 
-        targets: list[str] = []
+        # One cargo run per package, so each case id can name its package.
+        targets: dict[str, dict[str | None, None]] = {}
         for path in paths:
             package, target = package_of(repo, path)
-            targets += ["-p", package, "--test", target]
-        stream = report.with_suffix(".log")
-        command = execute(
-            [
-                "sh",
-                "-c",
-                'exec cargo test --locked --no-fail-fast "$@" > "$CARGO_TEST_LOG" 2>&1',
-                "cargo-test",
-                *targets,
-            ],
-            repo / "rust",
-            {**env, "CARGO_TEST_LOG": str(stream)},
-            timeout=timeout,
-            address_space=None,
-        )
-        output = stream.read_text(errors="replace") if stream.is_file() else ""
-        report.write_text(output[-5_000_000:])
-        return cargo_result(command, output)
+            targets.setdefault(package, {})[target] = None
+        results: list[dict] = []
+        logs: list[str] = []
+        remaining = timeout
+        for package, names in targets.items():
+            flags = [
+                flag
+                for name in names
+                for flag in (["--test", name] if name else ["--lib"])
+            ]
+            stream = report.parent / f"{report.stem}.{package}.log"
+            command = execute(
+                [
+                    "sh",
+                    "-c",
+                    'exec cargo test --locked --no-fail-fast "$@" > "$CARGO_TEST_LOG" 2>&1',
+                    "cargo-test",
+                    "-p",
+                    package,
+                    *flags,
+                ],
+                repo / "rust",
+                {**env, "CARGO_TEST_LOG": str(stream)},
+                timeout=max(int(remaining), 1),
+                address_space=None,
+            )
+            remaining -= command.get("seconds", 0)
+            output = stream.read_text(errors="replace") if stream.is_file() else ""
+            logs.append(output)
+            results.append(cargo_result(command, output, package))
+            if results[-1]["status"] not in {"passed", "test_failure"}:
+                break
+        report.write_text("\n".join(logs)[-5_000_000:])
+        return combine_cargo_results(results)
+
+
+def combine_cargo_results(results: list[dict]) -> dict:
+    """One verification result for several per-package cargo runs: the first
+    run that could not report decides, then any test failure, else passed."""
+    combined = {**results[-1], "cases": [c for r in results for c in r["cases"]]}
+    for result in results:
+        if result["status"] not in {"passed", "test_failure"}:
+            return {**combined, "status": result["status"], "reason": result["reason"]}
+    if any(r["status"] == "test_failure" for r in results):
+        combined["status"] = "test_failure"
+    return combined
