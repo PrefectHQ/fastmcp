@@ -2528,6 +2528,7 @@ test {
     _ = routes;
     _ = @import("serving_tests.zig");
     _ = @import("store.zig");
+    _ = @import("jose.zig");
     _ = @import("wire.zig");
     _ = @import("cache_tests.zig");
     _ = transforms;
