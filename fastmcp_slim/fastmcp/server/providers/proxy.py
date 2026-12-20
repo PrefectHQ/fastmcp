@@ -627,14 +627,15 @@ class ProxyResource(Resource):
             normalized = str(AnyUrl(raw))
         except Exception:
             return raw
-        # Preserve the original when AnyUrl removed a double-slash that
-        # appeared in the path (after the scheme's authority separator).
-        scheme_sep = raw.find("://")
-        if scheme_sep != -1:
-            after_authority = raw[scheme_sep + 3 :]
-            after_authority_normalized = normalized[normalized.find("://") + 3 :]
-            if "//" in after_authority and "//" not in after_authority_normalized:
-                return raw
+        # Preserve the original when AnyUrl removed a double-slash from the
+        # path component.  Use urlsplit to isolate the path: searching the
+        # full after-authority suffix would falsely match "//" that appears
+        # only in a query parameter (e.g. ?u=//) and prevent restoring the
+        # original when the path's double-slash was actually collapsed.
+        from urllib.parse import urlsplit
+
+        if "//" in urlsplit(raw).path and "//" not in urlsplit(normalized).path:
+            return raw
         return normalized
 
     task_config: TaskConfig = TaskConfig(mode="forbidden")

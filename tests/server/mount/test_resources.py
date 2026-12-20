@@ -466,6 +466,44 @@ async def test_proxied_and_outer_mounted_file_resource_readable(mode: str) -> No
 
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_proxied_file_resource_with_query_double_slash_readable(
+    mode: str,
+) -> None:
+    """Regression: a file resource whose URI contains '//' in a query parameter
+    (e.g. file:///tmp/report.txt?u=//) must still be readable after a namespace
+    mount+proxy round-trip.  The URI normalizer must only examine the path
+    component when deciding whether to preserve the pre-normalization URI, not
+    the full after-authority suffix that includes query and fragment.
+    """
+    child = FastMCP("Child")
+
+    @child.resource("file:///tmp/report.txt?u=//")
+    def report() -> str:
+        return "report with query slash"
+
+    mid = FastMCP("Mid")
+    mid.mount(child, namespace="a")
+
+    outer = FastMCP("Outer")
+    outer.mount(mid)
+
+    for label, server in [
+        ("proxy", create_proxy(mid)),
+        ("outer", outer),
+    ]:
+        async with Client(server, mode=mode) as client:
+            resources = await client.list_resources()
+            assert len(resources) == 1, f"{label}: expected 1 resource"
+            uri = str(resources[0].uri)
+            contents = await client.read_resource(uri)
+            assert len(contents) == 1, f"{label}: expected 1 content item"
+            assert isinstance(contents[0], TextResourceContents)
+            assert contents[0].text == "report with query slash", (
+                f"{label}: read advertised URI {uri!r} returned wrong content"
+            )
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
 @pytest.mark.parametrize("proxy", [False, True])
 async def test_client_preserves_resource_uri_normalization(
     mode: str, proxy: bool
