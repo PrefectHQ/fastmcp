@@ -105,6 +105,8 @@ fastmcp install claude-desktop server.py \
 
 ## Generating MCP JSON
 
+If your server needs startup arguments, set `deployment.args` in `fastmcp.json` and pass that file to `fastmcp install mcp-json` or `fastmcp install stdio`. Both commands put those arguments after `--` so the server receives them even when their names match FastMCP options.
+
 The `mcp-json` target generates standard MCP configuration JSON instead of installing into a specific client. This is useful for clients that FastMCP doesn't directly support, for CI/CD environments, or for sharing server configs:
 
 ```bash

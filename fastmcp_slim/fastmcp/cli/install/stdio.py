@@ -13,7 +13,7 @@ from rich import print as rich_print
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
-from .shared import process_common_args
+from .shared import _resolve_install_args, _server_command
 
 logger = get_logger(__name__)
 
@@ -28,6 +28,7 @@ def install_stdio(
     python_version: str | None = None,
     with_requirements: Path | None = None,
     project: Path | None = None,
+    server_args: list[str] | None = None,
 ) -> bool:
     """Generate the stdio command for running a FastMCP server.
 
@@ -40,6 +41,7 @@ def install_stdio(
         python_version: Optional Python version to use
         with_requirements: Optional requirements file to install from
         project: Optional project directory to run within
+        server_args: Arguments to pass to the server after `--`
 
     Returns:
         True if generation was successful, False otherwise
@@ -52,14 +54,9 @@ def install_stdio(
             project=project,
             editable=with_editable,
         )
-        # Build server spec from parsed components
-        if server_object:
-            server_spec = f"{file.resolve()}:{server_object}"
-        else:
-            server_spec = str(file.resolve())
-
-        # Build the full command
-        full_command = env_config.build_command(["fastmcp", "run", server_spec])
+        full_command = env_config.build_command(
+            _server_command(file, server_object, server_args)
+        )
         command_str = shlex.join(full_command)
 
         if copy:
@@ -137,13 +134,19 @@ async def stdio_command(
     """
     with_editable = with_editable or []
     with_packages = with_packages or []
-    file, server_object, _name, packages, _env_dict = await process_common_args(
-        server_spec, server_name, with_packages, [], None
-    )
+    (
+        file,
+        server_object,
+        _name,
+        packages,
+        _env_dict,
+        server_args,
+    ) = await _resolve_install_args(server_spec, server_name, with_packages, [], None)
 
     success = install_stdio(
         file=file,
         server_object=server_object,
+        server_args=server_args,
         with_editable=with_editable,
         with_packages=packages,
         copy=copy,

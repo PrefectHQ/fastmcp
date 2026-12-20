@@ -190,6 +190,22 @@ async def process_common_args(
 
     Handles both fastmcp.json config files and traditional file.py:object syntax.
     """
+    file, entrypoint, name, packages, env, _ = await _resolve_install_args(
+        server_spec, server_name, with_packages, env_vars, env_file, forward_args=False
+    )
+    return file, entrypoint, name, packages, env
+
+
+async def _resolve_install_args(
+    server_spec: str,
+    server_name: str | None,
+    with_packages: list[str] | None,
+    env_vars: list[str] | None,
+    env_file: Path | None,
+    *,
+    forward_args: bool = True,
+) -> tuple[Path, str | None, str, list[str], dict[str, str] | None, list[str] | None]:
+    """Resolve the install settings, including the server's command-line arguments."""
     # Convert None to empty lists for list parameters
     with_packages = with_packages or []
     env_vars = env_vars or []
@@ -263,11 +279,14 @@ async def process_common_args(
     # Importing runs the user's module, which can raise anything (missing
     # dependencies, config read from the environment at import time), and the
     # name is only a default, so any failure falls back to the file name.
+    server_args = config.deployment.args if forward_args else None
     name = server_name
-    server = None
     if not name:
+        from fastmcp.cli.cli import with_argv
+
         try:
-            server = await config.source.load_server()
+            with with_argv(server_args):
+                server = await config.source.load_server()
             name = server.name
         except (Exception, SystemExit) as e:
             logger.warning(
@@ -296,7 +315,20 @@ async def process_common_args(
             key, value = parse_env_var(env_var)
             env_dict[key] = value
 
-    return file, server_object, name, with_packages, env_dict
+    return file, server_object, name, with_packages, env_dict, server_args
+
+
+def _server_command(
+    file: Path, server_object: str | None, server_args: list[str] | None
+) -> list[str]:
+    """Keep arguments for the server separate from fastmcp run options."""
+    spec = str(file.resolve())
+    if server_object:
+        spec = f"{spec}:{server_object}"
+    command = ["fastmcp", "run", spec]
+    if server_args:
+        command.extend(["--", *server_args])
+    return command
 
 
 def open_deeplink(url: str, *, expected_scheme: str) -> bool:

@@ -13,7 +13,7 @@ from rich import print
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
-from .shared import process_common_args
+from .shared import _resolve_install_args, _server_command
 
 logger = get_logger(__name__)
 
@@ -30,6 +30,7 @@ def install_mcp_json(
     python_version: str | None = None,
     with_requirements: Path | None = None,
     project: Path | None = None,
+    server_args: list[str] | None = None,
 ) -> bool:
     """Generate MCP configuration JSON for manual installation.
 
@@ -44,6 +45,7 @@ def install_mcp_json(
         python_version: Optional Python version to use
         with_requirements: Optional requirements file to install from
         project: Optional project directory to run within
+        server_args: Arguments to pass to the server after `--`
 
     Returns:
         True if generation was successful, False otherwise
@@ -56,14 +58,9 @@ def install_mcp_json(
             project=project,
             editable=with_editable,
         )
-        # Build server spec from parsed components
-        if server_object:
-            server_spec = f"{file.resolve()}:{server_object}"
-        else:
-            server_spec = str(file.resolve())
-
-        # Build the full command
-        full_command = env_config.build_command(["fastmcp", "run", server_spec])
+        full_command = env_config.build_command(
+            _server_command(file, server_object, server_args)
+        )
 
         # Build MCP server configuration
         server_config: dict[str, str | list[str] | dict[str, str]] = {
@@ -172,7 +169,14 @@ async def mcp_json_command(
     with_editable = with_editable or []
     with_packages = with_packages or []
     env_vars = env_vars or []
-    file, server_object, name, packages, env_dict = await process_common_args(
+    (
+        file,
+        server_object,
+        name,
+        packages,
+        env_dict,
+        server_args,
+    ) = await _resolve_install_args(
         server_spec, server_name, with_packages, env_vars, env_file
     )
 
@@ -180,6 +184,7 @@ async def mcp_json_command(
         file=file,
         server_object=server_object,
         name=name,
+        server_args=server_args,
         with_editable=with_editable,
         with_packages=packages,
         env_vars=env_dict,
