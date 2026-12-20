@@ -35,7 +35,7 @@ feature: if it takes handlers, `mcp` takes handlers.
   `forward` and `forward_raw` included
 - `Registry`: python's `add_tool` and `remove_tool` and their like, with
   `on_duplicate`
-- `.timeout_ms` on tools (`timeout=`, not
+- `.completion` (`@mcp.completion`), `.timeout_ms` on tools (`timeout=`, not
   for background tasks)
 - versions, tags and visibility: `.version`, `.tags`, `.visibility`,
   `Server.enable`, `disable`, `enableOnly`; `_meta.fastmcp` in lists
@@ -63,7 +63,7 @@ python server (`parity/run.sh`).
 3. small: output schemas that mark every field required (fields are always
    sent, nulls included: python's are stricter), a model docstring as
    `description` on payload/output schemas, elicitation in resources and
-   prompts, a typed `ctx.state(T)`, completions
+   prompts, a typed `ctx.state(T)`
 
 then, towards issue 1: a key-value store and response caching, token
 verification and auth providers, proxies, OpenAPI, telemetry, a CLI.

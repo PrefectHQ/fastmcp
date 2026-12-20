@@ -445,6 +445,33 @@ pub const ToolOptions = struct {
     timeout_ms: ?u64 = null,
 };
 
+/// What `.completion` is asked: the values that fit what the user has typed
+/// so far for one argument.
+pub const CompletionRequest = struct {
+    of: union(enum) {
+        /// A prompt's name.
+        prompt: []const u8,
+        /// A resource template, or a URI that fits one.
+        resource: []const u8,
+    },
+    argument: []const u8,
+    /// As typed so far.
+    value: []const u8,
+    /// The arguments already chosen, when the client sent any.
+    chosen: ?json.ObjectMap = null,
+};
+
+/// What `.completion` may return to say more than a list of values does.
+pub const Completion = struct {
+    values: []const []const u8,
+    /// How many there are, if not all are here.
+    total: ?u64 = null,
+    has_more: ?bool = null,
+
+    /// The most the protocol lets one answer have; the rest is cut off.
+    pub const max_values = 100;
+};
+
 /// `ToolOptions.task`.
 pub const TaskMode = enum { forbidden, optional, required };
 
@@ -623,6 +650,12 @@ pub const RunOptions = struct {
 ///   object), `schema.Json` or `void`. Bad params are `-32602`; `ctx.fail`
 ///   and other errors are JSON-RPC errors, as for resources. `.{}` only
 ///   advertises.
+/// - `.completion`: the method that suggests values for prompt arguments and
+///   template variables, as python FastMCP's `@mcp.completion`. It takes
+///   (like a tool) the app, the context and a `CompletionRequest`, and
+///   returns `[]const []const u8`, a `Completion`, or an optional of either.
+///   It is only asked about what the client can see. Without it the server
+///   does not offer completions; one mounted elsewhere is not asked.
 /// - `.subscriptions`: serve `subscriptions/listen` and advertise
 ///   `listChanged` and `resources.subscribe` (default `true`, as python
 ///   FastMCP's `enable_subscriptions_listen`). Changes are announced with
@@ -726,6 +759,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         const final = list;
         break :blk final;
     };
+
+    const completion: ?[]const u8 = if (@hasField(Spec, "completion")) spec.completion else null;
 
     const tool_list = comptime blk: {
         var list: [tool_names.len]schema.Tool = undefined;
@@ -936,6 +971,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             var options = mcpOptions();
             options.extensions = &self.extensions;
             self.mcp = try .init(io, gpa, &self.handler, options);
+            if (completion == null) self.mcp.capabilities.completions = null;
             if (subscriptions) self.handler.news.hub = &self.mcp.hub;
         }
 
@@ -1789,6 +1825,59 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 ctx.pending = null;
                 ctx.overdue = comptime std.fmt.comptimePrint("Tool '{s}' execution timed out after {d}s", .{ name, @as(f64, @floatFromInt(limit_ms)) / 1000 });
                 return error.Timeout;
+            }
+
+            pub fn complete(h: *Core, req: *mcp.Request, params: schema.CompleteParams) !schema.CompleteResult {
+                const method = completion orelse return req.reject(.method_not_found, "Method not found");
+                const invalid = "Invalid params";
+                if (params.ref != .object) return req.reject(.invalid_params, invalid);
+                const of = params.ref.object.get("type") orelse .null;
+                if (of != .string) return req.reject(.invalid_params, invalid);
+                const prompt = eql(u8, of.string, "ref/prompt");
+                if (!prompt and !eql(u8, of.string, "ref/resource")) return req.reject(.invalid_params, invalid);
+                const id = params.ref.object.get(if (prompt) "name" else "uri") orelse .null;
+                if (id != .string) return req.reject(.invalid_params, invalid);
+
+                var ctx = h.context(req);
+                const none: schema.CompleteResult = .{ .completion = .{ .values = &.{} } };
+                const seen = if (prompt) try h.find(.prompt, &ctx, id.string, null) == .found else try h.seesTemplate(&ctx, id.string);
+                if (!seen) return none;
+
+                const chosen = if (params.context) |c| c.arguments else null;
+                const answer = h.invoke(method, &ctx, .{
+                    .of = if (prompt) .{ .prompt = id.string } else .{ .resource = id.string },
+                    .argument = params.argument.name,
+                    .value = params.argument.value,
+                    .chosen = if (chosen) |c| if (c == .object) c.object else null else null,
+                }) catch |err| switch (@as(anyerror, err)) {
+                    error.OutOfMemory, error.Rejected => |e| return e,
+                    else => |e| {
+                        log.warn("completing {s} failed: {s}", .{ params.argument.name, ctx.errorMessage(e) });
+                        return req.reject(.internal_error, "Internal server error");
+                    },
+                };
+                const given: Completion = completionOf(answer) orelse return none;
+                const cut = given.values.len > Completion.max_values;
+                return .{ .completion = .{
+                    .values = given.values[0..@min(given.values.len, Completion.max_values)],
+                    .total = given.total orelse if (cut) given.values.len else null,
+                    .hasMore = if (cut) true else given.has_more,
+                } };
+            }
+
+            fn completionOf(answer: anytype) ?Completion {
+                return switch (@TypeOf(answer)) {
+                    Completion => answer,
+                    []const []const u8, [][]const u8 => .{ .values = answer },
+                    ?Completion, ?[]const []const u8, ?[][]const u8 => completionOf(answer orelse return null),
+                    else => |T| @compileError(".completion must return []const []const u8 or a fastmcp.Completion, not " ++ @typeName(T)),
+                };
+            }
+
+            /// Whether clients are shown template `id`, or one that `id` fits.
+            fn seesTemplate(h: *Core, ctx: *Context, id: []const u8) anyerror!bool {
+                for (try ServeList(.template).serve(h, ctx, {})) |t| if (eql(u8, t.id(), id)) return true;
+                return try h.find(.template, ctx, id, null) == .found;
             }
 
             pub fn listResources(h: *Core, req: *mcp.Request, params: schema.ListParams) !schema.ListResourcesResult {
