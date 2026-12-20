@@ -13,6 +13,9 @@
 # each server with the reference client, "client" grades each client with the
 # reference server.
 #
+# name is the short label the status page shows, and call is the request the
+# client makes, shown next to the result.
+#
 # group sorts the tables: "basics" (the default) is what any MCP server with
 # tools, resources and prompts does on the happy path; "edge" is errors, odd
 # inputs and FastMCP-specific behavior.
@@ -21,6 +24,8 @@
 
 [[scenario]]
 id = "handshake"
+name = "handshake"
+call = "initialize (default options)"
 feature = "http"
 kind = "spec"
 title = "A default client and server agree on the 2026-07-28 revision"
@@ -28,6 +33,8 @@ expect = { era = "modern" }
 
 [[scenario]]
 id = "tools-list"
+name = "list tools"
+call = "tools/list"
 feature = "tools"
 kind = "spec"
 title = "tools/list returns every fixture tool"
@@ -35,6 +42,8 @@ expect = { names = ["add", "echo", "fail"] }
 
 [[scenario]]
 id = "tool-schemas"
+name = "tool input schemas"
+call = "tools/list (input schemas)"
 feature = "tools"
 kind = "spec"
 title = "Each tool lists an object input schema with its parameters' types and required names"
@@ -42,6 +51,8 @@ expect = { echo = { type = "object", properties = { text = "string" }, required 
 
 [[scenario]]
 id = "tool-echo"
+name = "string argument"
+call = 'tools/call echo {"text": "hi"}'
 feature = "tools"
 kind = "spec"
 title = "A string argument comes back as text"
@@ -49,6 +60,8 @@ expect = { outcome = "ok", text = ["hi"] }
 
 [[scenario]]
 id = "tool-add-integers"
+name = "number arguments"
+call = 'tools/call add {"a": 2, "b": 3}'
 feature = "tools"
 kind = "spec"
 title = "Numeric arguments are passed as numbers"
@@ -57,6 +70,8 @@ observe = ["text"]
 
 [[scenario]]
 id = "resources-list"
+name = "list resources"
+call = "resources/list"
 feature = "resources"
 kind = "spec"
 title = "resources/list returns the static resource"
@@ -64,6 +79,8 @@ expect = { uris = ["fixture://greeting"] }
 
 [[scenario]]
 id = "resource-read"
+name = "read resource"
+call = "resources/read fixture://greeting"
 feature = "resources"
 kind = "spec"
 title = "A static resource reads back with its text and MIME type"
@@ -71,6 +88,8 @@ expect = { mime_type = "text/plain", text = "hello" }
 
 [[scenario]]
 id = "templates-list"
+name = "list templates"
+call = "resources/templates/list"
 feature = "resources"
 kind = "spec"
 title = "resources/templates/list returns the template with its URI template"
@@ -78,6 +97,8 @@ expect = { uri_templates = ["fixture://users/{user_id}/profile"] }
 
 [[scenario]]
 id = "resource-template"
+name = "read template"
+call = "resources/read fixture://users/42/profile"
 feature = "resources"
 kind = "spec"
 title = "A resource template fills its URI parameter and returns JSON"
@@ -85,6 +106,8 @@ expect = { mime_type = "application/json", json = { id = "42", name = "user-42" 
 
 [[scenario]]
 id = "prompts-list"
+name = "list prompts"
+call = "prompts/list"
 feature = "prompts"
 kind = "spec"
 title = "prompts/list returns the prompt with its required argument"
@@ -92,6 +115,8 @@ expect = { names = ["greet"], arguments = { greet = [{ name = "name", required =
 
 [[scenario]]
 id = "prompt-get"
+name = "get prompt"
+call = 'prompts/get greet {"name": "Ada"}'
 feature = "prompts"
 kind = "spec"
 title = "A prompt fills its argument into one user message"
@@ -101,6 +126,8 @@ expect = { messages = [{ role = "user", text = "Say hello to Ada." }] }
 
 [[scenario]]
 id = "tool-add-floats"
+name = "float round trip"
+call = 'tools/call add {"a": 0.1, "b": 0.2}'
 feature = "tools"
 kind = "spec"
 group = "edge"
@@ -110,6 +137,8 @@ observe = ["text"]
 
 [[scenario]]
 id = "tool-error"
+name = "tool raises"
+call = "tools/call fail {}"
 feature = "tools"
 kind = "spec"
 group = "edge"
@@ -118,6 +147,8 @@ expect = { outcome = "tool_error", text = ["boom"] }
 
 [[scenario]]
 id = "tool-unknown"
+name = "unknown tool"
+call = "tools/call no_such_tool {}"
 feature = "tools"
 kind = "spec"
 group = "edge"
@@ -128,6 +159,8 @@ observe = ["code"]
 
 [[scenario]]
 id = "tool-bad-arguments"
+name = "bad arguments"
+call = 'tools/call add {"a": "two"}'
 feature = "tools"
 kind = "spec"
 group = "edge"
@@ -137,6 +170,8 @@ expect = { outcome = "tool_error" }
 
 [[scenario]]
 id = "result-wrapping-string"
+name = "wrap bare string"
+call = 'tools/call echo {"text": "hi"}'
 observation = "tool-echo"
 feature = "result-wrapping"
 kind = "fastmcp"
@@ -146,6 +181,8 @@ expect = { structured = { result = "hi" } }
 
 [[scenario]]
 id = "result-wrapping-number"
+name = "wrap bare number"
+call = 'tools/call add {"a": 2, "b": 3}'
 observation = "tool-add-integers"
 feature = "result-wrapping"
 kind = "fastmcp"
@@ -155,6 +192,8 @@ expect = { structured = { result = 5 } }
 
 [[scenario]]
 id = "resource-missing"
+name = "missing resource"
+call = "resources/read fixture://missing"
 feature = "resources"
 kind = "spec"
 group = "edge"
@@ -164,6 +203,8 @@ observe = ["code"]
 
 [[scenario]]
 id = "prompt-unknown"
+name = "unknown prompt"
+call = "prompts/get no_such_prompt {}"
 feature = "prompts"
 kind = "spec"
 group = "edge"
@@ -174,6 +215,8 @@ observe = ["code"]
 
 [[scenario]]
 id = "prompt-missing-argument"
+name = "missing prompt argument"
+call = "prompts/get greet {}"
 feature = "prompts"
 kind = "spec"
 group = "edge"

@@ -518,7 +518,172 @@ footer button {
   color: var(--text);
 }
 
-/* SDK conformance: one column per SDK that ran, so the tables widen as SDKs land. */
+/* SDK conformance: one row of cells per SDK that ran, one cell per scenario. */
+.cf-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 4px 0 12px;
+}
+.cf-summary b {
+  color: var(--bright);
+  font-weight: 500;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.cf-dim {
+  color: var(--dim);
+  font-size: 12px;
+}
+.cf-grid-host {
+  overflow-x: auto;
+}
+.cf-grid {
+  display: grid;
+  gap: 2px;
+  align-items: center;
+}
+.cf-group {
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 2px;
+  margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cf-sdk {
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.cf-count {
+  font-size: 11px;
+  color: var(--muted);
+  padding-left: 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.cf-cell {
+  width: var(--cf-cell, 14px);
+  height: var(--cf-cell, 14px);
+  border-radius: 4px;
+  border: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: calc(var(--cf-cell, 14px) * 0.46);
+  line-height: 1;
+  color: #fff;
+  vertical-align: middle;
+}
+button.cf-cell {
+  cursor: pointer;
+}
+button.cf-cell:hover {
+  filter: brightness(1.12);
+}
+.cf-tiny .cf-cell {
+  font-size: 0;
+}
+.cf-pass {
+  background: var(--up);
+}
+.cf-partial {
+  background: var(--not-planned);
+}
+.cf-fail {
+  background: var(--down);
+}
+.cf-excluded {
+  background: repeating-linear-gradient(45deg, var(--surface) 0 3px, var(--line) 3px 6px);
+}
+.cf-unchecked,
+.cf-unavailable {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.cf-sel {
+  outline: 2px solid var(--bright);
+  outline-offset: 1px;
+}
+.cf-col {
+  outline: 1px solid var(--muted);
+  outline-offset: 1px;
+}
+.legend .cf-cell {
+  --cf-cell: 12px;
+  margin-right: 6px;
+  font-size: 8px;
+  vertical-align: -1px;
+}
+.cf-detail {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.cf-detail h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--bright);
+}
+.cf-meta {
+  color: var(--dim);
+  margin-bottom: 10px;
+}
+.cf-tag {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+.cf-boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+.cf-box {
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+.cf-box-sel {
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+.cf-box-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.cf-box-head .cf-cell {
+  --cf-cell: 14px;
+  font-size: 9px;
+}
+.cf-box pre {
+  margin: 0;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cf-detail code {
+  font-family: inherit;
+  background: var(--surface);
+  border-radius: 3px;
+  padding: 0 3px;
+}
 .cf-table {
   overflow-x: auto;
 }
@@ -526,117 +691,71 @@ footer button {
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 .cf-table th,
 .cf-table td {
-  padding: 6px 10px 6px 0;
-  border-bottom: 1px solid var(--line);
-  font-weight: 400;
+  padding: 3px 10px 3px 0;
   text-align: left;
-  vertical-align: baseline;
+  font-weight: 400;
+  border-bottom: 1px solid var(--line);
 }
 .cf-table th {
   color: var(--muted);
-  white-space: nowrap;
 }
-.cf-table .cf-col,
-.cf-table .cf-mark {
+.cf-table .cf-col-head {
   width: 1%;
-  min-width: 72px;
+  min-width: 56px;
+  text-align: center;
   white-space: nowrap;
 }
-.cf-table .cf-name {
-  color: var(--text);
-  min-width: 220px;
-}
-.cf-table .cf-name a:not(.anchor) {
-  color: inherit;
-}
-.cf-table tr:hover .anchor {
-  opacity: 1;
-}
-.cf-table .cf-kind {
-  color: var(--dim);
-  white-space: nowrap;
+.cf-table .cf-cell {
+  --cf-cell: 18px;
 }
 .cf-table .cf-area th {
-  padding-top: 14px;
+  padding-top: 12px;
   color: var(--dim);
 }
-.cf-table code,
-.readout code {
-  font-family: inherit;
-  background: var(--surface);
-  border-radius: 3px;
-  padding: 0 3px;
-}
-.cf-mark button {
+.cf-name {
   border: 0;
   padding: 0;
   background: none;
   font: inherit;
-  color: inherit;
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-  cursor: pointer;
+  color: var(--text);
+  text-align: left;
 }
-.cf-pass {
-  color: var(--up);
-}
-.cf-partial {
-  color: var(--not-planned);
-}
-.cf-fail {
-  color: var(--down);
-}
-.cf-excluded,
-.cf-unchecked,
-.cf-unavailable {
-  color: var(--dim);
-}
-.legend b {
-  font-weight: 500;
-}
-.cf-selected td {
+.cf-row-sel td {
   background: var(--surface);
 }
-.cf-coming {
+.cf-pairs {
+  display: grid;
+  gap: 3px;
+  align-items: center;
   margin-top: 8px;
 }
-#conformance-totals {
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+.cf-pair {
+  height: 40px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-.cf-short {
-  display: none;
+.cf-pair-head {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}
+.cf-pair-side {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: right;
+  padding-right: 8px;
+  white-space: nowrap;
 }
 @media (max-width: 600px) {
-  #conformance-totals {
-    grid-template-columns: repeat(3, 1fr);
-  }
-  #conformance-totals .label {
-    font-size: 11px;
-  }
-  .cf-table .cf-name {
-    min-width: 0;
-  }
-  .cf-table .cf-col,
-  .cf-table .cf-mark {
-    min-width: 0;
-    padding-right: 6px;
-    text-align: center;
-  }
-  .cf-table .cf-kind {
-    display: none;
-  }
-  .cf-long {
-    display: none;
-  }
-  .cf-short {
-    display: inline;
-  }
-  .legend .cf-long {
-    display: none;
+  .cf-boxes {
+    grid-template-columns: 1fr;
   }
 }
 

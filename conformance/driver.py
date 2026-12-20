@@ -68,6 +68,8 @@ class Scenario:
     spec: str = ""
     role: str = "server"
     group: str = "basics"
+    name: str = ""
+    call: str = ""
 
 
 GROUPS = {"basics": "Basics", "edge": "Errors and edge cases"}
@@ -540,6 +542,8 @@ def site_report(
             {
                 "id": scenario.id,
                 "title": scenario.title,
+                "name": scenario.name or scenario.id,
+                "call": scenario.call,
                 "kind": scenario.kind,
                 "role": scenario.role,
                 "feature": scenario.feature,
