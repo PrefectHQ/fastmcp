@@ -152,7 +152,7 @@ for (const filename of [
   "docs/other/python-sdk-pages.json",
   "docs/snippets/example.py",
   "new-package/README.md",
-  "rust/src/lib.rs",
+  "haskell/src/Main.hs",
   "AGENTS.md",
   "justfile",
 ]) {
