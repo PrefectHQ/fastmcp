@@ -14,6 +14,12 @@ const Context = @import("root.zig").Context;
 const Kind = components.Kind;
 const Component = components.Component;
 const Next = provider.Next;
+const tool_changes = @import("tool_changes.zig");
+
+pub const ToolChanges = tool_changes.ToolChanges;
+pub const ToolChange = tool_changes.ToolChange;
+pub const ArgumentChange = tool_changes.ArgumentChange;
+pub const Forward = tool_changes.Forward;
 
 /// Puts everything under a prefix, as python FastMCP does: tool and prompt
 /// `add` becomes `prefix_add`, and `data://x` becomes `data://prefix/x`. A URI

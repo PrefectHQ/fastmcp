@@ -525,3 +525,151 @@ test "transforms: a version range, then a namespace over the whole server" {
     try testing.expect((try c.h.call(a, "all_own", .{})) == .failure);
     try testing.expect((try c.h.call(a, "calc", .{ .a = 0 })) == .failure);
 }
+
+const Sums = struct {
+    made: i64 = 0,
+
+    pub fn add(args: struct {
+        a: i64,
+        b: i64,
+        c: i64 = 0,
+        d: i64 = 1,
+
+        pub const json_schema = .{ .fields = .{ .a = .{ .description = "first", .minimum = 0 } } };
+    }) i64 {
+        return args.a * 1000 + args.b * 10 + args.c + args.d;
+    }
+    pub fn need(args: struct { x: i64 }) i64 {
+        return args.x;
+    }
+    pub fn opt(ctx: *Context, args: struct { n: i64 = 7 }) ![]const u8 {
+        return ctx.print("n={d}", .{args.n});
+    }
+    pub fn ghost(args: struct { y: i64 }) i64 {
+        return args.y;
+    }
+    pub fn off() i64 {
+        return 1;
+    }
+    pub fn plain(args: struct { s: []const u8 }) []const u8 {
+        return args.s;
+    }
+
+    const Server = fastmcp.Server(Sums, .{ .name = "t", .version = "0", .tools = .{
+        .add = .{},
+        .need = .{},
+        .opt = .{ .version = "1", .tags = &.{"old"} },
+        .ghost = .{},
+        .off = .{},
+        .plain = .{},
+    } });
+};
+
+/// `text` without the bounds of an `i64`, which python's `int` does not have.
+fn withoutRange(arena: Allocator, text: []const u8) ![]const u8 {
+    const upper = try std.mem.replaceOwned(u8, arena, text, "\"maximum\":9223372036854775807,", "");
+    return std.mem.replaceOwned(u8, arena, upper, "\"minimum\":-9223372036854775808,", "");
+}
+
+test "tool changes answer as python FastMCP's ToolTransform" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const changes: fastmcp.transforms.ToolChanges = .{ .changes = &.{
+        .{ .tool = "add", .name = "sum", .description = "Sums.", .title = "T", .tags = &.{"new"}, .arguments = &.{
+            .{ .argument = "a", .name = "left", .description = "the left" },
+            .{ .argument = "b", .default = .{ .integer = 5 } },
+            .{ .argument = "c", .hide = true, .default = .{ .integer = 100 } },
+            .{ .argument = "d", .hide = true },
+        } },
+        .{ .tool = "need", .arguments = &.{.{ .argument = "x", .hide = true }} },
+        .{ .tool = "opt", .version = "3", .arguments = &.{.{ .argument = "n", .required = true, .examples = &.{ .{ .integer = 1 }, .{ .integer = 2 } } }} },
+        .{ .tool = "ghost", .arguments = &.{.{ .argument = "zz", .name = "y" }} },
+        .{ .tool = "gone", .name = "other" },
+        .{ .tool = "off", .enabled = false },
+    } };
+    var app: Sums = .{};
+    var h: Harness(Sums.Server) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    try h.server.addTransform(.of(&changes));
+
+    var out: std.Io.Writer.Allocating = .init(a);
+    const w = &out.writer;
+    for ((try h.client.listTools(a, null)).result.get("tools").?.array.items) |tool| {
+        var kept = try tool.object.clone(a);
+        _ = kept.orderedRemove("outputSchema");
+        try w.writeAll("tool ");
+        var line: std.Io.Writer.Allocating = .init(a);
+        var jw: json.Stringify = .{ .writer = &line.writer, .options = .{} };
+        try sorted(&jw, .{ .object = kept });
+        try w.print("{s}\n", .{try withoutRange(a, line.written())});
+    }
+    for ([_]struct { []const u8, []const u8, ?[]const u8 }{
+        .{ "sum", "{\"left\": 1}", null },        .{ "sum", "{\"left\": 1, \"b\": 2}", null }, .{ "sum", "{\"left\": \"3\"}", null },
+        .{ "sum", "{\"a\": 1}", null },           .{ "sum", "{\"left\": 1, \"c\": 1}", null }, .{ "sum", "{}", null },
+        .{ "add", "{\"a\": 1, \"b\": 1}", null }, .{ "need", "{\"x\": 1}", null },             .{ "opt", "{}", null },
+        .{ "opt", "{\"n\": 2}", null },           .{ "opt", "{\"n\": 2}", "3" },               .{ "opt", "{\"n\": 2}", "1" },
+        .{ "ghost", "{\"y\": 1}", null },         .{ "off", "{}", null },                      .{ "plain", "{\"s\": \"x\"}", null },
+    }) |call| {
+        const text = switch (try callVersion(&h, a, call[0], call[2], try json.parseFromSliceLeaky(json.Value, a, call[1], .{}))) {
+            .failure => |f| f.message,
+            .result => |r| fastmcp.testing.firstText(r).?,
+        };
+        try w.print("call {s} {s} {s} {s}\n", .{ call[0], call[1], call[2] orelse "None", text });
+    }
+    try testing.expectEqualStrings(@embedFile("testdata/tool_changes.txt"), out.written());
+
+    // What the tool itself refuses is told by the argument's new name.
+    const bad = (try h.call(a, "sum", .{ .left = -1 })).result;
+    const told = fastmcp.testing.firstText(bad).?;
+    try testing.expect(std.mem.startsWith(u8, told, "Input validation error: Invalid arguments for tool add: /left: "));
+}
+
+test "a changed tool may run code around the call, with arguments of its own" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const own = struct {
+        fn twice(ctx: *Context, arguments: json.ObjectMap, forward: fastmcp.transforms.Forward) anyerror!mcp.ToolOutcome {
+            var given = try arguments.clone(ctx.arena);
+            const times = given.fetchOrderedRemove("times").?.value.integer;
+            const once = try forward.run(ctx, given);
+            const raw = try forward.raw(ctx, (try json.parseFromSliceLeaky(json.Value, ctx.arena, "{\"a\":0,\"b\":0,\"d\":0}", .{})).object);
+            const text = try ctx.print("{d}x {s} {s}", .{ times, once.complete.content[0].text.text, raw.complete.content[0].text.text });
+            return .{ .complete = .{ .content = try ctx.arena.dupe(schema.Content, &.{.fromText(text)}) } };
+        }
+        fn now(ctx: *Context) anyerror!json.Value {
+            return .{ .integer = if (ctx.request != null) 9 else 0 };
+        }
+    };
+    const changes: fastmcp.transforms.ToolChanges = .{ .changes = &.{.{
+        .tool = "add",
+        .call = own.twice,
+        .extra_arguments = .{ .raw = "{\"type\":\"object\",\"properties\":{\"times\":{\"type\":\"integer\",\"default\":2}}}" },
+        .output_schema = .none,
+        .arguments = &.{
+            .{ .argument = "a", .name = "left" },
+            .{ .argument = "d", .hide = true, .make = own.now },
+            .{ .argument = "c", .schema = .{ .raw = "{\"$ref\":\"#/$defs/C\",\"$defs\":{\"C\":{\"type\":\"integer\",\"maximum\":3},\"D\":{}}}" } },
+        },
+    }} };
+    var app: Sums = .{};
+    var h: Harness(Sums.Server) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    try h.server.addTransform(.of(&changes));
+
+    const tool = (try h.client.listTools(a, null)).result.get("tools").?.array.items[0].object;
+    try testing.expect(tool.get("outputSchema") == null);
+    var input: std.Io.Writer.Allocating = .init(a);
+    var jw: json.Stringify = .{ .writer = &input.writer, .options = .{} };
+    try sorted(&jw, tool.get("inputSchema").?);
+    try testing.expectEqualStrings(
+        \\{"$defs":{"C":{"maximum":3,"type":"integer"}},"additionalProperties":false,"properties":{"b":{"type":"integer"},"c":{"$ref":"#/$defs/C","default":0},"left":{"description":"first","minimum":0,"type":"integer"},"times":{"default":2,"type":"integer"}},"required":["left","b"],"type":"object"}
+    , try withoutRange(a, input.written()));
+    try testing.expectEqualStrings("2x 1029 0", try h.callText(a, "add", .{ .left = 1, .b = 2 }));
+    try testing.expectEqualStrings("5x 1029 0", try h.callText(a, "add", .{ .left = 1, .b = 2, .times = 5 }));
+    const missing = (try h.call(a, "add", .{ .times = 5 })).result;
+    try testing.expectEqualStrings("Missing required argument(s): b, left", fastmcp.testing.firstText(missing).?);
+}

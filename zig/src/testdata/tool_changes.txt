@@ -1,0 +1,18 @@
+tool {"_meta":{"fastmcp":{"tags":["new"]}},"description":"Sums.","inputSchema":{"additionalProperties":false,"properties":{"b":{"default":5,"type":"integer"},"left":{"description":"the left","minimum":0,"type":"integer"}},"required":["left"],"type":"object"},"name":"sum","title":"T"}
+tool {"_meta":{"fastmcp":{"tags":["old"],"version":"3","versions":["3"]}},"inputSchema":{"additionalProperties":false,"properties":{"n":{"examples":[1,2],"type":"integer"}},"required":["n"],"type":"object"},"name":"opt","title":"Opt"}
+tool {"_meta":{"fastmcp":{"tags":[]}},"inputSchema":{"additionalProperties":false,"properties":{"s":{"type":"string"}},"required":["s"],"type":"object"},"name":"plain","title":"Plain"}
+call sum {"left": 1} None 1151
+call sum {"left": 1, "b": 2} None 1121
+call sum {"left": "3"} None 3151
+call sum {"a": 1} None Got unexpected keyword argument(s): a
+call sum {"left": 1, "c": 1} None Got unexpected keyword argument(s): c
+call sum {} None Missing required argument(s): left
+call add {"a": 1, "b": 1} None Unknown tool: 'add'
+call need {"x": 1} None Unknown tool: 'need'
+call opt {} None Missing required argument(s): n
+call opt {"n": 2} None n=2
+call opt {"n": 2} 3 n=2
+call opt {"n": 2} 1 Unknown tool: 'opt'
+call ghost {"y": 1} None Unknown tool: 'ghost'
+call off {} None Unknown tool: 'off'
+call plain {"s": "x"} None x
