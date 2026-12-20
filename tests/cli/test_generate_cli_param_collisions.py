@@ -117,3 +117,139 @@ async def test_three_way_collision_round_trips_through_cyclopts() -> None:
         "a_b": "v-a_b",
         "a_b_2": "v-a_b_2",
     }
+
+
+async def test_boolean_negation_flag_does_not_shadow_no_prefix_param() -> None:
+    props = {
+        "cache": {"type": "boolean"},
+        "no_cache": {"type": "string"},
+    }
+    _, namespace = _generate([_tool(*props.items())])
+    captured: list[dict[str, Any]] = []
+
+    async def capture(name: str, arguments: dict[str, Any]) -> str:
+        captured.append(arguments)
+        return "ok"
+
+    namespace["_call_tool"] = capture
+    await namespace["app"].run_async(
+        ["call-tool", "do", "--no-cache", "reason"],
+        result_action="return_value",
+        exit_on_error=False,
+    )
+    await namespace["app"].run_async(
+        ["call-tool", "do", "--cache", "--no-cache", "reason"],
+        result_action="return_value",
+        exit_on_error=False,
+    )
+    await namespace["app"].run_async(
+        ["call-tool", "do", "--cache=false", "--no-cache", "reason"],
+        result_action="return_value",
+        exit_on_error=False,
+    )
+
+    assert captured == [
+        {"no_cache": "reason"},
+        {"cache": True, "no_cache": "reason"},
+        {"cache": False, "no_cache": "reason"},
+    ]
+
+
+async def test_required_boolean_and_no_prefix_param_both_work() -> None:
+    tool = mcp_types.Tool(
+        name="do",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "cache": {"type": "boolean"},
+                "no_cache": {"type": "string"},
+            },
+            "required": ["cache"],
+        },
+    )
+    _, namespace = _generate([tool])
+    captured: list[dict[str, Any]] = []
+
+    async def capture(name: str, arguments: dict[str, Any]) -> str:
+        captured.append(arguments)
+        return "ok"
+
+    namespace["_call_tool"] = capture
+    await namespace["app"].run_async(
+        ["call-tool", "do", "--cache=false", "--no-cache", "reason"],
+        result_action="return_value",
+        exit_on_error=False,
+    )
+
+    assert captured == [{"cache": False, "no_cache": "reason"}]
+
+
+async def test_boolean_union_and_camelcase_no_prefix_collisions() -> None:
+    props = {
+        "cache": {"type": ["boolean", "null"]},
+        "no_cache": {"type": "string"},
+        "useCache": {"type": "boolean"},
+        "noUseCache": {"type": "string"},
+    }
+    _, namespace = _generate([_tool(*props.items())])
+    captured: list[dict[str, Any]] = []
+
+    async def capture(name: str, arguments: dict[str, Any]) -> str:
+        captured.append(arguments)
+        return "ok"
+
+    namespace["_call_tool"] = capture
+    await namespace["app"].run_async(
+        [
+            "call-tool",
+            "do",
+            "--cache=false",
+            "--no-cache",
+            "r1",
+            "--use-cache",
+            "--no-use-cache",
+            "r2",
+        ],
+        result_action="return_value",
+        exit_on_error=False,
+    )
+
+    assert captured == [
+        {
+            "cache": False,
+            "no_cache": "r1",
+            "useCache": True,
+            "noUseCache": "r2",
+        }
+    ]
+
+
+async def test_boolean_pair_with_no_prefix_keeps_second_negation() -> None:
+    props = {
+        "cache": {"type": "boolean"},
+        "no_cache": {"type": "boolean"},
+        "verbose": {"type": "boolean"},
+    }
+    _, namespace = _generate([_tool(*props.items())])
+    captured: list[dict[str, Any]] = []
+
+    async def capture(name: str, arguments: dict[str, Any]) -> str:
+        captured.append(arguments)
+        return "ok"
+
+    namespace["_call_tool"] = capture
+    await namespace["app"].run_async(
+        ["call-tool", "do", "--cache=false", "--no-cache", "--no-verbose"],
+        result_action="return_value",
+        exit_on_error=False,
+    )
+    await namespace["app"].run_async(
+        ["call-tool", "do", "--no-no-cache"],
+        result_action="return_value",
+        exit_on_error=False,
+    )
+
+    assert captured == [
+        {"cache": False, "no_cache": True, "verbose": False},
+        {"no_cache": False},
+    ]

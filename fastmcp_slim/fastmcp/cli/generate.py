@@ -340,6 +340,7 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
     properties: dict[str, Any] = schema.get("properties", {})
     required = set(schema.get("required", []))
     param_flags = _resolve_tool_param_flags(properties)
+    positive_flags = {flag for flag, _ in param_flags.values()}
 
     # Build parameter lines and track which need JSON parsing
     param_lines: list[str] = []
@@ -382,12 +383,17 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
             help_text = f"{help_text}\\n{schema_help}" if help_text else schema_help
             json_params.append((prop_name, "json.loads"))
 
-        _, explicit_name = param_flags[prop_name]
+        cli_flag, explicit_name = param_flags[prop_name]
         flag_arg = f'name="{explicit_name}", ' if explicit_name else ""
+        is_bool_param = "bool" in py_type.split(" | ")
+        neg_flag = f"--no-{cli_flag.removeprefix('--')}"
+        negative_arg = (
+            "negative=(), " if is_bool_param and neg_flag in positive_flags else ""
+        )
 
         # Build parameter annotation
         if is_required:
-            annotation = f"Annotated[{py_type}, cyclopts.Parameter({flag_arg}help={help_text!r})]"
+            annotation = f"Annotated[{py_type}, cyclopts.Parameter({flag_arg}{negative_arg}help={help_text!r})]"
             param_lines.append(f"    {safe_name}: {annotation},")
         else:
             # Omitted options stay omitted so the server applies its own
@@ -401,7 +407,7 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
                     else str(default)
                 )
                 default_arg = f"show_default=lambda _: {display_default!r}, "
-            annotation = f"Annotated[{py_type} | None, cyclopts.Parameter({flag_arg}{default_arg}help={help_text!r})]"
+            annotation = f"Annotated[{py_type} | None, cyclopts.Parameter({flag_arg}{negative_arg}{default_arg}help={help_text!r})]"
             param_lines.append(f"    {safe_name}: {annotation} = None,")
 
         call_args.append(f"{prop_name!r}: {safe_name}")
