@@ -36,7 +36,10 @@ feature: if it takes handlers, `mcp` takes handlers.
 - `Registry`: python's `add_tool` and `remove_tool` and their like, with
   `on_duplicate`
 - `.completion` (`@mcp.completion`), `.timeout_ms` on tools (`timeout=`, not
-  for background tasks)
+  for background tasks), `.routes` (`@mcp.custom_route`, with the same
+  refusals and slash redirects; a redirect's `location` is a path, not a full
+  URL). server cards are on the cross-SDK feature list, but python FastMCP
+  has no code for them to match yet
 - versions, tags and visibility: `.version`, `.tags`, `.visibility`,
   `Server.enable`, `disable`, `enableOnly`; `_meta.fastmcp` in lists
 - list pagination, icons, error masking, list-changed notifications that reach

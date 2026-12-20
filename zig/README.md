@@ -114,9 +114,11 @@ pub fn main(init: std.process.Init) !void {
   components are added to and removed from while the server runs:
   `try app.added.add(io, .tool, other.component(.tool, "plus"))`. a tool whose
   schema is only known then reads its arguments with `ctx.checkArguments`.
-- **completions, time limits.** `.completion` names the method that
+- **completions, time limits, routes.** `.completion` names the method that
   suggests values for prompt arguments and template variables. a tool's
-  `.timeout_ms` stops it and fails the call.
+  `.timeout_ms` stops it and fails the call. `.routes` adds plain HTTP
+  endpoints beside `/mcp`, health checks and the like, mounted servers'
+  included.
 - **small print.** `.list_page_size = 50` pages every list;
   `.mask_error_details = true` keeps error names from clients (what
   `ctx.fail` says still gets through).
