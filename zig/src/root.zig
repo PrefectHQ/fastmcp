@@ -49,6 +49,9 @@ pub const skills = @import("catalog.zig");
 /// The events extension behind `.events`, for servers and clients.
 pub const events = @import("events.zig");
 
+/// Code that runs around every message (`.middleware`).
+pub const middleware = @import("middleware.zig");
+
 const schema = mcp.schema;
 const json = std.json;
 const Io = std.Io;
@@ -62,7 +65,8 @@ pub const ToolAnnotations = schema.ToolAnnotations;
 /// caller's identity, and ways to fail. A tool running as a background task
 /// (`ToolOptions.task`) gets one too, with `task` set and no `request`.
 pub const Context = struct {
-    /// The request being answered; null while a background task runs.
+    /// The request being answered; null while a background task runs and
+    /// in middleware around a notification.
     request: ?*mcp.Request,
     /// The background task this tool runs as, if any.
     task: ?*mcp.tasks.Context = null,
@@ -105,12 +109,24 @@ pub const Context = struct {
         return error.ToolFailed;
     }
 
+    /// What the client is told about `err`, for middleware: the message of
+    /// `fail` or `reject` when there is one, else the error's name.
+    pub fn errorMessage(ctx: *const Context, err: anyerror) []const u8 {
+        switch (err) {
+            error.ToolFailed, error.InvalidArguments => if (ctx.failure) |text| return text,
+            error.Rejected => if (ctx.request) |req| if (req.rejection) |r| return r.message,
+            else => {},
+        }
+        return @errorName(err);
+    }
+
     /// A protocol error for the client rather than the model: bad input the
     /// schema could not catch. `message` must outlive the request.
     /// In a background task the task fails with this error.
     pub fn reject(ctx: *Context, code: mcp.jsonrpc.ErrorCode, message: []const u8) error{Rejected} {
         if (ctx.task) |t| return t.reject(code, message);
-        return ctx.request.?.reject(code, message);
+        const req = ctx.request orelse return error.Rejected;
+        return req.reject(code, message);
     }
 
     /// Formats into the request arena.
@@ -129,14 +145,16 @@ pub const Context = struct {
                 try std.fmt.allocPrint(ctx.arena, "{d}", .{value});
             return t.setStatusMessage(text);
         }
-        return ctx.request.?.progress(value, total, message);
+        const req = ctx.request orelse return;
+        return req.progress(value, total, message);
     }
 
     /// Whether the client cancelled this request (or task, or its TTL ran
     /// out).
     pub fn cancelled(ctx: *const Context) bool {
         if (ctx.task) |t| return t.cancelled();
-        return ctx.request.?.cancelled();
+        const req = ctx.request orelse return false;
+        return req.cancelled();
     }
 
     /// Tells clients subscribed to `uri` that the resource changed, like
@@ -496,6 +514,10 @@ pub const RunOptions = struct {
 ///   tools with `ToolOptions.task`. With any such tool the server runs a
 ///   task manager (an in-memory store) from `init` to `deinit` and serves
 ///   the tasks extension.
+/// - `.middleware`: the names of the app's fields that are middleware
+///   (`fastmcp.middleware`), outermost first: `.{ "timing", "limits" }`.
+///   Results are then no longer checked against their output schema, since
+///   middleware may change either.
 /// - `.cache_ttl_ms`, `.cache_scope`: caching hints on discover and the lists, which
 ///   never change at run time (default: `0`, `.private`, as python FastMCP:
 ///   a list may depend on who asks, so a shared cache is opt-in).
@@ -522,7 +544,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         if (mode != .forbidden) break true;
     } else false;
     const task_options: mcp.tasks.Options = if (@hasField(Spec, "task_options")) coerce(mcp.tasks.Options, spec.task_options) else .{};
-    const ToolAnswer = if (has_tasks) mcp.ToolOutcome else schema.Outcome(schema.CallToolResult);
+
+    const middleware_fields = if (@hasField(Spec, "middleware")) spec.middleware else .{};
+    const MiddlewarePointers = MiddlewareOf(App, middleware_fields);
+    const Chain = middleware.Chain(MiddlewarePointers);
 
     const event_spec = if (@hasField(Spec, "events")) spec.events else .{};
     const event_names = @typeInfo(@TypeOf(event_spec)).@"struct".field_names;
@@ -703,6 +728,9 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 .list_changed = subscriptions,
                 // Lax arguments are coerced, then checked, in `runTool`.
                 .validate_tool_input = strict_input,
+                // Middleware may change a result, and the schema it is listed
+                // with, after the tool has answered.
+                .validate_tool_output = Chain.len == 0,
                 .resource_subscriptions = subscriptions,
             };
         }
@@ -839,9 +867,117 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         /// The app's tools, resources and prompts, its skills beside its
         /// resources, and its extensions' methods.
         pub const Core = struct {
+            const Op = middleware.Op;
+
             app: *App,
             skills: if (has_skills) skills.Catalog else void,
             tasks: if (has_tasks) *mcp.tasks.Manager else void,
+
+            fn context(req: *mcp.Request) Context {
+                return .{ .request = req, .arena = req.arena, .io = req.io };
+            }
+
+            fn middlewares(h: *Core) MiddlewarePointers {
+                var pointers: MiddlewarePointers = undefined;
+                inline for (middleware_fields, 0..) |name, i| pointers[i] = &@field(h.app, name);
+                return pointers;
+            }
+
+            /// Runs `serve` (this server's own answer to `op`) inside the
+            /// middleware. What went wrong comes back as it was raised, for
+            /// the caller to turn into the client's answer.
+            fn through(
+                h: *Core,
+                comptime op: Op,
+                comptime serve: fn (*Core, *Context, middleware.Params(op)) anyerror!middleware.Reply(op),
+                ctx: *Context,
+                params: middleware.Params(op),
+            ) anyerror!middleware.Reply(op) {
+                if (Chain.len == 0) return serve(h, ctx, params);
+                const Terminal = struct {
+                    fn run(ptr: *anyopaque, c: *Context, message: middleware.Message) anyerror!middleware.AnyReply {
+                        const core: *Core = @ptrCast(@alignCast(ptr));
+                        if (message.params != op) return error.MiddlewareParamsMismatch;
+                        return @unionInit(middleware.AnyReply, @tagName(op), try serve(core, c, @field(message.params, @tagName(op))));
+                    }
+                };
+                const reply = try Chain.run(h.middlewares(), ctx, .{
+                    .method = ctx.request.?.method,
+                    .params = @unionInit(middleware.AnyParams, @tagName(op), params),
+                }, .{ .ptr = h, .runFn = Terminal.run });
+                return @field(reply, @tagName(op));
+            }
+
+            /// Middleware around the requests the methods below do not
+            /// answer, and around those that failed before reaching them.
+            pub fn intercept(h: *Core, req: *mcp.Request, next: *mcp.Next) !void {
+                if (Chain.len == 0) return next.run();
+                switch (Op.of(req.method)) {
+                    .discover => return h.interceptObject(.discover, req, next),
+                    .other => return h.interceptObject(.other, req, next),
+                    else => {},
+                }
+                try next.run();
+                // A request the app saw was rejected by it, with a
+                // `rejection`; one refused before that has none.
+                if (req.rejection != null) return;
+                switch (req.answer) {
+                    .failed => |code| if (code != .invalid_params and code != .header_mismatch) return,
+                    else => return,
+                }
+                const Refused = struct {
+                    fn run(_: *anyopaque, _: *Context, _: middleware.Message) anyerror!middleware.AnyReply {
+                        return error.Rejected;
+                    }
+                };
+                var ctx = context(req);
+                // The answer has been sent, so this only lets them see it.
+                _ = Chain.runOuter(h.middlewares(), &ctx, .{
+                    .method = req.method,
+                    .params = .{ .other = req.params },
+                }, .{ .ptr = h, .runFn = Refused.run }) catch {};
+            }
+
+            fn interceptObject(h: *Core, comptime op: Op, req: *mcp.Request, next: *mcp.Next) !void {
+                const Terminal = struct {
+                    fn run(ptr: *anyopaque, ctx: *Context, message: middleware.Message) anyerror!middleware.AnyReply {
+                        const n: *mcp.Next = @ptrCast(@alignCast(ptr));
+                        if (message.params != op) return error.MiddlewareParamsMismatch;
+                        const r = ctx.request.?;
+                        r.params = @field(message.params, @tagName(op));
+                        if (try n.result()) |object| return @unionInit(middleware.AnyReply, @tagName(op), object);
+                        switch (r.answer) {
+                            .failed => return error.Rejected,
+                            .withheld => return error.Canceled,
+                            else => return if (op == .other) .{ .other = null } else error.Canceled,
+                        }
+                    }
+                };
+                var ctx = context(req);
+                const reply = Chain.run(h.middlewares(), &ctx, .{
+                    .method = req.method,
+                    .params = @unionInit(middleware.AnyParams, @tagName(op), req.params),
+                }, .{ .ptr = next, .runFn = Terminal.run }) catch |err| {
+                    if (req.answer != .pending) return;
+                    return protocolFailure(req, &ctx, err);
+                };
+                if (@as(?json.ObjectMap, @field(reply, @tagName(op)))) |object| return next.send(object);
+                if (req.answer == .pending) return next.run();
+            }
+
+            pub fn onNotification(h: *Core, notification: mcp.Notification) !void {
+                if (Chain.len == 0) return;
+                const Terminal = struct {
+                    fn run(_: *anyopaque, _: *Context, _: middleware.Message) anyerror!middleware.AnyReply {
+                        return .notification;
+                    }
+                };
+                var ctx: Context = .{ .request = null, .arena = notification.arena, .io = notification.io };
+                _ = try Chain.run(h.middlewares(), &ctx, .{
+                    .method = notification.method,
+                    .params = .{ .notification = notification.params },
+                }, .{ .ptr = h, .runFn = Terminal.run });
+            }
 
             /// The skills this request sees: the fixed ones, plus what
             /// `.load_skills` adds for it.
@@ -940,15 +1076,35 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return .{ .raw = try mcp.json_text.valueAlloc(req.arena, value, .{}) };
             }
 
-            pub fn listTools(_: *Core, _: *mcp.Request, _: schema.ListParams) !schema.ListToolsResult {
-                return .{ .tools = &tool_list, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
+            pub fn listTools(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListToolsResult {
+                var ctx = context(req);
+                const listed = h.through(.list_tools, serveTools, &ctx, {}) catch |err| return protocolFailure(req, &ctx, err);
+                return .{ .tools = listed, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
-            pub fn callTool(h: *Core, req: *mcp.Request, params: schema.CallToolParams) !ToolAnswer {
+            fn serveTools(_: *Core, _: *Context, _: void) anyerror![]const schema.Tool {
+                return &tool_list;
+            }
+
+            /// The tool itself, whatever middleware hides from the list.
+            pub fn getTool(_: *Core, _: *mcp.Request, name: []const u8) !?schema.Tool {
+                for (tool_list) |tool| if (eql(u8, tool.name, name)) return tool;
+                return null;
+            }
+
+            pub fn callTool(h: *Core, req: *mcp.Request, params: schema.CallToolParams) !mcp.ToolOutcome {
+                var ctx = context(req);
+                return h.through(.call_tool, serveTool, &ctx, params) catch |err| {
+                    if (err == error.InputRequired) if (try ctx.inputRequired()) |asked| return .{ .input_required = asked };
+                    return .{ .complete = try failedTool(req.arena, &ctx, params.name, err) };
+                };
+            }
+
+            fn serveTool(h: *Core, ctx: *Context, params: schema.CallToolParams) anyerror!mcp.ToolOutcome {
                 inline for (tool_names, tool_list, tool_modes) |method, tool, mode| {
-                    if (eql(u8, params.name, tool.name)) return h.runTool(method, tool.name, mode, req, params);
+                    if (eql(u8, params.name, tool.name)) return h.runTool(method, tool.name, mode, ctx, params);
                 }
-                return req.reject(.invalid_params, "Unknown tool");
+                return ctx.reject(.invalid_params, "Unknown tool");
             }
 
             /// A tool call: run here, or (`ToolOptions.task`, for a client
@@ -959,22 +1115,18 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 comptime method: []const u8,
                 comptime name: []const u8,
                 comptime mode: TaskMode,
-                req: *mcp.Request,
+                ctx: *Context,
                 params: schema.CallToolParams,
-            ) !ToolAnswer {
+            ) anyerror!mcp.ToolOutcome {
                 const sig = Signature(App, method);
-                var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
+                const req = ctx.request.?;
                 var arguments = params.arguments;
                 if (!strict_input) {
                     const coerced = try laxArguments(sig.Args, req.arena, arguments orelse .{ .object = .empty });
-                    if (try inputProblem(sig.Args, req, coerced)) |problem| return .{ .complete = .{
-                        .content = try req.arena.dupe(schema.Content, &.{.fromText(try std.fmt.allocPrint(
-                            req.arena,
-                            "Input validation error: Invalid arguments for tool {s}: {s}",
-                            .{ name, problem },
-                        ))}),
-                        .isError = true,
-                    } };
+                    if (try inputProblem(sig.Args, req, coerced)) |problem| {
+                        ctx.failure = try ctx.print("Input validation error: Invalid arguments for tool {s}: {s}", .{ name, problem });
+                        return error.InvalidArguments;
+                    }
                     arguments = coerced;
                 }
                 // Arguments the schema check let through but that do not
@@ -984,10 +1136,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     error.OutOfMemory => |e| return e,
                     error.Rejected => {
                         req.rejection = null;
-                        return .{ .complete = .{
-                            .content = try req.arena.dupe(schema.Content, &.{.fromText("Invalid arguments for tool " ++ name ++ ": arguments do not match the tool's input schema")}),
-                            .isError = true,
-                        } };
+                        ctx.failure = "Invalid arguments for tool " ++ name ++ ": arguments do not match the tool's input schema";
+                        return error.InvalidArguments;
                     },
                 };
                 if (mode != .forbidden) {
@@ -997,20 +1147,13 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     }
                     if (mode == .required) return req.rejectWithData(.missing_required_client_capability, "Missing required client capability", .{ .raw = mcp.tasks.required_capability_data });
                 }
-                const value = h.invoke(method, &ctx, args) catch |err| {
-                    const e: anyerror = err;
-                    if (e == error.InputRequired) if (try ctx.inputRequired()) |asked| return .{ .input_required = asked };
-                    return .{ .complete = try failedTool(req.arena, &ctx, name, e) };
+                const value = h.invoke(method, ctx, args) catch |err| {
+                    // An answer like any other to the middleware, not a failure.
+                    if (err == error.InputRequired) if (try ctx.inputRequired()) |asked| return .{ .input_required = asked };
+                    return err;
                 };
-                return answerOf(try toolResult(sig.Result, req.arena, value));
-            }
-
-            /// `toolResult` as this server's `callTool` answers.
-            fn answerOf(outcome: schema.Outcome(schema.CallToolResult)) ToolAnswer {
-                if (!has_tasks) return outcome;
-                return switch (outcome) {
-                    .complete => |c| .{ .complete = c },
-                    .input_required => |i| .{ .input_required = i },
+                return switch (try toolResult(sig.Result, req.arena, value)) {
+                    inline else => |r, tag| @unionInit(mcp.ToolOutcome, @tagName(tag), r),
                 };
             }
 
@@ -1056,23 +1199,39 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             pub fn listResources(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListResourcesResult {
-                const all = if (has_skills)
-                    try std.mem.concat(req.arena, schema.Resource, &.{ resource_lists.fixed, try (try h.catalog(req)).resources(req.arena) })
-                else
-                    resource_lists.fixed;
+                var ctx = context(req);
+                const all = h.through(.list_resources, serveResources, &ctx, {}) catch |err| return protocolFailure(req, &ctx, err);
                 return .{ .resources = all, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
             }
 
-            pub fn listResourceTemplates(_: *Core, _: *mcp.Request, _: schema.ListParams) !schema.ListResourceTemplatesResult {
-                return .{ .resourceTemplates = resource_lists.templates, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
+            fn serveResources(h: *Core, ctx: *Context, _: void) anyerror![]const schema.Resource {
+                if (!has_skills) return resource_lists.fixed;
+                const served = try (try h.catalog(ctx.request.?)).resources(ctx.arena);
+                return std.mem.concat(ctx.arena, schema.Resource, &.{ resource_lists.fixed, served });
+            }
+
+            pub fn listResourceTemplates(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListResourceTemplatesResult {
+                var ctx = context(req);
+                const all = h.through(.list_resource_templates, serveTemplates, &ctx, {}) catch |err| return protocolFailure(req, &ctx, err);
+                return .{ .resourceTemplates = all, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
+            }
+
+            fn serveTemplates(_: *Core, _: *Context, _: void) anyerror![]const schema.ResourceTemplate {
+                return resource_lists.templates;
             }
 
             pub fn readResource(h: *Core, req: *mcp.Request, params: schema.ReadResourceParams) !schema.ReadResourceResult {
+                var ctx = context(req);
+                return h.through(.read_resource, serveResource, &ctx, params) catch |err| return protocolFailure(req, &ctx, err);
+            }
+
+            fn serveResource(h: *Core, ctx: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
+                const req = ctx.request.?;
                 if (has_skills) if (try (try h.catalog(req)).readResource(req, params.uri)) |file| return file;
                 // Fixed URIs first, so a template never shadows one.
                 inline for (resource_names, resource_kinds) |method, kind| {
                     if (kind == .fixed and eql(u8, params.uri, coerce(ResourceOptions, @field(resources, method)).uri))
-                        return h.runResource(method, req, params.uri, .{});
+                        return h.runResource(method, ctx, params.uri, .{});
                 }
                 inline for (resource_names, resource_kinds) |method, kind| {
                     if (kind == .template) {
@@ -1085,16 +1244,16 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                             error.OutOfMemory => |e| return e,
                             else => null,
                         };
-                        if (matched) |m| return h.runResource(method, req, params.uri, m);
+                        if (matched) |m| return h.runResource(method, ctx, params.uri, m);
                     }
                 }
                 return req.resourceNotFound(params.uri);
             }
 
-            fn runResource(h: *Core, comptime method: []const u8, req: *mcp.Request, uri: []const u8, matched: anytype) !schema.ReadResourceResult {
+            fn runResource(h: *Core, comptime method: []const u8, ctx: *Context, uri: []const u8, matched: anytype) anyerror!schema.ReadResourceResult {
                 const sig = Signature(App, method);
                 const options = coerce(ResourceOptions, @field(resources, method));
-                var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
+                const req = ctx.request.?;
                 var args: sig.Args = undefined;
                 if (@TypeOf(matched) == mcp.uri_template.Match) {
                     var object: json.ObjectMap = .empty;
@@ -1104,7 +1263,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     };
                     args = try decodeArgs(sig.Args, req, .{ .object = object }, "the URI does not fit the resource's arguments");
                 } else args = .{};
-                const value = h.invoke(method, &ctx, args) catch |err| return protocolFailure(req, &ctx, err);
+                const value = try h.invoke(method, ctx, args);
                 const R = sig.Result;
                 if (R == schema.ReadResourceResult) return value;
                 const mime = options.mime_type orelse defaultMime(R);
@@ -1118,17 +1277,28 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 } }}) };
             }
 
-            pub fn listPrompts(_: *Core, _: *mcp.Request, _: schema.ListParams) !schema.ListPromptsResult {
-                return .{ .prompts = &prompt_list, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
+            pub fn listPrompts(h: *Core, req: *mcp.Request, _: schema.ListParams) !schema.ListPromptsResult {
+                var ctx = context(req);
+                const listed = h.through(.list_prompts, servePrompts, &ctx, {}) catch |err| return protocolFailure(req, &ctx, err);
+                return .{ .prompts = listed, .ttlMs = cache_ttl_ms, .cacheScope = cache_scope };
+            }
+
+            fn servePrompts(_: *Core, _: *Context, _: void) anyerror![]const schema.Prompt {
+                return &prompt_list;
             }
 
             pub fn getPrompt(h: *Core, req: *mcp.Request, params: schema.GetPromptParams) !schema.GetPromptResult {
+                var ctx = context(req);
+                return h.through(.get_prompt, servePrompt, &ctx, params) catch |err| return protocolFailure(req, &ctx, err);
+            }
+
+            fn servePrompt(h: *Core, ctx: *Context, params: schema.GetPromptParams) anyerror!schema.GetPromptResult {
+                const req = ctx.request.?;
                 inline for (prompt_names, prompt_list) |method, prompt| {
                     if (eql(u8, params.name, prompt.name)) {
                         const sig = Signature(App, method);
-                        var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
                         const args = try decodeArgs(sig.Args, req, params.arguments, "arguments do not match the prompt");
-                        const value = h.invoke(method, &ctx, args) catch |err| return protocolFailure(req, &ctx, err);
+                        const value = try h.invoke(method, ctx, args);
                         const R = sig.Result;
                         if (R == schema.GetPromptResult) return value;
                         if (R == []const schema.PromptMessage) return .{ .description = prompt.description, .messages = value };
@@ -1171,6 +1341,16 @@ fn EventArgs(comptime T: type) type {
     return info.param_types[1].?;
 }
 
+/// A tuple of pointers to the fields `names` of the app.
+fn MiddlewareOf(comptime App: type, comptime names: anytype) type {
+    var types: [names.len]type = undefined;
+    for (names, &types) |name, *P| {
+        if (!@hasField(App, name)) @compileError(@typeName(App) ++ " has no field " ++ name ++ " for .middleware");
+        P.* = *@FieldType(App, name);
+    }
+    return @Tuple(&types);
+}
+
 fn checkLoader(comptime App: type, comptime name: []const u8) void {
     if (!@hasDecl(App, name)) @compileError(@typeName(App) ++ " has no pub method " ++ name ++ " for .load_skills");
     const info = @typeInfo(@TypeOf(@field(App, name))).@"fn";
@@ -1200,11 +1380,11 @@ fn skillsOf(comptime value: anytype) []const Skill {
 
 /// A failed tool's `isError` result: `ctx.fail`'s message, or the error's
 /// name. Out of memory, rejections and cancellation stay errors.
-fn failedTool(arena: Allocator, ctx: *Context, comptime name: []const u8, err: anyerror) !schema.CallToolResult {
+fn failedTool(arena: Allocator, ctx: *Context, name: []const u8, err: anyerror) error{ OutOfMemory, Rejected, Canceled }!schema.CallToolResult {
     if (err == error.OutOfMemory) return error.OutOfMemory;
     if (err == error.Rejected) return error.Rejected;
     if (err == error.Canceled) return error.Canceled;
-    const message = if (err == error.ToolFailed)
+    const message = if (err == error.ToolFailed or err == error.InvalidArguments)
         ctx.failure orelse "tool failed"
     else
         try std.fmt.allocPrint(arena, "{s} failed: {s}", .{ name, @errorName(err) });
@@ -1611,6 +1791,8 @@ test {
     _ = @import("tests.zig");
     _ = @import("catalog_tests.zig");
     _ = events;
+    _ = middleware;
     _ = @import("events_client.zig");
+    _ = @import("middleware_tests.zig");
     _ = @import("events_tests.zig");
 }
