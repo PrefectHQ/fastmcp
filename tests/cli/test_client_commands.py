@@ -1173,6 +1173,35 @@ class TestCallCommandCLI:
         data = json.loads(captured.out)
         assert isinstance(data, list)
         assert data[0]["text"] == "Hello from resource!"
+        assert "_meta" not in data[0]
+
+    async def test_call_resource_json_includes_item_meta(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        from fastmcp.resources import ResourceContent, ResourceResult
+
+        server = FastMCP("Reports")
+
+        @server.resource("reports://daily")
+        def daily() -> ResourceResult:
+            return ResourceResult(
+                [
+                    ResourceContent("summary", meta={"filename": "summary.txt"}),
+                    ResourceContent(b"abc", meta={"filename": "chart.bin"}),
+                ]
+            )
+
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await call_command("fake://server", "reports://daily", json_output=True)
+
+        data = json.loads(capsys.readouterr().out)
+        assert data[0]["text"] == "summary"
+        assert data[0]["_meta"] == {"filename": "summary.txt"}
+        assert "blob" in data[1]
+        assert data[1]["_meta"] == {"filename": "chart.bin"}
 
     @pytest.mark.usefixtures("_patch_client")
     async def test_call_prompt(self, capsys: pytest.CaptureFixture[str]):
