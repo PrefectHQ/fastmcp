@@ -7,9 +7,9 @@ replace github.com/PrefectHQ/fastmcp/go => ../
 replace github.com/PrefectHQ/fastmcp/go/store/redis => ../store/redis
 
 require (
-	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/PrefectHQ/fastmcp/go v0.0.0-00010101000000-000000000000
 	github.com/PrefectHQ/fastmcp/go/store/redis v0.0.0-00010101000000-000000000000
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/redis/go-redis/v9 v9.24.1
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.35.0

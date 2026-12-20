@@ -255,9 +255,8 @@ test("each stack's workflow is only reachable through ci.yml and has no concurre
   assert.equal(ci.jobs.ts.uses, "./.github/workflows/ts-ci.yml");
 });
 test("every language has a job gated on its classification", () => {
-  const jobFor = { python: "python", ts: "ts" };
   for (const language of Object.keys(LANGUAGES)) {
-    const job = ci.jobs[jobFor[language]];
+    const job = ci.jobs[language];
     assert.ok(job, `no CI job for ${language}`);
     assert.equal(job.needs, "changes");
     assert.equal(job.if, `needs.changes.outputs.${language} == 'true'`);

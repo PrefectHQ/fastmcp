@@ -5,9 +5,9 @@ go 1.26.0
 replace github.com/PrefectHQ/fastmcp/go => ../
 
 require (
+	github.com/PrefectHQ/fastmcp/go v0.0.0-00010101000000-000000000000
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/PrefectHQ/fastmcp/go v0.0.0-00010101000000-000000000000
 	golang.org/x/text v0.39.0
 )
 
