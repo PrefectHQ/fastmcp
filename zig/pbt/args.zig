@@ -70,6 +70,9 @@ const App = struct {
 const Server = fastmzp.Server(App, .{
     .name = "pbt",
     .version = "0",
+    // These properties check the schema against the arguments as sent; the
+    // default coercion of "3" to 3 has its own tests in src/tests.zig.
+    .strict_input_validation = true,
     .tools = .{ .scalars = .{}, .defaults = .{}, .nested = .{}, .float = .{}, .form = .{} },
     .extensions = .{ .@"com.example/pbt" = .{ .methods = .{ .@"pbt/n" = "extension", .@"pbt/float" = "extensionFloat" } } },
 });
