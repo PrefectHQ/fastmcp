@@ -5,6 +5,12 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# The interop tests run Python scripts that pin their own dependencies; keep
+# the repository root's uv settings (pyproject.toml, .python-version) away
+# from them.
+export UV_NO_CONFIG := "1"
+export UV_PYTHON := env("UV_PYTHON", ">=3.13")
+
 # The MCP conformance suite that `just conformance` runs with npx.
 # renovate: datasource=npm depName=@modelcontextprotocol/conformance
 conformance_version := "0.2.0-alpha.12"
