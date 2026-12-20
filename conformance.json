@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-20T00:34:17+00:00",
-  "source_commit": "8e1a232c1f9806874e833db67c564af86fdd8e17",
+  "generated_at": "2026-12-20T00:56:07+00:00",
+  "source_commit": "32c6e604255554a1fb43dace0ae96fefaf5a2b37",
   "reference": "python",
   "groups": {
     "basics": "Basics",
@@ -84,6 +84,8 @@
     {
       "id": "handshake",
       "title": "A default client and server agree on the 2026-07-28 revision",
+      "name": "handshake",
+      "call": "initialize (default options)",
       "kind": "spec",
       "role": "server",
       "feature": "http",
@@ -113,6 +115,8 @@
     {
       "id": "tools-list",
       "title": "tools/list returns every fixture tool",
+      "name": "list tools",
+      "call": "tools/list",
       "kind": "spec",
       "role": "server",
       "feature": "tools",
@@ -146,6 +150,8 @@
     {
       "id": "tool-schemas",
       "title": "Each tool lists an object input schema with its parameters' types and required names",
+      "name": "tool input schemas",
+      "call": "tools/list (input schemas)",
       "kind": "spec",
       "role": "server",
       "feature": "tools",
@@ -199,6 +205,8 @@
     {
       "id": "tool-echo",
       "title": "A string argument comes back as text",
+      "name": "string argument",
+      "call": "tools/call echo {\"text\": \"hi\"}",
       "kind": "spec",
       "role": "server",
       "feature": "tools",
@@ -231,6 +239,8 @@
     {
       "id": "tool-add-integers",
       "title": "Numeric arguments are passed as numbers",
+      "name": "number arguments",
+      "call": "tools/call add {\"a\": 2, \"b\": 3}",
       "kind": "spec",
       "role": "server",
       "feature": "tools",
@@ -261,6 +271,8 @@
     {
       "id": "resources-list",
       "title": "resources/list returns the static resource",
+      "name": "list resources",
+      "call": "resources/list",
       "kind": "spec",
       "role": "server",
       "feature": "resources",
@@ -292,6 +304,8 @@
     {
       "id": "resource-read",
       "title": "A static resource reads back with its text and MIME type",
+      "name": "read resource",
+      "call": "resources/read fixture://greeting",
       "kind": "spec",
       "role": "server",
       "feature": "resources",
@@ -322,6 +336,8 @@
     {
       "id": "templates-list",
       "title": "resources/templates/list returns the template with its URI template",
+      "name": "list templates",
+      "call": "resources/templates/list",
       "kind": "spec",
       "role": "server",
       "feature": "resources",
@@ -353,6 +369,8 @@
     {
       "id": "resource-template",
       "title": "A resource template fills its URI parameter and returns JSON",
+      "name": "read template",
+      "call": "resources/read fixture://users/42/profile",
       "kind": "spec",
       "role": "server",
       "feature": "resources",
@@ -386,6 +404,8 @@
     {
       "id": "prompts-list",
       "title": "prompts/list returns the prompt with its required argument",
+      "name": "list prompts",
+      "call": "prompts/list",
       "kind": "spec",
       "role": "server",
       "feature": "prompts",
@@ -425,6 +445,8 @@
     {
       "id": "prompt-get",
       "title": "A prompt fills its argument into one user message",
+      "name": "get prompt",
+      "call": "prompts/get greet {\"name\": \"Ada\"}",
       "kind": "spec",
       "role": "server",
       "feature": "prompts",
@@ -459,6 +481,8 @@
     {
       "id": "tool-add-floats",
       "title": "Floats survive the round trip as IEEE 754 doubles",
+      "name": "float round trip",
+      "call": "tools/call add {\"a\": 0.1, \"b\": 0.2}",
       "kind": "spec",
       "role": "server",
       "feature": "tools",
@@ -489,6 +513,8 @@
     {
       "id": "tool-error",
       "title": "An error raised by a tool is a result with isError, carrying its message",
+      "name": "tool raises",
+      "call": "tools/call fail {}",
       "kind": "spec",
       "role": "server",
       "feature": "tools",
@@ -521,6 +547,8 @@
     {
       "id": "tool-unknown",
       "title": "Calling a tool the server doesn't have is a JSON-RPC error",
+      "name": "unknown tool",
+      "call": "tools/call no_such_tool {}",
       "kind": "spec",
       "role": "server",
       "feature": "tools",
@@ -558,6 +586,8 @@
     {
       "id": "tool-bad-arguments",
       "title": "Arguments that fail the input schema are a result with isError, so the model can retry",
+      "name": "bad arguments",
+      "call": "tools/call add {\"a\": \"two\"}",
       "kind": "spec",
       "role": "server",
       "feature": "tools",
@@ -591,6 +621,8 @@
     {
       "id": "result-wrapping-string",
       "title": "A tool that returns a bare string also returns it as structured content under `result`",
+      "name": "wrap bare string",
+      "call": "tools/call echo {\"text\": \"hi\"}",
       "kind": "fastmcp",
       "role": "server",
       "feature": "result-wrapping",
@@ -630,6 +662,8 @@
     {
       "id": "result-wrapping-number",
       "title": "A tool that returns a bare number also returns it as structured content under `result`",
+      "name": "wrap bare number",
+      "call": "tools/call add {\"a\": 2, \"b\": 3}",
       "kind": "fastmcp",
       "role": "server",
       "feature": "result-wrapping",
@@ -669,6 +703,8 @@
     {
       "id": "resource-missing",
       "title": "Reading a resource the server doesn't have is a JSON-RPC error",
+      "name": "missing resource",
+      "call": "resources/read fixture://missing",
       "kind": "spec",
       "role": "server",
       "feature": "resources",
@@ -698,6 +734,8 @@
     {
       "id": "prompt-unknown",
       "title": "Getting a prompt the server doesn't have is a JSON-RPC error",
+      "name": "unknown prompt",
+      "call": "prompts/get no_such_prompt {}",
       "kind": "spec",
       "role": "server",
       "feature": "prompts",
@@ -727,6 +765,8 @@
     {
       "id": "prompt-missing-argument",
       "title": "Getting a prompt without its required argument is a JSON-RPC error",
+      "name": "missing prompt argument",
+      "call": "prompts/get greet {}",
       "kind": "spec",
       "role": "server",
       "feature": "prompts",
