@@ -32,6 +32,19 @@ pub fn build(b: *std.Build) void {
     run.addPassthruArgs();
     b.step("example", "Run the example server (pass -- --stdio for stdio)").dependOn(&run.step);
 
+    // The agent of the cross-SDK conformance suite in PrefectHQ/fastmcp.
+    const agent = b.addExecutable(.{
+        .name = "conformance-agent",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("conformance-agent/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{ .{ .name = "fastmcp", .module = mod }, .{ .name = "mcp", .module = mcp } },
+        }),
+    });
+    b.installArtifact(agent);
+    test_step.dependOn(&agent.step);
+
     // Property campaigns. Neither consumers nor a plain `zig build` fetch hegel.
     if (!b.isRoot()) return;
     if (!(b.option(bool, "hegel", "build the property tests") orelse false)) return;
