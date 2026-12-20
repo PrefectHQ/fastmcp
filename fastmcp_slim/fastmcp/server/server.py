@@ -143,7 +143,7 @@ if TYPE_CHECKING:
     from fastmcp.server.providers.openapi import ComponentFn as OpenAPIComponentFn
     from fastmcp.server.providers.openapi import RouteMap
     from fastmcp.server.providers.openapi import RouteMapFn as OpenAPIRouteMapFn
-    from fastmcp.server.providers.proxy import FastMCPProxy
+    from fastmcp.server.providers.proxy import FastMCPProxy, ProxySessionScope
 
 logger = get_logger(__name__)
 
@@ -3062,6 +3062,7 @@ def create_proxy(
     ),
     *,
     mode: str | None = None,
+    session_scope: ProxySessionScope = "request",
     **settings: Any,
 ) -> FastMCPProxy:
     """Create a FastMCP proxy server for the given target.
@@ -3088,6 +3089,9 @@ def create_proxy(
             backend era regardless of the front; this overrides mirroring and is
             appropriate when the backend only speaks one era. Ignored when
             `target` is already a `Client` (which carries its own mode).
+        session_scope: Backend session lifetime. ``"request"`` reuses one
+            isolated backend session within each frontend request. Use
+            ``"operation"`` to preserve the legacy per-operation lifecycle.
         **settings: Additional settings passed to FastMCPProxy (name, etc.)
 
     Returns:
@@ -3112,5 +3116,6 @@ def create_proxy(
     client_factory = _create_client_factory(target, mode=mode)
     return FastMCPProxy(
         client_factory=client_factory,
+        session_scope=session_scope,
         **settings,
     )
