@@ -209,6 +209,12 @@ unused-ignore-comment = "warn"
 [tool.ty.terminal]
 error-on-warning = true
 
+[tool.ruff]
+# The Go port's Python scripts (interop servers, vector generators) follow
+# that port's own conventions; ruff skips them even when handed their paths.
+extend-exclude = ["go"]
+force-exclude = true
+
 [tool.ruff.lint]
 fixable = ["ALL"]
 ignore = [
