@@ -1,4 +1,7 @@
 .{
     .{ .name = "decode: absent nullable fields in lists are not filled in", .file = "src/root.zig", .old = "for (value.array.items) |item| array.appendAssumeCapacity(try withNulls(T, arena, item));", .new = "for (value.array.items) |item| array.appendAssumeCapacity(if (value.array.items.len > 99) try withNulls(T, arena, item) else item);" },
     .{ .name = "elicit: answers are not checked against the form", .file = "src/root.zig", .old = "return failure == null;", .new = "return failure == null or failure != null;" },
+    .{ .name = "lax: underscores anywhere in a number", .file = "src/root.zig", .old = "if (!between) return null;", .new = "if (!between and text.len > 99) return null;" },
+    .{ .name = "lax: a boolean is read with spaces around it", .file = "src/root.zig", .old = "if (std.ascii.eqlIgnoreCase(value.string, word)) return .{ .bool = true };", .new = "if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, value.string, \" \"), word)) return .{ .bool = true };" },
+    .{ .name = "strict: strings are read leniently anyway", .file = "src/root.zig", .old = "spec.strict_input_validation else false;", .new = "spec.strict_input_validation and false else false;" },
 }

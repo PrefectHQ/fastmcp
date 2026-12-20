@@ -10,6 +10,7 @@
             .timeout_seconds = 900,
             .reach = .{
                 .{ .key = "tool-arguments", .event = "arguments outside the schema" },
+                .{ .key = "tool-arguments", .event = "arguments only a lenient server takes" },
                 .{ .key = "tool-arguments", .event = "arguments inside the schema" },
                 .{ .key = "extension-params", .event = "one past maxInt(i64)" },
                 .{ .key = "elicit-answers", .event = "an answer outside the form" },
@@ -28,6 +29,7 @@
             .mutants = "pbt/mutants.zon",
             .reach = .{
                 .{ .key = "tool-arguments", .event = "arguments outside the schema" },
+                .{ .key = "tool-arguments", .event = "arguments only a lenient server takes" },
                 .{ .key = "elicit-answers", .event = "an answer outside the form" },
                 .{ .key = "elicit-answers", .event = "an answer only the form refuses" },
             },
