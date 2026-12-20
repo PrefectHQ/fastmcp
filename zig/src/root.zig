@@ -67,6 +67,7 @@ pub const Transform = providers.Transform;
 pub const transforms = @import("transforms.zig");
 /// Component versions: their order, and ranges of them.
 pub const versions = @import("versions.zig");
+const arguments_mod = @import("arguments.zig");
 const Kind = components.Kind;
 const Component = components.Component;
 
@@ -233,6 +234,24 @@ pub const Context = struct {
         ctx.invalid = what;
         const colon = if (what.path.len > 0) ": " else "";
         ctx.failure = try ctx.print("Input validation error: Invalid arguments for tool {s}: {s}{s}{s}", .{ what.tool, what.path, colon, what.message });
+    }
+
+    /// `arguments` read as `input_schema` has them (`"3"` for an integer is
+    /// 3) and checked against it, for a tool whose schema is only known at
+    /// run time. Fails as a method's own arguments do.
+    pub fn checkArguments(ctx: *Context, tool: []const u8, input_schema: json.Value, arguments: ?json.Value) error{ OutOfMemory, InvalidArguments, InvalidToolSchema }!json.Value {
+        const read = try arguments_mod.forSchema(ctx.arena, input_schema, input_schema, arguments orelse .{ .object = .empty });
+        const failure = zschema.validate(ctx.arena, input_schema, read, .{}) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            error.TooDeep, error.PatternTooExpensive => {
+                try ctx.invalidArguments(.{ .tool = tool, .path = "", .message = "value is too expensive to validate" });
+                return error.InvalidArguments;
+            },
+            else => return error.InvalidToolSchema,
+        };
+        const f = failure orelse return read;
+        try ctx.invalidArguments(.{ .tool = tool, .path = f.instance_path, .message = f.message });
+        return error.InvalidArguments;
     }
 
     fn publish(ctx: *Context, change: mcp.hub.Change) Allocator.Error!void {
@@ -1633,7 +1652,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 const sig = Signature(App, method);
                 const req = ctx.request.?;
                 var arguments = params.arguments orelse json.Value{ .object = .empty };
-                if (!strict_input) arguments = try laxArguments(sig.Args, req.arena, arguments);
+                if (!strict_input) arguments = try arguments_mod.forType(sig.Args, req.arena, arguments);
                 if (try inputProblem(sig.Args, req, arguments)) |problem| {
                     try ctx.invalidArguments(.{ .tool = name, .path = problem.path, .message = problem.message });
                     return error.InvalidArguments;
@@ -1684,7 +1703,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         const sig = Signature(App, method);
                         var ctx: Context = .{ .request = null, .task = task, .hub = job.hub, .news = &job.core.news, .arena = task.arena, .io = task.io };
                         var arguments = task.params.arguments orelse json.Value{ .object = .empty };
-                        if (!strict_input) arguments = try laxArguments(sig.Args, task.arena, arguments);
+                        if (!strict_input) arguments = try arguments_mod.forType(sig.Args, task.arena, arguments);
                         const args: sig.Args = if (@typeInfo(sig.Args).@"struct".field_names.len == 0) .{} else mcp.json_decode.fromValue(
                             sig.Args,
                             task.arena,
@@ -1967,72 +1986,6 @@ fn protocolFailure(req: *mcp.Request, ctx: *Context, doing: ?[]const u8, err: an
     return req.reject(.internal_error, try failureMessage(req.arena, ctx, err));
 }
 
-/// `value` with each string where `T` has an integer, float or boolean read
-/// as one, when it reads cleanly: models often send `"3"` for `3`. Anything
-/// else is left for the schema check to refuse. Objects and arrays on the way
-/// are copied into `arena`; `value` itself is not changed.
-fn laxArguments(comptime T: type, arena: Allocator, value: json.Value) Allocator.Error!json.Value {
-    if (T == json.Value or isString(T)) return value;
-    switch (@typeInfo(T)) {
-        .int => if (value == .string) {
-            var text = std.mem.trim(u8, value.string, &std.ascii.whitespace);
-            if (std.mem.lastIndexOfScalar(u8, text, '.')) |dot| {
-                const zeros = text[dot + 1 ..];
-                if (dot > 0 and zeros.len > 0 and std.mem.allEqual(u8, zeros, '0')) text = text[0..dot];
-            }
-            const digits = try numeral(arena, text) orelse return value;
-            if (std.fmt.parseInt(i64, digits, 10)) |n| return .{ .integer = n } else |_| {}
-            if (std.fmt.parseInt(u64, digits, 10)) |n| return .{ .number_string = try std.fmt.allocPrint(arena, "{d}", .{n}) } else |_| {}
-        },
-        .float => if (value == .string) {
-            const text = std.mem.trim(u8, value.string, &std.ascii.whitespace);
-            const digits = try numeral(arena, text) orelse return value;
-            if (std.fmt.parseFloat(f64, digits)) |x| {
-                if (std.math.isFinite(x)) return .{ .float = x };
-            } else |_| {}
-        },
-        .bool => if (value == .string) {
-            for ([_][]const u8{ "true", "t", "yes", "y", "on", "1" }) |word| if (std.ascii.eqlIgnoreCase(value.string, word)) return .{ .bool = true };
-            for ([_][]const u8{ "false", "f", "no", "n", "off", "0" }) |word| if (std.ascii.eqlIgnoreCase(value.string, word)) return .{ .bool = false };
-        },
-        .optional => |o| return if (value == .null) value else laxArguments(o.child, arena, value),
-        .pointer => |p| if (p.size == .slice) return laxItems(p.child, arena, value),
-        .array => |a| return laxItems(a.child, arena, value),
-        .@"struct" => |s| if (value == .object) {
-            var object = try value.object.clone(arena);
-            inline for (s.field_names, s.field_types) |name, F| {
-                if (object.getPtr(name)) |member| member.* = try laxArguments(F, arena, member.*);
-            }
-            return .{ .object = object };
-        },
-        else => {},
-    }
-    return value;
-}
-
-/// `text` without the underscores python allows between digits, or null when
-/// it has anything a decimal number does not.
-fn numeral(arena: Allocator, text: []const u8) Allocator.Error!?[]const u8 {
-    if (text.len == 0) return null;
-    var out: std.ArrayList(u8) = try .initCapacity(arena, text.len);
-    for (text, 0..) |c, i| switch (c) {
-        '0'...'9', '+', '-', '.', 'e', 'E' => out.appendAssumeCapacity(c),
-        '_' => {
-            const between = i > 0 and i + 1 < text.len and std.ascii.isDigit(text[i - 1]) and std.ascii.isDigit(text[i + 1]);
-            if (!between) return null;
-        },
-        else => return null,
-    };
-    return out.items;
-}
-
-fn laxItems(comptime T: type, arena: Allocator, value: json.Value) Allocator.Error!json.Value {
-    if (value != .array) return value;
-    var array: json.Array = try .initCapacity(arena, value.array.items.len);
-    for (value.array.items) |item| array.appendAssumeCapacity(try laxArguments(T, arena, item));
-    return .{ .array = array };
-}
-
 /// Why `instance` does not match the derived schema `schema_text`, as
 /// `mcp` words it, or null when it does.
 fn inputProblem(comptime Args: type, req: *mcp.Request, instance: json.Value) error{ OutOfMemory, Rejected }!?struct { path: []const u8, message: []const u8 } {
@@ -2071,7 +2024,7 @@ fn fits(arena: Allocator, form: []const u8, content: json.Value) Allocator.Error
         error.OutOfMemory => |e| return e,
         else => unreachable, // generated from a type
     };
-    const failure = @import("zschema").validate(arena, parsed, content, .{}) catch |err| switch (err) {
+    const failure = zschema.validate(arena, parsed, content, .{}) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         // Nested too deeply, or a form this validator cannot apply.
         else => return false,
@@ -2347,6 +2300,7 @@ test {
     _ = middleware;
     _ = components;
     _ = versions;
+    _ = arguments_mod;
     _ = transforms;
     _ = @import("events_client.zig");
     _ = @import("middleware_tests.zig");

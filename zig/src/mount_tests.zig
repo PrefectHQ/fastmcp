@@ -672,4 +672,9 @@ test "a changed tool may run code around the call, with arguments of its own" {
     try testing.expectEqualStrings("5x 1029 0", try h.callText(a, "add", .{ .left = 1, .b = 2, .times = 5 }));
     const missing = (try h.call(a, "add", .{ .times = 5 })).result;
     try testing.expectEqualStrings("Missing required argument(s): b, left", fastmcp.testing.firstText(missing).?);
+
+    // Code around a call gets arguments that fit what clients were told.
+    try testing.expectEqualStrings("5x 1029 0", try h.callText(a, "add", .{ .left = "1", .b = 2, .times = "5" }));
+    const wrong = (try h.call(a, "add", .{ .left = 1, .b = 2, .times = "often" })).result;
+    try testing.expect(std.mem.startsWith(u8, fastmcp.testing.firstText(wrong).?, "Input validation error: Invalid arguments for tool add: /times: "));
 }
