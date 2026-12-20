@@ -73,6 +73,8 @@ pub const HttpResponse = routes.HttpResponse;
 /// Where what outlives a request is kept, such as cached responses.
 pub const Store = @import("store.zig").Store;
 pub const MemoryStore = @import("store.zig").Memory;
+/// Checks of bearer tokens, for `RunOptions.auth`.
+pub const auth = @import("auth.zig");
 /// Components added and removed while the server runs.
 pub const Registry = @import("registry.zig").Registry;
 /// Component versions: their order, and ranges of them.
@@ -2529,6 +2531,7 @@ test {
     _ = @import("serving_tests.zig");
     _ = @import("store.zig");
     _ = @import("jose.zig");
+    _ = @import("auth.zig");
     _ = @import("wire.zig");
     _ = @import("cache_tests.zig");
     _ = transforms;

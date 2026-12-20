@@ -58,6 +58,13 @@ feature: if it takes handlers, `mcp` takes handlers.
   objects, like a `-> dict[str, Any]` tool
 - bearer tokens without OAuth (`RunOptions.auth` with no authorization
   servers), like python's bare `TokenVerifier`
+- token verification: `auth.Jwt` (`JWTVerifier`), `auth.Introspection`
+  (`IntrospectionTokenVerifier`), `auth.StaticTokens`, held against python's
+  verdicts on 226 recorded cases. on purpose unlike python: without an
+  audience, `Jwt` accepts tokens for `auth.resource` only, where python
+  accepts any with a warning (`.audience = .any` does that); a client id or
+  scope that is a list or an object, and an `active` that is not a boolean,
+  refuse the token. not yet: `ssrf_safe`, `MultiAuth`
 - caching hints on the lists, `run()` (stdio or HTTP by argv/env),
   `testing.Harness`
 
@@ -74,8 +81,7 @@ python server (`parity/run.sh`).
    `description` on payload/output schemas, elicitation in resources and
    prompts, a typed `ctx.state(T)`
 
-then, towards issue 1: token verification and auth providers, proxies,
-OpenAPI, telemetry, a CLI.
+then, towards issue 1: auth providers, proxies, OpenAPI, telemetry, a CLI.
 
 not planned: the filesystem provider (python import discovery), FastAPI
 conversion, sampling adapters, older protocol versions, dependency injection
