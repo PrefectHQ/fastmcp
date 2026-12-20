@@ -91,7 +91,7 @@ const SkillServer = struct {
 
     pub fn readResource(h: *SkillServer, req: *Request, p: schema.ReadResourceParams) !schema.ReadResourceResult {
         _ = h.reads.fetchAdd(1, .monotonic);
-        const result = (try h.registry.readResource(req, p.uri)) orelse return req.resourceNotFound(p.uri);
+        const result = (try h.registry.readResource(req.arena, p.uri)) orelse return req.resourceNotFound(p.uri);
         if (!std.mem.endsWith(u8, p.uri, "pdf-processing/SKILL.md")) return result;
         const original = result.contents[0].text.text;
         const served: []const u8 = switch (h.tamper) {

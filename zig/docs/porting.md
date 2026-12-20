@@ -27,6 +27,14 @@ feature: if it takes handlers, `mcp` takes handlers.
   `onCallTool`, ...) run around every message, with the same order and the
   same built-ins as python: timing, logging, error handling, retry, rate
   limits, a response size limit. not yet: response caching, tool injection
+- mounting: `.mount` (or `Server.mount`), with `.namespace`, `.tool_names` and
+  `.transforms`; `Provider` and `Transform` for anything else that makes up or
+  changes components. names, order, versions, errors and masking are held
+  against python's answers (`src/testdata/composition.py`)
+- versions, tags and visibility: `.version`, `.tags`, `.visibility`,
+  `Server.enable`, `disable`, `enableOnly`; `_meta.fastmcp` in lists
+- list pagination, icons, error masking, list-changed notifications that reach
+  the servers a server is mounted on
 - background tasks: `.task = .optional | .required` on a tool, run by the
   server's own `mcp.tasks.Manager` (the extension slot is added only when a
   tool asks); `ctx.progress`, `ctx.elicit`, `ctx.cancelled` work inside
@@ -45,17 +53,16 @@ python server (`parity/run.sh`).
 
 1. events, the rest: an in-process ring for sources that push (python's
    `EventLog`), push and webhook delivery
-2. visibility and tags: per-request filtering of listings and calls, the
-   basis for auth-scoped catalogs (`visibility.mdx`)
-3. mounting: comptime composition of servers with namespacing
-   (`composition.mdx`, `transforms/namespace.mdx`)
+2. visibility per session and auth checks on components (`visibility.mdx`)
+3. argument transforms, tools and prompts added one at a time at run time
 4. small: output schemas that mark every field required (fields are always
    sent, nulls included: python's are stricter), a model docstring as
    `description` on payload/output schemas, elicitation in resources and
-   prompts, a typed `ctx.state(T)`, completions, icons, list pagination,
-   tool timeouts, list-changed notifications
+   prompts, a typed `ctx.state(T)`, completions, tool timeouts
 
-not planned: code mode and tool search (LLM-side catalog tricks), the
-filesystem provider (python import discovery), dependency injection (methods
-already receive what they ask for by type), storage backends and auth
-providers until a server needs them.
+then, towards issue 1: a key-value store and response caching, token
+verification and auth providers, proxies, OpenAPI, telemetry, a CLI.
+
+not planned: the filesystem provider (python import discovery), FastAPI
+conversion, sampling adapters, older protocol versions, dependency injection
+(methods already receive what they ask for by type).

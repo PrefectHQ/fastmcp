@@ -435,16 +435,16 @@ pub const Catalog = struct {
 
     /// `resources/read` of a skill file, or `null` when `uri` is not one
     /// (so the handler can serve its own resources or answer not found).
-    pub fn readResource(self: *const Catalog, req: *Request, uri: []const u8) Allocator.Error!?schema.ReadResourceResult {
+    pub fn readResource(self: *const Catalog, arena: Allocator, uri: []const u8) Allocator.Error!?schema.ReadResourceResult {
         const f = self.files.getPtr(uri) orelse return null;
         const contents: schema.ResourceContents = if (f.text)
             .{ .text = .{ .uri = f.uri, .mimeType = f.mime_type, .text = f.content } }
         else blob: {
             const encoder = std.base64.standard.Encoder;
-            const buf = try req.arena.alloc(u8, encoder.calcSize(f.content.len));
+            const buf = try arena.alloc(u8, encoder.calcSize(f.content.len));
             break :blob .{ .blob = .{ .uri = f.uri, .mimeType = f.mime_type, .blob = encoder.encode(buf, f.content) } };
         };
-        return .{ .contents = try req.arena.dupe(schema.ResourceContents, &.{contents}) };
+        return .{ .contents = try arena.dupe(schema.ResourceContents, &.{contents}) };
     }
 
     /// `resources/directory/read`: the direct children of a directory, in

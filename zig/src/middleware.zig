@@ -72,6 +72,7 @@ pub const ResponseLimit = limits.ResponseLimit;
 
 const mcp = @import("mcp");
 const schema = mcp.schema;
+const components = @import("components.zig");
 const Context = @import("root.zig").Context;
 
 /// What a message asks for.
@@ -89,19 +90,26 @@ pub const Op = enum {
     other,
     notification,
 
-    pub fn of(method: []const u8) Op {
-        const table = .{
-            .{ "server/discover", .discover },
-            .{ "tools/list", .list_tools },
-            .{ "tools/call", .call_tool },
-            .{ "resources/list", .list_resources },
-            .{ "resources/templates/list", .list_resource_templates },
-            .{ "resources/read", .read_resource },
-            .{ "prompts/list", .list_prompts },
-            .{ "prompts/get", .get_prompt },
-        };
-        inline for (table) |entry| if (std.mem.eql(u8, method, entry[0])) return entry[1];
+    const methods = [_]struct { []const u8, Op }{
+        .{ "server/discover", .discover },
+        .{ "tools/list", .list_tools },
+        .{ "tools/call", .call_tool },
+        .{ "resources/list", .list_resources },
+        .{ "resources/templates/list", .list_resource_templates },
+        .{ "resources/read", .read_resource },
+        .{ "prompts/list", .list_prompts },
+        .{ "prompts/get", .get_prompt },
+    };
+
+    pub fn of(name: []const u8) Op {
+        for (methods) |entry| if (std.mem.eql(u8, name, entry[0])) return entry[1];
         return .other;
+    }
+
+    /// The method of an operation that has one of its own.
+    pub fn method(comptime op: Op) []const u8 {
+        for (methods) |entry| if (entry[1] == op) return entry[0];
+        @compileError("no one method is " ++ @tagName(op));
     }
 
     fn hook(comptime op: Op) ?[]const u8 {
@@ -134,10 +142,11 @@ pub fn Params(comptime op: Op) type {
 /// What the hook of `op` returns.
 pub fn Reply(comptime op: Op) type {
     return switch (op) {
-        .list_tools => []const schema.Tool,
-        .list_resources => []const schema.Resource,
-        .list_resource_templates => []const schema.ResourceTemplate,
-        .list_prompts => []const schema.Prompt,
+        // Every version of everything; clients see the highest of each.
+        .list_tools => []const components.Tool,
+        .list_resources => []const components.Resource,
+        .list_resource_templates => []const components.Template,
+        .list_prompts => []const components.Prompt,
         .call_tool => mcp.ToolOutcome,
         .read_resource => schema.ReadResourceResult,
         .get_prompt => schema.GetPromptResult,
@@ -241,6 +250,7 @@ pub fn Chain(comptime Pointers: type) type {
                         // A retry starts with nothing gone wrong yet.
                         ctx.failure = null;
                         ctx.pending = null;
+                        ctx.blame = null;
                         return frame.terminal.run(ctx, message);
                     }
                     const M = @typeInfo(fields[index]).pointer.child;

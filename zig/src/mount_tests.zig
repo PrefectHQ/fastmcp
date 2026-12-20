@@ -1,0 +1,527 @@
+//! Servers made of servers: versions, tags, mounts, namespaces, visibility
+//! and pages, held against what python FastMCP answers for the same servers
+//! (`testdata/composition.py`).
+
+const std = @import("std");
+const json = std.json;
+const testing = std.testing;
+const Allocator = std.mem.Allocator;
+const fastmcp = @import("root.zig");
+const mcp = fastmcp.mcp;
+const schema = mcp.schema;
+const Context = fastmcp.Context;
+const Harness = fastmcp.testing.Harness;
+
+const Child = struct {
+    pub fn c1(args: struct { a: i64 }) i64 {
+        return args.a + 1;
+    }
+    pub fn c2(args: struct { a: i64 }) i64 {
+        return args.a + 2;
+    }
+    pub fn c10(args: struct { a: i64 }) i64 {
+        return args.a + 10;
+    }
+    pub fn boom() error{Nope}![]const u8 {
+        return error.Nope;
+    }
+    pub fn a() []const u8 {
+        return "A";
+    }
+    pub fn t(ctx: *Context, args: struct { x: []const u8 }) ![]const u8 {
+        return ctx.print("T{s}", .{args.x});
+    }
+    pub fn hi(ctx: *Context, args: struct { who: []const u8 }) ![]const u8 {
+        return ctx.print("hi {s}", .{args.who});
+    }
+
+    const Server = fastmcp.Server(Child, .{
+        .name = "child",
+        .version = "0",
+        .tools = .{
+            .c1 = .{ .name = "calc", .version = "1.0", .tags = &.{"math"} },
+            .c2 = .{ .name = "calc", .version = "2.0", .tags = &.{ "new", "math" } },
+            .c10 = .{ .name = "calc", .version = "10.0", .tags = &.{"internal"} },
+            .boom = .{},
+        },
+        .resources = .{
+            .a = .{ .uri = "data://a", .tags = &.{"t"} },
+            .t = .{ .uri = "data://t/{x}" },
+        },
+        .prompts = .{ .hi = .{} },
+    });
+};
+
+const Parent = struct {
+    child: Child = .{},
+
+    pub fn own() []const u8 {
+        return "own";
+    }
+    pub fn calc(args: struct { a: i64 }) i64 {
+        return args.a + 1500;
+    }
+
+    const Server = fastmcp.Server(Parent, .{
+        .name = "parent",
+        .version = "0",
+        .tools = .{ .own = .{}, .calc = .{ .version = "1.5" } },
+    });
+};
+
+/// The server of `composition.py`, mounted at run time.
+const Composed = struct {
+    app: Parent = .{},
+    kid: Child.Server = undefined,
+    h: Harness(Parent.Server) = undefined,
+
+    fn start(c: *Composed) !void {
+        try c.kid.init(testing.io, testing.allocator, &c.app.child);
+        errdefer c.kid.deinit();
+        try c.h.start(testing.io, testing.allocator, &c.app);
+        errdefer c.h.stop();
+        try c.h.server.mount(&c.kid, .{ .namespace = "kid", .tool_names = &.{.{ .from = "boom", .to = "bang" }} });
+        try c.h.server.mount(&c.kid, .{});
+    }
+
+    fn stop(c: *Composed) void {
+        c.h.stop();
+        c.kid.deinit();
+    }
+};
+
+fn sorted(jw: *json.Stringify, value: json.Value) !void {
+    switch (value) {
+        .object => |object| {
+            const keys = try testing.allocator.dupe([]const u8, object.keys());
+            defer testing.allocator.free(keys);
+            std.mem.sort([]const u8, keys, {}, struct {
+                fn less(_: void, a: []const u8, b: []const u8) bool {
+                    return std.mem.lessThan(u8, a, b);
+                }
+            }.less);
+            try jw.beginObject();
+            for (keys) |key| {
+                try jw.objectField(key);
+                try sorted(jw, object.get(key).?);
+            }
+            try jw.endObject();
+        },
+        .array => |array| {
+            try jw.beginArray();
+            for (array.items) |item| try sorted(jw, item);
+            try jw.endArray();
+        },
+        else => try jw.write(value),
+    }
+}
+
+fn versioned(arena: Allocator, params: *json.ObjectMap, version: ?[]const u8) !void {
+    const v = version orelse return;
+    var fastmcp: json.ObjectMap = .empty;
+    try fastmcp.put(arena, "version", .{ .string = v });
+    var meta: json.ObjectMap = .empty;
+    try meta.put(arena, "fastmcp", .{ .object = fastmcp });
+    try params.put(arena, "_meta", .{ .object = meta });
+}
+
+/// Calls tool `name` asking for `version`.
+fn callVersion(h: anytype, arena: Allocator, name: []const u8, version: ?[]const u8, arguments: json.Value) !mcp.client.Response {
+    var params: json.ObjectMap = .empty;
+    try params.put(arena, "name", .{ .string = name });
+    try params.put(arena, "arguments", arguments);
+    try versioned(arena, &params, version);
+    return h.client.request(arena, "tools/call", params);
+}
+
+/// Writes about `h` what `show` in `composition.py` does.
+fn show(h: anytype, arena: Allocator, w: *std.Io.Writer, label: []const u8) !void {
+    try w.print("## {s}\n", .{label});
+    inline for (.{ .{ "tools", "tools/list", "tools" }, .{ "resources", "resources/list", "resources" }, .{ "templates", "resources/templates/list", "resourceTemplates" }, .{ "prompts", "prompts/list", "prompts" } }) |list| {
+        const answer = (try h.client.request(arena, list[1], json.ObjectMap.empty)).result;
+        var slim: json.Array = .init(arena);
+        for (answer.get(list[2]).?.array.items) |item| {
+            var kept: json.ObjectMap = .empty;
+            for ([_][]const u8{ "name", "title", "_meta", "uri", "uriTemplate" }) |key| {
+                if (item.object.get(key)) |v| try kept.put(arena, key, v);
+            }
+            try slim.append(.{ .object = kept });
+        }
+        try w.print("{s} ", .{list[0]});
+        var jw: json.Stringify = .{ .writer = w, .options = .{} };
+        try sorted(&jw, .{ .array = slim });
+        try w.writeByte('\n');
+    }
+    for ([_]struct { []const u8, ?[]const u8 }{
+        .{ "calc", null },     .{ "calc", "1.0" },    .{ "calc", "1.5" },    .{ "calc", "9" },
+        .{ "kid_calc", null }, .{ "kid_calc", "v1" }, .{ "kid_bang", null }, .{ "kid_boom", null },
+    }) |call| {
+        var arguments: json.ObjectMap = .empty;
+        if (std.mem.endsWith(u8, call[0], "calc")) try arguments.put(arena, "a", .{ .integer = 0 });
+        try w.print("call {s} {s} ", .{ call[0], call[1] orelse "None" });
+        switch (try callVersion(h, arena, call[0], call[1], .{ .object = arguments })) {
+            .failure => |f| try w.print("{s} None\n", .{f.message}),
+            .result => |r| {
+                const meta = if (r.get("_meta")) |m| m.object.get("fastmcp") else null;
+                const wrapped = if (meta) |m| m.object.get("wrap_result").?.bool else false;
+                try w.print("{s} {s}\n", .{ fastmcp.testing.firstText(r).?, if (wrapped) "{'wrap_result': True}" else "None" });
+            },
+        }
+    }
+    for ([_][]const u8{ "data://a", "data://kid/a", "data://kid/t/9", "data://t/9", "data://kid/zz" }) |uri| {
+        try w.print("read {s} ", .{uri});
+        switch (try h.client.readResource(arena, uri)) {
+            .failure => |f| {
+                try testing.expectEqual(-32602, f.code);
+                try testing.expectEqualStrings(uri, f.data.?.object.get("uri").?.string);
+                try w.print("{s}\n", .{f.message});
+            },
+            .result => |r| {
+                const content = r.get("contents").?.array.items[0].object;
+                try testing.expectEqualStrings(uri, content.get("uri").?.string);
+                try w.print("{s}\n", .{content.get("text").?.string});
+            },
+        }
+    }
+    for ([_][]const u8{ "hi", "kid_hi" }) |name| {
+        var arguments: json.ObjectMap = .empty;
+        try arguments.put(arena, "who", .{ .string = "x" });
+        try w.print("prompt {s} ", .{name});
+        switch (try h.client.getPrompt(arena, name, arguments)) {
+            .failure => |f| try w.print("{s}\n", .{f.message}),
+            .result => |r| try w.print("{s}\n", .{r.get("messages").?.array.items[0].object.get("content").?.object.get("text").?.string}),
+        }
+    }
+}
+
+test "composed, versioned and filtered servers answer as python FastMCP does" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(a);
+    inline for (.{ "plain", "hidden", "child hides", "only", "lt2" }) |label| {
+        var c: Composed = .{};
+        try c.start();
+        defer c.stop();
+        const server = &c.h.server;
+        if (comptime std.mem.eql(u8, label, "hidden")) {
+            try server.disable(io, .{ .tags = &.{"internal"} });
+            try server.disable(io, .{ .names = &.{ "data://kid/t/{x}", "data://a" } });
+            try server.disable(io, .{ .keys = &.{"tool:own@"} });
+        } else if (comptime std.mem.eql(u8, label, "child hides")) {
+            try c.kid.disable(io, .{ .tags = &.{"math"} });
+        } else if (comptime std.mem.eql(u8, label, "only")) {
+            try server.enableOnly(io, .{ .version = .{ .gte = "2" } });
+        } else if (comptime std.mem.eql(u8, label, "lt2")) {
+            try server.disable(io, .{ .names = &.{"calc"} });
+            try server.enable(io, .{ .names = &.{"calc"}, .version = .{ .lt = "2" } });
+        }
+        try show(&c.h, a, &out.writer, label);
+    }
+    try testing.expectEqualStrings(@embedFile("testdata/composition.txt"), out.written());
+}
+
+/// Counts what passes through, and what was asked for by name.
+const Counter = struct {
+    lists: usize = 0,
+    calls: usize = 0,
+    last: [32]u8 = undefined,
+    last_len: usize = 0,
+
+    const mw = fastmcp.middleware;
+
+    pub fn onListTools(c: *Counter, ctx: *Context, params: void, next: mw.Next(.list_tools)) !mw.Reply(.list_tools) {
+        c.lists += 1;
+        return next.run(ctx, params);
+    }
+
+    pub fn onCallTool(c: *Counter, ctx: *Context, call: mw.Params(.call_tool), next: mw.Next(.call_tool)) !mw.Reply(.call_tool) {
+        c.calls += 1;
+        c.last_len = call.name.len;
+        @memcpy(c.last[0..call.name.len], call.name);
+        return next.run(ctx, call);
+    }
+
+    fn name(c: *const Counter) []const u8 {
+        return c.last[0..c.last_len];
+    }
+};
+
+const Weather = struct {
+    seen: Counter = .{},
+
+    pub fn report() ![]const schema.Content {
+        return &.{ .fromText("see"), .{ .resource_link = .{ .uri = "weather://today", .name = "today" } } };
+    }
+    pub fn today() []const u8 {
+        return "sunny";
+    }
+    pub fn ask() ![]const schema.PromptMessage {
+        return &.{.{ .role = .user, .content = .{ .resource_link = .{ .uri = "weather://today", .name = "today" } } }};
+    }
+    pub fn slow(ctx: *Context) []const u8 {
+        return if (ctx.task != null) "background" else "call";
+    }
+    pub fn secret() error{TheReason}![]const u8 {
+        return error.TheReason;
+    }
+    pub fn said(ctx: *Context) ![]const u8 {
+        return ctx.fail("said so", .{});
+    }
+    pub fn where(ctx: *Context) ![]const u8 {
+        return switch (try ctx.elicit("city", struct { city: []const u8 }, "Where?")) {
+            .accept => |x| x.city,
+            else => "nowhere",
+        };
+    }
+
+    const Server = fastmcp.Server(Weather, .{
+        .name = "weather",
+        .version = "0",
+        .tools = .{ .report = .{}, .slow = .{ .task = .optional }, .secret = .{}, .said = .{}, .where = .{} },
+        .resources = .{ .today = .{ .uri = "weather://today" } },
+        .prompts = .{ .ask = .{} },
+        .middleware = .{"seen"},
+        .mask_error_details = true,
+    });
+};
+
+/// Tools made up at run time.
+const Dynamic = struct {
+    broken: bool = false,
+    tools: []const fastmcp.Tool = &.{},
+
+    pub fn listTools(d: *Dynamic, _: *Context) ![]const fastmcp.Tool {
+        if (d.broken) return error.BackendDown;
+        return d.tools;
+    }
+
+    const Echo = struct {
+        pub fn run(_: *const Echo, ctx: *Context, params: schema.CallToolParams) !mcp.ToolOutcome {
+            return .{ .complete = .{ .content = try ctx.arena.dupe(schema.Content, &.{.fromText(params.name)}) } };
+        }
+    };
+    const echo: Echo = .{};
+
+    fn tool(name: []const u8, version: ?[]const u8) fastmcp.Tool {
+        return .{
+            .info = .{ .name = name, .inputSchema = .{ .raw = "{\"type\":\"object\"}" } },
+            .version = version,
+            .handler = .of(&echo),
+        };
+    }
+};
+
+const Station = struct {
+    weather: *Weather,
+    dynamic: Dynamic = .{},
+    seen: Counter = .{},
+
+    pub fn ping() []const u8 {
+        return "pong";
+    }
+
+    const Server = fastmcp.Server(Station, .{
+        .name = "station",
+        .version = "0",
+        .tools = .{ .ping = .{} },
+        .middleware = .{"seen"},
+        .list_page_size = 2,
+        .mount = .{
+            .weather = .{ .server = Weather.Server, .namespace = "w", .tool_names = .{ .said = "spoke" } },
+            .dynamic = .{ .namespace = "d" },
+        },
+    });
+};
+
+const Answers = struct {
+    pub const capabilities = "{\"extensions\":{\"io.modelcontextprotocol/tasks\":{}},\"elicitation\":{\"form\":{}}}";
+
+    pub fn elicit(_: *Answers, arena: Allocator, _: ?json.ObjectMap) !json.Value {
+        return json.parseFromSliceLeaky(json.Value, arena, "{\"action\":\"accept\",\"content\":{\"city\":\"Oslo\"}}", .{});
+    }
+};
+
+test "a mounted server answers through its own middleware, under its own names" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var weather: Weather = .{};
+    var app: Station = .{ .weather = &weather };
+    app.dynamic.tools = &.{ Dynamic.tool("x", "1"), Dynamic.tool("x", "2") };
+    var h: fastmcp.testing.HarnessWith(Station.Server, Answers) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    // Two to a page, in the order own, mounted, provider.
+    var names: std.ArrayList([]const u8) = .empty;
+    var cursor: ?[]const u8 = null;
+    var pages: usize = 0;
+    while (true) {
+        const page = (try h.client.listTools(a, cursor)).result;
+        pages += 1;
+        for (page.get("tools").?.array.items) |tool| try names.append(a, tool.object.get("name").?.string);
+        cursor = if (page.get("nextCursor")) |c| c.string else break;
+    }
+    try testing.expectEqual(4, pages);
+    const want = [_][]const u8{ "ping", "w_report", "w_slow", "w_secret", "w_spoke", "w_where", "d_x" };
+    for (want, names.items) |w, n| try testing.expectEqualStrings(w, n);
+    try testing.expectEqual(want.len, names.items.len);
+    try testing.expectEqual(pages, weather.seen.lists);
+    const bad = (try h.client.listTools(a, "!")).failure;
+    try testing.expectEqual(-32602, bad.code);
+    try testing.expectEqualStrings("Invalid cursor: !", bad.message);
+
+    // Links lead to where the parent serves what they name.
+    const report = (try h.call(a, "w_report", .{})).result;
+    try testing.expectEqualStrings("weather://w/today", report.get("content").?.array.items[1].object.get("uri").?.string);
+    const asked = (try h.client.getPrompt(a, "w_ask", null)).result;
+    try testing.expectEqualStrings("weather://w/today", asked.get("messages").?.array.items[0].object.get("content").?.object.get("uri").?.string);
+    const read = (try h.client.readResource(a, "weather://w/today")).result.get("contents").?.array.items[0].object;
+    try testing.expectEqualStrings("sunny", read.get("text").?.string);
+    try testing.expectEqualStrings("weather://w/today", read.get("uri").?.string);
+
+    // Both see the call, each by the name it has there.
+    weather.seen.calls = 0;
+    const spoke = (try h.call(a, "w_spoke", .{})).result;
+    try testing.expectEqualStrings("said so", fastmcp.testing.firstText(spoke).?);
+    try testing.expectEqualStrings("said", weather.seen.name());
+    try testing.expectEqualStrings("w_spoke", app.seen.name());
+    try testing.expectEqual(1, weather.seen.calls);
+    try testing.expect((try h.call(a, "w_said", .{})) == .failure);
+
+    // The mounted server masks its errors, whoever it is mounted on.
+    const secret = (try h.call(a, "w_secret", .{})).result;
+    try testing.expect(secret.get("isError").?.bool);
+    try testing.expectEqualStrings("Error calling tool 'secret'", fastmcp.testing.firstText(secret).?);
+
+    try testing.expectEqualStrings("Oslo", try h.callText(a, "w_where", .{}));
+
+    // Its background tools run on the parent's task manager.
+    const started = try h.call(a, "w_slow", .{});
+    const id = mcp.client.taskIdOf(started).?;
+    const done = switch (try h.client.awaitTask(a, id, .{})) {
+        .result => |r| r,
+        .failure => return error.TaskFailed,
+    };
+    try testing.expect(std.mem.indexOf(u8, try json.Stringify.valueAlloc(a, json.Value{ .object = done }, .{}), "background") != null);
+
+    // A provider's handler is given the name the provider knows.
+    try testing.expectEqualStrings("x", try h.callText(a, "d_x", .{}));
+}
+
+test "a provider that fails is left out, and the rest answer" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var weather: Weather = .{};
+    var app: Station = .{ .weather = &weather, .dynamic = .{ .broken = true } };
+    var h: Harness(Station.Server) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    const first = (try h.client.listTools(a, null)).result;
+    try testing.expectEqual(2, first.get("tools").?.array.items.len);
+    try testing.expectEqualStrings("pong", try h.callText(a, "ping", .{}));
+    const missing = (try h.call(a, "d_x", .{})).failure;
+    try testing.expectEqual(-32602, missing.code);
+    try testing.expectEqualStrings("Unknown tool: 'd_x'", missing.message);
+    // Without the tasks extension the mounted tool is an ordinary call.
+    try testing.expectEqualStrings("call", try h.callText(a, "w_slow", .{}));
+}
+
+test "a server cannot be mounted on itself, directly or not" {
+    var kid_app: Child = .{};
+    var kid: Child.Server = undefined;
+    try kid.init(testing.io, testing.allocator, &kid_app);
+    defer kid.deinit();
+    var app: Parent = .{};
+    var parent: Parent.Server = undefined;
+    try parent.init(testing.io, testing.allocator, &app);
+    defer parent.deinit();
+
+    try parent.mount(&kid, .{ .namespace = "kid" });
+    try testing.expectError(error.MountCycle, kid.mount(&kid, .{}));
+    try testing.expectError(error.MountCycle, kid.mount(&parent, .{ .namespace = "p" }));
+}
+
+test "a list change is announced to whoever listens to the server or one it is mounted on" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    const Shop = struct {
+        const Shop = @This();
+        const Inner = fastmcp.Server(Stock, .{ .name = "stock", .version = "0", .tools = .{ .hide = .{}, .item = .{} } });
+        const Stock = struct {
+            server: *Inner = undefined,
+
+            pub fn item() []const u8 {
+                return "item";
+            }
+            pub fn hide(s: *Stock, ctx: *Context) ![]const u8 {
+                try s.server.disable(ctx.io, .{ .names = &.{"item"} });
+                try ctx.notifyToolsChanged();
+                return "hidden";
+            }
+        };
+        const Server = fastmcp.Server(Shop, .{ .name = "shop", .version = "0" });
+    };
+    var stock_app: Shop.Stock = .{};
+    var stock: Harness(Shop.Inner) = undefined;
+    try stock.start(io, testing.allocator, &stock_app);
+    defer stock.stop();
+    stock_app.server = &stock.server;
+    const wait: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(2000), .clock = .awake } };
+    const here = (try stock.client.listen(a, .{ .tools_list_changed = true, .prompts_list_changed = true })).subscription;
+    defer here.close();
+    {
+        var app: Shop = .{};
+        var h: Harness(Shop.Server) = undefined;
+        try h.start(io, testing.allocator, &app);
+        defer h.stop();
+        try h.server.mount(&stock.server, .{ .namespace = "s" });
+        const above = (try h.client.listen(a, .{ .tools_list_changed = true, .prompts_list_changed = true, .resources_list_changed = true })).subscription;
+        defer above.close();
+
+        try testing.expectEqualStrings("item", try h.callText(a, "s_item", .{}));
+        try testing.expectEqualStrings("hidden", try h.callText(a, "s_hide", .{}));
+        try testing.expect((try above.next(a, wait)).? == .tools_list_changed);
+        try testing.expect((try here.next(a, wait)).? == .tools_list_changed);
+        try testing.expect((try h.call(a, "s_item", .{})) == .failure);
+
+        try stock.server.notifyPromptsChanged(io);
+        try testing.expect((try above.next(a, wait)).? == .prompts_list_changed);
+        try testing.expect((try here.next(a, wait)).? == .prompts_list_changed);
+        // Not the other way round: the next thing heard below is its own.
+        try h.server.notifyToolsChanged(io);
+        try h.server.notifyResourcesChanged(io);
+        try testing.expect((try above.next(a, wait)).? != .prompts_list_changed);
+    }
+    // The server it was mounted on is gone, and nothing is sent there.
+    try stock.server.notifyPromptsChanged(io);
+    try testing.expect((try here.next(a, wait)).? == .prompts_list_changed);
+}
+
+test "transforms: a version range, then a namespace over the whole server" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: Composed = .{};
+    try c.start();
+    defer c.stop();
+    const below: fastmcp.transforms.VersionFilter = .{ .range = .{ .lt = "2" }, .unversioned = false };
+    const all: fastmcp.transforms.Namespace = .{ .prefix = "all" };
+    try c.h.server.addTransform(.of(&below));
+    try c.h.server.addTransform(.of(&all));
+
+    const tools = (try c.h.client.listTools(a, null)).result.get("tools").?.array.items;
+    try testing.expectEqual(2, tools.len);
+    try testing.expectEqualStrings("all_calc", tools[0].object.get("name").?.string);
+    try testing.expectEqualStrings("1.5", tools[0].object.get("_meta").?.object.get("fastmcp").?.object.get("version").?.string);
+    try testing.expectEqualStrings("all_kid_calc", tools[1].object.get("name").?.string);
+    try testing.expectEqualStrings("1", try c.h.callText(a, "all_kid_calc", .{ .a = 0 }));
+    try testing.expect((try c.h.call(a, "all_own", .{})) == .failure);
+    try testing.expect((try c.h.call(a, "calc", .{ .a = 0 })) == .failure);
+}
