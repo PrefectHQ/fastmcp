@@ -21,6 +21,11 @@ NESTED_MODULES := $(filter-out .,$(MODULES))
 # go.work file. Turning workspaces off makes a local run see what CI sees,
 # so a developer's go.work cannot hide a broken replace.
 export GOWORK := off
+# The interop tests run Python scripts that pin their own dependencies. Keep
+# uv from applying the repository root's Python settings (pyproject.toml,
+# .python-version) to them; the URL vectors need Python 3.13 or newer.
+export UV_NO_CONFIG := 1
+export UV_PYTHON ?= >=3.13
 
 # each runs the shell commands in $(1) in every module directory, printing
 # the module before its output.
