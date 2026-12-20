@@ -500,3 +500,82 @@ class TestResourceMetaPropagation:
         assert result.contents[0].text == "[]"
         assert result.contents[0].mime_type == "text/plain"
         assert result.contents[0].meta == {"csp": "default-src 'none'"}
+
+
+class TestResourceResultDeclaredMimeType:
+    """Bare str/bytes ResourceResult returns inherit the component mime_type."""
+
+    async def test_bare_str_resource_result_uses_declared_mime_type(self):
+        mcp = FastMCP()
+        returned: dict[str, ResourceResult] = {}
+
+        @mcp.resource("report://cached", mime_type="text/csv")
+        def cached() -> ResourceResult:
+            res = ResourceResult(
+                "a,b\n1,2\n",
+                meta={"source": "cache"},
+                ttl_ms=60_000,
+                cache_scope="public",
+            )
+            returned["res"] = res
+            return res
+
+        async with Client(mcp) as client:
+            listed = {str(r.uri): r.mime_type for r in await client.list_resources()}
+            read = await client.read_resource_mcp("report://cached")
+
+        assert listed["report://cached"] == "text/csv"
+        assert read.contents[0].mime_type == "text/csv"
+        assert read.contents[0].text == "a,b\n1,2\n"
+        assert read.ttl_ms == 60_000
+        assert read.cache_scope == "public"
+        assert user_meta(read.meta) == {"source": "cache"}
+        # Original ResourceResult returned by the function must not be mutated.
+        assert returned["res"].contents[0].mime_type == "text/plain"
+
+    async def test_bare_bytes_resource_result_uses_declared_mime_type(self):
+        mcp = FastMCP()
+
+        @mcp.resource("img://logo", mime_type="image/png")
+        def logo() -> ResourceResult:
+            return ResourceResult(b"\x89PNG", ttl_ms=60_000)
+
+        async with Client(mcp) as client:
+            listed = {str(r.uri): r.mime_type for r in await client.list_resources()}
+            read = await client.read_resource_mcp("img://logo")
+
+        assert listed["img://logo"] == "image/png"
+        assert read.contents[0].mime_type == "image/png"
+        assert read.ttl_ms == 60_000
+
+    async def test_resource_template_bare_resource_result_uses_declared_mime_type(
+        self,
+    ):
+        mcp = FastMCP()
+
+        @mcp.resource("report://{name}", mime_type="text/csv")
+        def report(name: str) -> ResourceResult:
+            return ResourceResult(f"name\n{name}\n", ttl_ms=30_000)
+
+        async with Client(mcp) as client:
+            read = await client.read_resource_mcp("report://sales")
+
+        assert read.contents[0].mime_type == "text/csv"
+        assert read.contents[0].text == "name\nsales\n"
+        assert read.ttl_ms == 30_000
+
+    async def test_explicit_resource_content_keeps_its_own_mime_type(self):
+        mcp = FastMCP()
+
+        @mcp.resource("report://explicit", mime_type="text/csv")
+        def explicit() -> ResourceResult:
+            return ResourceResult(
+                [ResourceContent("plain text", mime_type="text/plain")],
+                ttl_ms=60_000,
+            )
+
+        async with Client(mcp) as client:
+            read = await client.read_resource_mcp("report://explicit")
+
+        assert read.contents[0].mime_type == "text/plain"
+        assert read.ttl_ms == 60_000

@@ -22,6 +22,7 @@ from pydantic import (
     AnyUrl,
     ConfigDict,
     Field,
+    PrivateAttr,
     UrlConstraints,
     field_validator,
     model_validator,
@@ -155,6 +156,7 @@ class ResourceResult(pydantic.BaseModel):
     meta: dict[str, Any] | None = None
     ttl_ms: int | None = Field(default=None, ge=0)
     cache_scope: CacheScope | None = None
+    _from_bare_content: bool = PrivateAttr(default=False)
 
     def __init__(
         self,
@@ -179,6 +181,7 @@ class ResourceResult(pydantic.BaseModel):
             ttl_ms=ttl_ms,
             cache_scope=cache_scope,
         )
+        self._from_bare_content = isinstance(contents, (str, bytes))
 
     @staticmethod
     def _normalize_contents(
@@ -281,6 +284,23 @@ def convert_raw_to_resource_result(
             it is merged into every item, with item-level keys taking precedence.
     """
     if isinstance(raw_value, ResourceResult):
+        if (
+            mime_type is not None
+            and raw_value._from_bare_content
+            and len(raw_value.contents) == 1
+            and raw_value.contents[0].mime_type != mime_type
+        ):
+            copied = raw_value.model_copy(
+                update={
+                    "contents": [
+                        raw_value.contents[0].model_copy(
+                            update={"mime_type": mime_type}
+                        )
+                    ]
+                }
+            )
+            copied._from_bare_content = False
+            return copied
         return raw_value
 
     if isinstance(raw_value, mcp_types.InputRequiredResult):
