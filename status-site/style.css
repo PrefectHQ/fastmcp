@@ -518,6 +518,128 @@ footer button {
   color: var(--text);
 }
 
+/* SDK conformance: one column per SDK that ran, so the tables widen as SDKs land. */
+.cf-table {
+  overflow-x: auto;
+}
+.cf-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cf-table th,
+.cf-table td {
+  padding: 6px 10px 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: baseline;
+}
+.cf-table th {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cf-table .cf-col,
+.cf-table .cf-mark {
+  width: 1%;
+  min-width: 72px;
+  white-space: nowrap;
+}
+.cf-table .cf-name {
+  color: var(--text);
+  min-width: 220px;
+}
+.cf-table .cf-name a:not(.anchor) {
+  color: inherit;
+}
+.cf-table tr:hover .anchor {
+  opacity: 1;
+}
+.cf-table .cf-kind {
+  color: var(--dim);
+  white-space: nowrap;
+}
+.cf-table .cf-area th {
+  padding-top: 14px;
+  color: var(--dim);
+}
+.cf-table code,
+.readout code {
+  font-family: inherit;
+  background: var(--surface);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+.cf-mark button {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.cf-pass {
+  color: var(--up);
+}
+.cf-partial {
+  color: var(--not-planned);
+}
+.cf-fail {
+  color: var(--down);
+}
+.cf-excluded,
+.cf-unchecked,
+.cf-unavailable {
+  color: var(--dim);
+}
+.legend b {
+  font-weight: 500;
+}
+.cf-selected td {
+  background: var(--surface);
+}
+.cf-coming {
+  margin-top: 8px;
+}
+#conformance-totals {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+.cf-short {
+  display: none;
+}
+@media (max-width: 600px) {
+  #conformance-totals {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  #conformance-totals .label {
+    font-size: 11px;
+  }
+  .cf-table .cf-name {
+    min-width: 0;
+  }
+  .cf-table .cf-col,
+  .cf-table .cf-mark {
+    min-width: 0;
+    padding-right: 6px;
+    text-align: center;
+  }
+  .cf-table .cf-kind {
+    display: none;
+  }
+  .cf-long {
+    display: none;
+  }
+  .cf-short {
+    display: inline;
+  }
+  .legend .cf-long {
+    display: none;
+  }
+}
+
 /* Section links: quiet until the label is hovered; always shown without hover. */
 .anchor {
   margin-left: 0.4em;
