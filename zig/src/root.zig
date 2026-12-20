@@ -113,6 +113,10 @@ pub const Context = struct {
     /// The version of the component the client asked for, in the request's
     /// `_meta.fastmcp.version`. Null means the highest.
     version: ?[]const u8 = null,
+    /// With `error.Timeout`: that the tool ran past `ToolOptions.timeout_ms`.
+    overdue: ?[]const u8 = null,
+    /// Set once it has.
+    late: std.atomic.Value(bool) = .init(false),
     /// What was running when an error came up.
     blame: ?Blame = null,
     /// Runs tools in the background: that of the server the client talks
@@ -191,8 +195,9 @@ pub const Context = struct {
     }
 
     /// Whether the client cancelled this request (or task, or its TTL ran
-    /// out).
+    /// out), or the tool is past its `timeout_ms`.
     pub fn cancelled(ctx: *const Context) bool {
+        if (ctx.late.load(.acquire)) return true;
         if (ctx.task) |t| return t.cancelled();
         const req = ctx.request orelse return false;
         return req.cancelled();
@@ -432,6 +437,12 @@ pub const ToolOptions = struct {
     /// when the client declared the extension and an ordinary call when it
     /// did not; `.required` refuses such a client (`-32021`).
     task: TaskMode = .forbidden,
+    /// How long a call may take. Past it the tool is cancelled (what it
+    /// waits for gives `error.Canceled`, and `ctx.cancelled()` is true) and
+    /// the call fails. The client is answered once the tool has stopped, so
+    /// one that computes without waiting should look at `ctx.cancelled()`.
+    /// Does not apply to background tasks, which have a TTL.
+    timeout_ms: ?u64 = null,
 };
 
 /// `ToolOptions.task`.
@@ -1320,8 +1331,6 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     return &m.core.news;
                 }
 
-                /// Runs `item` by asking the mounted server for it: by the name
-                /// it has there, and exactly that version.
                 fn wrap(m: *const Mounted, comptime kind: Kind, arena: Allocator, item: *Component(kind)) Allocator.Error!void {
                     const Call = struct {
                         core: *Core,
@@ -1699,7 +1708,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     };
                     if (mode == .required) return req.rejectWithData(.missing_required_client_capability, "Missing required client capability", .{ .raw = mcp.tasks.required_capability_data });
                 }
-                const value = h.invoke(method, ctx, args) catch |err| {
+                const limit = comptime coerce(ToolOptions, @field(tools, method)).timeout_ms;
+                const value = (if (limit) |ms| h.invokeWithin(method, name, ms, ctx, args) else h.invoke(method, ctx, args)) catch |err| {
                     // An answer like any other to the middleware, not a failure.
                     if (err == error.InputRequired) if (try ctx.inputRequired()) |asked| return .{ .input_required = asked };
                     return err;
@@ -1749,6 +1759,36 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         };
                     }
                 };
+            }
+
+            /// `invoke` for a tool with `ToolOptions.timeout_ms`.
+            fn invokeWithin(h: *Core, comptime method: []const u8, comptime name: []const u8, comptime limit_ms: u64, ctx: *Context, args: Signature(App, method).Args) anyerror!Signature(App, method).Result {
+                const Race = union(enum) { done: anyerror!Signature(App, method).Result, late: Io.Cancelable!void };
+                const Call = struct {
+                    fn run(core: *Core, c: *Context, a: Signature(App, method).Args) anyerror!Signature(App, method).Result {
+                        return core.invoke(method, c, a);
+                    }
+                };
+                // A retry starts afresh.
+                ctx.late.store(false, .release);
+                ctx.overdue = null;
+                const limit: Io.Duration = .fromMilliseconds(limit_ms);
+                var buffer: [2]Race = undefined;
+                var race: Io.Select(Race) = .init(ctx.io, &buffer);
+                defer race.cancelDiscard();
+                try race.concurrent(.late, Io.sleep, .{ ctx.io, limit, .awake });
+                try race.concurrent(.done, Call.run, .{ h, ctx, args });
+                switch (try race.await()) {
+                    .done => |result| return result,
+                    .late => |slept| try slept,
+                }
+                ctx.late.store(true, .release);
+                race.cancelDiscard();
+                log.warn("tool {s} timed out after {d} ms", .{ name, limit_ms });
+                ctx.failure = null;
+                ctx.pending = null;
+                ctx.overdue = comptime std.fmt.comptimePrint("Tool '{s}' execution timed out after {d}s", .{ name, @as(f64, @floatFromInt(limit_ms)) / 1000 });
+                return error.Timeout;
             }
 
             pub fn listResources(h: *Core, req: *mcp.Request, params: schema.ListParams) !schema.ListResourcesResult {
@@ -1981,7 +2021,8 @@ fn skillsOf(comptime value: anytype) []const Skill {
 fn failureMessage(arena: Allocator, ctx: *const Context, err: anyerror) Allocator.Error![]const u8 {
     if (err == error.ToolFailed or err == error.InvalidArguments) if (ctx.failure) |text| return text;
     const b = ctx.blame.?;
-    return if (b.masked) b.text else std.fmt.allocPrint(arena, "{s}: {s}", .{ b.text, @errorName(err) });
+    const why = if (err == error.Timeout) ctx.overdue orelse @errorName(err) else @errorName(err);
+    return if (b.masked) b.text else std.fmt.allocPrint(arena, "{s}: {s}", .{ b.text, why });
 }
 
 /// A failed tool's `isError` result: `ctx.fail`'s message, or the error's
@@ -2326,6 +2367,7 @@ test {
     _ = versions;
     _ = arguments_mod;
     _ = Registry;
+    _ = @import("serving_tests.zig");
     _ = transforms;
     _ = @import("events_client.zig");
     _ = @import("middleware_tests.zig");
