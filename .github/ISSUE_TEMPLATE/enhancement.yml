@@ -28,6 +28,7 @@ body:
         - Python
         - TypeScript
         - Go
+        - Rust
     validations:
       required: true
 

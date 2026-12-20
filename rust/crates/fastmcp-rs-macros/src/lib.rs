@@ -1,4 +1,4 @@
-//! Procedural macros for [`fastmcp-rs`](https://github.com/prefectlabs/fastmcp-rs).
+//! Procedural macros for [`fastmcp-rs`](https://github.com/PrefectHQ/fastmcp/tree/main/rust).
 //!
 //! Use these through the `fastmcp` library crate, which re-exports them.
 //!

@@ -1,13 +1,18 @@
 # release-plz configuration: https://release-plz.dev/docs/config
-# The workflow in .github/workflows/release.yml runs it.
+# The workflow in ../.github/workflows/rust-release.yml runs it.
 
 [workspace]
 changelog_update = true
 git_release_enable = true
+# The repository also holds the Python, TypeScript and Go libraries. Tag and
+# release under rust/ so nothing here collides with their tags, and leave the
+# repository's latest release to Python.
+git_tag_name = "rust/{{ package }}-v{{ version }}"
+git_release_name = "rust/{{ package }} v{{ version }}"
+git_release_latest = false
 # Compare the public API against the last crates.io release and require a
 # matching version bump.  It has no effect until a first release exists.
 semver_check = true
-pr_labels = ["release"]
 
 [[package]]
 name = "fastmcp-rs"

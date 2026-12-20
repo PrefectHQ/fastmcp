@@ -1,6 +1,12 @@
 import json
 
-from flows.compiled_runners import GoRunner, gotest_result, module_of
+from flows.compiled_runners import (
+    GoRunner,
+    cargo_result,
+    gotest_result,
+    module_of,
+    package_of,
+)
 
 
 def go_command(returncode, timed_out=False):
@@ -93,3 +99,52 @@ def test_go_runner_reads_events_from_a_file_not_the_output_tail(tmp_path, monkey
     assert len(result["cases"]) == 2000
     assert calls[0][1] == tmp_path / "go"
     assert calls[0][0][-1] == "./pkg"
+
+
+def cargo_command(returncode, timed_out=False):
+    return {**go_command(returncode, timed_out), "command": ["cargo", "test"]}
+
+
+CARGO_PASS = """   Compiling fastmcp-rs v0.1.0
+     Running tests/tools.rs (target/debug/deps/tools-abc)
+
+running 2 tests
+test tool_calls_return_text ... ok
+test tool_errors_are_results ... ignored
+
+test result: ok. 1 passed; 0 failed; 1 ignored
+"""
+
+
+def test_cargo_output_maps_to_the_same_statuses_as_pytest():
+    result = cargo_result(cargo_command(0), CARGO_PASS)
+    assert result["status"] == "passed"
+    assert [case["state"] for case in result["cases"]] == ["passed", "skipped"]
+
+    failing = CARGO_PASS.replace("tool_calls_return_text ... ok", "x ... FAILED")
+    assert cargo_result(cargo_command(101), failing)["status"] == "test_failure"
+    assert cargo_result(cargo_command(0, True), CARGO_PASS)["status"] == (
+        "environment_failure"
+    )
+    assert cargo_result(cargo_command(1), CARGO_PASS)["status"] == (
+        "environment_failure"
+    )
+
+
+def test_a_cargo_target_that_does_not_compile_is_a_collection_failure():
+    output = "error[E0425]: cannot find value `x` in this scope\n"
+    result = cargo_result(cargo_command(101), output)
+    assert result["status"] == "collection_failure"
+    assert "E0425" in result["reason"]
+
+
+def test_rust_test_files_run_as_their_package_test_target(tmp_path):
+    (tmp_path / "rust/crates/fastmcp-rs/tests").mkdir(parents=True)
+    (tmp_path / "rust/Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n')
+    (tmp_path / "rust/crates/fastmcp-rs/Cargo.toml").write_text(
+        '[package]\nname = "fastmcp-rs"\n'
+    )
+    assert package_of(tmp_path, "rust/crates/fastmcp-rs/tests/tools.rs") == (
+        "fastmcp-rs",
+        "tools",
+    )

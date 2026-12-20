@@ -42,5 +42,16 @@
     "docs": [],
     "tests": "^go/(.+/)?[^/]+_test\\.go$",
     "skill": ".agents/skills/go-tests/SKILL.md"
+  },
+  "rust": {
+    "name": "Rust",
+    "paths": [
+      "^rust/",
+      "^\\.github/workflows/rust-(ci|release)\\.yml$",
+      "^\\.github/actions/setup-rust/"
+    ],
+    "docs": [],
+    "tests": "^rust/(.+/)?tests/[^/]+\\.rs$",
+    "skill": ".agents/skills/rust-tests/SKILL.md"
   }
 }

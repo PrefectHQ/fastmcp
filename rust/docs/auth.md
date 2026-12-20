@@ -36,8 +36,8 @@ Add the crate next to `fastmcp-rs`:
 
 ```toml
 [dependencies]
-fastmcp-rs = { git = "https://github.com/prefectlabs/fastmcp-rs" }
-fastmcp-rs-auth = { git = "https://github.com/prefectlabs/fastmcp-rs" }
+fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp" }
+fastmcp-rs-auth = { git = "https://github.com/PrefectHQ/fastmcp" }
 ```
 
 Authentication covers HTTP only. Over stdio there is no bearer token, as
@@ -588,7 +588,7 @@ tests and local development:
 
 ```toml
 [dev-dependencies]
-fastmcp-rs-auth = { git = "https://github.com/prefectlabs/fastmcp-rs", features = ["testing"] }
+fastmcp-rs-auth = { git = "https://github.com/PrefectHQ/fastmcp", features = ["testing"] }
 ```
 
 ## Fetching URLs from untrusted input

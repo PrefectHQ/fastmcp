@@ -30,6 +30,7 @@ body:
         - Python
         - TypeScript
         - Go
+        - Rust
     validations:
       required: true
 
@@ -84,6 +85,8 @@ body:
         For TypeScript, paste the output of `npm ls @prefecthq/fastmcp-ts` and `node --version`.
 
         For Go, paste the output of `go list -m github.com/PrefectHQ/fastmcp/go` and `go version`.
+
+        For Rust, paste the `fastmcp-rs` lines of `cargo tree` and `rustc --version`.
       render: Text
     validations:
       required: true

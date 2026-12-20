@@ -1,20 +1,21 @@
-name: Release
+name: Rust release
 
-# release-plz opens a release pull request that bumps versions and updates
-# CHANGELOG.md, and publishes to crates.io once that pull request merges.
-# Both jobs skip until the CARGO_REGISTRY_TOKEN secret exists; RELEASING.md
-# describes the setup.
+# release-plz opens a release pull request that bumps the FastMCP for Rust
+# crate versions and updates rust/CHANGELOG.md, and publishes to crates.io
+# once that pull request merges. Both jobs skip until the
+# CARGO_REGISTRY_TOKEN secret exists; rust/RELEASING.md describes the setup.
 
 on:
   push:
     branches: [main]
+    paths: ["rust/**"]
 
 permissions: {}
 
 jobs:
   release-pr:
     name: Open or update the release pull request
-    if: github.repository == 'prefectlabs/fastmcp-rs'
+    if: github.repository == 'PrefectHQ/fastmcp'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -35,17 +36,19 @@ jobs:
           persist-credentials: false
       - name: Install the Rust toolchain from rust-toolchain.toml
         if: env.CARGO_REGISTRY_TOKEN != ''
+        working-directory: rust
         run: rustup toolchain install
       - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         if: env.CARGO_REGISTRY_TOKEN != ''
         with:
           command: release-pr
+          manifest_path: rust/Cargo.toml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   release:
     name: Publish released crates
-    if: github.repository == 'prefectlabs/fastmcp-rs'
+    if: github.repository == 'PrefectHQ/fastmcp'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -65,10 +68,12 @@ jobs:
           persist-credentials: false
       - name: Install the Rust toolchain from rust-toolchain.toml
         if: env.CARGO_REGISTRY_TOKEN != ''
+        working-directory: rust
         run: rustup toolchain install
       - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         if: env.CARGO_REGISTRY_TOKEN != ''
         with:
           command: release
+          manifest_path: rust/Cargo.toml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

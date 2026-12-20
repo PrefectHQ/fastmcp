@@ -41,7 +41,7 @@ from this repository the way you add `fastmcp-rs`:
 
 ```toml
 [dependencies]
-fastmcp-rs-store-redis = { git = "https://github.com/prefectlabs/fastmcp-rs" }
+fastmcp-rs-store-redis = { git = "https://github.com/PrefectHQ/fastmcp" }
 ```
 
 ## Store and read values

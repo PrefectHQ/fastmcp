@@ -6,7 +6,7 @@ Git repository, as the README shows, and no release process runs today.
 ## How releases will work
 
 [release-plz](https://release-plz.dev) automates releases through
-`.github/workflows/release.yml`, configured by `release-plz.toml`.  On every
+`../.github/workflows/rust-release.yml`, configured by `release-plz.toml`.  On every
 push to `main` it does two things:
 
 1. Opens or updates a release pull request that bumps the crate versions and

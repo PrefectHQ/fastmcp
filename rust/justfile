@@ -24,7 +24,7 @@ default:
     @just --list
 
 # Run every check that CI runs.
-check: fmt-check lint crates test features doc deny spell actionlint msrv cov
+check: fmt-check lint crates test features doc deny spell msrv cov
 
 # Format the code.
 fmt:
@@ -127,10 +127,6 @@ deny:
 # Check spelling in code and docs.
 spell:
     typos
-
-# Lint the GitHub Actions workflows.
-actionlint:
-    actionlint
 
 # Build the workspace with the minimum supported Rust version from Cargo.toml.
 msrv:

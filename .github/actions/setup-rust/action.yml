@@ -1,6 +1,6 @@
 name: Set up Rust
 description: >-
-  Installs the toolchain named in rust-toolchain.toml, restores the cargo
+  Installs the toolchain named in rust/rust-toolchain.toml, restores the cargo
   cache, and installs the given tools from prebuilt binaries.
 inputs:
   cache:
@@ -14,6 +14,7 @@ runs:
   steps:
     - name: Install the Rust toolchain from rust-toolchain.toml
       shell: bash
+      working-directory: rust
       run: rustup toolchain install
     - name: Restore the cargo cache
       if: inputs.cache != 'off'
@@ -21,6 +22,7 @@ runs:
       with:
         # install-action provides the pinned tools on every run.
         cache-bin: false
+        workspaces: rust
         save-if: ${{ github.ref == 'refs/heads/main' && inputs.cache == 'write' }}
     - name: Install tools
       uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19

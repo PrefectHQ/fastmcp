@@ -11,7 +11,7 @@ edition = "2024"
 rust-version = "1.99"
 license = "Apache-2.0"
 authors = ["Prefect Technologies, Inc."]
-repository = "https://github.com/prefectlabs/fastmcp-rs"
+repository = "https://github.com/PrefectHQ/fastmcp"
 keywords = ["mcp", "model-context-protocol", "llm", "ai", "agents"]
 categories = ["development-tools", "network-programming", "asynchronous"]
 

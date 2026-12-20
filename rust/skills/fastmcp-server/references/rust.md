@@ -7,7 +7,7 @@ and needs tokio. Tool arguments and results are described with `serde` and
 
 ```toml
 [dependencies]
-fastmcp-rs = { git = "https://github.com/prefectlabs/fastmcp-rs" }
+fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

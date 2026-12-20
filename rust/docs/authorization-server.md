@@ -34,8 +34,8 @@ Add the crate next to `fastmcp-rs`:
 
 ```toml
 [dependencies]
-fastmcp-rs = { git = "https://github.com/prefectlabs/fastmcp-rs" }
-fastmcp-rs-oauth = { git = "https://github.com/prefectlabs/fastmcp-rs" }
+fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp" }
+fastmcp-rs-oauth = { git = "https://github.com/PrefectHQ/fastmcp" }
 ```
 
 `AuthorizationServer` is the port of Python FastMCP's `OAuthProvider`, and
