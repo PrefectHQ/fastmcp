@@ -14,7 +14,8 @@ pub fn build(b: *std.Build) void {
     });
 
     mod.addImport("zschema", zs);
-    const tests = b.addTest(.{ .root_module = mod });
+    const filters = b.option([]const []const u8, "test-filter", "Run only the tests whose name has this") orelse &.{};
+    const tests = b.addTest(.{ .root_module = mod, .filters = filters });
     const test_step = b.step("test", "Run the tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
 
