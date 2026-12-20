@@ -23,6 +23,10 @@ paths = [
   # so there's nothing here for the scan to protect against committing.
   '''(^|/)\.env($|\.)''',
   '''(^|/)\.direnv/''',
+  # Test keys, signing secrets and JWT vectors that the Go port shares with
+  # the Python tests: generated for the tests, never used elsewhere.
+  '''(^|/)go/(.+/)?testdata/''',
+  '''(^|/)go/.+_test\.go$''',
 ]
 
 # Matched against the detected secret text itself, not file:line - stable
