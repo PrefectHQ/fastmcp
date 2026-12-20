@@ -1,4 +1,5 @@
-//! A server with another mounted on it, some components hidden: what it lists
+//! A server with another mounted on it, tools added and removed while it
+//! runs, and some components hidden: what it lists
 //! and what it answers come from different code, and both must be what a model
 //! says. The model is a flat table of (name, version, who answers); it shares
 //! no code with the server.
@@ -45,6 +46,15 @@ const Parent = struct {
         .a3 = .{ .name = "a", .version = "3", .tags = &.{"y"} },
         .b2 = .{ .name = "b", .version = "2", .tags = &.{"x"} },
     } });
+};
+
+/// A tool for the registry: it answers with its own name and version.
+const Added = struct {
+    answer: []const u8,
+
+    pub fn run(added: *const Added, ctx: *fastmcp.Context, _: fastmcp.mcp.schema.CallToolParams) anyerror!fastmcp.mcp.ToolOutcome {
+        return .{ .complete = .{ .content = try ctx.arena.dupe(fastmcp.mcp.schema.Content, &.{.fromText(added.answer)}) } };
+    }
 };
 
 const Row = struct { name: []const u8, version: u8, tags: []const []const u8, answer: []const u8, shown: bool = true };
@@ -150,6 +160,39 @@ fn composed(_: void, case: *TestCase) anyerror!void {
             try rows.append(arena, here);
         };
     }
+    var registry: fastmcp.Registry = .init(gpa, .replace);
+    defer registry.deinit();
+    try h.server.addProvider(.of(&registry), .{});
+    var added: std.ArrayList(Row) = .empty;
+    for (0..try case.int(usize, 0, 5)) |step| {
+        const name = names[try case.index(2)];
+        const version = wanted[try case.index(wanted.len)];
+        const exact = version orelse {
+            if (registry.remove(io, .tool, name, null) != removeRows(&added, name, null)) return case.fail("removing says the wrong thing");
+            continue;
+        };
+        const text = try std.fmt.allocPrint(arena, "{d}", .{exact});
+        if (try case.int(u8, 0, 2) == 0) {
+            if (registry.remove(io, .tool, name, text) != removeRows(&added, name, exact)) return case.fail("removing says the wrong thing");
+            for (added.items) |row| if (std.mem.eql(u8, row.name, name)) case.event("one version of several removed");
+            continue;
+        }
+        const tool = try arena.create(Added);
+        tool.* = .{ .answer = try std.fmt.allocPrint(arena, "added {s}@{d} in step {d}", .{ name, exact, step }) };
+        try registry.add(io, .tool, .{
+            .info = .{ .name = name, .inputSchema = .{ .raw = "{\"type\":\"object\"}" } },
+            .version = text,
+            .tags = &.{"x"},
+            .handler = .of(tool),
+        });
+        const row: Row = .{ .name = name, .version = exact, .tags = &.{"x"}, .answer = tool.answer };
+        for (added.items) |*old| {
+            if (!std.mem.eql(u8, old.name, name) or old.version != exact) continue;
+            old.* = row;
+            break;
+        } else try added.append(arena, row);
+    }
+    try rows.appendSlice(arena, added.items);
     for (0..try case.int(usize, 0, 3)) |_| {
         const rule = try Rule.draw(case);
         rule.apply(rows.items);
@@ -161,6 +204,16 @@ fn composed(_: void, case: *TestCase) anyerror!void {
         const name = names[try case.index(names.len)];
         try checkCall(case, &h, arena, rows.items, name, wanted[try case.index(wanted.len)]);
     }
+}
+
+fn removeRows(rows: *std.ArrayList(Row), name: []const u8, version: ?u8) bool {
+    var i: usize = 0;
+    const before = rows.items.len;
+    while (i < rows.items.len) {
+        const row = rows.items[i];
+        if (std.mem.eql(u8, row.name, name) and (version == null or row.version == version.?)) _ = rows.orderedRemove(i) else i += 1;
+    }
+    return rows.items.len < before;
 }
 
 fn checkList(case: *TestCase, h: anytype, arena: Allocator, rows: []const Row) !void {
