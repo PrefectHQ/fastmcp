@@ -46,6 +46,8 @@ const payload_options: zschema.Options = .{ .required = .all, .closed = false, .
 pub const Skill = @import("skill.zig").Skill;
 /// The skill catalog behind `.skills`, `.skill_dirs` and `.load_skills`.
 pub const skills = @import("catalog.zig");
+/// The events extension behind `.events`, for servers and clients.
+pub const events = @import("events.zig");
 
 const schema = mcp.schema;
 const json = std.json;
@@ -487,7 +489,8 @@ pub const RunOptions = struct {
 ///   extension (SEP-3415) with poll delivery, from readers: the server
 ///   keeps no state, every `events/poll` runs the reader with the client's
 ///   cursor (python FastMCP's `@events.reader`). A reader's errors are
-///   JSON-RPC errors (`ctx.reject(.forbidden, ...)` for a revoked caller).
+///   JSON-RPC errors (`ctx.reject(fastmcp.events.codes.forbidden, ...)` for a
+///   revoked caller).
 ///   `.event_poll_ms` (default 30000, as python FastMCP) is `nextPollMs`.
 /// - `.task_options`: `mcp.tasks.Options` (TTL and polling interval) for
 ///   tools with `ToolOptions.task`. With any such tool the server runs a
@@ -674,8 +677,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         /// `.extensions`, then the tasks extension (when a tool has
         /// `.task`).
         extensions: [extension_count]mcp.Extension,
-        event_types: [event_names.len]mcp.events.EventType,
-        event_registry: mcp.events.Registry,
+        event_types: [event_names.len]events.EventType,
+        event_registry: events.Registry,
         task_store: if (has_tasks) mcp.tasks.MemoryStore else void,
         task_manager: if (has_tasks) mcp.tasks.Manager else void,
         mcp: Mcp,
@@ -884,7 +887,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 const T = o.payload;
                 const Args = EventArgs(T);
                 return struct {
-                    fn check(ectx: *mcp.events.Context, arguments: ?json.ObjectMap, cursor: ?[]const u8) anyerror!mcp.events.Batch {
+                    fn check(ectx: *events.Context, arguments: ?json.ObjectMap, cursor: ?[]const u8) anyerror!events.Batch {
                         const h: *Core = @ptrCast(@alignCast(ectx.event.state.?));
                         const req = ectx.req;
                         const given: json.Value = .{ .object = arguments orelse .empty };
@@ -901,7 +904,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                             .max_events = ectx.max_events,
                         };
                         const batch: EventBatch(T) = h.invoke(o.read, &ctx, poll) catch |err| return protocolFailure(req, &ctx, err);
-                        var occurrences: std.ArrayList(mcp.events.Occurrence) = .empty;
+                        var occurrences: std.ArrayList(events.Occurrence) = .empty;
                         for (batch.events) |event| {
                             const data: T = if (comptime Args != void) T.forSubscription(event.data, args) orelse continue else event.data;
                             if (try nonFinite(req.arena, data)) |found| return req.reject(.internal_error, try found.message(req.arena, "Event"));
@@ -1607,4 +1610,7 @@ test {
     _ = @import("skill.zig");
     _ = @import("tests.zig");
     _ = @import("catalog_tests.zig");
+    _ = events;
+    _ = @import("events_client.zig");
+    _ = @import("events_tests.zig");
 }

@@ -21,7 +21,8 @@ feature: if it takes handlers, `mcp` takes handlers.
   (`EventPoll(T)` in, `EventBatch(T)` out); the payload's optional
   `forSubscription(event, args) ?T` gives the input schema and filters per
   subscriber, like python's `for_subscription`. poll delivery, over
-  `mcp.events.Registry`
+  `fastmcp.events.Registry` (`src/events.zig`), which a plain `mcp.Server`
+  can use too. `fastmcp.events.Client` follows a subscription from a client
 - background tasks: `.task = .optional | .required` on a tool, run by the
   server's own `mcp.tasks.Manager` (the extension slot is added only when a
   tool asks); `ctx.progress`, `ctx.elicit`, `ctx.cancelled` work inside
@@ -41,7 +42,7 @@ python server (`parity/run.sh`).
 1. middleware: around every request (rate limits, per-call spans with
    client ip/user agent), the next port's need (atproto-docs-mcp)
 2. events, the rest: an in-process ring for sources that push (python's
-   `EventLog`), push delivery once `mcp` streams `events/stream`
+   `EventLog`), push and webhook delivery
 3. visibility and tags: per-request filtering of listings and calls, the
    basis for auth-scoped catalogs (`visibility.mdx`)
 4. mounting: comptime composition of servers with namespacing

@@ -1314,11 +1314,13 @@ test "events: event types list their schemas and polls walk the reader's cursor"
     var h: testing_mod.Harness(FeedServer) = undefined;
     try h.start(testing.io, testing.allocator, &app);
     defer h.stop();
+    var client: fastmcp.events.Client(@TypeOf(h.client)) = .init(testing.allocator, &h.client);
+    defer client.deinit();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
-    const listed = try pollResult(try h.client.listEvents(a, null));
+    const listed = try pollResult(try client.list(a, null));
     const types = listed.get("events").?.array.items;
     try testing.expectEqual(@as(usize, 2), types.len);
     const note = types[0].object;
@@ -1329,32 +1331,32 @@ test "events: event types list their schemas and polls walk the reader's cursor"
     try testing.expect(types[1].object.get("inputSchema") == null);
 
     // No cursor: start from now.
-    const now = try pollResult(try h.client.pollEvents(a, "feed.notification", .{}));
+    const now = try pollResult(try client.poll(a, "feed.notification", .{}));
     try testing.expectEqual(@as(usize, 0), now.get("events").?.array.items.len);
     try testing.expectEqualStrings("3", now.get("cursor").?.string);
     try testing.expectEqual(@as(i64, 5000), now.get("nextPollMs").?.integer);
 
     // From the start, two at a time.
-    const first = try pollResult(try h.client.pollEvents(a, "feed.notification", .{ .cursor = "0", .max_events = 2 }));
+    const first = try pollResult(try client.poll(a, "feed.notification", .{ .cursor = "0", .max_events = 2 }));
     const events = first.get("events").?.array.items;
     try testing.expectEqual(@as(usize, 2), events.len);
     try testing.expectEqualStrings("n0", events[0].object.get("eventId").?.string);
     try testing.expectEqualStrings("liked your post", events[0].object.get("data").?.object.get("text").?.string);
     try testing.expect(first.get("hasMore").?.bool);
-    const rest = try pollResult(try h.client.pollEvents(a, "feed.notification", .{ .cursor = first.get("cursor").?.string }));
+    const rest = try pollResult(try client.poll(a, "feed.notification", .{ .cursor = first.get("cursor").?.string }));
     try testing.expectEqual(@as(usize, 1), rest.get("events").?.array.items.len);
     try testing.expect(!rest.get("hasMore").?.bool);
 
     // forSubscription filters per subscriber.
     var only: json.ObjectMap = .empty;
     try only.put(a, "source", .{ .string = "bluesky" });
-    const filtered = try pollResult(try h.client.pollEvents(a, "feed.notification", .{ .cursor = "0", .arguments = only }));
+    const filtered = try pollResult(try client.poll(a, "feed.notification", .{ .cursor = "0", .arguments = only }));
     const kept = filtered.get("events").?.array.items;
     try testing.expectEqual(@as(usize, 2), kept.len);
     for (kept) |e| try testing.expectEqualStrings("bluesky", e.object.get("data").?.object.get("source").?.string);
 
     // A reader's own nextPollMs wins.
-    const ticks = try pollResult(try h.client.pollEvents(a, "feed.tick", .{ .cursor = "t" }));
+    const ticks = try pollResult(try client.poll(a, "feed.tick", .{ .cursor = "t" }));
     try testing.expectEqual(@as(i64, 500), ticks.get("nextPollMs").?.integer);
     try testing.expectEqual(@as(i64, 1), ticks.get("events").?.array.items[0].object.get("data").?.object.get("n").?.integer);
 }
@@ -1364,23 +1366,25 @@ test "events: bad arguments and reader rejections are protocol errors" {
     var h: testing_mod.Harness(FeedServer) = undefined;
     try h.start(testing.io, testing.allocator, &app);
     defer h.stop();
+    var client: fastmcp.events.Client(@TypeOf(h.client)) = .init(testing.allocator, &h.client);
+    defer client.deinit();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
     var stray: json.ObjectMap = .empty;
     try stray.put(a, "source", .{ .string = "bluesky" });
-    const no_args = try h.client.pollEvents(a, "feed.tick", .{ .cursor = "t", .arguments = stray });
+    const no_args = try client.poll(a, "feed.tick", .{ .cursor = "t", .arguments = stray });
     try testing.expect(no_args == .failure);
     try testing.expectEqual(@as(i64, -32602), no_args.failure.code);
 
     var wrong: json.ObjectMap = .empty;
     try wrong.put(a, "source", .{ .integer = 7 });
-    const bad = try h.client.pollEvents(a, "feed.notification", .{ .cursor = "0", .arguments = wrong });
+    const bad = try client.poll(a, "feed.notification", .{ .cursor = "0", .arguments = wrong });
     try testing.expect(bad == .failure);
     try testing.expectEqual(@as(i64, -32602), bad.failure.code);
 
-    const rejected = try h.client.pollEvents(a, "feed.notification", .{ .cursor = "nope" });
+    const rejected = try client.poll(a, "feed.notification", .{ .cursor = "nope" });
     try testing.expect(rejected == .failure);
     try testing.expectEqual(@as(i64, -32602), rejected.failure.code);
     try testing.expectEqualStrings("bad cursor", rejected.failure.message);
