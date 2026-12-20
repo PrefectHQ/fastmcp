@@ -114,6 +114,7 @@ pub fn main(init: std.process.Init) !void {
   components are added to and removed from while the server runs:
   `try app.added.add(io, .tool, other.component(.tool, "plus"))`. a tool whose
   schema is only known then reads its arguments with `ctx.checkArguments`.
+- **time limits.** a tool's `.timeout_ms` stops it and fails the call.
 - **small print.** `.list_page_size = 50` pages every list;
   `.mask_error_details = true` keeps error names from clients (what
   `ctx.fail` says still gets through).
