@@ -6,7 +6,7 @@
 const std = @import("std");
 const hegel = @import("hegel");
 const mcp = @import("mcp");
-const fastmzp = @import("fastmzp");
+const fastmcp = @import("fastmcp");
 
 const json = std.json;
 const Allocator = std.mem.Allocator;
@@ -53,7 +53,7 @@ const App = struct {
     pub fn extensionFloat(app: *App, args: struct { kind: FloatKind }) struct { value: f64 } {
         return .{ .value = app.float(.{ .kind = args.kind }) };
     }
-    pub fn form(app: *App, ctx: *fastmzp.Context) !Form {
+    pub fn form(app: *App, ctx: *fastmcp.Context) !Form {
         const answer = try ctx.elicit("form", Form, "?");
         app.calls += 1;
         return switch (answer) {
@@ -67,7 +67,7 @@ const App = struct {
     }
 };
 
-const Server = fastmzp.Server(App, .{
+const Server = fastmcp.Server(App, .{
     .name = "pbt",
     .version = "0",
     // These properties check the schema against the arguments as sent; the
@@ -246,7 +246,7 @@ fn sameItems(comptime T: type, sent: json.Value, got: json.Value) bool {
 
 /// The verdict of the schema a client is actually given. Refusals alone
 /// cannot show it is wrong: the decoder behind it refuses too.
-fn published(name: []const u8, h: *fastmzp.testing.Harness(Server), arena: Allocator, sent: json.Value) !bool {
+fn published(name: []const u8, h: *fastmcp.testing.Harness(Server), arena: Allocator, sent: json.Value) !bool {
     const listed = (try h.client.listTools(arena, null)).result;
     const schema = for (listed.get("tools").?.array.items) |tool| {
         if (std.mem.eql(u8, tool.object.get("name").?.string, name)) break tool.object.get("inputSchema").?;
@@ -259,7 +259,7 @@ fn published(name: []const u8, h: *fastmzp.testing.Harness(Server), arena: Alloc
 const Outcome = enum { admitted, refused };
 var tool_tally: hegel.Tally(Outcome) = .{};
 
-fn checkTool(comptime T: type, comptime name: []const u8, case: *TestCase, h: *fastmzp.testing.Harness(Server), app: *App, arena: Allocator) !void {
+fn checkTool(comptime T: type, comptime name: []const u8, case: *TestCase, h: *fastmcp.testing.Harness(Server), app: *App, arena: Allocator) !void {
     const sent = try draw(T, case, arena);
     if (sent != .object) return error.Reject;
     case.note("{s}({s})", .{ name, try json.Stringify.valueAlloc(arena, sent, .{}) });
@@ -287,7 +287,7 @@ fn checkTool(comptime T: type, comptime name: []const u8, case: *TestCase, h: *f
     }
     case.event("arguments inside the schema");
     if (failed) {
-        case.note("{s}", .{fastmzp.testing.firstText(result) orelse ""});
+        case.note("{s}", .{fastmcp.testing.firstText(result) orelse ""});
         return case.fail("arguments inside the published schema were refused");
     }
     if (app.calls != before + 1) return case.fail("a tool did not run exactly once");
@@ -304,7 +304,7 @@ fn toolArguments(_: void, case: *TestCase) anyerror!void {
     const arena = state.allocator();
     tool_tally.case();
     var app: App = .{};
-    var h: fastmzp.testing.Harness(Server) = undefined;
+    var h: fastmcp.testing.Harness(Server) = undefined;
     try h.start(std.testing.io, gpa, &app);
     defer h.stop();
     // Several calls on one connection: each must be unaffected by the
@@ -330,7 +330,7 @@ fn extensionNumbers(_: void, case: *TestCase) anyerror!void {
     defer state.deinit();
     const arena = state.allocator();
     var app: App = .{};
-    var h: fastmzp.testing.Harness(Server) = undefined;
+    var h: fastmcp.testing.Harness(Server) = undefined;
     try h.start(std.testing.io, gpa, &app);
     defer h.stop();
     const n = numbers[try case.index(numbers.len)];
@@ -363,7 +363,7 @@ fn floats(_: void, case: *TestCase) anyerror!void {
     defer state.deinit();
     const arena = state.allocator();
     var app: App = .{};
-    var h: fastmzp.testing.Harness(Server) = undefined;
+    var h: fastmcp.testing.Harness(Server) = undefined;
     try h.start(std.testing.io, gpa, &app);
     defer h.stop();
     const kinds = [_][]const u8{ "zero", "max", "nan", "inf", "neg_inf" };
@@ -398,7 +398,7 @@ fn extensionFloats(_: void, case: *TestCase) anyerror!void {
     defer state.deinit();
     const arena = state.allocator();
     var app: App = .{};
-    var h: fastmzp.testing.Harness(Server) = undefined;
+    var h: fastmcp.testing.Harness(Server) = undefined;
     try h.start(std.testing.io, gpa, &app);
     defer h.stop();
     const kind = std.meta.tags(FloatKind)[try case.index(std.meta.tags(FloatKind).len)];
@@ -444,7 +444,7 @@ fn elicitAnswers(_: void, case: *TestCase) anyerror!void {
     defer state.deinit();
     const arena = state.allocator();
     var app: App = .{};
-    var h: fastmzp.testing.Harness(Server) = undefined;
+    var h: fastmcp.testing.Harness(Server) = undefined;
     try h.start(std.testing.io, gpa, &app);
     defer h.stop();
     var content: json.Value = .{ .object = .empty };
@@ -490,7 +490,7 @@ fn floatOverflow(_: void, case: *TestCase) anyerror!void {
     defer state.deinit();
     const arena = state.allocator();
     var app: App = .{};
-    var h: fastmzp.testing.Harness(Server) = undefined;
+    var h: fastmcp.testing.Harness(Server) = undefined;
     try h.start(std.testing.io, gpa, &app);
     defer h.stop();
     const text = if (try case.boolean()) "1e400" else "-1e400";

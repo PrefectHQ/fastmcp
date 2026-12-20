@@ -1,4 +1,4 @@
-//! fastmzp: the ergonomic layer over `mcp`, in the spirit of python's
+//! fastmcp: the ergonomic layer over `mcp`, in the spirit of python's
 //! FastMCP. Tools, resources and prompts are plain methods on your own
 //! struct; their schemas come from the parameter and return types.
 //!
@@ -9,7 +9,7 @@
 //!     }
 //! };
 //!
-//! const Server = fastmzp.Server(Notes, .{
+//! const Server = fastmcp.Server(Notes, .{
 //!     .name = "notes",
 //!     .version = "0.1.0",
 //!     .tools = .{ .add = .{ .description = "Add two integers." } },
@@ -23,12 +23,12 @@
 //!
 //! Each entry of `.tools`, `.resources` and `.prompts` names a `pub` method
 //! of the app. A method takes, in any order and each optional, the app
-//! (`*App`), the request context (`*fastmzp.Context`) and one argument
+//! (`*App`), the request context (`*fastmcp.Context`) and one argument
 //! struct, whose fields are the tool's (or template's, or prompt's)
 //! arguments. See `Server` for what each may return.
 
 const std = @import("std");
-/// The slim layer underneath, for anything fastmzp does not wrap.
+/// The slim layer underneath, for anything fastmcp does not wrap.
 pub const mcp = @import("mcp");
 pub const schema_gen = @import("schema_gen.zig");
 /// An Agent Skill as a value (see `skill.zig`).
@@ -41,7 +41,7 @@ const json = std.json;
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
-const log = std.log.scoped(.fastmzp);
+const log = std.log.scoped(.fastmcp);
 
 pub const ToolAnnotations = schema.ToolAnnotations;
 
@@ -191,9 +191,9 @@ pub const Context = struct {
         return &ctx.answers.?;
     }
 
-    /// The field of the request state fastmzp writes; state a tool minted
+    /// The field of the request state fastmcp writes; state a tool minted
     /// itself (a hand-built `schema.Outcome`) does not have it.
-    const answers_field = "fastmzp/answers";
+    const answers_field = "fastmcp/answers";
 
     fn answersOf(arena: Allocator, state: []const u8) ?json.ObjectMap {
         const value = json.parseFromSliceLeaky(json.Value, arena, state, .{}) catch return null;
@@ -322,7 +322,7 @@ pub const RunOptions = struct {
 ///   subdirectory holding a `SKILL.md` is a skill at its relative path, read
 ///   once by `init`.
 /// - `.load_skills`: the name of an app method
-///   `fn (*App, *fastmzp.Context, *fastmzp.skills.Catalog) !void` that adds the
+///   `fn (*App, *fastmcp.Context, *fastmcp.skills.Catalog) !void` that adds the
 ///   skills of one request (from a database, or for its caller) to a copy of
 ///   the fixed ones, like python FastMCP's `load_skills()`. It runs once per
 ///   request that touches skills or resources, allocating from `ctx.arena`;
@@ -863,7 +863,7 @@ fn checkLoader(comptime App: type, comptime name: []const u8) void {
     const ok = info.param_types.len == 3 and for (info.param_types, want) |P, W| {
         if (P != W) break false;
     } else true;
-    if (!ok) @compileError(".load_skills " ++ name ++ " must be fn (*App, *fastmzp.Context, *fastmzp.skills.Catalog) !void");
+    if (!ok) @compileError(".load_skills " ++ name ++ " must be fn (*App, *fastmcp.Context, *fastmcp.skills.Catalog) !void");
 }
 
 /// `.skills` as a slice of `Skill`: `&.{...}` or a tuple of them.
@@ -873,7 +873,7 @@ fn skillsOf(comptime value: anytype) []const Skill {
         if (@typeInfo(T) == .@"struct") {
             const s = @typeInfo(T).@"struct";
             if (!s.is_tuple and s.field_names.len > 0)
-                @compileError(".skills takes fastmzp.Skill values, e.g. &.{fastmzp.Skill.fromFiles(\"" ++ s.field_names[0] ++ "\", .{ .@\"SKILL.md\" = ... })}");
+                @compileError(".skills takes fastmcp.Skill values, e.g. &.{fastmcp.Skill.fromFiles(\"" ++ s.field_names[0] ++ "\", .{ .@\"SKILL.md\" = ... })}");
             var list: [s.field_names.len]Skill = undefined;
             for (s.field_names, &list) |name, *skill| skill.* = @field(value, name);
             const final = list;
@@ -1062,7 +1062,7 @@ fn paramRole(comptime App: type, comptime P: type) ParamRole {
     if (P == *App or P == *const App) return .app;
     if (P == *Context) return .context;
     if (@typeInfo(P) == .@"struct") return .args;
-    @compileError("unsupported parameter type " ++ @typeName(P) ++ ": expected *App, *fastmzp.Context or an argument struct");
+    @compileError("unsupported parameter type " ++ @typeName(P) ++ ": expected *App, *fastmcp.Context or an argument struct");
 }
 
 /// What a method of `App` takes and returns.

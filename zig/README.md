@@ -1,4 +1,4 @@
-# fastmzp
+# fastmcp
 
 the ergonomic layer over [mcp](https://tangled.org/zzstoatzz.io/mcp), in the
 spirit of python's FastMCP. tools, resources and prompts are plain methods on
@@ -7,7 +7,7 @@ at compile time.
 
 ```zig
 const std = @import("std");
-const fastmzp = @import("fastmzp");
+const fastmcp = @import("fastmcp");
 
 const Notes = struct {
     gpa: std.mem.Allocator,
@@ -17,7 +17,7 @@ const Notes = struct {
         return args.a + args.b;
     }
 
-    pub fn remember(app: *Notes, ctx: *fastmzp.Context, args: struct {
+    pub fn remember(app: *Notes, ctx: *fastmcp.Context, args: struct {
         text: []const u8,
 
         pub const docs = .{ .text = "what to remember, verbatim" };
@@ -28,7 +28,7 @@ const Notes = struct {
     }
 };
 
-const Server = fastmzp.Server(Notes, .{
+const Server = fastmcp.Server(Notes, .{
     .name = "notes",
     .version = "0.1.0",
     .tools = .{
@@ -46,7 +46,7 @@ pub fn main(init: std.process.Init) !void {
 ## what you write, what you get
 
 - **a method per tool.** it takes, in any order and each optional, the app
-  (`*App`), the context (`*fastmzp.Context`) and one argument struct. the
+  (`*App`), the context (`*fastmcp.Context`) and one argument struct. the
   struct is the tool's `inputSchema`: fields are required unless optional or
   defaulted, defaults are advertised, `pub const docs` describes fields.
   as in FastMCP, a number or boolean a model sends as a string (`"3"`) is
@@ -71,7 +71,7 @@ pub fn main(init: std.process.Init) !void {
   it off.
 - **prompts.** argument fields are strings (`?[]const u8` for optional);
   return a string (one user message) or `[]const schema.PromptMessage`.
-- **skills.** a `fastmzp.Skill` is a skill's exact bytes plus where it is
+- **skills.** a `fastmcp.Skill` is a skill's exact bytes plus where it is
   served; loaders build it. `Skill.fromFiles("lore", .{ .@"SKILL.md" = @embedFile(...) })`
   for bytes you have, `Skill.define(.{ .name, .description, .instructions })`
   to write one in code (a bad name is a compile error), `.at("team/x")` and
@@ -81,7 +81,7 @@ pub fn main(init: std.process.Init) !void {
   a copy of the fixed ones. served over the Skills extension (SEP-2640):
   `skills/list`, `skills/get`, `skill://` resources with digests; directory
   reads are opt-in (`.skill_options = .{ .directory_read = true }`). the
-  storage behind it, `fastmzp.skills.Catalog` (validation, manifests,
+  storage behind it, `fastmcp.skills.Catalog` (validation, manifests,
   folders on disk, per-request copies), works on a bare `mcp.Server` too;
   `mcp` itself only binds a catalog's handlers, like the python SDK.
 - **extensions.** `.extensions = .{ .@"com.example/catalog" = .{ .settings = .{ .version = 2 }, .methods = .{ .@"catalog/search" = "search" } } }`
@@ -102,11 +102,22 @@ pub fn main(init: std.process.Init) !void {
   binds `0.0.0.0` when `$PORT` is set (a platform runs it), loopback
   otherwise; `$ALLOWED_HOSTS` extends the DNS-rebinding allowlist. that is
   the binary contract Horizon and container platforms expect.
-- **tests without sockets.** `fastmzp.testing.Harness(Server)` connects the
+- **tests without sockets.** `fastmcp.testing.Harness(Server)` connects the
   real client to the server in memory.
 
 everything the slim layer can do is still there: `Server.Mcp` is the
 `mcp.Server` type, `Server.init` builds one in place for your own transport (`deinit` after).
+
+## install
+
+each release attaches a tarball of this package to a GitHub release tagged
+`zig/vX.Y.Z` (none yet):
+
+```sh
+zig fetch --save=fastmcp https://github.com/PrefectHQ/fastmcp/releases/download/zig/vX.Y.Z/fastmcp-zig-X.Y.Z.tar.gz
+```
+
+then, in `build.zig`, `b.dependency("fastmcp", .{}).module("fastmcp")`.
 
 ## development
 

@@ -1,9 +1,9 @@
-//! Servers declared with `fastmzp.Server`, driven through the real protocol
+//! Servers declared with `fastmcp.Server`, driven through the real protocol
 //! in memory.
 
 const std = @import("std");
 const mcp = @import("mcp");
-const fastmzp = @import("root.zig");
+const fastmcp = @import("root.zig");
 const testing_mod = @import("testing.zig");
 
 const testing = std.testing;
@@ -20,7 +20,7 @@ const Notes = struct {
         return args.a + args.b;
     }
 
-    pub fn greet(ctx: *fastmzp.Context, args: struct {
+    pub fn greet(ctx: *fastmcp.Context, args: struct {
         name: []const u8,
         shout: bool = false,
 
@@ -33,13 +33,13 @@ const Notes = struct {
         return text;
     }
 
-    pub fn remember(app: *Notes, ctx: *fastmzp.Context, args: struct { text: []const u8 }) !struct { count: usize } {
+    pub fn remember(app: *Notes, ctx: *fastmcp.Context, args: struct { text: []const u8 }) !struct { count: usize } {
         if (args.text.len == 0) return ctx.fail("nothing to remember", .{});
         try app.notes.append(app.gpa, try app.gpa.dupe(u8, args.text));
         return .{ .count = app.notes.items.len };
     }
 
-    pub fn whoami(ctx: *fastmzp.Context) []const u8 {
+    pub fn whoami(ctx: *fastmcp.Context) []const u8 {
         return ctx.header("x-actor") orelse "nobody";
     }
 
@@ -51,7 +51,7 @@ const Notes = struct {
         return "notes, kept in memory";
     }
 
-    pub fn note(app: *Notes, ctx: *fastmzp.Context, args: struct { index: []const u8 }) ![]const u8 {
+    pub fn note(app: *Notes, ctx: *fastmcp.Context, args: struct { index: []const u8 }) ![]const u8 {
         const i = std.fmt.parseInt(usize, args.index, 10) catch return ctx.fail("not an index: {s}", .{args.index});
         if (i >= app.notes.items.len) return ctx.fail("no note {d}", .{i});
         return app.notes.items[i];
@@ -70,7 +70,7 @@ const Notes = struct {
     }
 };
 
-const NotesServer = fastmzp.Server(Notes, .{
+const NotesServer = fastmcp.Server(Notes, .{
     .name = "notes",
     .version = "0.1.0",
     .website_url = "https://example.test/notes",
@@ -266,13 +266,13 @@ const guide_skill =
     \\
 ;
 
-const GuideServer = fastmzp.Server(Guide, .{
+const GuideServer = fastmcp.Server(Guide, .{
     .name = "guide",
     .version = "0.1.0",
     .resources = .{ .readme = .{ .uri = "guide://readme" } },
     .skills = &.{
-        fastmzp.Skill.fromFiles("tour", .{ .@"SKILL.md" = guide_skill, .@"references/stops.md" = "1. readme\n" }),
-        fastmzp.Skill.define(.{
+        fastmcp.Skill.fromFiles("tour", .{ .@"SKILL.md" = guide_skill, .@"references/stops.md" = "1. readme\n" }),
+        fastmcp.Skill.define(.{
             .name = "release-notes",
             .description = "Write release notes from merged pull requests.",
             .instructions = "# Release notes\n\nFollow template.md.\n",
@@ -318,10 +318,10 @@ test "skills are listed, loaded and verified beside the app's resources" {
     try testing.expectEqualStrings("a guide", readme.get("contents").?.array.items[0].object.get("text").?.string);
 }
 
-const BadSkill = fastmzp.Server(Guide, .{
+const BadSkill = fastmcp.Server(Guide, .{
     .name = "bad",
     .version = "0.1.0",
-    .skills = &.{fastmzp.Skill.fromFiles("tour", .{ .@"SKILL.md" = "---\nname: other\ndescription: d\n---\n" })},
+    .skills = &.{fastmcp.Skill.fromFiles("tour", .{ .@"SKILL.md" = "---\nname: other\ndescription: d\n---\n" })},
 });
 
 test "a skill whose name is not its path is refused at init" {
@@ -333,7 +333,7 @@ test "a skill whose name is not its path is refused at init" {
 const Catalog = struct {
     searches: u32 = 0,
 
-    pub fn search(app: *Catalog, ctx: *fastmzp.Context, args: struct { q: []const u8, limit: u8 = 2 }) !struct { hits: []const []const u8, searches: u32 } {
+    pub fn search(app: *Catalog, ctx: *fastmcp.Context, args: struct { q: []const u8, limit: u8 = 2 }) !struct { hits: []const []const u8, searches: u32 } {
         if (args.q.len == 0) return ctx.fail("nothing to search for", .{});
         app.searches += 1;
         var hits: std.ArrayList([]const u8) = .empty;
@@ -344,10 +344,10 @@ const Catalog = struct {
     pub fn ping() void {}
 };
 
-const CatalogServer = fastmzp.Server(Catalog, .{
+const CatalogServer = fastmcp.Server(Catalog, .{
     .name = "catalog",
     .version = "0.1.0",
-    .skills = &.{fastmzp.Skill.define(.{ .name = "find", .description = "Find things.", .instructions = "Use catalog/search.\n" })},
+    .skills = &.{fastmcp.Skill.define(.{ .name = "find", .description = "Find things.", .instructions = "Use catalog/search.\n" })},
     .extensions = .{
         .@"io.modelcontextprotocol/ui" = .{},
         .@"com.example/catalog" = .{
@@ -410,7 +410,7 @@ const Teams = struct {
     team: []const u8 = "solo",
     store_down: bool = false,
 
-    pub fn loadSkills(app: *Teams, ctx: *fastmzp.Context, catalog: *fastmzp.skills.Catalog) !void {
+    pub fn loadSkills(app: *Teams, ctx: *fastmcp.Context, catalog: *fastmcp.skills.Catalog) !void {
         app.loads += 1;
         if (app.store_down) return ctx.fail("the skill store is down", .{});
         const team = app.team;
@@ -419,10 +419,10 @@ const Teams = struct {
     }
 };
 
-const TeamsServer = fastmzp.Server(Teams, .{
+const TeamsServer = fastmcp.Server(Teams, .{
     .name = "teams",
     .version = "0.1.0",
-    .skills = &.{fastmzp.Skill.define(.{ .name = "guide", .description = "How to use this server.", .instructions = "Read it.\n" })},
+    .skills = &.{fastmcp.Skill.define(.{ .name = "guide", .description = "How to use this server.", .instructions = "Read it.\n" })},
     .load_skills = "loadSkills",
     .skill_options = .{ .directory_read = true },
 });
@@ -464,16 +464,16 @@ test "load_skills adds the skills of each request to the fixed ones" {
 
 const Shelf = struct {};
 
-const ShelfServer = fastmzp.Server(Shelf, .{
+const ShelfServer = fastmcp.Server(Shelf, .{
     .name = "shelf",
     .version = "0.1.0",
-    .skill_dirs = &.{".zig-cache/fastmzp-test-shelf"},
+    .skill_dirs = &.{".zig-cache/fastmcp-test-shelf"},
 });
 
 test "skill_dirs are read at init" {
     const io = testing.io;
     const cwd = std.Io.Dir.cwd();
-    const root = ".zig-cache/fastmzp-test-shelf";
+    const root = ".zig-cache/fastmcp-test-shelf";
     cwd.deleteTree(io, root) catch {};
     defer cwd.deleteTree(io, root) catch {};
     try cwd.createDirPath(io, root ++ "/deploy");
@@ -495,7 +495,7 @@ test "skill_dirs are read at init" {
 }
 
 const Search = struct {
-    pub fn find(ctx: *fastmzp.Context, args: struct {
+    pub fn find(ctx: *fastmcp.Context, args: struct {
         q: []const u8,
         limit: ?u32,
         filter: ?struct { tag: ?[]const u8 } = null,
@@ -515,7 +515,7 @@ const Search = struct {
     const toned = [_]schema.PromptMessage{.{ .role = .user, .content = .{ .text = .{ .text = "toned" } } }};
 };
 
-const SearchServer = fastmzp.Server(Search, .{
+const SearchServer = fastmcp.Server(Search, .{
     .name = "search",
     .version = "0.1.0",
     .tools = .{ .find = .{} },
@@ -558,7 +558,7 @@ const Bytes = struct {
     }
 };
 
-const BytesServer = fastmzp.Server(Bytes, .{
+const BytesServer = fastmcp.Server(Bytes, .{
     .name = "bytes",
     .version = "0.1.0",
     .tools = .{ .scale = .{} },
@@ -598,7 +598,7 @@ const Cut = struct {
     }
 };
 
-const CutServer = fastmzp.Server(Cut, .{
+const CutServer = fastmcp.Server(Cut, .{
     .name = "cut",
     .version = "0.1.0",
     .tools = .{ .head = .{} },
@@ -629,7 +629,7 @@ const Booking = struct {
     /// How many times the tool ran, across rounds.
     runs: usize = 0,
 
-    pub fn book(app: *Booking, ctx: *fastmzp.Context, args: struct { passengers: u8 = 1 }) ![]const u8 {
+    pub fn book(app: *Booking, ctx: *fastmcp.Context, args: struct { passengers: u8 = 1 }) ![]const u8 {
         app.runs += 1;
         const city = switch (try ctx.elicit("where", struct { city: []const u8 }, "Where would you like to fly?")) {
             .accept => |a| a.city,
@@ -643,7 +643,7 @@ const Booking = struct {
     }
 };
 
-const BookingServer = fastmzp.Server(Booking, .{
+const BookingServer = fastmcp.Server(Booking, .{
     .name = "booking",
     .version = "0.1.0",
     .tools = .{ .book = .{ .description = "Book a flight, asking where and when." } },
@@ -707,7 +707,7 @@ test "elicit: the first round is input_required with the form derived from the t
     try testing.expectEqualStrings("string", requested.get("properties").?.object.get("city").?.object.get("type").?.string);
     // Sealed: the client cannot read (or forge) what the server carries.
     const state = first.get("requestState").?.string;
-    try testing.expect(std.mem.indexOf(u8, state, "fastmzp/answers") == null);
+    try testing.expect(std.mem.indexOf(u8, state, "fastmcp/answers") == null);
 
     // A forged state is refused before the tool runs.
     testing.log_level = .err;
@@ -715,7 +715,7 @@ test "elicit: the first round is input_required with the form derived from the t
     var answers: json.ObjectMap = .empty;
     try answers.put(a, "where", try json.parseFromSliceLeaky(json.Value, a, "{\"action\":\"accept\",\"content\":{\"city\":\"Oslo\"}}", .{}));
     try params.put(a, "inputResponses", .{ .object = answers });
-    try params.put(a, "requestState", .{ .string = "{\"fastmzp/answers\":{\"when\":{\"action\":\"accept\",\"content\":{\"date\":\"x\"}}}}" });
+    try params.put(a, "requestState", .{ .string = "{\"fastmcp/answers\":{\"when\":{\"action\":\"accept\",\"content\":{\"date\":\"x\"}}}}" });
     const runs = app.runs;
     try testing.expect((try h.client.request(a, "tools/call", params)) == .failure);
     try testing.expectEqual(runs, app.runs);
@@ -734,7 +734,7 @@ const Counter = struct {
     }
 
     /// The error set is explicit: `elicit` may add nothing to it.
-    pub fn ask(ctx: *fastmzp.Context) error{ OutOfMemory, InputRequired, Rejected, ToolFailed }!Form {
+    pub fn ask(ctx: *fastmcp.Context) error{ OutOfMemory, InputRequired, Rejected, ToolFailed }!Form {
         return switch (try ctx.elicit("form", Form, "?")) {
             .accept => |form| form,
             .decline, .cancel => ctx.fail("no", .{}),
@@ -742,7 +742,7 @@ const Counter = struct {
     }
 };
 
-const CounterServer = fastmzp.Server(Counter, .{
+const CounterServer = fastmcp.Server(Counter, .{
     .name = "counter",
     .version = "0.1.0",
     .tools = .{ .ask = .{} },
@@ -846,7 +846,7 @@ const Floats = struct {
         return .{ .label = "a", .values = &.{std.math.inf(f32)} };
     }
 
-    pub fn map(ctx: *fastmzp.Context) !struct { m: json.ArrayHashMap(f64) } {
+    pub fn map(ctx: *fastmcp.Context) !struct { m: json.ArrayHashMap(f64) } {
         var out: json.ArrayHashMap(f64) = .{};
         try out.map.put(ctx.arena, "a", std.math.nan(f64));
         return .{ .m = out };
@@ -861,7 +861,7 @@ const Floats = struct {
     }
 };
 
-const FloatsServer = fastmzp.Server(Floats, .{
+const FloatsServer = fastmcp.Server(Floats, .{
     .name = "floats",
     .version = "0.1.0",
     .tools = .{ .scalar = .{}, .nested = .{} },
@@ -913,7 +913,7 @@ test "a NaN or infinity in a result is an error that says where" {
 
 /// Forms whose answers and defaults are easy to get wrong.
 const Forms = struct {
-    pub fn limits(ctx: *fastmzp.Context) !struct { max: f64, count: ?i64 } {
+    pub fn limits(ctx: *fastmcp.Context) !struct { max: f64, count: ?i64 } {
         return switch (try ctx.elicit("limits", struct { max: f64 = std.math.inf(f64), count: ?i64 = 3 }, "?")) {
             .accept => |a| .{ .max = if (std.math.isInf(a.max)) -1 else a.max, .count = a.count },
             .decline, .cancel => ctx.fail("no", .{}),
@@ -921,7 +921,7 @@ const Forms = struct {
     }
 
     /// Asks twice, so the first answer is carried in the request state.
-    pub fn twice(ctx: *fastmzp.Context) !struct { n: i64 } {
+    pub fn twice(ctx: *fastmcp.Context) !struct { n: i64 } {
         const first = switch (try ctx.elicit("first", struct { n: i64 }, "?")) {
             .accept => |a| a.n,
             .decline, .cancel => return ctx.fail("no", .{}),
@@ -931,7 +931,7 @@ const Forms = struct {
     }
 };
 
-const FormsServer = fastmzp.Server(Forms, .{
+const FormsServer = fastmcp.Server(Forms, .{
     .name = "forms",
     .version = "0.1.0",
     .tools = .{ .limits = .{}, .twice = .{} },
@@ -979,7 +979,7 @@ test "elicit: a large float answer is the same in every round" {
 const Board = struct {
     count: usize = 0,
 
-    pub fn post(app: *Board, ctx: *fastmzp.Context) !usize {
+    pub fn post(app: *Board, ctx: *fastmcp.Context) !usize {
         app.count += 1;
         try ctx.notifyResourceUpdated("board://posts");
         return app.count;
@@ -991,7 +991,7 @@ const Board = struct {
 };
 
 fn BoardServer(comptime subscriptions: bool) type {
-    return fastmzp.Server(Board, .{
+    return fastmcp.Server(Board, .{
         .name = "board",
         .version = "0",
         .subscriptions = subscriptions,
@@ -1055,7 +1055,7 @@ const Loose = struct {
 };
 
 fn LooseServer(comptime strict: bool) type {
-    return fastmzp.Server(Loose, .{
+    return fastmcp.Server(Loose, .{
         .name = "loose",
         .version = "0",
         .strict_input_validation = strict,

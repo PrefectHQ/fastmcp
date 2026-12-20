@@ -5,7 +5,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const mcp = b.dependency("mcp", .{ .target = target, .optimize = optimize }).module("mcp");
 
-    const mod = b.addModule("fastmzp", .{
+    const mod = b.addModule("fastmcp", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
@@ -17,12 +17,12 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(tests).step);
 
     const example = b.addExecutable(.{
-        .name = "fastmzp-notes",
+        .name = "fastmcp-notes",
         .root_module = b.createModule(.{
             .root_source_file = b.path("examples/notes.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{ .{ .name = "fastmzp", .module = mod }, .{ .name = "mcp", .module = mcp } },
+            .imports = &.{ .{ .name = "fastmcp", .module = mod }, .{ .name = "mcp", .module = mcp } },
         }),
     });
     b.installArtifact(example);
@@ -41,7 +41,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "fastmzp", .module = mod },
+            .{ .name = "fastmcp", .module = mod },
             .{ .name = "mcp", .module = mcp },
             .{ .name = "hegel", .module = hegel.module("hegel") },
         },
