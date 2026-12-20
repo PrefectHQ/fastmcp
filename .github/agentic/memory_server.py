@@ -9,7 +9,7 @@ Horizon service-account key and the server itself has no auth of its own.
 Environment:
     TURBOPUFFER_API_KEY   turbopuffer key (server side only)
     WORK_ATPROTO_PASSWORD  app password for fastmcp-triage.prefect.io, where claims are kept
-                          (see flows/agentic_work.py); without it the claim
+                          (see flows/memory.py); without it the claim
                           tools answer that claims are off
     GITHUB_TOKEN          optional, raises GitHub's rate limit for `read`
 
@@ -32,25 +32,23 @@ from pydantic import BaseModel, Field
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from flows.agentic_memory import (  # noqa: E402
+from flows.memory import (  # noqa: E402  # noqa: E402
+    REASONS,
     REPOSITORY,
+    TARGET_PATTERN,
+    Agent,
+    Board,
     Index,
     MemoryConfig,
+    Outcome,
+    Phase,
+    Reason,
+    Repo,
     best_per_item,
     is_bot,
     render,
     status_of,
     url_of,
-)
-from flows.agentic_work import (  # noqa: E402
-    REASONS,
-    TARGET_PATTERN,
-    Agent,
-    Board,
-    Outcome,
-    Phase,
-    Reason,
-    Repo,
 )
 
 SNIPPET = 600
@@ -106,6 +104,7 @@ def search(
             "state": row.get("state", ""),
             "url": url_of(row["number"], kind),
             "snippet": (row.get("text") or "")[:SNIPPET],
+            "triage_outcome": row.get("outcome") or "",
         }
         for row in best_per_item(rows, limit)
     ]
@@ -116,7 +115,7 @@ def read(
     number: Annotated[int, Field(description="Issue or PR number.", ge=1)],
 ) -> dict:
     """The current issue or PR, read live from GitHub: state, labels, body and
-    human comments."""
+    human comments, with what triage last settled on for it."""
     headers = {"Accept": "application/vnd.github+json"}
     if token := os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
@@ -140,6 +139,7 @@ def read(
         "state": status_of(data),
         "url": url_of(number, kind),
         "text": render(data, comments),
+        "triage_outcome": index().outcome(number),
     }
 
 

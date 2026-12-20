@@ -422,6 +422,9 @@ def _response_media_type(response: httpx2.Response) -> str:
 
 def _decode_text_body(response: httpx2.Response, media_type: str) -> str | None:
     """Return the body as text when it is text, or None when it is binary."""
+    if not response.content:
+        # An empty body (e.g. 204 labelled application/json) has no bytes to keep.
+        return ""
     if (
         media_type.startswith("text/")
         or media_type in _TEXT_MEDIA_TYPES

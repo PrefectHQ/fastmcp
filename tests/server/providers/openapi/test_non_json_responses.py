@@ -273,3 +273,17 @@ async def test_json_or_file_alternatives_both_return(
     (resource,) = [c for c in file_result.content if isinstance(c, EmbeddedResource)]
     assert resource.resource.mime_type == "application/zip"
     assert base64.b64decode(resource.resource.blob) == ZIP_BYTES
+
+
+async def test_bodiless_success_is_not_returned_as_a_blob():
+    """FastAPI labels an empty 204 as JSON; the tool must not wrap it in a blob."""
+    app = FastAPI()
+
+    @app.delete("/items/{item_id}", status_code=204, operation_id="delete_item")
+    def delete_item(item_id: int) -> None:
+        return None
+
+    async with Client(FastMCP.from_fastapi(app)) as client:
+        result = await client.call_tool("delete_item", {"item_id": 1})
+
+    assert not [c for c in result.content if isinstance(c, EmbeddedResource)]

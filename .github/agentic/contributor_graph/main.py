@@ -1,6 +1,6 @@
 """A page for maintainers to see the contributor graph and change it by hand.
 
-The graph lives in a private space on the zds PDS (see flows/agentic_vouch.py).
+The graph lives in a private space on the zds PDS (see flows/vouch.py).
 This server is the only way to look at it in a browser. People sign in with
 GitHub; only someone with write access to PrefectHQ/fastmcp can see the graph
 or add to it. A vouch can carry an end date, so a maintainer can trust someone
@@ -57,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-from flows.agentic_vouch import (  # noqa: E402
+from flows.vouch import (  # noqa: E402
     VOUCH,
     Graph,
     SpaceStore,
@@ -74,6 +74,8 @@ REPOSITORY = "PrefectHQ/fastmcp"
 GITHUB = "https://api.github.com"
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 DAYS = {1, 7, 30, 90}
+# Kinds a maintainer can give an end date: trust or watch someone for a while.
+TIMED = ("vouch", "skeptical")
 SESSION_DAYS = 14
 RECHECK = 15 * 60  # seconds between write-access checks within a session
 COOKIE = "cg_session"
@@ -126,7 +128,7 @@ class GraphCache:
 
 def edge_view(edge: dict, at: datetime) -> dict:
     state = edge["kind"]
-    if state == "vouch" and lapsed(edge, at):
+    if state in TIMED and lapsed(edge, at):
         state = "lapsed"
     return {
         "by": edge["by"],
@@ -587,12 +589,12 @@ class Exchange:
         reason = str(body.get("reason", "")).strip()
         if not LOGIN.match(login):
             raise ValueError("That isn't a GitHub username.")
-        if kind not in ("vouch", "retract", "denounce"):
-            raise ValueError("kind must be vouch, retract or denounce")
-        if kind == "vouch" and days is not None and days not in DAYS:
+        if kind not in ("vouch", "skeptical", "retract", "denounce"):
+            raise ValueError("kind must be vouch, skeptical, retract or denounce")
+        if kind in TIMED and days is not None and days not in DAYS:
             raise ValueError("days must be 1, 7, 30, 90 or left out")
-        if kind == "denounce" and not reason:
-            raise ValueError("Say why when you denounce someone.")
+        if kind in ("denounce", "skeptical") and not reason:
+            raise ValueError("Say why, so the next maintainer knows.")
         by = session["login"]
         if by.lower() == login.lower():
             raise ValueError("You can't vouch for yourself.")
@@ -631,7 +633,7 @@ class Exchange:
         response.raise_for_status()
         user = response.json()
         at = now()
-        expires = at + timedelta(days=days) if kind == "vouch" and days else None
+        expires = at + timedelta(days=days) if kind in TIMED and days else None
         record = vouch_record(user, kind, by, at, reason=reason, expires=expires)
         self.app.cache.append(record)
         log.info("%s: %s by %s (days=%s)", login, kind, by, days)
