@@ -869,22 +869,14 @@ async def _handle_resource(
     if json_output:
         data = []
         for block in contents:
+            item: dict[str, Any] = {"uri": str(block.uri), "mimeType": block.mime_type}
             if isinstance(block, mcp_types.TextResourceContents):
-                data.append(
-                    {
-                        "uri": str(block.uri),
-                        "mimeType": block.mime_type,
-                        "text": block.text,
-                    }
-                )
-            elif isinstance(block, mcp_types.BlobResourceContents):
-                data.append(
-                    {
-                        "uri": str(block.uri),
-                        "mimeType": block.mime_type,
-                        "blob": block.blob,
-                    }
-                )
+                item["text"] = block.text
+            else:
+                item["blob"] = block.blob
+            if block.meta is not None:
+                item["_meta"] = block.meta
+            data.append(item)
         console.print_json(json.dumps(data))
         return
 

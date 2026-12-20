@@ -11,8 +11,10 @@ from fastmcp.cli.client import (
     _call_result_to_dict,
     _content_block_to_dict,
     _handle_prompt,
+    _handle_resource,
 )
 from fastmcp.prompts import Message, PromptResult
+from fastmcp.resources import ResourceContent, ResourceResult
 
 
 @pytest.mark.parametrize(
@@ -128,6 +130,46 @@ async def test_tool_json_preserves_resource() -> None:
         }
     ]
     assert result["is_error"] is False
+
+
+async def test_resource_json_preserves_per_item_metadata(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    server = FastMCP()
+
+    @server.resource("reports://daily")
+    def daily() -> ResourceResult:
+        return ResourceResult(
+            [
+                ResourceContent(
+                    "summary", meta={"filename": "summary.txt", "cached": False}
+                ),
+                ResourceContent(b"abc", meta={"filename": "chart.bin", "revision": 0}),
+                ResourceContent("plain"),
+            ],
+        )
+
+    async with Client(server) as client:
+        await _handle_resource(client, "reports://daily", json_output=True)
+
+    items = json.loads(capsys.readouterr().out)
+    assert items == [
+        {
+            "uri": "reports://daily",
+            "mimeType": "text/plain",
+            "text": "summary",
+            "_meta": {"filename": "summary.txt", "cached": False},
+        },
+        {
+            "uri": "reports://daily",
+            "mimeType": "application/octet-stream",
+            "blob": "YWJj",
+            "_meta": {"filename": "chart.bin", "revision": 0},
+        },
+        {"uri": "reports://daily", "mimeType": "text/plain", "text": "plain"},
+    ]
+    assert items[0]["_meta"]["cached"] is False
+    assert type(items[1]["_meta"]["revision"]) is int
 
 
 async def test_prompt_json_preserves_embedded_resource(
