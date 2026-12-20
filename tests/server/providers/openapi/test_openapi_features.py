@@ -1285,6 +1285,7 @@ class TestValidateOutput:
         # Backend returns an array conforming to the spec
         mock_response = Mock(spec=Response)
         mock_response.status_code = 200
+        mock_response.headers = {"content-type": "application/json"}
         mock_response.json.return_value = [1, 2, 3]
         mock_response.raise_for_status = Mock()
         mock_client.send = AsyncMock(return_value=mock_response)
@@ -1317,6 +1318,7 @@ class TestValidateOutput:
         # Return extra fields not in the schema
         mock_response = Mock(spec=Response)
         mock_response.status_code = 200
+        mock_response.headers = {"content-type": "application/json"}
         mock_response.json.return_value = {
             "id": 1,
             "name": "Alice",
@@ -1354,6 +1356,7 @@ class TestValidateOutput:
         # Backend returns an array even though schema says object
         mock_response = Mock(spec=Response)
         mock_response.status_code = 200
+        mock_response.headers = {"content-type": "application/json"}
         mock_response.json.return_value = [{"id": 1}, {"id": 2}]
         mock_response.raise_for_status = Mock()
         mock_client.send = AsyncMock(return_value=mock_response)

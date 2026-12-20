@@ -38,7 +38,10 @@ from fastmcp.utilities.openapi.director import (
     _missing_path_arguments,
     _prepare_parameter_map,
 )
-from fastmcp.utilities.openapi.schemas import _json_body_accepts_extra_properties
+from fastmcp.utilities.openapi.schemas import (
+    _is_json_media_type,
+    _json_body_accepts_extra_properties,
+)
 from fastmcp.utilities.tasks import TaskConfig
 
 if TYPE_CHECKING:
@@ -352,19 +355,24 @@ class OpenAPITool(Tool):
         wrap_result = bool(
             self.output_schema and self.output_schema.get("x-fastmcp-wrap-result")
         )
-        try:
-            result = response.json()
-        except ValueError:
-            # Not JSON: JSONDecodeError, or UnicodeDecodeError for binary bodies.
-            pass
-        else:
-            structured_output, wrapped = self._structure_json(result)
-            return ToolResult(
-                structured_content=structured_output,
-                meta={"fastmcp": {"wrap_result": True}} if wrapped else None,
-            )
-
         media_type = _response_media_type(response)
+        if (
+            _is_json_media_type(media_type)
+            or media_type in _UNTYPED_MEDIA_TYPES
+            or self.output_schema is not None
+        ):
+            try:
+                result = response.json()
+            except ValueError:
+                # Not JSON: JSONDecodeError, or UnicodeDecodeError for binary bodies.
+                pass
+            else:
+                structured_output, wrapped = self._structure_json(result)
+                return ToolResult(
+                    structured_content=structured_output,
+                    meta={"fastmcp": {"wrap_result": True}} if wrapped else None,
+                )
+
         text = _decode_text_body(response, media_type)
         if text is not None:
             return ToolResult(

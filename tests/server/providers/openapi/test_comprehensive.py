@@ -486,6 +486,7 @@ class TestOpenAPIComprehensive:
         # Mock successful response
         mock_response = Mock(spec=Response)
         mock_response.status_code = 200
+        mock_response.headers = {"content-type": "application/json"}
         mock_response.json.return_value = {
             "id": 123,
             "name": "Test User",
@@ -527,6 +528,7 @@ class TestOpenAPIComprehensive:
 
         mock_response = Mock(spec=Response)
         mock_response.status_code = 200
+        mock_response.headers = {"content-type": "application/json"}
         mock_response.json.return_value = {
             "id": 123,
             "name": "Test User",
@@ -560,6 +562,7 @@ class TestOpenAPIComprehensive:
 
         mock_response = Mock(spec=Response)
         mock_response.status_code = 201
+        mock_response.headers = {"content-type": "application/json"}
         mock_response.json.return_value = {
             "id": 456,
             "name": "New User",
@@ -609,6 +612,7 @@ class TestOpenAPIComprehensive:
 
         mock_response = Mock(spec=Response)
         mock_response.status_code = 200
+        mock_response.headers = {"content-type": "application/json"}
         mock_response.json.return_value = []
         mock_response.raise_for_status = Mock()
 
@@ -872,6 +876,7 @@ class TestOpenAPIPostEdgeCases:
 
         mock_response = Mock(spec=Response)
         mock_response.status_code = 201
+        mock_response.headers = {"content-type": "application/json"}
         mock_response.json.return_value = {"id": 1, "name": "Test"}
         mock_response.raise_for_status = Mock()
         mock_client.send = AsyncMock(return_value=mock_response)
@@ -905,6 +910,7 @@ class TestOpenAPIPostEdgeCases:
 
         mock_response = Mock(spec=Response)
         mock_response.status_code = 200
+        mock_response.headers = {"content-type": "application/json"}
         mock_response.json.return_value = {"id": 5, "name": "Updated"}
         mock_response.raise_for_status = Mock()
         mock_client.send = AsyncMock(return_value=mock_response)
