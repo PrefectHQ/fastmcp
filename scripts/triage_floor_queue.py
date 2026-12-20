@@ -35,6 +35,7 @@ from triage_floor_feed import (  # noqa: E402
     GATE_LABEL,
     ITEM_PLAN,
     NSID,
+    PLAN_FILE,
     REPO,
     REPO_KEY,
     gh,
@@ -336,10 +337,9 @@ def read_jobs(shown: set[int], now: datetime) -> dict:
     """The jobs record, from each job's runs and the item plan's."""
     runs = {job: finished_runs(flow, LIMIT) for job, (flow, _) in JOBS.items()}
     items = finished_runs(ITEM_PLAN, ITEM_RUNS)
+    edges = plan_edges(json.loads(Path(PLAN_FILE).read_text())["plan"])
     plans = [prefect(f"flow_runs/{run['id']}/execution-plan") for run in items]
-    return jobs_record(
-        runs, list(zip(items, plans, strict=True)), plan_edges(), shown, now
-    )
+    return jobs_record(runs, list(zip(items, plans, strict=True)), edges, shown, now)
 
 
 def maintainer_logins(open_items: list[dict]) -> set[str]:

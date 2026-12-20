@@ -60,20 +60,23 @@ def job_entry(job: str, every: int | None, runs: list[dict]) -> dict | None:
 def stuck(tries: list[dict]) -> list[dict]:
     """Items that failed at least twice at one step and haven't got past it.
 
-    `tries` are {n, at, when} newest first, where `at` is the step a run failed
-    at, or None for a run that finished. Anything before an item's latest
-    finished run is settled.
+    `tries` are {n, at, passed, when} newest first: `at` is the step a run failed
+    at, or None for a run that finished, and `passed` the steps it completed. A
+    step's failures count only while no newer run of the item finished or passed
+    that step.
     """
-    settled: set[int] = set()
+    finished: set[int] = set()
+    passed: set[tuple[int, str]] = set()
     times: Counter[tuple[int, str]] = Counter()
     last: dict[tuple[int, str], str] = {}
     for attempt in tries:
         n, at = attempt["n"], attempt["at"]
         if at is None:
-            settled.add(n)
-        elif n not in settled:
+            finished.add(n)
+        elif n not in finished and (n, at) not in passed:
             times[n, at] += 1
             last.setdefault((n, at), attempt["when"])
+        passed.update((n, step) for step in attempt["passed"])
     return [
         {"n": n, "at": at, "times": count, "lastAt": stamp(last[n, at])}
         for (n, at), count in times.items()
@@ -97,6 +100,7 @@ def jobs_record(
         {
             "n": run["parameters"]["item"]["issue_number"],
             "at": None if run["state_type"] == "COMPLETED" else failed_step(plan),
+            "passed": [s["node"] for s in plan["nodes"] if s["status"] == "completed"],
             "when": run["start_time"],
         }
         for run, plan in items
@@ -106,6 +110,7 @@ def jobs_record(
         {
             "n": run["parameters"]["number"],
             "at": "pr-review" if run["state_type"] in BROKEN else None,
+            "passed": [],
             "when": run["start_time"],
         }
         for run in runs["pr-review"]

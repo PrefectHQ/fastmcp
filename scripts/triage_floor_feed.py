@@ -667,12 +667,8 @@ ITEM_PLAN = "fastmcp-triage-item"
 PLAN_FILE = ".github/agentic/code-plans/item.json"
 
 
-def plan_edges(plan: dict | None = None) -> list[tuple[str, str]]:
-    """Which step feeds which in an item plan, by default the published one."""
-    if plan is None:
-        with open(PLAN_FILE) as handle:
-            plan = json.load(handle)["plan"]
-    assert plan is not None
+def plan_edges(plan: dict) -> list[tuple[str, str]]:
+    """Which step feeds which in an item plan."""
     return sorted(
         {
             (edge["from"]["node"], edge["to"]["node"])

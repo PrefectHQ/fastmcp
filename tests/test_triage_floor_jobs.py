@@ -94,6 +94,13 @@ def test_an_item_is_stuck_only_at_a_step_it_failed_twice_and_never_passed():
     ]
 
 
+def test_passing_a_step_clears_its_failures_even_if_the_run_fails_later():
+    stuck_at_prepare = [item("FAILED", m, 1, prepare="failed") for m in (30, 40)]
+    later = item("FAILED", 10, 1, prepare="completed", assess="failed")
+    assert record(items=stuck_at_prepare, shown={1})["stuck"][0]["at"] == "prepare"
+    assert record(items=[later, *stuck_at_prepare], shown={1})["stuck"] == []
+
+
 def test_a_review_that_keeps_failing_is_stuck_at_the_reviewer():
     reviews = [
         run("FAILED", 10, number=5),
@@ -172,7 +179,6 @@ def test_jobs_are_read_from_each_flow_and_each_item_run(monkeypatch):
         return []
 
     monkeypatch.setattr(queue, "prefect", prefect)
-    monkeypatch.setattr(queue, "plan_edges", lambda: EDGES)
     out = queue.read_jobs({7}, NOW)
     assert out["stuck"][0]["at"] == "assess"
     assert {flow for _, flow in asked if flow} == {
@@ -180,9 +186,4 @@ def test_jobs_are_read_from_each_flow_and_each_item_run(monkeypatch):
         queue.ITEM_PLAN,
     }
     assert ("flow_runs/run-5/execution-plan", None) in asked
-
-
-def test_the_published_plan_has_the_edges_the_floor_counts():
-    edges = queue.plan_edges()
-    assert ("prepare", "assess") in edges
-    assert ("review", "deliver") in edges
+    assert out["plan"]["edges"] == [{"from": "prepare", "to": "assess", "n": 2}]
