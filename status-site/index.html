@@ -167,18 +167,26 @@
         </div>
         <p id="conformance-freshness" class="status-line" role="status"></p>
         <p id="conformance-notice" class="notice" hidden></p>
-        <div id="conformance-totals" class="totals"></div>
-        <div id="conformance-scenarios" class="cf-table"></div>
+        <div id="conformance-summary" class="cf-summary"></div>
+        <div id="conformance-grid" class="cf-grid-host"></div>
         <div id="conformance-legend" class="legend"></div>
-        <p id="conformance-coming" class="status-line cf-coming" hidden></p>
-        <div id="conformance-readout" class="readout" aria-live="polite"></div>
+        <div id="conformance-detail" class="cf-detail" aria-live="polite"></div>
         <details>
-          <summary id="conformance-features-title">every python feature</summary>
-          <div id="conformance-features" class="cf-table"></div>
+          <summary>every scenario by name</summary>
+          <div id="conformance-names" class="cf-table"></div>
         </details>
         <details>
           <summary>which client works with which server</summary>
-          <div id="conformance-pairs" class="cf-table"></div>
+          <div id="conformance-pairs"></div>
+        </details>
+        <details>
+          <summary>machine-readable results</summary>
+          <p class="status-line">
+            <a id="conformance-data-inline" href="conformance.json">conformance.json</a>
+            · <a href="https://github.com/PrefectHQ/fastmcp/blob/main/conformance/RESULTS.md">RESULTS.md</a>
+            · <a href="https://github.com/PrefectHQ/fastmcp/tree/main/conformance">how it runs</a>
+            · <span id="conformance-coverage"></span>
+          </p>
         </details>
       </section>
 
