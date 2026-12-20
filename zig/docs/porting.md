@@ -84,6 +84,10 @@ feature: if it takes handlers, `mcp` takes handlers.
   the URIs they have here. held against python on 1,650 requests. unlike
   python, `mcp` words the refusal of a URI that cannot be a skill's, and
   `resources/directory/read` exists (opt-in), showing what the caller can read
+- skill files as resources: a `SKILL.md` is named and described from its
+  frontmatter, as SEP-2640 asks (python names it by its path), there is no
+  `_manifest` resource beside it (python keeps one for clients from before the
+  extension), and text of any type is sent as text
 - caching hints on the lists, `run()` (stdio or HTTP by argv/env),
   `testing.Harness`
 
