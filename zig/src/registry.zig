@@ -24,6 +24,7 @@ pub const Registry = struct {
     on_duplicate: OnDuplicate,
     lock: Io.Mutex = .init,
     entries: std.ArrayList(Entry) = .empty,
+    changes: std.atomic.Value(u64) = .init(0),
 
     /// What adding a name or URI and version that is there already does.
     pub const OnDuplicate = enum {
@@ -89,6 +90,12 @@ pub const Registry = struct {
             old.arena.promote(r.gpa).deinit();
             old.* = entry;
         } else try r.entries.append(r.gpa, entry);
+        _ = r.changes.fetchAdd(1, .release);
+    }
+
+    /// How often it was changed.
+    pub fn generation(r: *const Registry) u64 {
+        return r.changes.load(.acquire);
     }
 
     /// Removes one version of a component, or with null every version.
@@ -108,6 +115,7 @@ pub const Registry = struct {
             r.entries.items[kept] = entry;
             kept += 1;
         }
+        _ = r.changes.fetchAdd(1, .release);
         defer r.entries.shrinkRetainingCapacity(kept);
         return kept < r.entries.items.len;
     }

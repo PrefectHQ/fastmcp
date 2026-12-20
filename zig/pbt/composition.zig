@@ -1,7 +1,7 @@
 //! A server with another mounted on it, tools added and removed while it
 //! runs, and some components hidden: what it lists
 //! and what it answers come from different code, and both must be what a model
-//! says. The model is a flat table of (name, version, who answers); it shares
+//! says, also when responses are cached. The model is a flat table of (name, version, who answers); it shares
 //! no code with the server.
 
 const std = @import("std");
@@ -36,13 +36,15 @@ const Child = struct {
 };
 
 const Parent = struct {
+    cache: fastmcp.middleware.ResponseCache,
+
     pub fn a3() []const u8 {
         return "parent a@3";
     }
     pub fn b2() []const u8 {
         return "parent b@2";
     }
-    const Server = fastmcp.Server(Parent, .{ .name = "parent", .version = "0", .tools = .{
+    const Server = fastmcp.Server(Parent, .{ .name = "parent", .version = "0", .middleware = .{"cache"}, .tools = .{
         .a3 = .{ .name = "a", .version = "3", .tags = &.{"y"} },
         .b2 = .{ .name = "b", .version = "2", .tags = &.{"x"} },
     } });
@@ -138,7 +140,9 @@ fn composed(_: void, case: *TestCase) anyerror!void {
     var child: Child.Server = undefined;
     try child.init(io, gpa, &child_app);
     defer child.deinit();
-    var parent_app: Parent = .{};
+    const cached = try case.boolean();
+    var parent_app: Parent = .{ .cache = .init(gpa, if (cached) .{} else .{ .list_tools_ms = 0, .call_tool_ms = 0 }) };
+    defer parent_app.cache.deinit();
     var h: fastmcp.testing.Harness(Parent.Server) = undefined;
     try h.start(io, gpa, &parent_app);
     defer h.stop();
@@ -199,11 +203,30 @@ fn composed(_: void, case: *TestCase) anyerror!void {
         try rule.tell(arena, &h.server);
     }
 
-    try checkList(case, &h, arena, rows.items);
-    for (0..try case.int(usize, 1, 4)) |_| {
-        const name = names[try case.index(names.len)];
-        try checkCall(case, &h, arena, rows.items, name, wanted[try case.index(wanted.len)]);
+    for (0..try case.int(usize, 1, 3)) |round| {
+        if (round > 0) {
+            if (try case.boolean()) {
+                const rule = try Rule.draw(case);
+                rule.apply(rows.items);
+                try rule.tell(arena, &h.server);
+            } else {
+                const name = names[try case.index(2)];
+                if (registry.remove(io, .tool, name, null) != removeRows(&added, name, null)) return case.fail("removing says the wrong thing");
+                var i: usize = 0;
+                while (i < rows.items.len) {
+                    const row = rows.items[i];
+                    if (std.mem.startsWith(u8, row.answer, "added") and std.mem.eql(u8, row.name, name)) _ = rows.orderedRemove(i) else i += 1;
+                }
+            }
+            if (cached) case.event("a change after answers were cached");
+        }
+        try checkList(case, &h, arena, rows.items);
+        for (0..try case.int(usize, 1, 4)) |_| {
+            const name = names[try case.index(names.len)];
+            try checkCall(case, &h, arena, rows.items, name, wanted[try case.index(wanted.len)]);
+        }
     }
+    if (parent_app.cache.statistics(.call_tool).hits > 0) case.event("a call answered from the cache");
 }
 
 fn removeRows(rows: *std.ArrayList(Row), name: []const u8, version: ?u8) bool {

@@ -21,8 +21,40 @@ pub const News = struct {
     mutex: std.Io.Mutex = .init,
     /// The servers this one is mounted on.
     above: std.ArrayList(*News) = .empty,
+    /// How often this server's lists changed, as far as it was told.
+    changes: std.atomic.Value(u64) = .init(0),
+    /// The same for the contents of resources.
+    updates: std.atomic.Value(u64) = .init(0),
+    /// Adds what the server's providers and transforms count.
+    generationFn: ?*const fn (n: *News) u64 = null,
+
+    /// A number that is another one once what the server shows has changed.
+    pub fn generation(n: *News) u64 {
+        return if (n.generationFn) |f| f(n) else n.changes.load(.acquire);
+    }
+
+    /// Notes that some resource has new contents, here and wherever this
+    /// server is mounted.
+    pub fn update(n: *News, io: std.Io) void {
+        _ = n.updates.fetchAdd(1, .release);
+        n.mutex.lockUncancelable(io);
+        defer n.mutex.unlock(io);
+        for (n.above.items) |above| above.update(io);
+    }
+
+    /// A number that is another one after `update` here, in a server mounted
+    /// on this one, or in one this is mounted on.
+    pub fn updated(n: *News, io: std.Io) u64 {
+        var sum = n.updates.load(.acquire);
+        n.mutex.lockUncancelable(io);
+        defer n.mutex.unlock(io);
+        for (n.above.items) |above| sum +%= above.updated(io);
+        return sum;
+    }
 
     pub fn publish(n: *News, io: std.Io, change: mcp.hub.Change) std.mem.Allocator.Error!void {
+        // Before anyone is told, since they will ask at once.
+        _ = n.changes.fetchAdd(1, .release);
         if (n.hub) |hub| try hub.publish(io, change);
         n.mutex.lockUncancelable(io);
         defer n.mutex.unlock(io);
@@ -73,6 +105,10 @@ pub const News = struct {
 ///
 /// One whose `list…` fails is logged and left out, so that it does not take
 /// the others down with it.
+///
+/// One that changes while the server runs may have `generation(self) u64`,
+/// another number after each change, so that cached responses are not used
+/// past it. Without, they are until `notifyToolsChanged` or its like.
 pub const Provider = struct {
     ptr: *anyopaque,
     vtable: *const VTable,
@@ -83,6 +119,7 @@ pub const Provider = struct {
         template: Methods(.template),
         prompt: Methods(.prompt),
         news: ?*const fn (*anyopaque) ?*News = null,
+        generation: ?*const fn (*anyopaque) u64 = null,
         routes: ?*const fn (*anyopaque, std.mem.Allocator, *std.ArrayList(Route)) std.mem.Allocator.Error!void = null,
     };
 
@@ -111,6 +148,7 @@ pub const Provider = struct {
                     return @as(P, @ptrCast(@alignCast(p))).news();
                 }
             }.news;
+            v.generation = generationOf(P, T);
             if (@hasDecl(T, "addRoutes")) v.routes = struct {
                 fn routes(p: *anyopaque, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
                     return @as(P, @ptrCast(@alignCast(p))).addRoutes(arena, out);
@@ -159,6 +197,10 @@ pub const Provider = struct {
         return if (p.vtable.news) |f| f(p.ptr) else null;
     }
 
+    pub fn generation(p: Provider) u64 {
+        return if (p.vtable.generation) |f| f(p.ptr) else 0;
+    }
+
     /// Adds the HTTP routes of the server this provider is, if it is one,
     /// and of those mounted on it.
     pub fn addRoutes(p: Provider, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
@@ -187,7 +229,7 @@ pub const Provider = struct {
 ///   renamed in the list is asked for by its new name here.
 ///
 /// The two must agree: what is listed under a name is what a request for
-/// that name finds.
+/// that name finds. `generation(self) u64` is as for a `Provider`.
 pub const Transform = struct {
     ptr: *anyopaque,
     vtable: *const VTable,
@@ -197,7 +239,12 @@ pub const Transform = struct {
         resource: Methods(.resource),
         template: Methods(.template),
         prompt: Methods(.prompt),
+        generation: ?*const fn (*anyopaque) u64 = null,
     };
+
+    pub fn generation(t: Transform) u64 {
+        return if (t.vtable.generation) |f| f(t.ptr) else 0;
+    }
 
     fn Methods(comptime kind: Kind) type {
         return struct {
@@ -219,6 +266,7 @@ pub const Transform = struct {
                 @field(v, @tagName(kind)) = methods;
             }
             if (!any) @compileError(@typeName(T) ++ " has no pub listTools, listResources, listTemplates or listPrompts (see fastmcp.Transform)");
+            v.generation = generationOf(P, T);
             const final = v;
             break :blk &final;
         };
@@ -251,6 +299,15 @@ pub const Transform = struct {
         return .{ .list = Calls.list, .get = Calls.get };
     }
 };
+
+fn generationOf(comptime P: type, comptime T: type) ?*const fn (*anyopaque) u64 {
+    if (!@hasDecl(T, "generation")) return null;
+    return struct {
+        fn generation(p: *anyopaque) u64 {
+            return @as(P, @ptrCast(@alignCast(p))).generation();
+        }
+    }.generation;
+}
 
 /// The rest of a lookup, as a transform's `get…` receives it.
 pub fn Next(comptime kind: Kind) type {
@@ -291,6 +348,12 @@ pub const Layered = struct {
         return l.inner.news();
     }
 
+    pub fn generation(l: *const Layered) u64 {
+        var sum = l.inner.generation();
+        for (l.transforms) |t| sum +%= t.generation();
+        return sum;
+    }
+
     pub fn addRoutes(l: *const Layered, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
         return l.inner.addRoutes(arena, out);
     }
@@ -302,6 +365,12 @@ pub const Layered = struct {
 /// request's; any other that fails is left out.
 pub const Joined = struct {
     providers: []const Provider,
+
+    pub fn generation(j: *const Joined) u64 {
+        var sum: u64 = 0;
+        for (j.providers) |p| sum +%= p.generation();
+        return sum;
+    }
 
     pub fn listComponents(j: *const Joined, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
         if (j.providers.len == 1) return j.providers[0].list(kind, ctx);

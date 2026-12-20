@@ -26,7 +26,13 @@ feature: if it takes handlers, `mcp` takes handlers.
 - middleware: `.middleware` names fields of the app whose hooks (`onMessage`,
   `onCallTool`, ...) run around every message, with the same order and the
   same built-ins as python: timing, logging, error handling, retry, rate
-  limits, a response size limit. not yet: response caching, tool injection
+  limits, a response size limit, response caching. not yet: tool injection
+- response caching: `middleware.ResponseCache` caches what python's
+  `ResponseCachingMiddleware` does, for as long. on purpose unlike python,
+  which goes on answering calls of a tool after `disable` and lists without
+  one just added until they expire: a change empties the cache
+- `Store` is py-key-value's interface plus writes that depend on whether the
+  key is there; `MemoryStore` is the only backend so far
 - mounting: `.mount` (or `Server.mount`), with `.namespace`, `.tool_names` and
   `.transforms`; `Provider` and `Transform` for anything else that makes up or
   changes components. names, order, versions, errors and masking are held
@@ -68,8 +74,8 @@ python server (`parity/run.sh`).
    `description` on payload/output schemas, elicitation in resources and
    prompts, a typed `ctx.state(T)`
 
-then, towards issue 1: a key-value store and response caching, token
-verification and auth providers, proxies, OpenAPI, telemetry, a CLI.
+then, towards issue 1: token verification and auth providers, proxies,
+OpenAPI, telemetry, a CLI.
 
 not planned: the filesystem provider (python import discovery), FastAPI
 conversion, sampling adapters, older protocol versions, dependency injection

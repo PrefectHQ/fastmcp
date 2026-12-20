@@ -38,8 +38,8 @@
 //! has seen it, so a hook may also replace it.
 //!
 //! The ones python FastMCP ships are here too: `Timing`, `DetailedTiming`,
-//! `Logging`, `ErrorHandling`, `Retry`, `RateLimit`, `SlidingWindow` and
-//! `ResponseLimit`. Each is a field of the app like your own:
+//! `Logging`, `ErrorHandling`, `Retry`, `RateLimit`, `SlidingWindow`,
+//! `ResponseLimit` and `ResponseCache`. Each is a field of the app like your own:
 //!
 //! ```zig
 //! const App = struct {
@@ -59,6 +59,7 @@ const json = std.json;
 const log = @import("middleware/log.zig");
 const errors = @import("middleware/errors.zig");
 const limits = @import("middleware/limits.zig");
+const cache = @import("middleware/cache.zig");
 
 pub const Sink = log.Sink;
 pub const Timing = log.Timing;
@@ -69,6 +70,7 @@ pub const Retry = errors.Retry;
 pub const RateLimit = limits.RateLimit;
 pub const SlidingWindow = limits.SlidingWindow;
 pub const ResponseLimit = limits.ResponseLimit;
+pub const ResponseCache = cache.ResponseCache;
 
 const mcp = @import("mcp");
 const schema = mcp.schema;
@@ -311,4 +313,5 @@ test {
     _ = log;
     _ = errors;
     _ = limits;
+    _ = cache;
 }
