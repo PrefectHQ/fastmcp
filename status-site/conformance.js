@@ -124,7 +124,17 @@
     const table = make("table");
     table.append(header("scenario", ["kind"]));
     const body = make("tbody");
+    let group = null;
     for (const scenario of report.scenarios) {
+      // Basics first, then errors and edge cases.
+      if (scenario.group && scenario.group !== group) {
+        group = scenario.group;
+        const row = make("tr", null, "cf-area");
+        const th = make("th", (report.groups?.[group] ?? group).toLowerCase());
+        th.colSpan = columns().length + 2;
+        row.append(th);
+        body.append(row);
+      }
       const tr = make("tr");
       tr.id = `${SECTION}-${scenario.id}`;
       if (selected === scenario.id) tr.className = "cf-selected";

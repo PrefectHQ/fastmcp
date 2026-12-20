@@ -29,27 +29,35 @@ Scenarios passed for each pair, servers down the side and clients across the top
 
 | Server \ Client | Python | TypeScript |
 | --- | --- | --- |
-| Python | 13/14 | 13/14 |
-| TypeScript | 11/14 | 11/14 |
+| Python | 19/20 | 19/20 |
+| TypeScript | 17/20 | 17/20 |
 
 ## Scenarios
 
 | Scenario | Kind | Checks | Python | TypeScript | Rust | Go | Zig |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Basics** | | | | | | | |
 | A default client and server agree on the 2026-07-28 revision | spec | server | ✅ | ✅ | · | · | · |
 | tools/list returns every fixture tool | spec | server | ✅ | ✅ | · | · | · |
+| Each tool lists an object input schema with its parameters' types and required names | spec | server | ✅ | ✅ | · | · | · |
 | A string argument comes back as text | spec | server | ✅ | ✅ | · | · | · |
 | Numeric arguments are passed as numbers | spec | server | ✅ | ✅ | · | · | · |
+| resources/list returns the static resource | spec | server | ✅ | ✅ | · | · | · |
+| A static resource reads back with its text and MIME type | spec | server | ✅ | ✅ | · | · | · |
+| resources/templates/list returns the template with its URI template | spec | server | ✅ | ✅ | · | · | · |
+| A resource template fills its URI parameter and returns JSON | spec | server | ✅ | ✅ | · | · | · |
+| prompts/list returns the prompt with its required argument | spec | server | ✅ | ✅ | · | · | · |
+| A prompt fills its argument into one user message | spec | server | ✅ | ✅ | · | · | · |
+| **Errors and edge cases** | | | | | | | |
 | Floats survive the round trip as IEEE 754 doubles | spec | server | ✅ | ✅ | · | · | · |
 | An error raised by a tool is a result with isError, carrying its message | spec | server | ✅ | ✅ | · | · | · |
 | [Calling a tool the server doesn't have is a JSON-RPC error](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling) | spec | server | ❌ | ✅ | · | · | · |
 | [Arguments that fail the input schema are a result with isError, so the model can retry](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling) | spec | server | ✅ | ❌ | · | · | · |
 | A tool that returns a bare string also returns it as structured content under `result` | fastmcp | server | ✅ | ❌ | · | · | · |
 | A tool that returns a bare number also returns it as structured content under `result` | fastmcp | server | ✅ | ❌ | · | · | · |
-| A static resource reads back with its text and MIME type | spec | server | ✅ | ✅ | · | · | · |
-| A resource template fills its URI parameter and returns JSON | spec | server | ✅ | ✅ | · | · | · |
 | Reading a resource the server doesn't have is a JSON-RPC error | spec | server | ✅ | ✅ | · | · | · |
-| A prompt fills its argument into one user message | spec | server | ✅ | ✅ | · | · | · |
+| [Getting a prompt the server doesn't have is a JSON-RPC error](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts#error-handling) | spec | server | ✅ | ✅ | · | · | · |
+| [Getting a prompt without its required argument is a JSON-RPC error](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts#error-handling) | spec | server | ✅ | ✅ | · | · | · |
 
 ## Features
 

@@ -93,6 +93,24 @@ async def observe(url: str) -> dict[str, Any]:
         }
         tools = await client.list_tools()
         out["tools-list"] = {"names": sorted(t.name for t in tools)}
+        out["tool-schemas"] = {t.name: schema_shape(t.inputSchema) for t in tools}
+        resources = await client.list_resources()
+        out["resources-list"] = {"uris": sorted(str(r.uri) for r in resources)}
+        templates = await client.list_resource_templates()
+        out["templates-list"] = {
+            "uri_templates": sorted(t.uriTemplate for t in templates)
+        }
+        prompts = await client.list_prompts()
+        out["prompts-list"] = {
+            "names": sorted(p.name for p in prompts),
+            "arguments": {
+                p.name: [
+                    {"name": a.name, "required": bool(a.required)}
+                    for a in p.arguments or []
+                ]
+                for p in prompts
+            },
+        }
         out["tool-echo"] = await call(client, "echo", {"text": "hi"})
         out["tool-add-integers"] = await call(client, "add", {"a": 2, "b": 3})
         out["tool-add-floats"] = await call(client, "add", {"a": 0.1, "b": 0.2})
@@ -125,7 +143,29 @@ async def observe(url: str) -> dict[str, Any]:
                 for m in prompt.messages
             ]
         }
+        out["prompt-unknown"] = await get_prompt(client, "no_such_prompt", {})
+        out["prompt-missing-argument"] = await get_prompt(client, "greet", {})
     return out
+
+
+async def get_prompt(client: Client, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        await client.get_prompt_mcp(name, args)
+    except MCPError as exc:
+        return {"outcome": "protocol_error", "code": exc.code}
+    return {"outcome": "ok"}
+
+
+def schema_shape(schema: dict[str, Any]) -> dict[str, Any]:
+    """The parts of an input schema every SDK should agree on."""
+    return {
+        "type": schema.get("type"),
+        "properties": {
+            name: prop.get("type")
+            for name, prop in schema.get("properties", {}).items()
+        },
+        "required": sorted(schema.get("required", [])),
+    }
 
 
 def main() -> None:

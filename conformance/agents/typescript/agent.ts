@@ -96,6 +96,18 @@ async function observe(url: string): Promise<Record<string, unknown>> {
     out['handshake'] = { era: era ?? null }
     const tools = await client.listTools()
     out['tools-list'] = { names: tools.map((t) => t.name).sort() }
+    out['tool-schemas'] = Object.fromEntries(tools.map((t) => [t.name, schemaShape(t.inputSchema)]))
+    const resources = await client.listResources()
+    out['resources-list'] = { uris: resources.map((r) => r.uri).sort() }
+    const templates = await client.listResourceTemplates()
+    out['templates-list'] = { uri_templates: templates.map((t) => t.uriTemplate).sort() }
+    const prompts = await client.listPrompts()
+    out['prompts-list'] = {
+      names: prompts.map((p) => p.name).sort(),
+      arguments: Object.fromEntries(
+        prompts.map((p) => [p.name, (p.arguments ?? []).map((a) => ({ name: a.name, required: Boolean(a.required) }))]),
+      ),
+    }
     out['tool-echo'] = await call(client, 'echo', { text: 'hi' })
     out['tool-add-integers'] = await call(client, 'add', { a: 2, b: 3 })
     out['tool-add-floats'] = await call(client, 'add', { a: 0.1, b: 0.2 })
@@ -124,10 +136,31 @@ async function observe(url: string): Promise<Record<string, unknown>> {
         text: (m.content as Block).text ?? null,
       })),
     }
+    out['prompt-unknown'] = await getPromptOutcome(client, 'no_such_prompt', {})
+    out['prompt-missing-argument'] = await getPromptOutcome(client, 'greet', {})
   } finally {
     await client.close()
   }
   return out
+}
+
+async function getPromptOutcome(client: Client, name: string, args: Record<string, string>) {
+  try {
+    await client.getPrompt(name, args)
+    return { outcome: 'ok' }
+  } catch (error) {
+    return { outcome: 'protocol_error', code: errorCode(error) }
+  }
+}
+
+/** The parts of an input schema every SDK should agree on. */
+function schemaShape(schema: unknown) {
+  const s = (schema ?? {}) as { type?: string; properties?: Record<string, { type?: string }>; required?: string[] }
+  return {
+    type: s.type ?? null,
+    properties: Object.fromEntries(Object.entries(s.properties ?? {}).map(([k, v]) => [k, v.type ?? null])),
+    required: [...(s.required ?? [])].sort(),
+  }
 }
 
 function arg(name: string): string {

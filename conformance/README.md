@@ -36,6 +36,10 @@ Python server, so a failure points at the implementation being checked and not
 at its partner. The pair table in RESULTS.md shows every server with every
 client, which is how a problem between two non-Python implementations shows up.
 
+Scenarios come in two groups, and the tables list them in this order:
+`basics` is what any MCP server with tools, resources and prompts does on the
+happy path, and `edge` is errors, odd inputs and FastMCP's own behavior.
+
 A scenario's `expect` fields must match exactly. Its `observe` fields are only
 compared across implementations and listed when they differ. That keeps
 differences like `5.0` against `5` visible without failing anyone over them.
@@ -74,6 +78,10 @@ of standard output, keyed by observation name. Logs go to standard error.
 | --- | --- | --- |
 | `handshake` | connect with default options | `era`: `"modern"` for 2026-07-28 or later, else `"legacy"` |
 | `tools-list` | list tools | `names`: sorted tool names |
+| `tool-schemas` | list tools | per tool: input schema `type`, `properties` (name to type), sorted `required` |
+| `resources-list` | list resources | `uris`: sorted |
+| `templates-list` | list resource templates | `uri_templates`: sorted |
+| `prompts-list` | list prompts | `names`: sorted; `arguments`: per prompt, `{name, required}` in order |
 | `tool-echo` | `echo(text="hi")` | a tool result (below) |
 | `tool-add-integers` | `add(a=2, b=3)` | a tool result |
 | `tool-add-floats` | `add(a=0.1, b=0.2)` | a tool result |
@@ -84,6 +92,8 @@ of standard output, keyed by observation name. Logs go to standard error.
 | `resource-template` | read `fixture://users/42/profile` | `mime_type`, `json`: the parsed text |
 | `resource-missing` | read `fixture://missing` | `outcome`, and `code` for a protocol error |
 | `prompt-get` | get `greet(name="Ada")` | `messages`: list of `{role, text}` |
+| `prompt-unknown` | get `no_such_prompt()` | `outcome`, and `code` for a protocol error |
+| `prompt-missing-argument` | get `greet()` with no arguments | `outcome`, and `code` for a protocol error |
 
 A tool result is `{"outcome": "ok" | "tool_error", "text": [...], "value": ...,
 "structured": ...}`, where `text` is the text blocks in order, `structured` is

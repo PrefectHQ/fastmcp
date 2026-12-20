@@ -67,6 +67,10 @@ class Scenario:
     observe: list[str] = field(default_factory=list)
     spec: str = ""
     role: str = "server"
+    group: str = "basics"
+
+
+GROUPS = {"basics": "Basics", "edge": "Errors and edge cases"}
 
 
 def load_implementations() -> tuple[str, dict[str, Implementation]]:
@@ -80,9 +84,11 @@ def load_implementations() -> tuple[str, dict[str, Implementation]]:
 
 def load_scenarios() -> list[Scenario]:
     data = tomllib.loads((HERE / "scenarios.toml").read_text())
-    return [
+    scenarios = [
         Scenario(**{"observation": entry["id"], **entry}) for entry in data["scenario"]
     ]
+    # Basics first, then edge cases, keeping file order within each group.
+    return sorted(scenarios, key=lambda s: list(GROUPS).index(s.group))
 
 
 def load_features() -> list[dict[str, str]]:
@@ -381,7 +387,11 @@ def render(
         f"| Scenario | Kind | Checks {header}",
         f"| --- | --- | --- |{divider}",
     ]
+    group = None
     for scenario in scenarios:
+        if scenario.group != group:
+            group = scenario.group
+            lines.append(f"| **{GROUPS[group]}** | | |" + " |" * len(keys))
         title = (
             f"[{scenario.title}]({scenario.spec})" if scenario.spec else scenario.title
         )
@@ -500,6 +510,7 @@ def site_report(
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "source_commit": source_commit(),
         "reference": reference,
+        "groups": GROUPS,
         "implementations": [
             {
                 "key": key,
@@ -533,6 +544,7 @@ def site_report(
                 "role": scenario.role,
                 "feature": scenario.feature,
                 "spec": scenario.spec,
+                "group": scenario.group,
                 "expect": scenario.expect,
                 "results": {key: scenario_cell(scenario, key) for key in impls},
             }
