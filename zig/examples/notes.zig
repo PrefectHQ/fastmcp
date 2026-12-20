@@ -1,8 +1,8 @@
-//! The smallest useful fastmzp server. `zig build example -- --stdio`, or
+//! The smallest useful fastmcp server. `zig build example -- --stdio`, or
 //! over HTTP on :8000.
 
 const std = @import("std");
-const fastmzp = @import("fastmzp");
+const fastmcp = @import("fastmcp");
 
 const Notes = struct {
     gpa: std.mem.Allocator,
@@ -12,7 +12,7 @@ const Notes = struct {
         return args.a + args.b;
     }
 
-    pub fn remember(app: *Notes, ctx: *fastmzp.Context, args: struct {
+    pub fn remember(app: *Notes, ctx: *fastmcp.Context, args: struct {
         text: []const u8,
 
         pub const docs = .{ .text = "what to remember, verbatim" };
@@ -27,7 +27,7 @@ const Notes = struct {
     }
 };
 
-const Server = fastmzp.Server(Notes, .{
+const Server = fastmcp.Server(Notes, .{
     .name = "notes",
     .version = "0.1.0",
     .instructions = "Adds numbers and keeps notes in memory.",

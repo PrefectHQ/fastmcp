@@ -5,8 +5,8 @@
 //!
 //! ```zig
 //! .skills = &.{
-//!     fastmzp.Skill.fromFiles("lore", .{ .@"SKILL.md" = @embedFile("skills/lore/SKILL.md") }),
-//!     fastmzp.Skill.define(.{
+//!     fastmcp.Skill.fromFiles("lore", .{ .@"SKILL.md" = @embedFile("skills/lore/SKILL.md") }),
+//!     fastmcp.Skill.define(.{
 //!         .name = "release-notes",
 //!         .description = "Write release notes from merged pull requests.",
 //!         .instructions = "# Release notes\n\nFollow template.md.\n",

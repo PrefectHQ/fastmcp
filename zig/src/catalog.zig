@@ -4,11 +4,11 @@
 //! is the storage half of skills that `mcp.skills` leaves to the server, as
 //! python FastMCP's skills provider sits on the python SDK's plumbing.
 //!
-//! `fastmzp.Server` builds one from `.skills`, `.skill_dirs` and
+//! `fastmcp.Server` builds one from `.skills`, `.skill_dirs` and
 //! `.load_skills`; a server written against `mcp` directly can use it too:
 //!
 //! ```zig
-//! var catalog: fastmzp.skills.Catalog = .init(gpa, .{});
+//! var catalog: fastmcp.skills.Catalog = .init(gpa, .{});
 //! defer catalog.deinit();
 //! _ = try catalog.addRoot(io, std.Io.Dir.cwd(), "skills");
 //! // Options: .extensions = &.{catalog.extension()}, and the handler's
@@ -27,7 +27,7 @@ const schema = mcp.schema;
 const skills = mcp.skills;
 const Request = mcp.Request;
 
-const log = std.log.scoped(.fastmzp_skills);
+const log = std.log.scoped(.fastmcp_skills);
 
 /// One file of a skill handed to `Catalog.add`.
 pub const File = struct {

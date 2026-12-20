@@ -1,6 +1,6 @@
 # porting from python fastmcp
 
-fastmzp is to `mcp` what FastMCP is to the python SDK. the line between them:
+fastmcp is to `mcp` what FastMCP is to the python SDK. the line between them:
 `mcp` implements what the wire says and checks both directions (it binds
 handlers, validates requests and results); anything that needs a policy about
 where things come from, how they are stored, or how a developer declares

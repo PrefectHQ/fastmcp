@@ -1,8 +1,8 @@
-//! An in-memory client for a fastmzp server, for tests: no sockets, no
+//! An in-memory client for a fastmcp server, for tests: no sockets, no
 //! subprocess, the real protocol in between (like FastMCP's `Client(server)`).
 //!
 //! ```zig
-//! var h: fastmzp.testing.Harness(Server) = undefined;
+//! var h: fastmcp.testing.Harness(Server) = undefined;
 //! try h.start(io, gpa, &app);
 //! defer h.stop();
 //! const text = try h.callText(arena, "add", .{ .a = 1, .b = 2 });
@@ -46,7 +46,7 @@ pub fn HarnessWith(comptime S: type, comptime Input: type) type {
             errdefer self.link.close();
             self.input = input;
             try self.client.initStream(gpa, io, &self.input, self.link.clientReader(), self.link.clientWriter(), .{
-                .info = .{ .name = "fastmzp-test", .version = "0" },
+                .info = .{ .name = "fastmcp-test", .version = "0" },
                 .capabilities = if (@hasDecl(Input, "elicit")) "{\"elicitation\":{\"form\":{}}}" else "{}",
             });
         }

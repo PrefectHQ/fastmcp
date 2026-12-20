@@ -1,4 +1,4 @@
-# fastmzp
+# fastmcp
 
 DX layer over [mcp](https://tangled.org/zzstoatzz.io/mcp), modeled on python FastMCP (v4 is the
 reference for behavior). the slim library implements the spec; this one
@@ -11,9 +11,11 @@ derives everything it can from zig types and gets out of the way.
   `isError`).
 - schemas are built at compile time (`src/schema_gen.zig`); a type it cannot
   describe is a compile error naming the type, never a runtime surprise.
-- every feature lands with a test through `fastmzp.testing.Harness`, i.e. the
+- every feature lands with a test through `fastmcp.testing.Harness`, i.e. the
   real protocol.
 - `zig build test --summary all`, `zig fmt --check $(git ls-files '*.zig' '*.zon')`
 - `scripts/campaign run smoke --out <new dir>` runs the property campaigns in
   `pbt`, and `scripts/campaign calibrate calibration --out <new dir>` plants
   each bug in `pbt/mutants.zon`. A new one is caught before it lands.
+- CI is `.github/workflows/zig-ci.yml` at the repo root; `zig-release.yml`
+  publishes a `zig/vX.Y.Z` tag, which must match `.version` in `build.zig.zon`.
