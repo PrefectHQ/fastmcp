@@ -1,0 +1,2003 @@
+{
+  "schema": "fastmcp-conformance/1",
+  "generated_at": "2026-12-20T00:34:17+00:00",
+  "source_commit": "8e1a232c1f9806874e833db67c564af86fdd8e17",
+  "reference": "python",
+  "groups": {
+    "basics": "Basics",
+    "edge": "Errors and edge cases"
+  },
+  "implementations": [
+    {
+      "key": "python",
+      "name": "Python",
+      "package": "fastmcp (PyPI)",
+      "path": "fastmcp_slim/",
+      "available": true,
+      "ran": true,
+      "note": ""
+    },
+    {
+      "key": "typescript",
+      "name": "TypeScript",
+      "package": "@prefecthq/fastmcp-ts (npm)",
+      "path": "ts/",
+      "available": true,
+      "ran": true,
+      "note": ""
+    },
+    {
+      "key": "rust",
+      "name": "Rust",
+      "package": "unreleased",
+      "path": "rs/",
+      "available": false,
+      "ran": false,
+      "note": "Not in this repository yet."
+    },
+    {
+      "key": "go",
+      "name": "Go",
+      "package": "unreleased",
+      "path": "go/",
+      "available": false,
+      "ran": false,
+      "note": "Not in this repository yet."
+    },
+    {
+      "key": "zig",
+      "name": "Zig",
+      "package": "unreleased",
+      "path": "zig/",
+      "available": false,
+      "ran": false,
+      "note": "Not in this repository yet."
+    }
+  ],
+  "pairs": [
+    {
+      "server": "python",
+      "client": "python",
+      "passed": 19,
+      "total": 20
+    },
+    {
+      "server": "python",
+      "client": "typescript",
+      "passed": 19,
+      "total": 20
+    },
+    {
+      "server": "typescript",
+      "client": "python",
+      "passed": 17,
+      "total": 20
+    },
+    {
+      "server": "typescript",
+      "client": "typescript",
+      "passed": 17,
+      "total": 20
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "handshake",
+      "title": "A default client and server agree on the 2026-07-28 revision",
+      "kind": "spec",
+      "role": "server",
+      "feature": "http",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "era": "modern"
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tools-list",
+      "title": "tools/list returns every fixture tool",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "names": [
+          "add",
+          "echo",
+          "fail"
+        ]
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-schemas",
+      "title": "Each tool lists an object input schema with its parameters' types and required names",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "echo": {
+          "type": "object",
+          "properties": {
+            "text": "string"
+          },
+          "required": [
+            "text"
+          ]
+        },
+        "add": {
+          "type": "object",
+          "properties": {
+            "a": "number",
+            "b": "number"
+          },
+          "required": [
+            "a",
+            "b"
+          ]
+        },
+        "fail": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-echo",
+      "title": "A string argument comes back as text",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "outcome": "ok",
+        "text": [
+          "hi"
+        ]
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-add-integers",
+      "title": "Numeric arguments are passed as numbers",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "outcome": "ok",
+        "value": 5
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "resources-list",
+      "title": "resources/list returns the static resource",
+      "kind": "spec",
+      "role": "server",
+      "feature": "resources",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "uris": [
+          "fixture://greeting"
+        ]
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "resource-read",
+      "title": "A static resource reads back with its text and MIME type",
+      "kind": "spec",
+      "role": "server",
+      "feature": "resources",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "mime_type": "text/plain",
+        "text": "hello"
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "templates-list",
+      "title": "resources/templates/list returns the template with its URI template",
+      "kind": "spec",
+      "role": "server",
+      "feature": "resources",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "uri_templates": [
+          "fixture://users/{user_id}/profile"
+        ]
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "resource-template",
+      "title": "A resource template fills its URI parameter and returns JSON",
+      "kind": "spec",
+      "role": "server",
+      "feature": "resources",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "mime_type": "application/json",
+        "json": {
+          "id": "42",
+          "name": "user-42"
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "prompts-list",
+      "title": "prompts/list returns the prompt with its required argument",
+      "kind": "spec",
+      "role": "server",
+      "feature": "prompts",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "names": [
+          "greet"
+        ],
+        "arguments": {
+          "greet": [
+            {
+              "name": "name",
+              "required": true
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "prompt-get",
+      "title": "A prompt fills its argument into one user message",
+      "kind": "spec",
+      "role": "server",
+      "feature": "prompts",
+      "spec": "",
+      "group": "basics",
+      "expect": {
+        "messages": [
+          {
+            "role": "user",
+            "text": "Say hello to Ada."
+          }
+        ]
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-add-floats",
+      "title": "Floats survive the round trip as IEEE 754 doubles",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "edge",
+      "expect": {
+        "outcome": "ok",
+        "value": 0.30000000000000004
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-error",
+      "title": "An error raised by a tool is a result with isError, carrying its message",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "edge",
+      "expect": {
+        "outcome": "tool_error",
+        "text": [
+          "boom"
+        ]
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-unknown",
+      "title": "Calling a tool the server doesn't have is a JSON-RPC error",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling",
+      "group": "edge",
+      "expect": {
+        "outcome": "protocol_error"
+      },
+      "results": {
+        "python": {
+          "state": "fail",
+          "observed": {
+            "outcome": "tool_error",
+            "text": [
+              "Unknown tool: 'no_such_tool'"
+            ],
+            "value": null,
+            "structured": null
+          }
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-bad-arguments",
+      "title": "Arguments that fail the input schema are a result with isError, so the model can retry",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling",
+      "group": "edge",
+      "expect": {
+        "outcome": "tool_error"
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "outcome": "protocol_error",
+            "code": -32602
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "result-wrapping-string",
+      "title": "A tool that returns a bare string also returns it as structured content under `result`",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "result-wrapping",
+      "spec": "",
+      "group": "edge",
+      "expect": {
+        "structured": {
+          "result": "hi"
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "outcome": "ok",
+            "text": [
+              "hi"
+            ],
+            "value": null,
+            "structured": null
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "result-wrapping-number",
+      "title": "A tool that returns a bare number also returns it as structured content under `result`",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "result-wrapping",
+      "spec": "",
+      "group": "edge",
+      "expect": {
+        "structured": {
+          "result": 5
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "outcome": "ok",
+            "text": [
+              "5"
+            ],
+            "value": 5.0,
+            "structured": null
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "resource-missing",
+      "title": "Reading a resource the server doesn't have is a JSON-RPC error",
+      "kind": "spec",
+      "role": "server",
+      "feature": "resources",
+      "spec": "",
+      "group": "edge",
+      "expect": {
+        "outcome": "protocol_error"
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "prompt-unknown",
+      "title": "Getting a prompt the server doesn't have is a JSON-RPC error",
+      "kind": "spec",
+      "role": "server",
+      "feature": "prompts",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/prompts#error-handling",
+      "group": "edge",
+      "expect": {
+        "outcome": "protocol_error"
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "prompt-missing-argument",
+      "title": "Getting a prompt without its required argument is a JSON-RPC error",
+      "kind": "spec",
+      "role": "server",
+      "feature": "prompts",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/prompts#error-handling",
+      "group": "edge",
+      "expect": {
+        "outcome": "protocol_error"
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    }
+  ],
+  "features": [
+    {
+      "id": "tools",
+      "area": "Core components",
+      "name": "Tools from typed functions (input schema, output schema, structured content)",
+      "scenarios": [
+        "tools-list",
+        "tool-schemas",
+        "tool-echo",
+        "tool-add-integers",
+        "tool-add-floats",
+        "tool-error",
+        "tool-unknown",
+        "tool-bad-arguments"
+      ],
+      "results": {
+        "python": {
+          "state": "partial"
+        },
+        "typescript": {
+          "state": "partial"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "result-wrapping",
+      "area": "Core components",
+      "name": "Non-object returns wrapped as `{\"result\": ...}` with `x-fastmcp-wrap-result`",
+      "scenarios": [
+        "result-wrapping-string",
+        "result-wrapping-number"
+      ],
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "resources",
+      "area": "Core components",
+      "name": "Resources and resource templates",
+      "scenarios": [
+        "resources-list",
+        "resource-read",
+        "templates-list",
+        "resource-template",
+        "resource-missing"
+      ],
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "prompts",
+      "area": "Core components",
+      "name": "Prompts",
+      "scenarios": [
+        "prompts-list",
+        "prompt-get",
+        "prompt-unknown",
+        "prompt-missing-argument"
+      ],
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "completion",
+      "area": "Core components",
+      "name": "Completion for prompt arguments and template variables",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "metadata",
+      "area": "Core components",
+      "name": "Component metadata (tags, `_meta`, icons, annotations, titles)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "lax-coercion",
+      "area": "Core components",
+      "name": "Lenient input coercion by default (`strict_input_validation=False`)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-timeouts",
+      "area": "Core components",
+      "name": "Per-tool timeouts",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "context",
+      "area": "Context and input",
+      "name": "Request context (logging, progress, request info, in-process calls)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "state",
+      "area": "Context and input",
+      "name": "Server-sealed request state across input rounds",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "input-requests",
+      "area": "Context and input",
+      "name": "Input requests: form and URL elicitation over multi round-trip requests",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "list-changed",
+      "area": "Context and input",
+      "name": "Dynamic add/remove, list-changed and `subscriptions/listen`",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "sessions",
+      "area": "Context and input",
+      "name": "User sessions and per-caller visibility",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "providers",
+      "area": "Composition",
+      "name": "Providers (custom component sources)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "mount",
+      "area": "Composition",
+      "name": "`mount` with namespaces",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "proxy",
+      "area": "Composition",
+      "name": "`create_proxy` to a remote server",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "transforms",
+      "area": "Composition",
+      "name": "Transforms (rename, filter, namespace, tool transforms, search, resources/prompts as tools)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "visibility",
+      "area": "Composition",
+      "name": "Enable and disable components at runtime",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "versioning",
+      "area": "Composition",
+      "name": "Component versions and version filters",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "openapi",
+      "area": "Composition",
+      "name": "Components from an OpenAPI document",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "fastapi",
+      "area": "Composition",
+      "name": "Direct FastAPI conversion",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "fs-discovery",
+      "area": "Composition",
+      "name": "Filesystem component discovery",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "middleware",
+      "area": "Middleware",
+      "name": "Middleware hooks and ordering",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "middleware-builtins",
+      "area": "Middleware",
+      "name": "Built-ins: logging, timing, retry, rate limiting, error handling, response limiting",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "caching",
+      "area": "Middleware",
+      "name": "Response caching middleware",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "ping-middleware",
+      "area": "Middleware",
+      "name": "`PingMiddleware`",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "stdio",
+      "area": "Serving",
+      "name": "stdio transport",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "http",
+      "area": "Serving",
+      "name": "Streamable HTTP, stateless 2026-07-28",
+      "scenarios": [
+        "handshake"
+      ],
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "legacy-eras",
+      "area": "Serving",
+      "name": "Legacy revisions (2025-11-25 and older), transport sessions, standalone SSE",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "custom-routes",
+      "area": "Serving",
+      "name": "Custom HTTP routes",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "server-card",
+      "area": "Serving",
+      "name": "Server Cards",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "token-verification",
+      "area": "Auth",
+      "name": "Token verification (JWT, introspection, static), bearer auth, protected resource metadata",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "auth-checks",
+      "area": "Auth",
+      "name": "Per-component auth checks and `AuthMiddleware`",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "oauth-server",
+      "area": "Auth",
+      "name": "OAuth authorization server (DCR, CIMD)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "oauth-proxy",
+      "area": "Auth",
+      "name": "`OAuthProxy` and `OIDCProxy`",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "consent",
+      "area": "Auth",
+      "name": "Consent page and identity assertion (SEP-990)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "named-providers",
+      "area": "Auth",
+      "name": "Named providers (GitHub, Google, Azure, WorkOS, ...)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "dpop",
+      "area": "Auth",
+      "name": "General DPoP support",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "skills",
+      "area": "Extensions",
+      "name": "Skills (SEP-2640) and skills directory providers",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tasks",
+      "area": "Extensions",
+      "name": "Background tasks (`io.modelcontextprotocol/tasks`)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "distributed-tasks",
+      "area": "Extensions",
+      "name": "Distributed task execution (Docket workers)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "events",
+      "area": "Extensions",
+      "name": "Events extension (streams, Redis log, webhooks)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "apps",
+      "area": "Extensions",
+      "name": "Apps: `FastMCPApp`, Prefab, generative UI",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "code-mode",
+      "area": "Extensions",
+      "name": "CodeMode",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "otel",
+      "area": "Operations",
+      "name": "OpenTelemetry spans and the usage metric",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "manifest",
+      "area": "Operations",
+      "name": "Server manifest (`fastmcp inspect --format fastmcp`)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "store",
+      "area": "Operations",
+      "name": "Pluggable store (memory, file, Redis, encrypted)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "cli",
+      "area": "Operations",
+      "name": "CLI (`run`, `inspect`, `install`, `dev`, `call`)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client",
+      "area": "Client",
+      "name": "Client for 2026-07-28 (tools, resources, prompts, input rounds, listen)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-tasks-events",
+      "area": "Client",
+      "name": "Client task results and events",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-browser-oauth",
+      "area": "Client",
+      "name": "Browser OAuth flow",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-mcpconfig",
+      "area": "Client",
+      "name": "Multi-server `MCPConfig`",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-sampling",
+      "area": "Client",
+      "name": "Sampling handler adapters (OpenAI, Anthropic, ...)",
+      "scenarios": [],
+      "results": {
+        "python": {
+          "state": "unchecked"
+        },
+        "typescript": {
+          "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    }
+  ]
+}
