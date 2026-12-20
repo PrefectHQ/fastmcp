@@ -1491,6 +1491,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     item.handler = .of(call);
                     // The mounted server sees to it.
                     item.auth = &.{};
+                    item.mounted = true;
                 }
             };
 
@@ -1518,13 +1519,42 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return union(enum) { found: Component(kind), hidden, none };
             }
 
-            /// What answers to `id`: the highest version that is shown.
+            /// What answers to `id`: the highest version that is shown. Every
+            /// version is looked up as if it had been asked for.
             fn find(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!Found(kind) {
+                var listed: ?[]const Component(kind) = null;
+                return h.findWith(kind, ctx, id, spec_, &listed);
+            }
+
+            /// `listed` keeps the list, if it took one, for the next lookup.
+            fn findWith(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec, listed: *?[]const Component(kind)) anyerror!Found(kind) {
                 const first = try h.all.getComponent(kind, ctx, id, spec_) orelse return .none;
                 if (try shows(ctx, &first)) return .{ .found = first };
-                // An older version, or another provider's, may still be shown.
-                const shown = try ServeList(kind).serve(h, ctx, {});
-                return if (try components.highest(kind, ctx.arena, shown, id, spec_)) |other| .{ .found = other } else .hidden;
+                if (spec_ != null and first.refused) return .hidden;
+                if (listed.* == null) listed.* = try h.all.listComponents(kind, ctx);
+                // Of one that is turned off, a mounted server may have its
+                // own. One that is kept from the caller is not made up for:
+                // they must not take another for it.
+                if (!first.refused) for (listed.*.?) |*twin| {
+                    if (twin.mounted and twin.sameKey(&first) and try shows(ctx, twin)) return .{ .found = twin.* };
+                };
+                if (spec_ != null) return .hidden;
+                // An older version may be shown, if asking for it finds it.
+                var older: std.ArrayList([]const u8) = .empty;
+                for (listed.*.?) |*item| if (item.version) |version| {
+                    if (try item.answers(ctx.arena, id)) try older.append(ctx.arena, version);
+                };
+                std.mem.sort([]const u8, older.items, {}, struct {
+                    fn newer(_: void, a: []const u8, b: []const u8) bool {
+                        return versions.compareStable(a, b) == .gt;
+                    }
+                }.newer);
+                for (older.items, 0..) |version, i| {
+                    if (i > 0 and eql(u8, version, older.items[i - 1])) continue;
+                    const other = try h.findWith(kind, ctx, id, .{ .eq = version }, listed);
+                    if (other == .found) return other;
+                }
+                return .hidden;
             }
 
             fn wanted(ctx: *const Context) ?versions.Spec {

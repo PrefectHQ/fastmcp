@@ -105,6 +105,8 @@ pub fn Component(comptime component_kind: Kind) type {
         /// Set on one whose `auth` the caller did not pass, whatever a
         /// transform makes of it.
         refused: bool = false,
+        /// Whether a mounted server has it, and so has a say when it runs.
+        mounted: bool = false,
         handler: Handler(kind),
 
         /// The name or URI clients use.
@@ -185,6 +187,7 @@ pub fn Component(comptime component_kind: Kind) type {
                 .enabled = c.enabled,
                 .auth = checks,
                 .refused = c.refused,
+                .mounted = c.mounted,
                 .handler = c.handler,
             };
         }
