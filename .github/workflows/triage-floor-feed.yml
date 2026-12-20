@@ -8,8 +8,9 @@
 #
 # Each event's record comes from the webhook receiver (scripts/floor_receiver).
 # This workflow writes the snapshot of open work and, on its schedule, the
-# queue: which group each open item is stuck in and who acts next. It also keeps the
-# item plan's shape (floor.plan) current, so the floor draws its map from the plan.
+# queue (which group each open item is stuck in and who acts next) and how triage's
+# own jobs are doing. It also keeps the item plan's shape (floor.plan) current, so the
+# floor draws its map from the plan.
 name: Triage floor feed
 
 on:
@@ -41,6 +42,7 @@ jobs:
           sparse-checkout: |
             scripts/triage_floor_feed.py
             scripts/triage_floor_queue.py
+            scripts/triage_floor_jobs.py
             .github/agentic/code-plans/item.json
           sparse-checkout-cone-mode: false
       - name: Restore session

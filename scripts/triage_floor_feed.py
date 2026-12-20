@@ -667,6 +667,21 @@ ITEM_PLAN = "fastmcp-triage-item"
 PLAN_FILE = ".github/agentic/code-plans/item.json"
 
 
+def plan_edges(plan: dict | None = None) -> list[tuple[str, str]]:
+    """Which step feeds which in an item plan, by default the published one."""
+    if plan is None:
+        with open(PLAN_FILE) as handle:
+            plan = json.load(handle)["plan"]
+    assert plan is not None
+    return sorted(
+        {
+            (edge["from"]["node"], edge["to"]["node"])
+            for edge in plan["edges"]
+            if edge["from"].get("type") == "node_output"
+        }
+    )
+
+
 def plan_record(published: dict, now: datetime) -> dict:
     """The item plan's shape -> floor.plan record, so the floor draws its map from
     the plan triage actually runs instead of a hand-kept station list.
@@ -685,13 +700,7 @@ def plan_record(published: dict, now: datetime) -> dict:
         if isinstance(model, str):
             entry["model"] = model
         nodes.append(entry)
-    edges = sorted(
-        {
-            (edge["from"]["node"], edge["to"]["node"])
-            for edge in plan["edges"]
-            if edge["from"].get("type") == "node_output"
-        }
-    )
+    edges = plan_edges(plan)
     return {
         "$type": f"{NSID}.plan",
         "repo": REPO,

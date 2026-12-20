@@ -1,0 +1,223 @@
+{
+  "lexicon": 1,
+  "id": "io.prefect.triage.floor.jobs",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "How triage's own jobs are doing: how each job's latest runs ended, which items keep failing at one step, and how recent runs moved through the item plan. Key: the repository, lowercased, with a dot for the slash.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "repo",
+          "jobs",
+          "stuck",
+          "updatedAt"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "GitHub repository, owner/name."
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "type": "ref",
+              "ref": "#job"
+            }
+          },
+          "stuck": {
+            "type": "array",
+            "items": {
+              "type": "ref",
+              "ref": "#stuck"
+            }
+          },
+          "plan": {
+            "type": "ref",
+            "ref": "#plan"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    },
+    "job": {
+      "type": "object",
+      "required": [
+        "id",
+        "lastAt",
+        "lastState",
+        "failed"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400
+        },
+        "every": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Minutes between scheduled runs. Absent when the gaps vary or nothing schedules it."
+        },
+        "lastAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "When the latest finished run started."
+        },
+        "lastState": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runs in a row, up to the latest, that failed or crashed."
+        },
+        "failingSince": {
+          "type": "string",
+          "format": "datetime",
+          "description": "When the first of those runs started."
+        }
+      }
+    },
+    "stuck": {
+      "type": "object",
+      "required": [
+        "n",
+        "at",
+        "times",
+        "lastAt"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Issue or PR number."
+        },
+        "at": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000,
+          "description": "Plan step or job."
+        },
+        "times": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lastAt": {
+          "type": "string",
+          "format": "datetime"
+        }
+      },
+      "description": "An open item that failed at least twice at one step and hasn't got past it."
+    },
+    "plan": {
+      "type": "object",
+      "required": [
+        "runs",
+        "steps",
+        "edges"
+      ],
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runs counted."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#step"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#edge"
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#path"
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": [
+        "id",
+        "n"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runs that reached this step."
+        }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "n"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000
+        },
+        "to": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runs that went this way."
+        }
+      }
+    },
+    "path": {
+      "type": "object",
+      "required": [
+        "n",
+        "steps"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Issue number."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          }
+        }
+      }
+    }
+  }
+}
