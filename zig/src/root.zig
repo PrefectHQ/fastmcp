@@ -65,6 +65,8 @@ pub const Provider = providers.Provider;
 pub const Transform = providers.Transform;
 /// The transforms fastmcp ships.
 pub const transforms = @import("transforms.zig");
+/// Components added and removed while the server runs.
+pub const Registry = @import("registry.zig").Registry;
 /// Component versions: their order, and ranges of them.
 pub const versions = @import("versions.zig");
 const arguments_mod = @import("arguments.zig");
@@ -939,6 +941,28 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         /// This server's components, to mount on another.
         pub fn provider(self: *Self) Provider {
             return .of(&self.handler.mounted);
+        }
+
+        /// What the app's method `method` serves, to add to a `Registry` that
+        /// another server mounts. This server must outlive its use there.
+        pub fn component(self: *Self, comptime kind: Kind, comptime method: []const u8) Component(kind) {
+            const index = comptime blk: {
+                const names = switch (kind) {
+                    .tool => tool_names,
+                    .resource, .template => resource_names,
+                    .prompt => prompt_names,
+                };
+                var n: usize = 0;
+                for (names, 0..) |name, i| {
+                    if ((kind == .resource or kind == .template) and (resource_kinds[i] == .template) != (kind == .template)) continue;
+                    if (eql(u8, name, method)) break :blk n;
+                    n += 1;
+                }
+                @compileError("the server has no " ++ @tagName(kind) ++ " method " ++ method);
+            };
+            var found = Handler.methodComponents(kind)[index];
+            found.handler.ptr = &self.handler;
+            return found;
         }
 
         /// Serves everything `child` (a pointer to another `fastmcp.Server`)
@@ -2301,6 +2325,7 @@ test {
     _ = components;
     _ = versions;
     _ = arguments_mod;
+    _ = Registry;
     _ = transforms;
     _ = @import("events_client.zig");
     _ = @import("middleware_tests.zig");

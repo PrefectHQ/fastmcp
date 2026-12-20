@@ -110,6 +110,10 @@ pub fn main(init: std.process.Init) !void {
   and describes tools and their arguments, gives arguments defaults or hides
   them, and can run your own code around the call. give it to a mount
   (`.transforms`) or to `server.addTransform`.
+- **tools that come and go.** a `fastmcp.Registry` is a provider that
+  components are added to and removed from while the server runs:
+  `try app.added.add(io, .tool, other.component(.tool, "plus"))`. a tool whose
+  schema is only known then reads its arguments with `ctx.checkArguments`.
 - **small print.** `.list_page_size = 50` pages every list;
   `.mask_error_details = true` keeps error names from clients (what
   `ctx.fail` says still gets through).

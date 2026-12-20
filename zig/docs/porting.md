@@ -33,6 +33,8 @@ feature: if it takes handlers, `mcp` takes handlers.
   against python's answers (`src/testdata/composition.py`)
 - `transforms.ToolChanges`: python's `ToolTransform` and `Tool.from_tool`,
   `forward` and `forward_raw` included
+- `Registry`: python's `add_tool` and `remove_tool` and their like, with
+  `on_duplicate`
 - versions, tags and visibility: `.version`, `.tags`, `.visibility`,
   `Server.enable`, `disable`, `enableOnly`; `_meta.fastmcp` in lists
 - list pagination, icons, error masking, list-changed notifications that reach
@@ -56,8 +58,7 @@ python server (`parity/run.sh`).
 1. events, the rest: an in-process ring for sources that push (python's
    `EventLog`), push and webhook delivery
 2. visibility per session and auth checks on components (`visibility.mdx`)
-3. tools and prompts added one at a time at run time
-4. small: output schemas that mark every field required (fields are always
+3. small: output schemas that mark every field required (fields are always
    sent, nulls included: python's are stricter), a model docstring as
    `description` on payload/output schemas, elicitation in resources and
    prompts, a typed `ctx.state(T)`, completions, tool timeouts
